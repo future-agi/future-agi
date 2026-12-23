@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OmegaError, OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
 
@@ -10,7 +10,11 @@ import DetailActions from "../detail/DetailActions";
 import SnapshotsTab from "../detail/SnapshotsTab";
 import { CAPS_V2, fakeApi, renderSandboxes, sandboxView } from "./helpers";
 
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const lost = () =>
   new OmegaError({
@@ -39,6 +43,21 @@ const refused = () =>
     code: "quota_exceeded",
     message: "This workspace is at its limit of running sandboxes.",
   });
+/** The connection is down, so not even a sign-in key can be fetched. */
+const noSignInKey = () =>
+  new OmegaError({
+    state: OMEGA_STATE.UNAVAILABLE,
+    status: null,
+    code: "session_exchange_unavailable",
+    message: "Omega isn't available in this workspace right now.",
+  });
+const gatewayRestarts = () =>
+  new OmegaError({
+    state: OMEGA_STATE.UNAVAILABLE,
+    status: 503,
+    code: "omega_gateway_draining",
+    message: "Omega is restarting. Try again in a moment.",
+  });
 const stillWorking = () =>
   new OmegaError({
     state: OMEGA_STATE.ERROR,
@@ -53,6 +72,7 @@ const stillWorking = () =>
  * happens to each send in turn. "lost" does the work and drops the reply.
  * "slow" does the work too, but the gateway stops waiting for it, and then
  * the server has forgotten the key. "full" does nothing and keeps no key.
+ * "no key" and "restarts" never come as far as this server.
  */
 function server(answers, make) {
   const seen = new Map();
@@ -62,6 +82,8 @@ function server(answers, make) {
     const next = answers.shift() ?? "ok";
     if (next === "busy") throw stillWorking();
     if (next === "full") throw full();
+    if (next === "no key") throw noSignInKey();
+    if (next === "restarts") throw gatewayRestarts();
     if (next === "slow") {
       made.push(idempotencyKey);
       throw tooLong();
@@ -80,6 +102,11 @@ function server(answers, make) {
   });
   return { call, made };
 }
+
+/** Every send of one press fails: the connection stays away. */
+const AWAY = ["lost", ...Array(5).fill("no key")];
+/** Longer than the page goes on asking after a lost connection. */
+const giveUp = () => act(() => vi.advanceTimersByTimeAsync(12_000));
 
 const copy = (n) => sandboxView({ id: `sbx_${String(n).padStart(24, "0")}` });
 const sandbox = sandboxView();
@@ -121,15 +148,44 @@ describe("one click makes one thing", () => {
     expect(made).toHaveLength(1);
   }, 10_000);
 
+  it("Fork: a connection that is away for some seconds gives the same copy", async () => {
+    const { call, made } = server(["lost", "no key", "restarts", "lost"], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(() => expect(call).toHaveBeenCalled());
+    await giveUp();
+    expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id);
+    expect(call).toHaveBeenCalledTimes(5);
+    expect(made).toHaveLength(1);
+  });
+
   it("Fork: says that it may have worked when no answer came at all", async () => {
-    const { call } = server(["lost", "lost"], copy);
+    const { call } = server([...AWAY], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    await waitFor(() => expect(call).toHaveBeenCalled());
+    await giveUp();
+    expect(
+      await screen.findByText(/The copy may have been made all the same/),
+    ).toHaveTextContent("look in the list");
+    expect(call).toHaveBeenCalledTimes(6);
+  });
+
+  it("Fork: says nothing about a copy when the request never went out", async () => {
+    const { call, made } = server(["no key", "no key"], copy);
     renderSandboxes(<DetailActions sandbox={sandbox} />, {
       api: fakeApi({ fork: call }),
     });
     fireEvent.click(screen.getByTestId("sandbox-fork"));
     expect(
-      await screen.findByText(/The copy may have been made all the same/),
-    ).toBeInTheDocument();
+      await screen.findByText(/isn't available in this workspace/),
+    ).not.toHaveTextContent(/may have been made/);
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(made).toHaveLength(0);
   });
 
   it("Fork: a copy that takes longer than the gateway waits is made once", async () => {
@@ -141,7 +197,7 @@ describe("one click makes one thing", () => {
     fireEvent.click(screen.getByTestId("sandbox-fork"));
     expect(
       await screen.findByText(/The copy is taking longer than usual/),
-    ).toHaveTextContent("look there before you try again");
+    ).toHaveTextContent("try again only if it is not there");
     // Longer than the wait before a second send.
     await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
     expect(call).toHaveBeenCalledTimes(1);
@@ -272,26 +328,21 @@ describe("one click makes one thing", () => {
   });
 
   it("Take snapshot: one that takes long appears in the list by itself", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const list = [];
-      const snapshot = vi.fn(async () => {
-        throw tooLong();
-      });
-      renderSandboxes(<SnapshotsTab sandbox={sandbox} />, {
-        api: fakeApi({ snapshots: vi.fn(async () => [...list]), snapshot }),
-      });
-      fireEvent.click(await screen.findByTestId("snapshot-take"));
-      expect(
-        await screen.findByText(/It should appear in this list/),
-      ).toBeInTheDocument();
-      list.push(SNAPSHOT);
-      await act(() => vi.advanceTimersByTimeAsync(16_000));
-      expect(await screen.findByTestId("snapshot-restore")).toBeInTheDocument();
-      expect(snapshot).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    const list = [];
+    const snapshot = vi.fn(async () => {
+      throw tooLong();
+    });
+    renderSandboxes(<SnapshotsTab sandbox={sandbox} />, {
+      api: fakeApi({ snapshots: vi.fn(async () => [...list]), snapshot }),
+    });
+    fireEvent.click(await screen.findByTestId("snapshot-take"));
+    expect(
+      await screen.findByText(/Look in this list in a few minutes/),
+    ).toBeInTheDocument();
+    list.push(SNAPSHOT);
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+    expect(await screen.findByTestId("snapshot-restore")).toBeInTheDocument();
+    expect(snapshot).toHaveBeenCalledTimes(1);
   });
 
   it("Snapshot in the header: a lost answer takes one snapshot, a second click takes another", async () => {
@@ -341,12 +392,30 @@ describe("pressing a form's button again", () => {
   });
 
   it("Restore opens the sandbox it already made when no answer had come", async () => {
-    const { call, made } = server(["lost", "lost"], copy);
+    const { call, made } = server([...AWAY], copy);
     await openRestore(call);
     await pressRestore();
+    await giveUp();
     expect(await screen.findByTestId("restore-error")).toHaveTextContent(
       "may have been made all the same",
     );
+    await pressRestore();
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+    );
+    expect(made).toHaveLength(1);
+  });
+
+  it("Restore still opens it when the connection was away for two presses", async () => {
+    const { call, made } = server([...AWAY, ...Array(6).fill("no key")], copy);
+    await openRestore(call);
+    for (let presses = 0; presses < 2; presses += 1) {
+      await pressRestore();
+      await giveUp();
+      expect(await screen.findByTestId("restore-error")).toHaveTextContent(
+        "may have been made all the same",
+      );
+    }
     await pressRestore();
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
@@ -360,15 +429,16 @@ describe("pressing a form's button again", () => {
     await pressRestore();
     const error = await screen.findByTestId("restore-error");
     expect(error).toHaveTextContent(
-      "The new sandbox is taking longer than usual. It should appear in the list of sandboxes when it is ready",
+      "The new sandbox is taking longer than usual and may still come. Look in the list of sandboxes in a few minutes",
     );
     expect(made).toHaveLength(1);
   });
 
   it("Restore with another name is another sandbox", async () => {
-    const { call, made } = server(["lost", "lost"], copy);
+    const { call, made } = server([...AWAY], copy);
     await openRestore(call);
     await pressRestore();
+    await giveUp();
     await screen.findByTestId("restore-error");
     fireEvent.change(screen.getByTestId("restore-name"), {
       target: { value: "second try" },
@@ -378,7 +448,7 @@ describe("pressing a form's button again", () => {
   });
 
   it("Create opens the sandbox it already made when no answer had come", async () => {
-    const { call, made } = server(["lost", "lost"], copy);
+    const { call, made } = server([...AWAY], copy);
     const onCreated = vi.fn();
     renderSandboxes(
       <CreateSandboxDrawer
@@ -391,6 +461,7 @@ describe("pressing a form's button again", () => {
     );
     const form = await screen.findByTestId("create-sandbox-drawer");
     fireEvent.submit(form);
+    await giveUp();
     expect(await screen.findByTestId("create-error")).toHaveTextContent(
       "may have been made all the same",
     );

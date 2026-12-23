@@ -13,17 +13,42 @@ import {
 
 /**
  * How long after it was sent the same request may be sent again. The server
- * knows its key while the gateway waits for the answer (30 seconds) and after
- * it has answered. In between, for work that takes longer, the key is
- * forgotten and the same request would be done a second time.
+ * knows its key while the gateway waits for the answer and after it has
+ * answered. In between, for work that takes longer, the key is forgotten and
+ * the same request would be done a second time. The gateway waits 30 seconds
+ * (OMEGA_WRITE_TIMEOUT_MS): a deployment that sets less needs less here too.
  */
 const SAME_REQUEST_MS = 25_000;
+
+/** Sends after a lost connection, over about ten seconds: Wi-Fi, VPN, train. */
+const SENDS_WHEN_LOST = 5;
 
 const NO_ANSWER_CODES = new Set([
   "omega_remote_timeout",
   "omega_remote_unreachable",
   "omega_gateway_failure",
 ]);
+
+const TURNED_BACK_STATUS = new Set([401, 408, 429]);
+const TURNED_BACK_CODES = new Set([
+  "session_exchange_unavailable",
+  "session_exchange_refused",
+  "session_exchange_throttled",
+  "invalid_session_exchange_response",
+  "omega_gateway_draining",
+  "omega_issuer_unavailable",
+  "omega_rate_limit_unavailable",
+  "omega_body_budget_exceeded",
+  "manifest_temporarily_unavailable",
+  "verification_unavailable",
+]);
+
+/**
+ * Turned back on the way (no sign-in key, a gateway that restarts), before the
+ * server that knows the request. It says nothing about an earlier send.
+ */
+const turnedBack = (error) =>
+  TURNED_BACK_STATUS.has(error?.status) || TURNED_BACK_CODES.has(error?.code);
 
 /** The server is still busy with the first send of this very request. */
 const isStillWorking = (error) => error?.code === "idempotency_conflict";
@@ -53,13 +78,15 @@ export const sendAgainDelay = (count) =>
 
 /**
  * Whether a request may be sent again with its key. Asking again while the
- * server is still working gives the answer once it is ready. Never when the
- * gateway gave up, the sandbox machine was out or the server tried and failed:
- * the work may have been done, and the server no longer knows the key.
+ * server is still working, or when the connection is back, gives the answer
+ * once it is ready. Never when the gateway gave up, the sandbox machine was
+ * out or the server tried and failed: the work may have been done, and the
+ * server no longer knows the key.
  */
 export function maySendAgain(count, error, sinceSentMs) {
   if (sinceSentMs + sendAgainDelay(count) > SAME_REQUEST_MS) return false;
   if (isStillWorking(error)) return true;
+  if (connectionLost(error)) return count < SENDS_WHEN_LOST;
   const begun = gatewayGaveUp(error) || error?.status === 502;
   return count < 1 && isTransient(error) && !begun;
 }
@@ -75,7 +102,7 @@ export function makeErrorText(error, { what, where }) {
     error.status === 504 ||
     error.code === "omega_remote_timeout";
   return slow
-    ? `${what} is taking longer than usual. It should appear in ${where} when it is ready: look there before you try again.`
+    ? `${what} is taking longer than usual and may still come. Look in ${where} in a few minutes, and try again only if it is not there.`
     : `${sandboxErrorText(error)} ${what} may have been made all the same: look in ${where} before you try again.`;
 }
 
@@ -119,8 +146,9 @@ export function useMakeOnce(
       try {
         return await run(api, input, { idempotencyKey });
       } catch (error) {
-        request.failure = error;
-        throw error;
+        if (!turnedBack(error) || !isUnanswered(request.failure))
+          request.failure = error;
+        throw request.failure;
       }
     },
     {
@@ -149,11 +177,16 @@ export function useMakeOnce(
     const before = last.current;
     if (before.running) return;
     const body = JSON.stringify(input ?? null);
-    const idempotencyKey =
-      sameFormSameKey && before.unanswered && before.body === body
-        ? before.idempotencyKey
-        : newIdempotencyKey();
-    last.current = { running: true, idempotencyKey, body, subject };
+    const again = sameFormSameKey && before.unanswered && before.body === body;
+    const idempotencyKey = again ? before.idempotencyKey : newIdempotencyKey();
+    last.current = {
+      running: true,
+      idempotencyKey,
+      body,
+      subject,
+      // Still true when this press is turned back on the way.
+      failure: again ? before.failure : null,
+    };
     mutation.mutate({ input, idempotencyKey });
   };
 
