@@ -19,7 +19,8 @@ import { useRegisterCommands } from "src/sections/common/CommandPalette/commandR
 import { useQuery } from "@tanstack/react-query";
 import React, { useState } from "react";
 import { useParams } from "react-router";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { buildDatasetTaskCreateUrl } from "src/sections/tasks/datasetSourceApi";
 import { notify } from "src/sections/common/ux/toast";
 import { DatasetExportDialog } from "src/sections/common/export/ExportDialog";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
@@ -28,6 +29,11 @@ import {
   getDataGridSearch,
 } from "../DataTab/DataGrid/useDataGridView";
 import AddRowDrawer from "src/sections/develop/AddRowDrawer/AddRowDrawer";
+import DatasetEvalTaskBridge from "../DataTab/DatasetEvalTaskBridge";
+import {
+  insertAfterRunPrompt,
+  runEvalTaskAction,
+} from "../DataTab/datasetEvalTaskAction";
 // Local mirror of add-rows entry IDs until Area 1 importOptions is ported.
 const ADD_ROWS_OPTIONS = [
   { id: "empty-row" },
@@ -82,6 +88,18 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
   const [exportOpen, setExportOpen] = useState(null);
   // The read-only Schema drawer (every dataset).
   const [r2Drawer, setR2Drawer] = useState(null);
+  // `Run eval task ▾ › Attach & run existing task` opens the attach dialog.
+  const [attachEvalTaskOpen, setAttachEvalTaskOpen] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
+  // `Run eval task ▾ › New eval task` goes straight to Eval Task creation.
+  const openNewEvalTask = () =>
+    navigate(
+      buildDatasetTaskCreateUrl({
+        datasetId: dataset,
+        returnTo: `${location.pathname}${location.search}`,
+      }),
+    );
   const { openRow } = useRowViewUrl();
   const setOpenAddColumnDrawer = useAddColumnDrawerStoreShallow(
     (s) => s.setOpenAddColumnDrawer,
@@ -500,6 +518,16 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           }))),
     downloadAction,
   ];
+  // `Run eval task ▾` sits beside Run prompt, not in a bar of its own.
+  const toolbarActions = dataset
+    ? insertAfterRunPrompt(
+        barActions,
+        runEvalTaskAction({
+          onNew: openNewEvalTask,
+          onAttach: () => setAttachEvalTaskOpen(true),
+        }),
+      )
+    : barActions;
   // At phone width the toolbar's left half drops its icon-only Filter
   // button; Filter is a labelled row in this bar's `More ▾` instead (not a
   // bar action, so ⌘K keeps one `Filter rows…`). Desktop is unchanged.
@@ -533,7 +561,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
     <React.Fragment>
       <ActionBar
         surface="grid"
-        actions={barActions}
+        actions={toolbarActions}
         moreExtras={[
           ...(phoneMoreExtras ?? []),
           ...(headerRows.length ? [{ divider: true }, ...headerRows] : []),
@@ -585,6 +613,13 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
         open={addRowDrawerOpen}
         onClose={() => setAddRowDrawerOpen(false)}
       />
+      {attachEvalTaskOpen && (
+        <DatasetEvalTaskBridge
+          datasetId={dataset}
+          onClose={() => setAttachEvalTaskOpen(false)}
+          onCreateNew={openNewEvalTask}
+        />
+      )}
       <AddColumnDrawer hideScenarioFeatures={hideScenarioFeatures} />
       <SyntheticSummaryDrawer />
       <DatasetExportDialog

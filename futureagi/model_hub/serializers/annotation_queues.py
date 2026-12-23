@@ -351,12 +351,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
             missing = requested - visible
             if missing:
-                if getattr(self.instance, "organization_id", None):
+                instance = self.instance
+                if instance is not None and getattr(instance, "organization_id", None):
                     # Previously assigned members who left the workspace or were
                     # deactivated are dropped on save instead of blocking edits.
                     existing_assigned = {
                         str(user_id)
-                        for user_id in self.instance.queue_annotators.filter(
+                        for user_id in instance.queue_annotators.filter(
                             deleted=False, user_id__in=missing
                         ).values_list("user_id", flat=True)
                     }
