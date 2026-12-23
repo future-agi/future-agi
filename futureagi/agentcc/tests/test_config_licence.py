@@ -379,6 +379,7 @@ def saved_key_policy(organization):
         scope="key",
         applied_keys=[str(key.id)],
         checks=[{"name": "secret-detection", "action": "block"}],
+        runs_on_gateway=True,
     )
 
 
