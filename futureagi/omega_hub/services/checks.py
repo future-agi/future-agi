@@ -460,7 +460,14 @@ def result(
 
 
 def latest_job(submission: Submission) -> CheckJob | None:
-    return submission.check_jobs.order_by("-created_at").first()
+    return latest_jobs([submission]).get(submission.pk)
+
+
+def latest_jobs(submissions) -> dict:
+    """The newest check of each submission, by the submission's id."""
+    jobs = CheckJob.objects.filter(submission__in=[row.pk for row in submissions])
+    newest = jobs.order_by("submission_id", "-created_at").distinct("submission_id")
+    return {job.submission_id: job for job in newest}
 
 
 def job_bundle(job_id, checker_id: str, previous: bool = False) -> bytes:

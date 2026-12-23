@@ -108,6 +108,14 @@ Pages go to the active maintainers and to `OMEGA_HUB_OPS_ALERT_EMAILS`
 with no checker alive. A page with nobody to receive it is logged as `omega_hub_ops_alert_unrouted`
 on every check, and is not counted as paged.
 
+The security clock starts again when a maintainer asks the publisher about the report; the report
+stays open until a maintainer picks an outcome.
+
+The same activity sends one more email, `waiting`, to the same people: how many reports and
+verification requests are open, and how many submissions are in review. It goes out once a day at
+most, inside the support hours above, and only while a report or a request is open. The database
+row of the email is what stops a second one, so nothing needs cleaning up.
+
 The Hub records when each checker last called it: one row per `OMEGA_HUB_CHECKER_ID` in
 `omega_hub_checker_presence`, written at most every 30 seconds per checker. Every authenticated
 checker call counts, an idle poll included, and so does a call while the Hub is paused.

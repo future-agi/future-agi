@@ -10,6 +10,8 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from agentcc.services import export as agentcc_export
 from tfc.services.csv_export import (
     ExportColumn,
@@ -153,7 +155,7 @@ def test_agentcc_export_csv_enforces_max_export_rows() -> None:
     assert len(rows) == 3  # 1 header + 2 rows
 
 
-def test_agentcc_export_json_preserves_ndjson_formatting() -> None:
+def test_agentcc_export_json_streams_one_array() -> None:
     log = SimpleNamespace(
         started_at=datetime(2026, 12, 20, 1, 0, tzinfo=UTC),
         request_id="req-2",
@@ -177,17 +179,28 @@ def test_agentcc_export_json_preserves_ndjson_formatting() -> None:
 
     class _FakeQS:
         def iterator(self, chunk_size: int = 1000):
-            yield log
+            yield from (log, log)
 
     with (
         patch.object(agentcc_export, "log_cost_source", return_value="reported"),
         patch.object(agentcc_export, "is_unpriced_log", return_value=False),
     ):
-        lines = list(agentcc_export.export_json(_FakeQS()))
+        chunks = list(agentcc_export.export_json(_FakeQS()))
 
-    assert len(lines) == 1
-    parsed = json.loads(lines[0])
+    assert len(chunks) == 3  # one for each row, then the end of the array
+    parsed, second = json.loads("".join(chunks))
+    assert second == parsed
+    with pytest.raises(json.JSONDecodeError):
+        json.loads("".join(chunks[:-1]))  # stopped early: not a complete file
     assert parsed["started_at"] == "2026-12-20T01:00:00+00:00"
     assert parsed["cost"] == 0.0125
     assert parsed["cost_source"] == "reported"
     assert parsed["error_message"] is None
+
+
+def test_agentcc_export_json_without_rows_is_an_empty_array() -> None:
+    class _NoRows:
+        def iterator(self, chunk_size: int = 1000):
+            return iter(())
+
+    assert json.loads("".join(agentcc_export.export_json(_NoRows()))) == []

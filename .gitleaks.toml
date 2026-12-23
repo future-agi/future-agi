@@ -130,6 +130,16 @@ paths = [
     '''^futureagi/simulate/tests/test_harness_build_checkpoint_lifecycle\.py$''',
 ]
 
+[[rules.allowlists]]
+description = "Key-shaped provider error type in the connected account test"
+condition = "AND"
+paths = [
+    '''^agentcc-gateway/internal/server/routes_account_pools_testrun_reason_test\.go$''',
+]
+regexes = [
+    '''^sk_live_abcdefghijklmnop$''',
+]
+
 [[rules]]
 id = "jwt"
 [[rules.allowlists]]

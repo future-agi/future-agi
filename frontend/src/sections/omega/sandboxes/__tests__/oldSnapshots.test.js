@@ -1,0 +1,157 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  deleteEach,
+  deletedLine,
+  selectOldSnapshots,
+  stillOld,
+  wrongNumber,
+} from "../lib/oldSnapshots";
+
+const made = (id, createdAt) => ({ id, createdAt });
+
+describe("old snapshots", () => {
+  it("picks what is older than some days, and never one of the newest that are kept", () => {
+    const now = Date.parse("2026-12-18T12:00:00Z");
+    const snaps = [
+      made("snap-old", "2026-11-01T11:00:00Z"),
+      made("snap-new", "2026-12-18T11:00:00Z"),
+      made("snap-mid", "2026-12-15T11:00:00Z"),
+      made("snap-undated", "not a date"),
+    ];
+    const pick = (olderThanDays, keepNewest) =>
+      selectOldSnapshots(snaps, { olderThanDays, keepNewest }, now).map(
+        (snapshot) => snapshot.id,
+      );
+    expect(pick("7", "")).toEqual(["snap-old"]);
+    expect(pick("", "1")).toEqual(["snap-mid", "snap-old", "snap-undated"]);
+    expect(pick("1", "2")).toEqual(["snap-old"]);
+    expect(pick("1", "3")).toEqual([]);
+    expect(pick("", "")).toEqual([]);
+    expect(pick("0", "-1")).toEqual([]);
+  });
+
+  it("keeps the newest of the list as it is now, not as it was", () => {
+    const [a, b, c] = [
+      made("a", "2026-12-18T11:00:00Z"),
+      made("b", "2026-12-17T11:00:00Z"),
+      made("c", "2026-12-16T11:00:00Z"),
+    ];
+    const numbers = { olderThanDays: "", keepNewest: "1" };
+    const chosen = selectOldSnapshots([a, b, c], numbers);
+    expect(stillOld(chosen, [a, b, c], numbers)).toEqual({
+      targets: [b, c],
+      gone: 0,
+      kept: 0,
+    });
+    // `a` was deleted since, so `b` is the newest now.
+    expect(stillOld(chosen, [b, c], numbers)).toEqual({
+      targets: [c],
+      gone: 0,
+      kept: 1,
+    });
+    // A new one was taken since: it is never added to what was chosen.
+    const fresh = made("fresh", "2026-12-19T11:00:00Z");
+    expect(stillOld(chosen, [fresh, a, c], numbers)).toEqual({
+      targets: [c],
+      gone: 1,
+      kept: 0,
+    });
+  });
+
+  it.each([
+    ["", "", ""],
+    ["7", "3", ""],
+    ["0.5", "0", ""],
+    ["0", "", '"Older than" takes'],
+    ["-1", "3", '"Older than" takes'],
+    ["7", "1.5", '"Always keep the newest" takes'],
+    ["7", "-1", '"Always keep the newest" takes'],
+    ["7", "three", '"Always keep the newest" takes'],
+  ])("older than %j and keep %j: %j", (olderThanDays, keepNewest, says) => {
+    const line = wrongNumber({ olderThanDays, keepNewest });
+    expect(line.startsWith(says)).toBe(true);
+    expect(line === "").toBe(says === "");
+  });
+
+  const refusal = (status, message = `Error ${status}`) =>
+    Object.assign(new Error(message), { status });
+  /** Deletes a to d; `answers` says what each one gets, `now` what is left. */
+  async function run(answers, now = async () => []) {
+    const remove = vi.fn(async ({ id }) => {
+      if (answers[id]) throw answers[id];
+    });
+    const list = vi.fn(now);
+    const snapshots = [made("a"), made("b"), made("c"), made("d")];
+    const result = await deleteEach(snapshots, { remove, list });
+    return { result, remove, list, snapshots };
+  }
+
+  it("deletes every one it can and says what became of each", async () => {
+    const broken = refusal(500);
+    const { result, remove, snapshots } = await run(
+      { a: broken, b: refusal(404) },
+      async () => [made("a")],
+    );
+    expect(remove).toHaveBeenCalledTimes(4);
+    expect(result).toEqual({
+      deleted: 2,
+      gone: 1,
+      failed: [{ snapshot: snapshots[0], error: broken }],
+      left: 0,
+    });
+    expect(deletedLine(result)).toBe(
+      "Deleted 2 snapshots. 1 was already gone.",
+    );
+    expect(deletedLine({ deleted: 0, gone: 1 })).toBe(
+      "1 snapshot was already gone.",
+    );
+    expect(deletedLine({ deleted: 1, gone: 0, kept: 1 })).toBe(
+      "Deleted 1 snapshot. 1 snapshot is among the newest now and stayed.",
+    );
+  });
+
+  it("reads the list only when one has failed", async () => {
+    const { result, list } = await run({});
+    expect(result).toEqual({ deleted: 4, gone: 0, failed: [], left: 0 });
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("counts one as gone only when the list no longer has it", async () => {
+    const missing = refusal(404, "Sandbox not found.");
+    const all = { a: missing, b: missing, c: missing, d: missing };
+    const still = await run(all, async () => [made("a"), made("b")]);
+    expect(still.result).toMatchObject({ deleted: 0, gone: 2 });
+    expect(still.result.failed).toHaveLength(2);
+    // Without a list nothing can be told, so nothing is called gone.
+    const unread = await run(all, async () => {
+      throw missing;
+    });
+    expect(unread.result).toMatchObject({ deleted: 0, gone: 0 });
+    expect(unread.result.failed).toHaveLength(4);
+  });
+
+  it("counts one as deleted when only its answer was lost", async () => {
+    const { result } = await run({ b: new Error("No connection") });
+    expect(result).toEqual({ deleted: 4, gone: 0, failed: [], left: 0 });
+  });
+
+  it.each([401, 403])("stops at %i, which all would get", async (status) => {
+    const { result, remove } = await run({ b: refusal(status) }, async () => [
+      made("b"),
+      made("c"),
+      made("d"),
+    ]);
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ deleted: 1, gone: 0, left: 2 });
+  });
+
+  it("stops after two in a row without any answer", async () => {
+    const lost = new Error("No connection");
+    const { remove } = await run({ a: lost, c: lost, d: lost });
+    expect(remove).toHaveBeenCalledTimes(4);
+    const twice = await run({ a: lost, b: lost });
+    expect(twice.remove).toHaveBeenCalledTimes(2);
+    expect(twice.result.left).toBe(2);
+  });
+});
