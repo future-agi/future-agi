@@ -46,6 +46,7 @@ import {
 import { useSimStore } from "../../store";
 import RlHeldOutCell from "./RlHeldOutCell";
 import { RL_RUNS_COPY } from "./rlCopy";
+import { TextLink } from "./RlParts";
 import {
   EMPTY_FILTERS,
   STARTED_CHOICES,
@@ -137,10 +138,10 @@ FilterSelect.propTypes = {
 /*
   Simulate › RL training: every training run across your environments,
   grouped by environment the way Epochs groups epochs. Search and filters
-  are the Environments toolbar. Your trainer starts runs, as on dev: New
-  training run picks an environment and opens its setup guide. A row's menu
-  opens, compares or deletes it. `?empty=1` shows the page as it is before
-  any run.
+  are the Environments toolbar. Your trainer starts runs, as on dev, so
+  there's no page-wide start: each environment's row has Set up training,
+  which opens its setup guide. A run's menu opens, compares or deletes it.
+  `?empty=1` shows the page as it is before any run.
 */
 export default function RlTrainingList() {
   const { state, dispatch } = useSimStore();
@@ -162,7 +163,6 @@ export default function RlTrainingList() {
   const [selected, setSelected] = useState([]);
   const [menuFor, setMenuFor] = useState(null);
   const [confirm, setConfirm] = useState(null); /* { kind, rows } */
-  const [envMenu, setEnvMenu] = useState(null); /* New training run's anchor */
 
   const envs = useMemo(
     () => (state.myEnvironments || []).filter(isRlEnv),
@@ -282,6 +282,23 @@ export default function RlTrainingList() {
     );
   };
 
+  // Each environment's way in: its setup guide, beside its group name.
+  const setupLink = (env) => (
+    <Box
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      sx={{ ml: "auto", pl: 2, flexShrink: 0 }}
+    >
+      <TextLink
+        onClick={() => openSetup(env.id)}
+        aria-label={`Set up training on ${env.name}`}
+        sx={{ typography: "s3", color: "text.secondary" }}
+      >
+        Set up training
+      </TextLink>
+    </Box>
+  );
+
   const lockText = (env, envState, overview) =>
     overview.lockedAt
       ? `${envLabelOf(env, envState, overview.lockedVersion)} · locked ${dateText(overview.lockedAt)}`
@@ -312,19 +329,6 @@ export default function RlTrainingList() {
     : [];
 
   const hasRuns = allRows.length > 0;
-  const newButton = (
-    <Button
-      size="small"
-      variant="contained"
-      color="primary"
-      disabled={!envs.length}
-      startIcon={<Iconify icon="solar:add-linear" width={16} />}
-      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-      onClick={(e) => setEnvMenu(e.currentTarget)}
-    >
-      New training run
-    </Button>
-  );
 
   const runRow = (r) => {
     const { run, env, envState, overview, test } = r;
@@ -409,33 +413,24 @@ export default function RlTrainingList() {
         sx={{ mb: 0 }}
         title="RL training"
         description="Every training run across your environments."
-        actions={hasRuns ? newButton : null}
       />
 
-      {!hasRuns ? (
+      {!envs.length ? (
         <Box sx={{ flex: 1, display: "grid", placeItems: "center", minHeight: 360 }}>
           <EmptyContent
             icon="solar:graph-up-linear"
-            title="No training runs yet"
-            description={
-              envs.length
-                ? "Point your trainer at an environment. Its runs show here."
-                : "RL training runs on chat environments. Build one in Environment."
-            }
+            title="No chat environments yet"
+            description="RL training runs on chat environments. Build one in Environment."
             action={
-              envs.length ? (
-                <Box sx={{ mt: 0.5 }}>{newButton}</Box>
-              ) : (
-                <Button
-                  size="small"
-                  variant="contained"
-                  color="primary"
-                  onClick={() => navigate(paths.dashboard.simulate.environments)}
-                  sx={{ mt: 0.5 }}
-                >
-                  Go to Environments
-                </Button>
-              )
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                onClick={() => navigate(paths.dashboard.simulate.environments)}
+                sx={{ mt: 0.5 }}
+              >
+                Go to Environments
+              </Button>
             }
           />
         </Box>
@@ -637,15 +632,18 @@ export default function RlTrainingList() {
                         sx={{ cursor: "pointer", ...focusRing }}
                       >
                         <TableCell colSpan={COLS} sx={{ py: 1 }}>
-                          <GroupHeaderLabel
-                            name={env.name}
-                            count={total}
-                            noun={["run", "runs"]}
-                            openHint="Open its training runs"
-                            onOpen={() => navigate(envPath(env.id))}
-                            open={open}
-                            onToggle={() => toggle(env.id)}
-                          />
+                          <Stack direction="row" alignItems="center">
+                            <GroupHeaderLabel
+                              name={env.name}
+                              count={total}
+                              noun={["run", "runs"]}
+                              openHint="Open its training runs"
+                              onOpen={() => navigate(envPath(env.id))}
+                              open={open}
+                              onToggle={() => toggle(env.id)}
+                            />
+                            {setupLink(env)}
+                          </Stack>
                         </TableCell>
                       </TableRow>
                       {open && rows.map(runRow)}
@@ -656,15 +654,18 @@ export default function RlTrainingList() {
                   <Fragment key={env.id}>
                     <TableRow>
                       <TableCell colSpan={COLS} sx={{ py: 1 }}>
-                        <GroupHeaderLabel
-                          name={env.name}
-                          count={0}
-                          noun={["run", "runs"]}
-                          openHint="Open its training runs"
-                          onOpen={() => navigate(envPath(env.id))}
-                          open
-                          onToggle={() => {}}
-                        />
+                        <Stack direction="row" alignItems="center">
+                          <GroupHeaderLabel
+                            name={env.name}
+                            count={0}
+                            noun={["run", "runs"]}
+                            openHint="Open its training runs"
+                            onOpen={() => navigate(envPath(env.id))}
+                            open
+                            onToggle={() => {}}
+                          />
+                          {setupLink(env)}
+                        </Stack>
                       </TableCell>
                     </TableRow>
                     <TableRow
@@ -682,7 +683,7 @@ export default function RlTrainingList() {
                     </TableRow>
                   </Fragment>
                 ))}
-                {!shown.length && (
+                {hasRuns && !shown.length && (
                   <TableRow>
                     <TableCell colSpan={COLS} sx={{ border: 0 }}>
                       <EmptyContent
@@ -788,40 +789,6 @@ export default function RlTrainingList() {
         }
       />
 
-      {/* New training run: which environment to point a trainer at. */}
-      <Menu
-        anchorEl={envMenu}
-        open={!!envMenu}
-        onClose={() => setEnvMenu(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        transformOrigin={{ vertical: "top", horizontal: "right" }}
-        slotProps={{ paper: { sx: { minWidth: 280, maxHeight: 420 } } }}
-      >
-        <Typography
-          sx={{ typography: "s3", color: "text.tertiary", px: 1.5, pt: 0.75, pb: 0.5 }}
-        >
-          Train on
-        </Typography>
-        {perEnv.map(({ env, envState, overview }) => (
-          <MenuItem
-            key={env.id}
-            onClick={() => {
-              setEnvMenu(null);
-              openSetup(env.id);
-            }}
-            sx={{ typography: "s2", gap: 1.5 }}
-          >
-            <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
-              {env.name}
-            </Box>
-            <Box component="span" sx={{ color: "text.tertiary", typography: "s3" }}>
-              {overview.lockedAt
-                ? envLabelOf(env, envState, overview.lockedVersion)
-                : "Not locked"}
-            </Box>
-          </MenuItem>
-        ))}
-      </Menu>
     </Box>
   );
 }
