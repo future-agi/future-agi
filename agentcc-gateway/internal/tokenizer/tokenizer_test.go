@@ -1,7 +1,10 @@
 package tokenizer
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -142,5 +145,59 @@ func TestEstimateStringTokens(t *testing.T) {
 		if tokens < tt.minToken || tokens > tt.maxToken {
 			t.Errorf("estimateStringTokens(%q) = %d, want [%d, %d]", tt.input, tokens, tt.minToken, tt.maxToken)
 		}
+	}
+}
+
+func TestEstimateStringTokens_DenseText(t *testing.T) {
+	// Ordinary English fixtures stay unchanged.
+	if got := estimateStringTokens("hello world"); got != 3 {
+		t.Fatalf("hello world = %d, want 3", got)
+	}
+	if got := estimateStringTokens("hi"); got != 1 {
+		t.Fatalf("hi = %d, want 1", got)
+	}
+	if got := estimateStringTokens("internationalization"); got != 5 {
+		t.Fatalf("internationalization = %d, want 5", got)
+	}
+
+	// Dense prompts must estimate substantially above the ~4 chars/token heuristic.
+	var jsonItems []map[string]any
+	for i := 0; i < 40; i++ {
+		jsonItems = append(jsonItems, map[string]any{"id": i, "val": float64(i)*12345.678 + 0.5})
+	}
+	jsonBytes, _ := json.Marshal(jsonItems)
+
+	hexWords := make([]string, 250)
+	for i := range hexWords {
+		hexWords[i] = fmt.Sprintf("%08x", uint32(i*2654435761+0x1234abcd))
+	}
+	hexText := strings.Join(hexWords, " ")
+
+	raw := make([]byte, 512)
+	for i := range raw {
+		raw[i] = byte(i * 37)
+	}
+	b64Text := base64.StdEncoding.EncodeToString(raw)
+
+	cjkText := strings.Repeat("你好世界测试文本", 30)
+
+	for _, tc := range []struct {
+		name     string
+		input    string
+		minRatio float64
+	}{
+		{name: "json with numbers", input: string(jsonBytes), minRatio: 2.0},
+		{name: "random hex words", input: hexText, minRatio: 2.3},
+		{name: "base64", input: b64Text, minRatio: 2.4},
+		{name: "chinese", input: cjkText, minRatio: 1.8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseline := (len(tc.input) + 3) / 4
+			got := estimateStringTokens(tc.input)
+			ratio := float64(got) / float64(baseline)
+			if ratio < tc.minRatio {
+				t.Fatalf("%s: got %d tokens (%.2fx of len/4=%d), want >= %.2fx", tc.name, got, ratio, baseline, tc.minRatio)
+			}
+		})
 	}
 }

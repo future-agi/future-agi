@@ -1480,12 +1480,13 @@ def _build_key_policies(org_id, policies):
     )
     if not policies:
         return []
+    # Only the two columns used: every save reads all active keys of the org.
     keys = {
-        str(key.id): key.gateway_key_id
-        for key in AgentccAPIKey.no_workspace_objects.filter(
+        str(key_id): gateway_key_id
+        for key_id, gateway_key_id in AgentccAPIKey.no_workspace_objects.filter(
             organization_id=org_id, deleted=False, status=AgentccAPIKey.ACTIVE
-        )
-        if key.gateway_key_id
+        ).values_list("id", "gateway_key_id")
+        if gateway_key_id
     }
     result = []
     for policy in policies:

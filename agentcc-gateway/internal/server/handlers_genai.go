@@ -199,6 +199,10 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, upstreamModel, provider); apiErr != nil {
+		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
 		if authErr := h.routeRefused(ctx, rc, refusal); authErr != nil {
 			writeGenAIErrorFromError(w, authErr)
@@ -396,7 +400,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
 		}
-		respBody, statusCode, callErr = gp.GenerateContent(callCtx, model, body, headers)
+		respBody, statusCode, callErr = gp.GenerateContent(models.WithRemovedErrorSecretsSink(callCtx, rc), model, body, headers)
 		if callErr != nil {
 			hold.Rollback()
 			return callErr
@@ -824,7 +828,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 			return rlErr
 		}
 		var callErr error
-		respBody, statusCode, callErr = call(ctx)
+		respBody, statusCode, callErr = call(models.WithRemovedErrorSecretsSink(ctx, rc))
 		if callErr != nil {
 			hold.Rollback()
 			return callErr

@@ -15,6 +15,7 @@ import {
   useOldestRequestTime,
   useRequestVolume,
 } from "./hooks/useRequestLogs";
+import { READ_TIMEOUT_CODE } from "../analytics/analyticsPageError";
 import EventTime from "../components/EventTime";
 import {
   volumeSeries,
@@ -201,6 +202,7 @@ export default function RequestVolumeStrip({ filters, now }) {
     </Button>
   );
 
+  const readError = error ?? oldest.error;
   let body;
   if (none) {
     body = (
@@ -213,7 +215,9 @@ export default function RequestVolumeStrip({ filters, now }) {
   } else if ((isError || oldest.isError) && !displayed) {
     body = (
       <Alert severity="error" action={retryButton}>
-        Request volume could not be loaded.
+        {readError?.code === READ_TIMEOUT_CODE
+          ? readError.message
+          : "Request volume could not be loaded."}
       </Alert>
     );
   } else if (volume.requests === 0) {

@@ -286,6 +286,25 @@ func movesDownModelChain(kind models.AttemptKind) bool {
 	return false
 }
 
+// markFallbackHops gives the attempts at the fallback model that served rc the
+// kind of a hop down the chain, on the copies pricing reads, so that every
+// reader of movesDownModelChain sees one. Their recorded kind need not say it:
+// a hop's own retry is a retry, and a fallback chosen because no provider
+// serves the model asked for is the primary. An attempt at another model or
+// provider keeps its kind: it may be one at the model asked for.
+func markFallbackHops(rc *models.RequestContext, attempts []models.Attempt, serving int) {
+	if serving < 0 || rc.Metadata["fallback_model"] == "" {
+		return
+	}
+	served := attempts[serving]
+	for i := range attempts {
+		a := &attempts[i]
+		if a.Provider == served.Provider && a.Model == served.Model && !movesDownModelChain(a.Kind) {
+			a.Kind = models.AttemptModelFallback
+		}
+	}
+}
+
 // namesModel reports whether asked names model on provider the way an org
 // provider match does (the server's orgModelMatches): asked is model, or
 // "<provider>/<model>" with the prefix in any case.

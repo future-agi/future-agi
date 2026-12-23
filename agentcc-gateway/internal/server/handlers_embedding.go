@@ -134,11 +134,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -240,6 +236,10 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		if attempts := rc.AttemptsSnapshot(); len(attempts) > 0 {
 			rc.UpdateAttempt(attempts[len(attempts)-1].AttemptID, func(a *models.Attempt) { a.UsageEstimated = true })
 		}
+	}
+	rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, req.Model)
+	if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
+		rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()
 	}
 	rc.EmbeddingResponse = resp
 	return nil
