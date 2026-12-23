@@ -42,10 +42,7 @@ class PagedLangfuse3(Langfuse3):
             params_dict = dict(params or {})
             page_num = int(params_dict.get("page", 1))
             self.list_requests.append(params_dict)
-            if (
-                self.fail_once_on_page == page_num
-                and page_num not in self.failed_pages
-            ):
+            if self.fail_once_on_page == page_num and page_num not in self.failed_pages:
                 self.failed_pages.add(page_num)
                 return _response(500, {"message": "temporary upstream error"})
             trace_ids = self.pages[page_num - 1]
