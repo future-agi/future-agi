@@ -69,7 +69,9 @@ describe("Topic diagnosis", () => {
   it("does not start an analysis from a URL alone", async () => {
     h.start.mockResolvedValue({ id: "saved" });
     mount(<TopicWhyButton {...props} runId="r1" />);
-    expect(screen.getByRole("dialog")).toHaveTextContent("Saved report sample");
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Resolution rate · this topic's sessions in the report",
+    );
     expect(h.start).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Start analysis" }));
     expect(h.start).toHaveBeenCalledWith(
