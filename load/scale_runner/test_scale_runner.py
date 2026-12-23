@@ -562,7 +562,7 @@ class TestResourceSamplerMath(unittest.TestCase):
                 sampler.stop(final_sample=True)
             self.assertIn("postgres pg_stat_activity", str(caught.exception))
 
-        # Case 4: host /proc stops being readable during hold -> fails closed.
+        # Case 4: losing even a single host /proc file (stat) during hold fails closed.
         with tempfile.TemporaryDirectory() as tmp:
             proc_root = _make_proc(pathlib.Path(tmp))
 
@@ -583,8 +583,7 @@ class TestResourceSamplerMath(unittest.TestCase):
                 clock=lambda: 10.0,
             )
             sampler.sample_once()
-            for fname in ("vmstat", "meminfo", "stat"):
-                (proc_root / fname).unlink()
+            (proc_root / "stat").unlink()
             sampler.set_in_hold(True)
             for _ in range(5):
                 sampler.sample_once()
@@ -593,7 +592,46 @@ class TestResourceSamplerMath(unittest.TestCase):
                 sampler.stop(final_sample=True)
             self.assertIn("host /proc metrics", str(caught.exception))
 
-        # Case 5: healthy hold tolerating 1 transient blip (9/10 = 90% in hold + final ok) passes.
+        # Case 5: background loop wakes promptly on set_in_hold(True) and stop().
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = _make_proc(pathlib.Path(tmp))
+            hold_sampled = threading.Event()
+            sampler_ref: list[resources.ResourceSampler] = []
+
+            def wake_docker(argv: list[str], _timeout: float) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid1\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    if sampler_ref and sampler_ref[0]._in_hold:
+                        hold_sampled.set()
+                    return 0, inspect_payload
+                if "psql" in argv:
+                    return 0, "10,2\n"
+                return 0, ""
+
+            sampler = resources.ResourceSampler(
+                compose_project="proj",
+                pg_container="proj-pg",
+                interval_seconds=60.0,
+                runner=wake_docker,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+            )
+            sampler_ref.append(sampler)
+            sampler.start()
+            sampler.set_in_hold(True)
+            self.assertTrue(
+                hold_sampled.wait(timeout=3.0),
+                "set_in_hold(True) must wake background sampler loop promptly",
+            )
+            sampler.set_in_hold(False)
+            doc = sampler.stop(final_sample=True)
+            scale_inputs.validate_resources(doc)
+            self.assertGreaterEqual(sampler.hold_container_reads_ok, 1)
+
+        # Case 6: healthy hold tolerating 1 transient blip (9/10 = 90% in hold + final ok) passes.
         with tempfile.TemporaryDirectory() as tmp:
             proc_root = _make_proc(pathlib.Path(tmp))
             inspect_calls = [0]
@@ -1142,6 +1180,212 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             )
             self.assertIn("smoke_completed_job_required", locust_err)
             self.assertNotIn("secret-locust-token-12345", locust_err)
+
+        # Fallback stderr parsing when load-handoff.json is absent.
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_handoff = pathlib.Path(tmp) / "missing-handoff.json"
+            parsed_checks = run_scale._read_failed_stop_checks(
+                missing_handoff,
+                "scale_locust mandatory stop check failed (j7): j7_ready_episode_required\n",
+            )
+            self.assertEqual(parsed_checks, ["j7_ready_episode_required"])
+
+        # PreemptedError raised during partial resource stop must propagate to exit 75.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            out_dir = tmp_dir / "out-preempt"
+            up_called = [False]
+            runner_box: list[run_scale.ScaleRunner] = []
+
+            class _PreemptOnStopSampler(_StubSampler):
+                def stop(
+                    self, *, final_sample: bool = True, require_reads: bool = True
+                ) -> dict[str, Any]:
+                    self.stopped = True
+                    runner_box[0].preempted.set()
+                    raise run_scale.PreemptedError("SIGTERM during partial stop")
+
+            cfg = run_scale.RunnerConfig(
+                journey="smoke",
+                head=SAMPLE_HEAD,
+                out_dir=out_dir,
+                run_id="smoke-preempt-partial",
+                put_lock_file=tmp_dir / "missing-lock",
+                lock_file=tmp_dir / "runner.lock",
+                skip_probes=True,
+                repo_root=repo,
+            )
+
+            def preempt_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                cmd = list(argv)
+                if "up" in cmd and "--wait" in cmd:
+                    up_called[0] = True
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                    return run_scale.CmdResult(
+                        0, "cid-backend\n" if up_called[0] else ""
+                    )
+                if "compose" in cmd and "ps" in cmd and "-q" in cmd:
+                    return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                if cmd[:3] == ["docker", "image", "inspect"]:
+                    return run_scale.CmdResult(0, "sha256:img-1\n")
+                if cmd[:2] == ["docker", "inspect"]:
+                    if "--format" in cmd and "{{json .Config.Env}}" in cmd:
+                        return run_scale.CmdResult(
+                            0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                        )
+                    return run_scale.CmdResult(0, "backend=sha256:backend1\n")
+                if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                    "seed-manifest.json"
+                ):
+                    pathlib.Path(cmd[-1]).write_text(
+                        json.dumps(
+                            {
+                                "org_ids": [SAMPLE_ORG_ID],
+                                "orgs": [{"organization_id": SAMPLE_ORG_ID}],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                    "storage-state.json"
+                ):
+                    pathlib.Path(cmd[-1]).write_text("{}", encoding="utf-8")
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "run"] and any("smoke.py" in a for a in cmd):
+                    return run_scale.CmdResult(
+                        1,
+                        "",
+                        "scale_locust mandatory stop check failed (smoke): smoke_completed_job_required\n",
+                    )
+                return run_scale.CmdResult(0)
+
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=preempt_exec,
+                sampler_factory=_PreemptOnStopSampler,
+                install_signals=False,
+            )
+            runner_box.append(runner)
+            self.assertEqual(runner.run(), 75)
+            run_doc = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+            self.assertEqual(run_doc["outcome"], "interrupted")
+
+        # When sampler.stop(require_reads=True) raises RuntimeError after drain, finally must NOT call stop() twice.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            out_dir = tmp_dir / "out-stop-once"
+            up_called = [False]
+            stop_calls = [0]
+
+            class _FailingStopSampler(_StubSampler):
+                def stop(
+                    self, *, final_sample: bool = True, require_reads: bool = True
+                ) -> dict[str, Any]:
+                    stop_calls[0] += 1
+                    raise RuntimeError("resource sampler coverage failure")
+
+            cfg = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=out_dir,
+                run_id="j1-stop-once",
+                put_lock_file=tmp_dir / "missing-lock",
+                lock_file=tmp_dir / "runner.lock",
+                skip_probes=True,
+                repo_root=repo,
+            )
+
+            def stop_once_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                cmd = list(argv)
+                if "up" in cmd and "--wait" in cmd:
+                    up_called[0] = True
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                    return run_scale.CmdResult(
+                        0, "cid-backend\n" if up_called[0] else ""
+                    )
+                if "compose" in cmd and "ps" in cmd and "-q" in cmd:
+                    return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                if cmd[:3] == ["docker", "image", "inspect"]:
+                    return run_scale.CmdResult(0, "sha256:img-1\n")
+                if cmd[:2] == ["docker", "inspect"]:
+                    if "--format" in cmd and "{{json .Config.Env}}" in cmd:
+                        return run_scale.CmdResult(
+                            0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                        )
+                    return run_scale.CmdResult(0, "backend=sha256:backend1\n")
+                if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                    "seed-manifest.json"
+                ):
+                    pathlib.Path(cmd[-1]).write_text(
+                        json.dumps(
+                            {
+                                "org_ids": [SAMPLE_ORG_ID],
+                                "orgs": [{"organization_id": SAMPLE_ORG_ID}],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                    "storage-state.json"
+                ):
+                    pathlib.Path(cmd[-1]).write_text("{}", encoding="utf-8")
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "run"] and any(
+                    "j1_sandbox_queuing.py" in a for a in cmd
+                ):
+                    (out_dir / "load.json").write_text(
+                        json.dumps({"schema": "scale-load/1"}), encoding="utf-8"
+                    )
+                    return run_scale.CmdResult(0)
+                if len(cmd) >= 3 and cmd[2] == "drain":
+                    return run_scale.CmdResult(0)
+                return run_scale.CmdResult(0)
+
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=stop_once_exec,
+                sampler_factory=_FailingStopSampler,
+                install_signals=False,
+            )
+            self.assertEqual(runner.run(), 3)
+            self.assertEqual(stop_calls[0], 1)
+
+        # SCALE_J7_* tuning env vars are forwarded by safe subprocess env and locust docker argv.
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(
+                os.environ,
+                {
+                    "SCALE_J7_BOOT_RETRIES": "60",
+                    "SCALE_J7_BOOT_POLL_SECONDS": "1.5",
+                    "SCALE_J7_EPISODE_STEPS": "3",
+                },
+                clear=False,
+            ),
+        ):
+            safe_env = run_scale.build_safe_subprocess_env()
+            self.assertEqual(safe_env["SCALE_J7_BOOT_RETRIES"], "60")
+            argv = run_scale.build_locust_docker_argv(
+                container_name="proj-locust",
+                network="proj_default",
+                image="futureagi-scale-locust:e2e-local",
+                journey="j7",
+                target_url="http://backend",
+                gateway_url="http://agentcc-gateway:8080",
+                collector_url="http://fi-collector:4318",
+                run_dir=pathlib.Path(tmp),
+                work_dir=pathlib.Path(tmp),
+                seed=42,
+            )
+            self.assertIn("SCALE_J7_BOOT_RETRIES=60", argv)
+            self.assertIn("SCALE_J7_BOOT_POLL_SECONDS=1.5", argv)
+            self.assertIn("SCALE_J7_EPISODE_STEPS=3", argv)
 
     def test_preemption_writes_interrupted_75_skips_drain_and_tears_down(self) -> None:
         rc, calls, out_dir, run_doc = self._run_with_drain_behavior(

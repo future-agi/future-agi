@@ -161,7 +161,7 @@ class RlTrainerSessionUser(common.ScaleUserBase):
             )
             episode_phase = self.runtime.collector.current_phase()
             episode_ready = False
-            saw_starting = False
+            boot_timed_out = False
             for _ in range(max_boot_polls):
                 now_phase = self.runtime.collector.current_phase()
                 if now_phase in common.RECORDED_PHASES:
@@ -179,14 +179,15 @@ class RlTrainerSessionUser(common.ScaleUserBase):
                     episode_ready = True
                     break
                 if _is_starting_response(c_status or 0, b"", c_headers):
-                    saw_starting = True
                     if boot_sleep > 0:
                         time.sleep(boot_sleep)
                     continue
                 break
+            else:
+                boot_timed_out = True
 
             if not episode_ready:
-                if saw_starting or max_boot_polls <= 0:
+                if boot_timed_out:
                     self.runtime.collector.record_request(
                         name="j7_rl_create_boot_timeout",
                         request_class="write",

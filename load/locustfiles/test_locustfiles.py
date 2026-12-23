@@ -1045,6 +1045,62 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
         }
         self.assertEqual(late_rows["j7_rl_create_boot_timeout"]["failures"]["other"], 1)
 
+        # Part 3: non-starting 500 (immediate or after a 503 starting response) records
+        # unexpected_5xx on j7_rl_create and must NOT be double-counted as a boot timeout.
+        for seq_name, create_responses in (
+            ("immediate_500", [_FakeResponse(500, {"error": "boom"})]),
+            (
+                "starting_then_500",
+                [
+                    _FakeResponse(
+                        503, {"status": "starting"}, {"X-Backend-State": "starting"}
+                    ),
+                    _FakeResponse(500, {"error": "boom"}),
+                ],
+            ),
+        ):
+            j7_rl_trainer_sessions.reset_j7_state()
+            self._configure_hold(j7_rl_trainer_sessions.runtime, [_sample_org(0)])
+            idx_box = [0]
+
+            def err_handler(
+                _method: str,
+                url: str,
+                _kwargs: dict[str, Any],
+                _resps: list[_FakeResponse] = create_responses,
+                _idx: list[int] = idx_box,
+            ) -> _FakeResponse:
+                if url.endswith("/create_session"):
+                    return _FakeResponse(200, "event: task_id\ndata: sess-500\n\n")
+                if url.endswith("/tasks"):
+                    return _FakeResponse(200, {"tasks": ["scale-task-01"]})
+                if url.endswith("/create"):
+                    resp = _resps[min(_idx[0], len(_resps) - 1)]
+                    _idx[0] += 1
+                    return resp
+                return _FakeResponse(200, {"ok": True})
+
+            err_user = j7_rl_trainer_sessions.RlTrainerSessionUser()
+            err_user.client = _FakeClient(err_handler)
+            err_user.host = "http://backend"
+            err_user.on_start()
+            with mock.patch.dict(
+                os.environ,
+                {"SCALE_J7_BOOT_RETRIES": "5", "SCALE_J7_BOOT_POLL_SECONDS": "0"},
+            ):
+                err_user.run_ors_episode()
+
+            err_rows = {
+                r["name"]: r
+                for r in j7_rl_trainer_sessions.runtime.collector.to_load_dict()[
+                    "phases"
+                ]["hold"]["requests"]
+            }
+            self.assertEqual(
+                err_rows["j7_rl_create"]["failures"]["unexpected_5xx"], 1, seq_name
+            )
+            self.assertNotIn("j7_rl_create_boot_timeout", err_rows, seq_name)
+
     def test_per_request_guard_and_scale_marker_checks_block_unverified_targets(
         self,
     ) -> None:
@@ -1230,6 +1286,52 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
             self.assertEqual(
                 saved_handoff["failed_stop_checks"], ["smoke_completed_job_required"]
             )
+
+        # Even if writing handoff/load raises OSError, process_exit_code must already be 1.
+        with tempfile.TemporaryDirectory() as tmp:
+            load_out = pathlib.Path(tmp) / "load.json"
+            bad_handoff = pathlib.Path(tmp) / "missing-dir" / "load-handoff.json"
+            fake_env = type("Env", (), {"process_exit_code": 0})()
+            start_listeners = getattr(
+                common.events.test_start,
+                "_listeners",
+                getattr(common.events.test_start, "_handlers", []),
+            )
+            listeners = getattr(
+                common.events.test_stop,
+                "_listeners",
+                getattr(common.events.test_stop, "_handlers", []),
+            )
+            before_start = len(start_listeners)
+            before_count = len(listeners)
+            prev_installed = rt._hooks_installed
+            rt._hooks_installed = False
+            try:
+                with (
+                    mock.patch.dict(
+                        os.environ,
+                        {
+                            "SCALE_LOAD_OUT": str(load_out),
+                            "SCALE_HANDOFF_OUT": str(bad_handoff),
+                        },
+                    ),
+                    mock.patch.object(
+                        rt.collector,
+                        "write_outputs",
+                        side_effect=OSError("disk full on handoff"),
+                    ),
+                ):
+                    rt.install_locust_hooks()
+                    added = listeners[before_count:]
+                    try:
+                        with self.assertRaises(OSError):
+                            added[0](fake_env)
+                    finally:
+                        del start_listeners[before_start:]
+                        del listeners[before_count:]
+            finally:
+                rt._hooks_installed = prev_installed
+            self.assertEqual(fake_env.process_exit_code, 1)
 
 
 if __name__ == "__main__":

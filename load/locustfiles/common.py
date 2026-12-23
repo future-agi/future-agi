@@ -1208,6 +1208,13 @@ class JourneyRuntime:
 
         def _on_test_stop(environment: Any, **_kwargs: Any) -> None:
             failures = self.run_stop_checks()
+            if failures:
+                print(
+                    f"scale_locust mandatory stop check failed ({self.journey}): {', '.join(failures)}",
+                    file=sys.stderr,
+                )
+                if environment is not None:
+                    environment.process_exit_code = 1
             load_out = os.getenv("SCALE_LOAD_OUT") or None
             handoff_out = os.getenv("SCALE_HANDOFF_OUT") or None
             if load_out:
@@ -1219,13 +1226,6 @@ class JourneyRuntime:
                     pathlib.Path(handoff_out),
                     self.collector.to_handoff_dict(failed_stop_checks=failures),
                 )
-            if failures:
-                print(
-                    f"scale_locust mandatory stop check failed ({self.journey}): {', '.join(failures)}",
-                    file=sys.stderr,
-                )
-                if environment is not None:
-                    environment.process_exit_code = 1
 
         events.test_start.add_listener(_on_test_start)
         events.test_stop.add_listener(_on_test_stop)

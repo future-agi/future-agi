@@ -1267,6 +1267,8 @@ class ScaleRunner:
                             _write_json_atomic(
                                 out_dir / "resources.json", partial_resources
                             )
+                    except PreemptedError:
+                        raise
                     except Exception as exc:  # noqa: BLE001
                         print(
                             f"scale_runner warning: failed to save partial resources: {exc}",
