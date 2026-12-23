@@ -179,9 +179,19 @@ export default function ScenariosStep({
   // on screen and show an inline retry.
   const loadFailed = pageData.isError || suiteQuery.isError;
   useOpenScenarioFromUrl(env?.id, setOpenRow);
-  const retryLoad = () => {
-    if (pageData.isError) pageData.refetch();
-    if (suiteQuery.isError) suiteQuery.refetch();
+  const retryLoad = () =>
+    Promise.all(
+      [pageData, suiteQuery]
+        .filter((query) => query.isError)
+        .map((query) => query.refetch()),
+    );
+  // Retrying a failed first load clears its error, and with no rows yet the tab
+  // would say the environment has no scenarios. The failure stays up instead.
+  const [retryingFirstLoad, setRetryingFirstLoad] = useState(false);
+  const retryFirstLoad = async () => {
+    setRetryingFirstLoad(true);
+    await retryLoad();
+    setRetryingFirstLoad(false);
   };
   // With every scenario archived the list is empty, but they can still be restored from it.
   const archivedCount = pageData.proofCounts?.archived ?? 0;
@@ -338,11 +348,22 @@ export default function ScenariosStep({
           onDismiss={imports.dismissBlockedHandoff}
         />
       ) : null}
-      {loadFailed && !pageData.rows.length ? (
+      {(loadFailed || retryingFirstLoad) && !pageData.rows.length ? (
         <EmptyState
           icon="solar:danger-triangle-linear"
           title="Couldn't load scenarios"
           body="Something went wrong loading this environment's scenarios. Try again."
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={retryingFirstLoad}
+              onClick={retryFirstLoad}
+            >
+              {retryingFirstLoad ? "Retrying…" : "Retry"}
+            </Button>
+          }
         />
       ) : !hasScenarios ? (
         <ScenariosEmptyState
@@ -366,7 +387,12 @@ export default function ScenariosStep({
                 severity="error"
                 sx={{ mb: 2, flexShrink: 0 }}
                 action={
-                  <Button variant="outlined" color="inherit" size="small" onClick={retryLoad}>
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    size="small"
+                    onClick={retryLoad}
+                  >
                     Retry
                   </Button>
                 }
