@@ -31,6 +31,7 @@ import {
   resumeErrorText,
   sandboxErrorText,
 } from "../lib/offerCopy";
+import { sandboxState } from "../lib/format";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
@@ -122,8 +123,9 @@ export default function DetailActions({ sandbox, onLeaving }) {
     fork.isPending ||
     quickSnapshot.isPending ||
     destroy.isPending;
-  const paused = sandbox.state === "active" && Boolean(sandbox.pausedAt);
-  const canFork = typeof api.fork === "function";
+  const paused = sandboxState(sandbox) === "paused";
+  // The server forks only a running or a hibernated sandbox.
+  const canFork = !paused && typeof api.fork === "function";
   const canSnapshot =
     sandbox.state === "active" && !paused && typeof api.snapshot === "function";
 
