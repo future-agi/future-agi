@@ -41,6 +41,12 @@ import { CONSOLE_BASE_PATH } from "./console-config";
 const FRAME_SELECTOR = '[data-testid="omega-embed-frame"]';
 // An organization owner or admin holds that role in every workspace.
 const ORG_WIDE_ROLES = new Set(["Owner", "Admin"]);
+// The list's own word for a role ("Workspace Member"), written as the workspace
+// context writes it ("workspace_member").
+const listedRole = (workspace) =>
+  typeof workspace.user_ws_role === "string"
+    ? workspace.user_ws_role.trim().toLowerCase().replace(/\s+/g, "_")
+    : "";
 const FORBIDDEN_STATUS = new Set([403, 404]);
 
 // Where the page lands: the Console route in view, or the Console home.
@@ -89,13 +95,15 @@ export function useHostWorkspaceMessages({
       frameWindow()?.postMessage(message, expectedOrigin);
     const refuse = (reason) => reply(workspaceSwitchResultMessage(reason));
 
-    // The role the person holds in a workspace, as far as this page knows it:
-    // the current one's from the workspace context, an organization owner's or
-    // admin's everywhere, and otherwise not known here (an empty string).
-    const roleIn = (current) => {
-      if (current) return latest.current.currentWorkspaceRole || "";
-      const orgRole = latest.current.currentOrganizationRole;
-      return ORG_WIDE_ROLES.has(orgRole) ? orgRole : "";
+    // The role the person holds in a workspace: the current one's from the
+    // workspace context, an organization owner's or admin's everywhere, and
+    // otherwise the one the server's list gives for that workspace.
+    const roleIn = (workspace, current) => {
+      const { currentWorkspaceRole, currentOrganizationRole } = latest.current;
+      if (current && currentWorkspaceRole) return currentWorkspaceRole;
+      if (ORG_WIDE_ROLES.has(currentOrganizationRole))
+        return currentOrganizationRole;
+      return listedRole(workspace);
     };
 
     const answerList = async () => {
@@ -110,8 +118,8 @@ export function useHostWorkspaceMessages({
         const current = workspace.id === currentId;
         return {
           id: workspace.id,
-          name: workspace.display_name || workspace.name || "",
-          role: roleIn(current),
+          name: workspace.display_name?.trim() || workspace.name,
+          role: roleIn(workspace, current),
           current,
         };
       });
