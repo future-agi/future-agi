@@ -10,6 +10,7 @@ import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { paths } from "src/routes/paths";
 import { isGatewayPageHidden } from "../../shell/page-status";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -61,8 +62,6 @@ import {
   virtualServerNames,
 } from "./toolCalls";
 import { PageLink } from "../../components/frame";
-
-const ROW_HEIGHT = 40;
 
 // The Key cell: the key's label (keyLabel), with the key id behind Copy key
 // reference; copying does not open the call.
@@ -531,7 +530,7 @@ function EnabledToolCallsTab({ gatewayId, download }) {
     );
   } else {
     const height = Math.min(
-      Math.max(ROW_HEIGHT * (rows.length || 6) + 42, 240),
+      Math.max(ROW_HEIGHT.twoLine * (rows.length || 6) + 42, 240),
       640,
     );
     body = (
@@ -553,6 +552,8 @@ function EnabledToolCallsTab({ gatewayId, download }) {
             getRowId={(params) => String(params.data.id)}
             onRowClicked={(event) => setOpenId(event.data.id)}
             rowStyle={{ cursor: "pointer" }}
+            // The outcome of a denied or held call has a second line.
+            rowHeight={ROW_HEIGHT.twoLine}
             height={height}
           />
         )}

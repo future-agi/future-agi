@@ -323,6 +323,7 @@ export default function OverviewTab({ gatewayId }) {
             )}
             {serverIds.map((id) => {
               const row = health[id];
+              const toolCount = getMCPServerToolCount(row);
               const verdict = serverHealth(row, configured[id], {
                 statusRead: !statusError,
               });
@@ -361,7 +362,12 @@ export default function OverviewTab({ gatewayId }) {
                       color="text.secondary"
                       sx={{ overflowWrap: "anywhere" }}
                     >
-                      {`${urlHost(configured[id]?.url)}${row ? ` · ${getMCPServerToolCount(row)} tools` : ""}`}
+                      {[
+                        urlHost(configured[id]?.url),
+                        toolCount != null && `${toolCount} tools`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </Typography>
                     {row?.last_error && (
                       <Typography
