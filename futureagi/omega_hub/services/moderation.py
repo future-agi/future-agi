@@ -279,14 +279,14 @@ def files_may_be_gone(publisher: Publisher) -> bool:
     return since is not None and timezone.now() - since >= timedelta(days=REMOVED_DAYS)
 
 
-def _last_removals(entries: list[Entry]) -> dict[str, dict]:
-    """What the audit log says about the latest removal of each entry."""
+def _last_removals(entries: list[Entry]) -> dict[str, AuditEvent]:
+    """The audit row of the latest removal of each entry."""
     rows = AuditEvent.objects.filter(
         target_type="entry",
         action="entry.removed",
         target_id__in=[str(entry.pk) for entry in entries],
     ).order_by("at")
-    return {row.target_id: row.data or {} for row in rows}
+    return {row.target_id: row for row in rows}
 
 
 def removed_by_suspension(publisher: Publisher) -> list[Entry]:
@@ -306,19 +306,25 @@ def removed_by_suspension(publisher: Publisher) -> list[Entry]:
     removals = _last_removals(entries)
 
     def ours(entry: Entry) -> bool:
-        removal = removals.get(str(entry.pk), {})
-        if "suspended" in removal:
-            return bool(removal["suspended"] == str(publisher.pk))
-        # Removed before the publisher was written down: the suspension gave its own words.
+        removal = removals.get(str(entry.pk))
+        if removal is None:
+            return False
+        if "suspended" in (removal.data or {}):
+            return bool(removal.data["suspended"] == str(publisher.pk))
+        # Removed before the mark was written down: the suspension gave its own words, and the
+        # entry was this publisher's then.
         words = (SUSPENSION_CATEGORY, publisher.suspended_reason)
-        return (entry.removed_category, entry.removed_note) == words
+        return (
+            removal.publisher_id == publisher.pk
+            and (entry.removed_category, entry.removed_note) == words
+        )
 
     return [entry for entry in entries if ours(entry)]
 
 
-def _was_unlisted(entry: Entry, removal: dict) -> bool:
+def _was_unlisted(entry: Entry, removal: AuditEvent) -> bool:
     """Whether the publisher had unlisted the entry when it was removed."""
-    was = removal.get("was")
+    was = (removal.data or {}).get("was")
     if was is not None:
         return bool(was == Entry.Status.UNLISTED)
     # Removed before the state was written down: unlisted, and nothing listed it again.
@@ -359,7 +365,7 @@ def unsuspend_publisher(
     if restore_entries:
         removals = _last_removals(entries)
         for entry in entries:
-            unlisted = _was_unlisted(entry, removals.get(str(entry.pk), {}))
+            unlisted = _was_unlisted(entry, removals[str(entry.pk)])
             restore_entry(user, entry, note)
             if unlisted:
                 unlist_entry(user, entry, "unlisted before the suspension")

@@ -58,6 +58,15 @@ def test_what_the_suspension_removed_comes_back_as_it_was(world):
     assert _row(world)["removedBySuspension"] == []
     _act(world, "suspend")
     assert set(_states().values()) == {"removed"}
+    marks = AuditEvent.objects.filter(action="entry.removed").order_by("at")
+    ours = str(Publisher.objects.get(handle="c-test").pk)
+    assert {
+        (row.data["ref"], row.data["was"], row.data["suspended"]) for row in marks
+    } == {
+        ("c-test/engineering-team", "listed", None),
+        ("c-test/first-agent", "listed", ours),
+        ("c-test/notes-plugin", "unlisted", ours),
+    }
     # Not the entry that was removed before for its own reason.
     assert _row(world)["removedBySuspension"] == ["first-agent", "notes-plugin"]
 
@@ -163,6 +172,21 @@ def test_an_entry_removed_for_its_own_reason_stays_removed(world):
 
 def test_also_for_a_suspension_from_before_the_marks(world, before_the_marks):
     _removed_for_its_own_reason_stays(world)
+
+
+def test_only_the_publisher_it_was_removed_from_counts(world, before_the_marks):
+    """Two suspensions can overlap and carry the same words."""
+    _three_entries(world)
+    _act(world, "suspend")
+    other = Publisher.objects.exclude(handle="c-test").first()
+    assert other is not None
+    Publisher.objects.filter(pk=other.pk).update(
+        suspended_at=timezone.now() - timedelta(days=1), suspended_reason=NOTE["note"]
+    )
+    Entry.objects.filter(name="first-agent").update(publisher=other)
+    other.refresh_from_db()
+    assert moderation.removed_by_suspension(other) == []
+    assert _row(world)["removedBySuspension"] == ["notes-plugin"]
 
 
 def test_entries_whose_files_may_be_gone_are_named_and_stay_removed(world):
