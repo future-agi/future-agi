@@ -1,14 +1,11 @@
 package models
 
 import (
-	"runtime"
+	"encoding/json"
 	"testing"
 )
 
 func TestRequestContextReleaseZerosMessagesThinkingIntent(t *testing.T) {
-	prev := runtime.GOMAXPROCS(1)
-	defer runtime.GOMAXPROCS(prev)
-
 	want := MessagesThinkingIntent{
 		Active:               true,
 		AskedLow:             true,
@@ -19,34 +16,37 @@ func TestRequestContextReleaseZerosMessagesThinkingIntent(t *testing.T) {
 
 	orig := AcquireRequestContext()
 	orig.MessagesThinkingIntent = want
+	orig.TranslationDrops = []string{"thinking_unsupported"}
+	orig.Request = &ChatCompletionRequest{
+		Model:          "gemini-3.8-flash",
+		TranslatedFrom: "anthropic",
+		Extra:          map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)},
+	}
+
 	cp := orig.CloneRequest()
 	if cp.MessagesThinkingIntent != want {
 		t.Fatalf("CloneRequest did not copy MessagesThinkingIntent: got %+v, want %+v", cp.MessagesThinkingIntent, want)
 	}
+
 	cp.Release()
-	orig.Release()
-
-	const maxAttempts = 64
-	reusedSame := false
-	for range maxAttempts {
-		rc := AcquireRequestContext()
-		rc.MessagesThinkingIntent = want
-		rc.Release()
-
-		reused := AcquireRequestContext()
-		if reused == rc {
-			reusedSame = true
-			if reused.MessagesThinkingIntent != (MessagesThinkingIntent{}) {
-				reused.Release()
-				t.Fatalf("reused RequestContext kept stale MessagesThinkingIntent: %+v", reused.MessagesThinkingIntent)
-			}
-		}
-		reused.Release()
-		if reusedSame {
-			break
-		}
+	if cp.MessagesThinkingIntent != (MessagesThinkingIntent{}) {
+		t.Fatalf("Release on clone kept stale MessagesThinkingIntent: %+v", cp.MessagesThinkingIntent)
 	}
-	if !reusedSame {
-		t.Fatalf("sync.Pool did not return the released RequestContext after %d attempts", maxAttempts)
+	if len(cp.TranslationDrops) != 0 {
+		t.Fatalf("Release on clone kept TranslationDrops: %v", cp.TranslationDrops)
+	}
+	if cp.Request != nil {
+		t.Fatalf("Release on clone kept Request: %+v", cp.Request)
+	}
+
+	orig.Release()
+	if orig.MessagesThinkingIntent != (MessagesThinkingIntent{}) {
+		t.Fatalf("Release on original kept stale MessagesThinkingIntent: %+v", orig.MessagesThinkingIntent)
+	}
+	if len(orig.TranslationDrops) != 0 {
+		t.Fatalf("Release on original kept TranslationDrops: %v", orig.TranslationDrops)
+	}
+	if orig.Request != nil {
+		t.Fatalf("Release on original kept Request: %+v", orig.Request)
 	}
 }

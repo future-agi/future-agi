@@ -8,7 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1064,17 +1064,33 @@ func TestAnthropicMessages_Gemini3OrgReasoningDisabled(t *testing.T) {
 	}
 }
 
+type capturedContextState struct {
+	rc              *models.RequestContext
+	intent          models.MessagesThinkingIntent
+	reasoningEffort string
+	drops           []string
+}
+
 type contextPointerRecorder struct {
-	mu   sync.Mutex
-	ptrs []*models.RequestContext
+	mu      sync.Mutex
+	records []capturedContextState
 }
 
 func (r *contextPointerRecorder) Name() string  { return "context-pointer-recorder" }
 func (r *contextPointerRecorder) Priority() int { return 1 }
 
 func (r *contextPointerRecorder) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	var effort string
+	if rc.Request != nil && rc.Request.Extra != nil {
+		effort = string(rc.Request.Extra["reasoning_effort"])
+	}
 	r.mu.Lock()
-	r.ptrs = append(r.ptrs, rc)
+	r.records = append(r.records, capturedContextState{
+		rc:              rc,
+		intent:          rc.MessagesThinkingIntent,
+		reasoningEffort: effort,
+		drops:           slices.Clone(rc.TranslationDrops),
+	})
 	r.mu.Unlock()
 	return pipeline.ResultContinue()
 }
@@ -1083,19 +1099,16 @@ func (r *contextPointerRecorder) ProcessResponse(_ context.Context, _ *models.Re
 	return pipeline.ResultContinue()
 }
 
-func (r *contextPointerRecorder) last() *models.RequestContext {
+func (r *contextPointerRecorder) last() capturedContextState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.ptrs) == 0 {
-		return nil
+	if len(r.records) == 0 {
+		return capturedContextState{}
 	}
-	return r.ptrs[len(r.ptrs)-1]
+	return r.records[len(r.records)-1]
 }
 
 func TestAnthropicMessages_Gemini3ContextPoolReuseCarriesNothingOver(t *testing.T) {
-	prev := runtime.GOMAXPROCS(1)
-	defer runtime.GOMAXPROCS(prev)
-
 	up := newGemini3TestUpstream(t, nil)
 	off := false
 	cfg := config.DefaultConfig()
@@ -1115,69 +1128,105 @@ func TestAnthropicMessages_Gemini3ContextPoolReuseCarriesNothingOver(t *testing.
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 
-	const maxAttempts = 64
-	lowPtrs := make(map[*models.RequestContext]bool)
-	reusedMessages := false
-	for range maxAttempts {
-		rec1 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"first"}]}`, nil)
-		if rec1.Code != http.StatusOK {
-			t.Fatalf("req1 status=%d body=%s", rec1.Code, rec1.Body.String())
+	assertReleasedZeroed := func(label string, rc *models.RequestContext) {
+		t.Helper()
+		if rc == nil {
+			t.Fatalf("%s: expected captured RequestContext pointer", label)
 		}
-		ptr1 := recorder.last()
-		if ptr1 != nil {
-			lowPtrs[ptr1] = true
+		if rc.MessagesThinkingIntent != (models.MessagesThinkingIntent{}) {
+			t.Fatalf("%s: released RequestContext kept MessagesThinkingIntent: %+v", label, rc.MessagesThinkingIntent)
 		}
-		reqs := up.snapshot()
-		lvl0, has0, _, _, _ := geminiThinkingDetails(reqs[len(reqs)-1].Body)
-		if !has0 || lvl0 != "low" {
-			t.Fatalf("req1 level=(%q,%v), want low", lvl0, has0)
+		if len(rc.TranslationDrops) != 0 {
+			t.Fatalf("%s: released RequestContext kept TranslationDrops: %v", label, rc.TranslationDrops)
 		}
-
-		rec2 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"second"}]}`, nil)
-		if rec2.Code != http.StatusOK {
-			t.Fatalf("req2 status=%d body=%s", rec2.Code, rec2.Body.String())
+		if rc.Request != nil {
+			t.Fatalf("%s: released RequestContext kept Request: %+v", label, rc.Request)
 		}
-		ptr2 := recorder.last()
-		if ptr2 != nil && lowPtrs[ptr2] {
-			reusedMessages = true
-			reqs = up.snapshot()
-			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[len(reqs)-1].Body); hasCfg1 || has1 {
-				t.Fatalf("reused Messages context carried over thinkingConfig: %v", reqs[len(reqs)-1].Body)
-			}
-			break
+		if rc.Inspection != nil {
+			t.Fatalf("%s: released RequestContext kept Inspection", label)
 		}
 	}
-	if !reusedMessages {
-		t.Fatalf("pool did not reuse a RequestContext across Messages calls in %d attempts", maxAttempts)
+
+	rec1 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"first"}]}`, nil)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("low req status=%d body=%s", rec1.Code, rec1.Body.String())
+	}
+	cap1 := recorder.last()
+	if !cap1.intent.Active || !cap1.intent.AskedLow || cap1.intent.SentThinking {
+		t.Fatalf("low req intent during call=%+v, want Active=true AskedLow=true SentThinking=false", cap1.intent)
+	}
+	if cap1.reasoningEffort != `"low"` {
+		t.Fatalf("low req reasoning_effort during call=%q, want \"low\"", cap1.reasoningEffort)
+	}
+	assertReleasedZeroed("after low call", cap1.rc)
+
+	reqs := up.snapshot()
+	lvl0, has0, _, _, _ := geminiThinkingDetails(reqs[len(reqs)-1].Body)
+	if !has0 || lvl0 != "low" {
+		t.Fatalf("low req upstream level=(%q,%v), want low", lvl0, has0)
 	}
 
-	lowPtrs = make(map[*models.RequestContext]bool)
-	reusedChat := false
-	for range maxAttempts {
-		rec1 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"first"}]}`, nil)
-		if rec1.Code != http.StatusOK {
-			t.Fatalf("messages status=%d body=%s", rec1.Code, rec1.Body.String())
-		}
-		ptr1 := recorder.last()
-		if ptr1 != nil {
-			lowPtrs[ptr1] = true
-		}
-
-		rec2 := g3PostChat(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"third"}]}`, nil)
-		if rec2.Code != http.StatusOK {
-			t.Fatalf("chat status=%d body=%s", rec2.Code, rec2.Body.String())
-		}
-		ptr2 := recorder.last()
-		if ptr2 != nil && lowPtrs[ptr2] {
-			reusedChat = true
-			reqs := up.snapshot()
-			if _, has2, _, _, hasCfg2 := geminiThinkingDetails(reqs[len(reqs)-1].Body); hasCfg2 || has2 {
-				t.Fatalf("reused Chat context carried over thinkingConfig: %v", reqs[len(reqs)-1].Body)
-			}
-			break
-		}
+	rec2 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"output_config":{"effort":"low"},"thinking":{"type":"enabled","budget_tokens":2048},"messages":[{"role":"user","content":"with thinking"}]}`, nil)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("low+thinking status=%d body=%s", rec2.Code, rec2.Body.String())
 	}
-	if !reusedChat {
-		t.Fatalf("pool did not reuse a RequestContext from Messages to Chat in %d attempts", maxAttempts)
+	cap2 := recorder.last()
+	if !cap2.intent.Active || !cap2.intent.AskedLow || !cap2.intent.SentThinking {
+		t.Fatalf("low+thinking intent during call=%+v, want Active=true AskedLow=true SentThinking=true", cap2.intent)
+	}
+	if cap2.reasoningEffort != `"low"` || !slices.Contains(cap2.drops, "thinking_unsupported") {
+		t.Fatalf("low+thinking during call: effort=%q drops=%v, want \"low\" and thinking_unsupported", cap2.reasoningEffort, cap2.drops)
+	}
+	assertReleasedZeroed("after low+thinking call", cap2.rc)
+
+	direct := models.AcquireRequestContext()
+	direct.MessagesThinkingIntent = models.MessagesThinkingIntent{
+		Active:               true,
+		AskedLow:             true,
+		SentThinking:         true,
+		NonGemini3Level:      "high",
+		FirstHadThinkingDrop: true,
+	}
+	direct.TranslationDrops = []string{"thinking_unsupported"}
+	direct.Request = &models.ChatCompletionRequest{
+		Model:          "gemini-3.8-flash",
+		TranslatedFrom: "anthropic",
+		Extra:          map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)},
+	}
+	direct.Release()
+	assertReleasedZeroed("after direct Release", direct)
+
+	freshMessages := &models.ChatCompletionRequest{Model: "gemini-3.8-flash", TranslatedFrom: "anthropic"}
+	if settleMessagesThinkingForAttempt(direct, freshMessages) {
+		t.Fatalf("settleMessagesThinkingForAttempt reported change on released context for Messages request")
+	}
+	if _, exists := freshMessages.Extra["reasoning_effort"]; exists || len(direct.TranslationDrops) != 0 {
+		t.Fatalf("released context mutated fresh Messages request: extra=%v drops=%v", freshMessages.Extra, direct.TranslationDrops)
+	}
+
+	freshChat := &models.ChatCompletionRequest{Model: "gemini-3.8-flash"}
+	if settleMessagesThinkingForAttempt(direct, freshChat) {
+		t.Fatalf("settleMessagesThinkingForAttempt reported change on released context for Chat request")
+	}
+	if _, exists := freshChat.Extra["reasoning_effort"]; exists || len(direct.TranslationDrops) != 0 {
+		t.Fatalf("released context mutated fresh Chat request: extra=%v drops=%v", freshChat.Extra, direct.TranslationDrops)
+	}
+
+	rec3 := g3PostMessages(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"plain messages"}]}`, nil)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("plain messages status=%d body=%s", rec3.Code, rec3.Body.String())
+	}
+	reqs = up.snapshot()
+	if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[len(reqs)-1].Body); hasCfg1 || has1 {
+		t.Fatalf("follow-up Messages call carried over thinkingConfig: %v", reqs[len(reqs)-1].Body)
+	}
+
+	rec4 := g3PostChat(srv, `{"model":"gemini-3.8-flash","max_tokens":64,"messages":[{"role":"user","content":"plain chat"}]}`, nil)
+	if rec4.Code != http.StatusOK {
+		t.Fatalf("plain chat status=%d body=%s", rec4.Code, rec4.Body.String())
+	}
+	reqs = up.snapshot()
+	if _, has2, _, _, hasCfg2 := geminiThinkingDetails(reqs[len(reqs)-1].Body); hasCfg2 || has2 {
+		t.Fatalf("follow-up Chat call carried over thinkingConfig: %v", reqs[len(reqs)-1].Body)
 	}
 }

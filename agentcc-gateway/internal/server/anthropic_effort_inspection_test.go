@@ -36,13 +36,26 @@ type inspectedAdmissionRecord struct {
 }
 
 type inspectedAdmissionProbe struct {
-	mu      sync.Mutex
-	records []inspectedAdmissionRecord
-	reject  func(rc *models.RequestContext) *models.APIError
+	name     string
+	priority int
+	mu       sync.Mutex
+	records  []inspectedAdmissionRecord
+	reject   func(rc *models.RequestContext) *models.APIError
 }
 
-func (p *inspectedAdmissionProbe) Name() string  { return "inspected-admission-probe" }
-func (p *inspectedAdmissionProbe) Priority() int { return 55 }
+func (p *inspectedAdmissionProbe) Name() string {
+	if p.name != "" {
+		return p.name
+	}
+	return "inspected-admission-probe"
+}
+
+func (p *inspectedAdmissionProbe) Priority() int {
+	if p.priority != 0 {
+		return p.priority
+	}
+	return 55
+}
 func (p *inspectedAdmissionProbe) ProcessRequest(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
 	return pipeline.ResultContinue()
 }
@@ -127,6 +140,7 @@ func TestCompleteTextRequest_MessagesReasoningEffort(t *testing.T) {
 
 type inspectedEffortOpts struct {
 	configure   func(cfg *config.Config)
+	preProbe    *inspectedAdmissionProbe
 	probe       *inspectedAdmissionProbe
 	fullPlugins bool
 	denyExpr    string
@@ -205,6 +219,9 @@ func newInspectedEffortServer(t *testing.T, opts inspectedEffortOpts) *Server {
 		plugins = append(plugins, rl, vp, cp, grPlugin, bp, cost)
 	} else {
 		plugins = append(plugins, grPlugin)
+	}
+	if opts.preProbe != nil {
+		plugins = append(plugins, opts.preProbe)
 	}
 	if opts.probe != nil {
 		plugins = append(plugins, opts.probe)
@@ -435,8 +452,10 @@ func TestAnthropicMessages_EffortMatchesInspectedRequest(t *testing.T) {
 		t.Run(fmt.Sprintf("failover_to_gemini3_call_count_matches_replies/stream=%v", stream), func(t *testing.T) {
 			oaiUp := newOpenAITestUpstream(t, func(string, int) bool { return true })
 			gemUp := newGemini3TestUpstream(t, nil)
+			probe := &inspectedAdmissionProbe{}
 			off := false
 			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				probe: probe,
 				configure: func(cfg *config.Config) {
 					cfg.Providers["openai-primary"] = config.ProviderConfig{
 						BaseURL:      oaiUp.srv.URL + "/v1",
@@ -480,14 +499,29 @@ func TestAnthropicMessages_EffortMatchesInspectedRequest(t *testing.T) {
 			if !hasLvl || lvl != "low" || inc {
 				t.Fatalf("failover thinking=(%q,%v) includeThoughts=%v, want low without summaries", lvl, hasLvl, inc)
 			}
+			recs := probe.snapshot()
+			found := false
+			for _, r := range recs {
+				if r.Model == "gemini-3.8-flash" {
+					found = true
+					if r.ReasoningEffort != `"low"` || !r.Complete {
+						t.Fatalf("inspected failover request = %+v, want reasoning_effort=\"low\" and Complete=true", r)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("expected inspected failover record for gemini-3.8-flash, got %+v", recs)
+			}
 		})
 
 		t.Run(fmt.Sprintf("failover_refusal_stops_before_backup_call/stream=%v", stream), func(t *testing.T) {
 			oaiUp := newOpenAITestUpstream(t, func(string, int) bool { return true })
 			gemUp := newGemini3TestUpstream(t, nil)
+			preProbe := &inspectedAdmissionProbe{name: "pre-admission-probe", priority: 30}
 			probe := &inspectedAdmissionProbe{}
 			off := false
 			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				preProbe: preProbe,
 				probe:    probe,
 				denyExpr: `request.model == "gemini-3.8-flash"`,
 				configure: func(cfg *config.Config) {
@@ -544,11 +578,184 @@ func TestAnthropicMessages_EffortMatchesInspectedRequest(t *testing.T) {
 			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "content_blocked") || len(gemReqs) != released || len(gemReqs) != 0 {
 				t.Fatalf("failover refusal status=%d backup_calls=%d released=%d body=%s", rec.Code, len(gemReqs), released, rec.Body.String())
 			}
-			if cb := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get("vertex-backup"); cb != nil && cb.State() != routing.StateClosed {
-				t.Fatalf("backup breaker state=%v, want closed (no failure recorded)", cb.State())
+			for _, key := range []string{
+				"vertex-backup",
+				routing.BreakerKey("vertex-backup", "gemini-3.8-flash", ""),
+				routing.BreakerKey("vertex-backup", "gpt-4o", ""),
+			} {
+				if cb := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get(key); cb != nil && (cb.State() != routing.StateClosed || cb.Refusing()) {
+					t.Fatalf("backup breaker %q state=%v refusing=%v, want closed (no failure recorded)", key, cb.State(), cb.Refusing())
+				}
 			}
 			if h := srv.handlers.healthMonitor.GetHealth("vertex-backup"); h.RequestCount != 0 || h.ErrorCount != 0 {
 				t.Fatalf("backup health=%+v, want zero requests and zero errors", h)
+			}
+			preRecs := preProbe.snapshot()
+			backupEvals := 0
+			for _, r := range preRecs {
+				if r.Model == "gemini-3.8-flash" {
+					backupEvals++
+					if r.ReasoningEffort != `"low"` || !r.Complete {
+						t.Fatalf("pre-check failover record = %+v, want reasoning_effort=\"low\" and Complete=true", r)
+					}
+				}
+			}
+			if backupEvals != 1 {
+				t.Fatalf("backup inspection evaluations=%d, want 1 (no retry loop); records=%+v", backupEvals, preRecs)
+			}
+			if got := len(probe.snapshot()); got != 0 {
+				t.Fatalf("expected re-inspection to stop before post-check probe (no retry loop), got %d probe calls", got)
+			}
+		})
+
+		t.Run(fmt.Sprintf("failover_from_gemini3_low_to_other_family_re_inspects_removal/stream=%v", stream), func(t *testing.T) {
+			gemUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			oaiUp := newOpenAITestUpstream(t, nil)
+			probe := &inspectedAdmissionProbe{}
+			off := false
+			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				probe: probe,
+				configure: func(cfg *config.Config) {
+					cfg.Providers["vertex-primary"] = config.ProviderConfig{
+						BaseURL:      gemUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Providers["openai-backup"] = config.ProviderConfig{
+						BaseURL:      oaiUp.srv.URL + "/v1",
+						APIKey:       "test-key",
+						APIFormat:    "openai",
+						Models:       []string{"gpt-4o"},
+						AutoDiscover: &off,
+					}
+					cfg.Routing.Failover = config.FailoverConfig{
+						Enabled:       true,
+						MaxAttempts:   2,
+						OnStatusCodes: []int{503},
+					}
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+						"gemini-3.8-flash": {
+							{Provider: "vertex-primary", Priority: 1},
+							{Provider: "openai-backup", Priority: 2, ModelOverride: "gpt-4o"},
+						},
+					}
+				},
+			})
+
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hello"}]}`, stream)
+			rec := g3PostMessages(srv, body, hdrs)
+			released := 0
+			if rec.Code == http.StatusOK && (!stream || strings.Contains(rec.Body.String(), "event: message_stop")) {
+				released = 1
+			}
+			oaiReqs := oaiUp.snapshot()
+			if len(oaiReqs) != released || released != 1 {
+				t.Fatalf("failover removal status=%d backup_calls=%d released=%d body=%s", rec.Code, len(oaiReqs), released, rec.Body.String())
+			}
+			if eff, exists := oaiReqs[0].Body["reasoning_effort"]; exists {
+				t.Fatalf("backup provider received unexpected reasoning_effort=%v", eff)
+			}
+			recs := probe.snapshot()
+			found := false
+			for _, r := range recs {
+				if r.Model == "gpt-4o" {
+					found = true
+					if r.ReasoningEffort != "" || !r.Complete {
+						t.Fatalf("inspected failover removal record = %+v, want empty reasoning_effort and Complete=true", r)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("expected inspected failover record for gpt-4o after effort removal, got %+v", recs)
+			}
+		})
+
+		t.Run(fmt.Sprintf("failover_from_gemini3_low_to_other_family_refusal_stops_before_backup/stream=%v", stream), func(t *testing.T) {
+			gemUp := newGemini3TestUpstream(t, func(string, int) bool { return true })
+			oaiUp := newOpenAITestUpstream(t, nil)
+			preProbe := &inspectedAdmissionProbe{name: "pre-admission-probe", priority: 30}
+			probe := &inspectedAdmissionProbe{}
+			off := false
+			srv := newInspectedEffortServer(t, inspectedEffortOpts{
+				preProbe: preProbe,
+				probe:    probe,
+				denyExpr: `request.model == "gpt-4o"`,
+				configure: func(cfg *config.Config) {
+					cfg.Providers["vertex-primary"] = config.ProviderConfig{
+						BaseURL:      gemUp.srv.URL,
+						APIKey:       "test-key",
+						APIFormat:    "gemini",
+						Models:       []string{"gemini-3.8-flash"},
+						AutoDiscover: &off,
+					}
+					cfg.Providers["openai-backup"] = config.ProviderConfig{
+						BaseURL:      oaiUp.srv.URL + "/v1",
+						APIKey:       "test-key",
+						APIFormat:    "openai",
+						Models:       []string{"gpt-4o"},
+						AutoDiscover: &off,
+					}
+					cfg.Routing.Failover = config.FailoverConfig{
+						Enabled:       true,
+						MaxAttempts:   2,
+						OnStatusCodes: []int{503},
+					}
+					cfg.Routing.Retry = config.RetryConfig{
+						Enabled:       true,
+						MaxRetries:    2,
+						InitialDelay:  time.Millisecond,
+						MaxDelay:      2 * time.Millisecond,
+						Multiplier:    1,
+						OnStatusCodes: []int{403, 503},
+					}
+					cfg.Routing.CircuitBreaker = config.CircuitBreakerConfig{
+						Enabled:          true,
+						FailureThreshold: 1,
+						SuccessThreshold: 1,
+						Cooldown:         time.Minute,
+						OnStatusCodes:    []int{403, 503},
+					}
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+						"gemini-3.8-flash": {
+							{Provider: "vertex-primary", Priority: 1},
+							{Provider: "openai-backup", Priority: 2, ModelOverride: "gpt-4o"},
+						},
+					}
+				},
+			})
+
+			body := fmt.Sprintf(`{"model":"gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hello"}]}`, stream)
+			rec := g3PostMessages(srv, body, hdrs)
+			oaiReqs := oaiUp.snapshot()
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "content_blocked") || len(oaiReqs) != 0 {
+				t.Fatalf("failover removal refusal status=%d backup_calls=%d body=%s", rec.Code, len(oaiReqs), rec.Body.String())
+			}
+			for _, key := range []string{
+				"openai-backup",
+				routing.BreakerKey("openai-backup", "gpt-4o", ""),
+				routing.BreakerKey("openai-backup", "gemini-3.8-flash", ""),
+			} {
+				if cb := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get(key); cb != nil && (cb.State() != routing.StateClosed || cb.Refusing()) {
+					t.Fatalf("backup breaker %q state=%v refusing=%v, want closed (no failure recorded)", key, cb.State(), cb.Refusing())
+				}
+			}
+			if h := srv.handlers.healthMonitor.GetHealth("openai-backup"); h.RequestCount != 0 || h.ErrorCount != 0 {
+				t.Fatalf("backup health=%+v, want zero requests and zero errors", h)
+			}
+			preRecs := preProbe.snapshot()
+			backupEvals := 0
+			for _, r := range preRecs {
+				if r.Model == "gpt-4o" {
+					backupEvals++
+					if r.ReasoningEffort != "" || !r.Complete {
+						t.Fatalf("pre-check failover removal record = %+v, want empty reasoning_effort and Complete=true", r)
+					}
+				}
+			}
+			if backupEvals != 1 {
+				t.Fatalf("backup inspection evaluations=%d, want 1 (no retry loop); records=%+v", backupEvals, preRecs)
 			}
 			if got := len(probe.snapshot()); got != 0 {
 				t.Fatalf("expected re-inspection to stop before post-check probe (no retry loop), got %d probe calls", got)

@@ -1003,6 +1003,15 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 
 // ─── Translation-path helpers ─────────────────────────────────────────────────
 
+func (h *Handlers) settleMessagesThinkingForDispatch(ctx context.Context, rc *models.RequestContext) error {
+	if settleMessagesThinkingForAttempt(rc, rc.Request) {
+		if inspErr := h.reAdmitChangedInspection(ctx, rc); inspErr != nil {
+			return routing.RejectDispatch(inspErr)
+		}
+	}
+	return nil
+}
+
 func settleMessagesThinkingForAttempt(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
 	if rc == nil || req == nil || !rc.MessagesThinkingIntent.Active {
 		return false
