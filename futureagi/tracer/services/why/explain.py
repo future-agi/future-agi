@@ -108,6 +108,9 @@ STRONG_SHARE = 0.6
 LEADS_SHARE = 0.15
 # change_points draws the normal band at mean ± 2 sd.
 BAND_SD = 2.0
+# A rate's normal range as wide as this, in points of 100, holds nearly any
+# value: it is not shown as a range, and no value is set against it.
+WIDE_RANGE = 75.0
 # Series units whose values are never below zero: rates, latency, cost,
 # counts and scores. Any other unit ("" when it is not known) is left as is.
 NON_NEGATIVE_UNITS = frozenset({"%", "ms", "USD", "spans", "count", "score"})
@@ -412,6 +415,14 @@ def bounded(band: dict | None, unit: str) -> dict | None:
     if unit == "%" and _finite(held.get("hi")):
         held["hi"] = min(100.0, float(held["hi"]))
     return held
+
+
+def says_nothing(band: dict | None, unit: str) -> bool:
+    """Whether a rate's normal range, held to 0 and 100, covers so much of
+    them that any value would sit inside it: "3.6% to 100%" is no range."""
+    held = bounded(band, unit) or {}
+    lo, hi = held.get("lo"), held.get("hi")
+    return unit == "%" and _finite(lo) and _finite(hi) and hi - lo >= WIDE_RANGE
 
 
 def _tangled(
@@ -945,6 +956,16 @@ def _inside_range(metric, at, band, unit, method, bucket) -> str:
     return f"{name} on {_day(at)} is inside its normal range{weekday}, {limits}."
 
 
+def _too_wide(metric: str, bucket: str) -> str:
+    """Normal ups and downs of a rate whose own range says nothing
+    (``says_nothing``): why there is none to set the last point against."""
+    name = f"{metric[:1].upper()}{metric[1:]}"
+    return (
+        f"{name} swings too widely from {bucket} to {bucket} to have a normal "
+        "range, and no lasting change stands out."
+    )
+
+
 def _verdict(
     kind,
     leads,
@@ -1190,6 +1211,7 @@ def explain(
     mix: dict | None = None,
     stretch: tuple[datetime, datetime] | None = None,
     units: str = "sessions",
+    latest_at: datetime | None = None,
 ) -> dict:
     """``{family, verdict, cause_event_id, confidence, confidence_capped_by,
     odds, replay_confirmed, checks, sources, waterfall}`` for one change.
@@ -1215,7 +1237,8 @@ def explain(
 
     ``bucket`` is ``hour`` or ``day``; ``metric`` names the metric in the text;
     ``latest``, the last value, is read against the normal band when there is
-    no break; ``last_change`` maps a lane to its last change before the
+    no break, and ``latest_at`` is its time when it is not the last point's
+    (a rate's last day of enough rows); ``last_change`` maps a lane to its last change before the
     window. ``confidence_capped_by`` lists the lanes not checked that hold a
     "Likely" verdict there. A change after the onset's bucket is never the
     cause: it is ``not_it`` when its comparison rules it out, else ``after``.
@@ -1380,7 +1403,8 @@ def explain(
         fits,
         roles,
         parts,
-        at,
+        # With no change, the day named is the one set against the range.
+        latest_at if noise and latest_at is not None else at,
         delta,
         metric,
         band,
@@ -1411,6 +1435,10 @@ def explain(
         )
         chance = None if few else _chance(p)
         family = None if few else family
+    elif noise and change.get("wide"):
+        sentence = _too_wide(metric, bucket)
+        verdict["sentence"] = sentence
+        checks[0].update(state=NOT_APPLICABLE, text=sentence)
     return {
         "family": family,
         "verdict": verdict,

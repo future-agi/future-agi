@@ -111,7 +111,7 @@ export async function fetchExplanation(explanationId, signal, config = {}) {
     }),
     { ...config, signal },
   );
-  return response?.data?.result ?? null;
+  return withRangeThatSays(response?.data?.result ?? null);
 }
 
 export function useWhyExplanation(explanationId, { enabled = true } = {}) {
@@ -719,6 +719,50 @@ export function heldRange(lo, hi, unit) {
     hi: isNumber(hi) && unit === "%" ? Math.min(100, hi) : hi,
   };
 }
+
+// A rate's normal range this wide, in points of 100, holds nearly any value
+// (the server's WIDE_RANGE).
+const WIDE_RANGE = 75;
+const NO_RANGE = { lo: null, hi: null, method: "none" };
+
+/**
+ * An explanation as the pages read it: one saved with a rate's normal range
+ * that says nothing ("3.6% to 100%") reads as the server saves such a run
+ * now, with no range, no chance of noise worked out from it, and `wide` for
+ * why there is none. Any other is returned as it is.
+ */
+export function withRangeThatSays(explanation) {
+  const result = explanation?.result;
+  const band = result?.change?.normal_band;
+  if (unitOf(result) !== "%" || !isNumber(band?.lo) || !isNumber(band?.hi)) {
+    return explanation;
+  }
+  const { lo, hi } = heldRange(band.lo, band.hi, "%");
+  if (hi - lo < WIDE_RANGE) return explanation;
+  const change = { ...result.change, normal_band: NO_RANGE, wide: true };
+  const read = { ...result, change };
+  if (result.verdict?.kind === "noise") {
+    read.odds = null;
+    read.verdict = {
+      ...result.verdict,
+      headline: NOISE_HEADLINE,
+      sentence:
+        "It swings too widely to have a normal range, and no lasting change stands out.",
+    };
+  }
+  return { ...explanation, result: read };
+}
+
+// A rate read from fewer rows than this says little: one session is 0% or
+// 100% (the server's FEW_ROWS).
+export const FEW_ROWS = 5;
+
+/**
+ * Whether a point of a daily rate was read from too few rows to be drawn as
+ * that day's level. Any other unit's day is what it is, however few.
+ */
+export const isThinDay = (point, unit) =>
+  unit === "%" && isNumber(point?.n) && point.n < FEW_ROWS;
 
 /**
  * A range in the unit: "85%–87%", or "−4 to 5" when it starts below zero,
@@ -1689,6 +1733,8 @@ const toNumber = (text) => Number(String(text).replace(/,/g, ""));
 // the design does.
 const NOISE_HEADLINE = "Not a real change";
 const INSIDE_RANGE = "Inside the normal range";
+/** Normal ups and downs of a rate too wide-ranging to have a range. */
+export const NO_LASTING_CHANGE = "No lasting change";
 const NOT_SURE = "Not sure yet";
 // A change new kinds of requests caused, as the headline names it.
 const NEW_REQUEST = "New request: ";
@@ -1742,6 +1788,9 @@ function designHeadline(result, text, bucket) {
   ) {
     return INSIDE_RANGE;
   }
+  if (kind === "noise" && text === NOISE_HEADLINE && result?.change?.wide) {
+    return NO_LASTING_CHANGE;
+  }
   if ((kind === "unknown" || kind === "timing") && text === NOT_SURE) {
     // Changes that fit by timing only: no same-days comparison read them.
     const unread = (event) => !comparisonFor(result, event?.id);
@@ -1764,7 +1813,8 @@ function designHeadline(result, text, bucket) {
  * causes read as their share of the change, "Prompt v2.4 · explains 97%",
  * and their points ("30 of 31 points") move to the ⓘ; one new kinds of
  * requests caused starts "New request: ". Normal ups and downs read
- * "Inside the normal range"; "Not sure yet" counts the changes that fit by
+ * "Inside the normal range", or "No lasting change" with no range that says
+ * anything; "Not sure yet" counts the changes that fit by
  * timing ("Not sure yet · 2 changes fit by timing"); changes that landed
  * together are named with the change they made together ("Prompt v5.1 +
  * Long-run routing · +22% together"). Any other headline shows as the

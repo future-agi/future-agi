@@ -19,6 +19,7 @@ import {
   formatPair,
   formatValue,
   formatWhen,
+  isThinDay,
   metricLabel,
   originText,
   shouldRetry,
@@ -693,10 +694,18 @@ function stepOf(points) {
  */
 export function sparkModel(result) {
   const raw = Array.isArray(result?.series?.points) ? result.series.points : [];
-  const points = raw
-    .map((p) => ({ t: timeOf(p?.t), v: p?.value }))
+  const unit = unitOf(result);
+  const all = raw
+    .map((p) => ({ t: timeOf(p?.t), v: p?.value, thin: isThinDay(p, unit) }))
     .filter((p) => p.t !== null && isNumber(p.v))
     .sort((a, b) => a.t - b.t);
+  const daily = all.every(
+    (p, i) => startsDay(p.t) && (i === 0 || p.t - all[i - 1].t >= DAY_MS),
+  );
+  // A rate's day of a few sessions is a gap, not a swing to 0% or 100%,
+  // unless hardly any other day is left to draw.
+  const settled = daily ? all.filter((p) => !p.thin) : all;
+  const points = settled.length < 2 ? all : settled;
   if (points.length < 2) return null;
   let lo = points[0].v;
   let hi = lo;
@@ -710,9 +719,6 @@ export function sparkModel(result) {
   }
   const first = points[0].t;
   const last = points[points.length - 1].t;
-  const daily = points.every(
-    (p, i) => startsDay(p.t) && (i === 0 || p.t - points[i - 1].t >= DAY_MS),
-  );
   const width = daily ? last - first + DAY_MS : last - first || 1;
   const xOf = (t) => (t - first) / width;
   const yOf = (p) => 1 - (p.v - lo) / (hi - lo);

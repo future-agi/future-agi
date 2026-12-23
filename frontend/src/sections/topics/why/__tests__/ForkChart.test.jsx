@@ -34,7 +34,14 @@ import ForkChart, {
   withCounterfactual,
   withReference,
 } from "../ForkChart";
-import { countWords, formatValue, mixLevelDigits } from "../whyApi";
+import {
+  countWords,
+  formatValue,
+  headlineOf,
+  mixLevelDigits,
+  oddsTiles,
+  withRangeThatSays,
+} from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 
 // The fixture's series runs Nov 23 to Nov 26 (72 hours); the onset is 46
@@ -1348,6 +1355,100 @@ describe("ForkChart", () => {
     expect(
       screen.getByRole("img", { name: /Nov 26, 00:00 UTC: 61%$/ }),
     ).toBeInTheDocument();
+  });
+
+  // One session reads 0% or 100%: such a day is a ring of its own, and the
+  // line and the last day's dot are those of the days with enough.
+  it("marks a rate's day of a few sessions instead of drawing it as a level", () => {
+    const DAY = 24 * 3600 * 1000;
+    const base = noise();
+    const levels = [
+      ["21", 60, 40],
+      ["22", 0, 2],
+      ["23", 64, 40],
+      ["24", 62, 5],
+      ["25", 100, 1],
+    ];
+    const result = {
+      ...base,
+      series: {
+        unit: "%",
+        points: levels.map(([d, value, n]) => ({
+          t: `2026-11-${d}T00:00:00+00:00`,
+          value,
+          n,
+        })),
+      },
+    };
+    const metric = { type: "topic_measure", unit: "sessions" };
+    const model = forkChartModel(result, { bucket: "day", metric });
+    const line = model.path.filter((p, i) => i % 2 === 0);
+    expect(line.map((p) => p.y)).toEqual([60, null, 64, 62, null]);
+    expect(model.to).toBe(at(26));
+    expect(model.lastPoint).toEqual({ x: at(25), y: 62 });
+    expect(readoutAt(model, at(25) + DAY / 2, "%").rows.slice(0, 2)).toEqual([
+      { key: "overall", label: "Overall", text: "100%" },
+      { key: "thin", label: "Too few to read", text: "1 session" },
+    ]);
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} bucket="day" metric={metric} />
+      </ThemeProvider>,
+    );
+    const { points } = state.apex.at(-1).options.annotations;
+    expect(points.map((p) => [p.x, p.y])).toEqual([
+      [at(22) + DAY / 2, 0],
+      [at(25) + DAY / 2, 100],
+      [at(25), 62],
+    ]);
+    // The axis still holds the rings.
+    expect(state.apex.at(-1).options.yaxis).toMatchObject({ min: 0, max: 100 });
+    expect(screen.getByTestId("why-thin-legend")).toHaveTextContent(
+      "Days of fewer than 5 sessions: too few to read",
+    );
+    // An hourly rate, and any count or cost, keeps every point.
+    expect(forkChartModel(result, { bucket: "hour" }).thinDays).toEqual([]);
+    const usd = { ...result, series: { ...result.series, unit: "USD" } };
+    expect(forkChartModel(usd, { bucket: "day" }).thinDays).toEqual([]);
+  });
+
+  it("draws no range that nearly any value sits in, and says why", () => {
+    const base = noise();
+    const wide = withRangeThatSays({
+      result: {
+        ...base,
+        odds: { bucket: "1 in 10", lo: 3.6, hi: 100, inside: true },
+        verdict: {
+          kind: "noise",
+          headline: "Not a real change",
+          sentence: "It is inside its normal range, 3.6% to 100%.",
+        },
+        change: {
+          ...base.change,
+          normal_band: { lo: 3.6, hi: 109.7, method: "before_change" },
+        },
+      },
+    }).result;
+    expect(forkChartModel(wide, { bucket: "day" }).band).toBeNull();
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={wide} bucket="day" />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByTestId("why-band-legend")).toBeNull();
+    expect(screen.getByTestId("why-no-range")).toHaveTextContent(
+      "No normal range: it swings too widely from day to day",
+    );
+    expect(headlineOf(wide).text).toBe("No lasting change");
+    expect(oddsTiles(wide)).toEqual([]);
+    expect(wide.verdict.sentence).not.toMatch(/3\.6/);
+    // A range that says something, and any other unit's, stays.
+    const kept = { result: noise() };
+    expect(withRangeThatSays(kept)).toBe(kept);
+    const cost = {
+      result: { ...wide, series: { ...base.series, unit: "USD" } },
+    };
+    expect(withRangeThatSays(cost)).toBe(cost);
   });
 
   it("writes the axis's days as the page does", () => {

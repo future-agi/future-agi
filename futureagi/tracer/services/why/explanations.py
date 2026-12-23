@@ -595,7 +595,10 @@ def _across_release(
         key=lambda point: point["t"],
     )
     same_weekday = compare.get("baseline") == SAME_WEEKDAY
-    change = change_points.split_at(closed, at, same_weekday=same_weekday)
+    change = change_points.split_at(
+        closed, at, same_weekday=same_weekday, fewest=_fewest(unit)
+    )
+    change = _with_range(change, unit)
     change["sides"] = {
         name: {
             "start": lo,
@@ -680,8 +683,30 @@ def _topic_change(explanation, metric, start, at, end, closed) -> dict:
     after = topic_series.level(explanation.project, topic, at, end)
     moved, p = topic_series.moved(topic, before, after)
     timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
-    found: dict = change_points.level_split(timed, before, after, moved=moved, p=p)
+    found: dict = change_points.level_split(
+        timed,
+        before,
+        after,
+        moved=moved,
+        p=p,
+        fewest=_fewest(topic_series.unit_of(topic)),
+    )
     return found
+
+
+def _fewest(unit: str) -> int:
+    """The rows a point holds at least to count as an ordinary one for the
+    normal range: a rate of a few rows reads 0% or 100%."""
+    return change_points.FEW_ROWS if unit == "%" else 0
+
+
+def _with_range(change: dict, unit: str) -> dict:
+    """``change`` without a normal range that says nothing
+    (``explain.says_nothing``), and ``wide`` when it had one, so the answer
+    says why it shows none."""
+    if not explain.says_nothing(change.get("normal_band"), unit):
+        return change
+    return {**change, "normal_band": change_points.NO_BAND, "wide": True}
 
 
 def read_series(explanation_id: str, now: datetime | None = None) -> None:
@@ -718,6 +743,7 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     )
     compare = explanation.request.get("compare") or {}
     same_weekday = compare.get("baseline", SAME_WEEKDAY) == SAME_WEEKDAY
+    fewest = _fewest(found["unit"])
     split_at = explanation.request.get("split_at")
     if split_at and metric["type"] == series.ASK_ANSWER:
         # Across the time the Ask page saw the share step, by the rule the
@@ -733,10 +759,14 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
         # Across the time asked for (Compare's "Previous 7 days"): the days
         # after it against the days before it, with no break searched for.
         timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
-        change = change_points.split_at(timed, _at(split_at), same_weekday=same_weekday)
+        change = change_points.split_at(
+            timed, _at(split_at), same_weekday=same_weekday, fewest=fewest
+        )
     else:
         # What moved the number most, not the first small move of the window.
-        change = change_points.detect(closed, same_weekday=same_weekday, largest=True)
+        change = change_points.detect(
+            closed, same_weekday=same_weekday, largest=True, fewest=fewest
+        )
         onset = change.get("onset")
         if (
             onset
@@ -756,7 +786,7 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     kept = {**found, "points": closed, "as_of": _bucket_start(now, bucket)}
     if pending:
         kept["pending_n"] = pending
-    _keep(explanation, SERIES, series=kept, change=change)
+    _keep(explanation, SERIES, series=kept, change=_with_range(change, found["unit"]))
 
 
 def _chart_breaks(project, config_id, points, since, until, found, settings_since):
@@ -1450,6 +1480,10 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
     stretch = _compared_stretch(explanation)
     if not all("n" in segment for segment in change["segments"]):
         stretch = None
+    unit = str(kept.get("unit") or "")
+    # The last point set against the normal range is one the range could be
+    # read from: a rate's last day of two sessions is no reading of it.
+    last = (change_points.settled(points, _fewest(unit)) or points or [None])[-1]
     found: dict = explain.explain(
         change,
         result.get("lanes") or [],
@@ -1457,13 +1491,14 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
         result.get("comparisons") or {},
         bucket=bucket,
         metric=metric_phrase(metric, explanation.request.get("label") or ""),
-        latest=points[-1]["value"] if points else None,
+        latest=last["value"] if last else None,
+        latest_at=_at(last["t"]) if last else None,
         eval_config_id=eval_config_id,
         # Any other scoped question reads no same-days comparison.
         compared=not scoped or topic_compared,
         # The groups' levels read in the series' unit ("56%"), as the page
         # writes them.
-        unit=str(kept.get("unit") or ""),
+        unit=unit,
         mix=mix,
         stretch=stretch,
         units=str(metric.get("unit") or "sessions"),

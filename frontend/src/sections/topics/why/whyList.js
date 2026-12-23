@@ -6,6 +6,7 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import {
   CONFIDENCE,
   CONFIDENCE_WORD,
+  NO_LASTING_CHANGE,
   OPEN_STATUSES,
   formatWhen,
   metricLabel,
@@ -515,14 +516,18 @@ function firstWords(line, most) {
  * A row's answer line: the server's headline, at most ten words, e.g.
  * "Prompt v2.4 · 30 of 31 points". A noise card's "Not a real change"
  * repeats its group's title, so there its line says what the card found,
- * "Inside the normal range", as the design's grey card does. "" with none.
+ * "Inside the normal range", as the design's grey card does, or, once its
+ * snapshot is read and gives no range, "No lasting change". "" with none.
  */
-export function rowLine(row, group = null) {
-  if (!isText(row?.headline)) return group === GROUP.NOISE ? NOISE_LINE : "";
+export function rowLine(row, group = null, snapshot = null) {
+  const change = snapshot?.result?.change;
+  const ranged = !change || isFiniteNumber(change.normal_band?.lo);
+  const held = ranged ? NOISE_LINE : NO_LASTING_CHANGE;
+  if (!isText(row?.headline)) return group === GROUP.NOISE ? held : "";
   const headline = oneLine(row.headline);
   // Only a card whose number stayed inside its range says so; "Not a
   // lasting change" (its last point outside) keeps its own words.
-  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) return NOISE_LINE;
+  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) return held;
   return firstWords(headline, LINE_WORDS);
 }
 

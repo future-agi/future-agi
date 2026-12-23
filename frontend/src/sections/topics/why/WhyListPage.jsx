@@ -626,7 +626,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
   const icon =
     FAMILY_ICON[row.family] ??
     (eyebrow === UNSURE_WORD ? UNSURE_ICON : FALLBACK_ICON);
-  const line = rowLine(row, group);
+  const line = rowLine(row, group, snapshot);
   const span = windowText(row.window);
   const delta = snapshot ? cardDelta(snapshot) : null;
   // The number by the name its page asks about; the change itself is the

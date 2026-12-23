@@ -892,6 +892,31 @@ describe("sparkModel", () => {
     expect(model.from).toBe(3);
   });
 
+  it("leaves a rate's day of a few sessions a gap, not a swing", () => {
+    const day = (d, value, n) => ({
+      t: `2026-11-${d}T00:00:00+00:00`,
+      value,
+      n,
+    });
+    const points = [
+      day("21", 60, 40),
+      day("22", 100, 1),
+      day("23", 40, 30),
+      day("24", 0, 2),
+    ];
+    const line = (unit) =>
+      sparkModel({ series: { unit, points } }).points.map((p) => p.y);
+    // Nov 24, the last day, is left off: the line ends with Nov 23.
+    expect(line("%")).toEqual([0, 0, null, null, 1, 1]);
+    // A cost of one call is that day's cost.
+    expect(line("USD")).toHaveLength(8);
+    // With hardly a day left, every day is drawn.
+    const few = points.map((p) => ({ ...p, n: 1 }));
+    expect(
+      sparkModel({ series: { unit: "%", points: few } }).points,
+    ).toHaveLength(8);
+  });
+
   it("draws each day flat across it, the onset on the midnight its after days start", () => {
     // Four days, Nov 23 to Nov 26: the box runs to the end of Nov 26.
     const model = sparkModel(explanation().result);

@@ -415,6 +415,53 @@ def test_a_steady_topic_still_names_a_change_inside_its_days(
     assert model["word"].startswith("old → new, ")
 
 
+def test_days_of_a_few_sessions_make_no_normal_range(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Ten even days, then two of one session each: the range is read from
+    the ten, and the last of them is what is set against it."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    even = [(ago, 20, 11 if ago % 2 else 9) for ago in range(13, 3, -1)]
+    _seeded(observe_project, subject, now, [*even, (3, 1, 0), (1, 1, 1)])
+    body = _request(observe_project, subject.pk)
+    body.update(
+        start=(now - timedelta(days=14)).isoformat(), end=now.isoformat(), bucket="day"
+    )
+
+    result, _ = _explained(_row(_start(auth_client, body)), monkeypatch)
+
+    band = result["change"]["normal_band"]
+    assert 35 < band["lo"] < 45 and 55 < band["hi"] < 65
+    day = now - timedelta(days=4)
+    assert f"on {day:%b} {day.day} is inside" in result["verdict"]["sentence"]
+    # The days themselves stay in the series, with how many sessions each had.
+    assert [point["n"] for point in result["series"]["points"]][-2:] == [1, 1]
+
+
+def test_a_range_that_holds_nearly_any_rate_is_not_given(
+    auth_client, observe_project, subject, monkeypatch
+):
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    resolved = [4, 5, 2, 2, 1, 4, 2, 2, 4, 3]
+    days = [(12 - i, 6, hits) for i, hits in enumerate(resolved)]
+    _seeded(observe_project, subject, now, days)
+    body = _request(observe_project, subject.pk)
+    body.update(
+        start=(now - timedelta(days=14)).isoformat(), end=now.isoformat(), bucket="day"
+    )
+
+    result, _ = _explained(_row(_start(auth_client, body)), monkeypatch)
+
+    assert result["change"]["normal_band"]["method"] == "none"
+    assert result["change"]["wide"] is True
+    assert result["odds"] is None
+    assert result["verdict"]["headline"] == "Not a real change"
+    assert result["verdict"]["sentence"] == (
+        "The Refund status resolution rate swings too widely from day to day to "
+        "have a normal range, and no lasting change stands out."
+    )
+
+
 def test_a_topics_month_is_set_against_the_month_before(
     auth_client, observe_project, subject
 ):
