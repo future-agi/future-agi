@@ -2918,7 +2918,11 @@ class _SourceDriver:
             return [(self.value, self.project, self.trace, _AT)], columns
         setting_values = (
             *("throw" for _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS),
-            0, "{}", 0, 0, "",
+            0,
+            "{}",
+            0,
+            0,
+            "",
         )
         setting_columns = [
             (name, "String")
