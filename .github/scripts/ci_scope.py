@@ -195,6 +195,10 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/.ci/released_migrations.py",
     # test_update_usage_pending_scope.py reads every migration.
     "futureagi/**/migrations/*.py",
+    # test_gateway_token_rotation.py compares bin/update's list of published
+    # gateway tokens with the gateway's and the app's.
+    "agentcc-gateway/internal/config/admin_token.go",
+    "futureagi/agentcc/admin_token.py",
     # Product files the update tests read from the checkout: the seeded models
     # (deploy/tests/reference_inventory_sources.py MODEL_FILES) and the files
     # test_execution.py imports, which this list's derivation follows.
