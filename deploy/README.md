@@ -1128,6 +1128,10 @@ server to a new install or to one that runs already, Standalone or Distributed.
    OMEGA_EE_ARGS=--backend openai --model <model>
    OPENAI_API_KEY=<your key>
    ```
+
+   The model has to be one your Omega EE build knows. With another one its
+   server stops at the start with `invalid_agent_loop` in its log, and the
+   installer says that `omega-ee` keeps stopping.
 3. **Address.** If people open Future AGI on anything but
    `http://localhost:3000`, set `OMEGA_ALLOWED_ORIGINS` to that address, for
    example `https://futureagi.example.com`. For a plain `http` address of this
