@@ -89,6 +89,27 @@ grows by at most 4 GB. The folder holds uploads and answers as they are.
 the volume's backups. On Distributed without Redis, mount a volume into the
 gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
 
+### Finished batches say until when they are kept, and there is a setting
+
+- A finished batch has `expires_at`: until then it and its results can be read.
+  It is in the answer of `GET /v1/batches/{id}` and `GET /-/batches/{id}` and in
+  both listings. Before, a finished batch was gone after an hour, and nothing
+  said so.
+- With Redis, finished batches are now kept for 24 hours. In the memory of a
+  gateway without Redis it is still 1 hour.
+- `batches.result_retention`, or `AGENTCC_BATCH_RESULT_RETENTION`, sets another
+  time, from `1m` to `720h`. `GET /-/config` shows it as
+  `batch.result_retention_s`.
+
+Proof: `TestAFinishedBatchSaysUntilWhenItIsKept`, `TestARunningBatchHasNoExpiry`,
+`TestASharedBatchLeavesTheOwnersMemoryBeforeTheStore`,
+`TestAReplicatedBatchExpiresWithItsKeys`, `TestCallerReadsUntilWhenABatchIsKept`,
+`TestBatchRetention`, `TestBatchRetentionLimits`.
+
+**Who notices:** the operator of a gateway with Redis: batch results stay there
+24 times as long. **What to do:** where Redis has little room, set the time
+back to `1h`.
+
 ### Batches and the tool catalogue: answers that match what happened
 
 - An unknown batch on `/v1/batches` answers 404 with the `/v1` error object

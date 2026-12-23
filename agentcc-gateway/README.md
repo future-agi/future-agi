@@ -535,7 +535,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Batches</b></td>
 <td><code>POST /-/batches</code> (Future AGI app) · <code>GET</code> · cancel · list (Future AGI app or admin token)</td>
-<td>Async chat-completion batches, each item run as the organization the Future AGI app submitted it for; held in memory, not the OpenAI Batch API</td>
+<td>Async chat-completion batches, each item run as the organization the Future AGI app submitted it for; held in memory, or in Redis on a cluster; not the OpenAI Batch API. A finished batch can be read until its <code>expires_at</code>: 24 hours in Redis, 1 hour in memory, or what <code>batches.result_retention</code> says (<code>AGENTCC_BATCH_RESULT_RETENTION</code>, 1m to 720h)</td>
 </tr>
 <tr>
 <td><b>Files</b></td>
