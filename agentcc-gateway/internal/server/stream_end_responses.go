@@ -19,7 +19,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
@@ -139,25 +138,6 @@ func responsesUntypedErrorFrame(ev streaming.Event) bool {
 		(payload.Type == "" && isSet(payload.Response.Error))
 }
 
-// responsesNonLifecycleFrame reports whether ev is a non-comment frame that is
-// not a Responses API "response.*" event (for example a proxy error page or an
-// untyped JSON error payload). Such frames are already relayed as failure text,
-// so EOF after them should not emit a duplicate incomplete-stream error event.
-func responsesNonLifecycleFrame(ev streaming.Event) bool {
-	if bytes.HasPrefix(bytes.TrimLeft(ev.Raw, " \t\r\n"), []byte(":")) {
-		return false
-	}
-	if strings.HasPrefix(ev.Name, "response.") {
-		return false
-	}
-	var payload struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(ev.Data(), &payload); err == nil && strings.HasPrefix(payload.Type, "response.") {
-		return false
-	}
-	return true
-}
 
 // redactResponsesStreamEvent is ev, one event of a native Responses stream as
 // the upstream sent it, with the URL credentials removed from the upstream's

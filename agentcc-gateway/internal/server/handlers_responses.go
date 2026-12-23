@@ -863,7 +863,8 @@ relay:
 				}
 				flusher.Flush()
 			}
-			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) || responsesNonLifecycleFrame(ev) {
+			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
+				(!responsesAPIEvent(ev) && !bytes.HasPrefix(bytes.TrimLeft(ev.Raw, " \t\r\n"), []byte(":"))) {
 				sawTerminal = true
 			}
 		}
