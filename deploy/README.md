@@ -1146,8 +1146,9 @@ its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
 answers `{"ready":true}` on `/omega/api/readyz`, or names the service that does
 not run and exits with 1; Future AGI keeps running.
 
-- **Your own Omega EE elsewhere:** set `OMEGA_REMOTE_BASE_URL` to its address
-  before step 4. The installer then adds the gateway and the Console only.
+- **Your own Omega EE on another machine:** first do steps 1 to 4 of
+  [Connect Omega to Future AGI](CONNECT-OMEGA.md). With `OMEGA_REMOTE_BASE_URL`
+  set, the installer adds the gateway and the Console only.
 - **`docker-compose.override.yml`:** Compose does not load it by itself once
   `COMPOSE_FILE` is set. The installer adds a file that is there when it writes
   the setting, as the last one. If you make the file later, add

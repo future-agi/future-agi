@@ -245,6 +245,10 @@ Standalone's start-up summary (`docker compose logs app`) marks it UNSAFE.
 Team invites work without email too: the invite dialog returns a link for each
 invitee for you to share. To have them emailed, see [Email](#email).
 
+Public sign-up closes once the first account exists, so everyone else comes in
+by invite. To let anyone who can reach the UI make an account, set
+`SIGNUP_MODE=open` in `.env` and run `docker compose up -d`.
+
 ### Stop, start and remove
 
 | To...                                                                             | Run                                                                                                                                                            |
@@ -1323,8 +1327,8 @@ organization can create a sandbox only when both of these are on:
    - **One machine for Omega EE:** run Omega EE on a machine of its own, with
      the `selfhost` profile (`OMEGA_RELEASE_PROFILE=selfhost`) and local container
      sandbox env (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
-     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`), and set `OMEGA_REMOTE_BASE_URL` in
-     Future AGI's `.env` to its address. No
+     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`), and
+     [connect it to Future AGI](deploy/CONNECT-OMEGA.md). No
      `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed there. The
      Compose `--profile omega-ee` service next to Future AGI serves the Console
      and leaves these three settings at `0`: sandboxes need a Docker engine, and
