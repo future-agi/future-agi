@@ -211,10 +211,16 @@ const AgentPathInner = ({
   const [isHovering, setIsHovering] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const layout = useMemo(
-    () => (isLoading || isError || !data ? null : computeSankeyLayout(data)),
-    [data, isError, isLoading],
-  );
+  const { layout, layoutError } = useMemo(() => {
+    if (isLoading || isError || !data) {
+      return { layout: null, layoutError: false };
+    }
+    try {
+      return { layout: computeSankeyLayout(data), layoutError: false };
+    } catch {
+      return { layout: null, layoutError: true };
+    }
+  }, [data, isError, isLoading]);
   const natural = useMemo(() => computeNaturalSize(layout), [layout]);
 
   useEffect(() => {
@@ -284,7 +290,7 @@ const AgentPathInner = ({
     );
   }
 
-  if (isError) {
+  if (isError || layoutError) {
     return (
       <Box
         sx={{

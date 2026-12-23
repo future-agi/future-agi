@@ -354,3 +354,39 @@ one.
 `bin/lib/sandbox-profile.sh` (during `./bin/install` on a host that loads the
 AppArmor profile); changing the JSON requires a new reviewed line in
 `deploy/seccomp/SHA256SUMS`.
+
+## Host qualification
+
+Run `deploy/seccomp/qualify-host.sh` against a running `code-executor`
+container to produce a structured JSON qualification report:
+
+```bash
+CODE_EXECUTOR_API_TOKEN="<token>" \
+  deploy/seccomp/qualify-host.sh \
+    --container code-executor \
+    --api-url http://127.0.0.1:8060 \
+    --output qualify-report.json
+```
+
+The runner checks:
+
+- SHA-256 checksums of every file listed in `deploy/seccomp/SHA256SUMS` and
+  `deploy/apparmor/SHA256SUMS`, plus byte-identical parity with the Helm chart
+  copy;
+- `fa-code-executor` loaded in `enforce` mode on AppArmor-enabled hosts;
+- `docker inspect` confinement (`Privileged=false`, `CapDrop` includes `ALL`,
+  `CapAdd` limited to `NET_ADMIN`, `ReadonlyRootfs=true`, non-root `User`,
+  named seccomp and AppArmor profiles, and optional `--expected-digest` /
+  `--expected-revision` image binding);
+- passing Python and JavaScript evaluations inside nsjail (`NSJAIL` UTS
+  hostname, empty `/proc`, PID 1, `/tmp` working directory);
+- read-only jail process limits (`RLIMIT_NPROC` and cgroup `pids.max`) as a
+  dedicated report row;
+- negative confinement probes (`mount`, `ptrace`, `AF_PACKET` raw socket, and
+  blocked egress destinations);
+- per-phase `apparmor="DENIED"` kernel audit counts (expecting zero during the
+  evaluation phase and flagging any unexpected denial during the probe phase);
+- on a Docker daemon running with `userns-remap`, the documented clean refusal.
+
+Container-Optimized OS (`COS_CONTAINERD`) production qualification is covered
+separately as part of the production migration to unprivileged pods.

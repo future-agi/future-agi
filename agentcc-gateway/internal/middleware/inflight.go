@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/futureagi/agentcc-gateway/internal/httppath"
@@ -83,4 +84,73 @@ func isHealthProbePath(path string) bool {
 	default:
 		return false
 	}
+}
+
+// MaxInFlightPerOrg returns middleware that caps concurrent data-plane
+// requests per authenticated organization (or per API key when the key has no
+// organization), so one tenant's slow or retrying upstream provider cannot
+// consume all global MaxInFlight slots and block other organizations.
+//
+// It runs after KeyAuth so tenant identity comes only from the authenticated
+// key, never from caller-supplied headers. When limit <= 0, per-org shedding
+// is disabled.
+func MaxInFlightPerOrg(limit int, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
+	if limit <= 0 {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	var (
+		mu     sync.Mutex
+		counts = make(map[string]int)
+	)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if inFlightUncounted(r, exempt) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			tenantKey := inFlightTenantKey(r)
+			if tenantKey == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			mu.Lock()
+			if counts[tenantKey] >= limit {
+				mu.Unlock()
+				models.WriteError(w, &models.APIError{
+					Status:     http.StatusServiceUnavailable,
+					Type:       models.ErrTypeServer,
+					Code:       "org_overloaded",
+					Message:    "Organization has too many concurrent in-flight requests; please retry after backoff",
+					RetryAfter: "1",
+				})
+				return
+			}
+			counts[tenantKey]++
+			mu.Unlock()
+			defer func() {
+				mu.Lock()
+				if counts[tenantKey] <= 1 {
+					delete(counts, tenantKey)
+				} else {
+					counts[tenantKey]--
+				}
+				mu.Unlock()
+			}()
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func inFlightTenantKey(r *http.Request) string {
+	id, ok := KeyIdentity(r.Context())
+	if !ok {
+		return ""
+	}
+	if id.OrgID != "" {
+		return "org:" + id.OrgID
+	}
+	if id.KeyID != "" {
+		return "key:" + id.KeyID
+	}
+	return ""
 }
