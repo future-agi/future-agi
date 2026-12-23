@@ -30,6 +30,7 @@ function SectionTabs() {
   return (
     <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mt: 1 }}>
       <Tabs
+        sx={{ boxShadow: "none" }}
         value={agents ? AGENTS_ROOT : DEPLOYMENTS_ROOT}
         aria-label="Deployments sections"
       >
