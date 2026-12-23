@@ -19,6 +19,7 @@ from tracer.models.observation_span import (
     EvalEntryStatus,
     EvalLogger,
     EvalTargetType,
+    ObservationSpan,
 )
 from tracer.models.project import Project
 
@@ -601,11 +602,24 @@ def test_usage_log_only_count_matches_summary_exact_and_sampled(
     )
     task.evals.add(config)
 
+    spans = [
+        ObservationSpan(
+            id=f"usage_count_span_{ordinal:03d}",
+            project=observation_span.project,
+            trace=observation_span.trace,
+            name=f"usage count span {ordinal}",
+            observation_type="llm",
+            start_time=observation_span.start_time,
+            end_time=observation_span.end_time,
+        )
+        for ordinal in range(125)
+    ]
+    ObservationSpan.objects.bulk_create(spans)
     EvalLogger.objects.bulk_create(
         [
             EvalLogger(
                 target_type=EvalTargetType.SPAN,
-                observation_span_id=observation_span.id,
+                observation_span_id=span.id,
                 trace_id=observation_span.trace_id,
                 custom_eval_config_id=config.id,
                 eval_task_id=str(task.id),
@@ -613,12 +627,12 @@ def test_usage_log_only_count_matches_summary_exact_and_sampled(
                 error=False,
                 output_bool=True,
             )
-            for _ in range(120)
+            for span in spans[:120]
         ]
         + [
             EvalLogger(
                 target_type=EvalTargetType.SPAN,
-                observation_span_id=observation_span.id,
+                observation_span_id=span.id,
                 trace_id=observation_span.trace_id,
                 custom_eval_config_id=config.id,
                 eval_task_id=str(task.id),
@@ -626,7 +640,7 @@ def test_usage_log_only_count_matches_summary_exact_and_sampled(
                 error=True,
                 output_bool=False,
             )
-            for _ in range(5)
+            for span in spans[120:]
         ]
     )
 
