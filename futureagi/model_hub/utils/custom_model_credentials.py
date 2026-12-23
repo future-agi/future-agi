@@ -20,6 +20,7 @@ Three layers use the helpers here:
 """
 
 import json
+import os
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,7 +31,8 @@ from model_hub.utils.azure_endpoints import (
     is_valid_azure_api_base,
     is_valid_saved_azure_base,
 )
-from tfc.utils.ssrf_guard import EndpointPolicy, SsrfBlocked, model_endpoint_policy
+from tfc.utils.api_call_policy import is_managed_cloud_deployment
+from tfc.utils.ssrf_guard import DENY_PRIVATE_MODEL_ENDPOINTS_ENV, SsrfBlocked
 from tfc.utils.ssrf_httpx import check_outbound_url
 
 logger = structlog.get_logger(__name__)
@@ -72,6 +74,21 @@ VERTEX_AUDIO_NOT_SUPPORTED = (
     "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
 )
 API_BASE_NOT_ALLOWED = "API base URL must be a valid public http(s) address."
+# Host names only Microsoft can point at an address.
+AZURE_IMAGE_HOST_SUFFIXES = (
+    ".openai.azure.com",
+    ".cognitiveservices.azure.com",
+    ".services.ai.azure.com",
+    ".openai.azure.us",
+    ".cognitiveservices.azure.us",
+    ".openai.azure.cn",
+    ".cognitiveservices.azure.cn",
+)
+AZURE_IMAGE_API_BASE_NOT_ALLOWED = (
+    "Azure image generation needs an https API base URL on the default port "
+    "with a host that ends with one of: "
+    f"{', '.join(AZURE_IMAGE_HOST_SUFFIXES)}."
+)
 MODEL_VALIDATION_FAILED = (
     "Model validation failed. Please verify your model configuration and credentials."
 )
@@ -259,15 +276,19 @@ def is_filled_secret(value):
 
 
 def private_model_endpoints_allowed() -> bool:
-    """True when this deployment's model endpoint policy admits private hosts.
+    """True when a custom model's API base may be on a private network.
 
-    ``model_endpoint_policy`` is public-only on a hosted deployment. A
-    self-hosted operator can admit private addresses (a model server on
-    their own network); ``CUSTOM_MODEL_DENY_PRIVATE_ENDPOINTS`` turns that
-    back off. Loopback, metadata and link-local addresses stay refused under
-    either policy.
+    Always False on a managed cloud deployment. A self-hosted install often
+    runs its model server on its own network, so private addresses are
+    allowed there unless ``CUSTOM_MODEL_DENY_PRIVATE_ENDPOINTS`` is set to a
+    true value. Loopback, metadata and link-local addresses stay refused
+    either way. ``ssrf_guard.model_endpoint_policy`` is not used here: MCP
+    connectors share it and stay public-only until their operator opts in.
     """
-    return model_endpoint_policy() is EndpointPolicy.PRIVATE_ALLOWED
+    if is_managed_cloud_deployment():
+        return False
+    denied = os.environ.get(DENY_PRIVATE_MODEL_ENDPOINTS_ENV, "")
+    return denied.strip().lower() not in ("1", "t", "true", "y", "yes", "on")
 
 
 def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str | None:

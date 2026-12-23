@@ -7,26 +7,36 @@ from unittest.mock import Mock
 
 import httpcore
 import httpx
+import litellm
 import pytest
 from openai import OpenAIError
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.runprompt_handlers import ModelHandlerContext
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers import ImageHandler
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.llm_handler import (
     LLMHandler,
 )
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils import payload_builder
 from model_hub.models.custom_models import CustomAIModel
+from model_hub.utils import model_endpoints
 from model_hub.utils import utils as model_hub_utils
 from model_hub.utils.custom_model_credentials import (
     API_BASE_NOT_ALLOWED,
+    AZURE_CREDENTIALS_REQUIRED,
+    AZURE_IMAGE_API_BASE_NOT_ALLOWED,
     MODEL_VALIDATION_FAILED,
     CustomModelCredentialError,
     check_litellm_payload_credentials,
     custom_model_credential_error,
 )
-from model_hub.utils.litellm_client_guard import guarded_litellm_client
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
+)
+from tfc.utils.ssrf_guard import DENY_PRIVATE_MODEL_ENDPOINTS_ENV, EndpointPolicy
 
 CREATE_URL = "/model-hub/custom_models/create/"
 EDIT_URL = "/model-hub/custom_models/edit/"
@@ -97,6 +107,13 @@ def _create_payload(
         "output_token_cost": 0.0,
         "config_json": _provider_config(provider, api_base),
     }
+
+
+@pytest.fixture(autouse=True)
+def _public_api_bases_only(monkeypatch):
+    """Tests here run under the public-only rule, as on a managed cloud
+    deployment; the self-hosted default has its own test below."""
+    monkeypatch.setenv(DENY_PRIVATE_MODEL_ENDPOINTS_ENV, "true")
 
 
 @pytest.fixture
@@ -415,6 +432,54 @@ def test_create_accepts_public_api_base_and_runtime_rechecks_dns_rebind(
         )
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "provider,api_base",
+    [
+        ("openai", "http://10.0.0.5:8080/v1"),
+        ("openai", "http://vllm:8000/v1"),
+        ("azure", "http://10.0.0.5:8080"),
+    ],
+    ids=["openai-address", "openai-service-name", "azure-address"],
+)
+def test_self_hosted_private_api_base_saves_and_runs_by_default(
+    jwt_client,
+    organization,
+    mock_completion,
+    monkeypatch,
+    settings,
+    provider,
+    api_base,
+):
+    monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+    settings.CLOUD_DEPLOYMENT = ""
+    monkeypatch.delenv(DENY_PRIVATE_MODEL_ENDPOINTS_ENV)
+    monkeypatch.setattr(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+        lambda host, port, *args, **kwargs: _addrinfo("172.18.0.5"),
+    )
+    model_name = f"private-{provider}"
+
+    response = jwt_client.post(
+        CREATE_URL,
+        _create_payload(provider, api_base, model_name),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert mock_completion.call_args.kwargs["api_base"] == api_base
+    saved = CustomAIModel.no_workspace_objects.get(
+        organization=organization, user_model_id=model_name
+    )
+
+    # A saved model is checked again on every run.
+    runtime_payload = {"model": model_name}
+    payload_builder.PayloadBuilder._add_api_key(
+        runtime_payload, provider, saved.actual_json
+    )
+    assert runtime_payload["api_base"] == api_base
+
+
 def _raise_gaierror(host, port, *args, **kwargs):
     raise socket.gaierror(socket.EAI_NONAME, "not known")
 
@@ -680,19 +745,29 @@ def test_guarded_client_ignores_env_proxy_and_refuses_redirects(monkeypatch, mod
 
 
 @pytest.mark.parametrize(
-    "provider,operation,model",
+    "provider,operation,model,message",
     [
-        ("azure", "image_generation", "dall-e-3"),
-        ("azure_ai", "image_generation", "dall-e-3"),
-        ("azure_ai", "completion", "azure_ai/agents/agent-1"),
-        ("azure", "speech", "speech/en-US-JennyNeural"),
-        ("cohere", "completion", "command-r"),
-        ("vllm", "completion", "llama-3"),
-        ("aiohttp_openai", "completion", "gpt-4o"),
+        (
+            "azure",
+            "image_generation",
+            "dall-e-3",
+            AZURE_IMAGE_API_BASE_NOT_ALLOWED,
+        ),
+        (
+            "azure_ai",
+            "image_generation",
+            "dall-e-3",
+            AZURE_IMAGE_API_BASE_NOT_ALLOWED,
+        ),
+        ("azure_ai", "completion", "azure_ai/agents/agent-1", API_BASE_NOT_ALLOWED),
+        ("azure", "speech", "speech/en-US-JennyNeural", API_BASE_NOT_ALLOWED),
+        ("cohere", "completion", "command-r", API_BASE_NOT_ALLOWED),
+        ("vllm", "completion", "llama-3", API_BASE_NOT_ALLOWED),
+        ("aiohttp_openai", "completion", "gpt-4o", API_BASE_NOT_ALLOWED),
     ],
 )
 def test_guarded_client_refuses_unguarded_litellm_provider_paths_with_custom_base(
-    provider, operation, model
+    provider, operation, model, message
 ):
     payload = {
         "model": model,
@@ -705,7 +780,7 @@ def test_guarded_client_refuses_unguarded_litellm_provider_paths_with_custom_bas
         guarded_litellm_client(payload, provider=provider, operation=operation),
     ):
         pass
-    assert str(raised.value) == API_BASE_NOT_ALLOWED
+    assert str(raised.value) == message
 
     # Calls without a custom base URL do not inject a client.
     plain_payload = {
@@ -717,6 +792,276 @@ def test_guarded_client_refuses_unguarded_litellm_provider_paths_with_custom_bas
         plain_payload, provider=provider, operation=operation
     ) as client_kwargs:
         assert client_kwargs == {}
+
+
+def _image_guard_kwargs(provider, api_base, *, is_async):
+    """What the guard hands LiteLLM for an image call to ``api_base``."""
+    payload = {
+        "model": "dall-e-3",
+        "custom_llm_provider": provider,
+        "api_key": "synthetic-key",
+        "api_base": api_base,
+    }
+    options = {"provider": provider, "operation": "image_generation"}
+    if not is_async:
+        with guarded_litellm_client(payload, **options) as client_kwargs:
+            return client_kwargs
+
+    async def enter():
+        async with async_guarded_litellm_client(payload, **options) as client_kwargs:
+            return client_kwargs
+
+    return asyncio.run(enter())
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("provider", ["azure", "azure_ai"])
+@pytest.mark.parametrize(
+    "api_base",
+    [
+        "https://res-1.openai.azure.com",
+        "https://res-1.cognitiveservices.azure.com/",
+        "https://res-1.services.ai.azure.com/api/projects/p",
+        "https://res-1.openai.azure.us",
+        "https://res-1.cognitiveservices.azure.us",
+        "https://res-1.openai.azure.cn",
+        "https://res-1.cognitiveservices.azure.cn",
+        "https://res-1.openai.azure.com:443/openai/deployments/d",
+        "https://res-1.openai.azure.com?api-version=2024-06-01",
+        "https://Res-1.OpenAI.Azure.com",
+    ],
+)
+def test_azure_image_guard_allows_microsoft_hosts(provider, api_base, is_async):
+    assert _image_guard_kwargs(provider, api_base, is_async=is_async) == {}
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("provider", ["azure", "azure_ai"])
+@pytest.mark.parametrize(
+    "api_base",
+    [
+        "https://openai.azure.com.evil.test",
+        "https://res-1.openai.azure.com.evil.test",
+        "https://evilopenai.azure.com",
+        "https://EVILOPENAI.AZURE.COM",
+        "https://openai.azure.com",
+        "https://.openai.azure.com",
+        "https://res-1.openai.azure.com.",
+        "https://user:pass@res-1.openai.azure.com",
+        "https://res-1.openai.azure.com@evil.test",
+        "https://res-1.openai.azure.com:443@evil.test",
+        "https://res-1.openai.azure.com:8443",
+        "https://res-1.openai.azure.com:4430",
+        "http://res-1.openai.azure.com",
+        "https://evil.test/.openai.azure.com",
+        "https://evil.test?x=.openai.azure.com",
+        "https://evil.test#.openai.azure.com",
+        "https://evil.test\\.openai.azure.com",
+        "https://res-1.cognitive\u017fervices.azure.com",
+        "https://res-1.azure-api.net",
+    ],
+)
+def test_azure_image_guard_refuses_look_alike_hosts(provider, api_base, is_async):
+    with pytest.raises(CustomModelCredentialError) as raised:
+        _image_guard_kwargs(provider, api_base, is_async=is_async)
+    assert str(raised.value) == AZURE_IMAGE_API_BASE_NOT_ALLOWED
+
+
+def _run_image(entry, api_base):
+    api_key = _provider_config("azure", api_base)
+    messages = [{"role": "user", "content": "Draw a lighthouse"}]
+    if entry == "run_prompt":
+        prompt = RunPrompt(
+            model="dall-e-3",
+            messages=messages,
+            organization_id="synthetic-org",
+            output_format="image",
+            temperature=None,
+            frequency_penalty=None,
+            presence_penalty=None,
+            max_tokens=None,
+            top_p=None,
+            response_format=None,
+            tool_choice=None,
+            tools=None,
+        )
+        return prompt._image_generation_response(0.0, api_key, "azure")
+    handler = ImageHandler(
+        ModelHandlerContext(
+            model="dall-e-3",
+            messages=messages,
+            organization_id="synthetic-org",
+            api_key=api_key,
+            provider="azure",
+        )
+    )
+    if entry == "handler_async":
+        return asyncio.run(handler.execute_async())
+    return handler.execute_sync()
+
+
+@pytest.fixture
+def image_call(monkeypatch):
+    # Stops right after the provider call; its arguments and the policy of the
+    # clients LiteLLM would build during it are what matter here.
+    def stop(**kwargs):
+        generate.client_policy = model_endpoints._scope_policy()
+        raise RuntimeError("provider called")
+
+    generate = Mock(side_effect=stop)
+    monkeypatch.setattr(litellm, "image_generation", generate)
+    return generate
+
+
+@pytest.fixture
+def resolve_to(monkeypatch):
+    def set_address(ip):
+        monkeypatch.setattr(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            lambda host, port, *args, **kwargs: _addrinfo(ip),
+        )
+
+    return set_address
+
+
+IMAGE_ENTRIES = ("handler_sync", "handler_async", "run_prompt")
+
+
+@pytest.mark.parametrize("entry", IMAGE_ENTRIES)
+@pytest.mark.parametrize("api_base", [PUBLIC_AZURE_BASE, PUBLIC_FOUNDRY_BASE])
+def test_azure_image_run_sends_the_saved_base(image_call, resolve_to, entry, api_base):
+    resolve_to(PUBLIC_IP)
+
+    with pytest.raises(RuntimeError, match="provider called"):
+        _run_image(entry, api_base)
+
+    image_call.assert_called_once()
+    kwargs = image_call.call_args.kwargs
+    assert kwargs["api_base"] == api_base
+    assert kwargs["api_key"] == "synthetic-azure-key"
+    assert kwargs["custom_llm_provider"] == "azure"
+    assert "client" not in kwargs
+    assert image_call.client_policy is EndpointPolicy.PUBLIC_ONLY
+    assert model_endpoints._scope_policy() is None
+
+
+class _TlsResponseStream(_OneResponseStream):
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        return self
+
+
+@pytest.mark.parametrize("entry", IMAGE_ENTRIES)
+def test_azure_image_run_does_not_follow_a_redirect(monkeypatch, resolve_to, entry):
+    connects: list[tuple[str, int]] = []
+
+    def spy_connect_tcp(self, host, port, **kwargs):
+        connects.append((host, port))
+        return _TlsResponseStream(
+            b"HTTP/1.1 302 Found\r\n"
+            b"Location: https://evil.test:8443/\r\n"
+            b"Content-Length: 0\r\n\r\n"
+        )
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", spy_connect_tcp)
+    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    resolve_to(PUBLIC_IP)
+
+    # The real LiteLLM call: only the connection itself is a stand-in.
+    with pytest.raises(Exception, match=r".+"):
+        _run_image(entry, PUBLIC_AZURE_BASE)
+
+    assert connects and set(connects) == {(PUBLIC_IP, 443)}
+
+
+@pytest.mark.parametrize("entry", IMAGE_ENTRIES)
+@pytest.mark.parametrize(
+    "api_base,message",
+    [
+        ("https://openai.azure.com.evil.test", AZURE_IMAGE_API_BASE_NOT_ALLOWED),
+        ("https://evilopenai.azure.com", AZURE_IMAGE_API_BASE_NOT_ALLOWED),
+        (f"{PUBLIC_AZURE_BASE}:8443", AZURE_IMAGE_API_BASE_NOT_ALLOWED),
+        (
+            "http://public-resource.openai.azure.com",
+            AZURE_IMAGE_API_BASE_NOT_ALLOWED,
+        ),
+        (
+            "https://user:pass@public-resource.openai.azure.com",
+            AZURE_CREDENTIALS_REQUIRED,
+        ),
+    ],
+    ids=["suffix-of-other-domain", "no-dot", "other-port", "http", "userinfo"],
+)
+def test_azure_image_run_never_sends_to_a_look_alike(
+    image_call, resolve_to, entry, api_base, message
+):
+    resolve_to(PUBLIC_IP)
+
+    with pytest.raises(CustomModelCredentialError) as raised:
+        _run_image(entry, api_base)
+
+    assert str(raised.value) == message
+    image_call.assert_not_called()
+
+
+@pytest.mark.parametrize("entry", IMAGE_ENTRIES)
+def test_azure_image_run_checks_the_address_of_a_microsoft_host(
+    image_call, resolve_to, entry
+):
+    resolve_to("10.0.0.8")
+
+    with pytest.raises(CustomModelCredentialError) as raised:
+        _run_image(entry, PUBLIC_AZURE_BASE)
+
+    assert str(raised.value) == API_BASE_NOT_ALLOWED
+    image_call.assert_not_called()
+
+
+@pytest.fixture
+def self_hosted(monkeypatch, settings):
+    monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+    settings.CLOUD_DEPLOYMENT = ""
+    monkeypatch.delenv(DENY_PRIVATE_MODEL_ENDPOINTS_ENV)
+
+
+@pytest.mark.parametrize("entry", IMAGE_ENTRIES)
+@pytest.mark.parametrize(
+    "api_base", ["http://10.0.0.5:8080", "https://images.example.com"]
+)
+def test_self_hosted_azure_image_run_sends_to_its_own_base(
+    self_hosted, image_call, resolve_to, entry, api_base
+):
+    resolve_to("172.18.0.5")
+
+    with pytest.raises(RuntimeError, match="provider called"):
+        _run_image(entry, api_base)
+
+    assert image_call.call_args.kwargs["api_base"] == api_base
+    assert image_call.client_policy is None
+
+
+@pytest.mark.parametrize("entry", IMAGE_ENTRIES)
+@pytest.mark.parametrize(
+    "api_base,resolved_ip",
+    [
+        ("http://127.0.0.1:8080", PUBLIC_IP),
+        ("http://localhost:8080", PUBLIC_IP),
+        ("http://169.254.10.10", PUBLIC_IP),
+        ("http://metadata.google.internal", PUBLIC_IP),
+        ("https://images.example.com", "127.0.0.1"),
+        ("https://images.example.com", "169.254.169.254"),
+    ],
+)
+def test_self_hosted_azure_image_run_refuses_loopback_and_metadata(
+    self_hosted, image_call, resolve_to, entry, api_base, resolved_ip
+):
+    resolve_to(resolved_ip)
+
+    with pytest.raises(CustomModelCredentialError) as raised:
+        _run_image(entry, api_base)
+
+    assert str(raised.value) == API_BASE_NOT_ALLOWED
+    image_call.assert_not_called()
 
 
 @pytest.mark.django_db

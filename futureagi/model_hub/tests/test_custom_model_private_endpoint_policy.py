@@ -1,4 +1,4 @@
-"""Custom model API bases follow the deployment's model endpoint policy."""
+"""Which addresses a custom model's API base may use, by deployment."""
 
 from contextlib import ExitStack
 
@@ -25,53 +25,74 @@ NEVER_ALLOWED = (
 
 
 @pytest.fixture
-def policy(monkeypatch):
-    def set_policy(value):
-        monkeypatch.setattr(credentials, "model_endpoint_policy", lambda: value)
+def private_allowed(monkeypatch):
+    def set_allowed(value):
+        monkeypatch.setattr(
+            credentials, "private_model_endpoints_allowed", lambda: value
+        )
 
-    return set_policy
+    return set_allowed
 
 
 @pytest.mark.parametrize("url", [PRIVATE_LITERAL, PRIVATE_NAME])
-def test_public_only_refuses_private_api_base(policy, url):
-    policy(EndpointPolicy.PUBLIC_ONLY)
+def test_public_only_refuses_private_api_base(private_allowed, url):
+    private_allowed(False)
     assert api_base_url_error(url) == API_BASE_NOT_ALLOWED
 
 
 @pytest.mark.parametrize("url", [PRIVATE_LITERAL, PRIVATE_NAME])
-def test_private_allowed_accepts_private_api_base(policy, url):
-    policy(EndpointPolicy.PRIVATE_ALLOWED)
+def test_private_allowed_accepts_private_api_base(private_allowed, url):
+    private_allowed(True)
     assert api_base_url_error(url) is None
 
 
 @pytest.mark.parametrize("url", NEVER_ALLOWED)
-@pytest.mark.parametrize(
-    "value", [EndpointPolicy.PUBLIC_ONLY, EndpointPolicy.PRIVATE_ALLOWED]
-)
-def test_loopback_and_metadata_refused_under_every_policy(policy, value, url):
-    policy(value)
+@pytest.mark.parametrize("value", [False, True])
+def test_loopback_and_metadata_refused_under_every_policy(private_allowed, value, url):
+    private_allowed(value)
     assert api_base_url_error(url) == API_BASE_NOT_ALLOWED
 
 
 @pytest.mark.parametrize(
-    ("hosted", "allow_env", "deny_env", "expected"),
+    ("deployment", "allow_env", "deny_env", "expected"),
     [
-        (False, "", "", False),
-        (False, "true", "", True),
-        (False, "true", "true", False),
-        (True, "true", "", False),
+        ("", "", "", True),
+        ("", "true", "", True),
+        ("", "", "false", True),
+        ("", "", "true", False),
+        ("", "true", "true", False),
+        ("US", "", "", False),
+        ("US", "true", "false", False),
+        ("EU", "", "", False),
     ],
 )
-def test_policy_is_public_only_unless_a_self_hosted_operator_opts_in(
-    monkeypatch, settings, hosted, allow_env, deny_env, expected
+def test_self_hosted_allows_private_api_bases_unless_denied(
+    monkeypatch, settings, deployment, allow_env, deny_env, expected
 ):
-    monkeypatch.setattr(ssrf_guard, "_is_hosted", lambda: hosted)
-    if hasattr(settings, "FALCON_MCP_ALLOW_PRIVATE_URLS"):
-        del settings.FALCON_MCP_ALLOW_PRIVATE_URLS
+    monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+    settings.CLOUD_DEPLOYMENT = deployment
     monkeypatch.setenv("FALCON_MCP_ALLOW_PRIVATE_URLS", allow_env)
     monkeypatch.setenv(ssrf_guard.DENY_PRIVATE_MODEL_ENDPOINTS_ENV, deny_env)
     assert private_model_endpoints_allowed() is expected
     assert (api_base_url_error(PRIVATE_LITERAL) is None) is expected
+
+
+def test_self_hosted_default_still_refuses_loopback_and_metadata(monkeypatch, settings):
+    monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+    settings.CLOUD_DEPLOYMENT = ""
+    monkeypatch.delenv(ssrf_guard.DENY_PRIVATE_MODEL_ENDPOINTS_ENV, raising=False)
+    assert {api_base_url_error(url) for url in NEVER_ALLOWED} == {API_BASE_NOT_ALLOWED}
+
+
+def test_mcp_connectors_keep_their_own_opt_in(monkeypatch, settings):
+    """Custom models allow private addresses; connectors still need their
+    own setting."""
+    monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+    settings.CLOUD_DEPLOYMENT = ""
+    monkeypatch.delenv("FALCON_MCP_ALLOW_PRIVATE_URLS", raising=False)
+    monkeypatch.delenv(ssrf_guard.DENY_PRIVATE_MODEL_ENDPOINTS_ENV, raising=False)
+    assert private_model_endpoints_allowed() is True
+    assert ssrf_guard.model_endpoint_policy() is EndpointPolicy.PUBLIC_ONLY
 
 
 @pytest.mark.parametrize("value", [False, True])
