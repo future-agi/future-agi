@@ -743,8 +743,8 @@ func isRetryableAccountPoolError(err error) (int, http.Header, bool) {
 
 // failoverAccountPoolAttempt observes a retryable 429/529/503 on the failed
 // pooled account (setting cooldown, unless the gateway itself refused the
-// call, and incrementing failover counters) and
-// selects the next healthy eligible pooled account for in-request failover.
+// call, and incrementing failover counters; neither for an account that was
+// not called) and selects the next healthy eligible pooled account for in-request failover.
 func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool, failedErr error) (providers.Provider, bool) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return nil, false
@@ -757,11 +757,14 @@ func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.Re
 	if !retryable {
 		return nil, false
 	}
-	wsID := strings.TrimSpace(rc.Metadata["account_pool_workspace_id"])
-	if !h.isAccountPoolGatewayError(failedErr) {
-		h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, status, hdrs)
+	// An attempt that was never sent comes back with the error of the account
+	// called before it, which says nothing about this one.
+	if own, known := accountPoolOutcomeOwner(rc, failedAcctID); own || !known {
+		if !h.isAccountPoolGatewayError(failedErr) {
+			h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, status, hdrs)
+		}
+		h.accountPoolMgr.RecordFailover(strings.TrimSpace(rc.Metadata["account_pool_workspace_id"]), failedAcctID)
 	}
-	h.accountPoolMgr.RecordFailover(wsID, failedAcctID)
 	excludeIDs[failedAcctID] = true
 
 	// Re-resolve next eligible pooled account (with failedAcctID now excluded).
@@ -1103,8 +1106,13 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	// An error the account did not cause must never cool it down or mark the
 	// pool recorded: the gateway refused the call or withheld its answer, or
 	// the caller ended the request before the account answered.
-	if err != nil && (models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(ctx, err)) {
-		return
+	if err != nil {
+		// The caller's deadline bounds each attempt's context, not ctx.
+		bounded, release := withRequestDeadline(ctx, rc)
+		defer release()
+		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) {
+			return
+		}
 	}
 	rc.Metadata["account_pool_recorded"] = "true"
 
