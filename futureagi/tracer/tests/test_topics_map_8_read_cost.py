@@ -943,6 +943,41 @@ def test_a_lapsed_read_past_the_cap_is_served_and_asks_again(
     release_single_flight_slot(slot, token)
 
 
+def test_a_map_whose_rebuild_failed_is_tried_again_a_minute_on(
+    live_project, no_map_lobes, monkeypatch
+):
+    """Asked for again every few seconds, a lapsed map whose rebuild failed
+    was read again each time, while the database was already slow."""
+    from tracer.services.topics import analytics
+
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    maps.model_for(live_project)
+    _lapse(live_project)
+
+    def poll() -> bool:
+        refreshing: bool = maps.model_for(live_project)["meta"]["refreshing"]
+        return refreshing
+
+    def down(*args):
+        raise RuntimeError("canceling statement due to statement timeout")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(map_read, "_build", down)
+        assert poll() is True
+        started[0]()
+        assert [poll(), poll(), poll()] == [True] * 3
+    assert len(started) == 1
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 0)
+    assert poll() is True
+    assert len(started) == 2
+    started[1]()
+    assert poll() is False
+
+
 def test_a_map_whose_rebuild_was_killed_is_rebuilt_again_in_seconds(
     live_project, no_map_lobes, monkeypatch
 ):

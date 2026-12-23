@@ -9,7 +9,8 @@
   last build. Reads that find no last build wait for one build together,
   though the newest read moves while it runs, and for a builder that was
   killed only until its lock is no longer renewed. A last build says that a
-  newer one is on its way.
+  newer one is on its way, stays on show while the newer one comes back short
+  of a part, and is not followed by another try without a pause.
 - A read ahead, and the card on All projects, are never answered with a last
   build, and nothing is kept past STALE_MAX_S after the oldest read in it
   (``freshness``), nor more than briefly when it is short of a part another
@@ -31,7 +32,7 @@ import os
 import threading
 import time
 import uuid
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -306,6 +307,46 @@ def test_with_no_reader_threads_the_page_is_built_at_once(world, monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_with_no_reader_threads_a_read_beside_the_build_is_told_of_it(
+    world, monkeypatch
+):
+    """Two people open the list after a batch: the first read builds it, the
+    second gets the build before it at once, and is told to ask again."""
+    monkeypatch.setattr(analytics, "reader_limit", lambda: 0)
+    monkeypatch.setattr(analytics, "_readers", lambda: analytics._Slots(0))
+    before = _list(world)
+    _new_batch(world)
+    building, go, built = threading.Event(), threading.Event(), []
+    body = analytics._overview_body
+
+    def slow(*args, **kwargs):
+        building.set()
+        assert go.wait(60)
+        return body(*args, **kwargs)
+
+    monkeypatch.setattr(analytics, "_overview_body", slow)
+
+    def first():
+        try:
+            built.append(_list(world))
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    try:
+        assert building.wait(60)
+        assert _list(world) == {**before, "refreshing": True}
+        assert built == []
+    finally:
+        go.set()
+        thread.join(60)
+    (page,) = built
+    assert by_name(page)["Refunds"]["sessions"] == 7 and "refreshing" not in page
+    assert _list(world) == page
+
+
+@pytest.mark.django_db(transaction=True)
 def test_with_every_reader_busy_the_last_build_is_served(world, monkeypatch):
     """The readers are taken now, not switched off: nobody waits for a page
     that has a good last build."""
@@ -384,6 +425,93 @@ def test_a_page_missing_a_part_is_never_the_last_build(world, monkeypatch, later
         unit_ids=None,
     )
     assert cache.get(topic_detail._detail_last_key(ctx)) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_topic_page_with_a_part_down_is_built_once_a_minute(
+    world, later, monkeypatch
+):
+    """Its release marks time out. Asked for again every 5 s, the page was
+    built again each time, on up to sixteen connections, while the database was
+    already short of time."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 60)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    built, down = [], ["marks"]
+    body = topic_detail._detail_body
+    monkeypatch.setattr(
+        topic_detail, "_detail_body", lambda ctx: built.append(1) or body(ctx)
+    )
+    assert _page(world)["topic"]["sessions"] == 6
+    marks = _failing("marks", topic_detail._markers, down)
+    monkeypatch.setattr(topic_detail, "_markers", marks)
+    _new_batch(world)
+
+    def poll(times: int) -> None:
+        nonlocal now
+        for _ in range(times):
+            now += 5
+            page = _page(world)
+            assert (page["topic"]["sessions"], page["refreshing"]) == (6, True)
+            while later:
+                later.pop()()
+
+    now += 60
+    poll(12)
+    assert len(built) == 2
+    poll(1)
+    assert len(built) == 3
+    # Read again: the next try, a minute on, is the page.
+    down.clear()
+    now += 55
+    poll(1)
+    page = _page(world)
+    assert page["topic"]["sessions"] == 7 and "refreshing" not in page
+    assert len(built) == 4 and later == []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("name", ["list", "cards", "topic page", "all projects"])
+def test_a_rebuild_short_of_a_part_leaves_the_whole_page_on_show(
+    world, later, monkeypatch, name
+):
+    """The rebuild behind the page on screen misses a part another read may
+    find. Kept as the page's own copy, it was the next answer: "Nothing new"
+    in the place of the drop shown a moment before, with nothing to say that
+    it would be asked for again."""
+    project = world["project"]
+    key = org_overview._cache_key([project], WINDOW, "prev7", [])
+    module, body, read = {
+        "list": (analytics, "_overview_body", lambda: _list(world)),
+        "cards": (changes, "_cards_body", lambda: _cards(world, window=WINDOW)),
+        "topic page": (topic_detail, "_detail_body", lambda: _page(world)),
+        "all projects": (
+            org_overview,
+            "_compute",
+            lambda: org_overview.overview([project], window=WINDOW, compare="prev7"),
+        ),
+    }[name]
+    real, short = getattr(module, body), []
+
+    def build(*args, **kwargs):
+        if short:
+            freshness.mark_degraded("part")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, body, build)
+    whole = read()
+    _new_batch(world)
+    # All projects' copy is not named for the newest read: it lapses.
+    cache.delete(key)
+    behind = {**whole, "refreshing": True}
+    assert read() == behind
+    short.append(1)
+    later.pop()()
+    assert read() == behind
+    short.clear()
+    later.pop()()
+    assert "refreshing" not in read()
+    assert later == []
 
 
 @pytest.mark.django_db(transaction=True)
@@ -497,8 +625,8 @@ def test_a_part_read_since_it_was_missed_is_missed_anew(
     monkeypatch.setattr(time, "time", lambda: now)
 
     def read(*missing) -> tuple[bool, dict]:
-        """The page read ahead without those parts: whether it is kept only
-        briefly, and its last build."""
+        """The page read ahead without those parts: whether it is short of
+        them, so not kept while there is a whole one, and its last build."""
         down[:] = missing
         with monkeypatch.context() as patched:
             lives: list = []
@@ -508,8 +636,9 @@ def test_a_part_read_since_it_was_missed_is_missed_anew(
             org_overview._read_ahead(
                 [project], window=WINDOW, compare="prev7", filters=filters
             )
-        (life,) = lives
-        return life <= freshness.DEGRADED_CACHE_S, cache.get(last)["value"]
+        assert all(life > freshness.DEGRADED_CACHE_S for life in lives)
+        assert len(lives) <= 1
+        return not lives, cache.get(last)["value"]
 
     short, good = read()
     assert not short
@@ -603,7 +732,8 @@ def test_a_list_whose_releases_were_not_read_is_read_again_soon(
     _new_batch(world, minutes=6)
     assert named() == "Prompt v2.4"
     later.pop()()
-    assert (lives[2:], lasts[2:]) == ([freshness.DEGRADED_CACHE_S], [False])
+    assert (lives[2:], lasts[2:]) == ([], [False])
+    assert named() == "Prompt v2.4"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1112,6 +1242,113 @@ def test_a_build_short_of_a_part_never_takes_the_last_builds_place(later):
         assert cache.get(last) == kept
         later.pop()()
     assert cache.get(last)["value"] == "whole again"
+
+
+def _behind(page: str) -> str:
+    return f"{page}, behind"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("how", ["fails", "is not to be kept", "is short"])
+def test_a_page_whose_rebuild_came_to_nothing_is_tried_again_a_minute_on(
+    later, monkeypatch, how
+):
+    """Its reads meanwhile get the last build, and are told to ask again: one
+    of them builds the page once the minute is over."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 60)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    last = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}"
+    builds: list = []
+
+    def build():
+        builds.append(1)
+        if len(builds) != 2:
+            return f"whole {len(builds)}", True
+        if how == "fails":
+            raise RuntimeError("down")
+        if how == "is short":
+            freshness.mark_degraded("part")
+        return "short", how != "is not to be kept"
+
+    def poll() -> str:
+        page = analytics.serve_last(last, lambda: None, build, _behind)
+        while later:
+            with suppress(RuntimeError):
+                later.pop()()
+        return page
+
+    assert poll() == "whole 1"
+    now += 61
+    for _ in range(12):
+        assert poll() == "whole 1, behind"
+        now += 5
+    assert len(builds) == 2
+    assert poll() == "whole 1, behind"
+    # The one built then is the page, however lately the one before failed.
+    assert len(builds) == 3 and poll() == "whole 3"
+
+
+def test_a_build_nobody_needs_any_more_did_not_fail(monkeypatch):
+    """A read ahead that ends with the page it was started beside
+    (``analytics.beside``) says nothing of the next build of its own page."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 60)
+    last = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}"
+
+    def build(error):
+        raise error
+
+    with pytest.raises(analytics.ReadNotNeeded):
+        analytics.build_and_keep(last, lambda: build(analytics.ReadNotNeeded()))
+    assert not analytics.tried_lately(last)
+    with pytest.raises(RuntimeError):
+        analytics.build_and_keep(last, lambda: build(RuntimeError("down")))
+    assert analytics.tried_lately(last)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_with_no_reader_threads_a_short_build_is_not_shown_for_a_whole_one(
+    monkeypatch,
+):
+    """The read that built it answers as the ones after it do."""
+    monkeypatch.setattr(analytics, "reader_limit", lambda: 0)
+    last = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}"
+    builds = iter(["whole", "short", "whole again"])
+
+    def build():
+        made = next(builds)
+        if made == "short":
+            freshness.mark_degraded("part")
+        return made, True
+
+    def read():
+        return analytics.serve_last(last, lambda: None, build, _behind)
+
+    assert [read(), read(), read()] == ["whole", "whole, behind", "whole again"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_page_built_after_one_that_failed_is_not_said_to_be_behind():
+    """The first builds of a page, with no last build to show: the failed one
+    is no sign that the whole one after it is not the newest."""
+    last = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}"
+    builds: list = []
+
+    def build():
+        builds.append(1)
+        if len(builds) == 1:
+            raise RuntimeError("down")
+        return "whole", True
+
+    def read():
+        return analytics.serve_last(last, lambda: None, build, _behind)
+
+    with pytest.MonkeyPatch.context() as minute:
+        minute.setattr(analytics, "REBUILD_EVERY_S", 60)
+        with pytest.raises(RuntimeError):
+            read()
+        assert [read(), read()] == ["whole", "whole"]
+    assert len(builds) == 2
 
 
 @pytest.mark.django_db(transaction=True)

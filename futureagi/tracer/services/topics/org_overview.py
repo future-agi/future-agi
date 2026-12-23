@@ -495,15 +495,19 @@ def _page(key: str, projects, *, window, compare, filters, keep_for: int) -> tup
     """Where the page's last build is kept (None in a build without the
     analytics), and the read that builds the page and keeps its copy under
     ``key`` (``_cache_key``) for ``keep_for``, or less when some of it was
-    read a while ago or could not be read (``freshness.life``)."""
+    read a while ago or could not be read (``freshness.life``); not at all
+    when its last build holds what this one could not read
+    (``analytics.short_of_last``)."""
+    analytics = getattr(_modules(), "analytics", None)
+    last_key = getattr(analytics, "last_key", None)
+    last = last_key("org", "all", {"key": key}) if last_key is not None else None
 
     def build() -> tuple[dict, bool]:
         built = _compute(projects, window=window, compare=compare, filters=filters)
-        _cache_set(key, built, freshness.life(keep_for))
+        if last is None or not analytics.short_of_last(last):
+            _cache_set(key, built, freshness.life(keep_for))
         return built, True
 
-    last_key = getattr(getattr(_modules(), "analytics", None), "last_key", None)
-    last = last_key("org", "all", {"key": key}) if last_key is not None else None
     return last, build
 
 

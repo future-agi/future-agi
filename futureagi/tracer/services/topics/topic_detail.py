@@ -3125,26 +3125,22 @@ def detail(
                 )
             finally:
                 _FAILED_PARTS.reset(token)
-            # A page with a part that could not be read is not kept: the
-            # next read tries that part again.
-            if not failed:
+            # A page with a part that could not be read is not kept: a later
+            # read tries that part again, and the last build has it meanwhile.
+            if not failed and (last is None or not analytics.short_of_last(last)):
                 _keep(key, parts["body"])
             made.update(result=parts["body"], markers=parts["markers"])
             return parts["body"], not failed
 
         analytics = _optional("analytics")
+        last = _detail_last_key(ctx)
         serve_last = getattr(analytics, "serve_last", None)
         if serve_last is None:
             result = build()[0]
         else:
             # A new batch of reads serves the page built before it while
             # the next is read; a topic or taxonomy change reads again.
-            result = serve_last(
-                _detail_last_key(ctx),
-                lambda: _kept(key),
-                build,
-                analytics.refreshing,
-            )
+            result = serve_last(last, lambda: _kept(key), build, analytics.refreshing)
         if result is made.get("result"):
             markers = made["markers"]
         else:

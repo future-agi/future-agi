@@ -1711,11 +1711,14 @@ def _keep_only(key: str, ttl: int) -> None:
 
 def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
     """Builds ``key`` again in the background, once at a time across
-    processes (its slot); a read meanwhile is served the last build. Where
-    the slot can't be asked for (the cache is down), the next read asks
+    processes (its slot); a read meanwhile is served the last build. One that
+    failed is not tried again for a minute (``analytics.tried_lately``).
+    Where the slot can't be asked for (the cache is down), the next read asks
     again."""
     from tracer.services.topics import analytics
 
+    if analytics.tried_lately(key):
+        return
     slot = f"{key}:{REBUILD_STAMP}"
     token, mine = analytics._take(slot, analytics.LOCK_LIFE_S)
     if not mine:
@@ -1731,6 +1734,7 @@ def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
                         project, config, lens, unit, layout, meta, end, rebuild=True
                     )
             except Exception:  # noqa: BLE001 - the last build is served meanwhile
+                analytics.note_tried(key)
                 logger.warning(
                     "topics_map_rebuild_failed",
                     project_id=str(project.id),
