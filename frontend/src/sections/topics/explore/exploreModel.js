@@ -263,6 +263,25 @@ export const shortDay = (day) =>
 
 const dateOf = (row) => row.time?.slice(0, 10);
 const DAY = 86400000;
+const clock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "UTC",
+});
+/**
+ * One of a run of 24-hour days, for its bar's tooltip: its date, or the hours
+ * it covers where they don't start at midnight ("Dec 22, 12:00 – Dec 23,
+ * 12:00 UTC"). `startsAt` is when the first of `days` begins.
+ */
+export function daySpan(days, startsAt, i) {
+  const first = Date.parse(startsAt);
+  if (!Number.isFinite(first) || first % DAY === 0) return shortDay(days[i]);
+  const at = (day) => {
+    const time = new Date(first + day * DAY);
+    return `${labelDay.format(time)}, ${clock.format(time)}`;
+  };
+  return `${at(i)} – ${at(i + 1)} UTC`;
+}
 
 // Always anchor relative dates at the end of the saved report, not today.
 export function withinWindow(units, days, end, matches) {

@@ -3,7 +3,7 @@
 // values, status colours for outcomes, feelings and failing parts, and the
 // discovery colour for suggested groups only.
 import { seriesColor } from "src/theme/data-colors";
-import { formatDay } from "./mapLayers";
+import { windowDates } from "./mapLayers";
 
 export const REGION_LABELS = {
   failed_quietly: "Failed quietly",
@@ -422,6 +422,9 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
     const days = meta.days ?? [];
     const indexOf = new Map(days.map((d, i) => [d, i]));
     const step = (p) => indexOf.get(p.day) ?? 0;
+    const [first, last] = days.length
+      ? windowDates(days, 0, days.length, meta.starts_at)
+      : [null, null];
     return {
       ...group,
       id: "day",
@@ -431,8 +434,8 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
       ramp: {
         from: colors.context,
         to: colors.ramp,
-        first: days.length ? formatDay(days[0]) : null,
-        last: days.length ? formatDay(days[days.length - 1]) : null,
+        first,
+        last,
       },
       valueOf: step,
       colorOf: (p) =>

@@ -7,6 +7,7 @@ import { topicsOverview } from "../topicsFromInsights";
 import {
   anchorText,
   compactUsd,
+  daySpan,
   deltaText,
   exploreData,
   highlights,
@@ -174,6 +175,15 @@ describe("change and amount formats", () => {
   it("writes a change nobody can vouch for with a sign, not an arrow", () => {
     expect(signedChange(deltaText(-0.02, "pct"))).toBe("−2 pp");
     expect(signedChange(deltaText(0.0062, "usd"))).toBe("+$0.0062");
+  });
+
+  it("names a day by its date, or by its hours when they are not its own", () => {
+    const days = ["2026-12-21", "2026-12-22"];
+    expect(daySpan(days, null, 1)).toBe("Dec 22");
+    expect(daySpan(days, "2026-12-21T00:00:00+00:00", 1)).toBe("Dec 22");
+    expect(daySpan(days, "2026-12-21T12:00:00+00:00", 1)).toBe(
+      "Dec 22, 12:00 – Dec 23, 12:00 UTC",
+    );
   });
 
   it("prints money and score changes to two significant figures", () => {

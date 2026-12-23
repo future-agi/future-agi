@@ -20,11 +20,27 @@ export const WEEK = 7;
 const MOVE_CORE = 0.8;
 const MOVE_HALO = 1.5;
 
-/** The days a window covers, as people read them: "Nov 25 – Dec 1". */
-export function windowLabel(days, start, length) {
-  const last = days[Math.min(days.length - 1, start + length - 1)];
-  return `${formatDay(days[start])} – ${formatDay(last)}`;
+const DAY_MS = 86400000;
+/**
+ * The first and last date a run of the map's days touches ("Nov 25", "Dec
+ * 1"). Its days are 24 hours from `startsAt`, so a week that ends today at
+ * noon starts a week ago at noon and touches eight dates, today with them.
+ * Without `startsAt` each day is its own date.
+ */
+export function windowDates(days, start, length, startsAt = null) {
+  const last = Math.min(days.length - 1, start + length - 1);
+  const first = Date.parse(startsAt);
+  if (!Number.isFinite(first))
+    return [formatDay(days[start]), formatDay(days[last])];
+  return [
+    formatDay(first + start * DAY_MS),
+    formatDay(first + (last + 1) * DAY_MS - 1),
+  ];
 }
+
+/** The days a window covers, as people read them: "Nov 25 – Dec 1". */
+export const windowLabel = (days, start, length, startsAt = null) =>
+  windowDates(days, start, length, startsAt).join(" – ");
 
 /** Where Play goes next: the week one day on, or null at the end. */
 export function nextWindow(start, dayCount) {

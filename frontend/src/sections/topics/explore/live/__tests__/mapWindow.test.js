@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { layoutClusters, semanticCloud } from "../../conversationLayout";
-import { compareBadge, nextWindow, windowLabel } from "../mapLayers";
+import {
+  compareBadge,
+  nextWindow,
+  windowDates,
+  windowLabel,
+} from "../mapLayers";
 
 // Nov 18 to Dec 1.
 const day = (i) => new Date(Date.UTC(2026, 10, 18 + i)).toISOString();
@@ -13,6 +18,18 @@ describe("the map's window of days", () => {
     expect(nextWindow(0, 14)).toBe(1);
     expect(nextWindow(6, 14)).toBe(7);
     expect(nextWindow(7, 14)).toBeNull();
+  });
+
+  // A week that ended today at noon read "Dec 16 – Dec 22" with today's
+  // sessions in it: its last day is named by the date it starts on.
+  it("names a window by every date it touches", () => {
+    const noon = "2026-11-18T12:00:00+00:00";
+    expect(windowLabel(days, 7, 7, noon)).toBe("Nov 25 – Dec 2");
+    expect(windowDates(days, 6, 7, noon)).toEqual(["Nov 24", "Dec 1"]);
+    // Whole days from midnight touch their own dates only.
+    const midnight = "2026-11-18T00:00:00+00:00";
+    expect(windowLabel(days, 7, 7, midnight)).toBe("Nov 25 – Dec 1");
+    expect(windowLabel(days, 7, 20, midnight)).toBe("Nov 25 – Dec 1");
   });
 
   it("marks what grew by half or more, and how much Other shrank", () => {

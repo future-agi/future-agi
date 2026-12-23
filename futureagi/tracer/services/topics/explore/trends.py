@@ -397,6 +397,7 @@ def shape_trends(
     *,
     new_since: datetime | None = None,
     comparable: bool = True,
+    starts_at: datetime | None = None,
     sample: dict | None = None,
 ) -> dict:
     """The trends result from per-topic daily counts (14 ints, oldest first)
@@ -456,6 +457,9 @@ def shape_trends(
     extra = {
         "row_lens": row_lens_id,
         "days": [d.isoformat() for d in days],
+        # When the first day begins: each is 24 hours, which a date alone names
+        # only when the window ends at midnight. None: calendar days.
+        "starts_at": iso(starts_at),
         "counts": counts,
         "sample": sample,
     }
@@ -641,4 +645,5 @@ def compute(
         lens_label,
         new_since=week[0],
         comparable=seen.comparable(week),
+        starts_at=day_start(keys[0]) + shift,
     )

@@ -533,7 +533,11 @@ def _outcome_labels(project, unit: str) -> dict[str, str]:
     return outcome_words(project, unit)
 
 
-def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
+def _meta(project, lens: str, unit: str, day0: datetime) -> dict:
+    """The map's words and days, for the 14 days from ``day0``. A day's name
+    is one date where its 24 hours can touch two, so ``starts_at`` says when
+    the first begins: a range of days is worded by its own first and last
+    date ("Dec 16 – Dec 23" for a week that ends today at noon)."""
     return {
         "lens": lens,
         "lens_label": LENS_LABEL.get(lens, lens),
@@ -544,7 +548,8 @@ def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
         "min_dots": MIN_DOTS,
         "total": 0,
         "total_all": 0,
-        "days": days,
+        "days": day_names(day0),
+        "starts_at": day0.isoformat(),
         "window": {"this": [WEEK, DAYS - 1], "last": [0, WEEK - 1]},
         "releases": [],
         "highlights": [],
@@ -1513,8 +1518,7 @@ def map_model(
     start, end = window
     day0 = end - timedelta(days=DAYS)
     this_start = end - timedelta(days=WEEK)
-    days = day_names(day0)
-    meta = _meta(project, lens, unit, days)
+    meta = _meta(project, lens, unit, day0)
 
     layout = latest_layout(project, lens)
     if layout is None:
@@ -1725,8 +1729,7 @@ def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
         with analytics._held(slot, token, REBUILD_SLOT_S):
             try:
                 with pg_memory.parallel_fallback():
-                    days = day_names(end - timedelta(days=DAYS))
-                    meta = _meta(project, lens, unit, days)
+                    meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
                     _hour_build(
                         project, config, lens, unit, layout, meta, end, rebuild=True
                     )
@@ -1875,7 +1878,7 @@ def warm_project(project, config, end: datetime) -> int:
         layout = latest_layout(project, lens)
         if layout is None:
             continue
-        meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+        meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
         try:
             built = _hour_build(
                 project, config, lens, unit, layout, meta, end, warm=True
@@ -1971,7 +1974,7 @@ def represented_units(
     if config is None or layout is None or not chosen:
         return picked[:limit]
     unit = getattr(config, "unit", "") or "sessions"
-    meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+    meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
     build = _hour_build(project, config, lens, unit, layout, meta, end)
     if build["meta"]["state"] != "ok":
         return picked[:limit]

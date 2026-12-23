@@ -581,14 +581,19 @@ describe("Trends", () => {
           kind: "steady",
         },
       ],
-      extra: { row_lens: "want", days },
+      extra: { row_lens: "want", days, starts_at: "2026-11-30T12:00:00Z" },
     });
     setup("trends");
+    const growing = screen.getByRole("button", {
+      name: "Return an item: 20,265 this week, ↑ 7%, Growing",
+    });
+    expect(growing).toBeVisible();
+    // A bar is 24 hours from noon here, not the date's own.
     expect(
-      screen.getByRole("button", {
-        name: "Return an item: 20,265 this week, ↑ 7%, Growing",
-      }),
-    ).toBeVisible();
+      within(growing)
+        .getAllByTitle(/: 2,800$/)[0]
+        .getAttribute("title"),
+    ).toBe("Nov 30, 12:00 – Dec 1, 12:00 UTC: 2,800");
     // Steady topics fold away until Show all.
     expect(
       screen.queryByRole("button", { name: /^Other: 6,216 this week/ }),

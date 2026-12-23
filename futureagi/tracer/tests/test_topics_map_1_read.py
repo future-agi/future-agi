@@ -579,6 +579,11 @@ def test_sizes_and_outcome_mix_are_exact(live_project, no_map_lobes):
     assert meta["total"] == 24
     assert meta["total_all"] == 24
     assert len(meta["days"]) == 14
+    # When the first of them begins, so a range of days can be worded by the
+    # dates it touches: the 14 days end where the read's window does.
+    begins = datetime.fromisoformat(meta["starts_at"])
+    assert map_read.day_names(begins) == meta["days"]
+    assert begins.utcoffset() == timedelta(0)
     assert meta["window"] == {"this": [7, 13], "last": [0, 6]}
     clusters = {c["id"]: c for c in result["clusters"]}
     cluster = clusters[str(refunds.id)]

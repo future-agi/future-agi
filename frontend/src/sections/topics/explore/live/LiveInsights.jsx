@@ -55,6 +55,7 @@ import { Choice } from "../TopicsScope";
 import {
   anchorText,
   compactUsd,
+  daySpan,
   shortDay,
   signedChange,
   stepText,
@@ -882,7 +883,7 @@ const KIND_WORDS = {
   steady: "Steady",
 };
 
-function TrendTile({ item, days, now, before, short, onOpen }) {
+function TrendTile({ item, days, startsAt, now, before, short, onOpen }) {
   const daily = Array.isArray(item.daily) ? item.daily : [];
   const peak = Math.max(1, ...daily);
   const change = item.is_new ? null : item.pct_change;
@@ -896,7 +897,7 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
   const bar = (n, j, color) => (
     <Box
       key={j}
-      title={`${days[j] ? `${shortDay(days[j])}: ` : ""}${formatCount(n)}`}
+      title={`${days[j] ? `${daySpan(days, startsAt, j)}: ` : ""}${formatCount(n)}`}
       sx={{
         flex: 1,
         height: n ? `${Math.max(4, (100 * n) / peak)}%` : "1px",
@@ -990,6 +991,8 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
 TrendTile.propTypes = {
   item: PropTypes.object.isRequired,
   days: PropTypes.array.isRequired,
+  // When the first day begins (null: at midnight).
+  startsAt: PropTypes.string,
   now: PropTypes.string.isRequired,
   before: PropTypes.string.isRequired,
   short: PropTypes.bool,
@@ -1037,6 +1040,7 @@ function TrendsView({ data, items, open }) {
             key={item.topic_id}
             item={item}
             days={days}
+            startsAt={data.extra?.starts_at ?? null}
             now={item.kind === "new" || item.kind === "grow" ? moving : calm}
             before={before}
             short={short}
