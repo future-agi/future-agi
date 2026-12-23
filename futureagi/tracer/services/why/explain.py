@@ -96,7 +96,8 @@ HELD_BY = {"prompt": "Earlier versions", "model": "Other models"}
 HELD_WHILE = {"latency": "the tool was slower", "errors": "the tool failed more"}
 # A same-days comparison separates the groups below this p-value when its
 # gap points the way the metric moved. Such a gap up to RULE_OUT_ALPHA is not
-# settled, so the change stays an open lead; anything else rules it out.
+# settled, nor is one read from too few sessions to tell (``_leaves_room``), so
+# the change stays an open lead; anything else rules it out.
 SAME_DAYS_ALPHA = 0.01
 RULE_OUT_ALPHA = 0.05
 # The largest part is the cause from half of the change. A cause under 60%
@@ -353,6 +354,17 @@ def _weight(cmp: dict) -> float:
     return n_with / (n_with + n_without)
 
 
+def _leaves_room(cmp: dict, gap: float, delta: float) -> bool:
+    """Whether a gap that does not stand out may still be as large as a
+    cause's: with the two sides' own ranges (``ci``) it reaches CAUSE_SHARE of
+    the change. A few sessions side by side, as on the day one model took over
+    from another, say too little to rule it out."""
+    halves = [float(s["ci"]) for s in _sides(cmp) if _finite(s.get("ci"))]
+    if len(halves) < len(SIDES):
+        return False
+    return abs(gap) + math.hypot(*halves) >= CAUSE_SHARE * abs(delta)
+
+
 def _read(cmp: dict | None, delta: float) -> str:
     """PARTLY when the comparison separates the groups the way the metric
     moved, NOT_IT when it rules the change out, otherwise NOT_TESTED."""
@@ -362,7 +374,9 @@ def _read(cmp: dict | None, delta: float) -> str:
     same_way, p = gap * delta > 0, float(cmp["p"])
     if same_way and p < SAME_DAYS_ALPHA:
         return PARTLY
-    return NOT_TESTED if same_way and p < RULE_OUT_ALPHA else NOT_IT
+    if same_way and (p < RULE_OUT_ALPHA or _leaves_room(cmp, gap, delta)):
+        return NOT_TESTED
+    return NOT_IT
 
 
 def _chance(p: float | None, **extra) -> dict | None:

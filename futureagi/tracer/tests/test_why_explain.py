@@ -749,6 +749,28 @@ def test_a_gap_that_is_not_settled_keeps_the_change_open():
     assert result["family"] is None
 
 
+def test_a_few_sessions_side_by_side_do_not_rule_a_change_out():
+    """One model took over from another within a day, so only that day has
+    sessions of both: a gap the same way that a handful can't tell from chance
+    leaves the switch an open lead. The same gap over many is ruled out."""
+
+    def read(half_with, half_without, effect=-12.0):
+        cmp = compared(effect, p=0.11, n_with=48, n_without=172, share=0.2)
+        cmp["with"]["ci"], cmp["without"]["ci"] = half_with, half_without
+        found = explain.explain(change(-27.0), sources(), [PROMPT], {PROMPT["id"]: cmp})
+        return states(found)["prompt"], found
+
+    state, found = read(12.6, 7.3)
+    assert state == explain.NOT_TESTED
+    assert found["confidence"] == explain.TIMING_ONLY
+    text = check(found, "same_days")["text"]
+    assert text.startswith("No clear comparison yet for")
+    # Enough sessions to see half of the change, and they do not show it.
+    assert read(1.0, 0.8)[0] == explain.NOT_IT
+    # A gap the other way is no lead however few it is read from.
+    assert read(12.6, 7.3, effect=12.0)[0] == explain.NOT_IT
+
+
 def test_a_comparison_with_a_non_finite_p_or_gap_is_not_checked():
     # Nor is one with no sessions on a side.
     empty_sides = (
