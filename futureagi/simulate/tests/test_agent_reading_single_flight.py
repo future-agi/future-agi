@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 @dataclass
 class _StubReadOutcome:
@@ -576,7 +578,8 @@ def test_any_reading_waiting_covers_self_sibling_mismatch_and_missing_job() -> N
     readings_of.assert_called_once_with(["ver-1"], {"org-1"})
 
 
-@pytest.mark.django_db  # The task wrapper checks the connection an earlier test may have opened.
+# The task wrapper checks a database connection an earlier test may have opened.
+@pytest.mark.django_db
 def test_read_agent_for_design_review_wires_sibling_and_self_wait_predicates() -> None:
     sandbox_mod = _sandbox_module()
     captured: dict[str, Any] = {}
