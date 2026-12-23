@@ -552,6 +552,17 @@ def has_newer_eval_stamp(metadata: Mapping[str, Any], stamped_at: Any) -> bool:
     return False
 
 
+def _unverified_result_reason(call_execution: CallExecution) -> str | None:
+    """Why the graders would refuse this call's stored result, else ``None``."""
+    try:
+        from ee.voice.services.result_verification import (
+            verify_stored_call_result_for_eval,
+        )
+    except ImportError:
+        return None
+    return verify_stored_call_result_for_eval(call_execution)
+
+
 def stage_eval_only_calls_locked(
     call_executions: Sequence[CallExecution],
     *,
@@ -582,6 +593,17 @@ def stage_eval_only_calls_locked(
     calls_to_update: list[CallExecution] = []
 
     for call_execution in calls:
+        # The graders refuse such a call, so clearing it would lose its scores
+        # with nothing to replace them.
+        unverified_reason = _unverified_result_reason(call_execution)
+        if unverified_reason is not None:
+            failed_reruns.append(
+                {
+                    "call_execution_id": str(call_execution.id),
+                    "error": unverified_reason,
+                }
+            )
+            continue
         try:
             snapshot = eval_snapshot(call_execution)
             cleared_slots = cleared_on_eval_rerun(call_execution.eval_outputs)

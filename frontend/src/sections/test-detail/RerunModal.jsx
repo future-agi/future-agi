@@ -40,10 +40,17 @@ const RerunModal = ({
     {
       onSuccess: (response) => {
         const dispatchError = response?.data?.dispatch_error;
+        // The server answers 200 even when it did not rerun some calls.
+        const failedReruns = response?.data?.failed_reruns ?? [];
         if (dispatchError) {
           enqueueSnackbar(response?.data?.message || dispatchError, {
             variant: "error",
           });
+        } else if (failedReruns.length) {
+          enqueueSnackbar(
+            `${failedReruns.length} not rerun: ${failedReruns[0].error}`,
+            { variant: "error" },
+          );
         }
         onClose();
       },

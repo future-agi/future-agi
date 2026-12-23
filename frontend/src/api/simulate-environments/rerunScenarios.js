@@ -83,9 +83,15 @@ function useRerunInRun(executionId, rerunType, refusal) {
         rerun_type: rerunType,
         call_execution_ids: callIds,
       }),
-    onSuccess: () => {
+    onSuccess: (response) => {
       if (rerunType === "call_and_eval")
         resetRunAnalysis(queryClient, executionId);
+      // The server answers 200 even when it did not re-run some calls.
+      const failed = response?.data?.failed_reruns ?? [];
+      if (failed.length)
+        enqueueSnackbar(`${failed.length} not re-run: ${failed[0].error}`, {
+          variant: "error",
+        });
     },
     // The global handler toasts only `{ result }` errors; a run's refusal arrives
     // as `{ error, message }`, and the menu has already closed.

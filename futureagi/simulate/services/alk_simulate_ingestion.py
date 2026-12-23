@@ -2539,6 +2539,9 @@ def _build_call_execution(
 
 
 _BOUND_LIVEKIT_KEYS = ("workflow_id", "bridge_room_sid")
+# Result verification trusts outbound_sip as written by the platform's own phone
+# dispatch, so a result payload may not carry it.
+_REFUSED_LIVEKIT_KEYS = (*_BOUND_LIVEKIT_KEYS, "outbound_sip")
 
 
 def _apply_payload(
@@ -2644,7 +2647,7 @@ def _apply_payload(
                     sanitized_lk = {
                         k: v
                         for k, v in provider_val.items()
-                        if k not in _BOUND_LIVEKIT_KEYS
+                        if k not in _REFUSED_LIVEKIT_KEYS
                     }
                     sanitized_lk.update(bound_lk)
                     existing["livekit"] = sanitized_lk
@@ -2652,7 +2655,7 @@ def _apply_payload(
                     existing[provider_key] = provider_val
         elif isinstance(provider_data, dict):
             sanitized_lk = {
-                k: v for k, v in provider_data.items() if k not in _BOUND_LIVEKIT_KEYS
+                k: v for k, v in provider_data.items() if k not in _REFUSED_LIVEKIT_KEYS
             }
             sanitized_lk.update(bound_lk)
             existing["livekit"] = sanitized_lk
