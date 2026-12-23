@@ -10,9 +10,9 @@ const ORG_CONFIG_TAB = `${paths.dashboard.gateway.settings}?tab=org-config`;
 
 /**
  * Shown on the Gateway Overview while the gateway is not running the org's
- * active config: the last sync left it out, or the config fails the
- * gateway's contract (views/gateway.py list, `config_delivery`). It stays
- * until a later read says the config was taken.
+ * active config: its last sync left it out (views/gateway.py list,
+ * `config_delivery`). It stays until a later read says the config was
+ * taken; saving or activating a config re-reads it (useOrgConfig.js).
  */
 export default function ConfigNotAppliedBanner({ delivery, sx }) {
   if (delivery?.skipped !== true) return null;

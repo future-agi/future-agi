@@ -39,9 +39,8 @@ class AgentccEmptyRequestSerializer(EmptyRequestSerializer):
 class GatewayConfigDeliverySerializer(serializers.Serializer):
     skipped = serializers.BooleanField(
         help_text=(
-            "Whether the gateway is not running the organization's active "
-            "config: its last sync left it out, or the config fails the "
-            "gateway's contract."
+            "Whether the gateway's last config sync left out the "
+            "organization's active config, so the gateway is not running it."
         )
     )
     error = serializers.CharField(
