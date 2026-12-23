@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
 import { REPLAY_ACTION_ID } from "../ReplaySessions/constants";
-import { EVIDENCE_COPY } from "src/sections/simulate/environments/evidence/reviewCopy";
+import { EVIDENCE_COPY } from "src/sections/simulate/environments/evidence/evidence.constants";
 
 const harness = vi.hoisted(() => ({
   toolbarProps: [],
@@ -40,6 +40,7 @@ vi.mock("src/sections/project/context/ObserveHeaderContext", () => ({
 }));
 vi.mock("src/sections/projects/LLMTracing/useLLMTracingFilters", async () => {
   const ReactModule = await import("react");
+  const EMPTY_VALIDATED_FILTERS = [];
   return {
     useLLMTracingFilters: (defaultFilters, defaultDateFilter) => {
       const [filters, setFilters] = ReactModule.useState(defaultFilters);
@@ -48,7 +49,7 @@ vi.mock("src/sections/projects/LLMTracing/useLLMTracingFilters", async () => {
       return {
         filters,
         setFilters,
-        validatedFilters: [],
+        validatedFilters: EMPTY_VALIDATED_FILTERS,
         dateFilter,
         setDateFilter,
       };
@@ -156,7 +157,7 @@ describe("SessionsView cross-project user mode bulk action guards", () => {
 
   it("disables Replay Sessions in user mode while keeping manual Add to annotation queue enabled", async () => {
     harness.grid = { toggledNodes: ["session-1"], selectAll: false };
-    renderView({ mode: "user", userId: "user-1" });
+    renderView({ mode: "user", userIdForUserMode: "user-1" });
 
     await waitFor(() => expect(harness.toolbarProps.length).toBeGreaterThan(0));
     const toolbar = harness.toolbarProps.at(-1);
@@ -192,7 +193,7 @@ describe("SessionsView cross-project user mode bulk action guards", () => {
 
   it("disables select-all Add to annotation queue and hides SelectAllBanner in user mode", async () => {
     harness.grid = { toggledNodes: [], selectAll: true };
-    renderView({ mode: "user", userId: "user-1" });
+    renderView({ mode: "user", userIdForUserMode: "user-1" });
 
     await waitFor(() => expect(harness.toolbarProps.length).toBeGreaterThan(0));
     const toolbar = harness.toolbarProps.at(-1);
