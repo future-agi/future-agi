@@ -62,11 +62,11 @@ func TestDockerfilePackagesConnectorCatalogOnce(t *testing.T) {
 	}
 	content := string(raw)
 
-	wantGatewayBuild := "go build -tags external_connector_catalog -trimpath -ldflags="-s -w" -o agentcc-gateway ./cmd/agentcc/"
+	wantGatewayBuild := `go build -tags external_connector_catalog -trimpath -ldflags="-s -w" -o agentcc-gateway ./cmd/agentcc/`
 	if !strings.Contains(content, wantGatewayBuild) {
 		t.Fatalf("Dockerfile missing external_connector_catalog build tag for agentcc-gateway: want %q", wantGatewayBuild)
 	}
-	wantConnectorsBuild := "go build -tags external_connector_catalog -trimpath -ldflags="-s -w" -o agentcc-connectors ./cmd/agentcc-connectors/"
+	wantConnectorsBuild := `go build -tags external_connector_catalog -trimpath -ldflags="-s -w" -o agentcc-connectors ./cmd/agentcc-connectors/`
 	if !strings.Contains(content, wantConnectorsBuild) {
 		t.Fatalf("Dockerfile missing external_connector_catalog build tag for agentcc-connectors: want %q", wantConnectorsBuild)
 	}
