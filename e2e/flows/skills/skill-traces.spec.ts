@@ -133,14 +133,15 @@ async ({ scenario: s, page },info) => {
   s.emit('python', [s.agent('support', [s.refund, s.tone])]);
   // Wait for the ingested loads before the UI fixes its query window.
   await s.waitForTraces(1);
-  await page.goto(`/dashboard/skills/contexts/${s.context.id}?tab=runtime`);
+  await awaitPageRead(page, isRuntimeRead(s.context.id), 'skills-104.runtime',
+    () => page.goto(`/dashboard/skills/contexts/${s.context.id}?tab=runtime`));
   const table = page.getByRole('table', { name: 'Skills loaded at runtime' });
   await expect(table).toContainText(s.refund.name);
   await expect(table).toContainText(s.tone.name);
   await expect(table).not.toContainText(s.unread.name);
   await expect(page.getByText('Linked, no loads recorded', { exact: true })).toBeVisible();
   await expect(page.getByText(s.unread.name, { exact: true }).first()).toBeVisible();
-  await captureState(page,info,'context-runtime--populated',() => expect(table).toContainText(s.refund.name));
+  await captureState(page,info,'context-runtime--populated',() => expect(table).toContainText(s.refund.name), isRuntimeRead(s.context.id));
   await page.getByRole('tab', { name: 'Linked skills' }).click();
   for (const [skill,value] of [[s.refund,'1 trace'],[s.tone,'1 trace'],[s.unread,'No loads recorded']] as const) {
     await expect(page.getByRole('row').filter({hasText:skill.name}).locator('[data-extra-column]')).toContainText(value);
@@ -347,7 +348,8 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     if (flow !== 11) s.emit('python',[pinned, follower]);
     // Runtime pins its window at mount; wait for every post-move request first.
     await s.waitForTraces(flow === 11 ? 64 : 4);
-    await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
+    await awaitPageRead(page, isRuntimeRead(s.refund.id), `skills-${100 + flow}.runtime`,
+      () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
     if (flow === 11) {
       await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible();
       await expect(page.locator('[data-section="same-agents"]')).toBeVisible();
