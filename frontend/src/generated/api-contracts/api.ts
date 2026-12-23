@@ -168576,7 +168576,9 @@ export const getTracerTopicsExploreReadUrl = (
 };
 
 /**
- * One Explore view of a lens's topics over the window, in the common
+ * One Explore view of a lens's topics over the window, in the envelope
+every view has (title, scope tag, a numbers-first answer, the state,
+a note, the per-view items and extras).
  */
 export const tracerTopicsExploreRead = async (
   view: string,
@@ -168926,7 +168928,12 @@ export const getTracerTopicsLensesPreviewCreateUrl = () => {
 };
 
 /**
- * Read a few of the project's sessions through a lens before adding
+ * Read a few of the project's sessions through a lens before it is
+added, for each session's opening words and the label it gets.
+Nothing is stored. With ``preview_id`` they are units that grouping
+preview put in its groups, read with no model (``page`` moves on to
+the next ones); without one they are read with the model, and a
+project that can't reach one is answered 409 ``no_model``.
  */
 export const tracerTopicsLensesPreviewCreate = async (
   topicLensPreviewRequestApi: TopicLensPreviewRequestApi,
@@ -169575,7 +169582,8 @@ export const getTracerTopicsOverviewListUrl = (
 measure with its change against the compare, plus Other, totals and
 the filters in words. ``source=insights_report`` reads a finished
 report run's kept units instead (no compare). While the project's
-first sort runs, the counts are the ones so far and are compared with
+first sort runs, the counts are the ones so far, with no change
+against the compare, as the days before are sorted last.
  */
 export const tracerTopicsOverviewList = async (
   params: TracerTopicsOverviewListParams,
@@ -169837,7 +169845,8 @@ export const getTracerTopicsReviewListUrl = (
 };
 
 /**
- * The possible new topics still waiting for a decision, largest
+ * The possible new topics still waiting for a decision, the largest
+first, of one lens, or of every lens when none is named.
  */
 export const tracerTopicsReviewList = async (
   params: TracerTopicsReviewListParams,
