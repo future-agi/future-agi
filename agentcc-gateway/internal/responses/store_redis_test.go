@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -132,5 +133,103 @@ func TestRedisStore_SameIDAcrossOrgsIndependent(t *testing.T) {
 	stillA, err := store.GetErr("resp_same", "org-alpha")
 	if err != nil || stillA == nil || string(stillA.Body) != string(bodyA) {
 		t.Fatalf("GetErr alpha after beta delete = (%+v, %v), want %s", stillA, err, bodyA)
+	}
+}
+
+func TestRedisStore_ContinuationAndDeleteAreShared(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	a := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+	b := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+
+	// A stream's id authorizes a continuation before its answer can be read.
+	a.PutBound("resp", "org-a", "binding-a", nil)
+	if !b.CanContinue("resp", "org-a", "binding-a") || b.Get("resp", "org-a") != nil {
+		t.Fatal("another replica must continue a streamed response, and must not read its unchecked answer")
+	}
+	if client.Redis().HExists(t.Context(), a.redis.respKey("org-a", "resp"), "org_id").Val() {
+		t.Error("an earlier gateway would serve the empty body")
+	}
+	if !b.Delete("resp", "org-a") || a.CanContinue("resp", "org-a", "binding-a") {
+		t.Error("a streamed response cannot be deleted before it ends")
+	}
+	client.Redis().Del(t.Context(), a.redis.respKey("org-a", "resp"))
+	a.PutBound("resp", "org-a", "binding-a", []byte(`{"id":"resp"}`))
+	for _, tc := range []struct{ id, org, binding string }{
+		{"resp", "org-b", "binding-a"}, {"resp", "", "binding-a"}, {"resp", "org-a", "binding-b"}, {"resp", "org-a", ""}, {"missing", "org-a", "binding-a"},
+	} {
+		if b.CanContinue(tc.id, tc.org, tc.binding) {
+			t.Errorf("CanContinue(%q, %q, %q) = true", tc.id, tc.org, tc.binding)
+		}
+	}
+	if len(a.responses) != 0 {
+		t.Error("a store with Redis keeps responses in process memory")
+	}
+
+	if !b.Delete("resp", "org-a") || b.Delete("resp", "org-a") {
+		t.Fatal("a response is deleted once")
+	}
+	if a.PutBound("resp", "org-a", "binding-a", []byte(`{"id":"resp"}`)) {
+		t.Error("a late write restored a deleted response")
+	}
+	for name, s := range map[string]*Store{"a": a, "b": b} {
+		if s.CanContinue("resp", "org-a", "binding-a") || s.Get("resp", "org-a") != nil {
+			t.Errorf("replica %s uses a deleted response", name)
+		}
+	}
+}
+
+func TestRedisStore_UpdateWritesOnlyOverTheSnapshotRead(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	s := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+	refresh := func(context.Context) ([]byte, error) { return nil, nil }
+	if _, err := s.PutWithRefreshErr("resp", "org", "binding", "openai", []byte("queued"), refresh); err != nil {
+		t.Fatal(err)
+	}
+	queued := s.Get("resp", "org")
+	if !queued.Pending || queued.ProviderID != "openai" || queued.ContinuationBinding != "binding" {
+		t.Fatalf("stored = %+v, want a pending response of openai", queued)
+	}
+	done := s.Update(queued, []byte("completed"), false)
+	if done == nil || done.Pending || string(done.Body) != "completed" || !done.ExpiresAt.Equal(queued.ExpiresAt) {
+		t.Fatalf("updated = %+v, want the final answer with the first expiry", done)
+	}
+	if got := s.Update(queued, []byte("in_progress"), true); got == nil || got.Pending || string(got.Body) != "completed" {
+		t.Fatalf("a stale poll gives %+v, want the final answer", got)
+	}
+	s.Delete("resp", "org")
+	if got := s.Update(done, []byte("late"), false); got != nil || s.Get("resp", "org") != nil {
+		t.Fatalf("an update restored a deleted response: %+v", got)
+	}
+}
+
+// A record written by an earlier version has none of the newer fields.
+func TestRedisStore_ReadsAnEarlierRecord(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	s := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+	if err := client.Redis().HSet(t.Context(), s.redis.respKey("org", "resp"),
+		"org_id", "org", "body", `{"status":"completed"}`, "created_ns", time.Now().UnixNano(), "expires_ns", time.Now().Add(time.Hour).UnixNano()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetErr("resp", "org")
+	if err != nil || got == nil || got.Pending || string(got.Body) != `{"status":"completed"}` {
+		t.Fatalf("GetErr = (%+v, %v), want the earlier record", got, err)
+	}
+	if s.CanContinue("resp", "org", "binding") {
+		t.Error("a record without a binding authorizes a continuation")
+	}
+	if !s.Delete("resp", "org") || s.Get("resp", "org") != nil {
+		t.Error("an earlier record cannot be deleted")
 	}
 }
