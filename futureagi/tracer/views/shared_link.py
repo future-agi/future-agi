@@ -600,7 +600,7 @@ class SharedIssueSidebarView(APIView):
             scope = _shared_issue_scope(link, trace_id)
             if scope is None:
                 return None
-            cluster_id, project_ids, _ = scope
+            cluster_id, project_ids, group = scope
             result = feed_service.get_sidebar(
                 cluster_id,
                 project_ids,
@@ -608,7 +608,14 @@ class SharedIssueSidebarView(APIView):
                 organization=link.organization,
                 memo=request_recording_memo(request),
             )
-            return FeedSidebarSerializer(result).data if result is not None else None
+            if result is None:
+                return None
+            from tracer.utils.shared_trace_projection import project_shared_feed_payload
+
+            sidebar = FeedSidebarSerializer(result).data
+            return project_shared_feed_payload(
+                {"sidebar": sidebar}, group.project_id
+            )["sidebar"]
 
         try:
             data = _in_link_workspace(link, _build)
@@ -734,6 +741,10 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         # No call the trace names can be checked in an organization that is
         # unknown, so the trace is served with no URL at all.
         withhold_every_url(cast(dict, detail))
+    if isinstance(detail, dict):
+        from tracer.utils.shared_trace_projection import project_shared_trace_detail
+
+        return project_shared_trace_detail(detail, str(group.project_id))
     return detail
 
 
@@ -863,13 +874,20 @@ def _resolve_resource(link):
                 )
                 withhold_every_url(header)
 
-            return {
-                "trace": header,
-                "observation_spans": roots,
-                "summary": {
-                    "total_spans": len(spans_data),
+            from tracer.utils.shared_trace_projection import (
+                project_shared_trace_detail,
+            )
+
+            return project_shared_trace_detail(
+                {
+                    "trace": header,
+                    "observation_spans": roots,
+                    "summary": {
+                        "total_spans": len(spans_data),
+                    },
                 },
-            }
+                project_id,
+            )
 
         elif link.resource_type == "dashboard":
             dashboard = _get_shared_dashboard(
@@ -1065,7 +1083,7 @@ def _resolve_shared_error_issue(link):
     scope = _shared_issue_scope(link)
     if scope is None:
         return None
-    cluster_id, project_ids, _ = scope
+    cluster_id, project_ids, group = scope
 
     # The issue's traces are served under their recording gate in the link's
     # organization, whoever opens the link, and with no URL at all where it
@@ -1106,35 +1124,43 @@ def _resolve_shared_error_issue(link):
                 rca_trace, many=True
             ).data
 
-    return {
-        "issue": issue_data,
-        "overview": _tab(
-            "overview",
-            OverviewResponseSerializer,
-            feed_service.get_overview_tab,
-            rep_limit=20,
-            organization=link.organization,
-        ),
-        "traces": _tab(
-            "traces",
-            TracesTabResponseSerializer,
-            feed_service.get_traces_tab,
-            # Same page size the issue page's Traces tab asks for.
-            limit=200,
-            offset=0,
-            organization=link.organization,
-        ),
-        "trends": _tab(
-            "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14
-        ),
-        "sidebar": _tab(
-            "sidebar",
-            FeedSidebarSerializer,
-            feed_service.get_sidebar,
-            organization=link.organization,
-            memo={},
-        ),
-    }
+    from tracer.utils.shared_trace_projection import project_shared_feed_payload
+
+    return project_shared_feed_payload(
+        {
+            "issue": issue_data,
+            "overview": _tab(
+                "overview",
+                OverviewResponseSerializer,
+                feed_service.get_overview_tab,
+                rep_limit=20,
+                organization=link.organization,
+            ),
+            "traces": _tab(
+                "traces",
+                TracesTabResponseSerializer,
+                feed_service.get_traces_tab,
+                # Same page size the issue page's Traces tab asks for.
+                limit=200,
+                offset=0,
+                organization=link.organization,
+            ),
+            "trends": _tab(
+                "trends",
+                TrendsTabResponseSerializer,
+                feed_service.get_trends_tab,
+                days=14,
+            ),
+            "sidebar": _tab(
+                "sidebar",
+                FeedSidebarSerializer,
+                feed_service.get_sidebar,
+                organization=link.organization,
+                memo={},
+            ),
+        },
+        group.project_id,
+    )
 
 
 def _shared_resource_exists(resource_type, resource_id, organization, workspace):
