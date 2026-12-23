@@ -236,6 +236,7 @@ from agentcc.services.provider_key_hint import (
     strip_key_hint,
     with_key_hint,
 )
+from agentcc.services.provider_label import MANAGED
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     READ_FAILED,
@@ -845,6 +846,30 @@ def _default_workspace_ids_for_org(org) -> set[Any]:
 
     rows = Workspace.no_workspace_objects.filter(organization=org, is_default=True)
     return set(rows.values_list("id", flat=True))
+
+
+# A provider's status from the organization's own requests of the last 24 hours,
+# as the console's Providers page and the release notes state it.
+_STATUS_MIN_REQUESTS = 5
+_STATUS_DEGRADED_ERROR_RATE = 10
+_STATUS_UNHEALTHY_ERROR_RATE = 50
+# The statuses the gateway answers a guardrail block with, the older one last.
+_GUARDRAIL_BLOCK_STATUS_CODES = (403, 446)
+
+
+def _status_from_requests(stats: dict[str, Any]) -> str:
+    """The status ``_summarize_provider_stats``' numbers give a provider.
+
+    Fewer than five requests are too few to tell and leave it healthy; the
+    console shows those as "Too few requests".
+    """
+    if stats.get("request_count", 0) < _STATUS_MIN_REQUESTS:
+        return "healthy"
+    if stats["error_rate"] >= _STATUS_UNHEALTHY_ERROR_RATE:
+        return "unhealthy"
+    if stats["error_rate"] >= _STATUS_DEGRADED_ERROR_RATE:
+        return "degraded"
+    return "healthy"
 
 
 def _summarize_provider_stats(
@@ -3310,10 +3335,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             gateway_health[pid] = p
                 elif isinstance(gw_providers, dict):
                     gateway_health = gw_providers
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001 - the request logs still give a status
+                logger.warning("providers_health_read_failed", **error_log_fields(e))
 
-            # Scoped provider stats from request logs (last 24h)
+            # Scoped provider stats from request logs (last 24h). A guardrail
+            # block and a request on Future AGI credits say nothing about the
+            # organization's own provider.
             stats_by_provider: dict[str, list[dict[str, Any]]] = {}
             default_workspace_ids: set[Any] = set()
             if org:
@@ -3325,6 +3352,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 since = timezone.now() - datetime.timedelta(hours=24)
                 stats_qs = (
                     _request_logs_in_scope(request, org, since)
+                    .exclude(billing_mode=MANAGED)
+                    .exclude(
+                        guardrail_triggered=True,
+                        status_code__in=_GUARDRAIL_BLOCK_STATUS_CODES,
+                    )
                     .values("provider", "workspace_id")
                     .annotate(
                         request_count=Count("id"),
@@ -3346,12 +3378,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     creds["workspace_id"],
                     default_workspace_ids,
                 )
+                request_status = _status_from_requests(pstats)
                 healthy = gw_data.get("healthy", True)
                 circuit_state = (gw_data.get("circuit_state") or "n/a").lower()
                 circuit_kind = _normalize_circuit_state(circuit_state)
-                if not healthy or circuit_kind == "open":
+                if (
+                    not healthy
+                    or circuit_kind == "open"
+                    or request_status == "unhealthy"
+                ):
                     status = "unhealthy"
-                elif circuit_kind == "half_open":
+                elif circuit_kind == "half_open" or request_status == "degraded":
                     status = "degraded"
                 else:
                     status = "healthy"
@@ -3360,7 +3397,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         "id": pid,
                         "name": pid,
                         "status": status,
-                        "healthy": healthy,
+                        "healthy": status != "unhealthy",
                         "circuit_state": circuit_state,
                         "display_name": creds.get("display_name", ""),
                         "base_url": creds.get("base_url", ""),

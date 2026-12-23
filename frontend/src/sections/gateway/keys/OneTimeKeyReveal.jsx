@@ -30,6 +30,7 @@ import { setupReadiness } from "../onboarding/setupReadiness";
 import {
   API_KEY_ENV,
   configuredRouteCandidates,
+  hasUnhealthyProvider,
   quickstartSnippets,
 } from "../overview/quickstart";
 import FaIcon from "../providers/ui/FaIcon";
@@ -320,9 +321,11 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
         <Typography typography="s2" color="text.secondary">
           {routes.length
             ? "No configured route matches this key's access lists. Discover an allowed model before sending a request."
-            : creditsReady
-              ? "Your organization has no own-provider models ready yet. Pick a credit-eligible model on Models, or add a provider."
-              : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
+            : hasUnhealthyProvider(providers)
+              ? "Most recent requests to your own providers failed, so no model is suggested here. Check them on Providers."
+              : creditsReady
+                ? "Your organization has no own-provider models ready yet. Pick a credit-eligible model on Models, or add a provider."
+                : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
         </Typography>
         <Link
           color="text.link"
