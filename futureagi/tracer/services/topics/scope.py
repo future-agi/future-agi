@@ -138,10 +138,8 @@ class ScopeUnavailable(ValueError):
     (``unavailable_response``) with this message."""
 
 
-class TooManyUnits(ScopeUnavailable, TimeoutError):
-    """Filters that keep more than MAX_MATCHED units. A TimeoutError too:
-    Explore answers one by asking for narrower filters, and would fail on any
-    other ScopeUnavailable."""
+class TooManyUnits(ScopeUnavailable):
+    """Filters that keep more than MAX_MATCHED units."""
 
 
 # ─── Units a set of filters keeps ────────────────────────────────────────────

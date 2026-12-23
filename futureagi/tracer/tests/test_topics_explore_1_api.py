@@ -28,6 +28,7 @@ from rest_framework import status
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicConfig, TopicConfigStatus
 from tracer.services.topics import faults
+from tracer.services.topics import scope as topic_scope
 from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -88,6 +89,8 @@ def fake_scope(monkeypatch, found=None, *, raises=None):
         return found
 
     module.matching_unit_ids = matching_unit_ids
+    module.bound_filters = topic_scope.bound_filters
+    module.ScopeUnavailable = topic_scope.ScopeUnavailable
     monkeypatch.setitem(sys.modules, module.__name__, module)
     return module
 
@@ -416,6 +419,48 @@ def test_filters_that_take_too_long_are_refused(
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert response.json()["code"] == "explore_too_slow"
     assert trends.calls == []
+
+
+@pytest.mark.parametrize(
+    "refusal", [topic_scope.ScopeUnavailable, topic_scope.TooManyUnits]
+)
+def test_filters_the_server_cannot_read_say_why(
+    auth_client, observe_project, monkeypatch, refusal
+):
+    live(observe_project)
+    trends = fake_view(monkeypatch, "trends")
+    fake_scope(monkeypatch, raises=refusal("Remove the tag filter."))
+
+    response = read(auth_client, observe_project, filters=json.dumps([ERRORED]))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["code"] == "filters_unreadable"
+    assert "Remove the tag filter." in response.content.decode()
+    assert trends.calls == []
+
+
+def test_my_annotations_are_read_as_the_callers(
+    auth_client, user, observe_project, monkeypatch
+):
+    live(observe_project)
+    trends = fake_view(monkeypatch, "trends")
+    scope = fake_scope(monkeypatch, found=["u1"])
+    mine = {
+        "column_id": "my_annotations",
+        "filter_config": {
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": True,
+            "col_type": "ANNOTATION",
+        },
+    }
+
+    response = read(auth_client, observe_project, filters=json.dumps([mine]))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    ((_, _, asked, _),) = scope.calls
+    assert asked[0]["filter_config"]["user_id"] == str(user.id)
+    assert trends.calls[0]["params"]["filters"] == asked
 
 
 # ─── The E2E fault switch ────────────────────────────────────────────────────

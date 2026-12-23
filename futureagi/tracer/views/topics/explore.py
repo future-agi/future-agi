@@ -38,6 +38,7 @@ from tracer.services.topics_bridge.gate import topics_explore_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
+    TopicFilterError,
     lens_ids,
     scoped_project,
     topics_off,
@@ -86,17 +87,24 @@ class _FiltersUnavailable(Exception):
     """The filters' reader is not installed, so nothing can narrow Explore."""
 
 
-def _matching_unit_ids(project, unit: str, filters: list[dict], window):
-    """The units matching the hub filters, from the filters' single reader."""
-    matching_unit_ids: Callable[..., set[str] | None] | None
+def _matching_units(request, project, unit: str, filters: list[dict], window):
+    """(the hub filters bound to the requester, the units matching them), from
+    the filters' single reader. A "My annotations" filter names no user, and
+    keeps nothing until it is bound to one."""
     try:
-        from tracer.services.topics.scope import matching_unit_ids
-    except ImportError:
-        matching_unit_ids = None
-    if matching_unit_ids is None:
-        raise _FiltersUnavailable
-    found = matching_unit_ids(str(project.id), unit, filters, window)
-    return None if found is None else set(found)
+        from tracer.services.topics.scope import (
+            ScopeUnavailable,
+            bound_filters,
+            matching_unit_ids,
+        )
+    except ImportError as exc:
+        raise _FiltersUnavailable from exc
+    try:
+        bound = list(bound_filters(request, filters))
+        found = matching_unit_ids(str(project.id), unit, bound, window)
+    except ScopeUnavailable as exc:
+        raise TopicFilterError(str(exc)) from exc
+    return bound, None if found is None else set(found)
 
 
 class TopicExploreView(TopicsLicenseRequired, APIView):
@@ -172,7 +180,11 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
         unit_ids = None
         if params["filters"]:
             try:
-                unit_ids = _matching_unit_ids(project, unit, params["filters"], window)
+                params["filters"], unit_ids = _matching_units(
+                    request, project, unit, params["filters"], window
+                )
+            except TopicFilterError as exc:
+                return exc.response(self._gm)
             except _FiltersUnavailable:
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
