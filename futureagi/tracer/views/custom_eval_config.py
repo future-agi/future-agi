@@ -186,7 +186,11 @@ def validated_config_update(
     resolved_template = eval_template if eval_template_id else config.eval_template
     if "mapping" in serializer.validated_data:
         mapping = dict(serializer.validated_data["mapping"])
-        optional_keys = resolved_template.config.get("optional_keys", [])
+        optional_keys = (
+            (resolved_template.config or {}).get("optional_keys", [])
+            if resolved_template is not None
+            else []
+        )
         for key in optional_keys:
             if key in mapping and (mapping[key] is None or mapping[key] == ""):
                 mapping.pop(key)

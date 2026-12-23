@@ -173,8 +173,6 @@ class TestCustomEvalConfigLinkedGuard:
         all_ids = set(live_linked_task_ids(custom_eval_config.id))
         assert live_task.id in all_ids
         assert deleted_task.id not in all_ids
-        assert (
-            not live_linked_task_ids(
-                custom_eval_config.id, exclude_task_id=live_task.id
-            ).exists()
-        )
+        assert not live_linked_task_ids(
+            custom_eval_config.id, exclude_task_id=live_task.id
+        ).exists()
