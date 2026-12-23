@@ -611,9 +611,6 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
 {{- if and $redis (eq (include "futureagi.redis.auth" $root) "true") (not (hasKey $overrides "AGENTCC_REDIS_PASSWORD")) }}
 {{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "AGENTCC_REDIS_PASSWORD") }}
 {{- end }}
-{{- if and $v.config.usageEvents (eq (include "futureagi.redis.auth" $root) "true") (not (hasKey $overrides "REDIS_PASSWORD")) }}
-{{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "REDIS_PASSWORD") }}
-{{- end }}
 {{- $plain := dict
       "AGENTCC_PORT" (include "futureagi.gateway.port" $root)
       "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS" (toString $g.allowPrivateProviderURLs)
@@ -647,10 +644,6 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
 {{- $_ := set $plain "AGENTCC_REDIS_ADDRESS" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) -}}
 {{- $_ := set $plain "AGENTCC_REDIS_DB" (toString (dig "redis" "db" 4 $g)) -}}
 {{- end -}}
-{{- /* The backend writes usage pauses and free limits to its own Redis database. */ -}}
-{{- if $v.config.usageEvents -}}
-{{- $_ := set $plain "AGENTCC_QUOTA_REDIS_URL" (include "futureagi.redis.usageUrl" $root) -}}
-{{- end -}}
 {{- if $g.gcpCredentials.existingSecret -}}
 {{- $_ := set $plain "GOOGLE_APPLICATION_CREDENTIALS" "/var/run/secrets/futureagi/gcp/credentials.json" -}}
 {{- end -}}
@@ -679,4 +672,23 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
 {{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "gateway") }}
+{{- /* The backend writes usage pauses and free limits to its own Redis. Last in
+the list, and after each variable that its address uses: Kubernetes fills in
+only the variables that come earlier. */ -}}
+{{- if and (eq (include "futureagi.usageEvents" $root) "true") (not (hasKey $overrides "AGENTCC_QUOTA_REDIS_URL")) }}
+{{- $usageUrl := include "futureagi.redis.usageUrl" $root -}}
+{{- $backendEnv := merge (dict) ($v.worker.extraEnv | default dict) ($v.backend.extraEnv | default dict) ($v.config.extraEnv | default dict) -}}
+{{- range $ref := regexFindAll "\\$\\([A-Za-z_][A-Za-z0-9_]*\\)" $usageUrl -1 | uniq }}
+{{- $name := $ref | trimPrefix "$(" | trimSuffix ")" }}
+{{- if hasKey $plain $name }}
+{{- else if hasKey $backendEnv $name }}
+- name: {{ $name }}
+  value: {{ get $backendEnv $name | toString | quote }}
+{{- else if and (eq $name "REDIS_PASSWORD") (eq (include "futureagi.redis.auth" $root) "true") }}
+{{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" $name) }}
+{{- end }}
+{{- end }}
+- name: AGENTCC_QUOTA_REDIS_URL
+  value: {{ $usageUrl | quote }}
+{{- end }}
 {{- end -}}

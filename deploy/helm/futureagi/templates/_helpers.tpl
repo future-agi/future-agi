@@ -353,6 +353,14 @@ REDIS_PASSWORD variable defined earlier in the same env list. */}}
 {{- printf "%s://%s%s:%s/%d" $scheme $auth (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root) (int .db) -}}
 {{- end -}}
 
+{{/* "true" when the workers and the backend count usage: their
+USAGE_EVENTS_ENABLED, which extraEnv can set over config.usageEvents. */}}
+{{- define "futureagi.usageEvents" -}}
+{{- $v := .Values -}}
+{{- $set := merge (dict) ($v.worker.extraEnv | default dict) ($v.backend.extraEnv | default dict) ($v.config.extraEnv | default dict) (dict "USAGE_EVENTS_ENABLED" $v.config.usageEvents) -}}
+{{- has (get $set "USAGE_EVENTS_ENABLED" | toString | trim | lower) (list "true" "1" "yes" "on") -}}
+{{- end -}}
+
 {{/* The Redis URL of usage events, counters and pauses: the REDIS_URL that the
 workers and the backend run with. fi-collector and the gateway follow it. */}}
 {{- define "futureagi.redis.usageUrl" -}}

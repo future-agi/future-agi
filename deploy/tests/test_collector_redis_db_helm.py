@@ -255,6 +255,47 @@ def test_helm_gateway_reads_usage_pauses_from_the_backends_redis(base_values, va
         assert names.index("REDIS_PASSWORD") < names.index("AGENTCC_QUOTA_REDIS_URL")
 
 
+@pytest.mark.parametrize(
+    ("backend_env", "gateway_env", "password"),
+    [
+        ({"REDIS_PASSWORD": "synthetic-own"}, {}, "synthetic-own"),
+        ({"MY_PW": "synthetic-own"}, {}, "synthetic-own"),
+        ({}, {"MY_PW": "synthetic-gateway"}, "synthetic-gateway"),
+    ],
+    ids=["own-redis-password", "own-variable", "variable-of-the-gateway"],
+)
+def test_helm_gateway_fills_in_the_variables_of_the_backends_url(
+    backend_env, gateway_env, password
+):
+    name = next(iter(backend_env or gateway_env))
+    url = f"rediss://:$({name})@redis.internal:6380/2?ssl_cert_reqs=required"
+    values = {
+        "config": {
+            "usageEvents": True,
+            "extraEnv": {"REDIS_URL": url, **backend_env},
+        },
+        "agentccGateway": {"extraEnv": gateway_env},
+    }
+    docs = _render_with_values(values, "bundled.yaml")
+    names = _env_names(docs, "agentcc-gateway")
+
+    assert _env_map(docs, "agentcc-gateway")["AGENTCC_QUOTA_REDIS_URL"] == url
+    assert _env_map(docs, "agentcc-gateway")[name] == password
+    # Kubernetes expands $(NAME) only from entries earlier in the list.
+    assert names.index(name) < names.index("AGENTCC_QUOTA_REDIS_URL")
+    assert len(names) == len(set(names))
+
+
+def test_helm_gateway_follows_billing_events_set_through_extra_env():
+    values = {"config": {"extraEnv": {"USAGE_EVENTS_ENABLED": "true"}}}
+    docs = _render_with_values(values, "bundled.yaml")
+    backend_env = _env_map(docs, "backend")
+    gateway_env = _env_map(docs, "agentcc-gateway")
+
+    assert backend_env["USAGE_EVENTS_ENABLED"] == "true"
+    assert gateway_env["AGENTCC_QUOTA_REDIS_URL"] == backend_env["REDIS_URL"]
+
+
 def test_helm_gateway_keeps_its_own_redis_without_billing_events():
     names = _env_names(_helm_render(), "agentcc-gateway")
     assert "AGENTCC_REDIS_DB" in names

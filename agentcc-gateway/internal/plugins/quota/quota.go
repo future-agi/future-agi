@@ -71,6 +71,13 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
 	_, err := pipe.Exec(ctx)
+	// Exec returns the first error only, which is redis.Nil for a missing key,
+	// and hides a connection that broke after it.
+	for _, cmd := range []*redis.StringCmd{pauseCmd, totalSpendPauseCmd} {
+		if (err == nil || err == redis.Nil) && cmd.Err() != nil {
+			err = cmd.Err()
+		}
+	}
 	if err != nil && err != redis.Nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{

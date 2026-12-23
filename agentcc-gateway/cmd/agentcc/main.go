@@ -106,6 +106,9 @@ func main() {
 	if err == nil {
 		err = checkConditionalRoutes(cfg)
 	}
+	if err == nil && cfg.Redis.QuotaURL != "" {
+		_, err = quotaRedisOptions(cfg.Redis.QuotaURL)
+	}
 	if err != nil {
 		// initLogger has not run: the built-in handler does not redact.
 		slog.Error("failed to load config", "error", models.RedactCredentials(err.Error()))
