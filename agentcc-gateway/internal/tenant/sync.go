@@ -7,103 +7,217 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+const (
+	// orgSyncPageLimit is the most orgs in one page. The control plane builds
+	// an org's config in about 12 ms, so a page takes about 1.2 s: far inside
+	// orgSyncPageTimeout, also on a control plane several times slower. The
+	// control plane ends a page earlier when its configs are large.
+	orgSyncPageLimit = 100
+	// maxOrgSyncPages caps total pages fetched in one load so a misbehaving
+	// cursor cannot loop indefinitely.
+	maxOrgSyncPages = 500
+	// orgSyncPageMaxBytes is the most bytes read of one page. The control
+	// plane keeps its answers under it (futureagi agentcc/services/config_push.py
+	// GATEWAY_BULK_READ_LIMIT).
+	orgSyncPageMaxBytes = 10 << 20
+	// orgSyncPageTimeout bounds one page. A control plane without pages sends
+	// every org in one answer, which must fit in it too.
+	orgSyncPageTimeout = 15 * time.Second
+)
+
+// Variables so tests can shorten them.
+var (
+	// orgSyncLoadTimeout bounds one load, all of its pages: about 25,000 orgs
+	// at 12 ms each.
+	orgSyncLoadTimeout = 5 * time.Minute
+	// orgSyncWarnBytes is the size of one load above which it logs a warning.
+	// While a load is applied the gateway holds the new configs next to the
+	// stored ones, so at 100 MB (1,000 orgs of 100 KB) configs alone take
+	// hundreds of MB of its memory, and the control plane sends as much to
+	// every replica at every sync.
+	orgSyncWarnBytes = 100 << 20
+)
+
 // syncHTTPClient is a shared, reusable HTTP client for control plane sync.
 // This avoids creating a new client (and new TCP connections) on every sync tick.
-var syncHTTPClient = &http.Client{Timeout: 15 * time.Second}
+var syncHTTPClient = &http.Client{Timeout: orgSyncPageTimeout}
+
+// orgConfigPage is one answer of the bulk endpoint:
+//
+//	{"status": true, "result": {"org_id": {...}, ...},
+//	 "unbuilt_org_ids": ["org_id", ...], "next_after_id": "org_id"}
+//
+// unbuilt_org_ids names orgs whose config the control plane could not build.
+// next_after_id is sent only while more orgs remain. Older control planes
+// ignore limit and never send it: their one answer holds every org.
+type orgConfigPage struct {
+	Status        bool                       `json:"status"`
+	Result        map[string]json.RawMessage `json:"result"`
+	UnbuiltOrgIDs []string                   `json:"unbuilt_org_ids"`
+	NextAfterID   string                     `json:"next_after_id"`
+}
+
+// fetchOrgConfigPage fetches the page of orgs after afterID (the first page
+// when empty) and returns it with its size in bytes.
+func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID string) (*orgConfigPage, int, error) {
+	pageURL := endpoint + "?limit=" + strconv.Itoa(orgSyncPageLimit)
+	if afterID != "" {
+		pageURL += "&after_id=" + url.QueryEscape(afterID)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return nil, 0, fmt.Errorf("building sync request: %w", err)
+	}
+	if adminToken != "" {
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+	}
+
+	resp, err := syncHTTPClient.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("control plane unreachable: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return nil, 0, fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, models.RedactCredentials(endpoint), models.RedactSecrets(string(body)))
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, orgSyncPageMaxBytes+1))
+	if err != nil {
+		return nil, 0, fmt.Errorf("reading sync response: %w", err)
+	}
+	if len(body) > orgSyncPageMaxBytes {
+		return nil, 0, fmt.Errorf("sync response is larger than %d bytes", orgSyncPageMaxBytes)
+	}
+	var page orgConfigPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, 0, fmt.Errorf("parsing sync response: %w", err)
+	}
+	if !page.Status {
+		return nil, 0, fmt.Errorf("control plane sync: status=false")
+	}
+	// A null or missing result is not a set of orgs. Read as an empty one it
+	// would drop every org.
+	if page.Result == nil {
+		return nil, 0, fmt.Errorf("sync response has no result")
+	}
+	return &page, len(body), nil
+}
 
 // SyncFromControlPlane fetches all org configs from the Django control plane
-// bulk endpoint and loads them into the tenant store. A failure leaves the
-// store as it was and is returned for the caller to log: during startup the
-// control plane is often not up yet, which is not worth a warning.
+// bulk endpoint, page by page, and loads them into the tenant store in one
+// step once every page is there. A failure leaves the store as it was and is
+// returned for the caller to log: during startup the control plane is often
+// not up yet, which is not worth a warning.
+//
+// Loads of one store run one at a time (the startup and periodic syncs run
+// side by side). A load that began earlier but ended later would put back
+// configs older than what the other applied, and its push guard would be gone
+// (MergeFetched forgets the pushes a load covers).
 func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store *Store) error {
 	if baseURL == "" {
 		slog.Info("control plane sync skipped: no URL configured")
 		return nil
 	}
 
+	store.syncMu.Lock()
+	defer store.syncMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, orgSyncLoadTimeout)
+	defer cancel()
+
 	endpoint := baseURL + "/agentcc/org-configs/bulk/"
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return fmt.Errorf("building sync request: %w", err)
-	}
-	if adminToken != "" {
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-	}
-
-	// Pushes numbered after this may not be in the response (MergeFetched).
+	start := time.Now()
+	// Pushes numbered after this may not be in a page (MergeFetched), so it is
+	// taken before the first one is asked for.
 	fetchedAt := store.Generation()
-	resp, err := syncHTTPClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("control plane unreachable: %w", err)
-	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, models.RedactCredentials(endpoint), models.RedactSecrets(string(body)))
-	}
-
-	// Django response format:
-	// {"status": true, "result": {"org_id": {...}, ...}, "unbuilt_org_ids": ["org_id", ...]}
-	// unbuilt_org_ids names orgs whose config the control plane could not build.
-	var envelope struct {
-		Status        bool                       `json:"status"`
-		Result        map[string]json.RawMessage `json:"result"`
-		UnbuiltOrgIDs []string                   `json:"unbuilt_org_ids"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&envelope); err != nil {
-		return fmt.Errorf("parsing sync response: %w", err)
-	}
-
-	if !envelope.Status {
-		return fmt.Errorf("control plane sync: status=false")
-	}
-
-	// Build set of all org IDs in the response, including those that fail to
-	// parse here and those the control plane could not build. MergeFetched keeps
-	// the stored entry of every org in this set that has no parsed config.
-	allOrgIDs := make(map[string]struct{}, len(envelope.Result)+len(envelope.UnbuiltOrgIDs))
-	for _, orgID := range envelope.UnbuiltOrgIDs {
-		allOrgIDs[orgID] = struct{}{}
-	}
-	configs := make(map[string]*OrgConfig, len(envelope.Result))
-	var parseErrors int
-	for orgID, raw := range envelope.Result {
-		allOrgIDs[orgID] = struct{}{}
-		var cfg OrgConfig
-		if err := json.Unmarshal(raw, &cfg); err != nil {
-			slog.Warn("control plane sync: failed to parse org config, keeping existing entry",
-				"org_id", orgID,
-				"error", err,
-			)
-			parseErrors++
-			continue
+	// allOrgIDs is every org ID of every page, including those that fail to
+	// parse here and those the control plane could not build. MergeFetched
+	// keeps the stored entry of every org in this set that has no parsed config.
+	var (
+		allOrgIDs   = map[string]struct{}{}
+		configs     = map[string]*OrgConfig{}
+		unbuilt     []string
+		parseErrors int
+		totalBytes  int
+		pages       int
+		afterID     string
+	)
+	for {
+		if pages >= maxOrgSyncPages {
+			return fmt.Errorf("control plane sync: org configs did not end after %d pages", maxOrgSyncPages)
 		}
-		configs[orgID] = &cfg
+		page, size, err := fetchOrgConfigPage(ctx, endpoint, adminToken, afterID)
+		if err != nil {
+			return fmt.Errorf("org config page %d: %w", pages+1, err)
+		}
+		pages++
+		totalBytes += size
+
+		for _, orgID := range page.UnbuiltOrgIDs {
+			allOrgIDs[orgID] = struct{}{}
+		}
+		unbuilt = append(unbuilt, page.UnbuiltOrgIDs...)
+		for orgID, raw := range page.Result {
+			allOrgIDs[orgID] = struct{}{}
+			var cfg OrgConfig
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				slog.Warn("control plane sync: failed to parse org config, keeping existing entry",
+					"org_id", orgID,
+					"error", err,
+				)
+				parseErrors++
+				continue
+			}
+			configs[orgID] = &cfg
+		}
+
+		if page.NextAfterID == "" {
+			break
+		}
+		// Pages are in org id order, so a cursor that does not grow would read
+		// the same orgs again.
+		if page.NextAfterID <= afterID {
+			return fmt.Errorf("org config page %d: the cursor did not move forward", pages)
+		}
+		afterID = page.NextAfterID
 	}
 
 	if err := store.MergeFetched(configs, allOrgIDs, fetchedAt); err != nil {
 		return err
 	}
-	store.SuspendUnbuilt(envelope.UnbuiltOrgIDs, configs, fetchedAt)
-	if envelope.Result != nil && parseErrors == 0 && len(envelope.UnbuiltOrgIDs) == 0 {
+	store.SuspendUnbuilt(unbuilt, configs, fetchedAt)
+	store.orgConfigsLoaded.Store(true)
+	if parseErrors == 0 && len(unbuilt) == 0 {
 		store.initialSyncComplete.Store(true)
 	}
-	if len(envelope.UnbuiltOrgIDs) > 0 {
+	if len(unbuilt) > 0 {
 		slog.Warn("control plane sync: control plane could not build some org configs, keeping existing entries",
-			"org_ids", envelope.UnbuiltOrgIDs,
+			"org_ids", unbuilt,
 		)
 	}
+	// Once when the size is passed, not at every sync after that.
+	oversize := totalBytes > orgSyncWarnBytes
+	if oversize && !store.syncOversize {
+		slog.Warn("control plane sync: the org configs are very large, check the gateway's memory",
+			"bytes", totalBytes, "warn_above_bytes", orgSyncWarnBytes, "orgs", len(allOrgIDs))
+	}
+	store.syncOversize = oversize
 	slog.Info("control plane sync completed",
 		"orgs_loaded", len(configs),
 		"parse_errors", parseErrors,
-		"unbuilt", len(envelope.UnbuiltOrgIDs),
+		"unbuilt", len(unbuilt),
+		"pages", pages,
+		"bytes", totalBytes,
+		"took", time.Since(start).Round(time.Millisecond).String(),
 	)
 	return nil
 }

@@ -316,6 +316,9 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 	clock := periodicClock
 	ticks, stopTicker := clock.NewTicker(interval)
 	defer stopTicker()
+	var orgsLoading atomic.Bool
+	var orgLoads sync.WaitGroup
+	defer orgLoads.Wait()
 
 	slog.Info("periodic control plane sync started", "interval", interval.String())
 
@@ -353,14 +356,21 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 					}
 				}
 			}
-			syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			if err := SyncFromControlPlane(syncCtx, baseURL, adminToken, store); err != nil {
-				orgs.failed(ctx, "periodic sync failed", err)
-			} else {
-				orgs.succeeded()
-				slog.Debug("periodic sync completed", "orgs", store.Count())
+			// Beside the loop, not in it: a load of many orgs can outlast the
+			// interval, and the key sync must keep its pace
+			// (config.KeySyncContractMaxMS). A tick that finds the last load
+			// still running starts no other.
+			if orgsLoading.CompareAndSwap(false, true) {
+				orgLoads.Go(func() {
+					defer orgsLoading.Store(false)
+					if err := SyncFromControlPlane(ctx, baseURL, adminToken, store); err != nil {
+						orgs.failed(ctx, "periodic sync failed", err)
+					} else {
+						orgs.succeeded()
+						slog.Debug("periodic sync completed", "orgs", store.Count())
+					}
+				})
 			}
-			cancel()
 			clock.IterationDone()
 		}
 	}
