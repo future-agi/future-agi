@@ -19,7 +19,10 @@ import Iconify from "src/components/iconify";
 import SelectionBar from "src/components/selection-bar";
 import { FilterButton } from "src/components/filter";
 import { SegmentedTabs } from "src/components/tabs/tabs";
-import { useUpdateErrorFeedIssue } from "src/api/errorFeed/error-feed";
+import {
+  MAX_PROJECT_FILTER_IDS,
+  useUpdateErrorFeedIssue,
+} from "src/api/errorFeed/error-feed";
 import { useErrorFeedStore } from "../store";
 import PropTypes from "prop-types";
 
@@ -102,12 +105,14 @@ const buildFilterFields = () => [
 function ProjectMultiSelect({ selectedValues, onChange, options }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [query, setQuery] = useState("");
+  const [capHint, setCapHint] = useState(false);
   const listboxId = useId();
   const open = Boolean(anchorEl);
 
   const closePopover = () => {
     setAnchorEl(null);
     setQuery("");
+    setCapHint(false);
   };
 
   const projectItems = useMemo(
@@ -127,9 +132,27 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
     latestSelectedRef.current = selectedValues;
   }, [selectedValues]);
 
+  const allSelected = selectedValues.length === 0;
+  const trimmedQuery = query.trim();
+  const capMessage = `Narrow to ${MAX_PROJECT_FILTER_IDS} projects or fewer, or keep All Projects.`;
+
+  const normalise = (next) => {
+    if (projectItems.length === 0) return next;
+    const picked = new Set(next);
+    return projectItems.every((opt) => picked.has(opt.value)) ? [] : next;
+  };
+  const overCap = (normalised) => normalised.length > MAX_PROJECT_FILTER_IDS;
+
   const commitSelection = (next) => {
-    latestSelectedRef.current = next;
-    onChange(next);
+    const normalised = normalise(next);
+    if (overCap(normalised)) {
+      setCapHint(true);
+      return false;
+    }
+    setCapHint(false);
+    latestSelectedRef.current = normalised;
+    onChange(normalised);
+    return true;
   };
 
   const toggleProject = (val) => {
@@ -137,8 +160,23 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
     const next = current.includes(val)
       ? current.filter((v) => v !== val)
       : [...current, val];
-    commitSelection(next);
+    return commitSelection(next);
   };
+
+  const selectAllIds = filteredItems.map((opt) => opt.value);
+  const selectAllOverCap = Boolean(trimmedQuery) && overCap(normalise(selectAllIds));
+  const selectAllDisabled =
+    (allSelected && !trimmedQuery) ||
+    filteredItems.length === 0 ||
+    selectAllOverCap;
+  const hasDisabledRow =
+    !allSelected &&
+    filteredItems.some(
+      (opt) =>
+        !selectedValues.includes(opt.value) &&
+        overCap(normalise([...selectedValues, opt.value])),
+    );
+  const showCapHint = capHint || hasDisabledRow;
 
   const buttonLabel = useMemo(() => {
     if (selectedValues.length === 0) return "All Projects";
@@ -280,17 +318,17 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
           }}
         >
           <Typography typography="s3" color="text.secondary">
-            {selectedValues.length > 0
-              ? `${selectedValues.length} selected`
-              : `${projectItems.length} projects`}
+            {allSelected
+              ? `All ${projectItems.length} projects`
+              : `${selectedValues.length} selected`}
           </Typography>
           <Stack direction="row" gap={0.75}>
             <Button
               size="small"
               variant="text"
-              onClick={() =>
-                commitSelection(filteredItems.map((opt) => opt.value))
-              }
+              disabled={selectAllDisabled}
+              title={selectAllOverCap ? capMessage : undefined}
+              onClick={() => commitSelection(selectAllIds)}
               sx={{ minWidth: 0, px: 0.5, py: 0, color: "primary.main" }}
             >
               Select all
@@ -308,6 +346,21 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
           </Stack>
         </Stack>
 
+        {showCapHint && (
+          <Typography
+            typography="s3"
+            color="text.secondary"
+            sx={{
+              px: 1.25,
+              py: 0.5,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            {capMessage}
+          </Typography>
+        )}
+
         {/* Scrollable checkbox list */}
         <Box
           id={listboxId}
@@ -315,6 +368,40 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
           aria-multiselectable="true"
           sx={{ maxHeight: 260, overflowY: "auto", py: 0.5 }}
         >
+          {!trimmedQuery && (
+            <MenuItem
+              role="option"
+              aria-selected={allSelected}
+              dense
+              onClick={() => {
+                commitSelection([]);
+                closePopover();
+              }}
+              sx={{ px: 1, py: 0.45, gap: 0.5 }}
+            >
+              <Checkbox
+                size="small"
+                checked={allSelected}
+                sx={{ p: 0.35 }}
+                tabIndex={-1}
+                disableRipple
+                inputProps={{ "aria-hidden": true, tabIndex: -1 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  commitSelection([]);
+                  closePopover();
+                }}
+              />
+              <Typography
+                typography="s2"
+                color="text.primary"
+                noWrap
+                sx={{ flex: 1, minWidth: 0 }}
+              >
+                All projects
+              </Typography>
+            </MenuItem>
+          )}
           {filteredItems.length === 0 ? (
             <Typography
               typography="s3"
@@ -326,21 +413,26 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
           ) : (
             filteredItems.map((opt) => {
               const checked = selectedValues.includes(opt.value);
+              const rowDisabled =
+                !allSelected &&
+                !checked &&
+                overCap(normalise([...selectedValues, opt.value]));
               return (
                 <MenuItem
                   key={opt.value}
                   role="option"
                   aria-selected={checked}
+                  disabled={rowDisabled}
                   dense
                   onClick={() => {
-                    toggleProject(opt.value);
-                    closePopover();
+                    if (toggleProject(opt.value)) closePopover();
                   }}
                   sx={{ px: 1, py: 0.45, gap: 0.5 }}
                 >
                   <Checkbox
                     size="small"
                     checked={checked}
+                    disabled={rowDisabled}
                     sx={{ p: 0.35 }}
                     tabIndex={-1}
                     disableRipple
