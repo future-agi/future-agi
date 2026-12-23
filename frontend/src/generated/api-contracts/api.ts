@@ -31749,6 +31749,10 @@ export const getAgentccSpendSummaryListUrl = (
 on startup.  Authenticated by admin token (not user JWT).
 
 GET /agentcc/spend-summary/?period=monthly
+
+With page_size=N an answer has at most N organizations, and next_cursor:
+send it as cursor to get the next page, until it is empty. Every
+organization is on one page. With org_id=ID it has that organization only.
  */
 export const agentccSpendSummaryList = async (
   params?: AgentccSpendSummaryListParams,
