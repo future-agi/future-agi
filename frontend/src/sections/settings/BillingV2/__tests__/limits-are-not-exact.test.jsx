@@ -1,11 +1,43 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import BudgetManager from "../BudgetManager";
 import SpendLimitCard from "../SpendLimitCard";
 
-const state = vi.hoisted(() => ({ get: vi.fn(), enforced: true }));
+const state = vi.hoisted(() => ({
+  get: vi.fn(),
+  enforced: true,
+  budgets: [],
+}));
+
+const ANY_ACTION = ["notify", "warn", "pause"];
+const SCOPES = [
+  {
+    value: "eval_judge_runs",
+    label: "LLM-as-Judge Evals",
+    unit: "runs",
+    actions: ANY_ACTION,
+  },
+  {
+    value: "observe_ingest_gb",
+    label: "Observe Ingest",
+    unit: "GB",
+    actions: ["notify", "warn"],
+  },
+  {
+    value: "total_spend",
+    label: "Total Spend",
+    unit: "USD",
+    actions: ANY_ACTION,
+  },
+];
 
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 15 }),
@@ -52,9 +84,11 @@ const mount = (ui) =>
 const NOT_EXACT =
   /pause starts shortly after the threshold is reached, and running work still finishes, so usage can end above it/i;
 
+const field = (dialog, label) =>
+  within(dialog).getAllByRole("combobox")[{ Scope: 0, Action: 1 }[label]];
+
 const choose = async (dialog, label, option) => {
-  const index = { Scope: 0, Action: 1 }[label];
-  fireEvent.mouseDown(within(dialog).getAllByRole("combobox")[index]);
+  fireEvent.mouseDown(field(dialog, label));
   fireEvent.click(await screen.findByRole("option", { name: option }));
 };
 
@@ -64,8 +98,27 @@ const openDialog = async () => {
   return screen.findByRole("dialog");
 };
 
+const editSaved = async (scope) => {
+  state.budgets = [
+    {
+      id: "saved",
+      name: "Saved",
+      scope,
+      threshold_value: "100",
+      action: "pause",
+      is_active: true,
+    },
+  ];
+  mount(<BudgetManager />);
+  const edit = await screen.findByTitle("Edit budget");
+  await waitFor(() => expect(edit).not.toBeDisabled());
+  fireEvent.click(edit);
+  return screen.findByRole("dialog");
+};
+
 beforeEach(() => {
   state.enforced = true;
+  state.budgets = [];
   state.get.mockReset();
   state.get.mockImplementation((url) =>
     Promise.resolve({
@@ -76,7 +129,7 @@ beforeEach(() => {
                 total_spend_budgets_enforced: state.enforced,
                 budget_notices_delivered: true,
               }
-            : { budgets: [] },
+            : { budgets: state.budgets, scopes: SCOPES },
       },
     }),
   );
@@ -92,6 +145,7 @@ describe("a pause is not an exact ceiling", () => {
 
     await choose(dialog, "Action", /^Pause/);
     expect(within(dialog).getByText(NOT_EXACT)).toBeInTheDocument();
+    expect(field(dialog, "Action")).toHaveAccessibleDescription(NOT_EXACT);
   });
 
   it("is not said about a total-spend budget that pauses nothing", async () => {
@@ -101,6 +155,20 @@ describe("a pause is not an exact ceiling", () => {
     expect(within(dialog).getByText(NOT_EXACT)).toBeInTheDocument();
 
     await choose(dialog, "Scope", /^Total Spend/);
+    expect(within(dialog).queryByText(NOT_EXACT)).not.toBeInTheDocument();
+  });
+
+  it("is said about a saved pause budget the plan counts", async () => {
+    const dialog = await editSaved("eval_judge_runs");
+    expect(within(dialog).getByText(NOT_EXACT)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["cannot be paused", "observe_ingest_gb"],
+    ["is not counted by the plan", "ai_credits"],
+  ])("is not said about a saved budget whose usage %s", async (_, scope) => {
+    const dialog = await editSaved(scope);
+    expect(field(dialog, "Action")).toHaveTextContent(/^Pause/);
     expect(within(dialog).queryByText(NOT_EXACT)).not.toBeInTheDocument();
   });
 

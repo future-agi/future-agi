@@ -265,7 +265,7 @@ export default function BudgetManager() {
   const describedBy = canEdit ? undefined : reasonId;
   const thresholdErrorId = useId();
   const totalSpendCountsId = useId();
-  const pauseNotOfferedId = useId();
+  const actionNoteId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   // The Delete dialog keeps naming its budget while it fades out; the budget
@@ -453,6 +453,15 @@ export default function BudgetManager() {
   // a total-spend budget, by the line that says what total spend counts.
   // Any other valid or empty Threshold has no description.
   const isTotalSpend = newBudget.scope === "total_spend";
+  // A saved budget may watch a kind that is not in the list, as after a plan
+  // change. Its pause may never come, so nothing is said about when it starts.
+  const pauseWillCome =
+    newBudget.action === "pause" &&
+    scopes.some((s) => s.value === scope.value) &&
+    !(isTotalSpend && totalSpendNotEnforced);
+  let actionNote;
+  if (!canPause(scope)) actionNote = PAUSE_NOT_OFFERED;
+  else if (pauseWillCome) actionNote = PAUSE_IS_NOT_EXACT;
   const thresholdDescribedBy =
     [thresholdIsInvalid && thresholdErrorId, isTotalSpend && totalSpendCountsId]
       .filter(Boolean)
@@ -837,9 +846,7 @@ export default function BudgetManager() {
                 value={newBudget.action}
                 label="Action"
                 SelectDisplayProps={{
-                  "aria-describedby": canPause(scope)
-                    ? undefined
-                    : pauseNotOfferedId,
+                  "aria-describedby": actionNote ? actionNoteId : undefined,
                 }}
                 onChange={(e) =>
                   setNewBudget({ ...newBudget, action: e.target.value })
@@ -853,18 +860,10 @@ export default function BudgetManager() {
                   <MenuItem value="pause">Pause — block further usage</MenuItem>
                 )}
               </Select>
-              {!canPause(scope) && (
-                <FormHelperText id={pauseNotOfferedId}>
-                  {PAUSE_NOT_OFFERED}
-                </FormHelperText>
+              {actionNote && (
+                <FormHelperText id={actionNoteId}>{actionNote}</FormHelperText>
               )}
             </FormControl>
-            {newBudget.action === "pause" &&
-              !(isTotalSpend && totalSpendNotEnforced) && (
-                <Typography variant="s1" component="p" color="text.secondary">
-                  {PAUSE_IS_NOT_EXACT}
-                </Typography>
-              )}
           </Stack>
         </DialogContent>
         <DialogActions>
