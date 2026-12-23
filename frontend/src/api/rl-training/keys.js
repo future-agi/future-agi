@@ -26,6 +26,16 @@ export const rlTrainingKeys = {
     "workspace-runs",
     { page, pageSize },
   ],
+  // The environment's Training tab, which has its own endpoints.
+  // read: runs | run-detail | held-out | compare | attempts.
+  tab: (envId) => ["rl-training", "tab", envId],
+  tabRead: (envId, read, params = {}) => [
+    "rl-training",
+    "tab",
+    envId,
+    read,
+    params,
+  ],
 };
 
 // A lock or unlock changes what every RL read of the environment says.
@@ -34,4 +44,5 @@ export const invalidateRlTraining = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: rlTrainingKeys.runs(envId) });
   queryClient.invalidateQueries({ queryKey: rlTrainingKeys.locks(envId) });
   queryClient.invalidateQueries({ queryKey: rlTrainingKeys.support(envId) });
+  queryClient.invalidateQueries({ queryKey: rlTrainingKeys.tab(envId) });
 };

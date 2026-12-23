@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiPath } from "src/api/contracts/api-surface";
+import { rlTrainingKeys } from "src/api/rl-training/keys";
 import type {
   RlUiAttemptListApi,
   RlUiAttemptRowApi,
@@ -142,7 +143,7 @@ export function useRlTrainingRuns(
   options?: { enabled?: boolean },
 ) {
   return useQuery({
-    queryKey: ["simulate", "rl-ui", "runs", environmentId, params ?? {}],
+    queryKey: rlTrainingKeys.tabRead(environmentId, "runs", params),
     queryFn: () => getRlTrainingRuns(environmentId as string, params),
     enabled: Boolean(environmentId) && (options?.enabled ?? true),
     retry: false,
@@ -156,7 +157,7 @@ export function useRlTrainingRunDetail(
   options?: { enabled?: boolean },
 ) {
   return useQuery({
-    queryKey: ["simulate", "rl-ui", "run-detail", environmentId, runRef],
+    queryKey: rlTrainingKeys.tabRead(environmentId, "run-detail", { runRef }),
     queryFn: () =>
       getRlTrainingRunDetail(environmentId as string, runRef as string),
     enabled:
@@ -180,7 +181,7 @@ export function useRlHeldOutEvaluations(
   },
 ) {
   return useQuery({
-    queryKey: ["simulate", "rl-ui", "held-out", environmentId, params ?? {}],
+    queryKey: rlTrainingKeys.tabRead(environmentId, "held-out", params),
     queryFn: () => getRlHeldOutEvaluations(environmentId as string, params),
     enabled: Boolean(environmentId) && (options?.enabled ?? true),
     refetchInterval: options?.refetchInterval,
@@ -197,13 +198,7 @@ export function useStartRlHeldOutEvaluation(environmentId: string | undefined) {
     onSuccess: () => {
       if (!environmentId) return;
       queryClient.invalidateQueries({
-        queryKey: ["simulate", "rl-ui", "held-out", environmentId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["simulate", "rl-ui", "runs", environmentId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["simulate", "rl-ui", "run-detail", environmentId],
+        queryKey: rlTrainingKeys.tab(environmentId),
       });
     },
   });
@@ -216,7 +211,7 @@ export function useRlCompare(
 ) {
   const hasSelection = Boolean(params.runs || (params.checkpoints && params.run));
   return useQuery({
-    queryKey: ["simulate", "rl-ui", "compare", environmentId, params],
+    queryKey: rlTrainingKeys.tabRead(environmentId, "compare", params),
     queryFn: () => getRlCompare(environmentId as string, params),
     enabled:
       Boolean(environmentId) && hasSelection && (options?.enabled ?? true),
@@ -238,7 +233,7 @@ export function useRlAttempts(
   options?: { enabled?: boolean },
 ) {
   return useQuery({
-    queryKey: ["simulate", "rl-ui", "attempts", environmentId, params ?? {}],
+    queryKey: rlTrainingKeys.tabRead(environmentId, "attempts", params),
     queryFn: () => getRlAttempts(environmentId as string, params),
     enabled: Boolean(environmentId) && (options?.enabled ?? true),
     retry: false,
