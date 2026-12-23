@@ -35,6 +35,7 @@ import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
+import AddDataSheetMount from "src/sections/common/AddData/AddDataSheetMount";
 
 const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
 const EmptyContent = lazyWithRetry(
@@ -860,6 +861,7 @@ const DashboardRoutes = () => {
             <Outlet />
           </Suspense>
         </DashboardLayout>
+        <AddDataSheetMount />
       </Suspense>
     </AuthGuard>
   );
