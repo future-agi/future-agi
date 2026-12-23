@@ -173493,6 +173493,7 @@ export const TracerEvalTaskListEvalTasksQueryParams = zod.object({
     .min(1)
     .max(tracerEvalTaskListEvalTasksQueryPageSizeMax)
     .default(tracerEvalTaskListEvalTasksQueryPageSizeDefault),
+  source_type: zod.enum(["dataset"]).optional(),
 });
 
 export const tracerEvalTaskListEvalTasksResponseResultMetadataMinOne = 0;
