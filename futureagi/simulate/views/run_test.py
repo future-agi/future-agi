@@ -9552,18 +9552,19 @@ class TestExecutionRerunView(APIView):
                 snapshot = call_snapshot(
                     call_execution, recordings_memo=recordings_memo
                 )
-                snapshots_to_create.append(snapshot)
-                closing[call_execution.id] = (
-                    snapshot.id,
-                    attempt_end(call_execution),
-                )
-                closing_urls[call_execution.id] = frozenset(
+                attempt_ending = attempt_end(call_execution)
+                attempt_urls = frozenset(
                     recording_urls_in(call_recording_source(call_execution))
                 )
+                # Before anything is listed for delete or reset: a call that cannot
+                # be queued again keeps its messages and its result.
+                _create_rerun_call_execution(call_execution)
+                snapshots_to_create.append(snapshot)
+                closing[call_execution.id] = (snapshot.id, attempt_ending)
+                closing_urls[call_execution.id] = attempt_urls
                 call_ids_to_delete_transcripts.append(call_execution.id)
                 call_execution.reset_to_default(save=False)
                 call_executions_to_update.append(call_execution)
-                _create_rerun_call_execution(call_execution)
                 successful_reruns.append(str(call_execution.id))
             except Exception as e:
                 logger.error(
@@ -9667,6 +9668,17 @@ class TestExecutionRerunView(APIView):
             rerun_type = request.validated_data["rerun_type"]
             select_all = request.validated_data.get("select_all", False)
             test_execution_ids = request.validated_data.get("test_execution_ids", [])
+
+            # A prompt simulation has no agent to call again, so its finished chats
+            # must not be reset.
+            if (
+                rerun_type != "eval_only"
+                and run_test.source_type == RunTest.SourceTypes.PROMPT
+            ):
+                return self._gm.bad_request(
+                    "Prompt simulations cannot be re-run from here. "
+                    "Start a new run instead."
+                )
 
             # Repository-uploaded agents carry their authoritative modality in
             # the saved ALK contract. Do not apply the native AgentDefinition

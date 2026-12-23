@@ -240,6 +240,22 @@ def _actor_turn(call_execution):
     )
 
 
+def _chat_message(call_execution):
+    """One chat message as a prompt simulation stores it: no time of its own."""
+    from simulate.models.chat_message import ChatMessageModel
+
+    run_test = call_execution.test_execution.run_test
+    return ChatMessageModel.objects.create(
+        call_execution=call_execution,
+        role=ChatMessageModel.RoleChoices.USER,
+        messages=["Where is my order?"],
+        content=[{"role": "user", "content": "Where is my order?"}],
+        session_id=f"chat-{call_execution.id}",
+        organization=run_test.organization,
+        workspace=run_test.workspace,
+    )
+
+
 def _snapshot_actor_turns(call_execution):
     from simulate.models import CallTranscriptActor
 
@@ -1356,6 +1372,86 @@ class TestTestExecutionRerunView:
                 kept["hosted_harness_receipt"]
                 == _attempt_keys()["hosted_harness_receipt"]
             )
+
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_a_prompt_simulation_call_rerun_is_refused_and_keeps_its_chats(
+        self, mock_rerun, auth_client, run_test, test_execution, call_execution
+    ):
+        from simulate.models.chat_message import ChatMessageModel
+
+        # A prompt simulation, as its create view stores it, has no agent definition.
+        RunTest.objects.filter(id=run_test.id).update(
+            source_type=RunTest.SourceTypes.PROMPT, agent_definition=None
+        )
+        TestExecution.objects.filter(id=test_execution.id).update(agent_definition=None)
+        message = _chat_message(call_execution)
+
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(run_test.id),
+            {
+                "rerun_type": "call_and_eval",
+                "test_execution_ids": [str(test_execution.id)],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"] == (
+            "Prompt simulations cannot be re-run from here. Start a new run instead."
+        )
+        mock_rerun.assert_not_called()
+        assert ChatMessageModel.objects.filter(id=message.id).exists()
+        assert CallExecutionSnapshot.objects.count() == 0
+        assert CreateCallExecution.objects.count() == 0
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+        assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+
+    def test_a_call_that_cannot_be_queued_again_keeps_its_messages_and_result(
+        self, call_execution, call_execution_2
+    ):
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.views.run_test import TestExecutionRerunView
+
+        for call in (call_execution, call_execution_2):
+            _chat_message(call)
+
+        def queue_again(call):
+            if call.id == call_execution.id:
+                raise ValueError("cannot be queued")
+
+        with patch(
+            "simulate.views.run_test._create_rerun_call_execution",
+            side_effect=queue_again,
+        ):
+            view = TestExecutionRerunView()
+            done, failed = view._prepare_call_executions_for_rerun_bulk(
+                CallExecution.objects.filter(
+                    id__in=[call_execution.id, call_execution_2.id]
+                ),
+                "call_and_eval",
+            )
+
+        assert done == [str(call_execution_2.id)]
+        assert failed == [
+            {"call_execution_id": str(call_execution.id), "error": "cannot be queued"}
+        ]
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+        assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
+        assert ChatMessageModel.objects.filter(call_execution=call_execution).exists()
+        assert not CallExecutionSnapshot.objects.filter(
+            call_execution=call_execution
+        ).exists()
+        # The other call of the same request is reset for its new attempt.
+        call_execution_2.refresh_from_db()
+        assert call_execution_2.status == CallExecution.CallStatus.PENDING
+        assert not ChatMessageModel.objects.filter(
+            call_execution=call_execution_2
+        ).exists()
+        assert CallExecutionSnapshot.objects.filter(
+            call_execution=call_execution_2
+        ).exists()
 
     @patch("simulate.temporal.client.rerun_call_executions")
     def test_a_bulk_evals_only_rerun_keeps_the_attempt_s_trial_and_receipt(
@@ -6166,9 +6262,9 @@ def test_call_and_eval_rerun_dispatch_advances_updated_at_for_stranded_sweep(
     call_execution,
     route_kind,
 ):
-    """Dispatching a call_and_eval rerun on a run last saved >12h ago advances
-    TestExecution.updated_at so sweep_stranded_test_executions does not kill
-    the active rerun as overdue."""
+    """Dispatching a call_and_eval rerun on an old run advances
+    TestExecution.updated_at, which sweep_stranded_test_executions reads as the
+    run's latest start, and the sweep leaves the active rerun running."""
     from datetime import timedelta
 
     from simulate.services.stranded_runs_sweep import (

@@ -496,8 +496,9 @@ def notify_issue_epoch_ended(
     pr_url: str = "",
     epoch_label: str = "Epoch",
 ) -> bool:
-    """Post a one-line epoch-finished notice to the issue's Slack alert thread, or to
-    the alert rule's channel when no alert thread exists. Fails open."""
+    """Post a one-line epoch-finished notice as a reply in the issue's Slack alert
+    thread. An issue that never alerted in Slack gets no notice: a rule's channel is
+    chosen for the alerts its trigger lets through. Fails open."""
     if cluster is None:
         return False
     channel_id = ""
@@ -525,39 +526,6 @@ def notify_issue_epoch_ended(
             channel_id = delivery.channel_id
             thread_ts = delivery.slack_ts
             break
-
-    if connection is None:
-        project = getattr(cluster, "project", None)
-        org_id = getattr(project, "organization_id", None)
-        ws_id = getattr(project, "workspace_id", None)
-        project_id = getattr(cluster, "project_id", None)
-        if org_id is None or ws_id is None:
-            return False
-        snapshot = issue_snapshot(cluster)
-        if not snapshot.get("visible"):
-            return False
-        rules = (
-            ErrorFeedAlertRule.no_workspace_objects.filter(
-                organization_id=org_id,
-                workspace_id=ws_id,
-                enabled=True,
-                deleted=False,
-                slack_enabled=True,
-                slack_connection_id__isnull=False,
-            )
-            .filter(Q(project_id=project_id) | Q(project__isnull=True))
-            .exclude(slack_channel_id="")
-            .order_by("project_id", "-created_at")[:50]
-        )
-        for rule in rules:
-            if not _filters_match(rule, snapshot):
-                continue
-            conn = _active_slack_connection(rule)
-            if conn is not None and rule.slack_channel_id:
-                connection = conn
-                channel_id = rule.slack_channel_id
-                thread_ts = None
-                break
 
     if connection is None or not channel_id:
         return False

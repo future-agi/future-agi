@@ -4,8 +4,10 @@ Long-running workflows finalize their DB rows in ordinary execution, including
 in error handlers. When a worker dies mid-run or a database outage interrupts
 finalization, the workflow closes without updating the database and the row
 stays PENDING or RUNNING indefinitely. This sweep detects runs whose backing
-workflow is gone (or whose hard runtime ceiling has elapsed) and transitions
-them atomically to FAILED with a truthful reason.
+workflow is gone and transitions them atomically to FAILED with a truthful
+reason. A simulation or prompt-optimizer run whose workflow is still running is
+left alone however old it is: a large run, or one queued behind a concurrency
+limit, may need days, and its calls keep going whatever the row says.
 """
 
 from __future__ import annotations
@@ -22,12 +24,8 @@ logger = structlog.get_logger(__name__)
 START_GRACE = timedelta(minutes=5)
 # Exceeds EVAL_ONLY_CLAIM_TTL_SECONDS (300s) before treating legacy reservations as stale.
 ORPHAN_RESERVATION_GRACE = timedelta(minutes=5)
-# Exceeds the 4h run_optimization_activity timeout plus setup/finalize grace.
-PROMPT_OPTIMISER_MAX_RUNTIME = timedelta(hours=5)
 # Exceeds execute_optimiser_run's 3600s time limit (max_retries=0) plus grace.
 AGENT_OPTIMISER_STALE_AFTER = timedelta(minutes=75)
-# Hard ceiling for executor-driven test executions whose workflow hung.
-TEST_EXECUTION_MAX_RUNTIME = timedelta(hours=12)
 # Grace window before settling an active CallExecution whose parent run is terminal.
 CALL_EXECUTION_STALE_GRACE = timedelta(minutes=15)
 # Hard ceiling for a call stuck in an active status with no live workflow.
@@ -41,13 +39,11 @@ REASON_PROMPT_OPT_NOT_SCHEDULED = (
 REASON_PROMPT_OPT_WORKER_LOST = (
     "Optimization worker stopped before completing this run."
 )
-REASON_PROMPT_OPT_TIMEOUT = "Optimization run exceeded its maximum runtime."
 REASON_AGENT_OPT_STALE = "Agent analyser worker stopped before completing this run."
 REASON_TEST_EXEC_NOT_SCHEDULED = (
     "Simulation run could not be scheduled; start it again."
 )
 REASON_TEST_EXEC_WORKER_LOST = "Simulation worker stopped before completing this run."
-REASON_TEST_EXEC_TIMEOUT = "Simulation run exceeded its maximum runtime."
 REASON_ORPHANED_RESERVATION = (
     "Execution reservation expired before workflow handoff; start the rerun again."
 )
@@ -119,7 +115,7 @@ def workflow_running_by_id(workflow_id: str) -> bool:
 def sweep_stranded_prompt_optimiser_runs(
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Fail active AgentPromptOptimiserRun rows whose workflow is gone or overdue."""
+    """Fail active AgentPromptOptimiserRun rows whose workflow is gone."""
     current = _now(now)
     model = _prompt_optimiser_run_model()
     active_statuses = [model.Status.PENDING, model.Status.RUNNING]
@@ -132,17 +128,13 @@ def sweep_stranded_prompt_optimiser_runs(
     for run in runs:
         counts["checked"] += 1
         try:
-            overdue = (current - run.created_at) >= PROMPT_OPTIMISER_MAX_RUNTIME
-            if overdue:
-                reason = REASON_PROMPT_OPT_TIMEOUT
-            else:
-                if agent_prompt_optimiser_workflow_running(str(run.id)):
-                    continue
-                reason = (
-                    REASON_PROMPT_OPT_NOT_SCHEDULED
-                    if run.status == model.Status.PENDING
-                    else REASON_PROMPT_OPT_WORKER_LOST
-                )
+            if agent_prompt_optimiser_workflow_running(str(run.id)):
+                continue
+            reason = (
+                REASON_PROMPT_OPT_NOT_SCHEDULED
+                if run.status == model.Status.PENDING
+                else REASON_PROMPT_OPT_WORKER_LOST
+            )
             updated = model.no_workspace_objects.filter(
                 id=run.id,
                 status__in=active_statuses,
@@ -313,17 +305,13 @@ def sweep_stranded_test_executions(
             latest_start = _test_execution_latest_start(execution, metadata)
             if (current - latest_start) < START_GRACE:
                 continue
-            overdue = (current - latest_start) >= TEST_EXECUTION_MAX_RUNTIME
-            if overdue:
-                reason = REASON_TEST_EXEC_TIMEOUT
-            else:
-                if _test_execution_workflow_running(execution, metadata):
-                    continue
-                reason = (
-                    REASON_TEST_EXEC_NOT_SCHEDULED
-                    if execution.status == model.ExecutionStatus.PENDING
-                    else REASON_TEST_EXEC_WORKER_LOST
-                )
+            if _test_execution_workflow_running(execution, metadata):
+                continue
+            reason = (
+                REASON_TEST_EXEC_NOT_SCHEDULED
+                if execution.status == model.ExecutionStatus.PENDING
+                else REASON_TEST_EXEC_WORKER_LOST
+            )
             updated = model.no_workspace_objects.filter(
                 id=execution.id,
                 status__in=active_statuses,
