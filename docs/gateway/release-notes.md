@@ -1004,6 +1004,22 @@ Proof: `TestFailClosedByDefaultWhenAGuardrailCheckErrorsOrTimesOut`,
 `TestGuardrailsFailOpenExplicitTrueIsKept`; frontend
 `GuardrailConfigTab.R7i.test.jsx`.
 
+### Requests stay fast while request logs are sent
+
+Every 5 seconds the gateway encodes the request logs it holds and sends them to
+the control plane. On a gateway with one CPU, this made the requests around it
+slow. The gateway now rests between the records while it encodes them.
+
+A request log can therefore reach the console up to 2.5 seconds later than
+before, while the gateway keeps up with its load. You notice the difference
+most on a gateway with one CPU that has request logging on. The content of the
+logs does not change, and there is no new setting. You do not need to do
+anything.
+
+Proof: `TestLogFlusher_NetworkGoesOnWhileAFlushEncodes`,
+`TestEncodeLogs_WritesTheBytesOfOneMarshal`,
+`TestLogFlusher_FlushAfterAFailureDoesNotRest`.
+
 ### Revoking a key holds when the gateway breaks the connection
 
 When the gateway closed or reset the connection in the middle of its answer,
