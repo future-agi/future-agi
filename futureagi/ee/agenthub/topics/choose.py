@@ -21,6 +21,7 @@ looks up what it got before (``tracer.services.topics.same``).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -47,6 +48,8 @@ DESCRIPTION_CHARS = 400
 MAX_TOKENS = 4000
 ATTEMPTS = 2
 NONE = "none"
+# A topic's id, also with something after it ("T3: Refunds").
+_ID = re.compile(r"T\d+\b", re.I)
 
 _SYSTEM = (
     "You sort short statements about conversations with an AI agent into an "
@@ -156,14 +159,34 @@ def _ask(ask: Ask, statements: list[str], spend: Spend | None) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     keys = {f"T{n}": choice.key for n, choice in enumerate(ask.choices, 1)}
     found: dict[str, str | None] = {}
+    unread = 0
     for n, text in enumerate(statements, 1):
         answer = raw.get(str(n))
         if answer is None:
             continue
-        # "T3?", only the closest, is no topic's id: no topic is better than a
-        # wrong one.
-        found[text] = keys.get(str(answer).strip().strip('"').upper())
+        said, key = _said(answer, keys)
+        if said:
+            found[text] = key
+        else:
+            unread += 1
+    if unread:
+        logger.warning("topics_choose_unread_answers", answers=unread)
     return found
+
+
+def _said(answer, keys: dict[str, str]) -> tuple[bool, str | None]:
+    """(whether ``answer`` names a topic of ``keys`` or none, the key). A
+    topic that is only the closest ("T3?") is none: no topic is better than
+    a wrong one. Anything else is no answer, never a "none"."""
+    text = str(answer).strip().strip("\"'").strip()
+    if text.rstrip(".").casefold() == NONE:
+        return True, None
+    named = _ID.match(text)
+    key = keys.get(named[0].upper()) if named else None
+    if named is None or key is None:
+        return False, None
+    closest = text.endswith("?") or text[named.end() :].lstrip().startswith("?")
+    return True, None if closest else key
 
 
 def choose(asks: Iterable[Ask], spend: Spend | None = None) -> list[dict]:

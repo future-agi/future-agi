@@ -105,9 +105,29 @@ class TestChoose:
         with pytest.raises(InsightModelSetupError):
             choose.choose([ask_of(["Get a refund"])])
 
-    def test_an_id_that_is_no_topic_is_no_topic(self, monkeypatch):
-        monkeypatch.setattr(choose, "chat_json", lambda *a, **k: {"1": "T9"})
-        assert choose.choose([ask_of(["Get a refund"])]) == [{"Get a refund": None}]
+    @pytest.mark.parametrize(
+        ("answer", "found"),
+        [
+            ("T1", "refunds"),
+            (' "t1" ', "refunds"),
+            ("T1: Refunds", "refunds"),
+            ("T1 (Refunds)", "refunds"),
+            ("None.", None),
+            ("T1?", None),
+            ("T1 ? Refunds", None),
+            ("T1: Refunds?", None),
+        ],
+    )
+    def test_an_answer_is_read_however_it_is_put(self, monkeypatch, answer, found):
+        monkeypatch.setattr(choose, "chat_json", lambda *a, **k: {"1": answer})
+        assert choose.choose([ask_of(["Get a refund"])]) == [{"Get a refund": found}]
+
+    @pytest.mark.parametrize("answer", ["T9", "T12", "T9?", "Refunds", "", ["T1"], 1])
+    def test_an_answer_that_names_no_topic_is_no_answer(self, monkeypatch, answer):
+        """Not "none": the caller then sorts it by its vector, and nothing
+        remembers that no topic fits it."""
+        monkeypatch.setattr(choose, "chat_json", lambda *a, **k: {"1": answer})
+        assert choose.choose([ask_of(["Get a refund"])]) == [{}]
 
     def test_a_topic_that_is_only_the_closest_is_no_topic(self, monkeypatch):
         prompts = []
