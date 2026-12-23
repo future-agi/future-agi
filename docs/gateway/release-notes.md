@@ -67,7 +67,8 @@ match the new ones.
   gateway's circuit breaker decided, so a provider that failed almost half of
   your requests read Healthy. An open or half-open breaker still counts.
 - `healthy` is false exactly when `status` is `unhealthy`.
-- Guardrail blocks and requests on Future AGI credits are left out of the
+- Guardrail blocks, refusals by your own rate limits and budgets, requests that
+  the caller ended, and requests on Future AGI credits are left out of the
   status and of the request count, latency and error rate beside it. With log
   storage off the platform keeps only totals, so there they are still counted.
 - A request that failed at a provider and that a fallback to another provider
@@ -84,6 +85,7 @@ match the new ones.
 Proof: `test_status_follows_the_share_of_failed_requests`,
 `test_status_does_not_need_the_gateways_health_answer`,
 `test_guardrail_blocks_are_not_failures_of_the_provider`,
+`test_requests_the_provider_did_not_fail_are_not_counted`,
 `test_requests_on_credits_say_nothing_about_the_organizations_provider`,
 `test_a_failure_that_a_fallback_saved_counts_for_the_provider_that_failed`,
 `test_recent_calls_are_those_of_the_last_five_minutes`

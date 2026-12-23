@@ -133,6 +133,40 @@ def test_guardrail_blocks_are_not_failures_of_the_provider(
     assert provider["status"] == "healthy"
 
 
+@pytest.mark.parametrize(
+    ("status_code", "fields"),
+    [
+        (429, {"error_category": "rate_limit", "error_source": "gateway"}),
+        (429, {"error_category": "budget", "error_source": "gateway"}),
+        (499, {"error_source": "client"}),
+    ],
+    ids=["rate_limit", "budget", "ended_by_the_caller"],
+)
+def test_requests_the_provider_did_not_fail_are_not_counted(
+    gateway, auth_client, organization, status_code, fields
+):
+    _requests(organization, 5, error_source="", error_category="")
+    _requests(organization, 5, status_code=status_code, **fields)
+
+    provider = _provider(auth_client)
+
+    assert provider["request_count"] == 5
+    assert provider["error_rate"] == 0
+    assert provider["status"] == "healthy"
+
+
+def test_a_rate_limit_of_the_provider_itself_counts(gateway, auth_client, organization):
+    _requests(
+        organization,
+        5,
+        status_code=429,
+        error_category="provider",
+        error_source="provider",
+    )
+
+    assert _provider(auth_client)["status"] == "unhealthy"
+
+
 def test_a_failure_after_a_guardrail_warning_still_counts(
     gateway, auth_client, organization
 ):
