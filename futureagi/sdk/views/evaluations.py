@@ -90,6 +90,7 @@ from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     StatusChoices,
 )
+from tracer.utils.parsers import EvalSafeJSONParser
 
 logger = structlog.get_logger(__name__)
 
@@ -289,7 +290,7 @@ class StandaloneEvalView(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
-    parser_classes = (JSONParser,)
+    parser_classes = (EvalSafeJSONParser,)
 
     @validated_request(
         request_serializer=SDKStandaloneEvalRequestSerializer,
@@ -562,7 +563,7 @@ class StandaloneEvalView_v2(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
-    parser_classes = (JSONParser,)
+    parser_classes = (EvalSafeJSONParser,)
 
     @validated_request(
         query_serializer=SDKStandaloneEvalV2QuerySerializer,

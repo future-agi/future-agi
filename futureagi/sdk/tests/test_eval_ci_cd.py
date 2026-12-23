@@ -5,7 +5,9 @@ Tests for SDK CI/CD evaluation endpoints that allow running evaluations via pipe
 Note: These endpoints use APIKeyAuthentication which accepts both JWT and API key auth.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from rest_framework import status
@@ -292,6 +294,35 @@ class TestCICDEvaluationsPostAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_evaluation_run_accepts_inline_media_over_the_upload_limit(
+        self, auth_client, observe_project, eval_template, settings
+    ):
+        """Inline base64 media may exceed Django's default 10 MiB body limit."""
+        settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+        media = "data:audio/wav;base64," + "A" * (11 * 1024 * 1024)
+        run = SimpleNamespace(id=uuid4(), project=observe_project, version="v1.0.0")
+
+        with patch(
+            "sdk.views.eval_ci_cd.create_evaluation_run", return_value=run
+        ) as create:
+            response = auth_client.post(
+                "/sdk/api/v1/evaluate-pipeline/",
+                {
+                    "project_name": observe_project.name,
+                    "version": "v1.0.0",
+                    "eval_data": [
+                        {
+                            "eval_template": eval_template.name,
+                            "inputs": {"input": [media], "output": ["ok"]},
+                        }
+                    ],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        create.assert_called_once()
 
 
 @pytest.mark.integration

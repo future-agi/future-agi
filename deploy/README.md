@@ -426,7 +426,9 @@ optionally lowers its deliberation (for example `minimal`) where the model suppo
 
 Each hosted sandbox launch first mints its own short-lived gateway key through
 `AGENTCC_ADMIN_TOKEN`: scoped to the run's models, capped in spend, and revoked when the run
-ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
+ends. The cap is `AGENTCC_SANDBOX_KEY_MAX_SPEND_USD` (1000 US dollars unless set); past it
+the gateway refuses the run's model calls.
+`AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
 minted. Unset or blank, it is `false` on a self-hosted install and `true` when
 `CLOUD_DEPLOYMENT` names a Future AGI Cloud region; an explicit value wins either way, so
 `false` turns it off on Cloud.

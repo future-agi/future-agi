@@ -477,6 +477,99 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
 
 
 @pytest.mark.django_db
+def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
+    monkeypatch, organization, workspace
+):
+    """A legacy V1 paid plan is not invoiced for sandbox time, so that time never uses
+    up a run limit, stops a run or enters the stored cost Epoch spend is built from.
+    The same run on a V2 plan is priced, and reaches the same limit."""
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+    monkeypatch.setattr(
+        harness_usage,
+        "check_harness_action",
+        lambda _org_id, _action: {"allowed": True},
+    )
+    monkeypatch.setattr(
+        harness_usage,
+        "pending_eval_hold_usd",
+        lambda _job, **_kwargs: Decimal("0.0000"),
+    )
+    legacy_config = SimpleNamespace(
+        get_pricing_tiers=lambda dimension: (
+            [SimpleNamespace(price_per_unit=Decimal("0.000002"))]
+            if dimension == "text_sim_tokens"
+            else []
+        )
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.config.BillingConfig.get", lambda: legacy_config
+    )
+    _install_fake_v2_billing(monkeypatch, org_plans={str(organization.id): "business"})
+    on_v2_plan = False
+    consumer_mod = types.ModuleType("ee.cloud.billing.consumer")
+    consumer_mod._org_uses_v2_first = lambda _org_id: on_v2_plan
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_mod)
+
+    job = HostedHarnessJob.no_workspace_objects.create(
+        run_id=uuid.uuid4(),
+        idempotency_key=f"legacy-plan-{uuid.uuid4()}",
+        request_digest="sha256:legacy-plan",
+        schema_version="1.0",
+        seed=1,
+        scenario_count=2,
+        artifact_level="standard",
+        max_artifact_bytes=1024 * 1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        organization=organization,
+        workspace=workspace,
+        state=HostedHarnessJob.State.RUNNING,
+        max_credits=Decimal("0.15"),
+        payload={},
+    )
+    # 10,000 text tokens = $0.0200; 1 hour of 2 vCPU + 4 GiB RAM = $0.1560 on V2.
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=1,
+        expires_at=timezone.now() + timedelta(hours=1),
+        usage_report={
+            "records": [
+                {"action": "text_call", "amount": 10000, "outcome": "completed"}
+            ]
+        },
+        sandbox_runtime={
+            "billable_seconds": 3600,
+            "billed_vcpus": 2,
+            "billed_ram_gib": 4,
+        },
+    )
+
+    usd, usage = harness_usage.provisional_sim_usd(job)
+    assert usd == Decimal("0.0200")
+    # The time is still measured and shown.
+    assert usage["sandbox_vcpu_hours"] == Decimal("2")
+    assert harness_usage.provisional_sim_usd_batch([job])[job.id][0] == Decimal(
+        "0.0200"
+    )
+    assert harness_usage.rated_run_cost(job, provisional=True)["sandbox_usd"] == 0
+    assert harness_usage.check_harness_usage(attempt, "text_call")["allowed"] is True
+    assert (
+        harness_usage._enforce_run_credit_cap_after_sandbox_tick(job.id, timezone.now())
+        is False
+    )
+    job.refresh_from_db()
+    assert job.cancel_requested_at is None
+
+    on_v2_plan = True
+    assert harness_usage.provisional_sim_usd(job)[0] == Decimal("0.1760")
+    assert harness_usage.provisional_sim_usd_batch([job])[job.id][0] == Decimal(
+        "0.1760"
+    )
+    decision = harness_usage.check_harness_usage(attempt, "text_call")
+    assert decision["error_code"] == "RUN_CREDIT_LIMIT"
+
+
+@pytest.mark.django_db
 def test_run_cost_and_native_run_budget_forward_org_id(
     monkeypatch, organization, workspace, user
 ):

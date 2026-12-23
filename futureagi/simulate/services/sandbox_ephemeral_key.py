@@ -33,7 +33,9 @@ logger = structlog.get_logger(__name__)
 _DEFAULT_SANDBOX_KEY_TTL_SECONDS = 7200
 _MIN_SANDBOX_KEY_TTL_SECONDS = 60
 _MAX_SANDBOX_KEY_TTL_SECONDS = 86400
-_DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 25.0
+# A stop for a runaway sandbox, not a price for a run: the gateway refuses every
+# model call past it and the run fails, so it stays far above a large suite's cost.
+_DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 1000.0
 _DEFAULT_SANDBOX_KEY_MAX_RPM = 120
 _DEFAULT_SANDBOX_KEY_MAX_TPM = 200_000
 _DEFAULT_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS = 16

@@ -319,6 +319,22 @@ def dimension_unit_usd(
     return _paid_unit_usd(config, dimension)
 
 
+def hosted_sandbox_unit_usd(
+    dimension: str,
+    *,
+    org_id: str | None = None,
+    config: Any | None = None,
+) -> Decimal:
+    """List-rate US dollar price per unit of a hosted run's sandbox time.
+
+    The invoice of a legacy V1 paid plan has no line for sandbox time, so there it
+    costs nothing and never uses up a run limit or an Epoch spending cap.
+    """
+    if org_id and not _org_uses_v2_pricing(org_id):
+        return Decimal(0)
+    return dimension_unit_usd(dimension, org_id=org_id, config=config)
+
+
 def voice_simulation_pricing_unit_usd(
     *, org_id: str | None = None, config: Any | None = None
 ) -> Decimal:
@@ -724,8 +740,10 @@ def provisional_sim_usd_batch(
             rate_cache[org_id] = (
                 dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config),
                 dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config),
-                dimension_unit_usd("sandbox_vcpu_hours", org_id=org_id, config=config),
-                dimension_unit_usd(
+                hosted_sandbox_unit_usd(
+                    "sandbox_vcpu_hours", org_id=org_id, config=config
+                ),
+                hosted_sandbox_unit_usd(
                     "sandbox_ram_gib_hours", org_id=org_id, config=config
                 ),
             )
@@ -2813,10 +2831,10 @@ def sandbox_compute_usd(
     if is_oss():
         return Decimal("0.0000"), usage
     resolved_org = org_id if org_id is not None else _job_org_id(job)
-    vcpu_rate = dimension_unit_usd(
+    vcpu_rate = hosted_sandbox_unit_usd(
         "sandbox_vcpu_hours", org_id=resolved_org, config=config
     )
-    ram_rate = dimension_unit_usd(
+    ram_rate = hosted_sandbox_unit_usd(
         "sandbox_ram_gib_hours", org_id=resolved_org, config=config
     )
     usd = (

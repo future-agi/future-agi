@@ -194,6 +194,38 @@ def test_new_eval_default_sync_batch_has_no_cap_and_no_deadline(
 
 
 @pytest.mark.django_db
+def test_new_eval_accepts_inline_media_over_the_default_upload_limit(
+    sdk_client, eval_template, settings
+):
+    # Released SDKs send audio, images and PDFs inline as base64.
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+    media = "data:audio/wav;base64," + "A" * (11 * 1024 * 1024)
+
+    with patch(
+        "sdk.views.evaluations._run_standalone_eval", return_value={"output": 1.0}
+    ) as run_single:
+        response = _post(sdk_client, eval_template, media)
+
+    assert response.status_code == 200, response.data
+    run_single.assert_called_once()
+    assert len(run_single.call_args.kwargs["inputs"]["input"]) == len(media)
+
+
+@pytest.mark.django_db
+def test_new_eval_refuses_a_body_over_the_evaluation_limit(
+    sdk_client, eval_template, settings, monkeypatch
+):
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 1024
+    monkeypatch.setattr("tracer.utils.parsers.EVAL_MAX_JSON_BODY_BYTES", 2048)
+
+    with patch("sdk.views.evaluations._run_standalone_eval") as run_single:
+        response = _post(sdk_client, eval_template, "x" * 4096)
+
+    assert response.status_code == 400, response.data
+    run_single.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_new_eval_sync_batch_cap_applies_when_configured(
     sdk_client, eval_template, settings
 ):

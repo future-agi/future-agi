@@ -112,3 +112,16 @@ class IngestSafeJSONParser(BaseParser):
             )
         except RecursionError as exc:
             raise ParseError("JSON parse error - nesting is too deep") from exc
+
+
+# Evaluation inputs may carry audio, images and documents inline as base64. A
+# document read from a URL may be 100 MiB (tfc.utils.storage), which is 134 MiB in
+# base64; the same document sent inline fits too.
+EVAL_MAX_JSON_BODY_BYTES = 150 * 1024 * 1024  # 150 MiB
+
+
+class EvalSafeJSONParser(IngestSafeJSONParser):
+    """``IngestSafeJSONParser`` sized for SDK evaluation requests."""
+
+    def get_max_body_bytes(self) -> int:
+        return max(EVAL_MAX_JSON_BODY_BYTES, _max_json_body_bytes())

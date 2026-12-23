@@ -40,6 +40,7 @@ from simulate.services.harness_usage import (
     credits_of,
     dimension_unit_usd,
     harness_consumption,
+    hosted_sandbox_unit_usd,
     is_billable_receipt,
     is_cloud_billing_active,
     native_sim_usd,
@@ -424,7 +425,7 @@ def _hosted_job_cost(
             sbx_usd, sbx_usage = sandbox_compute_usd(job, org_id=job_org_id)
             sbx_credits_dec = credits_decimal(sbx_usd)
             sbx_vcpu_rate_credits: float | None = float(
-                dimension_unit_usd("sandbox_vcpu_hours", org_id=job_org_id)
+                hosted_sandbox_unit_usd("sandbox_vcpu_hours", org_id=job_org_id)
                 * SIMULATION_CREDITS_PER_USD
             )
         except Exception:

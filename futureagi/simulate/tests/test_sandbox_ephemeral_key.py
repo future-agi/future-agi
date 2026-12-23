@@ -171,6 +171,34 @@ def test_an_org_key_names_only_its_org_and_no_billing(monkeypatch):
     assert "billing" not in metadata
 
 
+@pytest.mark.parametrize("configured", [None, ""], ids=["unset", "blank"])
+def test_default_spend_cap_is_far_above_a_large_run(monkeypatch, configured):
+    # The gateway refuses every model call past this budget, so a default near
+    # a real run's cost would fail that run partway.
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-123")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    if configured is None:
+        monkeypatch.delenv("AGENTCC_SANDBOX_KEY_MAX_SPEND_USD", raising=False)
+    else:
+        monkeypatch.setenv("AGENTCC_SANDBOX_KEY_MAX_SPEND_USD", configured)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-9", "key": "sk-9"}
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        issue_ephemeral_sandbox_key(
+            run_id="run-9",
+            models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
+        )
+
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert metadata["budget_limit_usd"] == "1000.00"
+    assert metadata["budget_period"] == "grant"
+
+
 def test_strict_ephemeral_key_mode_refuses_when_admin_token_missing(monkeypatch):
     monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
     monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")

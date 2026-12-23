@@ -20,6 +20,7 @@ from ee.usage.models.usage import (
     PlanEntitlement,
     SubscriptionTier,
 )
+from ee.usage.services import entitlements
 from ee.usage.services.entitlements import GRANDFATHERED_PLAN, Entitlements
 
 migration = importlib.import_module(
@@ -180,6 +181,62 @@ def test_explicit_row_wins_over_grandfathered_row_in_entitlement_reads():
     assert (
         Entitlements.get_entitlement(org_id, "retention_traces_days", use_cache=False)
         == 365
+    )
+
+
+def _set_plan_retention(plan: str, days: int) -> None:
+    for feature in RETENTION:
+        PlanEntitlement.objects.update_or_create(
+            feature=feature,
+            plan=plan,
+            organization=None,
+            defaults={"value_int": days, "value_bool": None, "deleted": False},
+        )
+
+
+@pytest.mark.django_db
+def test_grandfathered_retention_is_a_floor_when_the_org_changes_plan():
+    org = _org("GF Upgraded Org", PlanChoices.FREE)
+    _run_forward()
+    for plan, days in (
+        (PlanChoices.FREE, 14),
+        (PlanChoices.BOOST, 90),
+        (PlanChoices.SCALE, 365),
+        (PlanChoices.ENTERPRISE, -1),
+    ):
+        _set_plan_retention(plan, days)
+
+    for plan, expected in (
+        (PlanChoices.FREE, 30),
+        (PlanChoices.BOOST, 90),
+        (PlanChoices.SCALE, 365),
+        (PlanChoices.ENTERPRISE, -1),
+        (PlanChoices.FREE, 30),
+    ):
+        OrganizationSubscription.objects.filter(organization=org).update(plan=plan)
+        windows = {
+            feature: Entitlements.get_entitlement(str(org.id), feature, use_cache=False)
+            for feature in RETENTION
+        }
+        assert windows == dict.fromkeys(RETENTION, expected), plan
+
+
+@pytest.mark.django_db
+def test_the_longer_retention_window_is_the_one_cached():
+    org = _org("GF Cached Org", PlanChoices.FREE)
+    _run_forward()
+    _set_plan_retention(PlanChoices.BOOST, 90)
+
+    with (
+        patch.object(entitlements, "_cache_get", return_value=entitlements.CACHE_MISS),
+        patch.object(entitlements, "_cache_setex") as store,
+        patch.object(entitlements, "get_cached_plan", return_value="boost"),
+    ):
+        days = Entitlements.get_entitlement(str(org.id), "retention_traces_days")
+
+    assert days == 90
+    store.assert_called_once_with(
+        f"ent:{org.id}:retention_traces_days", entitlements.CACHE_TTL, "90"
     )
 
 
