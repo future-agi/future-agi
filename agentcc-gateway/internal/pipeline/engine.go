@@ -18,6 +18,12 @@ import (
 // ProviderFunc is the function that calls the LLM provider.
 type ProviderFunc func(ctx context.Context, rc *models.RequestContext) error
 
+// RequestCommit commits request-side state once every pre-plugin has admitted
+// the request and immediately before the provider call. See
+// ProcessWithRequestCommit and ProcessWithCommits. The error it returns stops
+// provider dispatch and is written to the caller as it is.
+type RequestCommit func(ctx context.Context, rc *models.RequestContext) *models.APIError
+
 // ResponseCommit makes a response durable once the response-side checks have
 // accepted it, for example by storing it for later retrieval. See
 // ProcessWithResponseCommit. The error it returns is written to the caller as
@@ -54,7 +60,8 @@ func validateGuardrailPolicyHeader(rc *models.RequestContext) *models.APIError {
 //     Continue with no side effects) are detected: plugins with Priority >= 500
 //     that don't do pre-request work skip the pre-request call entirely.
 type Engine struct {
-	plugins []Plugin
+	plugins   []Plugin
+	preCommit []Plugin // Run sequentially after all pre-plugins admit the request
 
 	// Partitioned post-plugin lists for parallel execution.
 	postSequential []Plugin // Must run sequentially (write shared state)
@@ -76,12 +83,17 @@ func NewEngine(plugins ...Plugin) *Engine {
 	}
 	slog.Info("pipeline initialized", "plugins", names)
 
-	// Partition post-plugins into sequential, publishing and parallel groups.
+	// Partition post-plugins into sequential, publishing and parallel groups,
+	// and collect plugins with a request-side commit step in priority order.
+	var preCom []Plugin
 	var seq, pub, par []Plugin
 	for _, p := range sorted {
+		if _, ok := p.(PreCommit); ok {
+			preCom = append(preCom, p)
+		}
 		if pc, ok := p.(PostCommit); ok && pc.IsPostCommit() {
 			pub = append(pub, p)
-		} else if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
+		} else if isObserver(p) {
 			par = append(par, p)
 		} else {
 			seq = append(seq, p)
@@ -102,15 +114,30 @@ func NewEngine(plugins ...Plugin) *Engine {
 
 	return &Engine{
 		plugins:        sorted,
+		preCommit:      preCom,
 		postSequential: seq,
 		postCommit:     pub,
 		postParallel:   par,
 	}
 }
 
-// Process executes the plugin pipeline: pre-plugins → provider call → post-plugins.
+// isObserver reports whether p only reads the request (PostParallel).
+func isObserver(p Plugin) bool {
+	pp, ok := p.(PostParallel)
+	return ok && pp.IsPostParallel()
+}
+
+// Process executes the plugin pipeline: pre-plugins → request commit → provider call → post-plugins.
 func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc) error {
-	return e.process(ctx, rc, providerCall, nil)
+	return e.process(ctx, rc, providerCall, nil, nil)
+}
+
+// ProcessWithRequestCommit is Process with a handler-supplied request commit
+// that runs at most once, after every pre-plugin and PreCommit plugin has
+// admitted the request and immediately before the provider call. A commit
+// failure prevents provider dispatch, runs post-plugins, and returns the error.
+func (e *Engine) ProcessWithRequestCommit(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit RequestCommit) error {
+	return e.process(ctx, rc, providerCall, commit, nil)
 }
 
 // ProcessWithResponseCommit is Process for a handler that makes the response
@@ -125,10 +152,16 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 // A refused, short-circuited or streamed request has no accepted response
 // here, so commit does not run for it.
 func (e *Engine) ProcessWithResponseCommit(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit ResponseCommit) error {
-	return e.process(ctx, rc, providerCall, commit)
+	return e.process(ctx, rc, providerCall, nil, commit)
 }
 
-func (e *Engine) process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit ResponseCommit) error {
+// ProcessWithCommits runs both a request-side commit (before provider dispatch)
+// and a response-side commit (after sequential post-plugins accept the answer).
+func (e *Engine) ProcessWithCommits(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, reqCommit RequestCommit, respCommit ResponseCommit) error {
+	return e.process(ctx, rc, providerCall, reqCommit, respCommit)
+}
+
+func (e *Engine) process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, reqCommit RequestCommit, commit ResponseCommit) error {
 	// Admission ends before all pre-plugins (including rate consumption and
 	// credit reserve), upstream dispatch, and post-plugin settlement/export.
 	if rc.Flags.AdmissionDryRun != nil {
@@ -153,6 +186,12 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 				e.RunPostPlugins(ctx, rc)
 				return err
 			}
+		}
+		// A caller let in after its time ran out gets the timeout below. A
+		// plugin from here on would refuse it for a body it cannot read in time.
+		// The observers still see the request: the trace starts its span here.
+		if p.Priority() >= guardrailPolicyPriority && ctx.Err() != nil && !isObserver(p) {
+			continue
 		}
 		if p.Name() == "guardrails" {
 			guardrailPolicyChecked = true
@@ -278,6 +317,49 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 		rc.Flags.Timeout = true
 		e.RunPostPlugins(ctx, rc)
 		return models.ErrRequestTimeout("request timed out before provider call")
+	}
+
+	// Request-side commit step: runs only after all pre-plugins admit the
+	// request and before provider dispatch.
+	for _, p := range e.preCommit {
+		start := time.Now()
+		result := p.(PreCommit).CommitRequest(pluginCtx, rc)
+		elapsed := time.Since(start)
+		rc.RecordTiming("pre_commit_"+p.Name(), elapsed)
+
+		if result.Error != nil {
+			slog.Warn("pre-commit plugin error, short-circuiting",
+				"plugin", p.Name(),
+				"error", rc.RedactForLog(result.Error.Message),
+				"request_id", rc.RequestID,
+				"elapsed", elapsed,
+			)
+			rc.Flags.ShortCircuited = true
+			rc.AddError(result.Error)
+			e.RunPostPlugins(ctx, rc)
+			return result.Error
+		}
+		if result.Action == ShortCircuit {
+			rc.Flags.ShortCircuited = true
+			if result.Response != nil {
+				rc.Response = result.Response
+			}
+			if err := e.RunPostPlugins(ctx, rc); err != nil {
+				return err
+			}
+			return nil
+		}
+	}
+	if reqCommit != nil {
+		start := time.Now()
+		err := reqCommit(ctx, rc)
+		rc.RecordTiming("pre_commit", time.Since(start))
+		if err != nil {
+			rc.Flags.ShortCircuited = true
+			rc.AddError(err)
+			e.RunPostPlugins(ctx, rc)
+			return err
+		}
 	}
 
 	start := time.Now()

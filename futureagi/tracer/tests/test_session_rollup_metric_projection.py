@@ -361,8 +361,27 @@ def test_a_failed_deleted_session_lookup_excludes_nothing(monkeypatch):
         raise RuntimeError("database unavailable")
 
     monkeypatch.setattr(session_deletion, "recent_deleted_overlay_session_ids", refuse)
+    monkeypatch.setattr(session_deletion, "recent_deleted_pg_session_ids", refuse)
 
     assert session_graph._rollup_excluded_session_ids(PROJECT_ID) == []
+
+
+def test_sessions_deleted_in_postgres_are_left_out_too(monkeypatch):
+    from tracer.services.attachments import session_deletion
+
+    overlay, postgres = [DELETED_A], [DELETED_B, "newer-than-the-limit"]
+    monkeypatch.setattr(session_deletion, "EXCLUDED_SESSIONS_LIMIT", 2)
+    monkeypatch.setattr(
+        session_deletion, "recent_deleted_overlay_session_ids", lambda _id: overlay
+    )
+    monkeypatch.setattr(
+        session_deletion, "recent_deleted_pg_session_ids", lambda _id: postgres
+    )
+
+    # Together they stay within what one statement may bind.
+    excluded = session_graph._rollup_excluded_session_ids(PROJECT_ID)
+    assert excluded == [DELETED_A, DELETED_B]
+    assert overlay == [DELETED_A]
 
 
 def test_dispatch_still_rejects_a_statement_missing_its_metric_column():

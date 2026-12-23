@@ -23,6 +23,7 @@ import {
   DEFAULT_ALERT_WINDOW,
   GATEWAY_EMPTY_ALERT_WINDOW,
   isAlertDuration,
+  isAlertWindowDuration,
 } from "../constants/alerting";
 import { reportAlertingSaved } from "./alertingModel";
 import NotificationFilters from "../notification-filters/NotificationFilters";
@@ -89,7 +90,13 @@ const CreateAlertRuleDialog = ({
 
   const updateConfig = useUpdateConfig();
   const busy = saving || updateConfig.isPending;
-  const windowInvalid = durationInvalid(window);
+  const windowTrimmed = window.trim();
+  const windowTooShort =
+    windowTrimmed !== "" &&
+    isAlertDuration(windowTrimmed) &&
+    !isAlertWindowDuration(windowTrimmed);
+  const windowInvalid =
+    windowTrimmed !== "" && !isAlertWindowDuration(windowTrimmed);
   const cooldownInvalid = durationInvalid(cooldown);
   const thresholdInvalid = threshold.trim() === "" || !Number.isFinite(Number(threshold));
   const nameExists = !rule && existingRules.some((saved) => saved?.name === name.trim());
@@ -275,9 +282,11 @@ const CreateAlertRuleDialog = ({
               placeholder="e.g., 5m, 1h"
               error={windowInvalid}
               helperText={
-                windowInvalid
-                  ? "Not a duration: use e.g. 30s, 5m or 1h."
-                  : `The metric is summed (latency averaged) over this window. Empty: ${GATEWAY_EMPTY_ALERT_WINDOW}.`
+                windowTooShort
+                  ? "Window must be at least 1s (e.g. 30s, 5m or 1h)."
+                  : windowInvalid
+                    ? "Not a duration: use at least 1s, e.g. 30s, 5m or 1h."
+                    : `The metric is summed (latency averaged) over this window. Empty: ${GATEWAY_EMPTY_ALERT_WINDOW}.`
               }
             />
             <TextField
