@@ -628,6 +628,34 @@ class TestExtract:
         assert found["sess_long"]["dropped_quotes"] == 1
         assert found["sess_long"]["broke_at_turn"] == 23
 
+    def test_a_reading_has_room_for_the_models_thinking(self, monkeypatch):
+        """A reply cut short by the model's own thinking was paid for and
+        asked again with more room: one call is enough."""
+        asked = []
+
+        def complete(messages, model, max_tokens, temperature):
+            asked.append(max_tokens)
+            thinking, answer = 1500, 700
+            whole = '{"summary": "s", "lens_answer": "none"}'
+            return (whole if max_tokens >= thinking + answer else whole[:20]), 0, 9, 9
+
+        monkeypatch.setattr(llm, "_complete", complete)
+        monkeypatch.setattr(llm, "model_for", lambda tier: "thinks-first")
+        spend = llm.Spend()
+        found = facets.extract(
+            "sessions",
+            "User: hi\nAssistant: hello",
+            lens_key="failures",
+            question="",
+            agent_description="",
+            instructions="",
+            attributes=[],
+            spend=spend,
+        )
+        assert found["summary"] == "s"
+        assert (len(asked), spend.calls) == (1, 1)
+        assert asked == [facets.REPLY_TOKENS + llm.THINKING_TOKENS]
+
     def test_a_units_prompt_stays_within_the_read_estimate(self, load):
         """``billing.READ_TOKENS`` is the upper end of what reading one unit
         sends: a session clipped to its budget, with the prompt around it."""

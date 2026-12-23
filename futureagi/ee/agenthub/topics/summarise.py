@@ -23,7 +23,7 @@ import json
 import re
 
 from ee.agenthub.insights import facets, units
-from ee.agenthub.insights.llm import FAST, Spend, chat_json
+from ee.agenthub.insights.llm import FAST, THINKING_TOKENS, Spend, chat_json
 from ee.agenthub.insights.units import NOTE, SESSION_CHARS
 
 # The built-in lenses, by Topics id, and the Insights lens each one asks.
@@ -54,15 +54,12 @@ DESCRIPTION_CHARS = 500
 # engine's notes marking what was left out come on top, up to NOTE_CHARS.
 NOTE_CHARS = SESSION_CHARS
 # The reply's token cap: one lens gets what an Insights reading does, and
-# each further lens adds room for its answer and label, up to MAX_LENSES.
+# each further lens adds room for its answer and label, up to MAX_LENSES. The
+# model's own thinking has THINKING_TOKENS on top.
 BASE_TOKENS = 700
 TOKENS_PER_LENS = 200
 MAX_TOKENS = 4000
 MAX_LENSES = (MAX_TOKENS - BASE_TOKENS) // TOKENS_PER_LENS
-# Room on top for a model that thinks before it answers: its thinking counts
-# against the cap, and a reply cut short is paid for and lost, as a session is
-# read in one call. Room that is not used costs nothing.
-THINKING_TOKENS = 2000
 # What all the lenses may take of the prompt together: room for 8 lenses,
 # each asking QUESTION_CHARS with 20 labels of LABEL_CHARS.
 LENS_CHARS = 24_000

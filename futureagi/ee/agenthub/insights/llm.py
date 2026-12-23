@@ -32,6 +32,10 @@ _DEFAULTS = {
 }
 _SETTINGS = {FAST: "INSIGHTS_FAST_MODEL", THINKING: "INSIGHTS_THINKING_MODEL"}
 _TIMEOUT = 180
+# Room on top of what an answer takes, for a model that thinks before it
+# writes one: its thinking counts against the cap, and a reply cut short is
+# paid for and lost. Room that is not used costs nothing.
+THINKING_TOKENS = 2000
 
 
 # The model gateway or provider refused the call itself (unknown model, refused

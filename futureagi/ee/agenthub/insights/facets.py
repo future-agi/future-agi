@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ee.agenthub.insights.llm import FAST, Spend, chat_json
+from ee.agenthub.insights.llm import FAST, THINKING_TOKENS, Spend, chat_json
 from ee.agenthub.insights.units import NOTE
 
 OUTCOMES = (
@@ -27,6 +27,8 @@ OUTCOMES = (
 )
 ATTRIBUTE_TYPES = ("boolean", "number", "string")
 MAX_ATTRIBUTES = 8
+# What one reading's answer takes at most.
+REPLY_TOKENS = 900
 # How the text shows a failure: something shown says otherwise than the
 # agent, the mistake itself is shown, or only the source of a statement isn't
 # (which is not a failure).
@@ -387,7 +389,7 @@ def extract(
             attributes=attributes,
         ),
         tier=FAST,
-        max_tokens=900,
+        max_tokens=REPLY_TOKENS + THINKING_TOKENS,
         temperature=0.1,
         spend=spend,
     )

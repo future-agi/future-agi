@@ -249,11 +249,13 @@ class TestClustering:
         assert {s.parent_id for s in subs} <= {t.id for t in tops}
 
     def test_classify_maps_unknown_answers_to_none(self, monkeypatch):
-        monkeypatch.setattr(
-            clustering,
-            "chat_json",
-            lambda *a, **k: {"assignments": {"1": "s1", "2": "made-up", "3": "none"}},
-        )
+        rooms = []
+
+        def answer(*_args, max_tokens, **_kwargs):
+            rooms.append(max_tokens)
+            return {"assignments": {"1": "s1", "2": "made-up", "3": "none"}}
+
+        monkeypatch.setattr(clustering, "chat_json", answer)
         items = [clustering.Item(key=k, text="t") for k in ("a", "b", "c")]
         out = clustering.classify(
             items,
@@ -262,6 +264,8 @@ class TestClustering:
             spend=llm.Spend(),
         )
         assert out == {"a": "s1", "b": clustering.NONE, "c": clustering.NONE}
+        # Room for the fast model to think first, as for a reading.
+        assert rooms == [800 + llm.THINKING_TOKENS]
 
     @pytest.mark.parametrize(
         "reply",

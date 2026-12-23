@@ -19,7 +19,13 @@ from dataclasses import dataclass, field
 import numpy as np
 import structlog
 
-from ee.agenthub.insights.llm import FAST, THINKING, Spend, chat_json
+from ee.agenthub.insights.llm import (
+    FAST,
+    THINKING,
+    THINKING_TOKENS,
+    Spend,
+    chat_json,
+)
 from ee.agenthub.insights.summary import model_list
 
 logger = structlog.get_logger(__name__)
@@ -437,7 +443,11 @@ def classify(
             "covering every statement."
         )
         raw = chat_json(
-            _CLASSIFY_SYSTEM, prompt, tier=FAST, max_tokens=800, spend=spend
+            _CLASSIFY_SYSTEM,
+            prompt,
+            tier=FAST,
+            max_tokens=800 + THINKING_TOKENS,
+            spend=spend,
         )
         assigned = raw.get("assignments") if isinstance(raw, dict) else None
         # Anything but an object of answers leaves the batch unsorted ("none").
