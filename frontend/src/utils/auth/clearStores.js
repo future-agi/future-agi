@@ -53,6 +53,7 @@ export const resetAllUserStores = () => {
     ["omega-code-key", forgetOmegaCodeKey],
     ["omega-deployment-tokens", forgetOmegaDeploymentTokens],
     ["environments-build-drafts", () => clearBuildDrafts()],
+    ["environment-chat-grace", () => resetUserStore("environment-chat-grace")],
   ];
 
   for (const [name, reset] of resets) {

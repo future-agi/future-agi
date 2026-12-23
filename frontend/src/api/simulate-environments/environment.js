@@ -42,6 +42,7 @@ import {
   MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
+import { registerUserStoreReset } from "src/utils/auth/userStoreResets";
 
 // The §6 environment-detail endpoint is implemented on the backend branch but not
 // yet merged/served (see environments-api-contracts §6). Until it lands and the
@@ -65,6 +66,7 @@ const REFETCH_ACTIVE_MS = MIN_FALLBACK_POLL_MS;
 // As long as the server holds Save for that publish (PUBLISH_GRACE in drafts.py).
 export const SAVE_GRACE_MS = 60000;
 const lastBusyAt = new Map();
+registerUserStoreReset("environment-chat-grace", () => lastBusyAt.clear());
 
 export const jobRefetchInterval = (data, now = Date.now()) => {
   // Sealing an automatic adaptation and recording its run are separate writes.
