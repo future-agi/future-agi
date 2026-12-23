@@ -7,6 +7,20 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The MCP overview counts your servers' live tools
+
+- **Tools** on Gateway > Connectors & MCP > MCP servers & bundles, and the count
+  on each server, now come from the tools the gateway serves for your
+  organization. Before, a server that worked read "null tools", its card "Tools
+  unknown", and the total was 0.
+- A server whose health the gateway does not report reads **Configured**. It is
+  no longer counted as "0 of 1 healthy", and the status filter on **Servers** has
+  a Configured entry for it.
+
+Proof: `OverviewTab.test.jsx`, `servers/catalog.test.js`.
+
+**Who notices:** everybody who opens these pages. **What to do:** nothing.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is

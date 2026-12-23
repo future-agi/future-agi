@@ -33,6 +33,7 @@ const { mockRemoveMutate, mockUpdateMutate, configuredStatus, configQuery } =
 
 vi.mock("./hooks/useMCPConfig", () => ({
   useMCPStatus: () => ({ data: configuredStatus, isLoading: false }),
+  useMCPTools: () => ({ data: [], isLoading: false }),
   useRemoveMCPServer: () => ({ mutate: mockRemoveMutate, isPending: false }),
   useUpdateMCPServer: () => ({ mutate: mockUpdateMutate, isPending: false }),
   useUpdateMCPGuardrails: () => ({

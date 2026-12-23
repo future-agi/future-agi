@@ -46,14 +46,33 @@ export function serverAuth(serverConfig, vaultRows = []) {
   return { kind: "none", label: "No auth", state: "none", header: "" };
 }
 
+// How many of `tools` (the organization's live tools) each server gives, or
+// null while that list has not been read.
+export function toolCountsByServer(tools) {
+  if (!Array.isArray(tools)) return null;
+  const counts = {};
+  tools.forEach((tool) => {
+    const id = tool?.server_id || tool?.server;
+    if (id) counts[id] = (counts[id] || 0) + 1;
+  });
+  return counts;
+}
+
+// A server's tool count: the status API's own, else what the tool list holds;
+// null when neither says.
+export function serverToolCount(live, counts, id) {
+  return getMCPServerToolCount(live) ?? (counts ? counts[id] || 0 : null);
+}
+
 // With statusRead false (the status read failed), each server's health is
 // unknown, whatever an earlier read said.
 export function serverRows(
   mcp,
   status,
   vaultRows = [],
-  { statusRead = true } = {},
+  { statusRead = true, tools } = {},
 ) {
+  const toolCounts = statusRead ? toolCountsByServer(tools) : null;
   const servers =
     mcp?.servers && typeof mcp.servers === "object" ? mcp.servers : {};
   const health = {};
@@ -74,8 +93,10 @@ export function serverRows(
         transport: (config.transport || "http").toUpperCase(),
         health: serverHealth(live, config, { statusRead }),
         live,
-        // Unknown (null) while the status read fails, not 0.
-        toolCount: live ? getMCPServerToolCount(live) : statusRead ? 0 : null,
+        // Unknown (null) while the status read fails or no read says, not 0.
+        toolCount:
+          serverToolCount(live, toolCounts, id) ??
+          (live || !statusRead ? null : 0),
         lastError: live?.last_error || "",
         era: live?.era || config.era || "",
         lastRefreshed: live?.last_refreshed_at || "",
@@ -86,6 +107,7 @@ export function serverRows(
 
 export const STATUS_FILTERS = [
   { value: "connected", label: "Connected" },
+  { value: "configured", label: "Configured" },
   { value: "unhealthy", label: "Unhealthy" },
   { value: "disabled", label: "Disabled" },
   { value: "not_connected", label: "Not connected" },
@@ -107,6 +129,7 @@ function statusKey(row) {
   if (!row.live) return "not_connected";
   if (verdict.tone === "healthy") return "connected";
   if (verdict.tone === "error") return "unhealthy";
+  if (verdict.tone === "pending") return "configured";
   return "not_connected";
 }
 
