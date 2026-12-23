@@ -72,7 +72,7 @@ export function getScenarioSplit(row) {
 
 export function isHeldOutTestSplit(row) {
   const split = getScenarioSplit(row);
-  return split === "test" || split === "blind";
+  return split === "test" || split === "blind" || split === "held_out";
 }
 
 export function getScenarioMaterialization(row) {
