@@ -648,7 +648,7 @@ class TestTraceAnnotationAPI:
             score_source="human",
             organization=organization,
             workspace=workspace,
-            tracer_project=project,
+            tracer_project_id=project.id,
         )
         span_score = Score.objects.create(
             trace=observation_span.trace,
@@ -660,7 +660,7 @@ class TestTraceAnnotationAPI:
             score_source="human",
             organization=organization,
             workspace=workspace,
-            tracer_project=project,
+            tracer_project_id=project.id,
         )
         seed_ch_score(trace_score)
         seed_ch_score(span_score)
@@ -741,7 +741,7 @@ class TestTraceAnnotationAPI:
             score_source="human",
             organization=organization,
             workspace=workspace,
-            tracer_project=project,
+            tracer_project_id=project.id,
         )
         root_score = Score.objects.create(
             trace=root_span.trace,
@@ -753,7 +753,7 @@ class TestTraceAnnotationAPI:
             score_source="human",
             organization=organization,
             workspace=workspace,
-            tracer_project=project,
+            tracer_project_id=project.id,
         )
         legacy_root_score = Score.objects.create(
             trace=None,
@@ -765,7 +765,7 @@ class TestTraceAnnotationAPI:
             score_source="human",
             organization=organization,
             workspace=workspace,
-            tracer_project=project,
+            tracer_project_id=project.id,
         )
         seed_ch_score(child_score)
         seed_ch_score(root_score)
