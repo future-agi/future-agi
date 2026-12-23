@@ -285,7 +285,7 @@ def _was_unlisted(entry: Entry) -> bool:
     was = (removed.data or {}).get("was") if removed is not None else None
     if was is None:  # removed before the state was written down
         return events.filter(action="entry.unlisted").exists()
-    return was == Entry.Status.UNLISTED
+    return bool(was == Entry.Status.UNLISTED)
 
 
 @transaction.atomic
