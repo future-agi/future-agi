@@ -16,13 +16,13 @@ POSIX class (``[[:alpha:]]``), which RE2 reads as a class and Python as a set
 of characters. The ``redactPatterns`` alias the
 admin API accepts counts as well. Each of these choices redacts at least what
 the gateway does. The exception is a pattern Python compiles, Go refuses and
-``redaction_pattern_error`` misses, such as large nested repeats: the gateway
+``go_pattern_error`` misses, such as large nested repeats: the gateway
 redacts everything for it and this only what matches.
 """
 
 import re
 
-from agentcc.guardrail_config_validation import redaction_pattern_error
+from agentcc.guardrail_config_validation import go_pattern_error
 
 FULL = "full"
 PATTERNS = "patterns"
@@ -83,7 +83,7 @@ def _compile(entry):
     texts = [text for text in texts if text]
     if not texts:
         return None
-    if any("[:" in text or redaction_pattern_error(text) for text in texts):
+    if any("[:" in text or go_pattern_error(text) for text in texts):
         return False
     try:
         return [re.compile(text) for text in texts]
