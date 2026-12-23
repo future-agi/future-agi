@@ -258,7 +258,10 @@ describe("cleanDefinitions and readDefinition", () => {
       unit: "traces",
       now: NOW,
     });
-    expect(payload.jev_mapping.choice.descriptions).toEqual({});
+    expect(payload.jev_mapping.choice.descriptions).toEqual({
+      constructor: "",
+      other: "",
+    });
 
     const deduped = uniqueQuestionDrafts([
       {
