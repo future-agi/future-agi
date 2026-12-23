@@ -242,7 +242,14 @@ function Welcome({ onNew }) {
 
 Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 
+// Everything drafted here (scope, questions, errors, confirms) belongs to one
+// project: a project switch in place starts the page afresh.
 export default function AskPage() {
+  const { observeId } = useParams();
+  return <ProjectAskPage key={observeId} />;
+}
+
+function ProjectAskPage() {
   const { observeId } = useParams();
   // The hub's word for the project's unit ("session", "run", "call"), not
   // the unitWord helper, which words a count of a unit.
