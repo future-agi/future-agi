@@ -1325,10 +1325,11 @@ def _cards_body(
             card_kind="grew" if r > 0 else "fewer",
         )
 
-    # The topics that end unresolved most.
+    # The topics that end unresolved most, of those with as many units as every
+    # other kind asks for: a share of a handful is one conversation.
     for tid, row in by_id.items():
         unresolved = share(tid, "o_unresolved")
-        if n_of(tid) and unresolved >= UNRESOLVED_SHARE:
+        if n_of(tid) >= MIN_N and unresolved >= UNRESOLVED_SHARE:
             k = int((now.get(tid) or {}).get("o_unresolved") or 0)
             add(
                 "most_unresolved",
