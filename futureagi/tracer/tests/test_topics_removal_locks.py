@@ -614,6 +614,37 @@ def test_a_topic_being_sorted_is_not_lost_to_a_refit_that_lands_first(
         assert {row.embed_model for row in rows} == {"m2"}
 
 
+def test_a_re_sort_writes_its_centroids_at_once_and_replaces_its_own(
+    observe_project, monkeypatch
+):
+    """Every writer waits for the project meanwhile. A pass over the same
+    version again keeps each topic's one row, with what it works out now."""
+    _sortable(observe_project, monkeypatch)
+    for name in ("Late refunds", "Returns"):
+        seed = {"seed": {"vector": VECTOR, "embed_model": "m1"}}
+        topic(observe_project, name, origin="user", origin_ref=seed)
+    of_lens = TopicCentroid.objects.filter(project=observe_project, lens=LENS)
+
+    def written():
+        with CaptureQueriesContext(connection) as asked:
+            resort.run_resort(str(observe_project.id), LENS, topic_ids=[])
+        return [
+            query["sql"]
+            for query in asked
+            if query["sql"].startswith(f'INSERT INTO "{_table(TopicCentroid)}"')
+        ]
+
+    assert len(written()) == 1
+    first_rows = set(of_lens.values_list("pk", flat=True))
+    assert len(first_rows) == 3
+    of_lens.update(vector=[0.0, 2.0])
+    assert len(written()) == 1
+    assert set(of_lens.values_list("pk", flat=True)) == first_rows
+    assert {tuple(vector) for vector in of_lens.values_list("vector", flat=True)} == {
+        (0.0, 1.0)
+    }
+
+
 def _return_stranded(project, refunds):
     """A part taken out of a split gives its units back to the split topic."""
     split = topic(project, "All refunds")
