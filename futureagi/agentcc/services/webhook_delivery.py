@@ -458,6 +458,17 @@ WEBHOOK_HEADERS_INVALID = (
 
 WEBHOOK_REDIRECTED = "The webhook URL answered with a redirect. Save the final URL."
 
+WEBHOOK_TLS_FAILED = "Could not make a secure (TLS) connection to the webhook URL."
+
+# The words for each code that fixed_webhook_error saves; every other code of
+# it reads as WEBHOOK_FAILED.
+_CODE_MESSAGES = {
+    "webhook_request_timeout": WEBHOOK_TIMEOUT,
+    "webhook_connection_error": WEBHOOK_UNREACHABLE,
+    "webhook_tls_error": WEBHOOK_TLS_FAILED,
+    "webhook_too_many_redirects": WEBHOOK_REDIRECTED,
+}
+
 _PUBLIC_ERRORS = frozenset(
     {
         WEBHOOK_INACTIVE,
@@ -482,11 +493,13 @@ def http_status_error(status_code):
 
 
 def shown_delivery_error(text):
-    """``last_error`` as a read shows it: a fixed message as saved; a value
-    saved before ALERT-ACCESS-1 round 2 as "HTTP <status>" when it began with
-    one (the receiver's body dropped), else WEBHOOK_FAILED. Empty stays
-    empty."""
+    """``last_error`` as a read shows it: a fixed message as saved; a code in
+    words; a value saved before ALERT-ACCESS-1 round 2 as "HTTP <status>" when
+    it began with one (the receiver's body dropped), else WEBHOOK_FAILED.
+    Empty stays empty."""
     if not text or text in _PUBLIC_ERRORS:
         return text
+    if text in _CODE_MESSAGES:
+        return _CODE_MESSAGES[text]
     status = _HTTP_STATUS.match(text)
     return http_status_error(status.group(1)) if status else WEBHOOK_FAILED
