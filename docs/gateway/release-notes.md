@@ -188,40 +188,6 @@ stays not ready while the control plane cannot answer
 `/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
 backend can be updated in either order; the pages need both.
 
-### A gateway that stops answers and logs the requests that it cuts
-
-When the gateway stops, open requests get `server.shutdown_timeout` (30 s by
-default) to finish. Before, a request still open at that deadline lost its
-connection, and it had no log, cost or credit settlement. Now:
-
-- A stream that already sent output ends with an error event with the code
-  `server_shutdown`. It is logged with status 503, and its holds are settled.
-- A request with no answer yet gets 503 with the code `server_shutdown`, on
-  chat, completions, Messages, Responses and generateContent. The log says the
-  same. That is so too when the gateway was still checking the request.
-- A stream whose client stopped reading is logged too, with status 503, on
-  chat, completions, Messages, Responses and generateContent.
-- On FutureAGI credits, a stream that the shutdown cuts before its first chunk
-  costs what a client's cancel at that point costs: nothing while the provider
-  has not answered. A call that is not a stream is still charged, as when
-  its client cancels it.
-- Give the container or pod enough time to stop: the preStop wait, if there is
-  one, plus `server.shutdown_timeout`, plus 45 s. That is 75 s with the
-  defaults and no preStop wait. The 45 s are up to 7 s to end these requests,
-  up to 28 s to settle credits and send logs, and 10 s of room. The gateway
-  exits as soon as it is done. If it is killed before that, these requests are
-  not logged.
-
-Proof: `TestStreamLongerThanShutdownTimeoutLogsCostAndEmitsErrorEvent`,
-`TestUnansweredCallCutByShutdownIsTheGatewaysOwn503`,
-`TestShutdownLogsStreamsWhoseClientsStoppedReading`,
-`TestStreamCutByShutdownWhileItsClientIsBlocked`,
-`TestManagedStreamCutByShutdownBeforeItsFirstChunkCostsNothing`.
-
-**Who notices:** a client with a request open while the gateway restarts, and
-whoever runs the gateway. **What to do:** retry a request that got the 503, and
-check the stop time of the container.
-
 ### Settings that cannot work are refused when you save them
 
 - A cache lifetime must be a number of seconds or one number with a unit
@@ -781,6 +747,40 @@ decision models, who gets 503 instead of 500. **What to do:** delete again when
 the gateway is back. The platform still shows the key or the workspace until
 then, and the gateway may already refuse the key, or some keys of the
 workspace.
+
+### A gateway that stops answers and logs the requests that it cuts
+
+When the gateway stops, open requests get `server.shutdown_timeout` (30 s by
+default) to finish. Before, a request still open at that deadline lost its
+connection, and it had no log, cost or credit settlement. Now:
+
+- A stream that already sent output ends with an error event with the code
+  `server_shutdown`. It is logged with status 503, and its holds are settled.
+- A request with no answer yet gets 503 with the code `server_shutdown`, on
+  chat, completions, Messages, Responses and generateContent. The log says the
+  same. That is so too when the gateway was still checking the request.
+- A stream whose client stopped reading is logged too, with status 503, on
+  chat, completions, Messages, Responses and generateContent.
+- On FutureAGI credits, a stream that the shutdown cuts before its first chunk
+  costs what a client's cancel at that point costs: nothing while the provider
+  has not answered. A call that is not a stream is still charged, as when
+  its client cancels it.
+- Give the container or pod enough time to stop: the preStop wait, if there is
+  one, plus `server.shutdown_timeout`, plus 45 s. That is 75 s with the
+  defaults and no preStop wait. The 45 s are up to 7 s to end these requests,
+  up to 28 s to settle credits and send logs, and 10 s of room. The gateway
+  exits as soon as it is done. If it is killed before that, these requests are
+  not logged.
+
+Proof: `TestStreamLongerThanShutdownTimeoutLogsCostAndEmitsErrorEvent`,
+`TestUnansweredCallCutByShutdownIsTheGatewaysOwn503`,
+`TestShutdownLogsStreamsWhoseClientsStoppedReading`,
+`TestStreamCutByShutdownWhileItsClientIsBlocked`,
+`TestManagedStreamCutByShutdownBeforeItsFirstChunkCostsNothing`.
+
+**Who notices:** a client with a request open while the gateway restarts, and
+whoever runs the gateway. **What to do:** retry a request that got the 503, and
+check the stop time of the container.
 
 ### Tool capabilities are on by default
 
