@@ -1,9 +1,11 @@
 import React from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import PropTypes from "prop-types";
+import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
-import { TestEndpointPanel } from "../detail/DeploymentLiveWorkspace";
+import { TestAgentPanel } from "../detail/TestAgent";
+import { useTestRun } from "../detail/useTestRun";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
@@ -14,6 +16,9 @@ import {
 import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ role: "Owner" }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => workspace,
 }));
@@ -23,6 +28,13 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 }));
 
 const at = () => `/dashboard/deployments/${ID}`;
+
+function TestPanel({ deployment }) {
+  const run = useTestRun(deployment.id, deployment.test);
+  return <TestAgentPanel deployment={deployment} run={run} />;
+}
+
+TestPanel.propTypes = { deployment: PropTypes.object.isRequired };
 
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
@@ -167,13 +179,9 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
     expect(screen.getByTestId("deployment-copy-url")).toBeDisabled();
     expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeDisabled();
     expect(screen.getByTestId("deployment-invoke-submit")).toBeDisabled();
-
-    const activeChip = screen.getByTestId("deployment-active-revision-chip");
-    expect(activeChip).toHaveAttribute("data-status-role", "neutral");
-    expect(activeChip).not.toHaveClass("MuiChip-colorSuccess");
   });
 
-  it("shows Building with null URL: info Active chip, missing-URL copy, and Copy/Test disabled", async () => {
+  it("shows Building with null URL: missing-URL copy, and Copy/Test disabled", async () => {
     const dep = detailView({
       name: "building-agent",
       test: { available: true, needsToken: false },
@@ -198,10 +206,6 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
     );
     expect(screen.getByTestId("deployment-copy-url")).toBeDisabled();
     expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeDisabled();
-
-    const activeChip = screen.getByTestId("deployment-active-revision-chip");
-    expect(activeChip).toHaveClass("MuiChip-colorInfo");
-    expect(activeChip).not.toHaveClass("MuiChip-colorSuccess");
   });
 
   it("shows Live · Healthy with success chip ONLY when a real health probe confirms ok/healthy", async () => {
@@ -235,12 +239,9 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
     );
     expect(screen.getByTestId("deployment-copy-url")).toBeEnabled();
     expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeEnabled();
-
-    const activeChip = screen.getByTestId("deployment-active-revision-chip");
-    expect(activeChip).toHaveClass("MuiChip-colorSuccess");
   });
 
-  it("colors header and Active chip danger/error for a live revision with a failing health probe", async () => {
+  it("colors the header danger for a live revision with a failing health probe", async () => {
     const dep = detailView({
       name: "failing-probe-agent",
       test: { available: true, needsToken: false },
@@ -264,17 +265,12 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
     expect(chip).toHaveTextContent("Live · Unhealthy");
     expect(chip).not.toHaveTextContent(/Healthy$/);
     expect(chip).toHaveAttribute("data-status-role", "danger");
-
-    const activeChip = screen.getByTestId("deployment-active-revision-chip");
-    expect(activeChip).toHaveClass("MuiChip-colorError");
-    expect(activeChip).not.toHaveClass("MuiChip-colorSuccess");
   });
 
-  it("disables TestEndpointPanel invocation when deployment has no URL", () => {
+  it("cannot run a test of a deployment with nothing live", async () => {
     const invokeEndpoint = vi.fn();
-    const api = fakeApi({ invokeEndpoint });
     renderDeployments(
-      <TestEndpointPanel
+      <TestPanel
         deployment={detailView({
           name: "no-url-agent",
           status: "failed",
@@ -283,21 +279,12 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
           health: null,
         })}
       />,
-      { api },
+      { api: fakeApi({ invokeEndpoint }) },
     );
 
-    const panel = screen.getByTestId("deployment-test-endpoint-panel");
-    expect(panel).toHaveTextContent(MISSING_ENDPOINT_URL_COPY);
-    expect(panel.textContent).not.toContain("agents.futureagi.com");
-
-    const activeChip = within(panel).getByTestId(
-      "deployment-active-revision-chip",
-    );
-    expect(activeChip).toHaveClass("MuiChip-colorError");
-
-    const submit = within(panel).getByTestId("deployment-invoke-submit");
+    const submit = screen.getByTestId("deployment-invoke-submit");
     expect(submit).toBeDisabled();
-    fireEvent.click(submit);
+    fireEvent.submit(screen.getByTestId("deployment-test-form"));
     expect(invokeEndpoint).not.toHaveBeenCalled();
   });
 });

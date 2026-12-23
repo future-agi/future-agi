@@ -32,6 +32,16 @@ const LINK_STATES = {
   failing: TRACING.FAILING,
 };
 
+/** The setting the server holds, or null when it does not trace deployments. */
+export function tracingSettingOf(deployment) {
+  const observe = deployment?.observe;
+  if (typeof observe?.enabled !== "boolean") return null;
+  return {
+    enabled: observe.enabled,
+    captureContent: observe.enabled && observe.captureContent !== false,
+  };
+}
+
 /**
  * The revision a change is made on. A stopped or paused deployment has one
  * too, though it serves nothing: the server takes a change there as well.
@@ -59,6 +69,18 @@ export function pendingTracingText(deployment) {
   if (from === null) return null;
   const word = deployment.observe.enabled ? "on" : "off";
   return `Saved: tracing is ${word} from revision ${from}. Revision ${tracedRevision(deployment)} keeps the setting it started with. Deploy a new version to use the change now.`;
+}
+
+/** Where this deployment's traces go: the setting alone sends none. */
+export function traceTargetText(deployment) {
+  const { kind, reason } = observeLinkState(deployment);
+  if (kind === "linked")
+    return "When it is on, every run sends a trace to this deployment's own Observe project.";
+  if (kind === "pending")
+    return "This deployment is being linked to its own Observe project. Traces arrive there once it is.";
+  if (kind === "failing")
+    return `Traces do not reach Observe now: ${reason || "the link failed."}`;
+  return "This server sends no traces to Observe, so this setting has no effect until an administrator connects it.";
 }
 
 /** -> {state, label, projectId, projectName, reason}; label is null when unknown. */
