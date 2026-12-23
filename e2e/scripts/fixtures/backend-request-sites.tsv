@@ -27,6 +27,9 @@ flows/annotations/queue-export.spec.ts	factory anonymous=browser	1	browser; not 
 flows/annotations/queue-export.spec.ts	factory secondContext=browser	1	browser; not an API context
 flows/annotations/queue-export.spec.ts	factory secondRequest=pwRequest	1	ApiClient
 flows/annotations/session-score-lifecycle.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext
+flows/auth/credentials-since-invite.spec.ts	binding actor,browser,request,probe	1	backendRequestContext
+flows/auth/credentials-since-invite.spec.ts	factory signedOut=browser	1	browser; not an API context
+flows/auth/credentials-since-invite.spec.ts	send request.get `${E2E.apiUrl}${CREDENTIALS_LIST}`	1	reviewed first-hop expression
 flows/auth/email-unsubscribe-guards.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post link	1	reviewed first-hop expression
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post valid	2	reviewed first-hop expression

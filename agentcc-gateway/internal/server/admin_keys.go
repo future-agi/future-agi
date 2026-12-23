@@ -152,6 +152,16 @@ func (h *KeyHandlers) ListKeys(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// validateAllowedIPs checks that every entry in raw is a valid IPv4, IPv6,
+// or CIDR address string.
+func validateAllowedIPs(raw []string) ([]string, *models.APIError) {
+	cleaned, err := auth.ValidateAllowedIPs(raw)
+	if err != nil {
+		return nil, models.ErrBadRequest("invalid_allowed_ips", err.Error())
+	}
+	return cleaned, nil
+}
+
 // CreateKey handles POST /-/keys.
 func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAdmin(w, r) {
@@ -201,10 +211,20 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
+	validatedAllowedIPs, ipErr := validateAllowedIPs(req.AllowedIps)
+	if ipErr != nil {
+		models.WriteError(w, ipErr)
+		return
+	}
 	key, rawKey := h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
 	if key == nil {
 		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
 		return
+	}
+	if len(validatedAllowedIPs) > 0 {
+		if updated, err := h.keyStore.SetAllowedIPs(key.ID, validatedAllowedIPs); err == nil {
+			key = updated
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -220,6 +240,7 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		"status":               key.Status,
 		"models":               key.AllowedModels,
 		"providers":            key.AllowedProviders,
+		"allowed_ips":          key.AllowedIPs,
 		"created_at":           key.CreatedAt,
 	}
 	if key.ExpiresAt != nil {
@@ -332,6 +353,9 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(key.AllowedProviders) > 0 {
 		resp["allowed_providers"] = key.AllowedProviders
+	}
+	if len(key.AllowedIPs) > 0 {
+		resp["allowed_ips"] = key.AllowedIPs
 	}
 	if len(key.Metadata) > 0 {
 		resp["metadata"] = key.Metadata
@@ -471,7 +495,21 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		}
 		mode = *req.MetadataEnforcement
 	}
-	key, err := h.keyStore.UpdateVersioned(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
+	var allowedIPsUpdate []string
+	if req.AllowedIps != nil {
+		validatedAllowedIPs, ipErr := validateAllowedIPs(req.AllowedIps)
+		if ipErr != nil {
+			models.WriteError(w, ipErr)
+			return
+		}
+		if len(validatedAllowedIPs) == 0 {
+			// Non-nil empty slice signals explicit clear to UpdateVersionedWithAllowedIPs.
+			allowedIPsUpdate = []string{}
+		} else {
+			allowedIPsUpdate = validatedAllowedIPs
+		}
+	}
+	key, err := h.keyStore.UpdateVersionedWithAllowedIPs(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, allowedIPsUpdate, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
 	case errors.As(err, &reserved):
@@ -492,6 +530,7 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]interface{}{
 		"id":                   key.ID,
+		"allowed_ips":          key.AllowedIPs,
 		"key_prefix":           key.KeyPrefix,
 		"metadata_enforcement": key.MetadataEnforcement,
 		"name":                 key.Name,
@@ -512,6 +551,9 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(key.AllowedProviders) > 0 {
 		resp["allowed_providers"] = key.AllowedProviders
+	}
+	if len(key.AllowedIPs) > 0 {
+		resp["allowed_ips"] = key.AllowedIPs
 	}
 	if len(key.Metadata) > 0 {
 		resp["metadata"] = key.Metadata

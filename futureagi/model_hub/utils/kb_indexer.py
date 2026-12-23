@@ -34,6 +34,10 @@ KB_INDEX_COL_NAME = "chunk_text"
 # Metadata key naming the dataset a chunk was indexed from. Only chunks made
 # from dataset rows carry it; chunks of uploaded files do not.
 KB_SOURCE_DATASET_KEY = "source_dataset_id"
+# Chunks one search returns by default, and at most: the vector store is asked
+# for 20 candidates per query.
+KB_SEARCH_DEFAULT_RESULTS = 5
+KB_SEARCH_MAX_RESULTS = 20
 # Cap process-wide concurrent KB indexing fan-out into ClickHouse.
 _KB_CH_FANOUT_LIMIT = 8
 _KB_CH_FANOUT_SEMAPHORE = threading.BoundedSemaphore(_KB_CH_FANOUT_LIMIT)
@@ -377,15 +381,28 @@ class KBIndexer:
         return metadata
 
     def search(
-        self, kb_id, query: str, top_k: int = 5, min_similarity: float = 0.0
+        self,
+        kb_id,
+        query: str,
+        top_k: int = KB_SEARCH_DEFAULT_RESULTS,
+        min_similarity: float = 0.0,
     ) -> list[dict[str, Any]]:
-        """Search for relevant chunks."""
+        """The ``top_k`` chunks closest to ``query``, nearest first."""
+        # A model fills in top_k, so an unusable value falls back to the
+        # default instead of failing the search.
+        try:
+            limit = int(top_k)
+        except (TypeError, ValueError, OverflowError):
+            limit = KB_SEARCH_DEFAULT_RESULTS
 
         res = self.embedding_manager.retrieve_avg_rag_based_examples(
             eval_id=kb_id,
-            inputs=query,
+            # One input per column. A bare string would be read as a list of
+            # characters, and only its first one would be embedded.
+            inputs=[query],
             input_cols=[KB_INDEX_COL_NAME],
             table_name=KB_TABLE_NAME,
+            top_k=max(1, min(limit, KB_SEARCH_MAX_RESULTS)),
         )
         return res
 
@@ -551,7 +568,7 @@ def main():
     kb_id = indexer.process_directory("/app/backend/documents", "123", "456")
 
     # Search
-    results = indexer.search(kb_id, ["Explain the concept of MapReduce?"])
+    results = indexer.search(kb_id, "Explain the concept of MapReduce?")
 
     for result in results:
         print(result)

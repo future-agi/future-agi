@@ -246,6 +246,10 @@ const DrawerToolbar = ({
   const customTabs = effectiveTabs.filter((t) => !t.isDefault);
   const sortableIds = customTabs.map((t) => t.id);
 
+  // No close button on a tab this person may not close.
+  const closeHandler = (tab) =>
+    readOnly || tab.canClose === false ? null : () => onCloseTab?.(tab.id);
+
   const handleDragEnd = (event) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
@@ -360,7 +364,7 @@ const DrawerToolbar = ({
                       isActive={(activeTabId || "trace") === tab.id}
                       isDefault={false}
                       onClick={() => onTabChange?.(tab.id)}
-                      onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                      onClose={closeHandler(tab)}
                       tooltip={readOnly ? readOnlyTabTooltip : undefined}
                     />
                   ))}
@@ -375,7 +379,7 @@ const DrawerToolbar = ({
                   isActive={(activeTabId || "trace") === tab.id}
                   isDefault={false}
                   onClick={() => onTabChange?.(tab.id)}
-                  onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                  onClose={closeHandler(tab)}
                   tooltip={readOnly ? readOnlyTabTooltip : undefined}
                 />
               ))
@@ -563,6 +567,7 @@ DrawerToolbar.propTypes = {
       label: PropTypes.string.isRequired,
       icon: PropTypes.string,
       isDefault: PropTypes.bool,
+      canClose: PropTypes.bool,
     }),
   ),
   activeTabId: PropTypes.string,

@@ -29,7 +29,20 @@ _MAX_LOOKUPS = 16
 _RESOLVERS = ThreadPoolExecutor(_MAX_LOOKUPS, thread_name_prefix="outbound-resolver")
 _RESOLVER_SLOTS = threading.BoundedSemaphore(_MAX_LOOKUPS)
 
-BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
+BLOCKED_PORTS = {
+    22,
+    25,
+    2375,
+    2376,
+    2379,
+    3306,
+    5432,
+    6379,
+    9000,
+    9200,
+    11211,
+    27017,
+}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
 SMTP_PRIVATE_HOST_ERROR = "SMTP host cannot point to internal or private addresses"
 

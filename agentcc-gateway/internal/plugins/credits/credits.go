@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
@@ -35,6 +36,10 @@ type Plugin struct {
 	// without a hold (their spend is still settled).
 	orgLedger         *OrgLedger
 	requireOrgCredits bool
+
+	settlementMu       sync.RWMutex
+	settlementStore    billing.PendingSettlementStore
+	pendingSettlements *billing.SettlementRetryQueue
 
 	settings Settings
 	// prices, maxOutput and orgMaxTokens are read at call time; nil leaves a
@@ -65,6 +70,78 @@ func (p *Plugin) SetRedisCredit(rc RedisCreditBackend) {
 func (p *Plugin) SetOrgLedger(l *OrgLedger, requireCredits bool) {
 	p.orgLedger = l
 	p.requireOrgCredits = requireCredits
+
+	p.settlementMu.Lock()
+	prev := p.pendingSettlements
+	if l != nil {
+		p.pendingSettlements = billing.NewSettlementRetryQueue(l, billing.SettlementRetryOptions{
+			Component: "managed_credits",
+			Store:     p.settlementStore,
+		})
+	} else {
+		p.pendingSettlements = nil
+	}
+	p.settlementMu.Unlock()
+	if prev != nil {
+		prev.Stop()
+	}
+}
+
+// SetSettlementStore attaches a durable backing store for failed org-ledger
+// settlements so they survive transient outages and gateway restarts.
+func (p *Plugin) SetSettlementStore(store billing.PendingSettlementStore) {
+	if p == nil {
+		return
+	}
+	p.settlementMu.Lock()
+	p.settlementStore = store
+	if p.pendingSettlements != nil {
+		p.pendingSettlements.SetStore(store)
+	}
+	p.settlementMu.Unlock()
+}
+
+func (p *Plugin) settlementQueue() *billing.SettlementRetryQueue {
+	if p == nil {
+		return nil
+	}
+	p.settlementMu.RLock()
+	q := p.pendingSettlements
+	p.settlementMu.RUnlock()
+	return q
+}
+
+// StartSettlementReplay loads any spooled org-ledger settlements and runs the
+// background replay loop until ctx is cancelled or StopSettlementReplay runs.
+func (p *Plugin) StartSettlementReplay(ctx context.Context) {
+	if q := p.settlementQueue(); q != nil {
+		q.Start(ctx)
+	}
+}
+
+// StopSettlementReplay stops the background org-ledger settlement replay loop.
+func (p *Plugin) StopSettlementReplay() {
+	if q := p.settlementQueue(); q != nil {
+		q.Stop()
+	}
+}
+
+// PendingSettlementCount reports how many failed org-ledger settlements are
+// queued awaiting replay.
+func (p *Plugin) PendingSettlementCount() int {
+	if q := p.settlementQueue(); q != nil {
+		return q.PendingCount()
+	}
+	return 0
+}
+
+// ReplayPendingSettlements immediately attempts to replay every queued failed
+// org-ledger settlement and returns the number still pending.
+func (p *Plugin) ReplayPendingSettlements(ctx context.Context) int {
+	if q := p.settlementQueue(); q != nil {
+		return q.Flush(ctx)
+	}
+	return 0
 }
 
 // SetSettings sets the managed.* values the hot path uses.

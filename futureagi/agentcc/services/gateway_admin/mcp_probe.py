@@ -78,14 +78,14 @@ def probe(
 
 
 class _ProbeClient(GatewayAdminClient):
-    """The admin client's base URL and admin token, with the probe's timeout."""
+    """The admin client's admin URL and admin token, with the probe's timeout."""
 
     def post_probe(self, body: dict[str, Any]) -> httpx.Response:
         try:
             with httpx.Client(timeout=PROBE_TIMEOUT_SECONDS) as client:
                 return client.request(
                     "POST",
-                    f"{self.base_url}{PROBE_PATH}",
+                    f"{self.admin_base_url}{PROBE_PATH}",
                     headers=self._headers(),
                     json=body,
                 )
