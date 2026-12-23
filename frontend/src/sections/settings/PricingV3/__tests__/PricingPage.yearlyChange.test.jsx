@@ -1,0 +1,297 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
+import PricingPage from "../PricingPage";
+
+// A customer who pays by the month changes to yearly payment. All amounts here
+// are made up.
+
+const mockGet = vi.fn();
+const mockPost = vi.fn();
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: (...args) => mockGet(...args),
+    post: (...args) => mockPost(...args),
+    put: vi.fn(),
+  },
+  endpoints: {
+    settings: {
+      v2: {
+        plansAndAddons: "/usage/v2/plans-and-addons/",
+        upgradeToPayg: "/usage/v2/upgrade-to-payg/",
+        addAddon: "/usage/v2/add-addon/",
+        removeAddon: "/usage/v2/remove-addon/",
+      },
+    },
+  },
+}));
+
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+
+const PREVIEW = "/usage/v2/plan/preview/";
+const CHANGE = "/usage/v2/upgrade-to-payg/";
+const REQUEST = { plan: "team", billing_interval: "annual" };
+
+const catalogPlan = (key, rank, monthly) => ({
+  key,
+  display_name: key[0].toUpperCase() + key.slice(1),
+  rank,
+  self_serve: true,
+  monthly_usd: monthly,
+  annual_usd: monthly * 10,
+  annual_monthly_equivalent_usd: (monthly * 10) / 12,
+  retention: { included_days: 1, windows: [1], contract: false },
+});
+
+const PLANS = [
+  catalogPlan("developer", 0, 0),
+  catalogPlan("team", 1, 11),
+  catalogPlan("business", 2, 22),
+];
+
+const plansReply = (changes = {}) => ({
+  data: {
+    result: {
+      current_plan: "team",
+      plan_v2: "team",
+      billing_interval: "monthly",
+      pending_cancel: false,
+      allow_plan_change: true,
+      allow_self_serve_addons: true,
+      pricing_v2: { version: 2, currency: "usd", plans: PLANS, addons: [] },
+      tiers: PLANS.map((plan) => ({
+        key: plan.key,
+        display_name: plan.display_name,
+        platform_fee_monthly: plan.monthly_usd,
+        is_current: plan.key === "team",
+        features: {},
+      })),
+      addons: [],
+      pricing: {},
+      ...changes,
+    },
+  },
+});
+
+const preview = (changes = {}) => ({
+  data: {
+    result: {
+      preview_source: "stripe",
+      estimated_charge_today_usd: 98.76,
+      recurring_usd: 110,
+      billing_interval: "annual",
+      ...changes,
+    },
+  },
+});
+
+let previewAnswer;
+let changeAnswer;
+
+async function renderPage(changes) {
+  mockGet.mockImplementation((url) =>
+    Promise.resolve(
+      url === "/usage/v2/plans-and-addons/"
+        ? plansReply(changes)
+        : { data: { result: null } },
+    ),
+  );
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <PricingPage />
+    </QueryClientProvider>,
+  );
+  return screen.findByTestId("v2-plan-card-team");
+}
+
+const showYearlyPrices = () =>
+  fireEvent.click(
+    within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox"),
+  );
+
+async function openWindow() {
+  const card = await renderPage();
+  showYearlyPrices();
+  fireEvent.click(
+    within(card).getByRole("button", { name: "Change to yearly payment" }),
+  );
+  return screen.findByRole("dialog");
+}
+
+const confirmButton = (dialog) =>
+  within(dialog).getByRole("button", { name: "Change to yearly payment" });
+
+const callsTo = (url) => mockPost.mock.calls.filter(([to]) => to === url);
+
+describe("PricingPage, from monthly to yearly payment", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    previewAnswer = () => Promise.resolve(preview());
+    changeAnswer = () =>
+      Promise.resolve({
+        data: { result: { action: "upgraded", billing_interval: "annual" } },
+      });
+    mockPost.mockImplementation((url) =>
+      url === PREVIEW ? previewAnswer() : changeAnswer(),
+    );
+  });
+
+  it("shows the amount before anything is changed, then changes the payment", async () => {
+    const dialog = await openWindow();
+
+    const charge = await within(dialog).findByTestId("exact-charge");
+    expect(charge).toHaveTextContent("Charged now$98.76");
+    expect(charge).toHaveTextContent("After that, every year$110");
+    expect(callsTo(PREVIEW)).toEqual([[PREVIEW, REQUEST]]);
+    expect(callsTo(CHANGE)).toEqual([]);
+
+    fireEvent.click(confirmButton(dialog));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "You now pay for Team by the year.",
+        { variant: "success" },
+      ),
+    );
+    expect(callsTo(CHANGE)).toEqual([[CHANGE, REQUEST]]);
+  });
+
+  it.each(["estimate_fallback", "local_estimate"])(
+    "does not let a person confirm an amount that is only the server's own (%s)",
+    async (source) => {
+      previewAnswer = () =>
+        Promise.resolve(
+          preview({ preview_source: source, estimated_charge_today_usd: 0 }),
+        );
+      const dialog = await openWindow();
+
+      expect(
+        await within(dialog).findByText(/exact amount cannot be shown/),
+      ).toBeInTheDocument();
+      expect(within(dialog).queryByTestId("exact-charge")).toBeNull();
+      expect(confirmButton(dialog)).toBeDisabled();
+
+      previewAnswer = () => Promise.resolve(preview());
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Try again" }),
+      );
+      await within(dialog).findByTestId("exact-charge");
+      expect(confirmButton(dialog)).toBeEnabled();
+    },
+  );
+
+  it.each([
+    ["fails", { statusCode: 500, result: "Traceback (most recent)" }],
+    ["has no preview", { statusCode: 404, result: "Not found." }],
+  ])(
+    "does not let a person confirm when the server %s",
+    async (_case, error) => {
+      previewAnswer = () => Promise.reject(error);
+      const dialog = await openWindow();
+
+      expect(
+        await within(dialog).findByText(/exact amount cannot be shown/),
+      ).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent(error.result);
+      expect(confirmButton(dialog)).toBeDisabled();
+    },
+  );
+
+  it("gives the server's reason when the person may not see the amount", async () => {
+    previewAnswer = () =>
+      Promise.reject({
+        statusCode: 403,
+        result: "Only a billing admin can do this.",
+      });
+    const dialog = await openWindow();
+
+    expect(
+      await within(dialog).findByText("Only a billing admin can do this."),
+    ).toBeInTheDocument();
+    expect(confirmButton(dialog)).toBeDisabled();
+  });
+
+  it("shows why the card was refused and stays open", async () => {
+    changeAnswer = () =>
+      Promise.reject({ statusCode: 402, result: "Your card was declined." });
+    const dialog = await openWindow();
+    await within(dialog).findByTestId("exact-charge");
+
+    fireEvent.click(confirmButton(dialog));
+    expect(
+      await within(dialog).findByText("Your card was declined."),
+    ).toBeInTheDocument();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    expect(confirmButton(dialog)).toBeEnabled();
+  });
+
+  it("does not say the payment changed while the bank waits for a confirmation", async () => {
+    changeAnswer = () =>
+      Promise.resolve({
+        data: {
+          result: {
+            requires_action: true,
+            checkout_url: null,
+            message: "Your bank needs you to confirm this payment.",
+          },
+        },
+      });
+    const dialog = await openWindow();
+    await within(dialog).findByTestId("exact-charge");
+
+    fireEvent.click(confirmButton(dialog));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Your bank needs you to confirm this payment.",
+        { variant: "warning" },
+      ),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let a person send the change twice when no answer came back", async () => {
+    changeAnswer = () => Promise.reject({ transportCode: "ERR_NETWORK" });
+    const dialog = await openWindow();
+    await within(dialog).findByTestId("exact-charge");
+
+    fireEvent.click(confirmButton(dialog));
+    expect(
+      await within(dialog).findByText(/could not find out whether/),
+    ).toBeInTheDocument();
+    expect(confirmButton(dialog)).toBeDisabled();
+    expect(callsTo(CHANGE)).toHaveLength(1);
+  });
+
+  it("keeps 'Current plan' and says which payment the customer has", async () => {
+    const card = await renderPage({ billing_interval: "annual" });
+
+    expect(
+      within(card).getByRole("button", { name: "Current plan" }),
+    ).toBeDisabled();
+    expect(card).toHaveTextContent("You pay for this plan by the year.");
+    expect(
+      within(card).queryByRole("button", { name: "Change to yearly payment" }),
+    ).toBeNull();
+  });
+
+  it("does not offer the change on a plan that is set to end", async () => {
+    const card = await renderPage({ pending_cancel: true });
+    showYearlyPrices();
+
+    expect(card).toHaveTextContent("This plan is set to end");
+    expect(
+      within(card).queryByRole("button", { name: "Change to yearly payment" }),
+    ).toBeNull();
+  });
+});
