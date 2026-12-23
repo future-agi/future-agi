@@ -348,7 +348,7 @@ When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, 
 - `appendonly yes`
 - `appendfsync everysec`
 
-At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /readyz`. Classifications are:
+At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
 
 - `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
 - `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
@@ -981,7 +981,8 @@ A nonempty organization `allowed_providers` list narrows the global
 provider-lock allow list for that organization (targets must satisfy both the
 global allow list, when configured, and any nonempty organization allow list).
 Organization `allowed_providers` and `deny_providers` apply only when the
-organization's `provider_lock.enabled` is true.
+organization's `provider_lock.enabled` is true. When they, or the organization's
+data policy, refuse one provider of a model, the call goes to another that lists it and that the rules allow.
 Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
 An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
 

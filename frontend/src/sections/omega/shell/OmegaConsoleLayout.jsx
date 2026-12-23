@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 
+import PaymentNotice from "src/components/payment-notice/PaymentNotice";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
 import SosModeBanner from "src/layouts/dashboard/sos-mode-banner";
 import PaletteBoundary from "src/sections/common/CommandPalette/PaletteBoundary";
@@ -20,7 +21,7 @@ const ConsolePaletteHost = lazy(
 
 // /dashboard/console/*: a full-width page with no Future AGI sidebar. It has
 // no minimum width, so it works at 390 px. It keeps the host's account-level
-// banners (2FA enforcement overlay, SOS mode); it does not fire the dashboard
+// banners (failed payment, 2FA enforcement overlay, SOS mode); it does not fire the dashboard
 // page-view event, which lane embed-host owns for framed pages.
 export default function OmegaConsoleLayout({ children }) {
   const [frameShown, setFrameShown] = useState(false);
@@ -62,6 +63,7 @@ export default function OmegaConsoleLayout({ children }) {
             <ProductSwitcher sx={{ ml: 0 }} />
           </Stack>
         )}
+        <PaymentNotice />
         <Box
           component="main"
           sx={{

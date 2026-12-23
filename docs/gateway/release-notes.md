@@ -7,6 +7,24 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A webhook says when the cost of a request is not known
+
+- `cost` in the payload of a gateway webhook is now `null` when no price is
+  known for the model. Before, it was `0.0`, the same as for a request that cost
+  nothing.
+- When the gateway had no price and the backend's own catalogue has one, the
+  payload now has the cost that the request log shows. Before, it was `0.0`.
+- A request that cost nothing, such as a refused one or one answered from the
+  cache, still has `0.0`.
+
+Proof: `test_an_unknown_cost_is_null`,
+`test_a_request_that_cost_nothing_is_zero`,
+`test_a_known_cost_is_the_one_of_the_request_log`.
+
+**Who notices:** receivers that calculate with `cost`, when a model has no
+price. **What to do:** treat `null` as "not known", or set a price for the model
+in the gateway's settings.
+
 ### Some refusals change their status and code
 
 - A model id in another letter case than the one your provider lists answers 404
@@ -16,6 +34,10 @@ no test is not listed here as a feature.
 - A not-found answer suggests only models that the key may call.
 - A server tool that the route cannot run answers 400 `server_tool_unsupported`,
   not 403 `model_not_permitted` (C11).
+- With a tool policy on, the older `functions` and `function_call` fields follow
+  it as `tools` does, and the name that the policy checks is the name that is
+  sent. A malformed value in either field answers 400 `invalid_functions` or
+  `invalid_function_call`.
 - OCR or image generation on an OpenAI-compatible provider without that
   endpoint, such as Groq, answers 400 `route_not_supported_upstream`, not 404
   or 502. So does an Assistants or Threads call that OpenAI answers with 404.
@@ -29,10 +51,30 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 `TestDXOtherLetterCaseMovesToTheCallersFallbacks`, `TestWebSearchNeverToBedrock`,
 `TestAssistantsOn404NamesTheRetiredAPIForOpenAIOnly`,
 `TestGroqCompletionsNonStreamAndMetadataStripping`, `TestClassifyErrorTable`,
+`TestLegacyFunctionNameCheckedIsTheNameSent`,
+`TestLegacyFunctionsCombinedMaxToolsAndMalformedPayloads`,
 `TestFastestStrategyWarnsThatItDoesNotRace`.
 
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
+
+### The Logs export holds every column the table can show
+
+- `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
+  `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
+  `credential_type` and `attempt_count` after the columns it had.
+- Each custom property your organization declared is a `metadata.<name>` column
+  at the end of the CSV file, and a field of the `metadata` object on each JSON
+  line. Metadata you did not declare as a custom property is not in the file.
+- `api_key_name` is the name the key had when the request was made. It is empty
+  where the gateway recorded none, as for a refused tool call; `api_key_id` is
+  still there.
+- A program that reads the CSV file by position keeps working: the first 19
+  columns did not change.
+
+Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
+`test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
+`test_json_holds_the_agent_the_key_and_the_custom_properties`
 
 ### Batches and the tool catalogue: answers that match what happened
 
@@ -103,6 +145,33 @@ Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
 **Who notices:** a key with access groups whose model has routing targets with
 a `model_override`. **What to do:** if the key may use a target, add the
 target's model to one of the key's groups.
+
+### Connected accounts: a failed test names the provider's reason
+
+- `POST /v1/account-pools/test` answers an `upstream_error` with the provider's
+  own status in `upstream_status`, and with `provider_error_type` and
+  `retry_after_seconds` when they are known. `error.message` says the same, for
+  example "The provider answered 429 (rate_limit_error). Try again in 40
+  seconds."
+- `retry_after_seconds` is the provider's time, or the account's own rest after
+  the failed test when that is longer. When several accounts were tried, the
+  answer is that of the last one.
+- The error type is one of a fixed list. The provider's own text is still never
+  in the answer.
+- `upstream_status` was 502 for some answers of Anthropic and Gemini, such as a
+  529 or a 503.
+- The log line `accountpool.test_probe` of a failed test has `upstream_status`,
+  `provider_error_type` and `retry_after_seconds`. There, the last one is the
+  provider's time only.
+
+Proof: `TestAccountPoolTestNamesTheProvidersReason`,
+`TestAccountPoolTestReadsAnErrorWithNoProviderType`,
+`TestAccountPoolTestGivesTheTimeOfTheLastAccountTried`,
+`TestAccountPoolTestLogsNoFailureWhenAnotherAccountAnswers`,
+`TestAccountPoolTestDoesNotRestTheAccountForTheProvidersTime`.
+
+**Who notices:** people who test a connected account, and a client that matches
+the text of `error.message`. **What to do:** match `upstream_status` instead.
 
 ### Responses: background on Groq, the `store` field, and own-key labels
 
@@ -188,6 +257,24 @@ stays not ready while the control plane cannot answer
 `/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
 backend can be updated in either order; the pages need both.
 
+### `/readyz` shows a status and a reason, and no settings
+
+`GET /readyz` needs no token. Its answer no longer has `state_store`, the
+settings of the gateway's Redis, or `detail`, the text of a connected accounts
+error. Both are on `GET /-/health`, which needs the admin token: `state_store`
+and `account_pool_error`. `/-/health` answers on the gateway's serving port,
+also when `admin.listen_addr` is set. The status codes of `/readyz`, its
+`reason` and its other fields do not change.
+
+Proof: `TestReadyz_ShowsNoSettingsAndNoErrorText`,
+`TestHealthShowsTheRedisSettingsToAnAdmin`,
+`TestHealthShowsTheAccountPoolErrorToAnAdmin`.
+
+**Who notices:** a monitor that reads `state_store` or `detail` from `/readyz`.
+**What to do:** read `state_store` from `/-/health` with the admin token, or use
+the metric `agentcc_state_store_durable`. For an account pool error, read the
+start-up log: the error stops the start, so a running gateway does not show it.
+
 ### Settings that cannot work are refused when you save them
 
 - A cache lifetime must be a number of seconds or one number with a unit
@@ -205,6 +292,46 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
+
+### Provider lock and data policy: a call goes to a provider they allow
+
+- When several providers list a model and the organization's rules refuse one
+  of them, the call goes to one that they allow. Before, it got a 403 when
+  the refused provider came first. This holds on chat and on each endpoint
+  that chooses the provider from the model, and for a fallback to a model of
+  the organization's own providers. It does not hold on the gateway's own
+  providers for a scheduled replay, a conditional route, an `auto` candidate
+  or a model fallback: there the call keeps its 403, or `auto` or the fallback
+  leaves the candidate out. A routing target that sends another model than the
+  requested one also keeps its 403 when the data policy refuses that model.
+- When the rules refuse every provider of the model, the answer stays the 403
+  `model_not_permitted` with the rule in `metadata.reason`.
+- A provider that the caller names, in a header or as `<provider>/<model>`, is
+  still refused and never replaced.
+- Refused providers leave before the routing strategy runs. Round robin gives
+  the allowed targets equal turns, and weights share the traffic among them.
+- A call never moves from the organization's own key to Future AGI credits
+  because of this.
+- A key with a model list can use a failover target that sends the requested
+  model under its other name (`<model>` or `<provider>/<model>`), on chat and
+  Responses. Before, the target was refused. Roles and budgets still judge it.
+
+Proof: `internal/server` `TestACallGoesToTheProviderTheOrgRulesAllow`,
+`TestAProviderTheCallerNamesIsNotReplaced`,
+`TestARuleGivesAnInternalKeyNoOtherProvider`,
+`TestAFallbackFromCreditsGoesToTheOwnProviderTheRulesAllow`,
+`TestARefusalOutlivesAProviderThatCannotBeBuilt`,
+`TestAStickySessionStaysOnlyOnAProviderTheRulesAllow`,
+`TestAModelFallbackGoesToTheProviderTheOrgRulesAllow`,
+`TestTheRoutingStrategyRunsAmongTheAllowedProviders`,
+`TestARefusedOwnProviderIsNotReplacedByCredits`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverHoldsTheOtherNameToRolesAndBudgets`.
+
+**Who notices:** an organization with a provider lock or a data policy that
+has a model on more than one provider. Calls that got a 403 are now served,
+and paid, at the allowed provider. **What to do:** nothing. To keep a model
+off a provider that the rules allow, remove it from that provider's list.
 
 ### Provider lock and data policy: they hold on every endpoint that calls a provider
 
@@ -318,8 +445,7 @@ and other runs of the platform are held to the rules too. A key with its
 own provider list, in chat over the organization's own providers with a
 strategy or failover, gets fewer 503 answers. **What to do:** before the
 upgrade, check that the lock allows each provider these calls use.
-Remove a model from the providers that the lock denies, so that routing picks
-an allowed one. Before a rule refuses `openai`, note the ids of the
+Before a rule refuses `openai`, note the ids of the
 assistants, threads and vector stores you have there: you need them to delete
 these later.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
@@ -327,6 +453,71 @@ For `zdr` and `data_collection: deny` on your own keys, mark the provider as
 this too: save the provider, enabled and with its key, in the gateway under
 the gateway's name for it, also when its key is already in Settings > AI
 Providers.
+
+### Own-key prices: chat models that can draw, 12-hour cache writes, and price refreshes
+
+- A model with a price per output image, such as `gemini-3.1-pro-preview` on
+  Vertex AI, gets a cost for an answer that holds no image. It was recorded
+  as `unpriced`. An image model with a token price, such as
+  `gemini-2.5-flash-image`, gets one too when it answers a chat with text.
+  From a Gemini-format provider this applies on chat, completions, messages
+  and `generateContent`, streamed or not; from another provider, on chat that
+  is not streamed. An answer with an image or a file, a stream from an
+  OpenAI-format provider, and an answer that the gateway passes through
+  unread, such as `/v1/completions` from an OpenAI-format provider, stay
+  `unpriced`: the token price alone could be too low.
+- OpenAI cache writes kept for 12 hours on `/v1/responses` are charged at
+  their own rate, 2.5 times the input price, when the call uses your own key.
+  They were charged at the 30-minute rate.
+- `mistral-large-latest` and `mistral-large` are priced as Mistral Large 4,
+  the model both names serve now: $0.70 per million input tokens, $0.07 for
+  cached ones and $2.10 for output. `mistral-large` was at $2 and $6, so its
+  cost goes down. For `mistral-large-latest` on Mistral itself, the default
+  daily price fetch already gave the new price.
+  A host with no price of its own for these
+  names follows them. If your host serves an older Large model under one, set
+  its price in `model_database.overrides`, with one key for each name that the
+  host serves: `<provider>/mistral-large`, `<provider>/mistral-large-latest`.
+  A key changes that provider only. Give it `pricing` in USD per token
+  (`input_per_token`, `output_per_token`, `cached_input_per_token`) and
+  `capabilities` (`function_calling`, `vision`, `response_schema`). With the
+  price alone, a request for `<provider>/mistral-large` with tools, an image
+  or a JSON schema gets a 400. Full example:
+  <https://docs.futureagi.com/docs/command-center/features/cost-tracking#custom-model-pricing>.
+  The trace collector's bundled price for `mistral/mistral-large-latest`
+  changes too.
+- The platform's own price of `mistral/mistral-large-latest` changes from $0.50
+  and $1.50 to $0.70 and $2.10. Platform features that use this model, such as
+  evaluations, cost more from now on. An experiment row with a cost limit
+  reaches it after fewer tokens. Past charges do not change. A dataset
+  calculates the cost of a run prompt each time it shows it, so past runs on
+  this model show the new price. That is display only.
+- A refresh of the managed providers' models keeps the daily price list, and
+  the daily fetch and a config reload keep the managed models. Each dropped
+  the other's before.
+- An own-key call to a model that a managed provider lists too, under the same
+  provider name, pays the price list's prices, with its cache-write and
+  long-prompt rates. Managed calls keep the managed provider's prices.
+- After `POST /-/modeldb/refresh`, a model the new list prices at zero is
+  still recorded as free. Such a call was recorded as `unpriced`. A config
+  reload keeps the new list, and the next good daily fetch replaces it. Until
+  then `GET /-/model-catalogue/source` answers with the source `refreshed`.
+
+Proof: `TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage`,
+`TestEachListedChatModelPricesATextCall`,
+`TestAnOutputImagePriceNeedsAnAnswerWithNoImage`,
+`TestResponsesChargesCacheWritesByLifetime`,
+`TestBundledPricesMatchTheVendorsPage`, `TestAPriceRefreshKeepsTheOtherLayers`,
+`TestAnOwnKeyCallPaysTheListedPriceOfAManagedModel`,
+`TestAnAdminPriceRefreshStaysAndKeepsWhatIsFree`.
+
+**Who notices:** an organization that calls these models with its own provider
+key. Its recorded cost goes up, except for Mistral Large as described above,
+and that cost counts toward its budgets.
+Platform features that bill from the cost the gateway reports, such as the
+agent evaluator and Falcon chat, follow the new price. An organization that uses
+`mistral/mistral-large-latest` in the platform pays its new price too.
+**What to do:** check the limit of a budget that covers these models.
 
 ### Alerts are sent in the background
 
@@ -624,6 +815,38 @@ replies take more than the default: it keeps fewer of them, so it has fewer
 hits. **What to do:** nothing, or set the limits to the memory you want to
 give the cache.
 
+### A limit refusal says which limit it is, also with a guardrail
+
+- With an enforced guardrail on a key, a request that a gateway limit refused
+  answered the generic `request_failed` "Request failed before inspected content
+  could be released". It now answers the limit's own code, type and message:
+  organization, team, user, key and tag budgets, the daily model-spend cap, rate
+  limits, the request quota and a paused organization, key credits, Future AGI
+  credits, the spend guard, and an agent key's budget. The HTTP status does not
+  change.
+- A budget refusal carries `error.refusal`, `error.cause` and `error.next` in the
+  OpenAI format, as it does without a guardrail. Its message is the cause and the
+  next step, with the reset time when it is known. It does not name the budget
+  level or the model.
+- A rate limit carries `Retry-After` and its `x-ratelimit-*` headers again. The
+  `x-agentcc-ratelimit-scope` header and `error.metadata` stay left out, because
+  they can name the user or the model of the request.
+- `/v1beta` `generateContent` on a model of another provider follows the same
+  rule as every other endpoint. With an output guardrail, a limit refusal
+  answered 403 `output_guardrail_unsupported`. With an input guardrail, an error
+  message could name the requested model.
+- An error that comes from a provider stays generic, whatever code it carries.
+
+Proof: `TestGatewayLimitIsNamedUnderAnEnforcedGuardrail`,
+`TestInspectedLimitRefusalRequiresTheGatewaysMark`,
+`TestProviderErrorThatLooksLikeAGatewayLimitStaysHidden`,
+`TestRateLimitRefusalIsReleasedWithoutTheRequestsNames`.
+
+**Who notices:** a client of a key with an enforced guardrail that matches
+`request_failed` on a 402 or 429. **What to do:** match the limit's code, such as
+`org_budget_exceeded` or `rate_limit_exceeded`, and wait for `Retry-After` when
+it is there.
+
 ### A budget block answers 429 insufficient_quota, not rate_limit_error
 
 A request refused because a budget is exhausted still answers HTTP 429, but
@@ -643,6 +866,47 @@ waiting does not help until the period resets or the limit is raised; the
 that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
+
+### OpenAI prices: GPT-6.2 Astra, and long prompts to GPT-5.6 Sol and GPT-6.2 Sol
+
+- Input and output of `gpt-6.2-astra` cost what OpenAI lists, twice as much as
+  before. A prompt over 272,000 tokens to it, to `gpt-5.6-sol` or to
+  `gpt-6.2-sol` has OpenAI's long-prompt price. In USD per million tokens, for
+  calls with your own OpenAI key:
+
+  | Model and prompt                     | Old input, output | New input, output |
+  | ------------------------------------ | ----------------- | ----------------- |
+  | `gpt-6.2-astra`                      | 4, 20             | 8, 40             |
+  | `gpt-6.2-astra`, over 272,000 tokens | 4, 20             | 16, 60            |
+  | `gpt-5.6-sol`, over 272,000 tokens   | 8, 30             | 10, 45            |
+  | `gpt-6.2-sol`, over 272,000 tokens   | 2, 10             | 4, 15             |
+
+  The daily price fetch did not correct these.
+
+- The platform's own price of `gpt-6.2-astra` changes too, from $4 and $20 to
+  $8 and $40. Platform features that use this model, such as evaluations, cost
+  more from now on.
+- The gateway's bundled price of `gpt-5.6`, the alias of `gpt-5.6-sol`, changes
+  from $4 and $20 to $5 and $30. The default daily fetch already gave the right
+  price, so this matters only when the fetch is off, fails or reads another
+  list.
+- The trace collector's bundled prices for `gpt-5.6-sol` and `gpt-5.6` change
+  from $4 and $20 to $5 and $30. The collector does not read prices for
+  prompts over 272,000 tokens, so their cost on a trace stays too low.
+- Costs that the gateway already recorded, and past charges, do not change. A
+  dataset calculates the cost of a run prompt each time it shows it, so past
+  runs on `gpt-6.2-astra` show the new price. That is display only.
+
+Proof: `TestOpenAIModelsCostTheListedPrice`,
+`TestBundledOpenAIRatesKeepTheirRatios`,
+`TestBundledOpenAINamesHaveOnePrice`, `TestEmbeddedPriceOfGPT56Sol`.
+
+**Who notices:** an organization that calls `gpt-6.2-astra`, or sends such long
+prompts, with its own OpenAI key. Its recorded cost goes up, and that cost
+counts toward its budgets. Platform features that bill from the cost the
+gateway reports, such as the agent evaluator and Falcon chat, follow the new
+price. An organization that uses `gpt-6.2-astra` in the platform also pays more.
+**What to do:** check the limit of a budget that covers these models.
 
 ### An organization's budget holds what each call in flight can cost
 
@@ -4773,12 +5037,21 @@ neither served nor named is dropped, as before.
 ### Present but switched off
 
 - **Managed models and credits.** The code to serve models with FutureAGI's
-  own upstream keys, hold and settle prepaid credit, and answer 402 is in
-  this release, but nothing turns it on. No shipped config marks a provider
-  `managed: true`. Without one, the managed admin routes answer 404
-  `managed_models_disabled`, and the console offers no managed models (N7).
-  Do not mark a provider `managed: true` in this release: settled
-  managed spend does not reach the billing ledger yet.
+  own upstream keys (via Vercel AI Gateway at 0% default markup), hold and
+  settle prepaid credit, answer 402, drain settled spend into the billing
+  ledger (`drain_managed_settlements_activity`), and reconcile pending holds
+  (`reconcile_managed_reservations_activity`) is in this release, and stays
+  switched off by default. No shipped config marks a provider `managed: true`,
+  and `AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS` is unset by default. Without a
+  managed provider, managed admin routes answer 404 `managed_models_disabled`
+  and the console offers no managed models (N7).
+- **Self-hosted Stripe startup refusal and Redis requirement.** Self-hosted
+  deployments refuse startup (`ImproperlyConfigured`) if `STRIPE_SECRET_KEY`,
+  `WEBHOOK_SECRET_LIVE`, `WEBHOOK_SECRET_TEST`, or `STRIPE_API_BASE` is set
+  without `CLOUD_DEPLOYMENT`. Redis is required for shared budgets, run
+  budgets, and daily admission caps; without it, blocking budgets fail closed
+  with HTTP `503` (`budget_state_unavailable`) and daily cap activation returns
+  HTTP `409` (`admission_cap_ledger_unavailable`).
 - **Managed tools.** `tools.enabled` defaults to false, and a managed tool
   call answers 503 `managed_capability_unavailable`.
 - **Settings that nothing reads yet.** `security.*`,

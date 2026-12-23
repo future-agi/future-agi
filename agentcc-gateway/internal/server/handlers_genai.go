@@ -923,8 +923,9 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 					return
 				}
 			}
-			status, body, ct := translator.ErrorFromCanonical(apiErr)
 			h.setAgentccErrorHeaders(w, rc)
+			apiErr = inspectionError(w, apiErr)
+			status, body, ct := translator.ErrorFromCanonical(apiErr)
 			models.SetRetryAfter(w, apiErr)
 			w.Header().Set("Content-Type", ct)
 			w.WriteHeader(status)
