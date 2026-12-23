@@ -6,11 +6,13 @@ import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 
 import { RouterLink } from "src/routes/components";
+import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 
-import { useSandboxMutation } from "../api/queries";
+import { sandboxKeys, useSandboxMutation, useScope } from "../api/queries";
 import Section, { Facts } from "../components/Section";
 import { ttlOptions } from "../lib/createForm";
 import {
@@ -43,9 +45,19 @@ function templateName(caps, id) {
   return caps?.templates?.find((template) => template.id === id)?.name || id;
 }
 
-/** "Medium" for a size id (the id itself when the caps do not list it). */
-function sizeLabel(caps, id) {
-  return caps?.sizes?.find((size) => size.id === id)?.label || id;
+/**
+ * "Medium" for the size a sandbox was made with (the id itself when the caps do
+ * not list it), "Custom" once it was resized to something else.
+ */
+function sizeLabel(caps, { size: id, limits }) {
+  const size = caps?.sizes?.find((item) => item.id === id);
+  if (
+    size &&
+    limits &&
+    (size.cpus !== limits.cpus || size.memoryMb !== limits.memoryMb)
+  )
+    return "Custom";
+  return size?.label || id;
 }
 
 function IdleTimeout({ sandbox, caps }) {
@@ -155,13 +167,22 @@ UsedBy.propTypes = { uses: PropTypes.array.isRequired };
 
 export default function OverviewTab({ sandbox, caps }) {
   const now = useNow();
+  const queryClient = useQueryClient();
+  const scope = useScope();
+  // Only hosted Future AGI charges for a sandbox by the hour.
+  const { isHosted } = useOmegaProducts();
+  const showResized = (resized) => {
+    if (resized?.id === sandbox.id)
+      queryClient.setQueryData(sandboxKeys.one(scope, sandbox.id), resized);
+    queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
+  };
   const { provider } = sandbox;
   if (sandbox.state === "destroyed") {
     return (
       <DeletedOverview
         sandbox={sandbox}
         templateName={templateName(caps, sandbox.template)}
-        sizeLabel={sizeLabel(caps, sandbox.size)}
+        sizeLabel={sizeLabel(caps, sandbox)}
       />
     );
   }
@@ -267,7 +288,7 @@ export default function OverviewTab({ sandbox, caps }) {
                 ? [
                     {
                       label: "Size",
-                      value: sizeLabel(caps, sandbox.size),
+                      value: sizeLabel(caps, sandbox),
                       testId: "overview-size",
                     },
                   ]
@@ -351,7 +372,12 @@ export default function OverviewTab({ sandbox, caps }) {
             ]}
           />
         </Section>
-        <LiveResizePanel sandbox={sandbox} caps={caps} />
+        <LiveResizePanel
+          sandbox={sandbox}
+          caps={caps}
+          onResized={showResized}
+          showRate={isHosted}
+        />
         <Section title="Lifecycle">
           <Facts rows={lifecycle} />
         </Section>
