@@ -7,8 +7,9 @@
  * - pause: block further usage
  *
  * The budgets reply lists what a budget can watch on the organization's plan and
- * says which saved budgets watch usage the plan never counts. Those budgets say
- * that they are never reached.
+ * says which saved budgets watch a name the plan counts nothing under. Those say
+ * that they are not compared with the usage, or, when they were reached earlier
+ * this month and still pause it, that they do and how to lift the pause.
  *
  * Where the installed billing package does not act on a total-spend budget,
  * or sends no budget e-mails to a budget that lists no recipients of its own,
@@ -180,12 +181,24 @@ const ENFORCEMENT_NOT_CHECKED =
   "Couldn't check whether budgets are enforced. Reload the page.";
 // What a budget that is turned off says under its threshold line.
 const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
-// What a budget says when the plan counts its usage under other names.
-const budgetNeverReached = (label) =>
-  `Never reached: your plan does not count ${label}. Delete this budget and add one for usage your plan counts.`;
+// What a budget says when the plan counts nothing under its name, as after a
+// plan change: the same usage may be counted under other names.
+const budgetNotCompared = (label) =>
+  `Your plan counts no usage under the name "${label}", so what you have used is not compared with this limit. Delete this budget and add one from the current list.`;
+// Such a budget that was reached earlier this month goes on pausing.
+const NOT_COMPARED_BUT_PAUSING =
+  "Reached this month: it pauses this usage until the month ends. Delete it to lift the pause, then add a budget from the current list.";
 const PAUSE_NOT_OFFERED = "Pause is not offered for this kind of usage.";
 // What a pause budget says that was saved before Pause was taken off its scope.
-const PAUSE_NOT_RELIABLE = `${PAUSE_NOT_OFFERED} Don't rely on this budget to stop it.`;
+// Where the pause does refuse something, that data is gone.
+const PAUSE_REFUSES = {
+  observe_ingest_gb: "new traces and recordings",
+  object_storage_gb_month: "new recordings and files",
+};
+const pauseNotReliable = (scope) =>
+  PAUSE_REFUSES[scope]
+    ? `${PAUSE_NOT_OFFERED} While this budget is reached, ${PAUSE_REFUSES[scope]} are not stored. Change it to Notify or Warn to keep them.`
+    : `${PAUSE_NOT_OFFERED} Don't rely on this budget to stop it.`;
 // What a total-spend pause budget that fired in this billing period says
 // under its threshold line where the package acts on total-spend budgets:
 // every usage check for the organization is refused. Raising the budget above
@@ -202,6 +215,12 @@ const TOTAL_SPEND_COUNTS =
 
 const totalSpendNotEnforcedText = (action) =>
   action === "pause" ? TOTAL_SPEND_NOT_PAUSED : TOTAL_SPEND_NOT_RAISED;
+
+// Why the server refused a budget, where it says so.
+const refusalText = (error, fallback) => {
+  const reason = error?.response?.data?.result;
+  return typeof reason === "string" && reason ? reason : fallback;
+};
 
 // A budget that lists recipients of its own is e-mailed to them; only one
 // that lists none relies on the package's own recipients.
@@ -237,6 +256,7 @@ export default function BudgetManager() {
   const describedBy = canEdit ? undefined : reasonId;
   const thresholdErrorId = useId();
   const totalSpendCountsId = useId();
+  const pauseNotOfferedId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   // The Delete dialog keeps naming its budget while it fades out; the budget
@@ -305,8 +325,10 @@ export default function BudgetManager() {
       setNewBudget(EMPTY_BUDGET);
       enqueueSnackbar("Budget created", { variant: "success" });
     },
-    onError: () =>
-      enqueueSnackbar("Failed to create budget", { variant: "error" }),
+    onError: (error) =>
+      enqueueSnackbar(refusalText(error, "Failed to create budget"), {
+        variant: "error",
+      }),
   });
 
   const updateMutation = useMutation({
@@ -321,8 +343,10 @@ export default function BudgetManager() {
       setNewBudget(EMPTY_BUDGET);
       enqueueSnackbar("Budget updated", { variant: "success" });
     },
-    onError: () =>
-      enqueueSnackbar("Failed to update budget", { variant: "error" }),
+    onError: (error) =>
+      enqueueSnackbar(refusalText(error, "Failed to update budget"), {
+        variant: "error",
+      }),
   });
 
   const deleteMutation = useMutation({
@@ -503,11 +527,16 @@ export default function BudgetManager() {
             // says so and none of the sentences below (they describe what
             // reaching it does). Its Triggered chip stays: that happened.
             const isOff = budget.is_active === false;
-            // Nor does one whose usage the plan never counts.
-            const neverReached = !isOff && budget.counted === false;
+            // Nor does one that is not compared with any usage, unless it was
+            // reached earlier this month: its pause holds until the month ends.
+            const notCompared = !isOff && budget.counted === false;
+            const stillPausing =
+              notCompared &&
+              budget.action === "pause" &&
+              budget.last_triggered_period === thisPeriod;
             const pauseNotOffered =
               !isOff &&
-              !neverReached &&
+              !notCompared &&
               budget.action === "pause" &&
               !canPause(budgetScope);
             const spendSentence =
@@ -536,7 +565,7 @@ export default function BudgetManager() {
             // is paused, when shown).
             const notSent =
               !isOff &&
-              !neverReached &&
+              !notCompared &&
               noticesNotSent &&
               !listsOwnRecipients(budget);
             const notSentUnderLine = notSent && budget.action === "pause";
@@ -583,16 +612,20 @@ export default function BudgetManager() {
                           <BudgetWarning>{BUDGET_OFF}</BudgetWarning>
                         </Box>
                       )}
-                      {neverReached && (
+                      {notCompared && (
                         <Box mt={0.5}>
                           <BudgetWarning>
-                            {budgetNeverReached(budgetScope.label)}
+                            {stillPausing
+                              ? NOT_COMPARED_BUT_PAUSING
+                              : budgetNotCompared(budgetScope.label)}
                           </BudgetWarning>
                         </Box>
                       )}
                       {pauseNotOffered && (
                         <Box mt={0.5}>
-                          <BudgetWarning>{PAUSE_NOT_RELIABLE}</BudgetWarning>
+                          <BudgetWarning>
+                            {pauseNotReliable(budget.scope)}
+                          </BudgetWarning>
                         </Box>
                       )}
                       {spendSentence && (
@@ -792,6 +825,11 @@ export default function BudgetManager() {
               <Select
                 value={newBudget.action}
                 label="Action"
+                SelectDisplayProps={{
+                  "aria-describedby": canPause(scope)
+                    ? undefined
+                    : pauseNotOfferedId,
+                }}
                 onChange={(e) =>
                   setNewBudget({ ...newBudget, action: e.target.value })
                 }
@@ -805,7 +843,9 @@ export default function BudgetManager() {
                 )}
               </Select>
               {!canPause(scope) && (
-                <FormHelperText>{PAUSE_NOT_OFFERED}</FormHelperText>
+                <FormHelperText id={pauseNotOfferedId}>
+                  {PAUSE_NOT_OFFERED}
+                </FormHelperText>
               )}
             </FormControl>
           </Stack>

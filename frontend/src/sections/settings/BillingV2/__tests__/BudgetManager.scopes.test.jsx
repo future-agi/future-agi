@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   reply: {},
   post: vi.fn(),
   put: vi.fn(),
+  snackbar: vi.fn(),
 }));
 
 vi.mock("src/contexts/OrganizationContext", () => ({
@@ -21,7 +22,7 @@ vi.mock("src/auth/hooks", () => ({
     user: { organization_role: "Owner" },
   }),
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", () => ({ enqueueSnackbar: state.snackbar }));
 vi.mock("src/utils/axios", () => ({
   default: {
     get: (url) =>
@@ -111,6 +112,7 @@ const choose = async (index, name) =>
 beforeEach(() => {
   state.post.mockReset().mockResolvedValue({ data: { result: { id: 1 } } });
   state.put.mockReset().mockResolvedValue({ data: { result: { id: 1 } } });
+  state.snackbar.mockReset();
 });
 
 describe("what a budget can watch", () => {
@@ -144,9 +146,13 @@ describe("what a budget can watch", () => {
     expect(
       screen.getByText("Pause is not offered for this kind of usage."),
     ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("dialog")).getAllByRole("combobox")[1],
-    ).toHaveTextContent(/^Notify/);
+    const action = within(screen.getByRole("dialog")).getAllByRole(
+      "combobox",
+    )[1];
+    expect(action).toHaveTextContent(/^Notify/);
+    expect(action).toHaveAccessibleDescription(
+      "Pause is not offered for this kind of usage.",
+    );
     expect(choices(await openMenu(1)).join()).not.toMatch(/Pause/);
   });
 
@@ -160,19 +166,76 @@ describe("what a budget can watch", () => {
   });
 });
 
+describe("a budget the server refuses", () => {
+  const save = async () => {
+    mount({ budgets: [], scopes: SCOPES });
+    await addBudget();
+    fireEvent.change(screen.getByLabelText(/Budget Name/), {
+      target: { value: "Evals" },
+    });
+    fireEvent.change(screen.getByLabelText(/Threshold/), {
+      target: { value: "100" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create Budget" }));
+    await waitFor(() => expect(state.snackbar).toHaveBeenCalled());
+    return state.snackbar.mock.calls[0][0];
+  };
+
+  it("says why, where the server does", async () => {
+    state.post.mockRejectedValue({
+      response: { data: { status: false, result: "Not counted for you." } },
+    });
+    expect(await save()).toBe("Not counted for you.");
+  });
+
+  it("says that it failed, where the server gives no reason", async () => {
+    state.post.mockRejectedValue(new Error("Network Error"));
+    expect(await save()).toBe("Failed to create budget");
+  });
+});
+
 describe("a saved budget", () => {
-  it("says that it is never reached when the plan does not count its usage", async () => {
+  const NOT_COMPARED =
+    'Your plan counts no usage under the name "Credits", so what you have used is not compared with this limit. Delete this budget and add one from the current list.';
+
+  it("says that it is not compared when the plan counts nothing under its name", async () => {
     mount({
       budgets: [budget("ai_credits", { counted: false })],
       scopes: SCOPES,
     });
 
     const saved = await row("ai_credits");
-    expect(saved).toHaveTextContent(
-      "Never reached: your plan does not count Credits. Delete this budget and add one for usage your plan counts.",
-    );
+    expect(saved).toHaveTextContent(NOT_COMPARED);
     // Its notices are beside the point.
     expect(saved).not.toHaveTextContent("Email notices are not sent");
+  });
+
+  it("says that it still pauses when it was reached this month, before a plan change", async () => {
+    const fired = (month) =>
+      budget("ai_credits", { counted: false, last_triggered_period: month });
+    const thisMonth = new Date().toISOString().slice(0, 7);
+    mount({
+      budgets: [
+        fired(thisMonth),
+        { ...fired("2026-01"), id: "earlier", name: "earlier limit" },
+        {
+          ...fired(thisMonth),
+          id: "notice",
+          name: "notice limit",
+          action: "notify",
+        },
+      ],
+      scopes: SCOPES,
+    });
+
+    const paused = await row("ai_credits");
+    expect(paused).toHaveTextContent(
+      "Reached this month: it pauses this usage until the month ends. Delete it to lift the pause, then add a budget from the current list.",
+    );
+    expect(paused).not.toHaveTextContent("not compared");
+    // The pause of an earlier month is over, and a notice pauses nothing.
+    expect(await row("earlier")).toHaveTextContent(NOT_COMPARED);
+    expect(await row("notice")).toHaveTextContent(NOT_COMPARED);
   });
 
   it("claims nothing when its usage is counted, or when that is not known", async () => {
@@ -187,13 +250,27 @@ describe("a saved budget", () => {
     expect(await row("eval_judge_runs")).toHaveTextContent(
       "LLM-as-Judge Evals: 5 runs → Pause Usage",
     );
-    expect(screen.queryByText(/Never reached/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/not compared/)).not.toBeInTheDocument();
   });
 
-  it("says not to rely on a pause that is no longer offered", async () => {
-    mount({ budgets: [budget("observe_ingest_gb")], scopes: SCOPES });
+  it("says what a pause that is no longer offered does", async () => {
+    mount({
+      budgets: [budget("observe_ingest_gb"), budget("gateway_cache_hits")],
+      scopes: [
+        ...SCOPES,
+        {
+          value: "gateway_cache_hits",
+          label: "Gateway Semantic Cache Hits",
+          unit: "hits",
+          actions: ["notify", "warn"],
+        },
+      ],
+    });
 
     expect(await row("observe_ingest_gb")).toHaveTextContent(
+      "Pause is not offered for this kind of usage. While this budget is reached, new traces and recordings are not stored. Change it to Notify or Warn to keep them.",
+    );
+    expect(await row("gateway_cache_hits")).toHaveTextContent(
       "Pause is not offered for this kind of usage. Don't rely on this budget to stop it.",
     );
   });
