@@ -36,6 +36,7 @@ import {
   useTestEmailAlert,
 } from "./hooks/useEmailAlerts";
 import { EVENT_OPTIONS } from "./emailAlertEvents";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 // Full timing detail behind the info tip under the event checkboxes.
 const EVENT_TIMING_DETAIL =
@@ -263,9 +264,12 @@ const buildProviderConfig = (values, alert) => {
     };
     if (values.smtpUsername) config.username = values.smtpUsername;
     if (values.smtpPassword) config.password = values.smtpPassword;
+    // An older alert can hold a password with no username: it sends without a
+    // login, and the server saves both or neither.
+    const saved = storedConfigOf(alert);
     const clearsSavedLogin =
       alert?.provider === "smtp" &&
-      hasText(storedConfigOf(alert).username) &&
+      (hasText(saved.username) || hasText(saved.password)) &&
       !hasText(values.smtpUsername);
     if (clearsSavedLogin) {
       config.username = "";
@@ -422,7 +426,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       open={open}
       onClose={onClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>

@@ -556,7 +556,7 @@ def default_feedback_vectors(
 ):
     """Select default and legacy feedback before vector ranking.
 
-    Playground vectors carry feedback_id but omit workspace_id. Dropping the
+    Older playground vectors carry feedback_id but omit workspace_id. Dropping the
     workspace predicate alone would include sibling feedback on shared templates.
     """
     from django.db.models import Q

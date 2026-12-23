@@ -16,6 +16,7 @@ from ee.agenthub.cluster_rca.tools import ERROR_CODE_UNAVAILABLE
 from tracer.services.clickhouse.cluster_rca_spans import (
     _AGENT_SPAN_KEYS,
     _SEARCH_COUNT_EXECUTION_CAP_MS,
+    ClusterReadUnavailable,
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryReadState,
@@ -127,6 +128,25 @@ class TestSearchTracesPrevalence:
         assert res["matched_traces"] == 2
         assert res["searched_traces"] == 135
         assert res["has_more"] is False
+
+    def test_a_failed_snippet_read_keeps_the_matches_and_their_count(self):
+        agent = _bare_agent()
+        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(135), None)
+
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.search_trace_ids",
+                return_value=(["trace-000", "trace-001"], 26),
+            ),
+            patch(
+                "ee.agenthub.cluster_rca.agent.trace_roots",
+                side_effect=ClusterReadUnavailable(),
+            ),
+        ):
+            res = agent._search_traces("429", {"cluster_id": "S-CLUSTER1"}, limit=2)
+
+        assert res["matched_traces"] == 26
+        assert [item["snippet"] for item in res["items"]] == ["", ""]
 
     def test_searched_traces_reflects_filtered_scope_not_full_cluster(self):
         agent = _bare_agent()

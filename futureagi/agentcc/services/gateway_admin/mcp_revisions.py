@@ -22,6 +22,7 @@ def _call(
     client = GatewayClient(
         base_url=gateway_client.AGENTCC_GATEWAY_INTERNAL_URL,
         admin_token=gateway_client.AGENTCC_ADMIN_TOKEN,
+        admin_base_url=gateway_client.AGENTCC_ADMIN_URL or None,
     )
     try:
         return client._request(method, path, params=params)

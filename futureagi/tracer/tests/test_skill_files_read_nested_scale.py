@@ -537,8 +537,9 @@ def test_container_names_holding_scalars_are_kept_at_any_depth():
 def test_json_text_under_an_ordinary_key_is_checked_by_every_writer():
     # As the collector checks it (ordinaryText): text that names the namespace
     # is cleaned when it reads as an object or a list, dropped when it only
-    # looks like JSON, and kept as sent when it is prose. In a list a cleaned
-    # item stays in its place as text, and a dropped one becomes None.
+    # looks like JSON and names the containers, and kept as sent when it is
+    # prose. In a list a cleaned item stays in its place as text, and a dropped
+    # one becomes None.
     evidence = json.dumps({"fi.skill.files_read.path": PRIVATE_PATH, "load": "kept"})
     cut = evidence[:-2]
     prose = "files_read = []"
@@ -547,7 +548,7 @@ def test_json_text_under_an_ordinary_key_is_checked_by_every_writer():
         "custom.note": evidence,
         "custom.quoted": json.dumps(evidence),
         "custom.cut": cut,
-        "custom.quoted_note": json.dumps("see files_read"),
+        "custom.quoted_note": json.dumps("see fi.skill.files_read"),
         "custom.items": [evidence, cut, prose],
         "custom.prose": prose,
         "kept": "yes",
@@ -581,6 +582,54 @@ def test_json_text_under_an_ordinary_key_is_checked_by_every_writer():
     assert nonspan_attributes_as_sent({"custom.note": hidden}) == {
         "custom.note": '{"a": "kept"}'
     }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        str({"files_read": ["a.py"], "query": "x"}),
+        '{"query": "x", "files_read": ["a.py", "b.p',
+        json.dumps("how many files_read so far?"),
+        '{"skill": "pdf", "files_read": ["a.p',
+        '{"file": "config.fig", "skills": 2, "files_read": ["a.p',
+        '{"files_read": ["C:\\',
+        '{"files_read": "line\\nskill \\u0061',
+    ],
+)
+def test_unread_text_with_a_files_read_key_of_its_own_is_stored_as_sent(text):
+    # As the collector keeps it (TestSplitKeepsUnreadTextWithAFilesReadKeyOfItsOwn):
+    # the key sits under no container, so the text is the sender's own input.
+    held = {"input.value": text, "custom.items": [text]}
+    for write in (
+        sanitize_skill_files_read,
+        file_attributes_as_sent,
+        nonspan_attributes_as_sent,
+    ):
+        assert write(held) == held
+        # Under a key path that leads into the containers it is dropped.
+        for below in ({"x.fi.skill": text}, {"x.fi": {"skill": text}}):
+            assert write({**below, "kept": "yes"}) == {"kept": "yes"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"fi": {"n": 1, "skill": {"files_read": {"path": "' + PRIVATE_PATH,
+        str({"fi": {"skill": {"files_read": PRIVATE_PATH}}}),
+        '"\\nfi: {\\nskill: {files_read: ' + PRIVATE_PATH,
+        '{"\\u0066i": {"skill": {"files_read": {"path": "' + PRIVATE_PATH,
+        '{"fi": {"skill": {"files_read": "' + PRIVATE_PATH + "\\",
+    ],
+)
+def test_unread_text_that_names_the_containers_is_never_stored(text):
+    held = {"input.value": text, "custom.items": [text], "kept": "yes"}
+    expected = {"custom.items": [None], "kept": "yes"}
+    for write in (
+        sanitize_skill_files_read,
+        file_attributes_as_sent,
+        nonspan_attributes_as_sent,
+    ):
+        assert write(held) == expected
 
 
 def test_lists_opening_with_any_value_and_separators_are_checked_by_the_writers():

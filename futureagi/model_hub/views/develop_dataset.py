@@ -221,6 +221,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetColumnRunsStatusResponseSerializer,
     DatasetColumnsMutationResponseSerializer,
     DatasetCopyResponseSerializer,
+    DatasetDetailsResponseSerializer,
     DatasetListQuerySerializer,
     DatasetListResponseSerializer,
     DatasetNamesResponseSerializer,
@@ -6510,6 +6511,23 @@ class EditDatasetBehaviorView(APIView):
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @validated_request(
+        responses={
+            200: DatasetDetailsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def get(self, request, dataset_id, *args, **kwargs):
+        dataset = get_object_or_404(_request_dataset_queryset(request), id=dataset_id)
+        return self._gm.success_response(
+            {
+                "id": str(dataset.id),
+                "name": dataset.name,
+                "description": dataset.description or "",
+                "tags": list(dataset.tags or []),
+            }
+        )
+
+    @validated_request(
         request_serializer=DatasetBehaviorRequestSerializer,
         responses={
             200: DevelopDatasetMessageResponseSerializer,
@@ -6544,6 +6562,12 @@ class EditDatasetBehaviorView(APIView):
                             get_error_message("DATASET_NAME_EXISTS")
                         )
                     dataset.name = dataset_name
+
+            if "description" in request.validated_data:
+                dataset.description = request.validated_data["description"]
+            if "tags" in request.validated_data:
+                # Drop repeats, keep the order the user gave.
+                dataset.tags = list(dict.fromkeys(request.validated_data["tags"]))
 
             # Get all valid column IDs for this dataset once (for both column_order and column_config validation)
             valid_column_ids = set(
@@ -16893,6 +16917,7 @@ class CompareDatasetsStatsView(APIView):
                 row_ids_set = row_ids_by_value[str(cell.value)]
                 row_ids.extend(list(row_ids_set))
 
+            # With no matched rows the stats cover every row (None, not []).
             match stat_type:
                 case "evaluation":
                     template_ids = UserEvalMetric.objects.filter(
@@ -16916,7 +16941,7 @@ class CompareDatasetsStatsView(APIView):
                                             template,
                                             dataset_id,
                                             None,
-                                            row_ids,  # noqa: B023
+                                            row_ids or None,  # noqa: B023
                                         )
                                     ),
                                     templates,
@@ -16935,7 +16960,9 @@ class CompareDatasetsStatsView(APIView):
 
                     response = {}
                     for id in dataset_ids:
-                        final_data = get_prompt_stats(run_prompters, id, row_ids)
+                        final_data = get_prompt_stats(
+                            run_prompters, id, row_ids or None
+                        )
                         response[id] = final_data
 
                     return self._gm.success_response(response)
