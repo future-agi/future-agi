@@ -328,6 +328,71 @@ this too: save the provider, enabled and with its key, in the gateway under
 the gateway's name for it, also when its key is already in Settings > AI
 Providers.
 
+### Own-key prices: chat models that can draw, 12-hour cache writes, and price refreshes
+
+- A model with a price per output image, such as `gemini-3.1-pro-preview` on
+  Vertex AI, gets a cost for an answer that holds no image. It was recorded
+  as `unpriced`. An image model with a token price, such as
+  `gemini-2.5-flash-image`, gets one too when it answers a chat with text.
+  From a Gemini-format provider this applies on chat, completions, messages
+  and `generateContent`, streamed or not; from another provider, on chat that
+  is not streamed. An answer with an image or a file, a stream from an
+  OpenAI-format provider, and an answer that the gateway passes through
+  unread, such as `/v1/completions` from an OpenAI-format provider, stay
+  `unpriced`: the token price alone could be too low.
+- OpenAI cache writes kept for 12 hours on `/v1/responses` are charged at
+  their own rate, 2.5 times the input price, when the call uses your own key.
+  They were charged at the 30-minute rate.
+- `mistral-large-latest` and `mistral-large` are priced as Mistral Large 4,
+  the model both names serve now: $0.70 per million input tokens, $0.07 for
+  cached ones and $2.10 for output. `mistral-large` was at $2 and $6, so its
+  cost goes down. For `mistral-large-latest` on Mistral itself, the default
+  daily price fetch already gave the new price.
+  A host with no price of its own for these
+  names follows them. If your host serves an older Large model under one, set
+  its price in `model_database.overrides`, with one key for each name that the
+  host serves: `<provider>/mistral-large`, `<provider>/mistral-large-latest`.
+  A key changes that provider only. Give it `pricing` in USD per token
+  (`input_per_token`, `output_per_token`, `cached_input_per_token`) and
+  `capabilities` (`function_calling`, `vision`, `response_schema`). With the
+  price alone, a request for `<provider>/mistral-large` with tools, an image
+  or a JSON schema gets a 400. Full example:
+  <https://docs.futureagi.com/docs/command-center/features/cost-tracking#custom-model-pricing>.
+  The trace collector's bundled price for `mistral/mistral-large-latest`
+  changes too.
+- The platform's own price of `mistral/mistral-large-latest` changes from $0.50
+  and $1.50 to $0.70 and $2.10. Platform features that use this model, such as
+  evaluations, cost more from now on. An experiment row with a cost limit
+  reaches it after fewer tokens. Past charges do not change. A dataset
+  calculates the cost of a run prompt each time it shows it, so past runs on
+  this model show the new price. That is display only.
+- A refresh of the managed providers' models keeps the daily price list, and
+  the daily fetch and a config reload keep the managed models. Each dropped
+  the other's before.
+- An own-key call to a model that a managed provider lists too, under the same
+  provider name, pays the price list's prices, with its cache-write and
+  long-prompt rates. Managed calls keep the managed provider's prices.
+- After `POST /-/modeldb/refresh`, a model the new list prices at zero is
+  still recorded as free. Such a call was recorded as `unpriced`. A config
+  reload keeps the new list, and the next good daily fetch replaces it. Until
+  then `GET /-/model-catalogue/source` answers with the source `refreshed`.
+
+Proof: `TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage`,
+`TestEachListedChatModelPricesATextCall`,
+`TestAnOutputImagePriceNeedsAnAnswerWithNoImage`,
+`TestResponsesChargesCacheWritesByLifetime`,
+`TestBundledPricesMatchTheVendorsPage`, `TestAPriceRefreshKeepsTheOtherLayers`,
+`TestAnOwnKeyCallPaysTheListedPriceOfAManagedModel`,
+`TestAnAdminPriceRefreshStaysAndKeepsWhatIsFree`.
+
+**Who notices:** an organization that calls these models with its own provider
+key. Its recorded cost goes up, except for Mistral Large as described above,
+and that cost counts toward its budgets.
+Platform features that bill from the cost the gateway reports, such as the
+agent evaluator and Falcon chat, follow the new price. An organization that uses
+`mistral/mistral-large-latest` in the platform pays its new price too.
+**What to do:** check the limit of a budget that covers these models.
+
 ### Alerts are sent in the background
 
 - A request no longer waits for the alert channels of the rules it fires. A
@@ -4759,12 +4824,21 @@ neither served nor named is dropped, as before.
 ### Present but switched off
 
 - **Managed models and credits.** The code to serve models with FutureAGI's
-  own upstream keys, hold and settle prepaid credit, and answer 402 is in
-  this release, but nothing turns it on. No shipped config marks a provider
-  `managed: true`. Without one, the managed admin routes answer 404
-  `managed_models_disabled`, and the console offers no managed models (N7).
-  Do not mark a provider `managed: true` in this release: settled
-  managed spend does not reach the billing ledger yet.
+  own upstream keys (via Vercel AI Gateway at 0% default markup), hold and
+  settle prepaid credit, answer 402, drain settled spend into the billing
+  ledger (`drain_managed_settlements_activity`), and reconcile pending holds
+  (`reconcile_managed_reservations_activity`) is in this release, and stays
+  switched off by default. No shipped config marks a provider `managed: true`,
+  and `AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS` is unset by default. Without a
+  managed provider, managed admin routes answer 404 `managed_models_disabled`
+  and the console offers no managed models (N7).
+- **Self-hosted Stripe startup refusal and Redis requirement.** Self-hosted
+  deployments refuse startup (`ImproperlyConfigured`) if `STRIPE_SECRET_KEY`,
+  `WEBHOOK_SECRET_LIVE`, `WEBHOOK_SECRET_TEST`, or `STRIPE_API_BASE` is set
+  without `CLOUD_DEPLOYMENT`. Redis is required for shared budgets, run
+  budgets, and daily admission caps; without it, blocking budgets fail closed
+  with HTTP `503` (`budget_state_unavailable`) and daily cap activation returns
+  HTTP `409` (`admission_cap_ledger_unavailable`).
 - **Managed tools.** `tools.enabled` defaults to false, and a managed tool
   call answers 503 `managed_capability_unavailable`.
 - **Settings that nothing reads yet.** `security.*`,
