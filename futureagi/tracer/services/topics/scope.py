@@ -1440,9 +1440,10 @@ def _org_fitting_hours(
     alone: a read takes whole blocks of rows for each kind of span of each
     service in each run of hours, and a hundred services make that several
     times the rows of the hours asked for. ``EXPLAIN ESTIMATE`` of the read's
-    own statement counts them from the primary key (35 ms), and fewer hours
-    are spread while that is over ORG_SCAN_SLACK budgets: 100M rows a week
-    over 300 kinds and services read 35M of them in 3.6 s, not 85M."""
+    own statement counts them from the primary key (40 ms), and fewer hours
+    are spread while that is over ORG_SCAN_SLACK budgets: of 100M rows a week
+    over 300 kinds and services, 31M are read, in 3 s, not 79M. The newest
+    hours and one other are read whatever they take."""
     hours = _org_hours(held, budget)
     if hours is None:
         return None

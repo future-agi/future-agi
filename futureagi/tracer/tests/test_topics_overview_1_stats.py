@@ -434,16 +434,18 @@ def test_a_body_may_start_reads_later_and_wait_for_them(beside_readers):
     ran = []
 
     def slow():
-        beside_readers.release.wait(0.05)
+        beside_readers.release.wait(10)
         ran.append("slow")
 
     def broken():
+        beside_readers.release.wait(10)
         raise ValueError("bad")
 
     with analytics.beside() as ahead:
         assert beside_readers.readers.free == 2
         # A third finds no reader left: it is not run.
         ahead.start(slow, broken, lambda: ran.append("third"))
+        beside_readers.release.set()
         ahead.wait()
         assert ran == ["slow"]
     assert _until(lambda: beside_readers.readers.free == 2)
