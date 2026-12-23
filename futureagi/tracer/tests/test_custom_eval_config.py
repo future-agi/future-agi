@@ -484,6 +484,129 @@ class TestCustomEvalConfigRequiredMappingKeys:
         config.refresh_from_db()
         assert config.mapping == {"input": "input.value", "output": "output.value"}
 
+    @pytest.fixture
+    def agent_template(self, required_template):
+        """A built-in agent evaluator as it is seeded: inputs required, no
+        custom_eval mark (seed_system_evals)."""
+        required_template.eval_type = "agent"
+        required_template.config = {
+            **required_template.config,
+            "eval_type_id": "AgentEvaluator",
+        }
+        required_template.save(update_fields=["eval_type", "config"])
+        return required_template
+
+    def _create_with_context(
+        self,
+        auth_client,
+        project,
+        template,
+        name,
+        injection,
+        model="turing_large",
+    ):
+        """The task page's create request (TaskConfigPanel.handleEvalAdded)."""
+        return auth_client.post(
+            self.URL,
+            {
+                "project": str(project.id),
+                "eval_template": str(template.id),
+                "name": name,
+                "model": model,
+                "mapping": {},
+                "config": {
+                    "mapping": {},
+                    "run_config": {"model": model, "data_injection": injection},
+                },
+                "error_localizer": False,
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize(
+        "context", ["span_context", "trace_context", "session_context"]
+    )
+    def test_an_agent_that_reads_the_task_row_needs_no_mapping(
+        self, auth_client, project, agent_template, context
+    ):
+        created = self._create_with_context(
+            auth_client, project, agent_template, f"Agent {context}", {context: True}
+        )
+        assert created.status_code == status.HTTP_200_OK, created.content
+        saved = CustomEvalConfig.objects.get(name=f"Agent {context}")
+        assert saved.mapping == {}
+        assert saved.config["run_config"]["data_injection"] == {context: True}
+
+        # The edit form sends the empty mapping back with the changed model.
+        edited = auth_client.patch(
+            f"{self.URL}{saved.id}/",
+            {
+                "eval_template": str(agent_template.id),
+                "model": "turing_small",
+                "mapping": {},
+                "config": {
+                    "mapping": {},
+                    "run_config": {
+                        "model": "turing_small",
+                        "data_injection": {context: True},
+                    },
+                },
+            },
+            format="json",
+        )
+        assert edited.status_code == status.HTTP_200_OK, edited.content
+        saved.refresh_from_db()
+        assert saved.model == "turing_small"
+
+    @pytest.mark.parametrize(
+        "injection", [{"call_context": True}, {"variables_only": True}]
+    )
+    def test_an_agent_without_the_task_row_still_needs_its_mapping(
+        self, auth_client, project, agent_template, injection
+    ):
+        # The evaluator's own default does not count once the config sets one:
+        # the judge runs with the config's.
+        agent_template.config = {
+            **agent_template.config,
+            "data_injection": {"span_context": True},
+        }
+        agent_template.save(update_fields=["config"])
+
+        rejected = self._create_with_context(
+            auth_client, project, agent_template, "Agent Unmapped", injection
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(rejected.json())
+        assert "'input'" in body and "'output'" in body
+        assert not CustomEvalConfig.objects.filter(name="Agent Unmapped").exists()
+
+    def test_an_agent_on_a_decision_model_still_needs_its_mapping(
+        self, auth_client, project, agent_template
+    ):
+        rejected = self._create_with_context(
+            auth_client,
+            project,
+            agent_template,
+            "Agent On A Decision Model",
+            {"trace_context": True},
+            model="decision/openrouter/morph/reflex",
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "'input'" in json.dumps(rejected.json())
+
+    def test_a_context_does_not_exempt_an_evaluator_that_reads_only_its_mapping(
+        self, auth_client, project, required_template
+    ):
+        rejected = self._create_with_context(
+            auth_client,
+            project,
+            required_template,
+            "Not An Agent",
+            {"trace_context": True},
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert not CustomEvalConfig.objects.filter(name="Not An Agent").exists()
+
 
 @pytest.mark.integration
 @pytest.mark.api

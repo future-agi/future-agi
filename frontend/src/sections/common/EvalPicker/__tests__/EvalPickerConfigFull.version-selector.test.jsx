@@ -8,6 +8,7 @@ import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import EvalPickerProvider from "../context/EvalPickerProvider";
 import EvalPickerConfigFull from "../EvalPickerConfigFull";
 import { serializeEvalConfig } from "../serializeEvalConfig";
+import { DEFAULT_VERSION_RUNS_LINE } from "../versionPickHosts";
 
 vi.mock("src/sections/evals/components/DatasetTestMode", () => {
   const M = React.forwardRef((props, _ref) => {
@@ -250,7 +251,7 @@ afterEach(() => {
 });
 
 describe("EvalPickerConfigFull saved-version selector & pin clarity (E735-5)", () => {
-  it.each(["dataset", "task", "simulation", "create-simulate", "experiment"])(
+  it.each(["dataset", "simulation", "create-simulate", "experiment"])(
     "renders an interactive Saved eval version selector, pin clarity badge, and saves chosen version on %s host",
     async (source) => {
       const { onSave } = renderPicker({ source });
@@ -285,7 +286,7 @@ describe("EvalPickerConfigFull saved-version selector & pin clarity (E735-5)", (
       expect(selection.pinned_version_id).toBe("ver-1");
       expect(selection.config.version_pin).toBe("v1");
 
-      if (["task", "simulation", "create-simulate"].includes(source)) {
+      if (["simulation", "create-simulate"].includes(source)) {
         const serialized = serializeEvalConfig(selection);
         expect(serialized.config.version_pin).toBe("v1");
         expect(serialized.config.run_config.version_pin).toBe("v1");
@@ -294,9 +295,34 @@ describe("EvalPickerConfigFull saved-version selector & pin clarity (E735-5)", (
     },
   );
 
-  it("shows explicit Pinned status when reopening a task/dataset binding pinned to V1 and switches back to Auto on Default", async () => {
+  // A task's run reads no picked version, so its drawer offers none, and the
+  // evaluator is added with no version and its current model.
+  it("offers no version on the task host and saves none", async () => {
+    const { onSave } = renderPicker({ source: "task" });
+
+    expect(
+      await screen.findByText(DEFAULT_VERSION_RUNS_LINE),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Saved eval version" }),
+    ).toBeNull();
+    expect(screen.queryByTestId("eval-picker-pin-status")).toBeNull();
+
+    const addBtn = screen.getByRole("button", { name: /Add Evaluation/i });
+    await waitFor(() => expect(addBtn).toBeEnabled());
+    fireEvent.click(addBtn);
+
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    const { config } = serializeEvalConfig(onSave.mock.calls[0][0]);
+    expect(config).not.toHaveProperty("version_pin");
+    expect(config.run_config).not.toHaveProperty("version_pin");
+    expect(config.run_config).not.toHaveProperty("pinned_version_id");
+    expect(config.run_config.model).toBe("gpt-4.1-mini");
+  });
+
+  it("shows explicit Pinned status when reopening a simulation binding pinned to V1 and switches back to Auto on Default", async () => {
     renderPicker({
-      source: "task",
+      source: "simulation",
       evalData: {
         userEvalId: "binding-9",
         config: { run_config: { version_pin: "v1", pinned_version_id: "ver-1" } },

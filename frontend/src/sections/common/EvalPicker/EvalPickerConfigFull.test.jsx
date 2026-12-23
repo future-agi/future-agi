@@ -465,7 +465,9 @@ describe("pinned decision binding hydration", () => {
 
   it("resets to an explicitly chosen version and does not reapply the saved binding on refetch", async () => {
     const evalData = savedBinding();
-    const view = renderConfigFull({ evalData });
+    // A host that runs the picked version; a task offers no choice.
+    const source = "simulation";
+    const view = renderConfigFull({ source, evalData });
     await waitFor(() =>
       expect(screen.getByLabelText("Level 0")).toHaveValue("Authored bad"),
     );
@@ -479,7 +481,7 @@ describe("pinned decision binding hydration", () => {
         usage_count: 3,
       })),
     };
-    view.rerender(configFullTree({ evalData }));
+    view.rerender(configFullTree({ source, evalData }));
     await waitFor(() =>
       expect(screen.getByLabelText("Level 0")).toHaveValue("Version two bad"),
     );

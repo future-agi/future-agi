@@ -12,6 +12,9 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.data_injection import effective_data_injection
+from common.utils.data_injection import normalize as normalize_data_injection
+from evaluations.constants import AGENT_EVALUATOR_TYPE_ID
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
@@ -98,6 +101,28 @@ def _scoped_eval_template(request, eval_template_id):
     return templates.get(id=eval_template_id)
 
 
+# The task contexts with which the agent judge runs without its inputs mapped
+# (AgentEvaluator's own required-input check). Call context is not one of them.
+_AGENT_CONTEXT_FLAGS = ("span_context", "trace_context", "session_context")
+
+
+def _agent_reads_task_context(eval_template, config) -> bool:
+    """Whether the config runs a single agent evaluator with a span, trace or
+    session context on: its judge then takes an unmapped input. A decision
+    model reads only the mapped inputs, so it does not count."""
+    from simulate.services.harness_call_context import runs_on_decision_model
+
+    template_config = eval_template.config or {}
+    if (
+        eval_template.template_type == "composite"
+        or template_config.get("eval_type_id") != AGENT_EVALUATOR_TYPE_ID
+        or runs_on_decision_model(eval_template, config)
+    ):
+        return False
+    flags = normalize_data_injection(effective_data_injection(template_config, config))
+    return any(flags[flag] for flag in _AGENT_CONTEXT_FLAGS)
+
+
 def _missing_required_mapping_error(eval_template, mapping, config):
     """The error naming the template's required inputs that ``mapping`` leaves
     unmapped, or None when every required input is mapped.
@@ -105,11 +130,14 @@ def _missing_required_mapping_error(eval_template, mapping, config):
     Runtime resolves only the keys a config maps, so an unmapped required
     input would never reach the evaluator. Same rule as dataset evals: a
     user-built custom eval (unless composite) and a full-row data injection
-    are exempt, and optional keys may stay unmapped.
+    are exempt, and optional keys may stay unmapped. An agent evaluator that
+    reads the span, trace or session itself is exempt too.
     """
     from model_hub.utils.eval_validators import validate_metric_required_mapping
 
     config = config if isinstance(config, dict) else {}
+    if _agent_reads_task_context(eval_template, config):
+        return None
     binding = SimpleNamespace(
         template=eval_template,
         config={

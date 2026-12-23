@@ -2,7 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { useForm } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -13,6 +13,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { DEFAULT_VERSION_RUNS_LINE } from "src/sections/common/EvalPicker/versionPickHosts";
 import { useCompositeChildrenUnionKeys } from "src/sections/evals/hooks/useCompositeChildrenKeys";
 import { getDefaultTaskValues } from "../../schema";
 import TaskConfigPanel from "../TaskConfigPanel";
@@ -887,4 +888,140 @@ describe("historical task composite mappings", () => {
       ),
     );
   });
+});
+
+// The page's create schema and its edit request leave these values out, so a
+// field for them would promise a limit that is never applied.
+describe("settings the task page does not save", () => {
+  const savedTask = {
+    name: "Saved task",
+    project_id: projectId,
+    run_type: "historical",
+    row_type: "spans",
+    sampling_rate: 100,
+    filters_applied: {},
+    evals_applied: [],
+  };
+
+  it.each([
+    ["a new task", undefined],
+    ["a saved task", savedTask],
+  ])("offers no spend limit, run condition or webhook on %s", (_, task) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TaskForm savedTask={task} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Data to evaluate")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Weekly spend limit/)).toBeNull();
+    expect(screen.queryByText(/Run condition/)).toBeNull();
+    expect(screen.queryByText(/Result webhook/)).toBeNull();
+  });
+});
+
+describe("a task evaluator saved with an earlier version pick", () => {
+  const configId = "00000000-0000-4000-8000-0000000009c1";
+  const version = (number, isDefault, model) => ({
+    id: `00000000-0000-4000-8000-0000000009a${number}`,
+    version_number: number,
+    is_default: isDefault,
+    criteria: `Prompt of version ${number}`,
+    model,
+    config_snapshot: { rule_prompt: `Prompt of version ${number}`, model },
+    created_by_name: "",
+    created_at: "2026-09-01T12:01:02Z",
+  });
+  const runConfig = {
+    model: "picked-model",
+    data_injection: { span_context: true },
+    version_pin: "v1",
+    pinned_version_id: version(1).id,
+  };
+  // One evals_applied row of EvalTaskDetailsEvalSerializer.
+  const pinnedEval = {
+    id: configId,
+    name: "Pinned earlier",
+    template_id: "template-r8",
+    templateId: "template-r8",
+    mapping: {},
+    model: "picked-model",
+    config: { version_pin: "v1", mapping: {}, run_config: runConfig },
+    error_localizer: false,
+    evalType: "agent",
+    templateType: "single",
+    outputType: "pass_fail",
+  };
+
+  afterEach(() => {
+    mocks.versions.data = { versions: [] };
+  });
+
+  // Older evaluators can have saved versions and none marked as the default.
+  it.each([true, false])(
+    "names no pinned version and saves without it (default version marked: %s)",
+    async (hasDefault) => {
+      mocks.parentDetail = {
+        data: {
+          ...mocks.detail.data,
+          eval_type: "agent",
+          instructions: "Grade the span",
+        },
+      };
+      mocks.versions.data = {
+        versions: [
+          version(2, hasDefault, "template-model"),
+          version(1, false, "picked-model"),
+        ],
+      };
+      mocks.patch.mockResolvedValue({
+        data: { status: true, result: { id: configId } },
+      });
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const user = userEvent.setup();
+      render(
+        <QueryClientProvider client={client}>
+          <TaskForm
+            savedTask={{
+              name: "Task with a pick",
+              project_id: projectId,
+              run_type: "historical",
+              row_type: "spans",
+              sampling_rate: 100,
+              filters_applied: {},
+              evals_applied: [pinnedEval],
+            }}
+          />
+        </QueryClientProvider>,
+      );
+      await user.click(screen.getByRole("button", { name: "Edit evaluation" }));
+
+      expect(
+        await screen.findByText(DEFAULT_VERSION_RUNS_LINE),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/pinned ·/i)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("combobox", { name: "Saved eval version" }),
+      ).not.toBeInTheDocument();
+
+      const update = () =>
+        screen.getByRole("button", { name: "Update Evaluation" });
+      await waitFor(() => expect(update()).toBeEnabled());
+      await user.click(update());
+      await waitFor(() =>
+        expect(mocks.patch).toHaveBeenCalledWith(
+          `/configs/${configId}/`,
+          expect.any(Object),
+        ),
+      );
+      const [, body] = mocks.patch.mock.calls[0];
+      expect(body.config).not.toHaveProperty("version_pin");
+      expect(body.config.run_config).not.toHaveProperty("version_pin");
+      expect(body.config.run_config).not.toHaveProperty("pinned_version_id");
+      // The model stays the one the card shows and the runs use.
+      expect(body.model).toBe("picked-model");
+    },
+  );
 });

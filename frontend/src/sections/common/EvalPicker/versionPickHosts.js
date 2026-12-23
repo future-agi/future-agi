@@ -2,16 +2,16 @@ import { isSurfaceShown } from "src/launch/launchSwitch";
 
 // What the picker's version choice does on each host:
 // - "pick": the host saves the picked version and runs it (the dataset,
-//   experiment, optimization, task, and simulation drawers);
-// - "default only": the host sends no version and runs the evaluation's
-//   current settings (the prompt workbench), so the choice names no version
-//   and cannot be changed.
+//   experiment, optimization, and simulation drawers);
+// - "default only": the host runs the evaluation's current settings whatever
+//   is picked (the prompt workbench and tasks, whose runs read no picked
+//   version), so the choice names no version and cannot be changed.
 // Any other source shows no version choice.
 export const VERSION_CHOICE_BY_SOURCE = Object.freeze({
   dataset: "pick",
   experiment: "pick",
   "run-optimization": "pick",
-  task: "pick",
+  task: "default only",
   simulation: "pick",
   "create-simulate": "pick",
   workbench: "default only",

@@ -1,8 +1,8 @@
 // What the picker's version choice does on each host: the dataset,
-// experiment and optimization hosts save a pick and run it; the task,
-// simulation and workbench hosts run the default version, so the choice shows
-// that version only. An experiment's new binding offers no choice while the
-// new experiment pages are off.
+// experiment, optimization and simulation hosts save a pick and run it; the
+// task and workbench hosts run the evaluation's current settings, so there no
+// version can be chosen. An experiment's new binding offers no choice while
+// the new experiment pages are off.
 import { afterEach, describe, expect, it } from "vitest";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import {
@@ -19,7 +19,7 @@ describe("what the version choice does on each picker host", () => {
       dataset: "pick",
       experiment: "pick",
       "run-optimization": "pick",
-      task: "pick",
+      task: "default only",
       simulation: "pick",
       "create-simulate": "pick",
       workbench: "default only",
@@ -29,7 +29,7 @@ describe("what the version choice does on each picker host", () => {
   it.each([
     ["dataset", "pick"],
     ["experiment", "pick"],
-    ["task", "pick"],
+    ["task", "default only"],
     ["simulation", "pick"],
     ["create-simulate", "pick"],
     ["run-optimization", "pick"],
@@ -61,7 +61,7 @@ describe("what the version choice does on each picker host", () => {
     );
     expect(versionChoiceFor("dataset")).toBe("pick");
     expect(versionChoiceFor("run-optimization")).toBe("pick");
-    expect(versionChoiceFor("task")).toBe("pick");
+    expect(versionChoiceFor("task")).toBe("default only");
     expect(versionChoiceFor("simulation")).toBe("pick");
     expect(versionChoiceFor("create-simulate")).toBe("pick");
     expect(versionChoiceFor("workbench")).toBe("default only");

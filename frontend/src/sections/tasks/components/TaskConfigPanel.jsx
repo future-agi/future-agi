@@ -35,8 +35,6 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import TaskSchedulingSection from "./TaskSchedulingSection";
 import TaskSamplingSection from "./task_sampling_section";
-import TaskExecutionFields from "src/sections/common/EvalsTasks/TaskExecutionFields";
-import TaskWebhookFields from "src/sections/common/EvalsTasks/TaskWebhookFields";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { mappingChipLabel } from "src/sections/evals/utils/evalMappingPath";
@@ -59,6 +57,11 @@ const ROW_TYPE_OPTIONS = [
   { value: "traces", label: "Traces", icon: "solar:flow-outline" },
   { value: "sessions", label: "Sessions", icon: "solar:chat-line-outline" },
 ];
+
+// A task's run reads no picked version. One stored by an earlier pick is not
+// handed to the picker, so the drawer never presents it as the one that runs.
+const withoutVersionPick = (value) =>
+  _.omit(value, ["version_pin", "pinned_version_id", "pinnedVersionId"]);
 
 // ── Section Header ──
 const SectionHeader = ({ title, subtitle, action }) => (
@@ -543,10 +546,19 @@ const TaskConfigPanel = ({
 
     const savedErrorLocalizer =
       stored.error_localizer_enabled ?? stored.error_localizer;
-    const existingRunConfig =
-      stored.run_config || stored.config?.run_config || {};
+    const existingRunConfig = withoutVersionPick(
+      stored.run_config || stored.config?.run_config,
+    );
     return {
-      ...stored,
+      ...withoutVersionPick(stored),
+      ...(stored.config && {
+        config: {
+          ...withoutVersionPick(stored.config),
+          ...(stored.config.run_config && {
+            run_config: withoutVersionPick(stored.config.run_config),
+          }),
+        },
+      }),
       id: tplId,
       template_id: tplId,
       templateId: tplId,
@@ -886,9 +898,9 @@ const TaskConfigPanel = ({
                       getValues={getValues}
                     />
                   </Box>
-                  <Divider />
-                  <TaskExecutionFields control={control} />
-                  <TaskWebhookFields control={control} />
+                  {/* The spend limit, run condition and result webhook fields
+                      stay out until this page sends them with the task: a
+                      limit that is never saved stops no spend. */}
                 </>
               )}
             </Box>
