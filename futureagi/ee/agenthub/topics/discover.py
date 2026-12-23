@@ -479,11 +479,15 @@ def choices_of(drafts: list[design.Draft]) -> list[choose.Choice]:
     return choices
 
 
-def _designed(items, context: str, question: str, spend: Spend):
+def _designed(
+    items, context: str, question: str, spend: Spend, chosen_for: set | None = None
+):
     """[(topic node, its subtopic nodes)] of the topics the model designs for
     the items, each holding the items the model sorts into it; None when it
     can't or finds none. An item may be in no topic. A subtopic that takes
-    too few is folded into its topic, a topic that does is given up."""
+    too few is folded into its topic, a topic that does is given up. The keys
+    of the items the model sorted, into a topic or none, are added to
+    ``chosen_for``."""
     by_text: dict[str, list[str]] = {}
     for item in items:
         by_text.setdefault(item.text, []).append(item.key)
@@ -515,6 +519,8 @@ def _designed(items, context: str, question: str, spend: Spend):
         )
         for top, members, subs in folded(drafts, held, design.least(len(items)))
     ]
+    if nodes and chosen_for is not None:
+        chosen_for.update(held.get(None, []), *(top.members for top, _ in nodes))
     return nodes or None
 
 
@@ -594,17 +600,25 @@ def _settled(nodes, by_key: dict, embed_model: str):
 
 
 def _cluster(
-    items, context: str, question: str, spend: Spend, *, basic_only=False, pinned=None
+    items,
+    context: str,
+    question: str,
+    spend: Spend,
+    *,
+    basic_only=False,
+    pinned=None,
+    chosen_for: set | None = None,
 ):
     """([(topic node, its subtopic nodes)], {item key: vector}, embed_model,
     {node id: named_by}) for one lens's items: the topics the model designs
-    for them, else the groups their vectors make."""
+    for them (``chosen_for``: ``_designed``), else the groups their vectors
+    make."""
     vectors, embed_model = _vectors(
         [item.text for item in items], local_only=basic_only, pinned=pinned
     )
     by_key = {item.key: vectors[index] for index, item in enumerate(items)}
     if not basic_only:
-        nodes = _designed(items, context, question, spend)
+        nodes = _designed(items, context, question, spend, chosen_for)
         if nodes is not None:
             named_by = {n.id: MODEL for top, subs in nodes for n in (top, *subs)}
             return nodes, by_key, embed_model, named_by
@@ -713,10 +727,11 @@ def _lens_topics(
     keep=False,
     basic_only=False,
     pinned=None,
+    chosen_for: set | None = None,
 ):
     """(the lens's topics, {unit id: vector} when kept, embed_model). A list
     lens is grouped by its labels; with ``keep`` its answers are embedded
-    too, so its topics get centroids."""
+    too, so its topics get centroids. ``chosen_for``: ``_designed``."""
     vectors: dict = {}
     embed_model = ""
     named_by: dict[str, str] = {}
@@ -748,6 +763,7 @@ def _lens_topics(
             spend,
             basic_only=basic_only,
             pinned=pinned,
+            chosen_for=chosen_for,
         )
     topics = []
     for top, children in nodes:
@@ -805,9 +821,10 @@ def discover(
     each ``{lens, name, description, sessions, outcomes, session_ids,
     subtopics}``. With ``keep`` each topic also says who named it
     (``named_by``), and the result carries ``readings`` ({unit id: the whole
-    reading with its ``reading_mode``}) and ``vectors`` ({lens: {unit id:
-    vector}}). A drawn unit past the organization's retention, or with an
-    unknown arrival under a finite one, is not read.
+    reading with its ``reading_mode``}), ``vectors`` ({lens: {unit id:
+    vector}}) and ``chosen`` ({lens: the unit ids a model sorted, into a
+    topic or none}). A drawn unit past the organization's retention, or with
+    an unknown arrival under a finite one, is not read.
 
     Raises ValueError with no lens to read or for a project that can't be
     found (``PopulationUnavailable``, also a ValueError, when the scope can't
@@ -836,6 +853,7 @@ def discover(
     if keep:
         result["readings"] = {}
         result["vectors"] = {}
+        result["chosen"] = {}
     if not session_ids:
         return result
     loaded = {}
@@ -881,6 +899,7 @@ def discover(
         )
     result["summarised"] = len(readings)
     for lens in resolved:
+        chosen_for: set[str] = set()
         topics, vectors, embed_model = _lens_topics(
             lens,
             readings,
@@ -890,12 +909,14 @@ def discover(
             keep=keep,
             basic_only=basic_only,
             pinned=pinned or (result["embed_model"] if basic_only else None),
+            chosen_for=chosen_for,
         )
         result["topics"].extend(topics)
         if embed_model:
             result["embed_model"] = embed_model
         if keep:
             result["vectors"][lens["id"]] = vectors
+            result["chosen"][lens["id"]] = chosen_for
     if keep:
         result["readings"] = readings
     # Why sampled units were not summarised, by count (never their text):

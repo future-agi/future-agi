@@ -448,6 +448,7 @@ class TestOneTextOneTopic:
             "short": {said: (str(slow.pk), None)}
         }
 
+    @pytest.mark.parametrize("by_the_model", [True, False])
     def test_the_first_sample_counts_as_read_before(
         self,
         project,  # noqa: F811
@@ -455,9 +456,11 @@ class TestOneTextOneTopic:
         world,
         topics,
         monkeypatch,
+        by_the_model,
     ):
         """What turning Topics on read and stored (``enable._write_facts``)
-        is found by the sessions read after it."""
+        is found by the sessions read after it: its reading always, its topic
+        when the model chose it."""
         from tfc.temporal.topics import enable
 
         monkeypatch.setattr(choose, "chat_json", Picker({"reading": "Refunds"}))
@@ -480,10 +483,12 @@ class TestOneTextOneTopic:
             "hash-v1",
             merge_only=False,
             source_data=({}, {}, {}),
+            chosen={"want": {"s1"} if by_the_model else set()},
         )
         _drain(project, "s2")
         assert world.read_calls == ["s1"]
-        assert spots(project)["s2"] == (topics["orders"].pk, None)
+        expected = topics["orders" if by_the_model else "refunds"]
+        assert spots(project)["s2"] == (expected.pk, None)
 
     def test_looking_up_what_was_said_reads_rows_by_their_keys(
         self,
@@ -544,6 +549,34 @@ class TestOneTextOneTopic:
         _drain(project, "s2")
         assert len(picker.batches) == asked
         assert spots(project)["s2"] == (topics["orders"].pk, None)
+
+    @pytest.mark.parametrize("refuses", ["refund", ""])
+    def test_where_only_the_vector_put_an_answer_is_not_remembered(
+        self,
+        project,  # noqa: F811
+        config,  # noqa: F811
+        world,
+        topics,
+        monkeypatch,
+        refuses,
+    ):
+        """The model was down, or left the answer out: the next session that
+        gives it is asked about, and what the model says then is kept."""
+        monkeypatch.setattr(
+            drain.read,
+            "read_unit",
+            lambda unit_text, lenses, **k: (model_reading(lenses), "model"),
+        )
+        monkeypatch.setattr(choose, "chat_json", Picker({}, refuses=refuses))
+        _drain(project, "s1")
+        assert spots(project)["s1"] == (topics["refunds"].pk, None)
+        picker = Picker({"refund": "Orders"})
+        monkeypatch.setattr(choose, "chat_json", picker)
+        _drain(project, "s2")
+        picker.picks = {"refund": "Refunds"}
+        _drain(project, "s3")
+        found = spots(project)
+        assert found["s2"] == found["s3"] == (topics["orders"].pk, None)
 
     def test_a_persons_placement_is_of_that_unit_alone(
         self,

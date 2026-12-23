@@ -690,6 +690,7 @@ def run_enable_discover(input: dict) -> dict:
                 embed_model,
                 merge_only=bool(requested),
                 source_data=source_data,
+                chosen=found.get("chosen"),
             )
             if not local:
                 _charge(organization, project, readings, spend, lens_ids)
@@ -727,10 +728,12 @@ def _write_facts(
     *,
     merge_only: bool,
     source_data: tuple,
+    chosen: dict | None = None,
 ) -> int:
     """A fact per read unit and its assignment per lens. On a new lens of a
     live project (``merge_only``) only that lens's reading and vector are
-    merged into the stored fact."""
+    merged into the stored fact. Where a model put an answer (``chosen``:
+    {lens: the unit ids it sorted}), the next unit that gives it goes too."""
     try:
         from ee.agenthub.topics.choose import statement
         from tracer.services.topics import same, store
@@ -819,7 +822,9 @@ def _write_facts(
                 taxonomy_version=1,
                 ids=same.answer_ids(
                     project, lens_id, statement(lens_readings.get(lens_id))
-                ),
+                )
+                if unit_id in ((chosen or {}).get(lens_id) or ())
+                else (),
             )
     return written
 

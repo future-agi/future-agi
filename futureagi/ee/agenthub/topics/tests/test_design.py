@@ -203,6 +203,19 @@ def test_the_sample_is_sorted_by_the_rule_later_sessions_are(world, monkeypatch)
     assert _ids(want) == [sid for sid in SESSION_IDS[:500] if sid not in between]
 
 
+def test_a_sample_says_which_sessions_the_model_sorted(world, monkeypatch):
+    """Into a topic or none; where their vectors put them it says nothing."""
+    grouped = _run(lenses=["want"], keep=True)
+    assert grouped["topics"] and grouped["chosen"] == {"want": set()}
+
+    designs(monkeypatch, [ORDERS, ACCOUNT], [])
+    designed = _run(lenses=["want"], keep=True)
+
+    in_topics = set(_ids(_lens(designed, "want")))
+    assert len(in_topics) == 375
+    assert designed["chosen"] == {"want": set(SESSION_IDS[:500])}
+
+
 # ─── One text, one reading ───────────────────────────────────────────────────
 def test_sessions_with_the_same_text_are_read_once(world, monkeypatch):
     def load(project_id, session_ids, **kwargs):

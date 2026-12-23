@@ -412,9 +412,11 @@ def assign_fact(
             distance=distance,
             assigned_by=CENTROID,
             taxonomy_version=version,
-            # Found again by the next unit that gives this answer.
+            # Found again by the next unit that gives this answer, when a model
+            # said where it goes. Where only its vector did, that unit is
+            # asked about.
             ids=same.answer_ids(project, lens_id, choose.statement(reading))
-            if part
+            if part and choice is not None
             else (),
         )
         placed[lens_id] = topic_id
