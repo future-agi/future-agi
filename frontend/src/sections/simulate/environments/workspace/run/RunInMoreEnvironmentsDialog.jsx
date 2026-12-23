@@ -97,10 +97,19 @@ function readPendingSubmission(envId) {
  *   open: boolean;
  *   onClose: () => void;
  *   anchorEl?: HTMLElement | null;
- *   env: Record<string, any>;
+ *   env: {
+ *     id?: string,
+ *     name?: string | null,
+ *     agentVersion?: { id?: string | null, version_number?: number | null } | null,
+ *     testSubject?: { id?: string | null, active_version?: string | null } | null,
+ *     versioning?: { enabled?: boolean } | null,
+ *   };
  *   trials?: number;
  *   agentVersionId?: string | null;
- *   onGroupStarted?: (outcome: any, firstRunUrl: string) => void;
+ *   onGroupStarted?: (
+ *     outcome: ReturnType<typeof summarizeRunGroupCreateResponse>,
+ *     firstRunUrl: string,
+ *   ) => void;
  * }} props
  */
 export default function RunInMoreEnvironmentsDialog(props) {

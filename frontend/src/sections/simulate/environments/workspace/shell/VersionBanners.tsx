@@ -1,10 +1,8 @@
-import type { ComponentProps, ComponentType, ReactNode } from "react";
-
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { BUILD_STATUS } from "../../myEnvironments.constants";
 import AgentMoveBanner from "../AgentMoveBanner";
 import ContinueFixingBanner from "../ContinueFixingBanner";
-import VersionBarJs from "../VersionBar";
+import VersionBar from "../VersionBar";
 import WorkspaceDraftBar from "../drafts/WorkspaceDraftBar";
 import useWorkspaceTab, {
   AGENT_VERSIONS_PARAM,
@@ -14,11 +12,6 @@ import type {
   WorkspaceEnv,
   WorkspaceEnvState,
 } from "./workspaceShell.types";
-
-// Its `action = null` default reads as the type `null` from here.
-const VersionBar = VersionBarJs as unknown as ComponentType<
-  Omit<ComponentProps<typeof VersionBarJs>, "action"> & { action: ReactNode }
->;
 
 interface VersionBannersProps {
   env: WorkspaceEnv;
@@ -47,7 +40,7 @@ export default function VersionBanners({
         env={env}
         envState={envState}
         building={env.buildStatus === BUILD_STATUS.BUILDING}
-        onHistory={(kind: string) => setTab("versions", { kind })}
+        onHistory={(kind) => setTab("versions", { kind })}
         action={
           <WorkspaceDraftBar
             env={env}

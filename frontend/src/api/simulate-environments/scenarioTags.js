@@ -31,9 +31,14 @@ export const environmentTagsKey = (envId) => [
 
 const unwrap = (data) => data?.result ?? data;
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {{ enabled?: boolean }} [options]
+ */
 export function useEnvironmentTags(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: environmentTagsKey(envId),
+    /** @returns {Promise<string[]>} */
     queryFn: async ({ signal }) =>
       unwrap((await axios.get(tagsPath(envId), { signal })).data)?.tags ?? [],
     enabled: Boolean(envId) && enabled,
@@ -54,10 +59,15 @@ function useRefreshAfterTagging(envId) {
     ]);
 }
 
+/** @param {string} envId */
 export function useSetScenarioTags(envId) {
   const refresh = useRefreshAfterTagging(envId);
   return useMutation({
     meta: { errorHandled: true },
+    /**
+     * @param {{ scenarioKey: string, tags: string[] }} change
+     * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioTagsResultApi>}
+     */
     mutationFn: async ({ scenarioKey, tags }) =>
       unwrap(
         (await axios.put(scenarioTagsPath(envId, scenarioKey), { tags })).data,
@@ -66,10 +76,15 @@ export function useSetScenarioTags(envId) {
   });
 }
 
+/** @param {string} envId */
 export function useChangeScenarioTags(envId) {
   const refresh = useRefreshAfterTagging(envId);
   return useMutation({
     meta: { errorHandled: true },
+    /**
+     * @param {{ scenarioKeys: string[], add?: string[], remove?: string[] }} change
+     * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioTagsChangeResultApi>}
+     */
     mutationFn: async ({ scenarioKeys, add = [], remove = [] }) =>
       unwrap(
         (

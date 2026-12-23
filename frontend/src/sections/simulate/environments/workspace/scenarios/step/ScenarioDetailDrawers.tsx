@@ -1,13 +1,7 @@
-import {
-  useMemo,
-  type ComponentProps,
-  type ComponentType,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { useMemo, type Dispatch, type SetStateAction } from "react";
 import { useSnackbar } from "notistack";
 import { refusalText } from "../../evals/refusalText";
-import ScenarioDrawerJs from "../ScenarioDrawer";
+import ScenarioDrawer from "../ScenarioDrawer";
 import ScenarioEditor from "../ScenarioEditor";
 import type { ScenarioAccess } from "./scenarioAccess";
 import useScenarioToasts from "./useScenarioToasts";
@@ -15,17 +9,9 @@ import type {
   AmendBody,
   AmendScenarios,
   ScenarioEnv,
-  ScenarioLifecycle,
   ScenarioPage,
   ScenarioRow,
 } from "./scenariosStep.types";
-
-// Its `worldSurface = null` default reads as the type `null` from here.
-const ScenarioDrawer = ScenarioDrawerJs as unknown as ComponentType<
-  Omit<ComponentProps<typeof ScenarioDrawerJs>, "worldSurface"> & {
-    worldSurface: object | null;
-  }
->;
 
 interface ScenarioDetailDrawersProps {
   env: ScenarioEnv;
@@ -93,20 +79,20 @@ export default function ScenarioDetailDrawers({
         envId={env?.id}
         worldSurface={env?.worldSurface || null}
         isBenchmark={isBenchmark}
-        onLifecycleChange={(lifecycle: ScenarioLifecycle | null) =>
+        onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,
           )
         }
         row={drawerRow}
         onClose={() => setOpenRow(null)}
-        onEdit={(row: ScenarioRow) => {
+        onEdit={(row) => {
           setOpenRow(null);
           setEditing(row);
         }}
         onRemove={
           !editLocked
-            ? (id: string) => {
+            ? (id) => {
                 setOpenRow(null);
                 onRemove(id);
               }

@@ -6,21 +6,11 @@ import {
   LIVE_RUN_PLAN_COPY,
   READINESS_LINE_STATUS,
   READINESS_LINE_STATUS_ROLE,
-  formatExecutionLimits as formatExecutionLimitsJs,
+  formatExecutionLimits,
 } from "../liveRunPlan.constants";
+import type { ExecutionLimits } from "../liveRunPlan.constants";
 import { askedScenarioCount, conversationsCount } from "./runCounts";
 import type { ReadyView, RunEnv, RunPlan, RunScope } from "./runDialog.types";
-
-type LimitOverrides = {
-  callTimeoutSeconds?: number | null;
-  maxTurns?: number | null;
-  jobMaxDurationSeconds?: number | null;
-};
-
-// Its `= null` defaults read as the type `null` from here.
-const formatExecutionLimits = formatExecutionLimitsJs as unknown as (
-  limits: LimitOverrides,
-) => string | null;
 
 /** Why the run can't start, and how many scenarios that holds back when the held-back box above doesn't say. */
 export function RunHoldSummary({
@@ -174,7 +164,7 @@ export function RunSizeRows({
   // The ones the run makes: a benchmark release's own, else the same.
   shownTrials: number;
   env?: RunEnv;
-  executionLimits: LimitOverrides | null;
+  executionLimits: ExecutionLimits | null;
 }) {
   const conversations = conversationsCount(scope, {
     held,

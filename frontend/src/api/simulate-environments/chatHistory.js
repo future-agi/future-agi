@@ -3,7 +3,7 @@
 // the messages around one far back (`around`), apart from the rest until the
 // two touch.
 import { useCallback, useMemo, useRef } from "react";
-import { isEqual } from "lodash";
+import isEqual from "lodash/isEqual";
 import {
   replaceEqualDeep,
   useMutation,

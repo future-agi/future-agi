@@ -4,8 +4,11 @@ import {
   VALIDATE_KEYS_MAX,
 } from "src/api/simulate-environments/scenarios";
 import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
+import {
+  useBulkArchiveScenarios,
+  useValidateScenarios,
+} from "src/api/simulate-environments/scenariosHooks";
 import { LIFECYCLE_COPY, isArchived } from "../scenarios.constants";
-import { useBulkArchiveScenarios, useValidateScenarios } from "./scenarioApi";
 import useScenarioToasts from "./useScenarioToasts";
 import type { ScenarioSuites } from "./useScenarioSuites";
 import type {

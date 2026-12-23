@@ -11,44 +11,13 @@ import {
   DESIGN_STATE,
   SOURCE_REVIEW_STAGES,
 } from "../../myEnvironments.constants";
-import useDesignReviewControllerJs from "../designReview/useDesignReviewController";
-import { resolveSourceReviewState as resolveSourceReviewStateJs } from "../designReview/designReview.utils";
+import useDesignReviewController from "../designReview/useDesignReviewController";
+import { resolveSourceReviewState } from "../designReview/designReview.utils";
 import type {
-  JobSourceReview,
-  ReviewSource,
+  ReviewedSources,
   WorkspaceEnv,
   WorkspaceJobMetadata,
 } from "./workspaceShell.types";
-
-interface ReviewedSources {
-  reviewId?: string | null;
-  items: ReviewSource[];
-}
-
-export interface SourceReviewState {
-  runBlockedReason?: string;
-  chatEmptyMessage?: string;
-  chatFrozenReason?: string;
-}
-
-// Their `= null` defaults read as the type `null` from here.
-const useDesignReviewController =
-  useDesignReviewControllerJs as unknown as (options: {
-    envId: string;
-    sources: ReviewedSources | null;
-    jobSourceReview?: JobSourceReview | null;
-    jobStage?: string;
-    enabled: boolean;
-    onSourceSettled: () => void;
-  }) => ReturnType<typeof useDesignReviewControllerJs>;
-const resolveSourceReviewState =
-  resolveSourceReviewStateJs as unknown as (options: {
-    sourceReview?: object;
-    sourceLoadFailed: boolean;
-    jobSourceReview?: JobSourceReview | null;
-    jobStage?: string;
-    panelState: { reviewId?: string } | null;
-  }) => SourceReviewState;
 
 interface SourceReviewStageOptions {
   envId: string;

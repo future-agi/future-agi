@@ -72,6 +72,47 @@ function toWorldSlug(value) {
   return /^[a-z][a-z0-9_]*$/.test(slug) ? slug : undefined;
 }
 
+/**
+ * @typedef {object} WorkspacePanelsEnv
+ * @property {string} [agentType]
+ * @property {string} [surface]
+ * @property {{ runTestId?: string, testExecutionId?: string } | null} [platform]
+ * @property {{ available?: boolean } | null} [upstreamUpdate]
+ * @property {"edit" | "list" | null} [actorsTab]
+ * @property {string} [adaptationJobId]
+ */
+
+/**
+ * @typedef {object} WorkspacePanelsProps
+ * @property {import("./shell/workspaceShell.types").WorkspaceEnv & WorkspacePanelsEnv} env
+ * @property {import("./shell/workspaceShell.types").WorkspaceEnvState} envState
+ * @property {import("./shell/workspaceShell.types").WorkspaceEnvState} [serverEnvState]
+ * @property {(changes: object) => void} [patch]
+ * @property {string} [tab]
+ * @property {(tab: string, params?: Record<string, string>, options?: { replace?: boolean }) => void} onTabChange
+ * @property {boolean} [locked]
+ * @property {boolean} [backed]
+ * @property {() => void} [onFork]
+ * @property {boolean} [buildMode]
+ * @property {Record<string, { id?: string, title?: string }[]>} [gapsByTab]
+ * @property {{ scenarios?: number, evals?: number } | null} [counts]
+ * @property {object | null} [overviewCounts]
+ * @property {object | null} [overviewWorld]
+ * @property {object | null} [graphData]
+ * @property {(ids: string[] | undefined, trials: number, options?: object) => void} [onStartRun]
+ * @property {boolean} [runDialogOpen]
+ * @property {{ keys?: string[], exclude?: string[] } | null} [runPlan]
+ * @property {boolean} [trialsInPlan]
+ * @property {(keys?: string[], excluded?: string[]) => void} [onRunPlanKeysChange]
+ * @property {boolean} [canRun]
+ * @property {string} [runBlockedReason]
+ * @property {{ send: import("./shell/workspaceShell.types").WorkspaceChat["send"], busy: boolean, live: boolean } | null} [contractChat]
+ * @property {object[]} [contractScenarios]
+ * @property {import("./shell/workspaceShell.types").TabWaits} [tabWaits]
+ * @property {boolean} [rlTraining]
+ */
+
+/** @param {WorkspacePanelsProps} props */
 export default function WorkspacePanels({
   env,
   // The client store as the workspace holds it — what every panel reads.

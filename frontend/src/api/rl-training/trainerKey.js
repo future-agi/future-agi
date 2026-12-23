@@ -5,8 +5,20 @@ import {
 } from "src/api/simulate-environments/rlAccess";
 import { rlTrainingKeys } from "./keys";
 
-// Each call adds a key; older ones stay enabled. mutate({ scope: "workspace" | "environment" }).
-// rl-access sends the key there is (trainer_key), so it is read again after a create.
+/**
+ * Each call adds a key; older ones stay enabled. rl-access sends the key there is
+ * (trainer_key), so it is read again after a create.
+ *
+ * @param {string} envId
+ * @param {Omit<
+ *   import("@tanstack/react-query").UseMutationOptions<
+ *     { apiKey?: string, secretKey?: string },
+ *     Error,
+ *     { scope?: "workspace" | "environment" }
+ *   >,
+ *   "mutationFn" | "meta"
+ * >} [options]
+ */
 export const useCreateTrainerKey = (envId, options = {}) => {
   const queryClient = useQueryClient();
   return useMutation({

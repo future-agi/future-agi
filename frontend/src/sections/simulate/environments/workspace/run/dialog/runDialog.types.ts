@@ -24,10 +24,17 @@ export type RunEnv = {
   id?: string;
   composition?: object;
   agentType?: string;
-  endConditions?: { max_duration_seconds?: number; max_turns?: number };
-  versioning?: { enabled?: boolean };
-  testSubject?: { name?: string };
-  benchmarkRelease?: { testOnly?: boolean };
+  endConditions?: {
+    max_duration_seconds?: number | null;
+    max_turns?: number | null;
+  } | null;
+  versioning?: { enabled?: boolean } | null;
+  testSubject?: { id?: string | null; name?: string } | null;
+  benchmarkRelease?: {
+    isLocked?: boolean;
+    testOnly?: boolean;
+    repeats?: number | null;
+  } | null;
 };
 
 export type RunPlan = HarnessRunPlanApi;

@@ -1,19 +1,8 @@
-import type { ComponentProps, ComponentType } from "react";
-
 import { useHarnessRunReport } from "src/api/harness/releases";
-import OfficialBenchmarkScoreCardJs from "../OfficialBenchmarkScoreCard";
+import OfficialBenchmarkScoreCard from "../OfficialBenchmarkScoreCard";
 import type { RunPageEnv } from "./runPage.types";
 
 type Release = RunPageEnv["benchmarkRelease"];
-
-// Its `release = null` default reads as the type `null` from here.
-const OfficialBenchmarkScoreCard =
-  OfficialBenchmarkScoreCardJs as unknown as ComponentType<
-    Pick<
-      ComponentProps<typeof OfficialBenchmarkScoreCardJs>,
-      "officialScore" | "sx"
-    > & { release?: Release }
-  >;
 
 export default function BenchmarkRunOfficialScore({
   envId,

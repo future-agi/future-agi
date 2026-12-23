@@ -1,13 +1,9 @@
-import type { ComponentProps, ComponentType } from "react";
 import { Box } from "@mui/material";
 
 import { designOf } from "src/api/simulate-environments/environment";
 import { firstErrorOf } from "src/sections/simulate/components/logs";
 import { paths } from "src/routes/paths";
-import type {
-  CapacityQueueApi,
-  HarnessEnvironmentDetailApi,
-} from "src/generated/api-contracts/api.schemas";
+import type { HarnessEnvironmentDetailApi } from "src/generated/api-contracts/api.schemas";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import {
   BUILD_AGENT_TYPE_PARAM,
@@ -15,9 +11,9 @@ import {
   REPLACES_PARAM,
 } from "../../buildDrawer/buildDraft";
 import { hostedWayFor } from "../../hostedPlatforms";
-import BuildStoppedStripJs from "../BuildStoppedStrip";
+import BuildStoppedStrip from "../BuildStoppedStrip";
 import { HELD_FOR_CHECK_STAGE } from "../buildSteps";
-import BuildStripJs from "../designReview/BuildStrip";
+import BuildStrip from "../designReview/BuildStrip";
 import ReviewSources from "../designReview/ReviewSources";
 import type { BuildLogs } from "./useBuildLogs";
 import type { BuildSteps } from "./useBuildSteps";
@@ -28,23 +24,6 @@ import type {
   WorkspaceJob,
   WorkspaceJobMetadata,
 } from "./workspaceShell.types";
-
-// Their `= null` defaults read as the type `null` from here.
-const BuildStrip = BuildStripJs as unknown as ComponentType<
-  Omit<ComponentProps<typeof BuildStripJs>, "capacityQueue"> & {
-    capacityQueue: CapacityQueueApi | null;
-  }
->;
-const BuildStoppedStrip = BuildStoppedStripJs as unknown as ComponentType<
-  Omit<
-    ComponentProps<typeof BuildStoppedStripJs>,
-    "onRetry" | "buildLog" | "newerOffer" | "newBuildHref"
-  > & {
-    buildLog: BuildLogs["buildLog"];
-    newerOffer: BuildSteps["newerOffer"];
-    newBuildHref: string | null;
-  }
->;
 
 interface BuildStatusStripsProps {
   envId: string;

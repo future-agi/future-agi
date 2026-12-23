@@ -7,7 +7,10 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import { refreshAfterRunStart } from "src/api/simulate-environments/runs";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
-import { getRunByIdempotencyKey } from "src/api/simulate-environments/harnessEnvironments";
+import {
+  getRunByIdempotencyKey,
+  runHarnessEnvironment,
+} from "src/api/simulate-environments/harnessEnvironments";
 import { environmentVersionsKey } from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
 import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
@@ -21,19 +24,16 @@ import {
 import { RUN_SUBMIT_OUTCOME } from "../run/liveRunPlan.constants";
 import {
   captureUnconfirmedSubmissionScope,
-  isSameUnconfirmedSubmissionScope,
-  subscribeUnconfirmedSubmissionStore,
-} from "../run/unconfirmedSubmissionStore";
-import resolveScenarioSelection from "../scenarios/resolveScenarioSelection";
-import {
   clearSubmissionInFlight,
   clearUnconfirmedSubmission,
+  isSameUnconfirmedSubmissionScope,
   isSubmissionInFlight,
   markSubmissionInFlight,
   readUnconfirmedSubmission,
-  runHarnessEnvironment,
+  subscribeUnconfirmedSubmissionStore,
   writeUnconfirmedSubmission,
-} from "./runSubmissionApi";
+} from "../run/unconfirmedSubmissionStore";
+import resolveScenarioSelection from "../scenarios/resolveScenarioSelection";
 import type {
   RunRequest,
   SubmissionScope,

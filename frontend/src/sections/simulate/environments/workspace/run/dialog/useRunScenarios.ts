@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
+import {
+  useRunPlan,
+  useSuiteMembersPage,
+} from "src/api/simulate-environments/versions";
 import type { HarnessSuiteMemberApi } from "src/generated/api-contracts/api.schemas";
 import useRunPick from "../useRunPick";
 import type { RunEnv, ScenarioRequest, Split } from "./runDialog.types";
-import { useRunPlan, useSuiteMembersPage } from "./runPlanApi";
 import type useRunVersions from "./useRunVersions";
 
 /**

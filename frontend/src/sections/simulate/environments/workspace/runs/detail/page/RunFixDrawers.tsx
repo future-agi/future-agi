@@ -1,17 +1,8 @@
-import type { ComponentProps, ComponentType } from "react";
-
 import LaunchFixDialog from "../../../improvements/LaunchFixDialog";
 import CodingAgentBriefDrawer from "../fixmyagent/CodingAgentBriefDrawer";
-import FixMyAgentDrawerJs from "../fixmyagent/FixMyAgentDrawer";
+import FixMyAgentDrawer from "../fixmyagent/FixMyAgentDrawer";
 import type { RunIdentity, RunPageEnv, RunStats } from "./runPage.types";
 import type { RunFix } from "./useRunFix";
-
-// Its `evalsUpdatedAt = null` default reads as the type `null` from here.
-const FixMyAgentDrawer = FixMyAgentDrawerJs as unknown as ComponentType<
-  Omit<ComponentProps<typeof FixMyAgentDrawerJs>, "evalsUpdatedAt"> & {
-    evalsUpdatedAt: string | null;
-  }
->;
 
 interface RunFixDrawersProps {
   fix: RunFix;
@@ -46,7 +37,7 @@ export default function RunFixDrawers({
         diagnosisOnly={fix.diagnosisOnly}
         evalsUpdatedAt={identity?.evalsUpdatedAt ?? null}
         onLaunch={fix.launchFromDiagnosis}
-        onViewCalls={(callExecutionIds: string[]) => {
+        onViewCalls={(callExecutionIds) => {
           fix.closeDebug();
           onOpenCallsWith({ callExecutionId: callExecutionIds });
         }}

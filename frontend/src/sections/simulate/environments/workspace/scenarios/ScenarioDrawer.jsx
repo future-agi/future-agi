@@ -211,6 +211,24 @@ ConnectedDrawerMoreMenu.propTypes = {
   onClose: PropTypes.func,
 };
 
+/**
+ * @typedef {object} ScenarioDrawerProps
+ * @property {string} [envId]
+ * @property {object | null} [worldSurface]
+ * @property {boolean} [isBenchmark]
+ * @property {import("./step/scenariosStep.types").ScenarioRow | null} [row]
+ * @property {() => void} onClose
+ * @property {(row: import("./step/scenariosStep.types").ScenarioRow) => void} [onEdit]
+ * @property {(id: string) => void} [onRemove]
+ * @property {(row: import("./step/scenariosStep.types").ScenarioRow) => void} [onToggleMustPass]
+ * @property {boolean} [mustPassDisabled]
+ * @property {boolean} [locked]
+ * @property {boolean} [versioned]
+ * @property {boolean} [testConditions]
+ * @property {(lifecycle: import("./step/scenariosStep.types").ScenarioLifecycle | null) => void} [onLifecycleChange]
+ */
+
+/** @param {ScenarioDrawerProps} props */
 export default function ScenarioDrawer({
   envId,
   worldSurface = null,
@@ -679,7 +697,9 @@ function ScenarioSheet({
 
   return (
     <Stack spacing={2.5} sx={{ px: 2.5, py: 2.25, "& .sd-val": VAL_SX }}>
-      {showSummary && <ScenarioDrawerSummary row={row} isBenchmark={isBenchmark} />}
+      {showSummary && (
+        <ScenarioDrawerSummary row={row} isBenchmark={isBenchmark} />
+      )}
       {envId && row.scenarioKey && (
         <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
       )}
@@ -720,9 +740,7 @@ function ScenarioSheet({
             </SheetCard>
           )}
           {markedRows.length > 0 && (
-            <SheetCard title="Hidden · how it's marked">
-              {markedRows}
-            </SheetCard>
+            <SheetCard title="Hidden · how it's marked">{markedRows}</SheetCard>
           )}
         </Stack>
       )}
@@ -763,7 +781,10 @@ function ScenarioSheet({
                     ))}
                   </Stack>
                 ) : (
-                  <Typography className="sd-val" sx={{ color: "text.secondary" }}>
+                  <Typography
+                    className="sd-val"
+                    sx={{ color: "text.secondary" }}
+                  >
                     {row.suite || "Not in a suite"}
                   </Typography>
                 )}

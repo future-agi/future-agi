@@ -63,10 +63,65 @@ const LIVE_SX = { transition: "opacity 150ms", "&:empty": { display: "none" } };
 const DIMMED_SX = { ...LIVE_SX, opacity: 0.5 };
 
 /**
+ * @callback RunDialogSubmit
+ * @param {import("./dialog/runDialog.types").VersionPicks} picks
+ * @param {string[] | undefined} scenarioIds
+ * @param {import("./dialog/runDialog.types").VersionPicks} resolvedPicks
+ * @param {string | null} seed
+ * @param {import("./dialog/runDialog.types").Split | null} split
+ * @param {string[] | undefined} leftOut
+ * @param {number} [trials]
+ * @param {number | null} [maxCredits]
+ * @param {string} [personaId]
+ * @returns {void}
+ */
+
+/**
+ * @typedef {object} RunDialogProps
+ * @property {boolean} [open]
+ * @property {import("./dialog/runDialog.types").RunEnv} [env]
+ * @property {string[]} [scenarioIds]
+ * @property {string[]} [excludeIds]
+ * @property {string[]} [unscorableKeys]
+ * @property {number} [trials]
+ * @property {(trials: number) => void} [onTrialsChange]
+ * @property {(keys?: string[], excluded?: string[]) => void} [onScenarioIdsChange]
+ * @property {import("../shell/workspaceShell.types").AppliedEvaluation[]} [evaluations]
+ * @property {object[]} [suggestedEvaluations]
+ * @property {() => void} [onViewWorkers]
+ * @property {import("./dialog/runDialog.types").InitialPicks} [initialPicks]
+ * @property {string | null} [initialSeed]
+ * @property {number | string | null} [initialMaxCredits]
+ * @property {string | null} [initialPersonaId]
+ * @property {string | null} [initialPersonaName]
+ * @property {() => void} [onClose]
+ * @property {() => void} [onOpenAgentVersions]
+ * @property {() => void} [onGoToChat]
+ * @property {() => void} [onReviewChanges]
+ * @property {RunDialogSubmit} [onSubmit]
+ * @property {boolean} [submitting]
+ * @property {import("./dialog/runDialog.types").RunError | null} [error]
+ * @property {import("./unconfirmedSubmissionStore").UnconfirmedSubmission | null} [submitOutcome]
+ * @property {(idempotencyKey: string) => void} [onFindSubmittedRun]
+ * @property {boolean} [findingSubmittedRun]
+ * @property {{ statusCode?: number } | null} [findSubmittedRunError]
+ * @property {() => void} [onOpenRunsTab]
+ * @property {boolean} [canEdit]
+ * @property {boolean} [liveViewEnabled]
+ * @property {import("./liveRunPlan.constants").ExecutionLimits | null} [executionLimits]
+ * @property {number} [request]
+ * @property {boolean} [collapsed]
+ * @property {(collapsed: boolean) => void} [onCollapsedChange]
+ * @property {boolean} [overBeside]
+ */
+
+/**
  * Pick the agent, environment and scenario versions a run uses, see what to
  * watch out for, and start it with the versions shown here. While the server
  * offers Fix, what isn't ready can be sent to the builder chat from here. When
  * the picked pair is locked, the run can take its train or test split.
+ *
+ * @param {RunDialogProps} props
  */
 export default function RunDialog({
   open,

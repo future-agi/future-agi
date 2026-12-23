@@ -49,6 +49,33 @@ const countMessages = (turns) =>
   );
 
 /**
+ * @typedef {object} BuilderConsoleProps
+ * @property {object[]} [turns]
+ * @property {boolean} [running]
+ * @property {(text: string, files?: File[], policyFiles?: File[], knowledge?: object[]) => void} [onSend]
+ * @property {() => void} [onStop]
+ * @property {boolean} [canStop]
+ * @property {boolean} [working]
+ * @property {boolean} [stopping]
+ * @property {import("react").ReactNode} [preComposer]
+ * @property {string} [emptyMessage]
+ * @property {boolean} [frozen]
+ * @property {string} [frozenReason]
+ * @property {boolean} [unavailable]
+ * @property {string} [initialDraft]
+ * @property {(draft: string) => void} [onDraftChange]
+ * @property {boolean} [answerWithOptions]
+ * @property {boolean} [canAttach]
+ * @property {string} [attachHold]
+ * @property {boolean} [canChooseFilePurpose]
+ * @property {object} [sourceMenu]
+ * @property {() => void} [onCollapse]
+ * @property {import("react").Ref<HTMLButtonElement>} [collapseRef]
+ * @property {import("react").MutableRefObject<{ show: (messageId: string) => void } | null>} [scrollRef]
+ * @property {boolean} [active]
+ */
+
+/**
  * The console, as a chat.
  *
  * Read like a conversation rather than a log: a measured column, the user's own
@@ -75,6 +102,8 @@ const countMessages = (turns) =>
  *
  * Scrolling up stops the list following new events, so the user keeps their
  * place; a bar above the composer shows work continuing or a new message.
+ *
+ * @param {BuilderConsoleProps} props
  */
 export default function BuilderConsole({
   turns,

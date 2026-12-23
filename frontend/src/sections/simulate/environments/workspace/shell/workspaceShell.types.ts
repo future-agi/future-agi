@@ -60,6 +60,12 @@ export interface ReviewSource {
   purpose?: string;
 }
 
+/** The files a design review reads, with the review they came in. */
+export interface ReviewedSources {
+  reviewId?: string | null;
+  items: ReviewSource[];
+}
+
 export interface JobSourceReview {
   id?: string;
   state?: string;

@@ -4,7 +4,7 @@ import type { NamedSuite } from "src/api/simulate-environments/namedSuites";
 import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
 import GroupsBar from "../GroupsBar";
 import { isArchived } from "../scenarios.constants";
-import { resolveScenarioSelection } from "./scenarioApi";
+import resolveScenarioSelection from "../resolveScenarioSelection";
 import type { ScenarioFilterState } from "./useScenarioFilters";
 import type { ScenarioSuites } from "./useScenarioSuites";
 import type {

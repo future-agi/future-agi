@@ -30,6 +30,7 @@ import {
 } from "./sources.constants";
 import { BUILD_FILES_ACCEPT } from "../../buildDrawer/forms/shared/buildFiles";
 
+/** @param {import("../../buildEnvironment/console/BuilderConsole").BuilderConsoleProps & { envId: string, onSend: (text: string) => void }} props */
 export default function SourceBuilderConsole({
   envId,
   turns = [],
@@ -191,7 +192,8 @@ export default function SourceBuilderConsole({
           {state.error}
           <Stack direction="row" spacing={0.5} sx={{ mt: 0.5 }}>
             {state.kbFileMissing ? (
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 onClick={() => {
                   pending.current = null;
@@ -227,7 +229,11 @@ export default function SourceBuilderConsole({
       reviewId === id ? (
         editor(id)
       ) : (
-        <Button variant="outlined" disabled={Boolean(reviewId)} onClick={() => setReviewId(id)}>
+        <Button
+          variant="outlined"
+          disabled={Boolean(reviewId)}
+          onClick={() => setReviewId(id)}
+        >
           View attached source review
         </Button>
       );

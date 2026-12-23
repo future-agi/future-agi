@@ -1,4 +1,4 @@
-import type { ComponentProps, ComponentType } from "react";
+import type { ComponentProps } from "react";
 import { useNavigate } from "react-router-dom";
 import { Box } from "@mui/material";
 
@@ -9,10 +9,10 @@ import {
 } from "src/api/simulate-environments/environment";
 import BuildingStage from "../../buildEnvironment/building/BuildingStage";
 import type { useBuildProgress } from "../../buildEnvironment/buildProgress";
-import DesignWorkspaceJs from "../../design/DesignWorkspace";
+import DesignWorkspace from "../../design/DesignWorkspace";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { APPLYING_SOURCES_STAGE } from "../../myEnvironments.constants";
-import SourceReviewPanelJs from "../sources/SourceReviewPanel";
+import SourceReviewPanel from "../sources/SourceReviewPanel";
 import DesignProgressPanel from "./DesignProgressPanel";
 import type { DesignStage } from "./designStage";
 import type { SourceReviewStage } from "./useSourceReviewStage";
@@ -23,33 +23,6 @@ import type {
   WorkspaceJobMetadata,
   WorkspaceJobQuery,
 } from "./workspaceShell.types";
-
-// Its `= null` defaults read as the type `null` from here.
-const DesignWorkspace = DesignWorkspaceJs as unknown as ComponentType<
-  Omit<
-    ComponentProps<typeof DesignWorkspaceJs>,
-    "typeAsk" | "reviewChatEmpty" | "reviewChatFrozenReason" | "agent"
-  > & {
-    typeAsk: DesignStage["typeAsk"];
-    reviewChatEmpty?: string;
-    reviewChatFrozenReason?: string;
-    agent: { definitionId: string; versionId: string } | null;
-  }
->;
-// Its rest props leave every prop untyped and the ones left out here required.
-const SourceReviewPanel = SourceReviewPanelJs as unknown as ComponentType<{
-  compact: boolean;
-  reviewId: string;
-  ownerId: string;
-  canEdit: boolean;
-  defaultPersonalDataMode?: string;
-  acceptLabel: string;
-  onApprovalStateChange: SourceReviewStage["onStandalonePanelState"];
-  serverApplying: boolean;
-  onAccepted: () => void;
-  onCancelled: () => void;
-  onDismiss: () => void;
-}>;
 
 interface DesignBuildStageProps {
   envId: string;

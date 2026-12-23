@@ -15,7 +15,7 @@ import {
   overviewWorldOf,
 } from "./environmentDetailViews";
 import type { RunGates } from "./runGates";
-import { WorkspacePanels } from "./typedComponents";
+import WorkspacePanels from "../WorkspacePanels";
 import type { RunPlan } from "./useRunPlan";
 import type {
   TabWaits,

@@ -203,6 +203,16 @@ function useTransientOpen({ controlled, onOpen, onClose }) {
   return { open, handleOpen, handleClose };
 }
 
+/**
+ * @typedef {object} CustomTooltipOwnProps
+ * @property {boolean | undefined} show Without it, only the children are drawn.
+ * @property {import("react").ReactNode} [title]
+ * @property {string} [type] No longer changes the look.
+ * @property {"small" | "medium"} [size] No longer changes the look.
+ * @property {boolean} [expandable]
+ * @property {boolean} [card]
+ */
+/** @param {CustomTooltipOwnProps & Omit<import("@mui/material").TooltipProps, keyof CustomTooltipOwnProps>} props */
 const CustomTooltip = ({
   show,
   type,

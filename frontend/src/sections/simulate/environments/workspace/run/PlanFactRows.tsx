@@ -120,6 +120,8 @@ function EvalTag({
   );
 }
 
+type NamedSuggestion = SuggestedEvaluation & { name: string };
+
 // The environment's evaluations as tags, its suggested ones as dashed tags, and Add: the Evaluations tab's own picker
 // opens over the plan, which keeps its picks underneath and shows the new evaluation once the picker saves it. A
 // suggested one is saved to the environment on click, as on the Evaluations tab.
@@ -137,9 +139,11 @@ function EvaluationsRow({
   const addSuggested = useAddSuggestedEvaluation();
   const names = evaluations.map((one) => one.name).filter(Boolean) as string[];
   const offered = canEdit
-    ? suggested.filter((one) => one.name && !names.includes(one.name))
+    ? suggested.filter((one): one is NamedSuggestion =>
+        Boolean(one.name && !names.includes(one.name)),
+      )
     : [];
-  const add = (one: SuggestedEvaluation) =>
+  const add = (one: NamedSuggestion) =>
     addSuggested
       .mutateAsync({
         id: env.id,
@@ -180,7 +184,8 @@ function EvaluationsRow({
             <Typography sx={MUTED_SX}>{COPY.noEvaluations}</Typography>
           )}
           {canEdit && (
-            <Button variant="outlined"
+            <Button
+              variant="outlined"
               size="small"
               color="inherit"
               onClick={() => setAdding(true)}

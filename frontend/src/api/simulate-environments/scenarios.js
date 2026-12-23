@@ -52,7 +52,23 @@ export const serializeScenarioParams = (params = {}) => {
   return search.toString();
 };
 
-// A design draft has no scenarios on the server; its caller passes `designRows`.
+/**
+ * A row as the list route serves it. The draft change is text, not one of the contract's three, and an old row's
+ * persona is only its name.
+ * @typedef {Omit<import("src/generated/api-contracts/api.schemas").HarnessScenarioRowApi, "draft_change" | "persona"> & {
+ *   draft_change?: string | null,
+ *   persona?: import("src/generated/api-contracts/api.schemas").HarnessScenarioPersonaApi | string | null,
+ * }} ServedScenarioRow
+ */
+/** @typedef {Omit<import("src/generated/api-contracts/api.schemas").HarnessScenarioListResponseApi, "results"> & { results: ServedScenarioRow[] }} ServedScenarioList */
+
+/**
+ * A design draft has no scenarios on the server; its caller passes `designRows`.
+ * @param {string} jobId
+ * @param {Record<string, string | string[] | number | null | undefined>} [params]
+ * @param {{ signal?: AbortSignal, designRows?: object[] | null }} [options]
+ * @returns {Promise<ServedScenarioList>}
+ */
 export const listScenarios = async (
   jobId,
   params = {},
@@ -79,6 +95,17 @@ export const listScenarios = async (
 // Amend one job's scenarios — edit (set_field / set_persona) and delete/bulk
 // delete (drop). The body is { rework, changes:[...] }; the response is
 // { receipts:[{ scenario, outcome, why }] }. There is no create route.
+/**
+ * The contract types a change's `value` as a map; the route takes any JSON value.
+ * @typedef {Omit<import("src/generated/api-contracts/api.schemas").HarnessScenarioAmendApi, "changes"> & {
+ *   changes: (Omit<import("src/generated/api-contracts/api.schemas").HarnessScenarioChangeApi, "value"> & { value?: unknown })[],
+ * }} ScenarioAmend
+ */
+/**
+ * @param {string} jobId
+ * @param {ScenarioAmend} body
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioAmendResponseApi>}
+ */
 export const amendScenarios = async (jobId, body) => {
   if (isDesignEnvId(jobId)) throw designNotSaved();
   if (isScenarioSampleMode()) {
@@ -167,6 +194,11 @@ export const DRAFT_CHANGE_KIND = Object.freeze({
 
 // Prove the default pair's scenarios: those with no current proof, only `keys`, or all with `reprove_all`.
 // 200 answers `ready` (nothing to prove) or `unavailable`; 202 a running job to poll.
+/**
+ * @param {string} envId
+ * @param {{ keys?: string[], reproveAll?: boolean }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioValidateResponseApi>}
+ */
 export const validateScenarios = async (
   envId,
   { keys, reproveAll = false } = {},
@@ -177,6 +209,12 @@ export const validateScenarios = async (
   return (await axios.post(validatePath(envId), body)).data;
 };
 
+/**
+ * @param {string} envId
+ * @param {string} jobId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioValidationStatusApi>}
+ */
 export const getScenarioValidation = async (envId, jobId, { signal } = {}) =>
   (
     await axios.get(validatePath(envId), {
@@ -185,10 +223,22 @@ export const getScenarioValidation = async (envId, jobId, { signal } = {}) =>
     })
   ).data;
 
-// The default pair's validation still running, so a page opened later follows it instead of starting another.
+/**
+ * The default pair's validation still running, so a page opened later follows it instead of starting another.
+ * Every field is null while none runs.
+ * @param {string} envId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<{ [Field in keyof import("src/generated/api-contracts/api.schemas").HarnessScenarioRunningValidationApi]: import("src/generated/api-contracts/api.schemas").HarnessScenarioRunningValidationApi[Field] | null }>}
+ */
 export const getRunningScenarioValidation = async (envId, { signal } = {}) =>
   (await axios.get(runningValidationPath(envId), { signal })).data;
 
+/**
+ * @param {string} envId
+ * @param {string} key
+ * @param {string} [reason]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioLifecycleResponseApi>}
+ */
 export const archiveScenario = async (envId, key, reason = "") => {
   const trimmed = reason.trim().slice(0, ARCHIVE_REASON_MAX);
   return (
@@ -199,6 +249,11 @@ export const archiveScenario = async (envId, key, reason = "") => {
   ).data;
 };
 
+/**
+ * @param {string} envId
+ * @param {{ scenarioKeys?: string[], reason?: string }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioBulkArchiveResponseApi>}
+ */
 export const bulkArchiveScenarios = async (
   envId,
   { scenarioKeys = [], reason = "" } = {},
@@ -212,6 +267,11 @@ export const bulkArchiveScenarios = async (
   ).data;
 };
 
+/**
+ * @param {string} envId
+ * @param {string} key
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioLifecycleResponseApi>}
+ */
 export const restoreScenario = async (envId, key) =>
   (await axios.post(restorePath(envId, key), {})).data;
 
@@ -222,6 +282,7 @@ export const getSourceChanges = async (envId, versionId, { signal } = {}) =>
 // raw row on `_raw` for the Phase-2 edit drawer. The persona is normalised to
 // the shape's camelCase keys; coverage/keywords and the run fields ride along
 // untouched.
+/** @param {ServedScenarioRow} [row] */
 export const scenarioFromApi = (row = {}) => {
   const persona = row.persona || null;
   const expected = visibleScenarioTest(row.tests);

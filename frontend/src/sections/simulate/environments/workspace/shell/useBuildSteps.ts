@@ -20,7 +20,7 @@ import {
   stopSentence,
   stoppedStep,
   stoppingStep,
-  tabWaits as tabWaitsJs,
+  tabWaits,
 } from "../buildSteps";
 import type {
   BuildStep,
@@ -30,16 +30,6 @@ import type {
   WorkspaceJob,
   WorkspaceJobMetadata,
 } from "./workspaceShell.types";
-
-// Its `reason = null` default reads as the type `null` from here.
-const tabWaits = tabWaitsJs as unknown as (
-  step: BuildStep,
-  options: {
-    stopped?: boolean;
-    reason?: string | null;
-    landed: ReturnType<typeof landedOf>;
-  },
-) => TabWaits;
 
 interface BuildStepsOptions {
   env: WorkspaceEnv | null;

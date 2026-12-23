@@ -1,4 +1,3 @@
-import type { ComponentType } from "react";
 import { Alert, Box, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -8,29 +7,14 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 import { formatQueuePosition, formatWaitDuration } from "../../runs.constants";
 import { stopLiveLineOf, stopNoteOf } from "../../runStop";
-import LiveStopBannerJs from "../live/LiveStopBanner";
+import LiveStopBanner from "../live/LiveStopBanner";
 import {
   LIVE_STOP_BANNER_VARIANT,
-  resolveStopBannerModel as resolveStopBannerModelJs,
+  resolveStopBannerModel,
 } from "../live/liveStop.constants";
 import { LIVE_STAGE_TYPE } from "../live/stageRegistry.constants";
 import type { RunIdentity } from "./runPage.types";
 import type { useMatchedLiveRun } from "./useMatchedLiveRun";
-
-type BannerContext = {
-  runStatus: string | null;
-  voice: boolean;
-  variant: string;
-};
-
-// Their `= null` defaults read as the type `null` from here.
-const LiveStopBanner = LiveStopBannerJs as unknown as ComponentType<
-  BannerContext & { stop: RunStopApi | null }
->;
-const resolveStopBannerModel = resolveStopBannerModelJs as unknown as (
-  stop: RunStopApi,
-  context: BannerContext,
-) => object | null;
 
 /** Why the run is waiting, and how its stop went. */
 export default function RunNotices({

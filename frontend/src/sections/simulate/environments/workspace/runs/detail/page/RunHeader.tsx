@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { alpha } from "@mui/material/styles";
 import {
   Alert,
@@ -21,21 +21,12 @@ import AgentDiffersTag from "../../../run/AgentDiffersTag";
 import { runColorValue, waitingCapacityLabel } from "../../runs.constants";
 import { stopTipOf } from "../../runStop";
 import StatusChip from "../../StatusChip";
-import StopRunControlJs from "../../StopRunControl";
+import StopRunControl from "../../StopRunControl";
 import ReliabilityHeadline from "../ReliabilityHeadline";
 import LiveWebMetricsStrip from "./LiveWebMetricsStrip";
 import RunCostButton from "./RunCostButton";
 import RunHeaderSubLine from "./RunHeaderSubLine";
 import type { RunIdentity, RunPageEnv, RunStats } from "./runPage.types";
-
-// Its `runStatus = null` default reads as the type `null` from here.
-const StopRunControl = StopRunControlJs as unknown as ComponentType<{
-  executionId: string;
-  stoppable: boolean;
-  runStatus?: string;
-  liveViewEnabled: boolean;
-  label: string;
-}>;
 
 interface RunHeaderProps {
   env: RunPageEnv;

@@ -53,6 +53,7 @@ export const scenarioLine = (
       (selection?.held_back?.count ?? 0) > 0 ||
       (runnable != null &&
         Number.isInteger(runnable) &&
+        selectedTotal != null &&
         Number.isInteger(selectedTotal) &&
         runnable < selectedTotal));
   if (!runAll) {

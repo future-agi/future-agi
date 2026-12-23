@@ -251,7 +251,9 @@ export function useRunCostDetail(
           (resolvedJobIdRef.current !== null &&
             event.job_id === String(resolvedJobIdRef.current)))),
     onInvalidate: () => {
-      queryClient.invalidateQueries({ queryKey: runCostDetailKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: runCostDetailKey(executionId),
+      });
     },
   });
 
@@ -284,7 +286,6 @@ export function useRunCostDetail(
   });
 }
 
-
 export const RUN_COST_STATE = Object.freeze({
   PROVISIONAL: "provisional",
   FINAL: "final",
@@ -312,8 +313,16 @@ export const runCostPath = (executionId: string) =>
 export const runCostKey = (executionId: string | null | undefined) =>
   ["simulation-run-cost", executionId] as const;
 
+interface RunCostQuery {
+  state?: {
+    data?: { state?: string } | null;
+    dataUpdateCount?: number;
+    errorUpdateCount?: number;
+  };
+}
+
 export function provisionalPollIntervalMs(
-  query: any,
+  query: RunCostQuery | null | undefined,
   backoffSchedule: readonly number[] = RUN_COST_PROVISIONAL_BACKOFF_MS,
 ): number | false {
   if (query?.state?.data?.state !== RUN_COST_STATE.PROVISIONAL) {
@@ -352,7 +361,7 @@ export function useRunCost(
     refetchInterval !== undefined
       ? refetchInterval
       : pollWhileProvisional
-        ? (query: unknown) => provisionalPollIntervalMs(query)
+        ? (query: RunCostQuery) => provisionalPollIntervalMs(query)
         : false;
 
   const query = useQuery({

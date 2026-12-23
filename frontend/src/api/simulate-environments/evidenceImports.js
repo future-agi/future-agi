@@ -306,7 +306,13 @@ export function useAddEvidenceCases(envId, importId) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (
-      /** @type {{ caseIds: string[], drafts?: any }} */ { caseIds, drafts },
+      /**
+       * @type {{
+       *   caseIds: string[],
+       *   drafts?: Partial<Record<"environment" | "suite", import("./versions").VersionDraft | null>>,
+       * }}
+       */
+      { caseIds, drafts },
     ) => {
       const expectedDrafts = expectedDraftsOf(drafts);
       const signature = JSON.stringify({ caseIds, expectedDrafts });

@@ -2,11 +2,14 @@ import { useMemo } from "react";
 import { useSnackbar } from "notistack";
 import { useDeleteNamedSuite } from "src/api/simulate-environments/namedSuites";
 import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
-import { useEnvironmentTags } from "src/api/simulate-environments/scenarioTags";
+import {
+  useChangeScenarioTags,
+  useEnvironmentTags,
+} from "src/api/simulate-environments/scenarioTags";
 import type { HarnessScenarioFieldApi } from "src/generated/api-contracts/api.schemas";
 import { LIFECYCLE_STATE } from "../lifecycleView";
+import resolveScenarioSelection from "../resolveScenarioSelection";
 import TagsAndSuitesDrawer from "../TagsAndSuitesDrawer";
-import { resolveScenarioSelection, useChangeScenarioTags } from "./scenarioApi";
 import type { ScenarioSuites } from "./useScenarioSuites";
 
 const TAGS_FIELD = "tags";

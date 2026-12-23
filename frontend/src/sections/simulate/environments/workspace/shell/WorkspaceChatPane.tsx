@@ -1,24 +1,15 @@
-import type { ComponentProps, ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Alert } from "@mui/material";
 
-import BuilderConsoleJs from "../../buildEnvironment/console/BuilderConsole";
+import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
+import ChatSplitPane from "../../components/ChatSplitPane";
 import { CONSOLE_COPY } from "../../buildEnvironment/build.constants";
 import { HELD_FOR_CHECK_STAGE } from "../buildSteps";
-import SourceBuilderConsoleJs from "../sources/SourceBuilderConsole";
+import SourceBuilderConsole from "../sources/SourceBuilderConsole";
 import type useFixInChat from "../run/readiness/useFixInChat";
 import { BUILD_QUESTION_COPY } from "../workspace.constants";
-import { ChatSplitPane } from "./typedComponents";
 import type { ConsoleDraft } from "./useConsoleDraft";
 import type { WorkspaceChat } from "./workspaceShell.types";
-
-// One type for both consoles, so either can be drawn; only the one with sources reads `envId`.
-type ConsoleProps = Partial<ComponentProps<typeof BuilderConsoleJs>> & {
-  envId?: string;
-};
-const BuilderConsole =
-  BuilderConsoleJs as unknown as ComponentType<ConsoleProps>;
-const SourceBuilderConsole =
-  SourceBuilderConsoleJs as unknown as ComponentType<ConsoleProps>;
 
 interface WorkspaceChatPaneProps {
   envId: string;
@@ -55,9 +46,6 @@ export default function WorkspaceChatPane({
   consoleDraft,
   children,
 }: WorkspaceChatPaneProps) {
-  const WorkspaceConsole = canAttachSources
-    ? SourceBuilderConsole
-    : BuilderConsole;
   const frozenByBuild = !envLive && !steeredBuild;
   return (
     <ChatSplitPane
@@ -66,48 +54,46 @@ export default function WorkspaceChatPane({
         fixChat.activeId ||
         (answerOpenCount ? `answer-${answerOpenCount}` : null)
       }
-      chat={({ collapse, open, collapseRef }) => (
-        <WorkspaceConsole
-          key={envId}
-          {...(canAttachSources ? { envId } : {})}
-          turns={fixChat.turns}
-          running={chat.running}
-          onSend={chat.send}
-          onStop={chat.stop}
-          canStop={chat.canStop}
-          working={chat.working}
-          stopping={chat.stopping}
+      chat={({ collapse, open, collapseRef }) => {
+        const consoleProps = {
+          turns: fixChat.turns,
+          running: chat.running,
+          onSend: chat.send,
+          onStop: chat.stop,
+          canStop: chat.canStop,
+          working: chat.working,
+          stopping: chat.stopping,
           // A design build is steered from its chat while it builds.
-          frozen={frozenByBuild || chat.frozen}
-          frozenReason={
-            frozenByBuild
-              ? frozenCopy || BUILD_QUESTION_COPY.composerBuildFrozen
-              : chat.frozenReason
-          }
-          preComposer={
+          frozen: frozenByBuild || chat.frozen,
+          frozenReason: frozenByBuild
+            ? frozenCopy || BUILD_QUESTION_COPY.composerBuildFrozen
+            : chat.frozenReason,
+          preComposer:
             chat.buildInProgressNotice && !envLive ? (
               <Alert severity="info" data-testid="build-in-progress-notice">
                 {chat.buildInProgressNotice}
               </Alert>
-            ) : undefined
-          }
-          unavailable={chat.unavailable}
-          initialDraft={consoleDraft.consoleDraftRef.current.value}
-          onDraftChange={consoleDraft.onConsoleDraftChange}
-          emptyMessage={
-            frozenByBuild
-              ? frozenCopy ||
-                (buildStage === HELD_FOR_CHECK_STAGE
-                  ? CONSOLE_COPY.emptyHeld
-                  : CONSOLE_COPY.emptyBuilding)
-              : undefined
-          }
-          answerWithOptions={chat.answerWithOptions}
-          onCollapse={collapse}
-          collapseRef={collapseRef}
-          active={open}
-        />
-      )}
+            ) : undefined,
+          unavailable: chat.unavailable,
+          initialDraft: consoleDraft.consoleDraftRef.current.value,
+          onDraftChange: consoleDraft.onConsoleDraftChange,
+          emptyMessage: frozenByBuild
+            ? frozenCopy ||
+              (buildStage === HELD_FOR_CHECK_STAGE
+                ? CONSOLE_COPY.emptyHeld
+                : CONSOLE_COPY.emptyBuilding)
+            : undefined,
+          answerWithOptions: chat.answerWithOptions,
+          onCollapse: collapse,
+          collapseRef,
+          active: open,
+        };
+        return canAttachSources ? (
+          <SourceBuilderConsole key={envId} envId={envId} {...consoleProps} />
+        ) : (
+          <BuilderConsole key={envId} {...consoleProps} />
+        );
+      }}
     >
       {children}
     </ChatSplitPane>

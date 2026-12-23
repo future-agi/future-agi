@@ -1,16 +1,11 @@
-import {
-  useMemo,
-  type ComponentProps,
-  type ComponentType,
-  type ReactNode,
-} from "react";
+import { useMemo, type ReactNode } from "react";
 import { Box } from "@mui/material";
 import { useSnackbar } from "notistack";
 import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
 import { focusBuilderChat } from "../../../buildEnvironment/console/builderChatFocusBus";
 import { DRAFTS_COPY } from "../../workspace.constants";
 import { SCENARIOS_COPY } from "../scenarios.constants";
-import SelectionBarJs from "../SelectionBar";
+import SelectionBar from "../SelectionBar";
 import { pickFromRows, readTableRows } from "../usePlanSelectionSync";
 import type { ScenarioAccess } from "./scenarioAccess";
 import type { BulkScenarioActions } from "./useBulkScenarioActions";
@@ -22,13 +17,6 @@ import type {
   ScenarioSelection,
   StartRun,
 } from "./scenariosStep.types";
-
-// Its `lockedRepeats = null` default reads as the type `null` from here.
-const SelectionBar = SelectionBarJs as unknown as ComponentType<
-  Omit<ComponentProps<typeof SelectionBarJs>, "lockedRepeats"> & {
-    lockedRepeats: number | null;
-  }
->;
 
 interface RunPick {
   keys?: string[];

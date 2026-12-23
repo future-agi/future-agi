@@ -1,24 +1,9 @@
 import { apiPath } from "src/api/contracts/api-surface";
+import type { RlAccessResponseApi } from "src/generated/api-contracts/api.schemas";
 import axiosInstance, { endpoints } from "src/utils/axios";
 
-export interface RlAccessLock {
-  label?: string | null;
-  train_tasks: number;
-  test_tasks: number;
-  servable_train_tasks: number;
-  unserved_count: number;
-  served_to_trainers: boolean;
-  env_name: string | null;
-  model_env_name: string | null;
-  base_url: string;
-  reward_version?: string | null;
-}
-
-export interface RlAccessResponse {
-  environment_id: string;
-  locked: boolean;
-  lock: RlAccessLock | null;
-  sessions: unknown[];
+export interface RlAccessResponse
+  extends Omit<RlAccessResponseApi, "rl_available" | "reason"> {
   // Sent by newer backends; missing or null means available.
   rl_available?: boolean | null;
   reason?: string | null;

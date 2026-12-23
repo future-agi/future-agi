@@ -6,7 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { camelCase } from "lodash";
+import camelCase from "lodash/camelCase";
 import axios from "src/utils/axios";
 import { getApiErrorData } from "src/utils/apiError";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -42,6 +42,21 @@ import {
  * after its agent (or environment) changed; they can be listed and skipped.
  * Edits made while versioning is on wait as unsaved changes (drafts) until
  * they are saved together or discarded.
+ */
+
+/**
+ * A version id per piece; a piece left out takes its default.
+ * @typedef {Record<string, string | null | undefined>} VersionPicks
+ */
+/**
+ * What useEnvironmentVersions answers: the three lists plus what is read off them.
+ * @typedef {Record<"agent" | "environment" | "suite", ReturnType<typeof versionFromApi>[]> & {
+ *   defaults: Record<"agent" | "environment" | "suite", ReturnType<typeof versionFromApi> | null>,
+ *   empty: boolean,
+ *   lockedVersions: ReturnType<typeof lockedVersionFromApi>[],
+ *   benchmarkRelease: ReturnType<typeof benchmarkReleaseFromApi>,
+ *   upstreamUpdate: ReturnType<typeof upstreamUpdateFromApi>,
+ * }} EnvironmentVersions
  */
 
 export const VERSION_PIECES = ["agent", "environment", "suite"];
@@ -171,6 +186,7 @@ const runPlanPath = (envId) =>
 
 // A run's version picks ({agent, environment, suite} → version id) as request
 // fields; a piece left unpicked is left out, so the server uses its default.
+/** @param {VersionPicks | null} [picks] */
 export const versionPickFields = (picks = {}) =>
   Object.fromEntries(
     VERSION_PIECES.filter((piece) => picks?.[piece]).map((piece) => [
@@ -179,9 +195,19 @@ export const versionPickFields = (picks = {}) =>
     ]),
   );
 
+/**
+ * @param {string} envId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>}
+ */
 export const getEnvironmentVersions = async (envId, { signal } = {}) =>
   (await axios.get(versionsPath(envId), { signal })).data;
 
+/**
+ * @param {string} envId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessLockPreviewApi>}
+ */
 export const getLockPreview = async (envId, { signal } = {}) =>
   (await axios.get(lockPreviewPath(envId), { signal })).data;
 
@@ -215,6 +241,11 @@ export const moveDefault = async (envId, piece, versionId, expectedDefaultId) =>
   ).data;
 
 // The default pair the user saw rides along; a newer one refuses the lock (409).
+/**
+ * @param {string} envId
+ * @param {{ environmentVersionId: string | null, suiteVersionId: string | null }} pair
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>}
+ */
 export const lockVersion = async (
   envId,
   { environmentVersionId, suiteVersionId },
@@ -226,6 +257,11 @@ export const lockVersion = async (
     })
   ).data;
 
+/**
+ * @param {string} envId
+ * @param {string} lockedVersionId
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>}
+ */
 export const unlockVersion = async (envId, lockedVersionId) =>
   (
     await axios.post(unlockVersionPath(envId), {
@@ -260,6 +296,18 @@ export const SUITE_MEMBERS_PAGE = 50;
 
 // One page of a suite version's scenarios matching `search`, only the split's when given: {items, next, total}.
 // A split resolves against the picked environment and agent versions; the server refuses picks without a split.
+/**
+ * @param {string} envId
+ * @param {string} versionId
+ * @param {{
+ *   search?: string,
+ *   split?: string | null,
+ *   cursor?: string | number | null,
+ *   picks?: VersionPicks | null,
+ *   signal?: AbortSignal,
+ * }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessSuiteMemberPageApi>}
+ */
 export const getSuiteMembersPage = async (
   envId,
   versionId,
@@ -288,11 +336,13 @@ export const getSuiteMembersPage = async (
 /**
  * No scenarioKeys means every scenario, less excludeKeys when given, or every scenario of the split.
  * @param {string} envId
- * @param {Record<string, string | null | undefined>} [picks]
+ * @param {VersionPicks | null} [picks]
  * @param {string[] | null} [scenarioKeys]
  * @param {string | null} [split]
  * @param {string[] | null} [excludeKeys]
  * @param {number | null} [trials]
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessRunPlanApi>}
  */
 export const getRunPlan = async (
   envId,
@@ -532,8 +582,8 @@ export const actorsKey = (envId) => [...draftsKey(envId), "actors"];
 export const actorViewKey = (envId, actorId) => [...actorsKey(envId), actorId];
 
 /**
- * @param {string} envId
- * @param {Record<string, string | null | undefined>} [picks]
+ * @param {string | null | undefined} envId
+ * @param {VersionPicks | null} [picks]
  * @param {string[] | null} [scenarioKeys]
  * @param {string | null} [split]
  * @param {string[] | null} [excludeKeys]
@@ -556,26 +606,51 @@ export const runPlanKey = (
   ...(trials != null && trials > 1 ? [trials] : []),
 ];
 
+/**
+ * A failed request as the axios layer rejects with it: the answer's own fields, and its status.
+ * @typedef {{
+ *   statusCode?: number,
+ *   error?: string,
+ *   code?: string,
+ *   message?: string,
+ *   detail?: string,
+ *   response?: { status?: number },
+ * }} RequestError
+ */
+
+/** @param {RequestError | null | undefined} error */
 const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
 
-// The server switched versioning off after this page loaded: treat it as off,
-// not as a failure worth retrying.
+/**
+ * The server switched versioning off after this page loaded: treat it as off,
+ * not as a failure worth retrying.
+ * @param {RequestError | null | undefined} error
+ */
 export const isVersioningDisabled = (error) =>
   errorStatus(error) === 404 && error?.error === "versioning_disabled";
 // An environment started from a ready one plays its sealed release, which was proved
 // when it was sealed: readiness has nothing to check.
 export const isReadinessNotApplicable = (error) =>
   errorStatus(error) === 404 && error?.error === "readiness_not_applicable";
-// A 404 means versioning is off or the environment is gone; asking again won't help.
+/**
+ * A 404 means versioning is off or the environment is gone; asking again won't help.
+ * @param {number} failureCount
+ * @param {RequestError} error
+ */
 const retryUnlessNotFound = (failureCount, error) =>
   errorStatus(error) !== 404 && failureCount < 2;
-// A refused plan answers the same way every time; only a server or network
-// failure is worth asking again.
+/**
+ * A refused plan answers the same way every time; only a server or network
+ * failure is worth asking again.
+ * @param {number} failureCount
+ * @param {RequestError} error
+ */
 export const retryServerFailures = (failureCount, error) => {
   const status = errorStatus(error);
   return (status === undefined || status >= 500) && failureCount < 2;
 };
 
+/** @param {ServedVersion} [item] */
 export const versionFromApi = (item = {}) => ({
   id: item.id,
   label: item.label || null,
@@ -614,6 +689,7 @@ export const versionFromApi = (item = {}) => ({
   savedWithoutCheck: Boolean(item.saved_without_check),
 });
 
+/** @param {import("src/generated/api-contracts/api.schemas").HarnessLockedVersionApi} [item] */
 export const lockedVersionFromApi = (item = {}) => ({
   id: item.id,
   label: item.label,
@@ -633,6 +709,7 @@ export const lockedVersionFromApi = (item = {}) => ({
 // For an environment started from a ready one: the ready release whose own split the
 // lock takes, and whether its scores are comparable with every other lock of it
 // (false for a copy or an edit of its scenarios). Null for any other lock.
+/** @param {Pick<import("src/generated/api-contracts/api.schemas").HarnessLockedVersionApi, "ready_release" | "comparable_with_ready">} item */
 const readyLine = (item) => ({
   readyRelease: item.ready_release
     ? { ...item.ready_release, name: item.ready_release.name || "" }
@@ -640,7 +717,12 @@ const readyLine = (item) => ({
   comparableWithReady: item.comparable_with_ready ?? null,
 });
 
-// The locked version of an environment and scenario version pair, or null.
+/**
+ * The locked version of an environment and scenario version pair, or null.
+ * @param {ReturnType<typeof lockedVersionFromApi>[] | null | undefined} lockedVersions
+ * @param {string | null | undefined} environmentVersionId
+ * @param {string | null | undefined} suiteVersionId
+ */
 export const currentLockedVersion = (
   lockedVersions,
   environmentVersionId,
@@ -653,9 +735,12 @@ export const currentLockedVersion = (
       lockedVersion.suiteVersionId === suiteVersionId,
   ) || null;
 
-// Whether the default pair can be locked now, why not, and its splits.
-// Keep an absent lock preview as null (version skew) rather than fabricating a
-// blocked preview.
+/**
+ * Whether the default pair can be locked now, why not, and its splits.
+ * Keep an absent lock preview as null (version skew) rather than fabricating a
+ * blocked preview.
+ * @param {(Partial<import("src/generated/api-contracts/api.schemas").HarnessLockPreviewApi> & { reference_status?: string | null }) | null} [item]
+ */
 export const lockFromApi = (item) => {
   if (
     !item ||
@@ -750,7 +835,17 @@ export const canMakeDefault = (piece, version) =>
     : version.pickable !== false) &&
   !version.isDefault;
 
-// The three lists plus each piece's default, so readers never search for it.
+/** @typedef {Pick<import("src/generated/api-contracts/api.schemas").HarnessVersionApi, "id"> & Partial<import("src/generated/api-contracts/api.schemas").HarnessVersionApi>} ServedVersion */
+
+/**
+ * The three lists plus each piece's default, so readers never search for it. A
+ * field a row leaves out reads as its default.
+ * @param {(
+ *   Omit<Partial<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>, "agent" | "environment" | "suite">
+ *   & { agent?: ServedVersion[], environment?: ServedVersion[], suite?: ServedVersion[] }
+ * ) | null} [data]
+ * @returns {EnvironmentVersions}
+ */
 export const toVersions = (data = {}) => {
   const lists = Object.fromEntries(
     VERSION_PIECES.map((piece) => [
@@ -778,6 +873,10 @@ export const toVersions = (data = {}) => {
   };
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {{ enabled?: boolean }} [options]
+ */
 export function useEnvironmentVersions(envId, { enabled = true } = {}) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId) && enabled;
@@ -821,8 +920,12 @@ export function useEnvironmentVersions(envId, { enabled = true } = {}) {
   });
 }
 
-// Whether the default pair can be locked now: its own read, since it plans
-// as the lock does and so costs more than the versions list.
+/**
+ * Whether the default pair can be locked now: its own read, since it plans
+ * as the lock does and so costs more than the versions list.
+ * @param {string | null | undefined} envId
+ * @param {{ enabled?: boolean }} [options]
+ */
 export function useLockPreview(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: lockPreviewKey(envId),
@@ -865,8 +968,22 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
   });
 }
 
-// The run plan's scenario list: pages of the suite version's scenarios, searched and narrowed to a split on the
-// server; `total` counts every match.
+/**
+ * The run plan's scenario list: pages of the suite version's scenarios, searched and narrowed to a split on the
+ * server; `total` counts every match.
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} versionId
+ * @param {{
+ *   search?: string,
+ *   split?: string | null,
+ *   picks?: VersionPicks | null,
+ *   enabled?: boolean,
+ * }} [options]
+ * @returns {import("@tanstack/react-query").UseInfiniteQueryResult<
+ *   import("@tanstack/react-query").InfiniteData<import("src/generated/api-contracts/api.schemas").HarnessSuiteMemberPageApi>,
+ *   RequestError
+ * >}
+ */
 export function useSuiteMembersPage(
   envId,
   versionId,
@@ -899,6 +1016,18 @@ export function useSuiteMembersPage(
   });
 }
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {VersionPicks | null | undefined} picks
+ * @param {{
+ *   enabled?: boolean,
+ *   scenarioKeys?: string[] | null,
+ *   excludeKeys?: string[] | null,
+ *   split?: string | null,
+ *   trials?: number | null,
+ *   keepPrevious?: boolean,
+ * }} [options]
+ */
 export function useRunPlan(
   envId,
   picks,
@@ -1019,11 +1148,16 @@ export function useMoveDefault(envId) {
 // Lock or unlock a version. The answer is every version and locked version, so it seeds
 // the list; the preview is asked again. A conflict or a refusal means what the user
 // saw is out of date: refresh so the card shows the current state and its reason.
+/**
+ * @template Args
+ * @param {string} envId
+ * @param {(envId: string, args: Args) => Promise<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>} action
+ */
 const useLockAction = (envId, action) => {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (args) => action(envId, args),
+    mutationFn: (/** @type {Args} */ args) => action(envId, args),
     onSuccess: async (data) => {
       await queryClient.cancelQueries({
         queryKey: environmentVersionsKey(envId),
@@ -1078,11 +1212,15 @@ const useLockAction = (envId, action) => {
   });
 };
 
+/** @param {string} envId */
 export const useLockVersion = (envId) => useLockAction(envId, lockVersion);
 
+/** @param {string} envId */
 export const useUnlockVersion = (envId) =>
-  useLockAction(envId, (id, { lockedVersionId }) =>
-    unlockVersion(id, lockedVersionId),
+  useLockAction(
+    envId,
+    (id, /** @type {{ lockedVersionId: string }} */ { lockedVersionId }) =>
+      unlockVersion(id, lockedVersionId),
   );
 
 // The agent version actions answer with every version: seed the list with it,
@@ -1321,7 +1459,10 @@ export const draftFromApi = (item = {}) => ({
   changes: item.changes || {},
 });
 
+/** @typedef {ReturnType<typeof draftFromApi>} VersionDraft */
+
 export const toDrafts = (data = {}) => {
+  /** @type {Record<"environment" | "suite", VersionDraft | null>} */
   const drafts = Object.fromEntries(
     DRAFT_PIECES.map((piece) => [
       piece,

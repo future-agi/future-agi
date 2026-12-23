@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
 import { SCENARIO_PARAM } from "../../helpers/useWorkspaceTab";
-import { useHarnessScenarios } from "./scenarioApi";
 import type { ScenarioRow } from "./scenariosStep.types";
 
 // `?scenario=<key>` (Review changes' Open) opens that scenario, wherever the list's page is.

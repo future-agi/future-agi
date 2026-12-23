@@ -1,23 +1,12 @@
-import type { ComponentType, ReactElement, ReactNode } from "react";
 import { ButtonBase, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltipJs from "src/components/tooltip";
+import CustomTooltip from "src/components/tooltip";
 import {
   unfinishedAriaLabel,
   unfinishedReasonMeta,
   unfinishedTooltipLines,
   type UnfinishedSummary,
 } from "./unfinishedCalls";
-
-const CustomTooltip = CustomTooltipJs as unknown as ComponentType<{
-  show: boolean;
-  arrow?: boolean;
-  describeChild?: boolean;
-  placement?: "top" | "bottom" | "left" | "right";
-  size?: string;
-  title: ReactNode;
-  children: ReactElement;
-}>;
 
 const MAX_REASON_ICONS = 2;
 

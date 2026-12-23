@@ -4,7 +4,7 @@ import { adaptationRun } from "src/api/simulate-environments/runs";
 import WorkspaceHeader from "../WorkspaceHeader";
 import useWorkspaceTab from "../helpers/useWorkspaceTab";
 import WorkspaceColumn from "./WorkspaceColumn";
-import { WorkspacePanels } from "./typedComponents";
+import WorkspacePanels from "../WorkspacePanels";
 import type {
   WorkspaceEnv,
   WorkspaceEnvState,

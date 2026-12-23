@@ -79,6 +79,20 @@ export const getHarnessEnvironment = async (id, { signal } = {}) =>
 // locked version with no scenarioIds runs every scenario of that split. A
 // `rerun` ({ sourceRunId, only }) marks a re-run of that run's failed or flaky
 // scenarios; named scenarios still win over the server's pick.
+/**
+ * @param {string} id
+ * @param {string[] | null | undefined} scenarioIds
+ * @param {number} trials
+ * @param {string} idempotencyKey
+ * @param {import("./versions").VersionPicks | null} [picks]
+ * @param {string | null} [seed]
+ * @param {string | null} [split]
+ * @param {string[] | null} [excludeIds]
+ * @param {number | string | null} [maxCredits]
+ * @param {{ sourceRunId: string, only: string } | null} [rerun]
+ * @param {string | null} [personaId]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessRunSubmitResponseApi>}
+ */
 export const runHarnessEnvironment = async (
   id,
   scenarioIds,
@@ -122,6 +136,11 @@ export const runHarnessEnvironment = async (
 // §8 rename: `name` is the only editable field. The response is the full §6
 // detail body with `overview.name` updated, so callers can seed the detail
 // cache from it rather than refetching.
+/**
+ * @param {string} id
+ * @param {string} key
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").RunByIdempotencyKeyResponseApi>}
+ */
 export const getRunByIdempotencyKey = async (id, key) =>
   (
     await axios.get(environmentRunByIdempotencyKeyPath(id), {

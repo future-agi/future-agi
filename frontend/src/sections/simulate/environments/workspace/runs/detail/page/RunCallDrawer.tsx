@@ -1,7 +1,5 @@
-import type { ComponentProps, ComponentType } from "react";
-
 import type { mapCallRow } from "src/api/simulate-environments/runCalls";
-import CallDrawerJs from "../CallDrawer";
+import CallDrawer from "../CallDrawer";
 import { trialsOf } from "../trialsOf";
 import type { RunIdentity, RunStats } from "./runPage.types";
 
@@ -24,18 +22,6 @@ interface CallNavigation {
   onPrev: () => void;
   onNext: () => void;
 }
-
-// Its `= null` defaults read as the type `null` from here.
-const CallDrawer = CallDrawerJs as unknown as ComponentType<
-  Omit<
-    ComponentProps<typeof CallDrawerJs>,
-    "executionId" | "trials" | "openingId"
-  > & {
-    executionId: string | null;
-    trials: ReturnType<typeof trialsOf>;
-    openingId: string | null;
-  }
->;
 
 /** The open call, stepping through the rows the table shows. */
 export default function RunCallDrawer({
@@ -66,7 +52,7 @@ export default function RunCallDrawer({
       task={openTask}
       reviewable={reviewable}
       trials={trialsOf(callNav.rows, openTask)}
-      onPickTrial={(id: string) => {
+      onPickTrial={(id) => {
         const row = callNav.rows.find((one) => one.id === id);
         // A trial that isn't a loaded row (a scenario row lists them all)
         // opens by id.

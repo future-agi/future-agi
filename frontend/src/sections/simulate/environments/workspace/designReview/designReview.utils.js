@@ -616,8 +616,27 @@ export function resolveDesignReviewState({
 }
 
 /**
+ * @typedef {object} SourceReviewPanelState
+ * @property {string} [reviewId]
+ * @property {boolean} [accepting]
+ * @property {boolean} [applying]
+ * @property {boolean} [cancelling]
+ */
+
+/**
+ * @typedef {object} SourceReviewStateInput
+ * @property {Partial<import("src/generated/api-contracts/api.schemas").HarnessSourceReviewReadApi> | null} [sourceReview]
+ * @property {boolean} [sourceLoadFailed]
+ * @property {import("../shell/workspaceShell.types").JobSourceReview | null} [jobSourceReview]
+ * @property {string | null} [jobStage]
+ * @property {SourceReviewPanelState | null} [panelState]
+ */
+
+/**
  * Single source of truth for standalone source-review flows (non-design-review
  * agent builds, scratch/template designs, and copy customization).
+ *
+ * @param {SourceReviewStateInput} [input]
  */
 export function resolveSourceReviewState({
   sourceReview = null,

@@ -218,6 +218,10 @@ export function useWorkspaceChat(
   const { mutate } = mutation;
 
   const send = useCallback(
+    /**
+     * @param {string} text
+     * @param {object & { selectedOptions?: string[] }} [options] The composer passes its files here; this reads only the options.
+     */
     (text, { selectedOptions } = {}) => {
       const content = (text || "").trim();
       const id = jobIdRef.current;

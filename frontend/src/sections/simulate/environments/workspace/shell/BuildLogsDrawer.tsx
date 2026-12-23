@@ -1,23 +1,5 @@
-import type { ComponentProps, ComponentType } from "react";
-
-import { LogsDrawer as LogsDrawerJs } from "src/sections/simulate/components/logs";
+import { LogsDrawer } from "src/sections/simulate/components/logs";
 import type { BuildLogs } from "./useBuildLogs";
-
-type BuildLogsQuery = BuildLogs["buildLogsQuery"];
-
-// Its `= null` defaults read as the type `null` from here.
-const LogsDrawer = LogsDrawerJs as unknown as ComponentType<
-  Omit<
-    ComponentProps<typeof LogsDrawerJs>,
-    "error" | "emptyText" | "onDownload" | "onLoadMore" | "onRetry"
-  > & {
-    error: BuildLogsQuery["error"];
-    emptyText: string;
-    onDownload?: BuildLogsQuery["download"];
-    onLoadMore?: BuildLogsQuery["loadMore"];
-    onRetry: BuildLogsQuery["refetch"];
-  }
->;
 
 export default function BuildLogsDrawer({
   buildLogs,

@@ -1,42 +1,15 @@
-import type { ComponentProps, ComponentType } from "react";
 import { useMatch, useNavigate } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
 import type { HarnessEnvironmentDetailApi } from "src/generated/api-contracts/api.schemas";
-import RunDialogJs from "../run/RunDialog";
+import RunDialog from "../run/RunDialog";
 import useWorkspaceTab, {
   AGENT_VERSIONS_PARAM,
 } from "../helpers/useWorkspaceTab";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { EXECUTION_PATTERN } from "./routePatterns";
-import type { RunRequest, VersionPicks } from "./runSubmissionApi";
 import type { RunPlan } from "./useRunPlan";
 import type { WorkspaceEnv, WorkspaceEnvState } from "./workspaceShell.types";
-
-// Its `= null` defaults read as the type `null` from here.
-const RunDialog = RunDialogJs as unknown as ComponentType<
-  Omit<
-    ComponentProps<typeof RunDialogJs>,
-    | "initialSeed"
-    | "initialMaxCredits"
-    | "error"
-    | "submitOutcome"
-    | "findSubmittedRunError"
-    | "executionLimits"
-  > & {
-    initialSeed: RunRequest["seed"];
-    initialMaxCredits: RunRequest["maxCredits"];
-    error: RunPlan["submission"]["runErrorForCurrent"];
-    submitOutcome: RunPlan["submission"]["unconfirmedSubmission"];
-    findSubmittedRunError: RunPlan["submission"]["findErrorForCurrent"];
-    executionLimits: {
-      // The contract types every agent setting as text.
-      callTimeoutSeconds: string | number | null;
-      jobMaxDurationSeconds: number | null;
-      maxTurns: number | null;
-    };
-  }
->;
 
 interface WorkspaceRunDialogProps {
   // With its composition on it, for an environment bound to an agent.
@@ -103,7 +76,7 @@ export default function WorkspaceRunDialog({
       evaluations={backed ? detail?.evaluations?.selected : envState?.evals}
       suggestedEvaluations={backed ? detail?.evaluations?.suggested : undefined}
       onScenarioIdsChange={setRunPlanKeys}
-      onTrialsChange={(trials: number) =>
+      onTrialsChange={(trials) =>
         setRunDialog((open) => open && { ...open, trials })
       }
       initialPicks={runDialog.initialPicks}
@@ -135,18 +108,18 @@ export default function WorkspaceRunDialog({
       request={runDialog.request}
       overBeside={changesReviewOpen}
       collapsed={Boolean(runDialog.collapsed)}
-      onCollapsedChange={(collapsed: boolean) =>
+      onCollapsedChange={(collapsed) =>
         setRunDialog((open) => open && { ...open, collapsed })
       }
       onSubmit={(
-        _overrides: VersionPicks,
-        ids: string[] | undefined,
-        resolved: VersionPicks,
-        seed: string | null,
-        split: string | null,
-        exclude: string[] | undefined,
-        submittedTrials?: number,
-        maxCredits?: number | null,
+        _overrides,
+        ids,
+        resolved,
+        seed,
+        split,
+        exclude,
+        submittedTrials,
+        maxCredits,
       ) =>
         submission.dispatchRun({
           ids,

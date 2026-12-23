@@ -12,6 +12,7 @@ export const PART_ROWS_PER_PAGE = 50;
 // last_20 is newest first: 1 passed, 0 failed, null not scored.
 const LAST_20 = { 1: "pass", 0: "fail" };
 
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiScenarioListApi>} [data] */
 export const scenariosFromApi = (data = {}) => ({
   count: data.count ?? 0,
   results: (data.results ?? []).map((row) => ({
@@ -32,6 +33,7 @@ export const scenariosFromApi = (data = {}) => ({
   })),
 });
 
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiPassRuleListApi>} [data] */
 export const passRulesFromApi = (data = {}) =>
   (data.results ?? []).map((row) => ({
     ruleId: row.rule,
@@ -44,6 +46,7 @@ export const passRulesFromApi = (data = {}) =>
     commonSentence: row.common_sentence ?? null,
   }));
 
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiAttemptListApi>} [data] */
 export const attemptsFromApi = (data = {}) => ({
   count: data.count ?? 0,
   results: (data.results ?? []).map((row) => ({
@@ -66,6 +69,7 @@ export const attemptsFromApi = (data = {}) => ({
   })),
 });
 
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiRunLogListApi>} [data] */
 export const runLogsFromApi = (data = {}) => ({
   count: data.count ?? 0,
   results: (data.results ?? []).map((row) => ({
@@ -78,6 +82,7 @@ export const runLogsFromApi = (data = {}) => ({
 });
 
 // On older attempts a customer line is the speech tool's raw JSON output: keep its `customer` text.
+/** @param {string | undefined} text */
 const customerText = (text) => {
   if (typeof text !== "string" || !text.trimStart().startsWith("{"))
     return text;
@@ -89,6 +94,7 @@ const customerText = (text) => {
   }
 };
 
+/** @param {import("src/generated/api-contracts/api.schemas").RlUiAttemptReplayItemApi} item */
 export const replayItemFromApi = (item) => {
   if (item.role === "tool") {
     return {
@@ -106,6 +112,7 @@ export const replayItemFromApi = (item) => {
   };
 };
 
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiAttemptDetailApi>} [data] */
 export const attemptFromApi = (data = {}) => ({
   id: data.attempt_ref,
   // outside_agent | hosted_agent
@@ -126,6 +133,7 @@ export const attemptFromApi = (data = {}) => ({
   hasLog: data.has_log ?? null,
 });
 
+/** @param {import("src/generated/api-contracts/api.schemas").RlUiAttemptLogApi | null | undefined} data */
 export const attemptLogFromApi = (data) =>
   data && {
     lines: (data.lines ?? []).map((line) => ({
@@ -136,6 +144,16 @@ export const attemptLogFromApi = (data) =>
     truncated: Boolean(data.truncated),
   };
 
+/**
+ * @template Body, Selected
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} runRef
+ * @param {"scenarios" | "pass-rules" | "attempts" | "logs"} part
+ * @param {string | null | undefined} path
+ * @param {object} params
+ * @param {(body: Body) => Selected} select
+ * @param {boolean} enabled
+ */
 const useRunPart = (envId, runRef, part, path, params, select, enabled) =>
   useQuery({
     queryKey: rlTrainingKeys.runPart(envId, runRef, part, params),
@@ -153,6 +171,11 @@ const useRunPart = (envId, runRef, part, path, params, select, enabled) =>
     meta: { errorHandled: true },
   });
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} runRef
+ * @param {{ page?: number, pageSize?: number, enabled?: boolean }} [options]
+ */
 export const useRunScenarios = (
   envId,
   runRef,
@@ -168,6 +191,11 @@ export const useRunScenarios = (
     enabled,
   );
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} runRef
+ * @param {{ enabled?: boolean }} [options]
+ */
 export const useRunPassRules = (envId, runRef, { enabled = true } = {}) =>
   useRunPart(
     envId,
@@ -179,7 +207,16 @@ export const useRunPassRules = (envId, runRef, { enabled = true } = {}) =>
     enabled,
   );
 
-// result: passed | failed | not_scored, or null for all.
+/**
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} runRef
+ * @param {{
+ *   result?: "passed" | "failed" | "not_scored" | null,
+ *   page?: number,
+ *   pageSize?: number,
+ *   enabled?: boolean,
+ * }} [options] `result` null reads all.
+ */
 export const useRunAttempts = (
   envId,
   runRef,
@@ -206,6 +243,11 @@ export const useRunAttempts = (
   );
 
 // The run's attempts that kept a log; each one's lines come from its own log read.
+/**
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} runRef
+ * @param {{ page?: number, pageSize?: number, enabled?: boolean }} [options]
+ */
 export const useRunLogs = (
   envId,
   runRef,
@@ -221,6 +263,11 @@ export const useRunLogs = (
     enabled,
   );
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} ref
+ * @param {{ enabled?: boolean }} [options]
+ */
 export const useAttempt = (envId, ref, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.attempt(envId, ref),
@@ -233,10 +280,16 @@ export const useAttempt = (envId, ref, { enabled = true } = {}) =>
   });
 
 // The axios interceptor rejects with the body plus statusCode, not an Axios error.
+/** @param {{ statusCode?: number, error?: string } | null | undefined} error */
 const isLogNotKept = (error) =>
   error?.statusCode === 404 && error?.error === "log_not_kept";
 
 // null when no log was kept: a normal state, not an error.
+/**
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} ref
+ * @param {{ enabled?: boolean }} [options]
+ */
 export const useAttemptLog = (envId, ref, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.attemptLog(envId, ref),

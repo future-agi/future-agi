@@ -1,4 +1,7 @@
-import { isVersioningDisabled } from "src/api/simulate-environments/versions";
+import {
+  isVersioningDisabled,
+  useRunPlan,
+} from "src/api/simulate-environments/versions";
 import type {
   HarnessBlockedToolApi,
   HarnessRunPlanBlockerApi,
@@ -7,7 +10,6 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 import { planRefusal } from "../runErrors";
 import type { RunEnv, RunError, RunPlan } from "./runDialog.types";
-import { useRunPlan } from "./runPlanApi";
 import type useRunScenarios from "./useRunScenarios";
 import type useRunVersions from "./useRunVersions";
 

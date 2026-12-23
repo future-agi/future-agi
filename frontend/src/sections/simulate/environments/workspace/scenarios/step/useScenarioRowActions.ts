@@ -1,8 +1,11 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useSnackbar } from "notistack";
+import {
+  useArchiveScenario,
+  useValidateScenarios,
+} from "src/api/simulate-environments/scenariosHooks";
 import { LIFECYCLE_COPY, isArchived } from "../scenarios.constants";
 import { isRunnable } from "../lifecycleView";
-import { useArchiveScenario, useValidateScenarios } from "./scenarioApi";
 import useScenarioToasts from "./useScenarioToasts";
 import type {
   AmendScenarios,

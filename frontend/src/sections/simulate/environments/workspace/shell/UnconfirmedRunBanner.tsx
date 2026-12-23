@@ -1,20 +1,7 @@
-import type { ComponentProps, ComponentType } from "react";
 import { Box } from "@mui/material";
 
-import RunSubmitOutcomeBannerJs from "../run/RunSubmitOutcomeBanner";
+import RunSubmitOutcomeBanner from "../run/RunSubmitOutcomeBanner";
 import type { RunSubmission } from "./useRunSubmission";
-
-// Its `= null` defaults read as the type `null` from here.
-const RunSubmitOutcomeBanner =
-  RunSubmitOutcomeBannerJs as unknown as ComponentType<
-    Omit<
-      ComponentProps<typeof RunSubmitOutcomeBannerJs>,
-      "unconfirmedSubmission" | "findSubmittedRunError"
-    > & {
-      unconfirmedSubmission: RunSubmission["unconfirmedSubmission"];
-      findSubmittedRunError: RunSubmission["findErrorForCurrent"];
-    }
-  >;
 
 export default function UnconfirmedRunBanner({
   submission,

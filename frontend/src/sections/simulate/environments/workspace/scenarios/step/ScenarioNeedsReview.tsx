@@ -1,12 +1,12 @@
 import { useSnackbar } from "notistack";
 import type { QualityReviewSummary } from "src/api/simulate-environments/scenarioQualityReview";
+import { useValidateScenarios } from "src/api/simulate-environments/scenariosHooks";
 import NeedsReviewMenu, {
   type DraftImportNoticeItem,
   type NeedsReviewMenuProps,
 } from "../NeedsReviewMenu";
 import { LIFECYCLE_COPY } from "../scenarios.constants";
 import type { ScenarioAccess } from "./scenarioAccess";
-import { useValidateScenarios } from "./scenarioApi";
 import type { RunningValidation, ScenarioPage } from "./scenariosStep.types";
 import useScenarioToasts from "./useScenarioToasts";
 

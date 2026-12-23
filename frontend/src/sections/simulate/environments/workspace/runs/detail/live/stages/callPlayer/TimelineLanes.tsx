@@ -5,12 +5,6 @@ import { buildTurnBars } from "../callTimeline";
 import type { CallLaneRow, CallTurn } from "./callPlayer.types";
 import useCallColors from "./useCallColors";
 
-// Plain JS whose default makes TypeScript read the options as the literal 6.
-const barsForTurn = buildTurnBars as unknown as (
-  turn: CallTurn,
-  options: { turnWidth: number },
-) => number[];
-
 interface TimelineLanesProps {
   laneRows: CallLaneRow[];
   turns: CallTurn[];
@@ -108,7 +102,7 @@ export default function TimelineLanes({
                     CALL_TIMELINE_LAYOUT.VIEWBOX_WIDTH - turnWidth,
                   ),
                 );
-                const bars = barsForTurn(turn, { turnWidth });
+                const bars = buildTurnBars(turn, { turnWidth });
                 const slotWidth = turnWidth / bars.length;
                 const barWidth = Math.min(
                   slotWidth,

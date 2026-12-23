@@ -60,6 +60,22 @@ function rerunErrorMessage(error) {
   return "Couldn't re-run analysis. Try again.";
 }
 
+/**
+ * @typedef {object} FixMyAgentDrawerProps
+ * @property {boolean} [open]
+ * @property {() => void} [onClose]
+ * @property {string | null} [envId]
+ * @property {string} [executionId]
+ * @property {boolean} [canRegrade]
+ * @property {{ failed?: number | null, failingCalls?: number | null }} [stats]
+ * @property {string | null} [blockedReason]
+ * @property {boolean} [diagnosisOnly]
+ * @property {string | null} [evalsUpdatedAt]
+ * @property {() => void} [onLaunch]
+ * @property {(callExecutionIds: string[]) => void} [onViewCalls]
+ */
+
+/** @param {FixMyAgentDrawerProps} props */
 export default function FixMyAgentDrawer({
   open,
   onClose,

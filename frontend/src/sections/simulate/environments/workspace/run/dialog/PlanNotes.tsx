@@ -1,22 +1,14 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Box, Button, Link, Skeleton, Stack, Typography } from "@mui/material";
 import type { HarnessRunWarningApi } from "src/generated/api-contracts/api.schemas";
 import {
   DRAFTS_COPY,
   RUN_DIALOG_COPY as COPY,
 } from "../../workspace.constants";
-import RunPlanNoteJs from "../RunPlanNote";
+import RunPlanNote from "../RunPlanNote";
 import { RUN_PLAN_COPY } from "../readiness/readiness.constants";
 import type { RunError, RunFix, Split } from "./runDialog.types";
 import type useRunScenarios from "./useRunScenarios";
-
-// Its `action = null` default reads as the type `null` from here.
-const RunPlanNote = RunPlanNoteJs as unknown as ComponentType<{
-  severity?: "info" | "warning";
-  action?: ReactNode;
-  children?: ReactNode;
-  "data-testid"?: string;
-}>;
 
 const STOP_SX = { typography: "s3", color: "error.main" };
 

@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
-import { useRereadWhenDefaultsMove } from "src/api/simulate-environments/readiness";
+import {
+  useReadiness,
+  useRereadWhenDefaultsMove,
+} from "src/api/simulate-environments/readiness";
 import {
   fixIsActive,
   useFixRun,
@@ -14,7 +17,6 @@ import type {
   RunPlan,
   RunSelection,
 } from "./runDialog.types";
-import { useReadiness } from "./runPlanApi";
 import type useRunScenarios from "./useRunScenarios";
 import type useRunVersions from "./useRunVersions";
 
