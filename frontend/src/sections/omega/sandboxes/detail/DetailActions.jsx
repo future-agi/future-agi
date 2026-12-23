@@ -15,8 +15,8 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { isUnanswered, makeErrorText, useMakeOnce } from "../api/makeOnce";
 import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
-import SandboxIcon from "../components/SandboxIcon";
 import useLinkNotice from "../components/useLinkNotice";
+import SandboxIcon from "../components/SandboxIcon";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
