@@ -209409,8 +209409,9 @@ export const TracerWhyChangesSummaryListResponse = zod.object({
           label: zod.string(),
           at: zod.iso.datetime({ offset: true }),
           origin: zod.string(),
-          moved: zod.boolean(),
-          explanation_id: zod.guid(),
+          replaces: zod.string().optional(),
+          moved: zod.boolean().optional(),
+          explanation_id: zod.guid().optional(),
         }),
       )
       .optional(),

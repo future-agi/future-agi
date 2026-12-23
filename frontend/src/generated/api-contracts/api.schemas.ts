@@ -92319,8 +92319,9 @@ export interface WhyChangeEventApi {
   label: string;
   at: string;
   origin: string;
-  moved: boolean;
-  explanation_id: string;
+  replaces?: string;
+  moved?: boolean;
+  explanation_id?: string;
 }
 
 export interface WhyChangesSummaryApi {

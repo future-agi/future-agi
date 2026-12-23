@@ -410480,9 +410480,7 @@
                 "kind",
                 "label",
                 "at",
-                "origin",
-                "moved",
-                "explanation_id"
+                "origin"
             ],
             "type": "object",
             "properties": {
@@ -410516,6 +410514,10 @@
                 },
                 "origin": {
                     "title": "Origin",
+                    "type": "string"
+                },
+                "replaces": {
+                    "title": "Replaces",
                     "type": "string"
                 },
                 "moved": {
