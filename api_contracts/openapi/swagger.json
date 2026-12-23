@@ -362942,6 +362942,36 @@
             },
             "additionalProperties": false
         },
+        "DashboardGroupBy": {
+            "required": [
+                "type",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "attribute",
+                        "tag"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "default": 5,
+                    "maximum": 10,
+                    "minimum": 1
+                }
+            },
+            "additionalProperties": false
+        },
         "DashboardQuery": {
             "required": [
                 "time_range",
@@ -363081,6 +363111,9 @@
                         "$ref": "#/definitions/DashboardBreakdown"
                     },
                     "default": []
+                },
+                "group_by": {
+                    "$ref": "#/definitions/DashboardGroupBy"
                 },
                 "allow_sampled": {
                     "title": "Allow sampled",
