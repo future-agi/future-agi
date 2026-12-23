@@ -83,6 +83,28 @@ Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
 a `model_override`. **What to do:** if the key may use a target, add the
 target's model to one of the key's groups.
 
+### Connected accounts: a failed test names the provider's reason
+
+- `POST /v1/account-pools/test` answers an `upstream_error` with the provider's
+  own status in `upstream_status`, and with `provider_error_type` and
+  `retry_after_seconds` when they are known. `error.message` says the same, for
+  example "The provider answered 429 (rate_limit_error). Try again in 40
+  seconds."
+- `retry_after_seconds` is the provider's time, or the account's own rest after
+  the failed test when that is longer.
+- The error type is one of a fixed list. The provider's own text is still never
+  in the answer.
+- `upstream_status` was 502 for some answers of Anthropic and Gemini, such as a 529.
+- The log line `accountpool.test_probe` has the provider's status, error type and
+  retry time.
+
+Proof: `TestAccountPoolTestNamesTheProvidersReason`,
+`TestAccountPoolTestReadsAnErrorWithNoProviderType`,
+`TestAccountPoolTestDoesNotRestTheAccountForTheProvidersTime`.
+
+**Who notices:** people who test a connected account, and a client that matches
+the text of `error.message`. **What to do:** match `upstream_status` instead.
+
 ### Responses: background on Groq, the `store` field, and own-key labels
 
 - A `/v1/responses` request with `background: true` to Groq answers 400
