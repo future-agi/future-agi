@@ -700,7 +700,13 @@ def test_non_hosted_callers_share_platform_cap_and_pause_stale_sweeps(settings):
         patch.object(
             agent_reading_sandbox,
             "_launch_spec",
-            return_value=(SimpleNamespace(), {}, {}, 600, "fagi_ep_rd_test"),
+            return_value=agent_reading_sandbox._ReadingLaunchSpec(
+                spec=SimpleNamespace(),
+                env={},
+                material={},
+                timeout_seconds=600,
+                token="fagi_ep_rd_test",
+            ),
         ),
         agent_reading_sandbox.capacity_wait_mode(yield_on_capacity=True),
         pytest.raises(sandbox_admission.SandboxCapacityDeferred),

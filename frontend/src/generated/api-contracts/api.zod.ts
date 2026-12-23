@@ -17082,9 +17082,33 @@ export const AgentccSiemDestinationsRotateSecretCreateResponse = zod.object({
 on startup.  Authenticated by admin token (not user JWT).
 
 GET /agentcc/spend-summary/?period=monthly
+
+With page_size=N an answer has at most N organizations, and next_cursor:
+send it as cursor to get the next page, until it is empty. Every
+organization is on one page. With org_id=ID it has that organization only.
  */
+export const agentccSpendSummaryListQueryPageSizeMax = 1000;
+
 export const AgentccSpendSummaryListQueryParams = zod.object({
   period: zod.enum(["daily", "weekly", "monthly", "total"]).optional(),
+  org_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Answer for this organization only. orgs is empty when it has no spend.",
+    ),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(agentccSpendSummaryListQueryPageSizeMax)
+    .optional()
+    .describe(
+      "The most organizations in one answer. Without it, one answer has all of them.",
+    ),
+  cursor: zod
+    .guid()
+    .optional()
+    .describe("next_cursor of the previous page. Needs page_size."),
 });
 
 export const AgentccSpendSummaryListResponse = zod.object({
@@ -17101,6 +17125,10 @@ export const AgentccSpendSummaryListResponse = zod.object({
         per_model: zod.record(zod.string(), zod.number()),
       }),
     ),
+    next_cursor: zod
+      .string()
+      .optional()
+      .describe("Sent when page_size is set. Empty on the last page."),
   }),
 });
 
@@ -39317,9 +39345,29 @@ export const ModelHubDevelopsEditAndRunUserEvalCreateResponse = zod.object({
   result: zod.string().min(1),
 });
 
+export const ModelHubDevelopsEditDatasetBehaviorListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const ModelHubDevelopsEditDatasetBehaviorListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    description: zod.string(),
+    tags: zod.array(zod.string().min(1)),
+  }),
+});
+
 export const ModelHubDevelopsEditDatasetBehaviorUpdateParams = zod.object({
   dataset_id: zod.string(),
 });
+
+export const modelHubDevelopsEditDatasetBehaviorUpdateBodyDescriptionMax = 500;
+
+export const modelHubDevelopsEditDatasetBehaviorUpdateBodyTagsItemRegExp =
+  new RegExp("^[a-z0-9][a-z0-9._-]{0,29}$");
+export const modelHubDevelopsEditDatasetBehaviorUpdateBodyTagsMax = 20;
 
 export const modelHubDevelopsEditDatasetBehaviorUpdateBodyColumnOrderDefault =
   [];
@@ -39330,6 +39378,19 @@ export const modelHubDevelopsEditDatasetBehaviorUpdateBodyDatasetConfigDefault =
 
 export const ModelHubDevelopsEditDatasetBehaviorUpdateBody = zod.object({
   dataset_name: zod.string().optional(),
+  description: zod
+    .string()
+    .max(modelHubDevelopsEditDatasetBehaviorUpdateBodyDescriptionMax)
+    .optional(),
+  tags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(modelHubDevelopsEditDatasetBehaviorUpdateBodyTagsItemRegExp),
+    )
+    .max(modelHubDevelopsEditDatasetBehaviorUpdateBodyTagsMax)
+    .optional(),
   column_order: zod
     .array(zod.guid())
     .default(modelHubDevelopsEditDatasetBehaviorUpdateBodyColumnOrderDefault),
