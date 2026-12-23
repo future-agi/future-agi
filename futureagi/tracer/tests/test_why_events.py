@@ -808,7 +808,9 @@ def test_a_lane_that_cannot_read_every_part_is_unavailable(monkeypatch):
     start, end, run, _ = _two_months()
     monkeypatch.setattr(events, "PARTS_WITHIN_S", -1.0)
     with pytest.raises(ReadDeadlineExceeded):
-        events.collect(Project(), start, end, kinds={"model"}, run=run, longest=DAY * 31)
+        events.collect(
+            Project(), start, end, kinds={"model"}, run=run, longest=DAY * 31
+        )
 
 
 # The agent lane reads release markers from Postgres, so lane-wide reads need

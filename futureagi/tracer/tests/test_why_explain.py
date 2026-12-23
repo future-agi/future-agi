@@ -1512,7 +1512,11 @@ def test_a_change_both_weeks_ran_alike_does_not_explain_what_sets_them_apart():
     assert result["cause_event_id"] is None
     assert result["verdict"]["kind"] == explain.TIMING
     assert result["verdict"]["sentence"].startswith("Search errors up landed")
-    assert [step["kind"] for step in result["waterfall"]] == ["anchor", "rest", "anchor"]
+    assert [step["kind"] for step in result["waterfall"]] == [
+        "anchor",
+        "rest",
+        "anchor",
+    ]
     row = next(row for row in result["sources"] if row["source"] == "prompt")
     assert row["reason"] == "Ran in 80% of sessions in both periods"
 
