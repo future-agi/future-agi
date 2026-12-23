@@ -10271,11 +10271,15 @@ class HostedHarnessGateway:
         )
 
         bind_authoring_key(job, simulator_env, attempt=attempt, lease=capability.lease)
+        from simulate.services.harness_designs import design_launch_for
+
+        design = design_launch_for(job)
+        design_env = dict(design.env) if (design is not None and design.env) else {}
         cache_attempt_redaction_values(
             attempt.id,
             (
                 *(cached_attempt_redaction_values(attempt.id) or ()),
-                *redaction_values(simulator_env),
+                *redaction_values(simulator_env, design_env),
             ),
         )
         sandbox.fs.upload_file(
@@ -10348,6 +10352,8 @@ class HostedHarnessGateway:
         chat_exports["PATH"] = _CHAT_RUNTIME_PATH
         chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
         chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
+        for env_key, env_val in design_env.items():
+            chat_exports[str(env_key)] = str(env_val)
         if overlay is not None:
             chat_exports["PYTHONPATH"] = "/work/alk-chat-src"
         command = sandbox.process.execute_session_command(
@@ -11137,6 +11143,13 @@ class HostedHarnessGateway:
             allowed_domains = _normalize_egress_domains(
                 [*allowed_domains, *url_gym.authoring_egress(job)]
             )
+        from simulate.services.harness_designs import design_launch_for
+
+        chat_design = design_launch_for(job)
+        if chat_design is not None and chat_design.egress_hosts:
+            allowed_domains = _normalize_egress_domains(
+                [*allowed_domains, *chat_design.egress_hosts]
+            )
         allowed_domains = _validate_resolved_egress_domains(
             allowed_domains,
             max_domains=self.client.max_egress_domains,
@@ -11374,6 +11387,9 @@ class HostedHarnessGateway:
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
             chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
+            if chat_design is not None and chat_design.env:
+                for env_key, env_val in chat_design.env:
+                    chat_exports[str(env_key)] = str(env_val)
             if overlay is not None:
                 chat_exports["PYTHONPATH"] = "/work/alk-src"
             command = sandbox.process.execute_session_command(

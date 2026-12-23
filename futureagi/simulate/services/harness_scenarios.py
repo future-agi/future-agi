@@ -971,9 +971,18 @@ def scenario_fields(
             else None
         )
     )
-    instruction = str(
-        doc.get("instruction") or doc.get("brief") or doc.get("description") or ""
-    )
+    # Unified materialized scenarios carry both a human-readable scenario `brief`
+    # (describing the edge case for the Scenarios tab) and a model `instruction`
+    # (the generic extraction/transcription prompt). Prefer the human `brief` for
+    # the Scenarios table Brief column so every row clearly explains what it tests.
+    if materialization_spec is not None:
+        instruction = str(
+            doc.get("brief") or doc.get("description") or doc.get("instruction") or ""
+        )
+    else:
+        instruction = str(
+            doc.get("instruction") or doc.get("brief") or doc.get("description") or ""
+        )
     return {
         "name": str(doc.get("name") or key)[:255],
         "instruction": instruction,
