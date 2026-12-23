@@ -77,6 +77,32 @@ Proof: `TestFallbackNamesTheProviderThatCouldNotBeSetUp`,
 request is 2, not 1. A program that reads the CSV file by position and has
 custom properties: their columns move by one. **What to do:** read those by name.
 
+### Data masking, Protect and audit export: the plan is checked when a save turns one on
+
+- These three gateway settings need a paid plan or a licence. The full config
+  save (`POST /agentcc/org-configs/`) checked it on every save. It now checks
+  only when the save turns a setting on. A setting that is already on can be
+  kept, changed and turned off.
+- On the cloud, the save of the console (`update-config`), the two routes that
+  change one guardrail and the activation of an older config version now check
+  the plan too. Without the plan they answer 402 and save nothing. A setting
+  that was turned off cannot be turned on again without the plan.
+- A self-hosted install without a licence loses nothing: every save that
+  worked still works.
+- Data masking and audit export count as on when `enabled` is true. Saved
+  patterns or sinks in a section that is off do not count.
+- On the cloud, Protect counts as on when the gateway would run a Future AGI
+  check, under any name, for the organization or in a key policy.
+- The console shows one message that says which plan or licence is needed. It
+  showed two, and one was only "Failed to save config".
+
+Proof: `agentcc/tests/test_config_licence.py`,
+`frontend/src/sections/gateway/upgradeRequired.test.jsx`.
+
+**Who notices:** an organization on the cloud whose plan lacks one of these
+settings and that turns it on, in the console or through the API. **What to
+do:** get a plan that includes the feature, or leave the setting off.
+
 ### The Logs export holds every column the table can show
 
 - `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
@@ -697,6 +723,34 @@ self-hosted install: emails can start within a minute of the deploy.
 **What to do:** check the limits and recipients of your email alerts before
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
+
+### Webhooks are sent side by side
+
+- A webhook URL that answers slowly, or not at all, no longer holds up the
+  webhooks of other organizations. Before, one delivery run sent them one
+  after another, and each such URL cost it up to 20 seconds.
+- Each webhook still gets its events one at a time, the oldest first.
+- One run has at most 12 requests open, and at most 4 of one organization.
+  An event that becomes due while it waits for a slow URL is sent in the same
+  run, however many events wait for that URL.
+- One run sends at most 500 events of one webhook. Before, the 500 were for all
+  webhooks together.
+- When the process stops or the database connection is lost in the middle of a
+  run, the run still stores the answers to the requests it has open, so those
+  events are not sent again.
+
+Proof: `test_webhooks_are_sent_side_by_side`,
+`test_one_webhook_has_one_post_open_at_a_time`,
+`test_the_slow_webhooks_of_one_organization_leave_room_for_another`,
+`test_an_event_that_becomes_due_during_a_slow_post_goes_out_in_the_same_run`,
+`test_a_long_queue_of_a_slow_webhook_does_not_hold_up_another`,
+`test_a_busy_webhook_at_its_limit_leaves_the_run_to_the_others`,
+`test_a_stop_during_a_run_keeps_the_answers_and_starts_nothing_more`,
+`test_a_lost_database_connection_during_a_run_keeps_the_answers`
+in `agentcc/tests/test_webhook_delivery_claims.py`.
+
+**Who notices:** an organization with several webhooks on one server: up to 4
+requests can arrive there at the same time. **What to do:** nothing.
 
 ### Webhook deliveries: the error is a sentence, not a code
 

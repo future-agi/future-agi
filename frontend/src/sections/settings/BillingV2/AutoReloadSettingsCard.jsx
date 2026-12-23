@@ -15,10 +15,11 @@ import {
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
+import LoadFailedState from "src/components/load-failed-state";
 import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
-import { getBillingV2Endpoint } from "./retentionConstants";
+import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
 
 const AUTO_RELOAD_ENDPOINT = () => getBillingV2Endpoint("autoReload");
 
@@ -44,11 +45,12 @@ const DEFAULT_CONSENT_TERMS =
 export default function AutoReloadSettingsCard() {
   const queryClient = useQueryClient();
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, error, refetch, isRefetching } = useQuery({
     queryKey: ["v2-auto-reload"],
     queryFn: () => axios.get(AUTO_RELOAD_ENDPOINT()),
     select: (res) => res?.data?.result ?? null,
     retry: false,
+    meta: { errorHandled: true },
   });
 
   const [enabled, setEnabled] = useState(false);
@@ -97,8 +99,17 @@ export default function AutoReloadSettingsCard() {
     return <Skeleton variant="rounded" height={160} />;
   }
 
-  if (isError || !data) {
-    return null;
+  if (!data) {
+    // Not served here, or not for this person: no card. Any other failure has
+    // to say so, or it reads as "nothing is set".
+    if (!error || [403, 404, 501].includes(getHttpStatus(error))) return null;
+    return (
+      <LoadFailedState
+        title="Automatic credit reload couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   const consentVersion = data.consent_version || DEFAULT_CONSENT_VERSION;
