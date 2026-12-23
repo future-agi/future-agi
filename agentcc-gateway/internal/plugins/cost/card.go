@@ -1,7 +1,6 @@
 package cost
 
 import (
-	"bytes"
 	"encoding/json"
 	"math"
 	"slices"
@@ -142,28 +141,31 @@ func answersNoImage(rc *models.RequestContext, usage *models.Usage) bool {
 }
 
 // holdsOnlyText reports whether a message's content is absent, a text, or
-// parts that are all text. A text with an image written into it as a data URL
-// is not: some OpenAI-compatible hosts answer with an image that way.
+// parts that are all text, with no image written into the text.
 func holdsOnlyText(content json.RawMessage) bool {
-	if bytes.Contains(content, []byte("data:image/")) {
-		return false
-	}
 	var text *string // nil for null
 	if len(content) == 0 || json.Unmarshal(content, &text) == nil {
-		return true
+		return text == nil || !holdsImageURL(*text)
 	}
 	var parts []struct {
 		Type string `json:"type"`
+		Text string `json:"text"`
 	}
 	if json.Unmarshal(content, &parts) != nil {
 		return false
 	}
 	for _, part := range parts {
-		if part.Type != "text" {
+		if part.Type != "text" || holdsImageURL(part.Text) {
 			return false
 		}
 	}
 	return true
+}
+
+// holdsImageURL reports whether text holds an image as a data URL: some
+// OpenAI-compatible hosts answer with an image that way.
+func holdsImageURL(text string) bool {
+	return strings.Contains(strings.ToLower(text), "data:image/")
 }
 
 // carriesNoImage reports whether rc's request is known to carry no image: a

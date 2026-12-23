@@ -8,9 +8,10 @@ import (
 
 // Catalogue sources, as reported by CatalogueInfo.Source.
 const (
-	SourceBundled = "bundled"
-	SourceFetched = "fetched"
-	SourceNone    = "none" // a fallback catalogue before its first good fetch
+	SourceBundled   = "bundled"
+	SourceFetched   = "fetched"
+	SourceRefreshed = "refreshed" // the list an admin refresh installed
+	SourceNone      = "none"      // a fallback catalogue before its first good fetch
 )
 
 // CatalogueInfo says which catalogue the gateway prices from.
@@ -25,7 +26,7 @@ type CatalogueInfo struct {
 
 // Catalogue owns the layers under the live ModelDB: bundled, overlaid by
 // fetched (fetched wins on matching keys), then the managed providers' own
-// models, then config overrides. A bundled
+// models (withManaged), then config overrides. A bundled
 // model the fetch lacks stays, so a fetch cannot remove a bundled model. Each
 // accepted fetch replaces the previous one, so a model only an earlier fetch
 // held goes when the next accepted fetch lacks it. It is the only writer of
@@ -80,11 +81,12 @@ func (c *Catalogue) SetOverrides(overrides map[string]ModelOverride) {
 }
 
 // SetManaged swaps the managed providers' models (catalog.ModelInfos) and
-// keeps the last good catalogue.
-func (c *Catalogue) SetManaged(models map[string]*ModelInfo) {
+// keeps the last good catalogue. models is read under the lock, so of two
+// refreshes at once the later one reads the newer models.
+func (c *Catalogue) SetManaged(models func() map[string]*ModelInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.managed = models
+	c.managed = models()
 	c.rebuild()
 }
 
@@ -94,6 +96,7 @@ func (c *Catalogue) UseRefreshed() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.models, c.zero = baseTable()
+	c.info = CatalogueInfo{Source: SourceRefreshed, LoadedAt: time.Now()}
 	c.rebuild()
 }
 
@@ -157,7 +160,7 @@ func (c *Catalogue) recordFailure(err error) {
 
 // rebuild must run with c.mu held.
 func (c *Catalogue) rebuild() {
-	db := newWithZero(WithExtra(c.models, c.managed), c.overrides, c.zero)
+	db := newWithZero(withManaged(c.models, c.managed), c.overrides, c.zero)
 	c.info.Entries = db.Count()
 	c.target.Store(db)
 }

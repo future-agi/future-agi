@@ -23,6 +23,8 @@ func TestBundledPricesMatchTheVendorsPage(t *testing.T) {
 		{"Mistral's newest large model", "mistral", "mistral-large-latest", 1_000_000, 1_000_000, CostOptions{}, 2.8},
 		{"its other name", "mistral", "mistral-large", 1_000_000, 1_000_000, CostOptions{}, 2.8},
 		{"its cache reads", "mistral", "mistral-large-latest", 1_000_000, 0, CostOptions{ReadTokens: 1_000_000}, 0.07},
+		{"the older large model by its own name", "mistral", "mistral-large-2512", 1_000_000, 1_000_000, CostOptions{}, 2},
+		{"the older model's cache reads", "mistral", "mistral-large-2512", 1_000_000, 0, CostOptions{ReadTokens: 1_000_000}, 0.05},
 		{"with no provider named", "", "mistral-large-latest", 1_000_000, 1_000_000, CostOptions{}, 2.8},
 	} {
 		price, ok := db.ProviderPricing(tc.model, tc.provider, "")

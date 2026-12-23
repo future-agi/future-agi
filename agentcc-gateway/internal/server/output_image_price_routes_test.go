@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
@@ -16,7 +18,8 @@ import (
 
 // gemini-3.1-pro-preview has a price per output image on Vertex AI. On each
 // route a text answer costs its tokens, and an answer with an image, here in
-// the first of a stream's two events, gets no cost.
+// the first of a stream's two events, gets no cost. Neither changes when an
+// output guardrail blocks the answer: the cost is set before the answer goes.
 func TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage(t *testing.T) {
 	const model = "gemini-3.1-pro-preview"
 	const text = `{"text":"a picture"}`
@@ -47,29 +50,42 @@ func TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage(t *testing.T) {
 	}
 	db := modeldb.New(modeldb.BundledModels, nil)
 	capture := &chargeCapture{}
-	engine := pipeline.NewEngine(cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil), capture)
-	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
-	releaseTestServer(t, srv)
-	srv.ready.Store(true)
+	serve := func(plugins ...pipeline.Plugin) *Server {
+		plugins = append(plugins, cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil), capture)
+		srv := New(cfg, "", registry, pipeline.NewEngine(plugins...), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+		releaseTestServer(t, srv)
+		srv.ready.Store(true)
+		return srv
+	}
+	open := serve()
+	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: 2 * time.Second,
+		Rules: []config.GuardrailRuleConfig{{Name: answerBlockRule, Stage: "post", Mode: "sync", Action: "block", Threshold: 0.5}}}
+	checks := map[string]guardrails.Guardrail{answerBlockRule: answerBlocker{}}
+	blocking := serve(guardrails.NewPlugin(guardrails.NewEngine(cfg.Guardrails, checks), checks, nil, nil, nil))
 
 	const messages = `"messages":[{"role":"user","content":"hi"}]`
 	const contents = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+	const file = `{"fileData":{"mimeType":"image/png","fileUri":"https://img.test/1.png"}}`
 	for _, route := range []struct{ name, path, body string }{
 		{"chat", "/v1/chat/completions", `{"model":"` + model + `",` + messages + `}`},
 		{"chat stream", "/v1/chat/completions", `{"model":"` + model + `","stream":true,` + messages + `}`},
+		{"completions", "/v1/completions", `{"model":"` + model + `","prompt":"hi"}`},
 		{"completions stream", "/v1/completions", `{"model":"` + model + `","stream":true,"prompt":"hi"}`},
 		{"messages", "/v1/messages", `{"model":"` + model + `","max_tokens":500,` + messages + `}`},
 		{"messages stream", "/v1/messages", `{"model":"` + model + `","max_tokens":500,"stream":true,` + messages + `}`},
 		{"genai", "/v1beta/models/" + model + ":generateContent", contents},
 		{"genai stream", "/v1beta/models/" + model + ":streamGenerateContent?alt=sse", contents},
 	} {
-		for part, want := range map[string]string{text: "0.003200", image: ""} {
+		for part, want := range map[string]string{text: "0.003200", image: "", file: ""} {
 			first = part
-			capture.charge.Store("")
-			w := httptest.NewRecorder()
-			srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", streamRoute{path: route.path, body: route.body}, nil))
-			if got := capture.charge.Load(); w.Code != http.StatusOK || got != want {
-				t.Errorf("%s, image %v: status %d, cost %v, want 200 and %q\n%.300s", route.name, part == image, w.Code, got, want, w.Body.String())
+			for _, srv := range []*Server{open, blocking} {
+				capture.charge.Store("")
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, streamRequest(t, "", streamRoute{path: route.path, body: route.body}, nil))
+				blocked := strings.Contains(w.Body.String(), "content_blocked")
+				if got := capture.charge.Load(); got != want || blocked != (srv == blocking) || (srv == open && w.Code != http.StatusOK) {
+					t.Errorf("%s, part %s, blocking %v: status %d, cost %v, want %q\n%.300s", route.name, part, srv == blocking, w.Code, got, want, w.Body.String())
+				}
 			}
 		}
 	}

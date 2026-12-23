@@ -12,17 +12,22 @@ import (
 // thinking-only reading does not prove candidates were zero.
 func ExtractUsageEvidence(body []byte) *models.Usage {
 	usage, _ := readingEvidence(body, true)
-	if usage != nil && !holdsInlineData(body) {
+	if usage != nil && !holdsMedia(body) {
 		usage.Media = &models.MediaEvidence{}
 	}
 	return usage
 }
 
-// holdsInlineData reports whether a generateContent body has a part with
-// inline data, the shape Gemini answers with an image in. Quotes inside a
+// holdsMedia reports whether a generateContent body has a part with inline
+// data or a file, the shapes Gemini answers with an image in. Quotes inside a
 // JSON text are escaped, so a model that writes the word does not match.
-func holdsInlineData(body []byte) bool {
-	return bytes.Contains(body, []byte(`"inlineData"`)) || bytes.Contains(body, []byte(`"inline_data"`))
+func holdsMedia(body []byte) bool {
+	for _, key := range []string{`"inlineData"`, `"inline_data"`, `"fileData"`, `"file_data"`} {
+		if bytes.Contains(body, []byte(key)) {
+			return true
+		}
+	}
+	return false
 }
 
 // readingEvidence decodes one generateContent reading. terminal is whether
@@ -82,7 +87,7 @@ func (s *StreamUsageScanner) UsageEvidence() *models.Usage {
 		reading, terminal = readingEvidence(line, terminal)
 		usage = models.MergeUsage(usage, reading)
 	}
-	if usage != nil && !s.inlineData {
+	if usage != nil && !s.media {
 		usage.Media = &models.MediaEvidence{Stream: true}
 	}
 	return usage

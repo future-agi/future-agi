@@ -55,6 +55,70 @@ func TestAPriceRefreshKeepsTheOtherLayers(t *testing.T) {
 	}
 }
 
+// A model that both the price list and a managed provider's catalog have, under
+// one provider name: an own-key call pays the list's prices, cache writes and
+// long prompts included, and a managed call the catalog's. The managed entry's
+// output limit stays, which holds a managed call.
+func TestAnOwnKeyCallPaysTheListedPriceOfAManagedModel(t *testing.T) {
+	const model = "anthropic/claude-sonnet-4.5"
+	key := "openrouter/" + model
+	list := modeldb.BundledModels[key]
+	if list == nil || list.MaxOutputTokens == 32000 {
+		t.Fatalf("fixture: %s = %+v", key, list)
+	}
+	srv, ptr, c := newCatalogueTestServer(t)
+	store := catalog.NewStore()
+	store.Put(&catalog.Snapshot{ProviderID: "openrouter", Source: catalog.OriginBundled, CatalogSource: catalog.SourceOpenRouter,
+		FetchedAt: time.Now(), Models: map[string]*catalog.Model{
+			model:               {ID: model, ContextLength: 1000000, MaxOutputTokens: 32000, InputPerToken: 2e-6, OutputPerToken: 10e-6},
+			"acme/only-managed": {ID: "acme/only-managed", ContextLength: 1000000, InputPerToken: 2e-6, OutputPerToken: 10e-6},
+		}})
+	srv.handlers.catalog = store
+
+	plugin := cost.New(true, ptr.Load, nil, nil)
+	charge := func(model string, prompt, writes int) string {
+		usage := models.MeasuredUsage(prompt, 0)
+		usage.PromptDetails.CacheWriteTokens = writes
+		rc := &models.RequestContext{Model: model, Provider: "openrouter", EndpointType: "chat",
+			Request:  &models.ChatCompletionRequest{Model: model, Messages: []models.Message{{Role: "user", Content: []byte(`"hi"`)}}},
+			Response: &models.ChatCompletionResponse{Usage: usage},
+			Metadata: map[string]string{"billing_mode": models.BillingModeBYOK}, Timings: map[string]time.Duration{}}
+		plugin.ProcessResponse(context.Background(), rc)
+		return rc.Metadata["cost"]
+	}
+	pricer := cost.NewPricer(ptr.Load, func() models.PriceLookup { return store.PriceLookup(ModelDBPriceLookup(ptr.Load)) })
+	for _, step := range []struct {
+		name string
+		do   func()
+	}{
+		{"start", func() { ptr.Store(BuildModelDB(nil, store)) }},
+		{"managed refresh", srv.RefreshModelDB},
+		{"daily fetch", func() { c.Overlay(fetchedOnly(), "https://catalogue.test/litellm.json") }},
+		{"managed refresh after the fetch", srv.RefreshModelDB},
+	} {
+		step.do()
+		for _, tc := range []struct {
+			name, model    string
+			prompt, writes int
+			want           string
+		}{
+			{"cache writes", model, 1000, 1000, "0.003750"},
+			{"a long prompt", model, 300000, 0, "1.800000"},
+			{"a model the list lacks", "acme/only-managed", 1000, 0, "0.002000"},
+		} {
+			if got := charge(tc.model, tc.prompt, tc.writes); got != tc.want {
+				t.Errorf("%s: %s cost %q, want %q", step.name, tc.name, got, tc.want)
+			}
+		}
+		if card, source, _ := pricer.Card("openrouter", model, "", true); card.Prompt != 2e-6 || source != models.CostSourceCatalog {
+			t.Errorf("%s: a managed call pays %v from %s, want the catalog's", step.name, card.Prompt, source)
+		}
+		if m, _ := ptr.Load().Get(key); m.MaxOutputTokens != 32000 {
+			t.Errorf("%s: output limit %d, want the managed model's", step.name, m.MaxOutputTokens)
+		}
+	}
+}
+
 // An admin price refresh replaces the list, and a later managed refresh and
 // config reload keep it. A model the new list states is free stays free: a
 // call to it is recorded from the catalogue, not as one with no price.
@@ -90,6 +154,9 @@ func TestAnAdminPriceRefreshStaysAndKeepsWhatIsFree(t *testing.T) {
 		}
 	}
 	check("after the refresh")
+	if info := c.Info(); info.Source != modeldb.SourceRefreshed || info.URL != "" || info.Fetched != 0 {
+		t.Errorf("after the refresh the source endpoint still says %+v", info)
+	}
 	srv.RefreshModelDB()
 	check("after a managed refresh")
 	if err := srv.handlers.ReloadRouting(srv.cfg, srv.registry); err != nil {

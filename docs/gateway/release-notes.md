@@ -217,28 +217,42 @@ For `zdr` and `data_collection: deny` on your own keys, mark the provider as
 
 - A model with a price per output image, such as `gemini-3.1-pro-preview` on
   Vertex AI, gets a cost for an answer that holds no image. It was recorded
-  as `unpriced`. This applies on chat, completions, messages and Gemini
-  `generateContent`, and to Gemini streams. An answer with an image, a stream
-  from an OpenAI-format provider, and a native Gemini answer with any inline
-  data stay `unpriced`: the token price alone would be too low.
+  as `unpriced`. An image model with a token price, such as
+  `gemini-2.5-flash-image`, gets one too when it answers a chat with text.
+  From a Gemini-format provider this applies on chat, completions, messages
+  and `generateContent`, streamed or not; from another provider, on chat that
+  is not streamed. An answer with an image or a file, a stream from an
+  OpenAI-format provider, and an answer that the gateway passes through
+  unread, such as `/v1/completions` from an OpenAI-format provider, stay
+  `unpriced`: the token price alone could be too low.
 - OpenAI cache writes kept for 12 hours on `/v1/responses` are charged at
-  their own rate, 2.5 times the input price. They were charged at the
-  30-minute rate.
+  their own rate, 2.5 times the input price, when the call uses your own key.
+  They were charged at the 30-minute rate.
 - `mistral-large-latest` and `mistral-large` are priced as Mistral Large 4,
   the model both names serve now: $0.70 per million input tokens, $0.07 for
-  cached ones and $2.10 for output.
+  cached ones and $2.10 for output. A host with no price of its own for these
+  names follows them. If your host serves an older Large model under one, set
+  its price in `model_database.overrides` under `<provider>/mistral-large`:
+  `pricing.input_per_token`, `pricing.output_per_token` and
+  `pricing.cached_input_per_token`, in USD per token. That key changes the
+  price of that provider only.
 - A refresh of the managed providers' models keeps the daily price list, and
   the daily fetch and a config reload keep the managed models. Each dropped
   the other's before.
+- An own-key call to a model that a managed provider lists too, under the same
+  provider name, pays the price list's prices, with its cache-write and
+  long-prompt rates. Managed calls keep the managed provider's prices.
 - After `POST /-/modeldb/refresh`, a model the new list prices at zero is
-  still recorded as free, and a config reload keeps the new list. Such a call
-  was recorded as `unpriced`.
+  still recorded as free. Such a call was recorded as `unpriced`. A config
+  reload keeps the new list, and the next good daily fetch replaces it. Until
+  then `GET /-/model-catalogue/source` answers with the source `refreshed`.
 
 Proof: `TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage`,
 `TestEachListedChatModelPricesATextCall`,
 `TestAnOutputImagePriceNeedsAnAnswerWithNoImage`,
 `TestResponsesChargesCacheWritesByLifetime`,
 `TestBundledPricesMatchTheVendorsPage`, `TestAPriceRefreshKeepsTheOtherLayers`,
+`TestAnOwnKeyCallPaysTheListedPriceOfAManagedModel`,
 `TestAnAdminPriceRefreshStaysAndKeepsWhatIsFree`.
 
 **Who notices:** an organization that calls these models with its own provider

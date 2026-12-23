@@ -37,24 +37,43 @@ func imageLineRC(t *testing.T, provider, model, message, parts string) *models.R
 	}
 }
 
-// Each chat model of the bundled list with an input token price gets a cost
+// Each model of the bundled list with an input token price that answers a
+// chat, the image models with a price per output image among them, gets a cost
 // for a call with no image in it, as its own provider and under its own name.
 func TestEachListedChatModelPricesATextCall(t *testing.T) {
 	p := bundledPlugin()
-	checked := 0
+	checked, images := 0, 0
 	for key, m := range modeldb.BundledModels {
-		if m.Mode != modeldb.ModeChat || !(m.Pricing.InputPerToken > 0) {
+		draws := m.Mode == modeldb.ModeImageGeneration && m.Pricing.OutputPerImage > 0
+		if (m.Mode != modeldb.ModeChat && !draws) || !(m.Pricing.InputPerToken > 0) {
 			continue
 		}
 		checked++
+		if draws {
+			images++
+		}
 		rc := imageLineRC(t, m.Provider, key, textAnswer, "")
 		p.ProcessResponse(context.Background(), rc)
 		if rc.Metadata["cost"] == "" || rc.Metadata["cost_source"] == string(models.CostSourceUnpriced) {
 			t.Errorf("%s: cost %q, source %q", key, rc.Metadata["cost"], rc.Metadata["cost_source"])
 		}
 	}
-	if checked < 1000 {
-		t.Fatalf("only %d models checked", checked)
+	if checked < 3400 || images < 25 {
+		t.Fatalf("only %d models checked, %d of them image models", checked, images)
+	}
+}
+
+// The listed models with a price per output image, at the token price their
+// text answer is recorded at: $2 in and $12 out per million.
+func TestAModelThatCanDrawIsRecordedAtItsTokenPrice(t *testing.T) {
+	for _, model := range []string{"gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools", "deep-research-pro-preview-12-2025"} {
+		for _, name := range []string{model, "vertex_ai/" + model} {
+			rc := imageLineRC(t, "vertex_ai", name, textAnswer, "")
+			bundledPlugin().ProcessResponse(context.Background(), rc)
+			if rc.Metadata["cost"] != "0.003200" {
+				t.Errorf("%s: cost %q, want 0.003200", name, rc.Metadata["cost"])
+			}
+		}
 	}
 }
 
@@ -79,6 +98,9 @@ func TestAnOutputImagePriceNeedsAnAnswerWithNoImage(t *testing.T) {
 		{"an image part", imageAnswer, nil, ""},
 		{"an image beside the text", textAnswer + `,"images":[{"type":"image_url","image_url":{"url":"https://img.test/1.png"}}]`, nil, ""},
 		{"an image written into the text", `"content":"![image](data:image/png;base64,AAAA)"`, nil, ""},
+		{"an image in the text, its slash escaped", `"content":"![image](data:image\/png;base64,AAAA)"`, nil, ""},
+		{"an image in the text, in capitals", `"content":"DATA:IMAGE/PNG;base64,AAAA"`, nil, ""},
+		{"an image in a text part", `"content":[{"type":"text","text":"data:image\/png;base64,AAAA"}]`, nil, ""},
 		{"a part of an unknown kind", `"content":[{"type":"video"}]`, nil, ""},
 		{"no answer kept", textAnswer, set(func(rc *models.RequestContext) { rc.Response.Choices = nil }), ""},
 		{"a stream's text alone", textAnswer, set(func(rc *models.RequestContext) { rc.IsStream = true }), ""},

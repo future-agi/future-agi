@@ -74,7 +74,7 @@ func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *Mod
 	return NewWithExtra(bundled, nil, overrides)
 }
 
-// NewWithExtra is New with extra's entries over bundled's (WithExtra). A model
+// NewWithExtra is New with the managed providers' models, extra (withManaged). A model
 // that BundledModels, or the table refreshed at runtime (BaseModels), states is
 // free stays so, unless its entry in extra has a rate (statedPrice). New of a
 // merged map would lose what is stated free.
@@ -94,7 +94,7 @@ func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]Mod
 		}
 		zero = bundledZero
 	}
-	return newWithZero(WithExtra(bundled, extra), overrides, zero)
+	return newWithZero(withManaged(bundled, extra), overrides, zero)
 }
 
 func sameTable(a, b map[string]*ModelInfo) bool {
@@ -767,6 +767,23 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 			m.Capabilities.Reasoning = *c.Reasoning
 		}
 	}
+}
+
+// withManaged lays the managed providers' models over bundled. A model both
+// have keeps bundled's prices: a managed entry has no cache-write and no
+// long-prompt price, and a managed call is priced from the catalog, not from
+// here. Its limits and capabilities are the managed entry's, which a managed
+// call is held and checked by.
+func withManaged(bundled, managed map[string]*ModelInfo) map[string]*ModelInfo {
+	out := WithExtra(bundled, managed)
+	for id, m := range managed {
+		if listed := bundled[id]; listed != nil && listed.Pricing.InputPerToken > 0 {
+			own := *m
+			own.Pricing = listed.Pricing
+			out[id] = &own
+		}
+	}
+	return out
 }
 
 // WithExtra returns the bundled models plus extra, extra winning on a shared

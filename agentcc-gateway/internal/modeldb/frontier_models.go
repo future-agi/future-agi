@@ -624,7 +624,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"bedrock", "vertex", "azure", "openrouter"},
 		MaxInputTokens:    131072, MaxOutputTokens: 32768,
 		InputPerMTok: 0.70, OutputPerMTok: 2.10, CachedInputPerM: 0.07,
-		SourceURL: "https://docs.mistral.ai/models/mistral-large-4-0", // both names are Large 4, read 2026-12-23
+		SourceURL: "https://docs.mistral.ai/models/mistral-large-4-0.md", // lists both names, read 2026-12-23
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true,
