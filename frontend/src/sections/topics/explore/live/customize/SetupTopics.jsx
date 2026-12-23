@@ -37,6 +37,7 @@ import {
 import OutcomeBar, { OutcomeLegend } from "../../OutcomeBars";
 import { compactCount } from "../liveModel";
 import { CountBars, DailyBars, InfoTip, StepHeading } from "./customizeParts";
+import { environmentChoices } from "./settingsModel";
 import {
   PREVIEW_PATIENCE_MS,
   setupFound,
@@ -349,13 +350,12 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const unitWord = capitalised(unit);
   const unitChoices =
     config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
-  // The Environment menu: every environment the spans name lately, and the
-  // one saved, so it stays picked when it has gone quiet.
-  const named = (environments.data ?? []).map((item) => item.value);
-  const saved = (config.environment ?? "").trim();
-  const environmentChoices = [
-    ...new Set([...named, ...(saved ? [saved] : [])]),
-  ];
+  // The Environment menu: every environment the catalog lists (sorted by name)
+  // plus the saved value so it stays picked when it has gone quiet.
+  const environmentOptions = environmentChoices(
+    [{ values: environments.data ?? [] }],
+    config.environment,
+  );
   const readLabel = `${unitWord} from ${environment.trim() || "all environments"}${Number.isFinite(week.total) ? ` · ${compactCount(week.total)} in the last 7 days` : ""}`;
 
   const next = async () => {
@@ -590,7 +590,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 sx={{ minWidth: 200 }}
               >
                 <MenuItem value="">All environments</MenuItem>
-                {environmentChoices.map((name) => (
+                {environmentOptions.map((name) => (
                   <MenuItem key={name} value={name}>
                     {name}
                   </MenuItem>

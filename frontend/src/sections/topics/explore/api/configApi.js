@@ -1,4 +1,6 @@
+import { useEffect, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDashboardFilterValues } from "src/hooks/useDashboards";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { useTopicSources } from "../topicsApi";
@@ -193,29 +195,54 @@ export const setupPreviewKey = (previewId) => [
 // longest name the settings keep.
 const ENVIRONMENT_KEY = "deployment.environment";
 const ENVIRONMENT_MAX = 32;
+const ENVIRONMENT_MAX_PAGES = 4;
 
 /**
- * The environments the project's spans name lately, most common first
- * (`[{value, count}]`), for Set up Topics' Environment menu. Empty when
- * none are named or they can't be read: the menu then offers all only.
+ * The environments the project's spans name (`[{value, count}]`), read from the
+ * cursor-backed dashboard filter-values catalog rather than the 8-span
+ * compatibility sample. Values arrive unordered; callers sort them.
  */
 export function useProjectEnvironments(projectId, enabled = true) {
-  return useQuery({
-    queryKey: [...topicsKeys.all, projectId, "environments"],
-    queryFn: async ({ signal }) => {
-      const url = apiPath("/api/traces/span-attribute-values/");
-      const params = { project_id: projectId, key: ENVIRONMENT_KEY, limit: 20 };
-      const response = await axios.get(url, { signal, params });
-      return (response?.data?.result ?? [])
-        .filter((row) => typeof row?.value === "string")
-        .map((row) => ({ value: row.value.trim(), count: row.count ?? 0 }))
-        .filter((row) => row.value && row.value.length <= ENVIRONMENT_MAX);
-    },
+  const read = useDashboardFilterValues({
+    propertyId: `custom_attribute:${ENVIRONMENT_KEY}`,
+    metricName: ENVIRONMENT_KEY,
+    metricType: "custom_attribute",
+    projectIds: projectId ? [projectId] : [],
+    source: "traces",
+    attributeType: "string",
     enabled: Boolean(enabled && projectId),
-    staleTime: 5 * 60 * 1000,
-    retry: false,
-    meta: { errorHandled: true },
   });
+  const {
+    hasNextPage,
+    pageCount,
+    isFetching,
+    isError,
+    isFetchNextPageError,
+    tryStartNextPage,
+  } = read;
+  // A failed page stops the walk: the query has retry: false, and
+  // tryStartNextPage is a new function each render, so without this check
+  // every error render would send the same request again.
+  const failed = isError || isFetchNextPageError;
+  useEffect(() => {
+    if (
+      hasNextPage &&
+      !isFetching &&
+      !failed &&
+      pageCount < ENVIRONMENT_MAX_PAGES
+    ) {
+      tryStartNextPage();
+    }
+  }, [hasNextPage, isFetching, failed, pageCount, tryStartNextPage]);
+  const data = useMemo(
+    () =>
+      (read.data ?? [])
+        .filter((row) => typeof row?.value === "string")
+        .map((row) => ({ value: row.value.trim(), count: row.count ?? null }))
+        .filter((row) => row.value && row.value.length <= ENVIRONMENT_MAX),
+    [read.data],
+  );
+  return { ...read, data };
 }
 
 export function useSetupPreview(previewId) {
