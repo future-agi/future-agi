@@ -804,16 +804,16 @@ class TestMCPAnalyticsSecurityAndIsolation:
                     "denied_by": "rate_limit",
                     "error_code": "tool_rate_limited",
                 },
-                "error",
+                "denied",
             ),
-            ({"outcome": "denied", "denied_by": "budget"}, "error"),
+            ({"outcome": "denied", "denied_by": "budget"}, "denied"),
             (
                 {
                     "outcome": "denied",
                     "denied_by": "registry",
                     "error_code": "tool_quarantined",
                 },
-                "error",
+                "denied",
             ),
             (
                 {
@@ -838,8 +838,9 @@ class TestMCPAnalyticsSecurityAndIsolation:
                     "denied_by": "policy",
                     "error_code": "tool_denied",
                 },
-                "error",
+                "denied",
             ),
+            ({"outcome": "timeout"}, "error"),
         ],
         ids=[
             "success",
@@ -853,6 +854,7 @@ class TestMCPAnalyticsSecurityAndIsolation:
             "guardrail-blocks-the-result",
             "named-check",
             "access-policy",
+            "timeout",
         ],
     )
     def test_a_call_is_a_block_only_when_a_guardrail_blocked_it(
@@ -887,6 +889,7 @@ class TestMCPAnalyticsSecurityAndIsolation:
         assert [c["status"] for c in data["recent_calls"]] == [expected]
         counts = {
             "ok": {"success_calls": 1, "errors": 0, "guardrail_blocks": 0},
+            "denied": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
             "error": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
             "blocked": {"success_calls": 0, "errors": 0, "guardrail_blocks": 1},
         }[expected]

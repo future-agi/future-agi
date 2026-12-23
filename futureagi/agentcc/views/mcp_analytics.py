@@ -931,6 +931,8 @@ class MCPAnalyticsView(APIView):
                     status_str = "ok"
                 elif row["is_block"]:
                     status_str = "blocked"
+                elif row["_outcome"] == "denied":
+                    status_str = "denied"
                 else:
                     status_str = "error"
                 decision_str = (

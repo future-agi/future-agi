@@ -355,8 +355,8 @@ because the gateway sends an empty list of blocking checks with each call. The
 success rate was 0%. Now a call is a block only when a guardrail blocked it. A
 call refused for another reason counts under errors: an access rule, a missing
 approval, a rate limit, a budget, missing credits, the run guard, a missing
-sign-in, or a tool that is quarantined or not listed. Calls that are already
-stored are counted correctly too.
+sign-in, or a tool that is quarantined or not listed. Recent calls shows such a
+call as "Denied". Calls that are already stored are counted correctly too.
 
 Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 
@@ -384,9 +384,11 @@ for those other reasons. **What to do:** nothing.
   latency tile out.
 
 **Who notices:** an organization with MCP access rules: fewer guardrail matches.
-Request logs that were stored before the update keep their old mark. A script
-that reads `avg_guardrail_latency_ms` can now get `null`. **What to do:** update
-the gateway too, so that a block names its check.
+Request logs that were stored before the update keep their old mark. So the days
+before it keep the old number in Guardrails > Analytics until your log retention
+removes these logs; without a retention setting they stay. A script that reads
+`avg_guardrail_latency_ms` can now get `null`. **What to do:** update the gateway
+too, so that a block names its check.
 
 Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
 `test_guardrail_overview_latency_is_null_when_nothing_was_timed`,
