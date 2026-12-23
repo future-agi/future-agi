@@ -142,9 +142,27 @@ def _unavailable(gm):
     )
 
 
-def _narrow(gm, request, scope: _Scope):
-    """Resolves the hub filters to the unit ids they match (None for no
-    filters), or returns the error response that refuses them: 400
+def _bind(gm, request, scope: _Scope):
+    """Binds a "My annotations" filter to whoever asks, or returns the error
+    response that refuses it. Before any copy is looked for: its key holds
+    the filters, and what they keep for one person is not another's."""
+    if not scope.filters:
+        return None
+    try:
+        from tracer.services.topics import scope as topic_scope
+    except ImportError:
+        return _unavailable(gm)
+    bind = getattr(topic_scope, "bound_filters", None)
+    try:
+        scope.filters = bind(request, scope.filters) if bind else scope.filters
+    except ValueError as exc:
+        return gm.bad_request(str(exc))
+    return None
+
+
+def _narrow(gm, scope: _Scope):
+    """Resolves the hub filters (``_bind``) to the unit ids they match (None
+    for no filters), or returns the error response that refuses them: 400
     (``filters_unreadable``) for filters the server can't read, 503 while
     they can't be read right now."""
     if not scope.filters:
@@ -154,11 +172,9 @@ def _narrow(gm, request, scope: _Scope):
     except ImportError:
         return _unavailable(gm)
     refused = getattr(topic_scope, "ScopeUnavailable", _NoScopeError)
-    bind = getattr(topic_scope, "bound_filters", None)
     try:
-        filters = bind(request, scope.filters) if bind else scope.filters
         scope.unit_ids = topic_scope.matching_unit_ids(
-            str(scope.project.id), scope.unit, filters, scope.window
+            str(scope.project.id), scope.unit, scope.filters, scope.window
         )
     except refused as exc:
         respond = getattr(topic_scope, "unavailable_response", None)
@@ -313,7 +329,9 @@ class TopicSplitView(TopicsLicenseRequired, APIView):
         scope = _scope(self._gm, request, data)
         if isinstance(scope, Response):
             return scope
-        refused = _narrow(self._gm, request, scope)
+        refused = _bind(self._gm, request, scope)
+        if refused is None:
+            refused = _narrow(self._gm, scope)
         if refused is not None:
             return refused
         return self._gm.success_response(shared_split(scope, data))
@@ -342,6 +360,9 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
         scope = _scope(self._gm, request, data)
         if isinstance(scope, Response):
             return scope
+        refused = _bind(self._gm, request, scope)
+        if refused is not None:
+            return refused
         topic_id = data.get("topic_id") or None
         key = suggest_cache_key(scope, topic_id)
         cached = cache.get(key)
@@ -354,11 +375,11 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
                     "attributes_whole": cache.get(f"{key}:attributes_whole") is True,
                 }
             )
-        refused = _narrow(self._gm, request, scope)
+        refused = _narrow(self._gm, scope)
         if refused is not None:
             return refused
         with freshness.building() as made_of:
-            # Kept under the filters as asked, not the units they keep.
+            # Kept under the filters as bound, not the units they keep.
             freshness.note_units(scope.unit_ids)
             suggested = split_service.suggest(
                 scope.project,
