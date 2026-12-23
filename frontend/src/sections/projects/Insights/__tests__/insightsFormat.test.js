@@ -255,7 +255,10 @@ describe("unit facets and links", () => {
 
   it("checks attribute keys", () => {
     expect(attributeError({ key: "asked_for_human" }, [])).toBe("");
-    expect(attributeError({ key: "Asked" }, [])).toMatch(/Lowercase/);
+    expect(attributeError({ key: "a".repeat(40) }, [])).toBe("");
+    expect(attributeError({ key: "a".repeat(41) }, [])).toMatch(/lowercase/i);
+    expect(attributeError({ key: "refund_" }, [])).toMatch(/lowercase/i);
+    expect(attributeError({ key: "Asked" }, [])).toMatch(/lowercase/i);
     const dup = [{ key: "a" }, { key: "a" }];
     expect(attributeError(dup[0], dup)).toMatch(/own key/);
   });

@@ -23,6 +23,10 @@ class InsightLens(models.TextChoices):
     CUSTOM = "custom", "Custom question"
 
 
+ATTRIBUTE_KEY_MAX_LENGTH = 40
+ATTRIBUTE_KEY_PATTERN = r"^[a-z](?:[a-z0-9_]{0,38}[a-z0-9])?$"
+
+
 class InsightConfig(BaseModel):
     """A saved Insights report: what to read, through which lens, and the
     taxonomy its runs share.

@@ -119,7 +119,7 @@ const normalizeAttributes = (attributes = []) =>
     .filter((a) => a && typeof a.key === "string")
     .slice(0, 8)
     .map((a) => ({
-      key: a.key.slice(0, 60),
+      key: a.key,
       type: ["boolean", "number", "string"].includes(a.type)
         ? a.type
         : "boolean",
