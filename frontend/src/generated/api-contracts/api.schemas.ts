@@ -72235,6 +72235,25 @@ export interface DashboardBreakdownApi {
   data_type?: DashboardBreakdownApiDataType;
 }
 
+export type DashboardGroupByApiType =
+  (typeof DashboardGroupByApiType)[keyof typeof DashboardGroupByApiType];
+
+export const DashboardGroupByApiType = {
+  attribute: "attribute",
+  tag: "tag",
+} as const;
+
+export interface DashboardGroupByApi {
+  type: DashboardGroupByApiType;
+  /** @minLength 1 */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  limit?: number;
+}
+
 export interface DashboardQueryApi {
   workflow?: DashboardQueryApiWorkflow;
   project_ids?: string[];
@@ -72245,6 +72264,7 @@ export interface DashboardQueryApi {
   metrics: DashboardMetricApi[];
   filters?: DashboardQueryApiFiltersItem[];
   breakdowns?: DashboardBreakdownApi[];
+  group_by?: DashboardGroupByApi;
   /** Deprecated compatibility parameter; accepted but ignored. The response explicitly labels exact, rollup, or unavailable provenance. */
   allow_sampled?: boolean;
 }

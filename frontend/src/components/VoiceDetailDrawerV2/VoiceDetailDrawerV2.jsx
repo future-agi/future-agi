@@ -573,6 +573,9 @@ const VoiceDetailDrawerV2 = ({
           onClose={() => setShareDialogOpen(false)}
           resourceType={shareResource.resourceType}
           resourceId={shareResource.resourceId}
+          projectId={
+            shareResource.resourceType === "trace" ? projectId : undefined
+          }
         />
       )}
 
