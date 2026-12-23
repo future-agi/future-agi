@@ -21,7 +21,11 @@ export const useCreateTrainerKey = (envId, options = {}) => {
       return { apiKey: key.api_key, secretKey: key.secret_key };
     },
     onSuccess: (...args) => {
-      queryClient.invalidateQueries({ queryKey: rlTrainingKeys.access(envId) });
+      if (envId) {
+        queryClient.invalidateQueries({
+          queryKey: rlTrainingKeys.access(envId),
+        });
+      }
       options.onSuccess?.(...args);
     },
   });

@@ -122,7 +122,7 @@ func (e *hopSkipped) Is(target error) bool { return target == ErrHopSkipped }
 func (e *hopSkipped) Unwrap() error        { return e.prev }
 
 // SkipHop is the error of a fallback hop refused for reason
-// (models.ReasonPolicy or models.ReasonSkippedInsufficientCredits) after
+// (models.ReasonPolicy, for one) after
 // prev, the previous attempt's error. A skip after a skip keeps the original
 // provider error.
 func SkipHop(prev error, reason string) error {

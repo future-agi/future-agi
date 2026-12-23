@@ -24,6 +24,7 @@ from agentcc.services.analytics import (
     latency_percentiles,
     parse_time_range,
 )
+from agentcc.services.read_time_limit import limit_read_time
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -78,6 +79,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
 
     @validated_request(query_serializer=GatewayOverviewQuerySerializer)
     @action(detail=False, methods=["get"], pagination_class=None)
+    @limit_read_time
     def overview(self, request):
         """KPI cards with trend comparison."""
         try:
@@ -94,6 +96,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="usage-timeseries")
+    @limit_read_time
     def usage_timeseries(self, request):
         """Time-bucketed usage data for charts."""
         try:
@@ -117,6 +120,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="cost-breakdown")
+    @limit_read_time
     def cost_breakdown(self, request):
         """Cost breakdown by dimension."""
         try:
@@ -138,6 +142,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="latency-stats")
+    @limit_read_time
     def latency_stats(self, request):
         """Latency percentiles and timeseries."""
         try:
@@ -156,6 +161,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="error-breakdown")
+    @limit_read_time
     def error_breakdown(self, request):
         """Error analysis with breakdown and timeseries."""
         try:
@@ -180,6 +186,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="model-comparison")
+    @limit_read_time
     def model_comparison(self, request):
         """Side-by-side model performance comparison."""
         try:
@@ -198,6 +205,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="guardrail-overview")
+    @limit_read_time
     def guardrail_overview(self, request):
         """Guardrail aggregate KPIs."""
         try:
@@ -211,6 +219,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="guardrail-rules")
+    @limit_read_time
     def guardrail_rules(self, request):
         """Per-rule guardrail trigger breakdown."""
         try:
@@ -222,6 +231,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="guardrail-trends")
+    @limit_read_time
     def guardrail_trends(self, request):
         """Time-bucketed guardrail trigger trends."""
         try:
@@ -239,6 +249,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="attribution")
+    @limit_read_time
     def attribution(self, request):
         """Per-user and per-API-key usage attribution with org-scoped enrichment."""
         from django.db.models import Avg, Count, Max, Q, Sum  # noqa: PLC0415
