@@ -56,6 +56,9 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
 
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+        trace_summary_from_spans,
+    )
 
     def _load_trace() -> Trace | None:
         if not input.project_id:
@@ -115,22 +118,35 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
 
     chspans, every_span = await database_sync_to_async(_fetch_spans)()
 
+    summary = trace_summary_from_spans(every_span)
+    total_spans = summary["total_spans"] if summary is not None else len(every_span)
+
     project_name = trace.project.name if trace.project else "?"
     listed_only = (
         f" (the first {len(chspans)} are listed)"
-        if len(every_span) > len(chspans)
+        if total_spans > len(chspans)
         else ""
     )
 
     lines = [
         f"Trace ID: {trace.id}",
         f"Project: {project_name}",
-        f"Spans: {len(every_span)}{listed_only}",
-        "",
+        f"Spans: {total_spans}{listed_only}",
     ]
+    if summary is not None:
+        lines.append(
+            f"Total: {summary['total_duration_ms']}ms latency, "
+            f"{summary['total_tokens']} tokens"
+        )
+    else:
+        logger.warning(
+            "imagine_trace_summary_unavailable",
+            trace_id=input.trace_id,
+            project_id=trace_project_id,
+            reason="ambiguous_span_identity",
+        )
+    lines.append("")
 
-    total_latency = sum(s.latency_ms or 0 for s in every_span)
-    total_tokens = sum(s.total_tokens or 0 for s in every_span)
     for i, s in enumerate(chspans):
         lat = s.latency_ms or 0
         tok = s.total_tokens or 0
@@ -139,8 +155,6 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
             f"  {i + 1}. {s.name} [{s.observation_type or '?'}] "
             f"{lat}ms {tok}tok status={s.status or '?'}{model_str}"
         )
-
-    lines.insert(3, f"Total: {total_latency}ms latency, {total_tokens} tokens")
 
     # Root span input/output
     if chspans:
