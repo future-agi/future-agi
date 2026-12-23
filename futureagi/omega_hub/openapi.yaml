@@ -901,7 +901,7 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/submissions/{submissionId}/withdraw:
     post:
-      summary: Withdraw (received, checking or in_review)
+      summary: Withdraw (received, checking, in_review or check_error)
       tags:
         - publishing
       security:

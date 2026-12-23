@@ -117,7 +117,8 @@ only the most recent time across them is read.
 `omega_hub_checker_seconds_since_seen` is the time since any checker was last seen (0 until one
 has called, like `omega_hub_checker_seconds_since_last_claim`). A checker is alive when one called
 within the last 90 seconds, or a check job is RUNNING under a lease that has not ended (a busy
-checker calls only every 5 minutes). While none is alive, uploads are still accepted; a received
+checker calls only every 5 minutes); this also counts when the upload was withdrawn meanwhile, until
+the lease ends. While none is alive, uploads are still accepted; a received
 submission says "Received. The checks are not running right now. This upload is checked when they
 start." and a checking one says "The checks stopped because no Hub checker is running. They start
 again when one is running." Both go back to their usual sentences once a checker is alive again.

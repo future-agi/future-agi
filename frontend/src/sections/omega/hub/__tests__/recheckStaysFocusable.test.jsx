@@ -190,6 +190,79 @@ describe("Review page while the Hub checker this server is set up for is silent"
     expect(button).toBeEnabled();
     expect(screen.queryByText(RECHECK_LINE)).toBeNull();
   });
+
+  it("goes off when the checker went silent after the page was read", async () => {
+    let checkerRunning = true;
+    serveReview("in_review", CHECKER, [
+      ["get", REVIEW, () => ({ ...reviewRow("in_review"), checkerRunning })],
+      [
+        "post",
+        RECHECK,
+        { error: { code: "OMEGA_HUB_CHECKER_NOT_RUNNING", message: "No." } },
+        503,
+      ],
+    ]);
+    openReview();
+    const button = await findRecheck();
+    await waitFor(() => expect(button).toBeEnabled());
+    checkerRunning = false;
+    fireEvent.click(button);
+    expect(await screen.findByText(RECHECK_LINE)).toBeInTheDocument();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it.each([
+    ["in_review", true],
+    ["published", false],
+  ])(
+    "the page of a submission that is %s reads it again on its own: %s",
+    async (status, again) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      serveReview(status, CHECKER, [
+        ["get", REVIEW, { ...reviewRow(status), checkerRunning: false }],
+      ]);
+      openReview();
+      const reads = () =>
+        calls.filter((c) => c.method === "get" && c.path === REVIEW).length;
+      await waitFor(() => expect(reads()).toBe(1));
+      await act(() => vi.advanceTimersByTimeAsync(40000));
+      expect(reads() > 1).toBe(again);
+    },
+  );
+
+  it("keeps a half-written decision when nothing answers as the maintainer comes back to the tab", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let down = false;
+    const unless = (body) => () => {
+      if (down) throw { statusCode: 503 };
+      return body;
+    };
+    serveReview("in_review", CHECKER, [
+      ["get", "/omega-hub/v1/me", unless(meMaintainer)],
+      [
+        "get",
+        REVIEW,
+        unless({ ...reviewRow("in_review"), checkerRunning: true }),
+      ],
+    ]);
+    openReview();
+    fireEvent.click(await screen.findByTestId("hub-decision-changes-tab"));
+    const text = "The README names a file that is missing.";
+    fireEvent.change(await screen.findByTestId("hub-decision-reason-input"), {
+      target: { value: text },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(70000));
+    const asked = () =>
+      calls.filter((c) => c.path === "/omega-hub/v1/me").length;
+    const before = asked();
+    down = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(asked()).toBeGreaterThan(before);
+    expect(screen.getByTestId("hub-decision-reason-input")).toHaveValue(text);
+  });
 });
 
 describe("With a Hub checker running", () => {

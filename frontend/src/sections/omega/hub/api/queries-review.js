@@ -34,8 +34,12 @@ export const useReviewSubmission = (id, enabled = true) =>
   useRead(reviewKeys.submission(id), () => hubGet(R.submission(id)), {
     enabled: Boolean(enabled && id),
     // With no checker running the recheck is off: ask until one runs again.
-    refetchInterval: (query) =>
-      query.state.data?.checkerRunning === false ? 30000 : false,
+    // Only while the submission is in a state that has a recheck.
+    refetchInterval: ({ state: { data } }) =>
+      data?.checkerRunning === false &&
+      ["in_review", "check_error"].includes(data.status)
+        ? 30000
+        : false,
   });
 
 export const useReviewDiff = (id, enabled = true) =>
@@ -69,11 +73,12 @@ export const useLikers = (publisher, name, enabled) =>
     enabled: Boolean(enabled),
   });
 
-function useReviewMutation(mutationFn, invalidate) {
+function useReviewMutation(mutationFn, invalidate, onError) {
   const client = useQueryClient();
   return useMutation({
     mutationFn,
     meta: quiet,
+    onError,
     onSuccess: () =>
       Promise.all(
         invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
@@ -93,8 +98,20 @@ export const useStartReview = (id) =>
 export const useDecision = (id) =>
   useReviewMutation((payload) => hubPost(R.decision(id), payload), [reviewAll, publicAll]);
 
-export const useRecheck = (id) =>
-  useReviewMutation(() => hubPost(R.recheck(id)), [reviewAll]);
+export const useRecheck = (id) => {
+  const client = useQueryClient();
+  return useReviewMutation(
+    () => hubPost(R.recheck(id)),
+    [reviewAll],
+    // The checker went silent after the page was read: read it again, so the
+    // recheck goes off and the page asks until one runs.
+    (error) => {
+      if (error?.code === "OMEGA_HUB_CHECKER_NOT_RUNNING") {
+        client.invalidateQueries({ queryKey: reviewKeys.submission(id) });
+      }
+    },
+  );
+};
 
 export const useResolveReport = () =>
   useReviewMutation(({ id, ...data }) => hubPost(R.resolveReport(id), data), [
