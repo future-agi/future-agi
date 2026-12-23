@@ -12,6 +12,7 @@ import sys
 import types
 import uuid
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from typing import Any, NamedTuple, Union, get_args, get_origin
 
 import httpx
@@ -2458,7 +2459,11 @@ def push_org_config(org_id, config, *, replica_only=False):
     """
     try:
         client = get_gateway_client()
-        built = _built_for_push(org_id, config)
+        # A caller that pushes in its save's transaction gets a savepoint: a
+        # database error here is answered with False, and the save stays usable.
+        in_transaction = transaction.get_connection().in_atomic_block
+        with transaction.atomic() if in_transaction else nullcontext():
+            built = _built_for_push(org_id, config)
         if built is None:
             return False
         payload, size = built

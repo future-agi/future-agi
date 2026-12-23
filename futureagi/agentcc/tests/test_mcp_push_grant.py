@@ -6,6 +6,7 @@ are synthetic.
 """
 
 import copy
+from contextlib import ExitStack
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -21,6 +22,7 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import config_push
 from agentcc.services import mcp_credentials as vault
 from agentcc.services.credential_manager import encrypt_token
+from agentcc.services.org_config_writer import write_config_version
 
 SECRET = "test-push-not-a-real-token"
 SECRET_2 = "test-push-rotated-not-a-real-token"
@@ -218,3 +220,38 @@ class TestGrantLookup:
         assert lookups() == 1
         _create(org, user, "fagi.web")
         assert lookups() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_database_error_in_the_lookup_keeps_the_saved_version(org, user, pushes):
+    """PostgreSQL ends the whole transaction on an error, and the save holds its
+    new version in that transaction."""
+    _create(org, user)
+    before = _active(org).version
+    pushes.clear()
+    failed = []
+
+    def fail_the_lookup(execute, sql, params, many, context):
+        if "agentcc_mcp_credential" in sql and "encrypted_secret" not in sql:
+            failed.append(sql)
+            sql, params = "SELECT 1/0", None
+        return execute(sql, params, many, context)
+
+    client = config_push.get_gateway_client()
+    with ExitStack() as stack:
+
+        def from_the_push_on():
+            # The save's own checks have read the credential: only the push fails.
+            stack.enter_context(connection.execute_wrapper(fail_the_lookup))
+            return client
+
+        with patch(
+            "agentcc.services.config_push.get_gateway_client",
+            side_effect=from_the_push_on,
+        ):
+            saved, warnings = write_config_version(org, {"privacy": {"mode": "full"}})
+    assert len(failed) == 1
+    assert [w["code"] for w in warnings] == ["gateway_sync_failed"]
+    assert pushes == []
+    assert saved.version == before + 1
+    assert _active(org).version == saved.version
