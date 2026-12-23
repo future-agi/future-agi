@@ -1588,6 +1588,14 @@ git pull
 ./bin/install            # add --from-source if you run a branch from source
 ```
 
+If you are upgrading a **Standalone** install from an earlier release that
+bundled MinIO (up to v1.68), `./bin/install` (and `.\bin\install.ps1`) checks
+the `app-data` volume before restarting anything, stops while the previous
+release keeps serving your files, and prints the exact
+`deploy/standalone/migrate-object-store --to-image ...` command to run before
+re-running the installer. See
+[Standalone: moving uploads to the new object store](#upgrading) below.
+
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
@@ -1712,13 +1720,14 @@ S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
 Until it runs, object storage stays off and the rest of the app keeps running:
 uploads fail, and the app container's health check, which also probes object
 storage on `:9005`, fails, so Docker reports the container unhealthy once the
-check's start period ends. `./bin/update` never runs the migration, but a
-manual `./bin/update apply` checks for it before it restarts anything: while
-the `app-data` volume still holds MinIO's files (or a migration that stopped
-part way), it stops, puts the version keys in `.env` back, keeps the release
-you came from running with your files, and prints the command below. Run the
-script, then `./bin/update apply` again. `./bin/install` and a plain
-`docker compose up -d` do not check: they start this release with object
+check's start period ends. Neither `./bin/update` nor `./bin/install` (or
+`.\bin\install.ps1`) runs the migration automatically, and both check for it
+before restarting anything: while the `app-data` volume still holds MinIO's
+files (or a migration that stopped part way), they stop, keep the release you
+came from running with your files (`./bin/update apply` also puts the version
+keys in `.env` back), and print the exact command below. Run the script, then
+re-run `./bin/update apply` or `./bin/install` (`.\bin\install.ps1`). Only a
+plain `docker compose up -d` does not check: it starts this release with object
 storage off until you run the script. An automatic update (enrolled with
 `./bin/update setup --mode apply`) waits for every container to report
 healthy, which the app container does not while object storage is off, so
@@ -1809,17 +1818,25 @@ futureagi/standalone:vX.Y.Z`.
 If you upgraded first and see the message above, run the script now (it stops
 the app), then start the stack again with `docker compose up -d`.
 
-It refuses, after it stops the app but before it writes anything, a bucket
-with versioning (add `--latest-only` to copy the current version of each
-object), encrypted objects, and object names a directory tree cannot hold,
-such as `a` and `a/b` in one bucket; it lists them by bucket. Releases that
-create the Omega Hub bucket (`omega-hub`) create it with versioning, so on
-those installs run it with `--latest-only`: older versions of Hub bundles are
-not copied, and stay in `/data/objects.minio-legacy` until `--remove-legacy`. A bucket's access policy is copied when
-the new store accepts it. One it refuses is left out, and the bucket has no
-policy until the app's next upload to it: on the bundled store the app then
-writes the bucket's whole policy, as it does for any bucket there that has
-none. Unfinished multipart uploads are not copied.
+Before stopping the app container, the script checks the running store for
+buckets with versioning, encrypted objects, and object names a directory tree
+cannot hold (such as `a` and `a/b` in one bucket). Releases that create the
+Omega Hub bucket (`omega-hub`) create it with versioning enabled: when a
+versioned bucket holds no older object versions or delete markers, the
+migration proceeds without `--latest-only`. When older versions or delete
+markers exist, the script refuses before stopping the app, prints what
+`--latest-only` would drop, and prints the exact `--latest-only` command to
+run (older versions stay in `/data/objects.minio-legacy` until
+`--remove-legacy`). If the migration stops or fails before the swap after
+stopping a running app container, it restarts the app container automatically
+so the previous release stays running with `/data/objects` unchanged. A
+bucket's access policy is copied when the new store accepts it; when VersityGW
+refuses an older MinIO bucket policy (such as one carrying
+`aws:principaltype`), the migration verifies the old policy's public scope,
+writes the application's equivalent VersityGW policy without widening access,
+and checks that a sample public object is readable while a sample private
+object stays denied (refusing if the old policy cannot be expressed safely).
+Unfinished multipart uploads are not copied.
 
 To go back to the release you came from, put MinIO's files back first, then
 roll back as usual (`./bin/update rollback --yes`, or set the version in `.env`
@@ -1933,13 +1950,21 @@ value cannot be read back.
 **Pinning versions.** In Standalone, `FUTURE_AGI_VERSION` tags the app image.
 In Distributed each image is versioned on its own: `FUTURE_AGI_VERSION` for
 the backend and workers, `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION`,
-`FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION`. Bump the
-variable(s) in `.env`, then:
+`FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION`. For a
+release that does not change the Compose layout, bump the variable(s) in `.env`,
+then:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
+
+Changing only the image version is **not** a supported upgrade to a release
+that adds a new default service (such as `code-executor` in Standalone): an
+older `docker-compose.yml` will not start the new service and its feature will
+be unavailable. Update the checkout's compose files (`git pull` /
+`git checkout vX.Y.Z`) and run `./bin/install` (or `./bin/update` after
+checking out the release) instead.
 
 Downtime is about the time the app (or backend) takes to restart. In
 Standalone, the LLM gateway (port 8090) does not wait for the app's
@@ -1956,6 +1981,14 @@ To pin an exact image digest, use a `docker-compose.override.yml`,
 never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
 
 ### Upgrading to this release
+
+Changing only the image version (keeping an earlier `docker-compose.yml` and
+bumping `FUTURE_AGI_VERSION` alone, or using a retained-layout automatic update)
+is **not** a supported upgrade to this release: Standalone now runs
+`code-executor` as a default service, and an older compose file leaves it
+absent so Python code evaluations fail. Check out this release's compose files
+and update manually (`git pull && ./bin/install`, or `git checkout vX.Y.Z`
+before `./bin/update`).
 
 This release adds the trajectory item store to the ClickHouse schema and keeps
 it off. If you change no setting, the upgrade does the following:
@@ -2208,7 +2241,7 @@ When the trajectory item store is in use (ClickHouse schema `040` applied and
 the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
 pointers into the `trajectory_items` table instead of its full input and
 output. The two tables must be backed up and restored together, and the
-collectors' Redis "seen" sets must be cleared after a restore.
+seen store's Redis "seen" sets must be cleared after a restore.
 
 Back up and restore:
 
@@ -2222,9 +2255,21 @@ Back up and restore:
    `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
    (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
    It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
-   collector reuses an item the restore removed. It prints counts only. Seen
-   sets are a cache: the reset removes no stored item, and collectors write
-   each active item once more.
+   collector reuses an item the restore removed. It acts on the seen store's
+   own Redis when `FI_TRAJECTORY_SEEN_REDIS_URL` names one, else on the
+   collectors' Redis, and prints that Redis (host, port and database, never a
+   password), whether it was verified as the collectors' seen store, and how
+   many seen-set keys it removed. With the collectors stopped it compares
+   with the last store they named. It changes nothing, exits non-zero and
+   says what to check when `FI_TRAJECTORY_SEEN_REDIS_URL` is not a usable
+   URL, or when the check answers no: a Redis cannot be read, a running
+   collector could not read its own store id, running collectors name
+   different stores, the Redis holds no store id although a collector has
+   named one, the collectors named another Redis, or a separate store
+   (`FI_TRAJECTORY_SEEN_REDIS_URL` set) was never named by any collector. The
+   [CH25 migration guide](futureagi/docs/CH25_MIGRATION.md) lists these with
+   their codes. Seen sets are a cache: the reset removes no stored item, and
+   collectors write each active item once more.
 5. Start the collectors.
 6. Run `python manage.py trajectory_audit --since <backup time>` and expect
    `"violations": 0`.

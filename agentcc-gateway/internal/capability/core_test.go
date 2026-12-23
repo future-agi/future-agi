@@ -481,3 +481,54 @@ func TestPanickingAdapterHoldIsVoided(t *testing.T) {
 		t.Fatalf("outbox = %v, want the panic's spend and then req-done's", out)
 	}
 }
+
+// A search its caller's own time limit cut says nothing of the vendor, whose
+// circuit every org shares. A limit past the capability's own timeout, and a
+// 503 the vendor answered, do.
+func TestCallerTimeLimitLeavesTheCircuitClosed(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		limit    time.Duration
+		answered bool
+		open     bool
+	}{
+		{"a short limit", time.Second, false, false},
+		{"a limit past the capability's timeout", time.Hour, false, true},
+		{"a short limit, after the vendor's 503", time.Second, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var end context.CancelFunc
+			tc := newTestCore(t, coreSetup{capability: "echo", class: ClassNone, cards: echoFixtureCards(t),
+				timeouts: func(string) time.Duration { return time.Minute },
+				adapters: map[string]Adapter{"echo-a": AdapterFunc(func(ctx context.Context, _ VendorCall) (VendorResponse, error) {
+					end()
+					<-ctx.Done()
+					if c.answered {
+						return VendorResponse{}, &VendorError{Status: http.StatusServiceUnavailable, Message: "down"}
+					}
+					return VendorResponse{}, context.DeadlineExceeded
+				})}})
+			org := withBYOK(orgConfig("echo", []string{"echo-a"}, false), "echo-a")
+			for i := 0; i < breakerFailures; i++ {
+				ctx, cut := context.WithCancelCause(context.Background())
+				end = func() { cut(models.RequestTimeLimit(c.limit)) }
+				id := "req-limit-" + strconv.Itoa(i)
+				_, _ = tc.Do(limitedContext{ctx}, newRC(t, id), "echo", Request{Org: org, Body: json.RawMessage(`{"q":"` + id + `"}`)})
+			}
+			if got := tc.health.view("echo", "echo-a").open; got != c.open {
+				t.Fatalf("circuit open = %v, want %v", got, c.open)
+			}
+		})
+	}
+}
+
+// limitedContext is a context whose cancellation reads as a deadline, so a
+// test ends it when it wants and not when a timer does.
+type limitedContext struct{ context.Context }
+
+func (c limitedContext) Err() error {
+	if c.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}

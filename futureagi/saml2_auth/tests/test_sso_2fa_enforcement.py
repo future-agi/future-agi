@@ -254,7 +254,11 @@ class TestSSOTwoFactorEnforcement:
         token_resp = MagicMock(status_code=200)
         token_resp.json.return_value = {"access_token": "synthetic-gh-token"}
         user_resp = MagicMock(status_code=200)
-        user_resp.json.return_value = {"name": "GH User", "login": "ghuser"}
+        user_resp.json.return_value = {
+            "id": 424242,
+            "name": "GH User",
+            "login": "ghuser",
+        }
         emails_resp = MagicMock(status_code=200)
         emails_resp.json.return_value = [
             {"email": user.email, "primary": True, "verified": True}
