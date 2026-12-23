@@ -11,11 +11,9 @@ from rest_framework.test import APIClient
 
 from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import AuthToken
-from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
-from model_hub.services.skills_hub.types import Actor
+from accounts.models.workspace import WorkspaceMembership
 from model_hub.services.skills_hub.versions import publish_by_name
 from model_hub.tests.skills_hub import test_api_contracts as contracts
 from model_hub.tests.skills_hub import test_api_endpoints as fixtures
@@ -43,7 +41,6 @@ def test_post_search_matches_get_list_for_name_and_content_search(
         {
             "files": make_skill_files(
                 name="escalation-guide",
-                description="Guide for urgent billing escalation workflows.",
                 body="Follow the refund handoff checklist before closing.",
             ),
             "tags": ["billing", "support"],
@@ -111,56 +108,68 @@ def test_post_search_validation_errors_never_echo_submitted_text(client, body):
 
 
 def test_post_search_allows_read_only_viewer_and_blocks_cross_tenant_leak(
-    organization, workspace, user, make_skill_files
+    organization,
+    workspace,
+    hub_actor,
+    hub_other_organization,
+    hub_other_org_workspace,
+    actor_for_workspace,
+    make_skill_files,
+    settings,
 ):
+    settings.MIDDLEWARE = [
+        "tfc.middleware.workspace_context.WorkspaceContextMiddleware",
+        *settings.MIDDLEWARE,
+    ]
     publish_by_name(
         organization=organization,
         workspace=workspace,
-        actor=Actor(user=user),
+        actor=hub_actor,
         files=make_skill_files(
             name="own-workspace-skill",
             body="Unique workspace marker alpha-one.",
         ),
-    )
-
-    other_org = Organization.objects.create(name="Foreign Skills Org")
-    other_user = User.objects.create_user(
-        email=f"foreign-{uuid.uuid4().hex[:8]}@example.test",
-        password="test-password-123",
-        organization=other_org,
-    )
-    other_ws = Workspace.no_workspace_objects.create(
-        name="Foreign WS",
-        organization=other_org,
-        created_by=other_user,
-        is_default=True,
+        note="",
+        labels=[],
+        acknowledge_warnings=True,
+        source={"type": "api"},
     )
     publish_by_name(
-        organization=other_org,
-        workspace=other_ws,
-        actor=Actor(user=other_user),
+        organization=hub_other_organization,
+        workspace=hub_other_org_workspace,
+        actor=actor_for_workspace(hub_other_org_workspace),
         files=make_skill_files(
             name="foreign-secret-skill",
             body="Unique foreign marker beta-two.",
         ),
+        note="",
+        labels=[],
+        acknowledge_warnings=True,
+        source={"type": "api"},
     )
 
     viewer = User.objects.create_user(
         email=f"viewer-{uuid.uuid4().hex[:8]}@example.test",
-        password="test-password-123",
+        name="Skills Viewer",
         organization=organization,
     )
-    OrganizationMembership.no_workspace_objects.create(
+    OrganizationMembership.no_workspace_objects.update_or_create(
         user=viewer,
         organization=organization,
-        role=OrganizationRoles.MEMBER,
-        level=Level.MEMBER,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
     )
-    WorkspaceMembership.no_workspace_objects.create(
+    WorkspaceMembership.no_workspace_objects.update_or_create(
         user=viewer,
         workspace=workspace,
-        role="workspace_viewer",
-        level=Level.WORKSPACE_VIEWER,
+        defaults={
+            "role": "workspace_viewer",
+            "level": Level.WORKSPACE_VIEWER,
+            "is_active": True,
+        },
     )
     token = AuthToken.objects.create(
         user=viewer, auth_type="access", last_used_at=timezone.now()
