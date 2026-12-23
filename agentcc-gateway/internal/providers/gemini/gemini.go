@@ -822,6 +822,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		}
 		// The adapter's own keys go first, exactly: the shared patterns do not
 		// know every key's shape, and may rewrite only part of one.
+		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey, sentSecret)
 		respBody = []byte(models.RemoveNamedSecrets(string(respBody), p.apiKey, sentSecret))
 		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
 	}
