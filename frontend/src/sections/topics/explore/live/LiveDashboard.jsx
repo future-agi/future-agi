@@ -68,6 +68,7 @@ import {
   BASELINES,
   DIAGNOSTICS,
   LIVE_SORTS,
+  DEFAULT_PERIOD,
   DEFAULT_SORT,
   reportWindow,
   liveLenses,
@@ -1643,6 +1644,8 @@ function ReadyDashboard({
             projectId={projectId}
             lens={lensId}
             end={new Date(tileEnd).toISOString()}
+            filters={filters}
+            otherDays={periods.id !== DEFAULT_PERIOD}
             canWrite={canWrite}
             onOpenFull={() => chooseView("map")}
             onOpenTopic={(t) => open(t)}

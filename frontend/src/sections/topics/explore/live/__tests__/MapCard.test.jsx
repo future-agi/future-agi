@@ -166,6 +166,55 @@ describe("the map's Explore card", () => {
     expect(asked.params).toMatchObject({ lens: "want", max_points: 6000 });
   });
 
+  // With country = China the table counted 115 sessions while the card's
+  // headline spoke of everybody.
+  it("reads the page's filters and says how many sessions match them", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    const filters = [{ column_id: "country" }];
+    const matching = { ...payload.meta, matched: 115 };
+    reads.map = {
+      data: { ...payload, meta: matching },
+      isLoading: false,
+      isError: false,
+    };
+    card({ filters });
+    for (const { params } of reads.asked.slice(-2))
+      expect(params.filters).toEqual(filters);
+    expect(
+      screen.getByText(
+        "115 of 1,800 sessions match the filters · 7 days to Dec 14. The others are faded.",
+      ),
+    ).toBeVisible();
+    // Its answer is every session's: not said over some of them.
+    expect(screen.queryByText("● 33% unresolved")).toBeNull();
+  });
+
+  it("keeps its answer, and says so, where the map can't draw a filter", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    const note = "Filter on Plan isn't drawn on the map yet";
+    reads.map = {
+      data: { ...payload, meta: { ...payload.meta, filter_note: note } },
+      isLoading: false,
+      isError: false,
+    };
+    card({ filters: [{ column_id: "plan" }] });
+    expect(screen.getByText("● 33% unresolved")).toBeVisible();
+    expect(screen.getByText(note)).toBeVisible();
+  });
+
+  it("names its seven days where the page shows another period", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    card({ otherDays: true });
+    expect(screen.getByText(/7 days to Dec 14/)).toBeVisible();
+    cleanup();
+    card({ otherDays: true, end: new Date().toISOString() });
+    expect(screen.getByText(/last 7 days/)).toBeVisible();
+    cleanup();
+    card();
+    expect(screen.queryByText(/7 days/)).toBeNull();
+  });
+
   // QA: under load the small read's "1 dot ≈ 1,991" showed for a while
   // with no note. Until the card-size read lands, its foot says so.
   it("says it is a preview while the card-size read is on its way", () => {

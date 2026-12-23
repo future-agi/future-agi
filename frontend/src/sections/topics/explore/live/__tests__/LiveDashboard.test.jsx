@@ -1517,6 +1517,53 @@ describe("the toolbar's menus", () => {
     expect(screen.queryByTestId("tile-icon-trends")).toBeNull();
   });
 
+  it("gives the map's card the page's filters", async () => {
+    // The card reads once it is near the screen: it is, as soon as watched.
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback) {
+          this.observe = () => callback([{ isIntersecting: true }]);
+          this.disconnect = () => {};
+        }
+      },
+    );
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "60",
+      },
+    ]);
+    setup({
+      entry: `/?cohort=${cohort}`,
+      liveCohorts,
+      config: {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    // The Map tile reads the map without them; the card reads it with them.
+    await waitFor(
+      () => {
+        const maps = state.get.mock.calls.filter(([url]) =>
+          url.endsWith("/map/"),
+        );
+        const sent = maps.map(([, options]) =>
+          String(options?.params?.filters),
+        );
+        expect(sent.some((filters) => filters.includes("duration"))).toBe(true);
+      },
+      { timeout: 8000 },
+    );
+    vi.unstubAllGlobals();
+  });
+
   it("leaves Split by off the map's toolbar", async () => {
     setup({
       entry: "/?view=map",
