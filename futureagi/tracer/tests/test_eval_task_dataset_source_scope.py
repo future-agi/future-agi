@@ -16,6 +16,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from model_hub.models.develop_dataset import Dataset
+from model_hub.models.evals_metric import EvalTemplate
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.project import Project
@@ -37,8 +38,19 @@ def _make_project(organization, workspace, name, *, created_at=None):
 
 
 def _make_eval_config(project, name):
+    template, _ = EvalTemplate.no_workspace_objects.get_or_create(
+        name=f"tpl-{project.id}",
+        organization=project.organization,
+        defaults={
+            "description": "",
+            "workspace": project.workspace,
+            "output_type_normalized": "pass_fail",
+            "config": {"output": "Pass/Fail"},
+        },
+    )
     return CustomEvalConfig.no_workspace_objects.create(
         project=project,
+        eval_template=template,
         name=name,
         config={},
     )
@@ -79,7 +91,6 @@ def test_default_workspace_member_cannot_target_other_workspace_project():
     member = User.objects.create(
         email=f"member-{uuid.uuid4().hex[:6]}@example.com",
         organization=org,
-        workspace=ws_default,
         is_active=True,
     )
     WorkspaceMembership.no_workspace_objects.create(
@@ -128,7 +139,6 @@ def test_default_workspace_fallback_skips_older_project_in_other_workspace():
     member = User.objects.create(
         email=f"member-{uuid.uuid4().hex[:6]}@example.com",
         organization=org,
-        workspace=ws_default,
         is_active=True,
     )
     dataset = Dataset.no_workspace_objects.create(
@@ -171,7 +181,6 @@ def test_cross_workspace_and_cross_project_evals_rejected():
     member = User.objects.create(
         email=f"member-{uuid.uuid4().hex[:6]}@example.com",
         organization=org,
-        workspace=ws_a,
         is_active=True,
     )
     dataset = Dataset.no_workspace_objects.create(
@@ -240,7 +249,6 @@ def test_omitted_project_resolves_from_evals_and_default_ws_admits_null_workspac
     member = User.objects.create(
         email=f"member-{uuid.uuid4().hex[:6]}@example.com",
         organization=org,
-        workspace=ws_default,
         is_active=True,
     )
     dataset = Dataset.no_workspace_objects.create(
