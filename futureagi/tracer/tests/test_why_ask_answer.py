@@ -633,7 +633,7 @@ def _sparse_by_day(auth_client, project, eval_template, monkeypatch, day):
         id=response.json()["result"]["id"]
     )
 
-    def detect(points, same_weekday=True):
+    def detect(points, same_weekday=True, largest=False):
         # Each side's segment as the series test keeps it, from the days'
         # own shares.
         values = np.array([float(p["value"]) for p in points])
