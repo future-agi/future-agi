@@ -558,6 +558,43 @@ def test_the_public_topics_read_lists_a_relative_range(
     assert seen["compare"] == "prev7"
 
 
+@pytest.mark.django_db(transaction=True)
+def test_the_public_topics_read_is_the_list_as_it_is_now(
+    auth_client, observe_project, monkeypatch
+):
+    """A script calls it once: it is not answered with the list from before a
+    new batch, as the page is, which asks again."""
+    cache.clear()
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    fact(observe_project, refunds)
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 0)
+    monkeypatch.setattr(analytics, "_rebuild_later", lambda lock, rebuild: True)
+    end = NOW + timedelta(hours=1)
+    window = {
+        "start": (end - timedelta(days=7)).isoformat(),
+        "end": end.isoformat(),
+    }
+
+    def listed(response):
+        assert response.status_code == status.HTTP_200_OK, response.content
+        result = response.json()["result"]
+        return result["topics"][0]["sessions"], "refreshing" in result
+
+    def page():
+        return listed(read(auth_client, OVERVIEW, observe_project, **window))
+
+    def script():
+        return listed(auth_client.get(PUBLIC.format(observe_project.id), window))
+
+    assert page() == (1, False)
+    fact(observe_project, refunds, read_at=NOW + timedelta(minutes=5))
+    assert page() == (1, True)
+    assert script() == (2, False)
+    # The page finds what the script's call read.
+    assert page() == (2, False)
+
+
 @pytest.mark.parametrize("bad", ["0d", "93d", "week", "7"])
 def test_the_public_topics_read_refuses_a_bad_range(auth_client, observe_project, bad):
     live(observe_project)

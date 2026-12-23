@@ -19,8 +19,9 @@ read would stay short of it long after the part can be read again. So:
   through, and an answer short of a part is kept DEGRADED_CACHE_S at most.
 
 ``fresh`` is for a read that is to leave the page as it is now in the cache
-(a read ahead, a card built for another page's rows): inside it no page
-answers with its last build (``analytics.serve_last``).
+(a read ahead, a card built for another page's rows), or that nobody makes
+again for the newer one (a script's): inside it no page answers with its last
+build (``analytics.serve_last``).
 
 A build and ``fresh`` are the context's own, so the threads a build reads in
 (``analytics.prefetch``) note into the same build.
