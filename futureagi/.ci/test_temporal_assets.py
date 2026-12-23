@@ -5,6 +5,7 @@ import io
 import os
 import pathlib
 import re
+import runpy
 import subprocess
 import tarfile
 import tempfile
@@ -40,6 +41,7 @@ class TemporalAssetsTest(unittest.TestCase):
         self.tools = self.root / "tools"
         self.tools.mkdir()
         self.env = dict(os.environ, PATH=f"{self.tools}:{os.environ['PATH']}")
+        self.env.pop("GITHUB_ENV", None)
         self.env.update(FIXTURE=str(self.archive), CALLS=str(self.root / "calls"))
         self.tool(
             "timeout", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nshift\nexec "$@"\n'
@@ -96,6 +98,51 @@ class TemporalAssetsTest(unittest.TestCase):
         self.assertNotEqual(self.run_script("fetch").returncode, 0)
         self.assertFalse(self.cached.exists())
         self.assertFalse(pathlib.Path(f"{self.cached}.partial").exists())
+
+    def test_cli_download_failure_never_publishes_an_archive(self):
+        self.tool("curl", "#!/bin/sh\nexit 22\n")
+        self.assertNotEqual(self.run_script("fetch-cli").returncode, 0)
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_cli_rejects_wrong_download_and_corrupt_offline_copy(self):
+        result = self.run_script("fetch-cli")
+        self.assertNotEqual(result.returncode, 0)
+        calls = self.root / "calls"
+        self.assertIn("temporalio/cli/releases/download/v1.5.1/", calls.read_text())
+        self.assertEqual(list(self.cache.iterdir()), [])
+        calls.unlink()
+        cli = self.cache / "temporal_cli_1.5.1_linux_amd64.tar.gz"
+        cli.write_bytes(b"corrupt")
+        for mode in ("fetch-cli", "install-cli"):
+            self.assertNotEqual(self.run_script(mode).returncode, 0)
+        self.assertFalse(calls.exists())
+        self.assertFalse(self.bin.exists())
+
+    def test_actions_install_requires_cli_before_publishing_address(self):
+        self.cached.write_bytes(self.archive.read_bytes())
+        env = self.root / "github_env"
+        self.env["GITHUB_ENV"] = str(env)
+        result = self.run_script("install")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("temporal_cli_", result.stderr)
+        self.assertFalse(env.exists())
+        self.assertFalse((self.root / "calls").exists())
+
+    def test_service_export_keeps_existing_step_environment(self):
+        export = runpy.run_path(str(SCRIPT.with_name("temporal_service.py")))[
+            "export_service"
+        ]
+        env = self.root / "github_env"
+        env.write_text("TEMPORAL_TEST_SERVER=/bin/temporal-test-server\n")
+        export(env, self.root, "127.0.0.1:43127")
+        self.assertEqual(
+            env.read_text().splitlines(),
+            [
+                "TEMPORAL_TEST_SERVER=/bin/temporal-test-server",
+                f"TEMPORAL_SERVICE_DIR={self.root}",
+                "TEMPORAL_TEST_ADDRESS=127.0.0.1:43127",
+            ],
+        )
 
     def test_install_only_extracts_verified_expected_file(self):
         self.cached.write_bytes(self.archive.read_bytes())
