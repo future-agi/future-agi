@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { OmegaError, OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
@@ -37,8 +37,10 @@ const open = async (
       operator: { ...view.operator, ...stored.operator },
     })),
   });
-  renderSandboxes(<SandboxSettingsPage />, { api });
+  const { queryClient } = renderSandboxes(<SandboxSettingsPage />, { api });
   await screen.findByTestId("sandbox-settings");
+  /** The page reads the settings again, as it does when its window is used. */
+  api.readAgain = () => act(() => queryClient.invalidateQueries());
   /** What somebody else stores while the page is open. */
   api.store = (next) => Object.assign(stored, next);
   return api;
@@ -127,7 +129,7 @@ describe("settings that were made through the API", () => {
     expect(
       await screen.findByTestId("sandbox-settings-error"),
     ).toHaveTextContent(
-      "your change no longer fits them: A whole number from 1 to 6. Nothing was saved.",
+      "your change no longer fits them. Running sandboxes limit: A whole number from 1 to 6. Nothing was saved.",
     );
     expect(api.saveSettings).not.toHaveBeenCalled();
   });
@@ -150,7 +152,7 @@ describe("settings that were made through the API", () => {
     expect(
       await screen.findByTestId("sandbox-settings-error"),
     ).toHaveTextContent(
-      "This OCI runtime is not offered on this deployment. runtime was set through the API, not on this page.",
+      "This OCI runtime is not offered on this deployment. The container runtime was set through the API, not on this page. Without it, this deployment's own setting applies.",
     );
     fireEvent.click(screen.getByTestId("sandbox-settings-save-without"));
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledTimes(2));
@@ -158,6 +160,23 @@ describe("settings that were made through the API", () => {
       ...VIA_API,
       maxActive: 9,
     });
+  });
+
+  it("forgets such a refusal when the changes are reset", async () => {
+    const api = await open({ runtime: "runsc", maxActive: 5 });
+    api.saveSettings.mockRejectedValue(
+      new OmegaError({
+        state: OMEGA_STATE.ERROR,
+        status: 400,
+        message: "This OCI runtime is not offered on this deployment.",
+        detail: { field: "runtime" },
+      }),
+    );
+    limitRunning("9");
+    fireEvent.click(screen.getByTestId("sandbox-settings-save"));
+    await screen.findByTestId("sandbox-settings-save-without");
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.queryByTestId("sandbox-settings-save-without")).toBeNull();
   });
 
   it("offers no such way when the server refuses something that the page shows", async () => {
@@ -197,6 +216,110 @@ describe("settings that were made through the API", () => {
     await open({});
     expect(screen.queryByTestId("settings-command-limit")).toBeNull();
   });
+});
+
+describe("what somebody else changed while the page was open", () => {
+  const notSaved = async (api) => {
+    fireEvent.click(screen.getByTestId("sandbox-settings-save"));
+    const said = await screen.findByTestId("sandbox-settings-error");
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    return said;
+  };
+
+  it("stays taken away from the same list", async () => {
+    const api = await open({});
+    api.store({
+      settings: {
+        sizes: ["small", "medium"],
+        templates: ["base", "python-data"],
+      },
+    });
+    fireEvent.click(screen.getByTestId("settings-size-medium"));
+    fireEvent.click(screen.getByTestId("settings-template-python-data"));
+    expect(await save(api)).toMatchObject({
+      sizes: ["small"],
+      templates: ["base"],
+    });
+  });
+
+  it("isn't undone by a list that was changed and changed back", async () => {
+    const images = ["alpine:3.20", "debian:12"];
+    const api = await open({}, { images });
+    fireEvent.click(screen.getByTestId("settings-image-alpine:3.20"));
+    fireEvent.click(screen.getByTestId("settings-image-alpine:3.20"));
+    api.store({ settings: { images: ["debian:12"] } });
+    limitRunning("9");
+    expect(await save(api)).toEqual({ images: ["debian:12"], maxActive: 9 });
+  });
+
+  it("doesn't swap a default picked here for another without a word", async () => {
+    const api = await open({});
+    fireEvent.change(screen.getByTestId("settings-default-template"), {
+      target: { value: "python-data" },
+    });
+    api.store({ settings: { templates: ["base", "browser"] } });
+    expect(await notSaved(api)).toHaveTextContent(
+      "your change no longer fits them. Default template: The default must be one of the templates offered. Nothing was saved.",
+    );
+  });
+
+  it("is named when it has to be put right first", async () => {
+    const api = await open({ maxActive: 8 });
+    api.store({ operator: { maxActivePerWorkspace: 6 } });
+    fireEvent.click(screen.getByTestId("settings-template-python-data"));
+    expect(await notSaved(api)).toHaveTextContent(
+      "they have to be put right first. Running sandboxes limit: A whole number from 1 to 6. Nothing was saved.",
+    );
+  });
+
+  it("is told in the server's words when sandboxes are off now", async () => {
+    const api = await open({ maxActive: 5 });
+    const now = await api.settings();
+    api.settings.mockResolvedValue({
+      ...now,
+      caps: {
+        ...now.caps,
+        createRefusal: {
+          code: "sandboxes_unavailable",
+          reason: "The sandbox host was disconnected.",
+        },
+      },
+    });
+    limitRunning("9");
+    expect(await notSaved(api)).toHaveTextContent(
+      "The sandbox host was disconnected. Nothing was saved.",
+    );
+  });
+
+  it("appears on the page and leaves the change made here", async () => {
+    const api = await open({ maxActive: 5, idleTtlSeconds: 1800 });
+    limitRunning("9");
+    api.store({ settings: { maxActive: 5, idleTtlSeconds: 900 } });
+    await api.readAgain();
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-idle")).toHaveValue("900"),
+    );
+    expect(screen.getByTestId("settings-max-active")).toHaveValue(9);
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByTestId("settings-max-active")).toHaveValue(5);
+    expect(screen.getByTestId("settings-idle")).toHaveValue("900");
+  });
+});
+
+it("can't be changed while it is saved", async () => {
+  const api = await open({ maxActive: 5 });
+  let answer;
+  api.saveSettings.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  limitRunning("9");
+  await save(api);
+  expect(screen.getByTestId("settings-max-active")).toBeDisabled();
+  await act(async () => answer({}));
+  expect(await screen.findByText("Sandbox settings saved")).toBeInTheDocument();
+  expect(screen.getByTestId("settings-max-active")).toBeEnabled();
 });
 
 describe("the network switch", () => {

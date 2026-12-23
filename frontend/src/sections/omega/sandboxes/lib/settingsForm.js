@@ -473,6 +473,22 @@ function notShown(view, without) {
   return kept;
 }
 
+/** What an admin calls a setting that this form does not show. */
+const HIDDEN_NAMES = {
+  agentAccessProfiles: "The list of access profiles of agents",
+  agentEgressHosts: "The list of hosts that agents may reach",
+  execMaxTimeoutSeconds: "The limit on how long a command may run",
+  runtime: "The container runtime",
+};
+
+export const hiddenText = (names) =>
+  names
+    .map(
+      (name) =>
+        `${HIDDEN_NAMES[name] ?? `The setting "${name}"`} was set through the API, not on this page. Without it, this deployment's own setting applies.`,
+    )
+    .join(" ");
+
 /** Settings this form does not show that the server names in its refusal. */
 export function refusedHidden(error, payload) {
   const { field, fields } = error?.detail ?? {};
@@ -484,18 +500,67 @@ export function refusedHidden(error, payload) {
   );
 }
 
+const LISTS = ["sizes", "templates", "images"];
+
+/** What `form` took away from and added to a list of `initial`, done to `now`. */
+const sameChanges = (now, initial, form) => [
+  ...now.filter((id) => form.includes(id) || !initial.includes(id)),
+  ...form.filter((id) => !initial.includes(id) && !now.includes(id)),
+];
+
+/** The fields of the form that were changed since it was read. */
+const changedIn = (form, initial) =>
+  Object.keys(form).filter((field) =>
+    LISTS.includes(field)
+      ? !sameSet(form[field], initial[field])
+      : form[field] !== initial[field],
+  );
+
 /**
  * The form over the settings as they are `now`: what was changed in it since it
  * was read (`initial`), and for the rest what is stored now. So a save doesn't
  * undo what somebody else changed while the page was open.
  */
 export function formOver(now, initial, form) {
-  const changed = Object.fromEntries(
-    Object.entries(form).filter(
-      ([key, value]) => JSON.stringify(value) !== JSON.stringify(initial[key]),
-    ),
+  const changed = changedIn(form, initial);
+  const next = settingsFormFrom(now);
+  for (const field of changed)
+    next[field] = LISTS.includes(field)
+      ? sameChanges(next[field], initial[field], form[field])
+      : form[field];
+  const fitting = reconcileDefaults(
+    { ...next, sizes: orderSizes(next.sizes) },
+    now,
   );
-  return reconcileDefaults({ ...settingsFormFrom(now), ...changed }, now);
+  // A default that was picked here is never swapped for another without a word.
+  for (const field of ["defaultSize", "defaultTemplate"])
+    if (changed.includes(field) && form[field]) fitting[field] = form[field];
+  return fitting;
+}
+
+const FIELD_NAMES = {
+  sizes: "Sizes",
+  defaultSize: "Default size",
+  templates: "Templates",
+  defaultTemplate: "Default template",
+  maxActive: "Running sandboxes limit",
+};
+
+// These depend on each other: a change to one can make another one not fit.
+const OFFER = new Set(["sizes", "defaultSize", "templates", "defaultTemplate"]);
+
+/** Why `next` (from `formOver`) can't be saved over the settings now, or null. */
+export function clashText(next, now, initial, form) {
+  const [clash] = Object.entries(validateSettings(next, now));
+  if (!clash) return null;
+  const [field, reason] = clash;
+  const why = `${FIELD_NAMES[field]}: ${reason.replace(/\.$/, "")}`;
+  const isMine = changedIn(form, initial).some(
+    (one) => one === field || (OFFER.has(one) && OFFER.has(field)),
+  );
+  return isMine
+    ? `your change no longer fits them. ${why}`
+    : `they have to be put right first. ${why}`;
 }
 
 /**
