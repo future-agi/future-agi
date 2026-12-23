@@ -1,0 +1,135 @@
+package credits
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
+
+// chatWithoutLimit is managedRequest with no max_tokens.
+func chatWithoutLimit(id string) *models.RequestContext {
+	rc := managedRequest(id, 0)
+	rc.Request.MaxTokens = nil
+	return rc
+}
+
+func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
+	long := json.RawMessage(`"` + strings.Repeat("abcd", 30_000) + `"`) // about 30,000 tokens
+	for _, tc := range []struct {
+		name  string
+		setup func(p *Plugin, rc *models.RequestContext)
+		want  []int
+	}{
+		{"nothing known", func(*Plugin, *models.RequestContext) {}, []int{65_536, 16_384, 4_096}},
+		{"the model's maximum", func(p *Plugin, _ *models.RequestContext) {
+			p.SetMaxOutput(func(string, string) int { return 32_000 })
+		}, []int{32_000, 16_384, 4_096}},
+		{"a small maximum has one step", func(p *Plugin, _ *models.RequestContext) {
+			p.SetMaxOutput(func(string, string) int { return 2_000 })
+		}, []int{2_000}},
+		{"the lowest endpoint maximum", func(_ *Plugin, rc *models.RequestContext) { rc.Billing.EndpointMaxOutput = 7_168 }, []int{7_168, 4_096}},
+		{"the context left by the prompt", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointContext = 100_000
+			rc.Request.Messages[0].Content = long
+		}, []int{100_000 - 2*billing.EstimateInputTokens(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: long}}}), 16_384, 4_096}},
+		{"the catalog's context without endpoints", func(p *Plugin, _ *models.RequestContext) {
+			p.SetContextLength(func(string, string) int { return 10_020 })
+		}, []int{10_000, 4_096}},
+		{"no room: no limit", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointContext = 60_000
+			rc.Request.Messages[0].Content = long
+		}, nil},
+		{"the org's estimate alone", func(p *Plugin, _ *models.RequestContext) {
+			p.SetOrgMaxTokens(func(string) int { return 100_000 })
+		}, []int{100_000}},
+		{"thinking above the smallest", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Request.Extra = map[string]json.RawMessage{"reasoning": json.RawMessage(`{"max_tokens":20000}`)}
+		}, []int{65_536, 0}},
+		{"thinking above all", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Request.Extra = map[string]json.RawMessage{"reasoning": json.RawMessage(`{"max_tokens":65536}`)}
+		}, nil},
+		{"reasoning effort is no number", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Request.Extra = map[string]json.RawMessage{"reasoning": json.RawMessage(`{"effort":"high"}`)}
+		}, []int{65_536, 16_384, 4_096}},
+		{"the caller's max_tokens", func(_ *Plugin, rc *models.RequestContext) { n := 9; rc.Request.MaxTokens = &n }, nil},
+		{"the caller's max_completion_tokens", func(_ *Plugin, rc *models.RequestContext) { n := 9; rc.Request.MaxCompletionTokens = &n }, nil},
+		{"switched off", func(p *Plugin, _ *models.RequestContext) {
+			s := DefaultSettings()
+			s.DefaultMaxOutputTokens = 0
+			p.SetSettings(s)
+		}, nil},
+		{"an operator's lower default", func(p *Plugin, _ *models.RequestContext) {
+			s := DefaultSettings()
+			s.DefaultMaxOutputTokens = 2_000
+			p.SetSettings(s)
+		}, []int{2_000}},
+		{"an owned request", func(_ *Plugin, rc *models.RequestContext) { rc.Billing.OwnedRequired = true }, nil},
+		{"no chat request", func(_ *Plugin, rc *models.RequestContext) { rc.Request = nil }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newManagedGateway(t, 0)
+			rc := chatWithoutLimit("req-1")
+			defer rc.Release()
+			tc.setup(g.plugin, rc)
+			if got := g.plugin.outputLimits(rc, rc.Provider, "m"); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("limits = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// drainedLedger takes the org's free credit away between the balance read and
+// the hold, as another replica's call may.
+type drainedLedger struct {
+	*billing.MemoryLedger
+	take int64
+	fail error
+}
+
+func (l *drainedLedger) Account(ctx context.Context, org string) (billing.Account, error) {
+	if l.fail != nil {
+		return billing.Account{}, l.fail
+	}
+	a, err := l.MemoryLedger.Account(ctx, org)
+	if l.take > 0 {
+		if _, e := l.Reserve(ctx, org, "another-call", l.take, 1<<40, billing.ReserveNew); e != nil {
+			return a, e
+		}
+		l.take = 0
+	}
+	return a, err
+}
+
+func TestOutputLimitStepsDownWhenTheBalanceShrinksMeanwhile(t *testing.T) {
+	g := newManagedGateway(t, 5_000_000)
+	g.plugin.SetOrgLedger(NewOrgLedger(&drainedLedger{MemoryLedger: g.mem, take: 4_700_000}), true)
+	rc := chatWithoutLimit("req-1")
+	defer rc.Release()
+	if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatal(res.Error)
+	}
+	// 65,536 tokens hold $1.03, more than the $0.30 left; 16,384 hold $0.26.
+	if rc.Billing.OutputLimit != 16_384 || !rc.Billing.OutputLimitLowered {
+		t.Fatalf("limit %d, lowered %v; want 16384", rc.Billing.OutputLimit, rc.Billing.OutputLimitLowered)
+	}
+	if rc.Billing.HoldMicros != rc.Billing.AttemptHoldMicros {
+		t.Fatalf("held %d for an attempt of %d: a refused step took a hold", rc.Billing.HoldMicros, rc.Billing.AttemptHoldMicros)
+	}
+}
+
+func TestUnreadableBalanceRefusesTheCall(t *testing.T) {
+	g := newManagedGateway(t, 5_000_000)
+	g.plugin.SetOrgLedger(NewOrgLedger(&drainedLedger{MemoryLedger: g.mem, fail: errors.New("store down")}), true)
+	rc := chatWithoutLimit("req-1")
+	defer rc.Release()
+	res := g.plugin.ProcessRequest(context.Background(), rc)
+	if res.Error == nil || res.Error.Status != 503 || rc.Billing.Reserved {
+		t.Fatalf("error %v, reserved %v; want 503 and no hold", res.Error, rc.Billing.Reserved)
+	}
+}

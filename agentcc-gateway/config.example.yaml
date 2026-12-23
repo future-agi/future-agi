@@ -556,6 +556,8 @@ managed:
 #                            # Env AGENTCC_MANAGED_CATALOGUE_FAMILIES=cat2 overrides this.
 #                            # Empty env disables it. Mixed catalogue/token chains stay refused.
 #   markup_percent: 0        # added to upstream cost; BYOK requests carry none
+#   default_max_output_tokens: 65536  # output limit of a credit call that sets none, at most the model's maximum;
+#                            # a small balance lowers it to 16384, then to reserve_default_output_tokens. 0 sends no limit
 #   require_credits: true    # hold managed requests on the org's managed credit (granted by PUT /-/orgs/{org_id}/credits/granted)
 #   mixed_billing_chains: false  # true lets a fallback, failover or retry move a request between Future AGI credits and the org's own key
 #   catalog_refresh: 6h      # re-fetch each managed provider's model catalog; 0 = bundled snapshot only

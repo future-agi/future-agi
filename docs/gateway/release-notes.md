@@ -832,6 +832,43 @@ Regression sources:
 `pricing_dimensions_test.go`, `pricing_restore_test.go` and
 `pricecard_dimensions_test.go` under `agentcc-gateway/internal/`.
 
+### A credit call with no output limit is sent with the limit it is held for
+
+A chat call on Future AGI credits that set no `max_tokens` was held for at most
+4,096 output tokens, and the provider got no limit. A long answer could cost
+many times the hold and take the balance below zero.
+
+- Such a call now gets an output limit from the gateway, and the hold is taken
+  for that limit. It is 65,536 tokens, or less when the model's maximum, the
+  lowest maximum of the hosts that can serve the call, or the context left by
+  the prompt is lower. The new setting is `managed.default_max_output_tokens`;
+  0 sends no limit, as before.
+- When that hold is more than a quarter of the free balance, the limit is
+  16,384 tokens, and then 4,096 (`managed.reserve_default_output_tokens`). The
+  last one needs only its own hold, so a balance that was enough for one call
+  before is still enough for it. The header `x-agentcc-max-tokens-clamped`
+  names the lowered limit, and the answer is not stored in the response cache.
+- An organization's `default_max_tokens_estimate` was only the size of the
+  hold. It is now also the limit that is sent.
+- A limit from the caller is never changed. A call on your own provider key
+  gets no limit from the gateway, also when it follows a call on credits as a
+  fallback.
+- A call that was sent and never answered is charged what it was before: its
+  hold at 4,096 tokens, not at the larger limit. The gateway logs both amounts.
+- Budgets, run budgets and the spend guard count 4,096 tokens for such a call,
+  as before.
+
+A call that sets `reasoning.max_tokens` needs a limit above that number. When
+the balance allows only a lower one, or the prompt leaves no room for the
+smallest limit, the gateway sends none and holds as before. The hold uses an
+estimate of the prompt, so a call can still cost a little more than its hold.
+
+**Who notices:** callers on Future AGI credits that set no `max_tokens` and get
+answers above the limit: the answer ends with `finish_reason: "length"`. Several
+calls at the same time hold more of the balance than before until they end.
+**What to do:** set `max_tokens` on calls that need a longer answer. Look at
+`default_max_tokens_estimate` if your organization set it to lower its holds.
+
 ### W4: your own MCP accounts
 
 The Integrations page's **Your accounts** panel lists only the signed-in

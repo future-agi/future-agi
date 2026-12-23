@@ -197,8 +197,15 @@ type ManagedConfig struct {
 	RequireRedis bool `yaml:"require_redis" json:"require_redis"`
 	// HoldTTL is how long a credit hold lives before RESERVE sweeps it.
 	HoldTTL time.Duration `yaml:"hold_ttl" json:"hold_ttl"`
-	// ReserveDefaultOutputTokens is the output a hold assumes when the
-	// request sets no max_tokens.
+	// DefaultMaxOutputTokens is the output limit a call on Future AGI credits
+	// that sets none is held for and sent with, at most the model's own
+	// maximum. When its hold is more than a quarter of the free balance, the
+	// call steps down to 16,384 tokens and then to ReserveDefaultOutputTokens.
+	// 0 sends no limit and holds for ReserveDefaultOutputTokens.
+	DefaultMaxOutputTokens int `yaml:"default_max_output_tokens" json:"default_max_output_tokens"`
+	// ReserveDefaultOutputTokens is the output a budget's hold and the spend
+	// guard assume when the request sets no max_tokens, and the least a credit
+	// hold does.
 	ReserveDefaultOutputTokens int `yaml:"reserve_default_output_tokens" json:"reserve_default_output_tokens"`
 	// UnpricedReserveUSD is held for a managed model with no price.
 	UnpricedReserveUSD float64 `yaml:"unpriced_reserve_usd" json:"unpriced_reserve_usd"`
@@ -1613,6 +1620,10 @@ type BudgetsConfig struct {
 // is not set.
 const DefaultReserveOutputTokens = 4096
 
+// DefaultMaxOutputTokens is managed.default_max_output_tokens when it is not
+// set.
+const DefaultMaxOutputTokens = 65536
+
 // DefaultBudgetHoldUSD is budgets.default_hold_usd when it is not set.
 const DefaultBudgetHoldUSD = 0.10
 
@@ -2031,6 +2042,7 @@ func loadDefaults() *Config {
 			RequireRedis:               true,
 			HoldTTL:                    15 * time.Minute,
 			ReserveDefaultOutputTokens: DefaultReserveOutputTokens,
+			DefaultMaxOutputTokens:     DefaultMaxOutputTokens,
 			UnpricedReserveUSD:         0.10,
 			UpstreamKeyMode:            UpstreamKeyModeShared,
 			AccountMissingRetryAfter:   30 * time.Second,
@@ -2961,9 +2973,9 @@ func (c *Config) validateV2Keys() error {
 	default:
 		return fmt.Errorf("privacy.default_content_mode must be full, metadata or none; got %q", c.Privacy.DefaultContentMode)
 	}
-	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 ||
+	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 || c.Managed.DefaultMaxOutputTokens < 0 ||
 		c.Managed.UnpricedReserveUSD < 0 || c.Managed.MaxOverdraftUSD < 0 || c.Managed.ProcessingFeeBps < 0 {
-		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
+		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, default_max_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
 	}
 	if sg := c.Managed.SpendGuard; !(sg.MaxUSDPerMinute >= 0) || !(sg.MaxUSDPerHour >= 0) || !(sg.AlertUSDPerHour >= 0) || !(sg.NewOrgDailyCapUSD >= 0) {
 		return fmt.Errorf("managed.spend_guard: max_usd_per_minute, max_usd_per_hour, alert_usd_per_hour and new_org_daily_cap_usd must be nonnegative and not NaN (0 is no cap)")

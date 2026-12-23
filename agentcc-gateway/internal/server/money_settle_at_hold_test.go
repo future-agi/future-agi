@@ -135,9 +135,25 @@ func cancelOnDispatch(dispatched <-chan struct{}, cancel context.CancelFunc) {
 	}
 }
 
+// unansweredCharge is what a call held at hold is charged when it is sent and
+// never answered: its hold, or the smallest hold of a "hi" call to
+// claude-sonnet-5.5 when the call was held for the gateway's larger default.
+func unansweredCharge(hold int64) int64 { return min(hold, holdAt(4_096)) }
+
+// recordCharge is unansweredCharge of a settlement record's hold.
+func recordCharge(t *testing.T, rec map[string]string) string {
+	t.Helper()
+	hold, err := strconv.ParseInt(rec["hold_micros"], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strconv.FormatInt(unansweredCharge(hold), 10)
+}
+
 // assertSettledAtHold checks the one settlement of the org's request: a
-// spend at exactly hold (the micros held while the call was in flight, never
-// a recomputed quote), its upstream part at the 5% markup the hold carries,
+// spend at exactly unansweredCharge(hold) (hold is the micros held while the
+// call was in flight, never a recomputed quote), its upstream part at the 5%
+// markup the hold carries,
 // the hold released, the balance moved once, and the spend guard's window
 // settled once at the same amount.
 func assertSettledAtHold(t *testing.T, g *managedTestGateway, probe *atHoldWindowProbe, hold int64) {
@@ -150,9 +166,11 @@ func assertSettledAtHold(t *testing.T, g *managedTestGateway, probe *atHoldWindo
 		t.Fatalf("settlement records = %d (%v), want exactly one", len(recs), recs)
 	}
 	rec := recs[0]
+	inFlight := strconv.FormatInt(hold, 10)
+	hold = unansweredCharge(hold)
 	want := strconv.FormatInt(hold, 10)
-	if rec["kind"] != "spend" || rec["billed_micros"] != want || rec["hold_micros"] != want {
-		t.Fatalf("settlement kind=%s billed=%s hold=%s, want one spend at the hold %s", rec["kind"], rec["billed_micros"], rec["hold_micros"], want)
+	if rec["kind"] != "spend" || rec["billed_micros"] != want || rec["hold_micros"] != inFlight {
+		t.Fatalf("settlement kind=%s billed=%s hold=%s, want one spend of %s on the hold %s", rec["kind"], rec["billed_micros"], rec["hold_micros"], want, inFlight)
 	}
 	if up := strconv.FormatInt(hold*10000/10500, 10); rec["upstream_micros"] != up {
 		t.Errorf("upstream_micros = %s, want %s (the hold without its 5%% markup)", rec["upstream_micros"], up)

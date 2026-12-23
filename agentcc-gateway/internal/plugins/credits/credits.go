@@ -48,6 +48,9 @@ type Plugin struct {
 	prices       models.PriceLookup
 	maxOutput    func(providerID, model string) int
 	orgMaxTokens func(orgID string) int
+	// contextLength is a model's context in tokens, for a request with no
+	// endpoint set; nil or 0 is unknown.
+	contextLength func(providerID, model string) int
 }
 
 // New creates a new credits plugin.
@@ -153,6 +156,9 @@ func (p *Plugin) SetPrices(prices models.PriceLookup) { p.prices = prices }
 
 // SetMaxOutput sets the lookup of a model's max output tokens; 0 is unknown.
 func (p *Plugin) SetMaxOutput(fn func(providerID, model string) int) { p.maxOutput = fn }
+
+// SetContextLength sets the lookup of a model's context length; 0 is unknown.
+func (p *Plugin) SetContextLength(fn func(providerID, model string) int) { p.contextLength = fn }
 
 // SetOrgMaxTokens sets the lookup of an org's
 // managed_models.default_max_tokens_estimate; 0 is unset.

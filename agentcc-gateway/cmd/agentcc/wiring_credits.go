@@ -37,6 +37,7 @@ func initCredits(d *wiringDeps) error {
 		MarkupPercent:              m.MarkupPercent,
 		HoldTTL:                    m.HoldTTL,
 		ReserveDefaultOutputTokens: m.ReserveDefaultOutputTokens,
+		DefaultMaxOutputTokens:     m.DefaultMaxOutputTokens,
 		UnpricedReserveUSD:         m.UnpricedReserveUSD,
 		AccountMissingRetryAfter:   m.AccountMissingRetryAfter,
 		GrantOnlyCredits:           m.GrantOnlyCredits,
@@ -68,6 +69,7 @@ func initCredits(d *wiringDeps) error {
 			return 0
 		})
 		plugin.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
+		plugin.SetContextLength(h.ManagedContextLength)
 		h.SetBilling(plugin)
 		plugin.StartSettlementReplay(d.ctx)
 		if len(d.catalogSources) > 0 {

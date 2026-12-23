@@ -121,6 +121,10 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 			x.BilledCostMicros, x.UpstreamCostMicros, x.LandedCostMicros = hold, upstream, upstream
 		})
 		charged = true
+		if a.Pricing != nil && hold < a.Pricing.HoldMicros {
+			slog.Info("managed credits: a call with no answer is charged at the smallest hold, not at the hold of the gateway's output limit",
+				"request_id", rc.RequestID, "attempt_id", a.AttemptID, "charged_micros", hold, "hold_micros", a.Pricing.HoldMicros)
+		}
 	}
 	if !charged {
 		return false
@@ -145,13 +149,18 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 // request's latest attempt, latest, on a marked request), not rejected by the
 // provider, without reported usage. It is the hold snapshotted on a, or, for
 // the latest attempt without a snapshot, the request's latest hold
-// (latestHold).
+// (latestHold). An attempt held for the gateway's own output limit is charged
+// at its smallest hold (UnansweredMicros): the larger default never makes a
+// call with no answer cost more.
 func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64 {
 	if !a.DispatchedWithoutUsage && !(latest && marked) {
 		return 0
 	}
 	if a.CredentialType != models.CredentialManaged || a.ProviderRejected || reportedUsage(a.Usage) {
 		return 0
+	}
+	if a.Pricing != nil && a.Pricing.UnansweredMicros > 0 {
+		return a.Pricing.UnansweredMicros
 	}
 	if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
 		return a.Pricing.HoldMicros

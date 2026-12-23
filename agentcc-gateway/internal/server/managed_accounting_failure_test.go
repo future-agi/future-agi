@@ -55,7 +55,7 @@ func TestManagedAccountingFailureBeforeOutput(t *testing.T) {
 					if status != 502 || held != 0 || spent <= 0 || len(recs) != 1 {
 						t.Fatalf("status=%d spent=%d held=%d records=%v body=%s; want a 502 charged at its hold", status, spent, held, recs, body)
 					}
-					if rec := recs[0]; rec["kind"] != "spend" || rec["billed_micros"] != rec["hold_micros"] || rec["billed_micros"] != fmt.Sprint(spent) || rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
+					if rec := recs[0]; rec["kind"] != "spend" || rec["billed_micros"] != recordCharge(t, rec) || rec["billed_micros"] != fmt.Sprint(spent) || rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
 						t.Errorf("failure record=%v; want one spend at the start's own hold, catalog_max", rec)
 					}
 					return

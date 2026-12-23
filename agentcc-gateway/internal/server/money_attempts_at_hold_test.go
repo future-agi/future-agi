@@ -161,7 +161,8 @@ func timeoutGatewayFor(t *testing.T, org *tenant.OrgConfig, probe pipeline.Plugi
 }
 
 // attemptsBody is a managed chat request for primary that falls back to
-// fallbacks (the request's own models[]).
+// fallbacks (the request's own models[]). It sets max_tokens, so an attempt
+// with no answer is charged at its whole hold.
 func attemptsBody(primary string, fallbacks ...string) string {
 	list := ""
 	for i, m := range fallbacks {
@@ -170,7 +171,7 @@ func attemptsBody(primary string, fallbacks ...string) string {
 		}
 		list += strconv.Quote(m)
 	}
-	return `{"model":"` + primary + `","models":[` + list + `],"messages":[{"role":"user","content":"hi"}]}`
+	return `{"model":"` + primary + `","models":[` + list + `],"max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`
 }
 
 // servedBilled is what the served fallback bills: the upstream's charge plus

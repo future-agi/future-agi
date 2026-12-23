@@ -398,6 +398,7 @@ func (h *Handlers) applyVerdict(rc *models.RequestContext, v *eligibility.Verdic
 		rc.SetResponseHeader(headerModelDeprecated, v.Deprecated)
 	}
 	set := v.EndpointSet(eligibility.MaxEndpointSet)
+	rc.Billing.EndpointMaxOutput, rc.Billing.EndpointContext = eligibility.LowestLimits(set)
 	if len(set) == 0 {
 		rc.Billing.EndpointSet, rc.Billing.EndpointID, rc.Billing.UpstreamProvider = nil, "", ""
 		return

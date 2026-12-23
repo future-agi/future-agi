@@ -176,7 +176,7 @@ func TestManagedMessagesStreamWithoutUsageIsBilledAsChatIs(t *testing.T) {
 				if len(recs) != 1 || recs[0]["kind"] != "spend" || recs[0]["usage_estimated"] != "1" {
 					t.Errorf("%s: settlement records %v, want one spend on an estimate", surface, recs)
 				}
-				if end.cut && (len(recs) != 1 || recs[0]["billed_micros"] != recs[0]["hold_micros"] || recs[0]["cost_source"] != "catalog_max") {
+				if end.cut && (len(recs) != 1 || recs[0]["billed_micros"] != recordCharge(t, recs[0]) || recs[0]["cost_source"] != "catalog_max") {
 					t.Errorf("%s: settlement records %v, want a cut stream charged at its own hold", surface, recs)
 				}
 				spent[surface] = s

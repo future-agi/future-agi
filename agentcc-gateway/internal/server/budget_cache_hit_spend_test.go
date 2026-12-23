@@ -60,7 +60,8 @@ func newBudgetCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, custom map
 	}
 	probe := &budgetSpendProbe{}
 	g := newManagedTestGatewayWith(t, orgCfg, managedGatewayOptions{extraPlugins: []pipeline.Plugin{cachePlugin, budget, probe}})
-	g.ledger.SetMicros("org-m", auth.USDToMicros(1))
+	// Enough for the full default limit: a lowered answer is not cached.
+	g.ledger.SetMicros("org-m", auth.USDToMicros(100))
 	return &budgetSpendGateway{managedTestGateway: g, tracker: tracker, probe: probe}
 }
 
@@ -291,7 +292,8 @@ func newLegacyKeyCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, semanti
 			})
 		},
 	})
-	g.ledger.SetMicros("org-m", auth.USDToMicros(1))
+	// Enough for the full default limit: a lowered answer is not cached.
+	g.ledger.SetMicros("org-m", auth.USDToMicros(100))
 	return &budgetSpendGateway{managedTestGateway: g, tracker: tracker, probe: probe}
 }
 

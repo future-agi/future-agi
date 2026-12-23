@@ -201,7 +201,8 @@ type Attempt struct {
 	// upstream that ended without an answer or usage (the caller left, a
 	// gateway timeout cut it, the connection was lost after the send). The
 	// provider was asked and may have charged for it, so the credits plugin
-	// charges it at its own hold (Pricing.HoldMicros), whatever later
+	// charges it at its own hold (Pricing.HoldMicros, or the lower
+	// Pricing.UnansweredMicros), whatever later
 	// attempts did.
 	DispatchedWithoutUsage bool `json:"-"`
 }
@@ -210,6 +211,7 @@ type Attempt struct {
 // behind a pointer also keeps Attempt a comparable value for pool hygiene.
 type AttemptPricing struct {
 	HoldMicros          int64
+	UnansweredMicros    int64 // BillingState.UnansweredMicros, 0 when the hold is the charge
 	ReservePrice        *PriceCard
 	EndpointSet         []EndpointRef
 	InclusiveHoldMicros int64
@@ -219,7 +221,7 @@ type AttemptPricing struct {
 // them, so no later change to b, in place or by a new hop, reaches an attempt
 // already made.
 func NewAttemptPricing(b *BillingState) *AttemptPricing {
-	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros}
+	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: b.UnansweredMicros}
 	if b.ReservePrice != nil {
 		card := b.ReservePrice.Clone()
 		p.ReservePrice = &card

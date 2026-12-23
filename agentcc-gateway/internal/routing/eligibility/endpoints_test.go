@@ -113,3 +113,24 @@ func TestChooseSource(t *testing.T) {
 		t.Fatal("no sources must choose none")
 	}
 }
+
+// The upstream may serve from any endpoint of the set, so a limit must fit the
+// lowest one that is published; an endpoint that publishes none does not count.
+func TestLowestLimits(t *testing.T) {
+	limits := func(out, context int) *catalog.Endpoint {
+		return &catalog.Endpoint{MaxCompletion: out, ContextLength: context}
+	}
+	for _, tc := range []struct {
+		name             string
+		set              []*catalog.Endpoint
+		maxOut, contextN int
+	}{
+		{"no endpoints", nil, 0, 0},
+		{"none published", []*catalog.Endpoint{limits(0, 0)}, 0, 0},
+		{"the lowest of each, from different endpoints", []*catalog.Endpoint{limits(64_000, 128_000), limits(7_168, 200_000), limits(0, 0)}, 7_168, 128_000},
+	} {
+		if maxOut, contextN := LowestLimits(tc.set); maxOut != tc.maxOut || contextN != tc.contextN {
+			t.Errorf("%s: %d, %d; want %d, %d", tc.name, maxOut, contextN, tc.maxOut, tc.contextN)
+		}
+	}
+}

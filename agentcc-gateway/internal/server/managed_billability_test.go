@@ -135,22 +135,26 @@ func TestManagedBillabilitySettlesSupportedPrices(t *testing.T) {
 			for _, end := range cutStreamEnds {
 				t.Run(tc.id+surface+end.name, func(t *testing.T) {
 					r := runManagedOn(t, lists, surface, tc.id, true, end.opts, end.upstream, end.leave, nil)
-					wantHold, upstream := int64(43025), int64(46)
+					// A chat request sets no limit: it is held for the
+					// largest limit that $1 allows (16,384 tokens; 4,096 for the
+					// dearer variant) and, when its answer is cut, charged at
+					// its smallest hold.
+					wantHold, charge, upstream := int64(172049), int64(43025), int64(46)
 					if surface == "/v1/messages" {
-						wantHold = 689
+						wantHold, charge = 689, 689
 					}
 					if tc.id == "acme/token:nitro" {
 						upstream = 460
-						wantHold = 430248
+						wantHold, charge = 430248, 430248
 						if surface == "/v1/messages" {
-							wantHold = 6888
+							wantHold, charge = 6888, 6888
 						}
 					}
 					if tc.id == "acme/request" {
-						wantHold, upstream = 42000, 40000
+						wantHold, charge, upstream = 42000, 42000, 40000
 					}
 					if tc.free {
-						wantHold, upstream = 0, 0
+						wantHold, charge, upstream = 0, 0, 0
 					}
 					// A stream the upstream drops before its usage is charged
 					// at its own hold, less the markup upstream; a hold of 0 is
@@ -159,7 +163,7 @@ func TestManagedBillabilitySettlesSupportedPrices(t *testing.T) {
 					cut := end.name == "the upstream fails mid-stream"
 					wantSpent, source := tc.estimated, "catalog"
 					if cut && wantHold > 0 {
-						wantSpent, upstream, source = wantHold, wantHold*10000/10500, "catalog_max"
+						wantSpent, upstream, source = charge, charge*10000/10500, "catalog_max"
 					}
 					if r.status != http.StatusOK || r.billing != "managed" || r.calls != 1 || r.upstreamSent != tc.id || r.spent != wantSpent || r.held != 0 {
 						t.Fatalf("status=%d billing=%s calls=%d model=%s spent=%d held=%d; want one exact call, spent=%d", r.status, r.billing, r.calls, r.upstreamSent, r.spent, r.held, wantSpent)

@@ -1,0 +1,169 @@
+package credits
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"math"
+	"strconv"
+
+	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
+)
+
+const (
+	// middleOutputTokens is the limit tried between
+	// managed.default_max_output_tokens and
+	// managed.reserve_default_output_tokens when the balance is too small for
+	// the first.
+	middleOutputTokens = 16_384
+	// balanceShare is the part of the free balance (one in balanceShare) one
+	// call's larger default may hold, so calls that run at the same time are
+	// not refused for it.
+	balanceShare = 4
+	// inputMargin widens the prompt estimate (about four bytes to a token)
+	// where the context must fit the prompt and the limit: a limit too large
+	// for the context is a provider's refusal.
+	inputMargin = 2
+)
+
+// holdOutput holds a request that sets no output limit for the largest one its
+// org's free balance allows, and records that limit for the dispatch to send
+// (rc.Billing.OutputLimit): what the provider may produce is what was held.
+// The smallest limit needs only its own hold, base, so the larger ones refuse
+// no call that base admits. A request that gets no limit from the gateway
+// (outputLimits) is held at base.
+func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base int64, mode billing.ReserveMode) (*models.APIError, error) {
+	clearOutputLimit(rc)
+	limits := p.outputLimits(rc, providerID, model)
+	if len(limits) == 0 {
+		return p.hold(rc, model, base, mode)
+	}
+	var free int64
+	if len(limits) > 1 {
+		acct, err := p.orgLedger.Account(context.Background(), orgIDOf(rc))
+		if err != nil {
+			slog.Error("managed credits: reading the balance failed; refusing the managed request",
+				"request_id", rc.RequestID, "org_id", orgIDOf(rc), "error", err)
+			return nil, err
+		}
+		free = acct.AvailableMicros()
+	}
+	for i, limit := range limits {
+		if limit == 0 {
+			break
+		}
+		last := i == len(limits)-1
+		est := admission.WorstCase(rc, providerID, model, p.prices, p.settings.markupBps(), limit)
+		if !last && est.Micros > free/balanceShare {
+			continue
+		}
+		refused, err := p.hold(rc, model, est.Micros, mode)
+		if err != nil || (refused != nil && last) {
+			return refused, err
+		}
+		if refused != nil {
+			continue // the balance shrank since it was read
+		}
+		if est.Card != nil {
+			rc.Billing.ReservePrice = est.Card
+		}
+		rc.Billing.OutputLimit = limit
+		rc.Billing.UnansweredMicros = min(base, est.Micros)
+		if i > 0 {
+			rc.Billing.OutputLimitLowered = true
+			rc.SetResponseHeader(agentbudget.HeaderMaxTokensClamped, strconv.Itoa(limit))
+			// The cache key does not hold the limit.
+			rc.Metadata["cache_control"] = "no-store"
+		}
+		return nil, nil
+	}
+	return p.hold(rc, model, base, mode)
+}
+
+// clearOutputLimit forgets the limit an earlier attempt was held for.
+func clearOutputLimit(rc *models.RequestContext) {
+	if rc.Billing.OutputLimitLowered {
+		rc.DeleteResponseHeader(agentbudget.HeaderMaxTokensClamped)
+	}
+	rc.Billing.OutputLimit, rc.Billing.OutputLimitLowered, rc.Billing.UnansweredMicros = 0, false, 0
+}
+
+// outputLimits is the limits a request may be held for and sent with, the
+// largest first, or nil when the gateway sends none and the hold is as large
+// as managed.reserve_default_output_tokens makes it: the caller set a limit;
+// the request is not a chat; managed.default_max_output_tokens is 0; the
+// ledger owes a call with no answer its whole hold (an owned request); or the
+// prompt leaves no room for the smallest one. The last entry is 0, a hold
+// without a limit, when only the smallest one is too small for the caller's
+// thinking budget.
+//
+// Every limit is at most the model's maximum, the lowest maximum of the
+// endpoints the call is pinned to, and what the prompt leaves of the context.
+// An org's default_max_tokens_estimate is the only limit when it is set.
+func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model string) []int {
+	req, b := rc.Request, &rc.Billing
+	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
+		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) {
+		return nil
+	}
+	most := math.MaxInt
+	if p.maxOutput != nil {
+		if n := p.maxOutput(providerID, model); n > 0 {
+			most = n
+		}
+	}
+	if b.EndpointMaxOutput > 0 {
+		most = min(most, b.EndpointMaxOutput)
+	}
+	room := math.MaxInt
+	context := b.EndpointContext
+	if context <= 0 && p.contextLength != nil {
+		context = p.contextLength(providerID, model)
+	}
+	if context > 0 {
+		room = context - inputMargin*billing.EstimateInputTokens(req)
+	}
+	want := []int{p.settings.DefaultMaxOutputTokens, middleOutputTokens, p.settings.ReserveDefaultOutputTokens}
+	if n := p.orgEstimate(rc); n > 0 {
+		want = []int{n}
+	}
+	least := min(want[len(want)-1], most)
+	thinking := thinkingBudget(req)
+	if least > room {
+		return nil
+	}
+	var limits []int
+	for _, n := range want {
+		n = min(n, most, room)
+		if n > thinking && (len(limits) == 0 || n < limits[len(limits)-1]) {
+			limits = append(limits, n)
+		}
+	}
+	if len(limits) > 0 && least <= thinking {
+		limits = append(limits, 0)
+	}
+	return limits
+}
+
+// orgEstimate is the org's default_max_tokens_estimate, 0 when unset.
+func (p *Plugin) orgEstimate(rc *models.RequestContext) int {
+	if p.orgMaxTokens == nil {
+		return 0
+	}
+	return max(p.orgMaxTokens(orgIDOf(rc)), 0)
+}
+
+// thinkingBudget is the caller's reasoning.max_tokens, 0 when unset. A
+// provider refuses an output limit that is not above it.
+func thinkingBudget(req *models.ChatCompletionRequest) int {
+	var reasoning struct {
+		MaxTokens int `json:"max_tokens"`
+	}
+	if json.Unmarshal(req.Extra["reasoning"], &reasoning) != nil {
+		return 0
+	}
+	return reasoning.MaxTokens
+}

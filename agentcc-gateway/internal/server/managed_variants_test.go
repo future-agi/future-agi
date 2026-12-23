@@ -274,7 +274,9 @@ func TestManagedListedVariantIsBilledOnItsOwnCard(t *testing.T) {
 				if base.status != http.StatusOK || base.spent <= 0 {
 					t.Fatalf("%s %s: status %d, spent %d; want the model it decorates billed", surface, decoratedModel, base.status, base.spent)
 				}
-				baseHold := heldMicros(t, base)
+				// At $1 the dearer variant steps down to the smallest limit, so
+				// compare with the smallest hold of the model it decorates.
+				baseHold := unansweredCharge(heldMicros(t, base))
 				for _, model := range names {
 					for _, ans := range answers {
 						what := fmt.Sprintf("%s %s, %s", surface, model, ans.name)
