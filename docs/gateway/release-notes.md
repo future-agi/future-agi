@@ -104,6 +104,34 @@ Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 **Who notices:** a caller that sends background requests to Groq. **What to
 do:** send them without `background`.
 
+### Background responses finish, and responses continue on every replica, with Redis
+
+- With Redis, `GET /v1/responses/{id}` of a background response asks the
+  provider until the answer is final, on every replica. It answered `queued`
+  until the record ended.
+- `previous_response_id` works on every replica. It worked only on the replica
+  that made the response, also after the response was deleted. A deleted
+  response can no longer be continued.
+- The provider is asked only with the provider settings that made the response.
+  After a change of the key, the URL or the headers, a `GET` of an unfinished
+  response answers 409 `response_provider_changed`.
+- Stored responses are kept in Redis only, not also in the memory of the
+  gateway. Without Redis, expired responses are now removed from memory.
+- Responses stored before the update can still be read. An unfinished one stays
+  `queued`, and none of them can be continued: `previous_response_id` answers
+  404 `response_not_found`.
+
+Proof: `TestBackgroundResponse_AnyReplicaReadsTheFinishedAnswer`,
+`TestBackgroundResponse_ChangedProviderIsNotPolled`,
+`TestBackgroundResponse_DeleteDuringAReadWins`,
+`TestStoredResponse_ContinuesOnAnyReplicaUntilDeleted`,
+`TestStoredResponse_FromAnEarlierVersion`,
+`TestStore_WritesRemoveExpiredResponses`.
+
+**Who notices:** installs with Redis that use background responses or
+`previous_response_id`. **What to do:** after the update, send unfinished
+background requests and the first request of a conversation again.
+
 ### A config rollback reaches the gateway
 
 - The gateway keeps the org config that was saved or activated last. It kept
