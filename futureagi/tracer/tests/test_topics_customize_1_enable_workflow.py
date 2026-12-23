@@ -104,7 +104,7 @@ def _reading(unit_id, want):
         "outcome": "resolved",
         "sentiment": 4,
         "failure_present": False,
-        "failure_mode": "none",
+        "failure_mode": "None.",
         "language": "English",
         "evidence": [{"quote": "where is it", "supports": "want"}],
         "signals": {"reasked": True},
@@ -236,6 +236,8 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
     assert fact.embeddings == {"want": [1.0, 0.0]}
     assert fact.reading_mode == "basic"
     assert fact.signals["reasked"] == 1
+    # No failure, however the reading says so.
+    assert fact.failure_mode == ""
     assert fact.quotes == [{"quote": "where is it", "turn": 0}]
     # Assigned by centroid in version 1: u1 into Tracking, u2 into Orders.
     by_unit = {unit_id: (topic_id, kw) for _, unit_id, topic_id, kw in store.assigned}

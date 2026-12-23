@@ -37,6 +37,7 @@ from tracer.services.topics import store
 logger = structlog.get_logger(__name__)
 
 MAP_ONLY_LENS = "did"
+SHORT = "short"
 WEEK = timedelta(days=7)
 DAILY_DAYS = 14
 MIN_GROUP = 20
@@ -102,6 +103,11 @@ def _pool(project, lens: str, window, model: str) -> tuple[list, float]:
         fact__embed_model=model,
         fact__embeddings__has_key=lens,
     )
+    if lens == SHORT:
+        # Only the units that fell short. One read before "no problem" was
+        # kept as a blank has a vector for its 'none', and those would come
+        # up as the largest new group of all.
+        rows = rows.filter(fact__failure_present=True)
     total = rows.count()
     if not total:
         return [], 1.0

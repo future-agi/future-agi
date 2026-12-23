@@ -732,6 +732,7 @@ def _write_facts(
     live project (``merge_only``) only that lens's reading and vector are
     merged into the stored fact."""
     try:
+        from ee.agenthub.insights.facets import says_nothing
         from tracer.services.topics import store
     except ImportError:
         raise _failure("store_unavailable", retry=True) from None
@@ -776,9 +777,9 @@ def _write_facts(
                 "sentiment": reading.get("sentiment"),
                 "feeling": str(reading.get("feeling") or ""),
                 "failure_present": bool(reading.get("failure_present")),
-                "failure_mode": str(reading.get("failure_mode") or "")[:255]
-                if reading.get("failure_mode") not in (None, "none")
-                else "",
+                "failure_mode": ""
+                if says_nothing(reading.get("failure_mode"))
+                else str(reading["failure_mode"])[:255],
                 "signals": _signals(reading),
                 "no_tool": bool(reading.get("no_tool")),
                 "silent_failure": bool(reading.get("silent_failure")),

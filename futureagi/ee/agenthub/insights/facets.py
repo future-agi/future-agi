@@ -288,13 +288,68 @@ def normalise(raw: dict, attributes: list[dict]) -> dict:
     }
 
 
+# How a model says there was nothing, asked to answer exactly 'none' in
+# English: other spellings, a few words more, or the conversation's language.
+_AROUND = r"[\s.,;:!?\"'()*。、，．-]*"
+_NOTHING = (
+    r"(?:none|nothing|no|nope|nil|null)(?: (?:\w+ )?(?:shown|found|seen|visible"
+    r"|observed|identified|noted|detected|wrong))?",
+    r"n/?a|not applicable",
+    r"(?:no|without|zero) (?:\w+ ){0,2}(?:issues?|problems?|shortfalls?"
+    r"|failures?|mistakes?|errors?|faults?|feelings?|reactions?)"
+    r"(?: (?:\w+ )?(?:shown|found|seen|visible|observed|identified|noted"
+    r"|detected))?",
+    # Spanish, Portuguese, French, Italian, German, Dutch, Nordic, Polish.
+    r"ningun[oa]?|ningún|nada|nenhuma?|aucune?|rien|nessun[oa]?|niente",
+    r"kein(?:e|er|es)?|nichts|geen|ingen|inga|inget|brak|żaden|nic",
+    # Russian, Ukrainian, Turkish, Indonesian, Vietnamese.
+    r"нет|ничего|отсутствует|немає|нема|yok|hiçbiri|tidak ada|không(?: có)?",
+    # Chinese, Japanese, Korean, Arabic, Hebrew, Persian, Hindi, Thai.
+    r"无|無|没有|沒有|无问题|没有问题|沒有問題|なし|無し|特になし|ありません",
+    r"없음|없습니다|لا يوجد|لا شيء|אין|هیچ|कोई नहीं|नहीं|ไม่มี",
+)
+_SAYS_NOTHING = re.compile(
+    f"{_AROUND}(?:{'|'.join(_NOTHING)})?{_AROUND}", re.IGNORECASE
+)
+
+
+def says_nothing(answer) -> bool:
+    """Whether an answer is blank or says only that there was nothing."""
+    return _SAYS_NOTHING.fullmatch(str(answer or "")) is not None
+
+
+def answered(answer: str, lens_key: str) -> bool:
+    """Whether a lens's answer says something: not blank, and not the word the
+    lens asks for when there is nothing to say ('none', however the model
+    spells it or in which language; 'not applicable')."""
+    words = lens_for(lens_key).exclude
+    if "none" in words and says_nothing(answer):
+        return False
+    said = str(answer or "").strip().lower().rstrip(".")
+    return bool(said) and said not in words
+
+
+def shortfall(facets: dict, answer: str, label: str = "") -> tuple[str, str]:
+    """The failures lens's answer and label, settled so that they are blank
+    exactly when no failure stands: a claim that wasn't backed, or a 'none'
+    beside a label such as 'No shortfall', leaves nothing to group or count. A
+    failure that stands with no answer is named by its ``failure_mode``; one
+    named nowhere doesn't stand."""
+    if not facets["failure_present"]:
+        return "", ""
+    label = "" if says_nothing(label) else label
+    if not says_nothing(answer):
+        return answer, label
+    if not says_nothing(facets["failure_mode"]):
+        return facets["failure_mode"], label
+    _not_counted(facets, "unnamed")
+    return "", ""
+
+
 def included(facets: dict, lens_key: str, attributes: list[dict]) -> bool:
     """Whether a unit takes part in the categories: the lens can rule it out
     (e.g. no failure for the failures lens) and so can filter attributes."""
-    answer = facets.get("lens_answer", "").strip().lower().rstrip(".")
-    if not answer:
-        return False
-    if any(answer == word for word in lens_for(lens_key).exclude):
+    if not answered(facets.get("lens_answer", ""), lens_key):
         return False
     # A failure the evidence did not back (no receipt, or the checks were
     # rejected) can still be named in the lens answer: it is not a failure.
@@ -511,4 +566,11 @@ def extract(
         spend=spend,
     )
     raw = raw if isinstance(raw, dict) else {}
-    return backed(normalise(raw, attributes), raw, content, key)
+    facets = backed(normalise(raw, attributes), raw, content, key)
+    # A claim left out keeps its words, which the report's preview shows with
+    # why (``included`` leaves it out of the categories).
+    if lens_key == "failures" and facets["failure_present"]:
+        facets["lens_answer"], facets["topic"] = shortfall(
+            facets, facets["lens_answer"], facets["topic"]
+        )
+    return facets

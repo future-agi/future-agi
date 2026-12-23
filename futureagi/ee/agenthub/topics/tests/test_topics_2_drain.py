@@ -656,6 +656,12 @@ def test_fact_fields_for_a_trace_and_a_session():
     # A trace is one exchange: when it broke, it broke there.
     assert trace["broke_turn"] == 1 and session["broke_turn"] == 3
     assert session["failure_mode"] == "said done while pending"
+    for nothing in ("none", "None.", "ninguno", "нет", None):
+        said = {**reading, "failure_present": False, "failure_mode": nothing}
+        fine = drain.fact_fields(
+            said, "model", unit_text, lenses, unit="sessions", **common
+        )
+        assert fine["failure_mode"] == ""
     assert session["sentiment"] is None
     assert len(session["quotes"]) == 3
     assert {len(q["quote"]) for q in session["quotes"]} == {drain.QUOTE_CHARS}

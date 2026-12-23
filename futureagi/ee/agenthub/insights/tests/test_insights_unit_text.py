@@ -533,6 +533,56 @@ class TestQuotes:
         assert "never means that the agent stopped" in system
 
     @pytest.mark.parametrize(
+        "answer",
+        [
+            "none",
+            "None.",
+            " 'none' ",
+            "NONE",
+            "none found",
+            "N/A",
+            "",
+            None,
+            "no failure",
+            "No clear shortfall shown",
+            "Nothing went wrong",
+            "ninguno",
+            "нет",
+            "无",
+            "没有问题。",
+            "なし",
+            "없음",
+            "aucun",
+            "لا يوجد",
+        ],
+    )
+    def test_there_was_nothing_however_it_is_said(self, answer):
+        assert facets.says_nothing(answer)
+        assert not facets.answered(answer or "", "failures")
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "Agent said none of the plans fit",
+            "No refund was given when the user asked for one",
+            "Agent gave no answer",
+            "Nothing was booked when the user asked for a table",
+        ],
+    )
+    def test_a_shortfall_that_starts_with_no_is_still_one(self, answer):
+        assert not facets.says_nothing(answer)
+        assert facets.answered(answer, "failures")
+
+    def test_a_failure_that_stands_is_never_named_none(self):
+        facets_ = {"failure_present": True, "failure_mode": "wrong date"}
+        assert facets.shortfall(facets_, "none", "No shortfall") == ("wrong date", "")
+        unnamed = {"failure_present": True, "failure_mode": "none"}
+        assert facets.shortfall(unnamed, "none", "None") == ("", "")
+        assert unnamed["failure_present"] is False
+        unbacked = {"failure_present": False, "failure_mode": "none"}
+        assert facets.shortfall(unbacked, "Agent lied", "Lie") == ("", "")
+
+    @pytest.mark.parametrize(
         "claim, made_up",
         [
             ("Agent made up a delivery time", True),

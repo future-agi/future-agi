@@ -56,6 +56,16 @@ class TestBasicReading:
             "c_plan": {"answer": "", "label": summarise.OTHER},
         }
 
+    def test_a_failed_step_with_no_words_is_still_a_shortfall(self):
+        """A blank says there was no problem, so a failure is never blank."""
+        failed = "User: Hello\nTool q1 {} -> ERROR 502\nAssistant: Sorry."
+        reading = basic.local_reading(failed, ["short"])
+        assert reading["failure_present"] is True
+        assert reading["lenses"]["short"]["answer"] == basic.FAILED_STEP
+        fine = basic.local_reading(FINE, ["short"])
+        assert fine["failure_present"] is False
+        assert fine["lenses"]["short"]["answer"] == ""
+
     def test_it_guesses_nothing_else(self):
         reading = basic.basic_reading(FAILED, LENSES)
         assert reading["sentiment"] is None

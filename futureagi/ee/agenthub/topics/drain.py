@@ -34,6 +34,7 @@ from typing import Any
 import structlog
 from django.db import transaction
 
+from ee.agenthub.insights.facets import says_nothing
 from ee.agenthub.insights.llm import InsightModelError, Spend
 from ee.agenthub.topics import assign, attribute_lens, basic, embed, read, summarise
 
@@ -53,7 +54,6 @@ MAX_QUOTES = 3
 VECTOR_DECIMALS = 4
 # The window unit numbers and attributes are read over.
 DATA_WINDOW = timedelta(days=31)
-_NONE_WORDS = ("", "none", "null")
 _TURN = re.compile(r"\[Turn (\d+)\]")
 CONTENT_UNAVAILABLE, NO_TEXT = "content_unavailable", "no_text"
 SKIP_REASONS = (CONTENT_UNAVAILABLE, NO_TEXT)
@@ -359,9 +359,7 @@ def fact_fields(
         "sentiment": _sentiment(reading.get("sentiment")),
         "feeling": str(reading.get("feeling") or ""),
         "failure_present": failed,
-        "failure_mode": ""
-        if failure_mode.strip().lower() in _NONE_WORDS
-        else failure_mode[:255],
+        "failure_mode": "" if says_nothing(failure_mode) else failure_mode[:255],
         "signals": {name: 1 if signals.get(name) else 0 for name in summarise.SIGNALS},
         "no_tool": bool(reading.get("no_tool")),
         "silent_failure": bool(reading.get("silent_failure")),

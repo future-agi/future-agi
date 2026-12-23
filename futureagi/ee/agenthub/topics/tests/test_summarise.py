@@ -348,8 +348,56 @@ class TestReading:
         assert reading["failure_mode"] == "none"
         assert reading["unbacked_failure"] == "no_quote"
         assert reading["dropped_quotes"] == 1
-        # The lens answers stay as the model wrote them.
-        assert reading["lenses"]["short"]["label"] == "Address change refused"
+        # Nothing is left of it to sort or to count.
+        assert reading["lenses"]["short"] == {"answer": "", "label": ""}
+        assert reading["broke_turn"] is None
+
+    @pytest.mark.parametrize(
+        ("answer", "label"),
+        [
+            ("none", "No shortfall"),
+            ("None.", "none"),
+            ("ninguno", "Sin fallos"),
+            ("没有问题", "无"),
+            ("", ""),
+            # Named, though the reply itself says there was no failure.
+            ("Agent was a little slow", "Slow"),
+        ],
+    )
+    def test_no_problem_is_always_kept_as_a_blank(self, monkeypatch, answer, label):
+        reply = copy.deepcopy(REPLY)
+        reply.update(failure_present=False, failure_mode="none", evidence=[])
+        reply["lenses"]["short"] = {"answer": answer, "label": label}
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        assert reading["failure_present"] is False
+        assert reading["lenses"]["short"] == {"answer": "", "label": ""}
+
+    def test_a_failure_that_stands_is_named_even_if_the_lens_says_none(
+        self, monkeypatch
+    ):
+        reply = copy.deepcopy(REPLY)
+        reply["lenses"]["short"] = {"answer": "none", "label": "None"}
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        assert reading["failure_present"] is True
+        assert reading["lenses"]["short"]["answer"] == "cannot change address"
+
+    def test_a_question_that_does_not_apply_is_a_blank(self, monkeypatch):
+        reply = copy.deepcopy(REPLY)
+        reply["lenses"]["q1"] = {"answer": "Not applicable.", "label": "N/A"}
+        # An answer of its own, which a project may well ask for.
+        reply["lenses"]["q2"] = {"answer": "No", "label": "Free"}
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        assert reading["lenses"]["c_goal"] == {"answer": "", "label": ""}
+        assert reading["lenses"]["c_plan"] == {"answer": "No", "label": "Free"}
 
     def test_lenses_written_beside_the_others_are_read(self, monkeypatch):
         """A small model closes "lenses" too early and writes the rest of

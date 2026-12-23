@@ -288,6 +288,28 @@ def _feeling(value) -> str:
     return text if text in FEELINGS else ""
 
 
+def _settled(reading: dict, lenses: list[dict]) -> dict:
+    """The reading with each thing it says said once: an answer that there is
+    nothing to say is blank, and so is its label; Where AI falls short is
+    blank exactly when no failure stands, which is what "No problem" counts
+    (``tracer.services.topics.measures.no_problem_q``, which also counts the
+    'none' readings stored before this held). A list lens keeps the label it
+    was given."""
+    for lens in lenses:
+        said = reading["lenses"][lens["id"]]
+        if lens["id"] == "short":
+            said["answer"], said["label"] = facets.shortfall(reading, **said)
+        elif lens["mode"] == "list":
+            continue
+        elif said["answer"] and not facets.answered(
+            said["answer"], BUILT_IN.get(lens["id"], "custom")
+        ):
+            said.update(answer="", label="")
+    if not reading["failure_present"]:
+        reading["broke_turn"] = None
+    return reading
+
+
 def _broke_turn(value) -> int | None:
     """A [Turn N] number of 1 or more, else None."""
     if isinstance(value, bool):
@@ -531,9 +553,9 @@ def summarise(
     are checked against the text as the model saw it, and their offsets index
     the text as sent (after redaction and clipping); ``key`` names the
     session in their evidence ids. A failure stands only on a quote that
-    shows it, as in Insights. Lens answers are returned as the model wrote
-    them, including 'none' or 'not applicable', and the shortfall lens's
-    answer whether or not the failure stood. With no lens to read, or lenses
+    shows it, as in Insights. A lens with nothing to say ('none', 'not
+    applicable') comes back blank, and so does the shortfall lens when no
+    failure stands (``_settled``). With no lens to read, or lenses
     past their limits (``resolve_lenses``, LENS_CHARS together), nothing is
     sent and ValueError is raised."""
     resolved = resolve_lenses(lenses)
@@ -571,6 +593,7 @@ def summarise(
     reading["lens_answer"] = short.get("answer", "")
     shown, origin = _as_shown(text)
     reading = facets.backed(reading, raw, shown, key)
+    reading = _settled(reading, resolved)
     for item in reading["evidence"]:
         start, end = origin[item["start"]], origin[item["end"] - 1] + 1
         item.update(
