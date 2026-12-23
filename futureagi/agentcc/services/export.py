@@ -125,12 +125,16 @@ def export_csv(queryset, property_names: Sequence[str] = ()):
 
 
 def export_json(queryset, property_names: Sequence[str] = ()):
-    """Generator that yields NDJSON lines from a request log queryset.
+    """Generator that yields a request log queryset as one JSON array, row by row.
 
     ``property_names`` are the organization's custom properties, held in each
-    line's ``metadata`` object.
+    row's ``metadata`` object. An export that stops early leaves the array open,
+    so a reader sees that it is not complete.
     """
+    before_row = "[\n"
     for log in queryset.iterator(chunk_size=1000):
         row = {col: _json_field(log, col) for col in CSV_COLUMNS}
         row["metadata"] = {name: _metadata_value(log, name) for name in property_names}
-        yield json.dumps(row) + "\n"
+        yield before_row + json.dumps(row)
+        before_row = ",\n"
+    yield "[]\n" if before_row == "[\n" else "\n]\n"

@@ -600,7 +600,7 @@ routing:
   #   failover:
   #     enabled: true                    # Auto-failover to next provider on error (default: true)
   #     max_attempts: 3                  # Max providers to try (default: 3)
-  #     on_status_codes: [429, 500, 502, 503, 504]  # HTTP codes that trigger failover
+  #     on_status_codes: [401, 402, 403, 404, 429, 500, 502, 503, 504]  # HTTP codes that trigger failover
   #     on_timeout: true                 # Failover on timeout errors (default: true)
   circuit_breaker:
     enabled: false # Turn on explicitly to use breakers
