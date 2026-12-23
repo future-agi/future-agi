@@ -4,6 +4,7 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
 import { isBusy } from "../lib/format";
+import { deleteFailureOf } from "../lib/holdState";
 
 function readyReplicasOf(deployment) {
   const ready = Number(
@@ -41,16 +42,19 @@ export default function DeployInstrumentStrip({
   const list = Array.isArray(deployments) ? deployments.filter(Boolean) : [];
   if (list.length === 0) return null;
 
-  const liveCount = list.filter(
+  // A delete that stopped half way left it behind: nobody can count on it.
+  const kept = list.filter((d) => !deleteFailureOf(d));
+  const undeletedCount = list.length - kept.length;
+  const liveCount = kept.filter(
     (d) => d.status === "live" && !d.stopped && !d.suspended,
   ).length;
-  const buildingCount = list.filter((d) =>
+  const buildingCount = kept.filter((d) =>
     ["building", "deploying", "queued"].includes(d.status),
   ).length;
-  const stoppedCount = list.filter(
+  const stoppedCount = kept.filter(
     (d) => d.stopped || d.status === "stopped",
   ).length;
-  const pausedCount = list.filter(
+  const pausedCount = kept.filter(
     (d) => d.suspended && !d.stopped && !isBusy(d.status),
   ).length;
 
@@ -131,6 +135,7 @@ export default function DeployInstrumentStrip({
         >
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
           {pausedCount > 0 && ` · ${pausedCount} paused`}
+          {undeletedCount > 0 && ` · ${undeletedCount} not fully deleted`}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
           {replicaSummary}

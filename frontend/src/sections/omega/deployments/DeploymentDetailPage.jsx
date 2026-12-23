@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -16,6 +16,7 @@ import DeployIcon from "./components/DeployIcon";
 import DeploymentErrorState from "./components/DeploymentErrorState";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
+import StatePanel from "./components/StatePanel";
 import { QuietTag } from "./components/StatusChip";
 import { RedeployDialog, RollbackDialog } from "./detail/actions";
 import HoldNotice from "./detail/manage/HoldNotice";
@@ -30,6 +31,7 @@ import {
   TestEndpointDialog,
 } from "./detail/DeploymentLiveWorkspace";
 import SettingsTab from "./detail/SettingsTab";
+import { forgetAccessToken } from "./lib/accessTokens";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
@@ -42,6 +44,7 @@ import {
   deploymentPath,
   deploymentsPath,
 } from "./lib/links";
+import { isDeploymentGone } from "./lib/queryState";
 
 const TAB_LABELS = {
   overview: "Overview & Metrics",
@@ -78,6 +81,42 @@ function DetailBody({ id, tab }) {
   const [redeployOpen, setRedeployOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const leave = () => navigate(deploymentsPath());
+
+  // Somebody else deleted it while this page was open.
+  const gone = Boolean(deployment) && isDeploymentGone(query.error);
+  useEffect(() => {
+    if (gone) forgetAccessToken(id);
+  }, [gone, id]);
+
+  if (gone) {
+    return (
+      <DeploymentsFrame
+        title={deployment.name}
+        documentTitle={`${deployment.name} · Deployments`}
+        back={BACK}
+        testId="omega-tab-deployment-detail"
+      >
+        <StatePanel
+          testId="deployment-gone"
+          icon="trash"
+          title={`${deployment.name} is deleted`}
+          description="It is gone with its revisions, settings and stored runs. Programs that call it get an error."
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={leave}
+            >
+              All deployments
+            </Button>
+          }
+        />
+      </DeploymentsFrame>
+    );
+  }
 
   if (query.isLoading || !deployment) {
     return (
@@ -128,8 +167,6 @@ function DetailBody({ id, tab }) {
     (deployment.revisions || []).find(
       (r) => r.revision === deployment.liveRevision,
     ) ?? null;
-
-  const leave = () => navigate(deploymentsPath());
 
   const panels = {
     overview: (

@@ -7,7 +7,7 @@ import { useTheme } from "@mui/material/styles";
 import { dsRadius, dsSize } from "src/theme/ds-tokens";
 import { statusColors } from "src/utils/runStatus";
 
-import { healthLabel, isBusy, statusLabel } from "../lib/format";
+import { UNDELETED, healthLabel, isBusy, statusLabel } from "../lib/format";
 import { HOST_ONLY_STATUS } from "../lib/reach";
 
 const STATUS_ROLE = {
@@ -17,6 +17,7 @@ const STATUS_ROLE = {
   building: "info",
   deploying: "info",
   superseded: "neutral",
+  [UNDELETED]: "danger",
 };
 
 const HEALTH_ROLE = {

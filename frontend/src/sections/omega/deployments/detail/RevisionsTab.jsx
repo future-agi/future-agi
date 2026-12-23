@@ -13,17 +13,23 @@ import {
   relativeTime,
   shortDigest,
 } from "../lib/format";
+import { holdOf } from "../lib/holdState";
 import { computeRevisionDiff } from "../lib/revisionDiff";
 import { RevisionDiffPanel, RollbackDialog } from "./actions";
 
 const mono = { fontFamily: "monospace", fontSize: 11 };
 
-/** A revision can be served again only if it served before and is not serving now. */
+/**
+ * A revision can be served again only if it served before and is not serving
+ * now, and not while the deployment is paused, stopped or being deleted: EE
+ * refuses it then.
+ */
 // eslint-disable-next-line react-refresh/only-export-components
 export const canRollBackTo = (deployment, revision) =>
   Boolean(revision.liveAt) &&
   revision.revision !== deployment.liveRevision &&
   deployment.liveRevision !== null &&
+  !holdOf(deployment) &&
   !isBusy(deployment.status);
 
 function RevisionRow({

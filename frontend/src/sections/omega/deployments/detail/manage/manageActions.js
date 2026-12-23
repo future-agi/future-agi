@@ -7,6 +7,10 @@ const RUN = {
   resume: { kind: "resume", label: "Resume", icon: "play" },
 };
 
+const ALREADY = {
+  deleting: "This deployment is being deleted.",
+  undeleted: "Part of it is deleted already.",
+};
 const NOT_RUNNING = "Nothing is running.";
 const WAIT = "Wait for the current change to finish.";
 
@@ -18,20 +22,25 @@ const WAIT = "Wait for the current change to finish.";
 export function manageActions(deployment) {
   const hold = holdOf(deployment)?.kind ?? null;
   const live = Number.isSafeInteger(deployment?.liveRevision);
-  let blocked = "";
-  if (hold === "deleting") blocked = "This deployment is being deleted.";
-  else if (isBusy(deployment?.status)) blocked = WAIT;
+  const blocked = ALREADY[hold] || (isBusy(deployment?.status) ? WAIT : "");
 
   let off = "";
   if (hold === "stopped") off = "Resume it first.";
   else if (hold) off = "Start it again first.";
 
-  let run = { ...RUN.pause, reason: blocked || (live ? "" : NOT_RUNNING) };
-  if (hold === "stopped") run = { ...RUN.resume, reason: blocked };
-  else if (hold && hold !== "deleting") run = { ...RUN.start, reason: blocked };
+  const pause = { ...RUN.pause, reason: blocked || (live ? "" : NOT_RUNNING) };
+  let run = [pause];
+  // A stop holds the calls and keeps the agent running, so it can still be
+  // shut down.
+  if (hold === "stopped")
+    run = [
+      { ...RUN.resume, reason: blocked },
+      ...(deployment.suspended ? [] : [pause]),
+    ];
+  else if (hold && !ALREADY[hold]) run = [{ ...RUN.start, reason: blocked }];
 
   return [
-    run,
+    ...run,
     {
       kind: "restart",
       label: "Restart",
@@ -48,7 +57,7 @@ export function manageActions(deployment) {
       kind: "delete",
       label: "Delete",
       icon: "trash",
-      reason: blocked,
+      reason: hold === "undeleted" ? "" : blocked,
       danger: true,
     },
   ];
@@ -58,7 +67,7 @@ export const manageAction = (deployment, kind) =>
   manageActions(deployment).find((action) => action.kind === kind);
 
 export const DELETE_CONSEQUENCE =
-  "This stops the agent and deletes its revisions, settings, stored runs and files for good. Programs that call it get an error. Secrets in the workspace vault stay.";
+  "This stops the agent and deletes its revisions, settings, logs, stored runs and files for good, and the preview deployments, custom domains and access keys that belong to it. Programs that call it get an error. Secrets in the workspace vault stay.";
 
 export const ASK_AN_ADMIN =
   "Only workspace owners and admins can change this deployment. Ask one of them.";

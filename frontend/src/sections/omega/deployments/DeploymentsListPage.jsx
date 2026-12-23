@@ -24,7 +24,8 @@ import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
 import ManageDialog from "./detail/manage/ManageDialog";
-import { isBusy } from "./lib/format";
+import { UNDELETED, isBusy } from "./lib/format";
+import { deleteFailureOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -42,6 +43,7 @@ const STATUS_OPTIONS = [
 ];
 
 function effectiveStatus(deployment) {
+  if (deleteFailureOf(deployment)) return UNDELETED;
   if (deployment.stopped) return "stopped";
   if (deployment.suspended && !isBusy(deployment.status)) return "paused";
   return deployment.status || "";

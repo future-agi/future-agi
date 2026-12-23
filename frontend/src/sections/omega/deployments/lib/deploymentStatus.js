@@ -1,3 +1,4 @@
+import { UNDELETED_LABEL } from "./format";
 import { holdOf } from "./holdState";
 
 // Honest lifecycle, readiness, health-probe, and endpoint URL derivation for
@@ -22,7 +23,9 @@ const HOLD_LABELS = {
   starting: "Starting again",
   stopped: "Stopped",
   deleting: "Deleting",
+  undeleted: UNDELETED_LABEL,
 };
+const HOLD_ROLES = { pausing: "info", starting: "info", undeleted: "danger" };
 
 const ROLE_TO_MUI_COLOR = {
   success: "success",
@@ -165,7 +168,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
 
   if (hold) {
     label = HOLD_LABELS[hold];
-    role = hold === "pausing" || hold === "starting" ? "info" : "neutral";
+    role = HOLD_ROLES[hold] ?? "neutral";
     canServe = false;
   } else if (!rawStatus) {
     label = "Unknown";
