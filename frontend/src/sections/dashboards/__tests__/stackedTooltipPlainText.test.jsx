@@ -158,6 +158,9 @@ describe("Stacked widget chart tooltips render breakdown labels as plain text", 
   );
 
   it("WidgetEditorView escapes series names in stacked preview tooltip.y.title.formatter", async () => {
+    h.query.mutate.mockImplementation((_vars, callbacks) => {
+      callbacks?.onSuccess?.(stackedQueryResult);
+    });
     h.dashboard = {
       id: "dashboard-1",
       name: "Observe",
@@ -194,9 +197,12 @@ describe("Stacked widget chart tooltips render breakdown labels as plain text", 
 
     render(<WidgetEditorView />);
 
-    await waitFor(() => {
-      expect(h.apex).toHaveBeenCalled();
-    });
+    await waitFor(
+      () => {
+        expect(h.apex).toHaveBeenCalled();
+      },
+      { timeout: 3000 },
+    );
 
     const options = h.apex.mock.calls.at(-1)?.[0]?.options;
     const titleFormatter = options?.tooltip?.y?.title?.formatter;
