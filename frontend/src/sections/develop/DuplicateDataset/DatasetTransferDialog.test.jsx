@@ -166,7 +166,7 @@ describe("dataset copy and move capability", () => {
       caps.listStars,
       caps.settings,
       caps.listFilters,
-    ]).toEqual([true, true, true, true]);
+    ]).toEqual([true, false, true, true]);
   });
 
   it("offers the workspace dialog even when the capability is not claimed", () => {

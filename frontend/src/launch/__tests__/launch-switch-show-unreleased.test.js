@@ -21,10 +21,18 @@ describe("show-unreleased switch", () => {
     expect(isSurfaceShown("exp.new.kindMenu")).toBe(true);
     expect(isSurfaceShown("evals.agreementTools")).toBe(true);
     expect(hiddenSurfaceIds().sort()).toEqual([
+      "dataset.filtersSystem.expressions",
+      "dataset.filtersSystem.pills",
+      "dataset.fromProduction",
+      "dataset.splits",
       "errors.requestId",
       "evals.extras",
       "evals.remote",
+      "exp.new.splitScope",
       "falcon.protoChip",
+      "list.organize.agents",
+      "list.organize.metadata",
+      "list.organize.star",
       "models.decision",
       "shell.protoOnly",
     ]);
@@ -40,7 +48,17 @@ describe("show-unreleased switch", () => {
     expect(isSurfaceShown("exp.new")).toBe(true);
     expect(isSurfaceShown("exp.new.kindMenu")).toBe(true);
     expect(isSurfaceShown("exp.results.ciComment")).toBe(true);
-    expect(hiddenSurfaceIds()).toEqual(["evals.agreementTools"]);
+    expect(hiddenSurfaceIds()).toEqual([
+      "list.organize.star",
+      "list.organize.metadata",
+      "list.organize.agents",
+      "dataset.splits",
+      "dataset.filtersSystem.pills",
+      "dataset.filtersSystem.expressions",
+      "dataset.fromProduction",
+      "exp.new.splitScope",
+      "evals.agreementTools",
+    ]);
   });
 
   it("with showUnreleased off, the launch gates decide", () => {

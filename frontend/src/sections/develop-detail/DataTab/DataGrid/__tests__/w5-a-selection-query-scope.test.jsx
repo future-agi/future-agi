@@ -496,6 +496,90 @@ describe("W5-A-002 launch classic search selection scope", () => {
   });
 });
 
+// dataset_version_save.py takes at most 10,000 row ids an operation and
+// snapshots at most 100,000 rows, so these deletes could never be saved.
+describe("a delete too big for a version", () => {
+  const datasetRows = (total_rows) =>
+    client.setQueryData(["dataset-detail", DATASET, 0, [], [], ""], {
+      data: { result: { table: ROWS.alpha, metadata: { total_rows } } },
+    });
+  const clickDelete = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+  beforeEach(() => {
+    setLaunchOverrideForTest({
+      launch: true,
+      experimentsBasic: true,
+      madeReal: madeRealSurfaceIds(),
+    });
+    useChangeSetStore.setState({ sets: {} });
+  });
+  afterEach(() => useChangeSetStore.setState({ sets: {} }));
+
+  it("stages a delete a version can save", async () => {
+    datasetRows(100_000);
+    mountToolbar();
+    selectAll();
+    clickDelete();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(h.remove).not.toHaveBeenCalled();
+    expect(useChangeSetStore.getState().getOps(DATASET)).toEqual([
+      expect.objectContaining({
+        op: "delete_rows",
+        row_ids: ["alpha-1", "alpha-2"],
+      }),
+    ]);
+  });
+
+  it.each([
+    ["any row above 100,000 rows", 100_001, 2],
+    ["more than 10,000 rows", 20_000, 10_001],
+  ])("asks first, then deletes %s at once", async (_name, total, selected) => {
+    datasetRows(total);
+    h.gridApi.current.getGridOption = () => ({
+      totalRowCount: selected,
+      filteredRowCount: selected,
+    });
+    mountToolbar();
+    selectAll();
+    clickDelete();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("This can't be undone.");
+    expect(h.remove).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(h.remove).toHaveBeenCalledExactlyOnceWith(
+      endpoints.develop.deleteDatasetRow(DATASET),
+      { data: { row_ids: ["alpha-1", "alpha-2"], selected_all_rows: false } },
+    );
+    expect(useChangeSetStore.getState().getOps(DATASET)).toEqual([]);
+  });
+
+  it("asks for the unsaved changes to be saved or discarded first", () => {
+    datasetRows(100_001);
+    useChangeSetStore.getState().addOp(DATASET, {
+      op: "update_cell",
+      row_id: "alpha-1",
+      column_id: "c1",
+      value: "edited",
+    });
+    mountToolbar();
+    selectAll();
+    clickDelete();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(h.snack).toHaveBeenCalledWith(
+      expect.stringMatching(/^Save or discard your unsaved changes first/),
+      { variant: "info" },
+    );
+    expectNoWrites();
+  });
+});
+
 describe("launch with dataset versions claimed", () => {
   it("duplicates the selection at once, as the backend writes it", async () => {
     setLaunchOverrideForTest({

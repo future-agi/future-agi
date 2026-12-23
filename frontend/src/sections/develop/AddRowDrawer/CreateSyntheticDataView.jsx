@@ -383,10 +383,9 @@ const CreateSyntheticDataView = ({
           ...(option === "replace_dataset" && { regenerate: true }),
         };
 
-        if (
-          option === "replace_dataset" ||
-          option === "add_to_existing_dataset"
-        ) {
+        // Only an explicit replace may update: without `regenerate` the server
+        // still deletes every column and row the form does not cover.
+        if (option === "replace_dataset") {
           updateSyntheticData({
             payload: updatedPayload,
           });
@@ -486,7 +485,7 @@ const CreateSyntheticDataView = ({
             title={editMode ? "Configure Dataset" : "Create Synthetic data"}
             description={
               editMode
-                ? "Edit, replace, create, or add data to an existing dataset."
+                ? "Edit the configuration, then replace this dataset or create a new one."
                 : "Create datasets and experiments to evaluate your application"
             }
           />

@@ -8,6 +8,7 @@ import {
   TERMINAL_STATUSES,
   runOutcomeKey,
 } from "src/sections/common/Runs/runStatus";
+import { outputTextOrNull } from "src/sections/experiment-detail/results/outputText";
 
 /** About once a second: a try is one row, so it ends in seconds. */
 export const QUICK_TEST_POLL_MS = 1000;
@@ -49,7 +50,8 @@ const errorText = (error) =>
 export function quickTestAttemptOf(cell, summary) {
   const trial = cell?.trials_detail?.[0] ?? {};
   return {
-    output: trial.output ?? cell?.output ?? null,
+    // An agent stores its output ports ({"<port>": "..."}), not a string.
+    output: outputTextOrNull(trial.output ?? cell?.output),
     error: errorText(cell?.error) ?? errorText(trial.error),
     trace_id: trial.trace_id ?? cell?.trace_ids?.[0] ?? null,
     trace_summary: cell?.trace_summary?.[0] ?? null,

@@ -25,8 +25,12 @@ import {
   DatasetListControls,
 } from "../DatasetListControls";
 import { DATASET_FIELDS } from "../datasetFields";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setLaunchOverrideForTest(null);
+});
 
 const FACETS = {
   owner: [{ value: "Asha Rao", label: "Asha Rao", count: 4 }],
@@ -227,6 +231,50 @@ describe("DatasetListControls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Group by: Owner" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "None" }));
     expect(onGroup).toHaveBeenCalledWith("");
+  });
+
+  // The release stars no dataset and attaches none to an agent, and
+  // datasets/query holds no baseline or best run (dataset_query.py
+  // _entry_field_value), so those filters could only empty the list.
+  it("offers only fields a dataset can hold in a launch build", () => {
+    setLaunchOverrideForTest({ launch: true });
+    render(
+      <DatasetListControls
+        filters={[]}
+        onFilters={() => {}}
+        group=""
+        onGroup={() => {}}
+        facets={FACETS}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a condition" }));
+    fireEvent.mouseDown(screen.getByLabelText("Field"));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Name",
+      "Kind",
+      "Source",
+      "Owner",
+      "Tag",
+      "Folder",
+      "Rows",
+      "Experiments",
+      "Updated",
+      "Created",
+      "domain",
+      "tier",
+    ]);
+  });
+
+  it("the Starred and Agent fields come back with their own claims", () => {
+    setLaunchOverrideForTest({
+      launch: true,
+      madeReal: ["list.organize.star", "list.organize.agents"],
+    });
+    const ids = listFields(FACETS).map((f) => f.id);
+    expect(ids).toEqual(expect.arrayContaining(["starred", "agent"]));
+    expect(ids).not.toContain("baseline");
+    expect(ids).not.toContain("best");
   });
 
   it("chips name the agent; removing the chip clears it", () => {

@@ -23,17 +23,18 @@ describe("header Delete handoff", () => {
     expect(handedDeleteOf({ deleteDatasets: [{ name: "no id" }] })).toBeNull();
   });
 
-  it("the confirm is the list's copy: refused while experiments use it", () => {
+  it("the confirm is the list's copy: it names the experiments that go along", () => {
     const [row] = deleteHandoffState({
       id: "ds-1",
       name: "Golden",
       numberOfExperiments: 3,
     }).deleteDatasets;
     const c = deleteConfirmCopy([row]);
-    expect(c.title).toBe('Can\'t delete "Golden"');
-    expect(c.body).toMatch(/used by 3 experiments/);
-    expect(c.body).toMatch(/Delete those experiments first/);
-    expect(c.blocked).toBe(true);
+    expect(c.title).toBe('Delete "Golden"?');
+    expect(c.body).toBe(
+      "3 experiments on this dataset will be deleted too. You can undo for 10 seconds.",
+    );
+    expect(c.blocked).toBe(false);
     expect(c.typedConfirm).toBeUndefined();
   });
 });

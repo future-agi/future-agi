@@ -222,13 +222,17 @@ export const usesCookieTokenTransport = (config) => {
   );
 };
 
-// Every run credit limit this app sends is in $1.00 credits. The API refuses a
-// browser's limit that does not say so: a page loaded before credits changed
-// still counts 100 per dollar (futureagi/simulate/services/run_limit_unit.py).
+// Every run credit limit and Epoch budget this app sends is in $1.00 credits.
+// The API refuses a browser's amount that does not say so: a page loaded before
+// credits changed still counts 100 per dollar
+// (futureagi/simulate/services/run_limit_unit.py).
 export const CREDIT_UNIT_HEADER = "X-FI-Credit-Unit";
 const DOLLAR_CREDIT_UNIT = "usd_1";
 const carriesRunLimit = ({ data } = {}) =>
-  data?.max_credits != null || data?.max_run_credits != null;
+  data?.max_credits != null ||
+  data?.max_run_credits != null ||
+  data?.budget_credits != null ||
+  data?.epoch_constraints?.budget_credits != null;
 
 // The calls that start a Google, GitHub, Microsoft or SAML sign-in.
 const PROVIDER_SIGN_IN_PATHS = ["/saml2_auth/login/", "/saml2_auth/idp-login/"];
@@ -1789,6 +1793,9 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/runs/", {
           dataset_id: datasetId,
         }),
+      // GET one run by its id (Try on one row polls its status)
+      run: (runId) =>
+        apiPath("/model-hub/experiment-runs/{run_id}/", { run_id: runId }),
       // PUT · DELETE R2 pinned dataset baseline
       baseline: (datasetId) =>
         apiPath("/model-hub/datasets/{dataset_id}/baseline/", {
@@ -1816,6 +1823,11 @@ export const endpoints = {
         }),
     },
     w5: {
+      // POST test (dry_run), create or edit an expression column
+      addExpressionColumn: (datasetId) =>
+        apiPath("/model-hub/develops/{dataset_id}/add_expression_column/", {
+          dataset_id: datasetId,
+        }),
       // GET · PUT a dataset's custom result columns
       resultColumns: (datasetId) =>
         apiPath("/model-hub/datasets/{dataset_id}/result-columns/", {

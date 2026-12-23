@@ -1,6 +1,6 @@
-// On the real backend the selection bar offers every action the backend serves:
-// Assign split and New experiment always, Status & tags once versioned writes
-// are on. Download (n) reads the selection through the table read's row-id filter.
+// On the real backend the selection bar offers what the backend serves: New
+// experiment and Download (n). Assign split and Status & tags stay off, as the
+// latest table read returns no row_meta to show their result.
 import React from "react";
 import {
   afterEach,
@@ -93,9 +93,9 @@ describe("selection bar on the real backend, versioned writes unclaimed", () => 
     }),
   );
 
-  it("offers Assign split and New experiment", () => {
+  it("offers New experiment and no Assign split", () => {
     mount();
-    expect(has("Assign split")).toBe(true);
+    expect(has("Assign split")).toBe(false);
     expect(has("New experiment")).toBe(true);
   });
 
@@ -125,10 +125,10 @@ describe("selection bar on the real backend, versioned writes claimed", () => {
     }),
   );
 
-  it("offers Status & tags next to Assign split and New experiment", () => {
+  it("keeps Status & tags and Assign split off", () => {
     mount();
-    expect(has("Status & tags")).toBe(true);
-    expect(has("Assign split")).toBe(true);
+    expect(has("Status & tags")).toBe(false);
+    expect(has("Assign split")).toBe(false);
     expect(has("New experiment")).toBe(true);
     expect(has("Download")).toBe(true);
   });

@@ -27,7 +27,7 @@ export const MADE_REAL = Object.freeze({
     "exp.rerun", // PROMPT-E2E-002: classic prompt/model variants.
     "exp.runControl", // DATA-E2E-021
     "exp.new.scope", // EXP-E2E-005
-    "exp.new.splitScope", // EXP-E2E-006
+    // exp.new.splitScope stays unclaimed with dataset.splits (GRID).
     // 708 add.61a F02: the New experiment kinds
     // menu, Agent graph only. Already running (exp.new.runningSources, SRC)
     // stays unclaimed. Dark while experimentsBasic is OFF (experiments child
@@ -103,13 +103,11 @@ export const MADE_REAL = Object.freeze({
     "dataset.settings",
     // DATA-E2E-020: persisted workspace folders, Organize and drag moves.
     "list.organize.folders",
-    // DATA-E2E-006: typed metadata merge/delete and scoped readback.
-    // Visibility is not proof: the live dataset_metadata capability gates saves.
-    "list.organize.metadata",
+    // list.organize.star and list.organize.metadata stay unclaimed: the server
+    // reports neither dataset_stars nor dataset_metadata.
     "dataset.duplicateMove", // DSX-WALK-ORG-51
     "dataset.list.columns", // DSX-WALK-ORG-52
     "dataset.switcher", // DSX-WALK-ORG-53
-    "list.organize.star", // DSX-WALK-ORG-55
     // Dataset list query, facets, and group by.
     "list.organize.query", // DATA-E2E-024
     // Scoped API keys (full and read-only Observe access).
@@ -120,16 +118,15 @@ export const MADE_REAL = Object.freeze({
   // BEGIN GRID claims (append only; include the two-tenant walk id)
   GRID: Object.freeze([
     // T-GRID claims go here after acceptance.
-    "dataset.splits", // DATA-E2E-008
+    // dataset.splits, dataset.filtersSystem.pills and
+    // dataset.filtersSystem.expressions stay unclaimed: the latest table read
+    // serves no `system:*` filter and returns no row_meta.
     "dataset.export", // DATA-E2E-182
-    "dataset.filtersSystem.pills", // DATA-E2E-048
     "dataset.runPromptEdit", // DATA-E2E-009, DATA-E2E-011
     "dataset.savedViews", // DATA-E2E-049
     // Copy a row's API path and API call.
     "dataset.rowApiPath", // DSX-WALK-GRID-15
     "dataset.versions", // DSX-WALK-GRID-11
-    // Expression filters and persisted expression columns.
-    "dataset.filtersSystem.expressions", // DSX-WALK-GRID-13
   ]),
   // END GRID claims
 

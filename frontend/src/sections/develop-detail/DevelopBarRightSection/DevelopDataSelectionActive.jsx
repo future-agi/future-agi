@@ -15,7 +15,7 @@ import {
 import SelectionBar from "src/components/selection-bar";
 import React, { useMemo, useRef, useState } from "react";
 import axios, { endpoints } from "src/utils/axios";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { enqueueSnackbar } from "src/components/snackbar";
 import CreateEnvironmentTestDialog from "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog";
@@ -89,7 +89,10 @@ import { useRegisterCommands } from "src/sections/common/CommandPalette/commandR
 import DeleteRowAction from "../DataTab/Delete/DeleteRowAction";
 import { datasetCaps } from "src/sections/develop/realBackendCaps";
 import {
+  DELETE_NEEDS_NO_PENDING,
+  datasetRowsNow,
   deleteRowsClassic,
+  deleteTooBigToStage,
   duplicateRowsClassic,
   refusalSentence,
   rowsWord,
@@ -152,7 +155,8 @@ const LatestSelectionBar = () => {
   // §7 collapses everything after New experiment below 1,280 px of content;
   // with the 200 px nav that is a 1,700 px window here.
   const narrow = useMediaQuery("(max-width:1699px)");
-  const { addOp } = useChangeSet(dataset);
+  const { addOp, hasPending, deletedRowIds } = useChangeSet(dataset);
+  const queryClient = useQueryClient();
   const gate = usePendingChangesGate();
   // L1 (the capability contract): on the real backend rows are deleted and copied
   // at once (delete_row, duplicate-rows); the actions that need versions,
@@ -302,7 +306,20 @@ const LatestSelectionBar = () => {
       });
     },
   });
-  const onDelete = () => (classic ? setConfirmDelete(true) : deletePending());
+  // A version refuses a delete this big, or any delete in a dataset above the
+  // snapshot limit: those rows go at once, after the same confirm.
+  const onDelete = () => {
+    if (classic) return setConfirmDelete(true);
+    const tooBig = deleteTooBigToStage({
+      // Deletes that already wait share the version's one list of rows.
+      count: selectedCount + (deletedRowIds?.length ?? 0),
+      datasetRows: datasetRowsNow(queryClient, dataset) ?? gridTotal,
+    });
+    if (!tooBig) return deletePending();
+    if (hasPending)
+      return showSnackbar(DELETE_NEEDS_NO_PENDING, { variant: "info" });
+    return setConfirmDelete(true);
+  };
 
   const { mutate: onDuplicateDatasetRows, isPending: isDuplicateLoading } =
     useMutation({

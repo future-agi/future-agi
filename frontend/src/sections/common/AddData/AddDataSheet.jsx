@@ -1619,8 +1619,8 @@ let openSeq = 0;
 /**
  * The Add-data sheet (R2-SPEC P5): import sessions, traces, annotation
  * queue items or simulation runs into a dataset; preview, map, commit to
- * pending changes. Mounted ONCE inside DashboardLayout
- * (routes/sections/dashboard.jsx); opened only through openAddData(...).
+ * pending changes. Opened only through openAddData(...). No layout mounts it
+ * yet, so every door to it follows the unclaimed `dataset.fromProduction`.
  *
  * Props (frozen, R2 manifest row 25): none; it reads useAddDataStore
  * `{open, source, target, shape, close}`.

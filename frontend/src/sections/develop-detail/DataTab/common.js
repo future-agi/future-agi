@@ -52,7 +52,7 @@ import {
   ROLE_LABEL,
   USER_ROLES,
 } from "./DataGrid/dataGridView";
-import { saveColumnRole } from "./DataGrid/columnRole";
+import { COLUMN_ROLES_SAVED, saveColumnRole } from "./DataGrid/columnRole";
 import { datatypeColumnMenuItems } from "src/sections/common/Values/columnMenuItems";
 import EmptyColumnHeader from "./DataGrid/EmptyColumnHeader";
 import { cellWriteDisplay } from "./cellWriteDisplay";
@@ -738,9 +738,12 @@ export const columnActionMenuItems = (
         icon: menuIcons["Edit Column Type"],
       });
     }
-    // L4: a data column's role is stored by edit_dataset_behavior (and read
-    // back from get-dataset-table) on every dataset grid, not only versioned.
-    if (roleContext.datasetId && column?.originType === "OTHERS") {
+    // A data column's role, on every dataset grid, once the server stores it.
+    if (
+      roleContext.datasetId &&
+      column?.originType === "OTHERS" &&
+      COLUMN_ROLES_SAVED
+    ) {
       const current = column?.role ?? null;
       const choose = (role) => () =>
         saveColumnRole({

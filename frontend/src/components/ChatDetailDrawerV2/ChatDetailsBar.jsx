@@ -13,6 +13,7 @@ import TagChip from "src/components/traceDetail/TagChip";
 import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import VoiceActionsDropdown, {
   VOICE_ACTIONS,
 } from "src/components/VoiceDetailDrawerV2/VoiceActionsDropdown";
@@ -275,12 +276,14 @@ const ChatDetailsBar = ({ data, onAction }) => {
           <VoiceActionsDropdown
             onAction={onAction}
             // Trace-gated actions (tags, dataset) are hidden when there's
-            // no real trace_id so the menu doesn't render dead clicks.
-            actions={
-              data?.trace_id
-                ? VOICE_ACTIONS
-                : VOICE_ACTIONS.filter((a) => !TRACE_GATED_ACTION_IDS.has(a.id))
-            }
+            // no real trace_id so the menu doesn't render dead clicks. A chat
+            // moves to a dataset through the Add-data sheet, so it follows it.
+            actions={VOICE_ACTIONS.filter(
+              (a) =>
+                (data?.trace_id || !TRACE_GATED_ACTION_IDS.has(a.id)) &&
+                (a.id !== "dataset" ||
+                  isSurfaceShown("dataset.fromProduction")),
+            )}
           />
         </Stack>
       )}

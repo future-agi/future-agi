@@ -150,7 +150,7 @@ export function flattenEvalStats(stats) {
         histogram: r.histogram ?? [],
         scored: r.scored ?? r.total_cells ?? null,
         totalRows: r.total_rows ?? null,
-        errors: r.errors ?? null,
+        errors: r.errors ?? (passFail ? r.output?.error_count : null) ?? null,
         failing:
           r.below_threshold ?? (passFail ? r.output?.fail_count : null) ?? null,
         failingFilters: r.failing_filters ?? [],

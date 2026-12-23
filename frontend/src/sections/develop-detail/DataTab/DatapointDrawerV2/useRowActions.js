@@ -15,7 +15,10 @@ import { usesClassicDatasetWrites } from "../dataAccessGate";
 import { cellOf, isUserColumn, rowAsJson, rowNumberOf } from "./rowModel";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
 import {
+  DELETE_NEEDS_NO_PENDING,
+  datasetRowsNow,
   deleteRowsClassic,
+  deleteTooBigToStage,
   duplicateRowsClassic,
   refusalSentence,
 } from "../Versions/classicWrites";
@@ -159,9 +162,23 @@ export default function useRowActions({
       },
     });
   };
+  // A version can't save a delete from a dataset above the snapshot limit.
+  const deletesNow =
+    classic ||
+    deleteTooBigToStage({
+      count: 1,
+      datasetRows: datasetRowsNow(queryClient, datasetId),
+    });
   const remove = useCallback(
     ({ onDeleted } = {}) => {
-      if (classic) {
+      if (deletesNow) {
+        if (!classic && changeSet?.ops?.length) {
+          notify(DELETE_NEEDS_NO_PENDING, {
+            key: "row-delete",
+            variant: "info",
+          });
+          return undefined;
+        }
         return deleteRowsClassic({ datasetId, rowIds: [rowId] }).then(
           () => {
             afterWrite();
@@ -182,7 +199,7 @@ export default function useRowActions({
     },
     // removePending reads changeSet, rowId, label and datasetId.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [classic, datasetId, rowId, label, afterWrite, changeSet],
+    [classic, deletesNow, datasetId, rowId, label, afterWrite, changeSet],
   );
 
   const selectInGrid = useCallback(() => {
@@ -288,6 +305,7 @@ export default function useRowActions({
     copyRowJson,
     duplicate,
     remove,
+    deletesNow,
     selectInGrid,
     newExperiment,
     rerun,

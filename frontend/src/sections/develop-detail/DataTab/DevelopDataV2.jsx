@@ -115,7 +115,7 @@ import { APP_CONSTANTS } from "src/utils/constants";
 import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { syncAndCheckRefresh } from "./runningColumnStatus";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { enqueueSnackbar } from "notistack";
 import { useChangeSetStore } from "./Versions/changeSetStore";
 import { pendingRowFromOp, pendingRowsOf } from "./Versions/pendingRows";
@@ -727,7 +727,7 @@ SystemHeader.propTypes = { displayName: PropTypes.string };
  * checkbox, `Splits` next to it, the dataset's columns, then `Source` and
  * `Updated`. Wrap density turns on auto height for every data column.
  */
-const withSystemColumns = (
+export const withSystemColumns = (
   columnMap,
   { dataset, hasSplits, wrap, collab = [] },
 ) => {
@@ -767,11 +767,12 @@ const withSystemColumns = (
       minWidth: 72,
       maxWidth: 72,
       pinned: "left",
-      sortable: true,
+      // Rows already come in this order, and get-row-data refuses it as a
+      // sort, so a sorted Row column would keep the row from opening.
+      sortable: false,
       resizable: false,
       cellRenderer: RowNumberCell,
       headerComponent: undefined,
-      comparator: () => 0,
     }),
     ...(hasSplits
       ? [
@@ -948,7 +949,7 @@ const DevelopDataV2 = ({
   versioned: versionedProp,
 }) => {
   const { role } = useAuthContext();
-  const roleViewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const roleViewer = READ_ONLY_ROLES.includes(role);
   const gridApiRef = useRef(null);
   const agTheme = useAgThemeWith(
     versionedProp ?? !datasetId ? VERSIONED_THEME : AG_THEME_OVERRIDES.dataGrid,
@@ -1466,7 +1467,10 @@ const DevelopDataV2 = ({
     return toGridColumnDefs([
       ...withSystemColumns(locked.map(menuFor).map(withExpressionColumnDef), {
         dataset,
-        hasSplits: (splitData?.splits?.length ?? 0) > 0,
+        // The split list can be in the cache from another reader.
+        hasSplits:
+          isSurfaceShown("dataset.splits") &&
+          (splitData?.splits?.length ?? 0) > 0,
         wrap: rowHeightFor(gridView.density) == null,
         collab: collabColumnIds,
       }),

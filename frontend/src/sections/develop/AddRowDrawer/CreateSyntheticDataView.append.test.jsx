@@ -70,8 +70,10 @@ function mount(numRows = 20) {
               <CreateSyntheticDataView editMode editData={{
                 dataset: { name: "Saved synthetic data", description: "Support questions", objective: "Support", patterns: "Short" },
                 num_rows: numRows,
-                // Reopening an appended configuration must not make Replace append.
-                generation_mode: "append_synthetic",
+                // Added by normalize_synthetic_dataset_config
+                // (model_hub/views/datasets/create/synthetic.py).
+                num_rows_semantics: "total",
+                config_version: 1,
                 columns: [{ name: "question", data_type: "text", description: "A question", property: {} }],
               }} />
             } />
@@ -85,8 +87,11 @@ function mount(numRows = 20) {
 async function openOptions() {
   fireEvent.change(screen.getByRole("spinbutton", { name: "Rows to generate" }), { target: { value: "10" } });
   fireEvent.click(screen.getByRole("button", { name: "Finish configuration" }));
-  await screen.findByRole("radio", { name: /Add it to existing dataset/ });
+  await screen.findByRole("radio", { name: /Replace the current dataset/ });
 }
+
+const replace = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Delete and replace" }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -110,42 +115,44 @@ const ALLOWED_SYNTHETIC_CONFIG_FIELDS = new Set([
   "regenerate",
 ]);
 
-describe("Edit Synthetic Data append choice", () => {
-  it.each([10, 20])("sends an append update without unknown fields when the saved count is %s", async (numRows) => {
+describe("Edit Synthetic Data choices", () => {
+  // UpdateSyntheticDatasetConfigView has no append mode: an update without
+  // `regenerate` deletes the columns and rows the form does not cover.
+  it("does not offer to add to the existing dataset", async () => {
+    mount();
+    await openOptions();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(screen.queryByText(/Add it to existing dataset/)).toBeNull();
+  });
+
+  it("says what a replacement deletes before it is sent", async () => {
+    mount();
+    await openOptions();
+    const choice = screen.getByRole("radio", { name: /Replace the current dataset/ });
+    expect(choice).toBeChecked();
+    expect(choice).toHaveAccessibleName(/Deletes every row and column in this dataset/);
+    expect(choice).toHaveAccessibleName(/evaluation, run prompt and hand-made columns/);
+    expect(h.put).not.toHaveBeenCalled();
+  });
+
+  it.each([10, 20])("sends an explicit replacement when the saved count is %s", async (numRows) => {
     mount(numRows);
     await openOptions();
-    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    replace();
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
     const sentPayload = h.put.mock.calls[0][1];
     expect(h.put).toHaveBeenCalledWith(
       UPDATE,
       expect.objectContaining({
+        regenerate: true,
         num_rows: 10,
         columns: [{ name: "question", data_type: "text", description: "A question", property: {} }],
       }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(sentPayload).not.toHaveProperty("generation_mode");
-    expect(sentPayload).not.toHaveProperty("regenerate");
     expect(
       Object.keys(sentPayload).filter((key) => !ALLOWED_SYNTHETIC_CONFIG_FIELDS.has(key)),
     ).toEqual([]);
-    expect(h.post).not.toHaveBeenCalled();
-  });
-
-  it("keeps replacement explicit and does not carry the saved append operation", async () => {
-    mount();
-    await openOptions();
-    fireEvent.click(screen.getByRole("radio", { name: /Replace the current dataset/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
-    await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
-    expect(h.put).toHaveBeenCalledWith(
-      UPDATE,
-      expect.objectContaining({ regenerate: true, num_rows: 10 }),
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
-    expect(h.put.mock.calls[0][1]).not.toHaveProperty("generation_mode");
     expect(h.post).not.toHaveBeenCalled();
   });
 
@@ -154,7 +161,7 @@ describe("Edit Synthetic Data append choice", () => {
     await openOptions();
     fireEvent.click(screen.getByRole("radio", { name: /Create as new dataset/ }));
     fireEvent.change(screen.getByRole("textbox", { name: /Dataset name/ }), { target: { value: "New dataset" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Dataset" }));
     await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
     expect(h.post).toHaveBeenCalledWith(
       CREATE,
@@ -182,8 +189,7 @@ describe("Edit Synthetic Data append choice", () => {
 
     mount();
     await openOptions();
-    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    replace();
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
     expect(capturedSignal.aborted).toBe(false);
 
@@ -218,8 +224,7 @@ describe("Edit Synthetic Data append choice", () => {
 
     mount();
     await openOptions();
-    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    replace();
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
 
     const cancelBtn = await screen.findByRole("button", { name: "Cancel request" });
@@ -252,8 +257,7 @@ describe("Edit Synthetic Data append choice", () => {
 
     const { unmount } = mount();
     await openOptions();
-    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    replace();
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
 
     unmount();

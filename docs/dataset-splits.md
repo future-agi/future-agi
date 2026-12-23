@@ -7,6 +7,7 @@ Requests now reach the authenticated GRIDB views and their declared API contract
 This is an unreleased contract description, not a claim that a deployment or release qualification has completed.
 
 The existing `dataset.splits` capability belongs to GRID; visibility still depends on the registered UI gates, and API access still depends on authorization.
+A launch build shows splits only with that claim, which it does not make yet: `get-dataset-table` neither filters by split nor returns a row's splits.
 This change does not enable F51A, which stays hidden and default-OFF. Results, runs and expression refusals are unchanged.
 
 ## Endpoints
@@ -32,4 +33,4 @@ Patch accepts these fields but requires at least one. A dataset supports at most
 ## Source contract and claims
 
 The hand-written [URL routes](../futureagi/model_hub/urls.py), [GRIDB views and request/response declarations](../futureagi/model_hub/views/dataset_splits.py), [serializers](../futureagi/model_hub/serializers/dataset_splits.py) and [scoped access service](../futureagi/model_hub/services/dataset_splits.py) define this behavior. The views' `validated_request` declarations feed the [OpenAPI schema generator](../scripts/generate-openapi-schema.sh); generated artifacts are not edited to establish this contract.
-The claims inventory is [MADE_REAL.GRID](../frontend/src/launch/madeReal.js), with `dataset.splits` and its `DATA-E2E-008` reference. That claim does not assert F51A enablement or replace runtime qualification. See also the [Unreleased changelog](../CHANGELOG.md#unreleased).
+The claims inventory is [MADE_REAL.GRID](../frontend/src/launch/madeReal.js), where `dataset.splits` stays unclaimed until the latest table read serves it. A claim would not assert F51A enablement or replace runtime qualification. See also the [Unreleased changelog](../CHANGELOG.md#unreleased).

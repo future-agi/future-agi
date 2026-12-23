@@ -1,5 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { getAverageColumnConfig } from "../DevelopDataV2";
+import { getAverageColumnConfig, withSystemColumns } from "../DevelopDataV2";
+
+describe("withSystemColumns", () => {
+  // get-row-data refuses a sort by `system:order`, so a row could not open.
+  it("offers no sort on the Row column", () => {
+    const defs = withSystemColumns([], { dataset: "ds-1", hasSplits: true });
+    const system = defs.filter((d) => d.colId.startsWith("system:"));
+    expect(system.map((d) => d.colId)).toContain("system:order");
+    expect(system.filter((d) => d.sortable !== false)).toEqual([]);
+  });
+});
 
 // getAverageColumnConfig feeds AG Grid's `pinnedBottomRowData`. It must only
 // produce a pinned summary row when a column actually has an average to show;

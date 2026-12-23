@@ -773,6 +773,8 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
               <Typography typography="s2" fontWeight="fontWeightMedium">
                 When a row doesn&apos;t match
               </Typography>
+              {/* Reject is not a choice here: the server's row adds, file
+                  imports and cell edits do not check the schema yet. */}
               <ToggleButtonGroup
                 exclusive
                 size="small"
@@ -788,10 +790,14 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 <ToggleButton value="check" sx={{ typography: "s3" }}>
                   Preview mismatches
                 </ToggleButton>
-                <ToggleButton value="reject" sx={{ typography: "s3" }}>
-                  Reject edits and imports that don&apos;t match
-                </ToggleButton>
               </ToggleButtonGroup>
+              {mode === "reject" && (
+                <Typography typography="s3" color="text.secondary">
+                  This dataset is set to reject rows that don&apos;t match, but
+                  file imports and cell edits aren&apos;t checked in this
+                  release. Choose Off or Preview mismatches.
+                </Typography>
+              )}
             </Stack>
             {mode !== "off" && (
               <Box

@@ -587,7 +587,9 @@ function DatasetExportContent({
           </FormControl>
         )}
         {!splitsOn && !hasFilter ? (
-          <Typography typography="s2">All current rows</Typography>
+          <Typography typography="s2">
+            {isLatest ? "All current rows" : `All rows of v${version.number}`}
+          </Typography>
         ) : (
           <FormControl size="small" sx={{ flex: 1 }}>
             <Typography sx={labelSx}>Rows</Typography>

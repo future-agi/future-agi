@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import CopyButton from "src/sections/common/ux/CopyButton";
+import { isRealBackend } from "src/sections/develop/realBackendCaps";
 import PublicLinkSection from "./PublicLinkSection";
 
 /** The dataset's Data tab link, as a teammate opens it. */
@@ -61,7 +62,11 @@ export default function ShareDatasetDialog({ open, onClose, datasetId, name }) {
           />
           <CopyButton value={link} tooltip="Copy link" />
         </Box>
-        {queryClient && <PublicLinkSection datasetId={datasetId} />}
+        {/* The real server's shared links take no dataset, so a public link
+            could never be created there. */}
+        {queryClient && !isRealBackend() && (
+          <PublicLinkSection datasetId={datasetId} />
+        )}
       </DialogContent>
       <DialogActions>
         <Button variant="contained" onClick={onClose}>

@@ -106,8 +106,6 @@ const headerDeleteProps = (row) => {
     items: [],
     typedConfirm: c.typedConfirm,
     confirmLabel: c.confirmLabel,
-    // Experiments use it: the server refuses (dataset_in_use), so say so
-    // and offer no delete.
     confirmDisabled: c.blocked,
     cancelLabel: c.blocked ? "Close" : undefined,
   };
@@ -815,9 +813,8 @@ export default function DatasetHeaderBar({
         />
       )}
       {dialog === "delete" && (
-        // v2.1 g8 (header:more): the list's one delete: the counted
-        // confirm (refused while experiments use it), then the list
-        // hides it with a 10 s Undo before the delete is sent.
+        // v2.1 g8 (header:more): the confirm names the experiments that
+        // the server deletes with the dataset, then sends the delete.
         <ConfirmDialog
           open
           {...headerDeleteProps(item ?? { id: dataset, name })}

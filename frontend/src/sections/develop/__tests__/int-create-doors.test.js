@@ -21,8 +21,9 @@ describe("New dataset doors", () => {
   afterEach(() => setLaunchOverrideForTest(null));
 
   // The DSX J09 feature-age ruling restores
-  // the pre-existing HF (disabled) and manual-grid doors only.
-  it("a launch build offers the HF, manual-grid and from-production doors", () => {
+  // the pre-existing HF (disabled) and manual-grid doors only. From
+  // production traces opens a sheet no layout mounts, so it is not offered.
+  it("a launch build offers the HF and manual-grid doors, not from-production", () => {
     setLaunchOverrideForTest({
       showUnreleased: false,
       launch: true,
@@ -32,7 +33,6 @@ describe("New dataset doors", () => {
     expect(ids()).toEqual([
       "addSdk",
       "uploadFile",
-      "fromProduction",
       "manuallyCreateDataset",
       "addFromExistingDataset",
       "taskSuite",
@@ -41,8 +41,14 @@ describe("New dataset doors", () => {
     ]);
     expect(createDoorShown("importFromHuggingface")).toBe(true);
     expect(createDoorShown("taskSuite")).toBe(true);
-    expect(createDoorShown("fromProduction")).toBe(true);
+    expect(createDoorShown("fromProduction")).toBe(false);
     expect(createDoorShown("manuallyCreateDataset")).toBe(true);
+  });
+
+  it("the release's own claims keep from-production closed", () => {
+    setLaunchOverrideForTest({ launch: true });
+    expect(createDoorShown("fromProduction")).toBe(false);
+    expect(ids()).not.toContain("fromProduction");
   });
 
   it("experimentsBasic ON changes nothing here", () => {
@@ -54,7 +60,7 @@ describe("New dataset doors", () => {
     });
     expect(ids()).toContain("manuallyCreateDataset");
     expect(ids()).toContain("taskSuite");
-    expect(ids()).toContain("fromProduction");
+    expect(ids()).not.toContain("fromProduction");
     expect(ids()).toContain("importFromHuggingface");
   });
 

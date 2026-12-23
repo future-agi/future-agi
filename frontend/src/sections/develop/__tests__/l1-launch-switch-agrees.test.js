@@ -57,7 +57,6 @@ describe("L1 the real set is L6's launch build", () => {
     expect(
       addRowsTilesIn(ADD_ROWS_OPTIONS, unclaimed).map(({ id }) => id),
     ).toEqual([
-      "fromProduction",
       "uploadFile",
       "paste",
       "addFromExistingDataset",
@@ -81,7 +80,6 @@ describe("L1 the real set is L6's launch build", () => {
     expect(
       addRowsTilesIn(ADD_ROWS_OPTIONS, claimed).map(({ id }) => id),
     ).toEqual([
-      "fromProduction",
       "uploadFile",
       "paste",
       "addFromExistingDataset",
@@ -96,7 +94,6 @@ describe("L1 the real set is L6's launch build", () => {
     expect(
       addRowsTilesIn(ADD_ROWS_OPTIONS, pasteClaimed).map(({ id }) => id),
     ).toEqual([
-      "fromProduction",
       "uploadFile",
       "paste",
       "addFromExistingDataset",

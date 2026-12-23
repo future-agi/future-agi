@@ -214,14 +214,14 @@ describe("create toast scope admission", () => {
   });
 
   it.each([{ splitQualified: true }])(
-    "reads claimed scope while split scope ships without a claim (%j)",
+    "reads claimed scope while split scope waits for its claim (%j)",
     async (splitState) => {
       const { get, setReadingReceipt, toast } = await created({
         claimed: true,
         ...splitState,
       });
       expect(isSurfaceShown("exp.new.scope")).toBe(true);
-      expect(isSurfaceShown("exp.new.splitScope")).toBe(true);
+      expect(isSurfaceShown("exp.new.splitScope")).toBe(false);
       expect(get).toHaveBeenCalledWith("/experiments/exp-a", { timeout: 8000 });
       expect(setReadingReceipt.mock.calls).toEqual([[true], [false]]);
       expect(toast).toHaveTextContent("1 run × 2 rows");
@@ -274,15 +274,15 @@ describe("create toast scope admission", () => {
     expect(toast.textContent).not.toMatch(/99|Server selected|Errors count/);
   });
 
-  it("keeps scope hidden under the parent experiment flag, while split scope still reads", async () => {
+  it("reads nothing back when the parent flag hides scope and split scope has no claim", async () => {
     const { get, toast } = await created({
       claimed: true,
       qualified: true,
       experimentsBasic: false,
     });
     expect(isSurfaceShown("exp.new.scope")).toBe(false);
-    expect(isSurfaceShown("exp.new.splitScope")).toBe(true);
-    expect(get).toHaveBeenCalledTimes(1);
+    expect(isSurfaceShown("exp.new.splitScope")).toBe(false);
+    expect(get).not.toHaveBeenCalled();
     expect(toast).toHaveTextContent("“Scope experiment” started");
   });
 

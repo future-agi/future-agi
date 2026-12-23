@@ -110,7 +110,11 @@ beforeEach(() => {
   setLaunchOverrideForTest({
     launch: true,
     showUnreleased: true,
-    madeReal: ["list.organize.metadata", "list.organize.folders"],
+    madeReal: [
+      "list.organize.metadata",
+      "list.organize.folders",
+      "list.organize.agents",
+    ],
   });
   setCollabOfferForTest({
     all: false,
@@ -128,6 +132,36 @@ afterEach(() => {
   setRealBackendForTests(null);
   setLaunchOverrideForTest(null);
   setCollabOfferForTest(null);
+});
+
+describe("Metadata as shipped", () => {
+  // The features map of CapabilitiesView (tfc/capabilities/views.py) has no
+  // dataset_metadata entry, so the door could never act.
+  it("offers no metadata door in the menu or the palette", async () => {
+    setLaunchOverrideForTest({ launch: true });
+    setCollabOfferForTest(null);
+    await setCapability({
+      features: {
+        huggingface_import: {
+          kind: "service",
+          display_name: "Hugging Face import",
+          allowed: true,
+          reason_code: null,
+          requires_network: true,
+          oss_baseline: true,
+        },
+      },
+    });
+    mount();
+    openMenu();
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Move to folder…"]);
+    expect(screen.getByRole("menuitem")).not.toHaveAttribute("aria-disabled");
+    expect(command("metadata")).toBeUndefined();
+    expect(command("folder")).toBeDefined();
+    expect(put).not.toHaveBeenCalled();
+  });
 });
 
 describe("claimed Metadata needs explicit real server support", () => {

@@ -158,14 +158,14 @@ export const directionText = (higherIsBetter) =>
 
 /**
  * EvalsOverviewTable — one scannable row per eval on the dataset: version,
- * direction, pass rate, mean, distribution, scored, errors, judge vs human,
- * and the failing rows (opens the Data tab with exactly those rows).
+ * direction, pass rate, scored, errors, judge vs human, and the failing rows
+ * (opens the Data tab with exactly those rows, when their filter is known).
  *
  * One view (A1-37): the columns are the user's layout (`dsEvals`, per
- * dataset). Default = Eval · Pass rate · Mean · Distribution · Scored ·
- * Errors · Failing rows; Version · Dir. · Judge vs human are one click away
- * (`3 hidden`, in the card header). Direction is never lost: the Pass rate
- * header's HoverCard names each eval's direction. Right-click a header (or
+ * dataset). Default = Eval · Pass rate · Scored · Errors · Failing rows;
+ * Version · Dir. · Judge vs human are one click away
+ * (`3 hidden`, in the card header). The Pass rate header's HoverCard names
+ * each eval's direction, when the server sends it. Right-click a header (or
  * its ⋮, or Shift+F10) for the Excel menu.
  */
 const EvalsOverviewTable = ({ rows, agreement, datasetId, version }) => {
@@ -194,10 +194,12 @@ const EvalsOverviewTable = ({ rows, agreement, datasetId, version }) => {
     <HoverCard
       trigger={<span>Pass rate</span>}
       title="Pass rate"
-      stats={(rows ?? []).map((r) => ({
-        label: r.name,
-        value: directionText(r.higherIsBetter),
-      }))}
+      stats={(rows ?? [])
+        .filter((r) => r.higherIsBetter != null)
+        .map((r) => ({
+          label: r.name,
+          value: directionText(r.higherIsBetter),
+        }))}
       triggerProps={{ onClick: undefined }}
     >
       {TIPS.passRate}
@@ -274,6 +276,8 @@ const EvalsOverviewTable = ({ rows, agreement, datasetId, version }) => {
           </TableCell>
         );
       case "direction":
+        if (row.higherIsBetter == null)
+          return <TableCell key={id}>—</TableCell>;
         return (
           <TableCell key={id}>
             <CustomTooltip
@@ -364,7 +368,7 @@ const EvalsOverviewTable = ({ rows, agreement, datasetId, version }) => {
               color: row.errors ? "status.danger.fg" : "text.secondary",
             }}
           >
-            {row.errors ?? 0}
+            {row.errors ?? "—"}
           </TableCell>
         );
       case "agreement":
@@ -417,19 +421,22 @@ const EvalsOverviewTable = ({ rows, agreement, datasetId, version }) => {
                 <Typography typography="s2" sx={tabular}>
                   {failingText(row)}
                 </Typography>
-                <Link
-                  component={RouterLink}
-                  to={href}
-                  underline="hover"
-                  typography="s2"
-                  fontWeight={500}
-                >
-                  View rows
-                </Link>
+                {/* Without a filter the link would open every row. */}
+                {row.failingFilters?.length > 0 && (
+                  <Link
+                    component={RouterLink}
+                    to={href}
+                    underline="hover"
+                    typography="s2"
+                    fontWeight={500}
+                  >
+                    View rows
+                  </Link>
+                )}
               </Stack>
             ) : (
               <Typography typography="s2" color="text.secondary">
-                None
+                {row.failing == null ? "—" : "None"}
               </Typography>
             )}
           </TableCell>

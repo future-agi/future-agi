@@ -59,8 +59,8 @@ describe("split search-key ownership contract", () => {
           for (const experimentsBasic of [false, true]) {
             const state = { launch, experimentsBasic, madeReal: claims };
             expect(splitDrift(contract, entries, state, claims)).toEqual([]);
-            // Both surfaces ship shown, so the key is carried whatever the claim.
-            const expectedChanged = false;
+            // A launch build carries the key only with the run-scope claim.
+            const expectedChanged = launch && !runScopeClaim;
             expect(
               entries.sanitizeLaunchSearch("?split=1", PAGE, state).changed,
             ).toBe(expectedChanged);
@@ -105,7 +105,7 @@ describe("split search-key ownership contract", () => {
       expect(splitDrift(contract, entries, state, claims)).toEqual([]);
       expect(
         entries.sanitizeLaunchSearch("?split=1", PAGE, state).changed,
-      ).toBe(false);
+      ).toBe(!claimed);
     }
   });
 

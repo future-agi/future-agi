@@ -145,18 +145,6 @@ const UNDO_MS = 10000;
 const DELETE_FAILED_MESSAGE =
   "Couldn't delete. The dataset is back in the list.";
 
-function deleteDatasetErrorMessage(error) {
-  const status = error?.statusCode ?? error?.response?.status;
-  const body = error?.response?.data ?? error;
-  if (status === 409 && body?.code === "dataset_in_use") {
-    const message = body?.message ?? body?.detail ?? body?.result;
-    if (typeof message === "string" && message.trim()) {
-      return message.trim();
-    }
-  }
-  return DELETE_FAILED_MESSAGE;
-}
-
 const readJson = (store, key, fallback) => {
   try {
     const raw = window[store].getItem(key);
@@ -519,8 +507,8 @@ const DevelopView = () => {
             data: { dataset_ids: ids },
           });
           trackEvent(Events.datasetDeleteClicked);
-        } catch (error) {
-          notify(deleteDatasetErrorMessage(error), {
+        } catch {
+          notify(DELETE_FAILED_MESSAGE, {
             variant: "error",
             key: "dataset-delete-failed",
           });
@@ -1143,7 +1131,9 @@ const DevelopView = () => {
               ? {
                   state: savedListState(view),
                   onApply: (state) => setView(applySavedListState(state)),
-                  canShare: canEdit,
+                  // The server keeps no views of this list (they stay in
+                  // this browser), so there they can't be shared.
+                  canShare: caps.real ? undefined : canEdit,
                 }
               : undefined
           }

@@ -109,7 +109,7 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
     expect(baseHeaderDeleteConfirmCopy([item]).body).toBe("This action cannot be undone.");
   });
 
-  it("warns about discovered leaderboards, stored results, and blocking experiments on both list and header copy", () => {
+  it("warns about discovered leaderboards, stored results, and the experiments deleted with the dataset on both list and header copy", () => {
     const items = [
       {
         ...REAL_DEV_DATASET_ROW,
@@ -127,7 +127,7 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
       },
     ];
     const copy = deleteConfirmCopy(items, { leaderboards: 5, results: 20 });
-    expect(copy.blocked).toBe(true);
+    expect(copy.blocked).toBe(false);
     expect(copy.dependencies).toEqual({
       experiments: 3,
       versions: 6,
@@ -135,7 +135,9 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
       leaderboards: 5,
       results: 20,
     });
-    expect(copy.body).toMatch(/3 experiments/);
+    expect(copy.body).toMatch(
+      /^3 experiments on these datasets will be deleted too\. /,
+    );
     expect(copy.body).toMatch(/5 leaderboards/);
     expect(copy.body).toMatch(/20 stored results/);
     expect(copy.body).toMatch(/Export/i);
@@ -148,6 +150,16 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
     expect(headerCopy.body).toMatch(/1 leaderboard/);
     expect(headerCopy.body).toMatch(/1 stored result/);
     expect(headerCopy.body).toMatch(/Export/i);
+
+    const headerWithExperiments = headerDeleteConfirmCopy([items[0]], {
+      leaderboards: 0,
+      results: 0,
+    });
+    expect(headerWithExperiments.title).toBe('Delete "Alpha"?');
+    expect(headerWithExperiments.body).toMatch(
+      /^2 experiments on this dataset will be deleted too\. /,
+    );
+    expect(headerWithExperiments.blocked).toBe(false);
   });
 
   it("discovers real workspace leaderboards and stored results via origin/dev APIs and renders them in ConfirmDeleteDatasets", async () => {

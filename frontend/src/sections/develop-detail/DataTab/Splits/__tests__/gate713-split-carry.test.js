@@ -78,17 +78,22 @@ describe("census-(B) opt-in split positives", () => {
     );
     const params = new URLSearchParams(out.search);
     expect(params.get("new_experiment")).toBe("1");
-    expect(params.get("splits")).toBe("smoke");
-    expect(params.get("split")).toBe("smoke");
+    // Each key follows its own surface's claim.
+    expect(params.get("splits")).toBe(datasetShown ? "smoke" : null);
+    expect(params.get("split")).toBe(runShown ? "smoke" : null);
   });
 
-  it("a ?split= deep link is kept for the wizard to preselect", () => {
+  it("the committed claims open the wizard without a split", () => {
     const out = sanitizeLaunchSearch(
       "?new_experiment=1&split=smoke",
       DATASET_PAGE,
       state(committed()),
     );
-    expect(out.dropped).toEqual([]);
-    expect(new URLSearchParams(out.search).get("split")).toBe("smoke");
+    const params = new URLSearchParams(out.search);
+    expect(params.get("new_experiment")).toBe("1");
+    expect(params.has("split")).toBe(false);
+    expect(wizardSettingShown("splits")).toBe(false);
+    // A form that already holds splits still shows them, so they can be cleared.
+    expect(wizardSettingShown("splits", true)).toBe(true);
   });
 });

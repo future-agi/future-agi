@@ -38,8 +38,9 @@ const state = (enabled) =>
     experimentsBasic: false,
     madeReal: enabled ? ["dataset.list.columns"] : [],
   });
-const extras = ["owner", "source", "updatedAt"];
-const deferred = ["version", "baseline", "bestRun", "lastExperiment"];
+const extras = ["source", "updatedAt"];
+// GetDatasetsView's rows carry no owner, version, baseline or run.
+const deferred = ["owner", "version", "baseline", "bestRun", "lastExperiment"];
 afterEach(() => setLaunchOverrideForTest(null));
 
 describe("real dataset list metadata columns", () => {
@@ -162,7 +163,6 @@ describe("real dataset list metadata columns", () => {
     }).items;
     const openDataset = vi.fn();
     render(
-      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
       <div onClick={openDataset}>
         {column.cell({ row: { original: row } })}
       </div>,

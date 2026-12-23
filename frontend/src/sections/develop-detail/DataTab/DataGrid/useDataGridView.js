@@ -8,6 +8,8 @@ import {
   useDevelopSearchStore,
   useDevelopSelectedRowsStore,
 } from "src/sections/develop-detail/states";
+import { isSurfaceShown } from "src/launch/launchSwitch";
+import { notify } from "src/sections/common/ux/toast";
 import {
   datasetReadFilter,
   transformFilter,
@@ -49,6 +51,26 @@ const R2_SYSTEM_DEFAULTS = {
   expression: null,
 };
 
+// The latest table read (get-dataset-table) has no `system:*` filter. A build
+// that hides these filters therefore never keeps one in the view, whatever
+// set it (a link, a saved view, a door): no pill, count or request can then
+// say the rows are filtered while every row shows.
+const { expression: NO_EXPRESSION, ...NO_R2_PILLS } = R2_SYSTEM_DEFAULTS;
+const NO_PILLS = {
+  ...NO_R2_PILLS,
+  failedOnly: false,
+  failedEvalIds: [],
+  cellErrorOnly: false,
+};
+const NO_SPLIT_FILTER = { splitIds: [], pendingSplitNames: null };
+const hiddenFilterDefaults = () => ({
+  ...(isSurfaceShown("dataset.filtersSystem.pills") ? {} : NO_PILLS),
+  ...(isSurfaceShown("dataset.splits") ? {} : NO_SPLIT_FILTER),
+  ...(isSurfaceShown("dataset.filtersSystem.expressions")
+    ? {}
+    : { expression: NO_EXPRESSION }),
+});
+
 const initialView = (datasetId) => ({
   failedOnly: false,
   failedEvalIds: [],
@@ -75,6 +97,7 @@ export const useDataGridViewStore = create((set, get) => ({
         [datasetId]: {
           ...(s.views[datasetId] ?? initialView(datasetId)),
           ...patch,
+          ...hiddenFilterDefaults(),
         },
       },
     })),
@@ -219,7 +242,10 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
     (s) => s.views[datasetId]?.pendingSplitNames ?? null,
   );
   const hydrated = useRef(false);
-  const splitsReady = Boolean(splits) || !searchParams.get("splits");
+  const splitsReady =
+    Boolean(splits) ||
+    !searchParams.get("splits") ||
+    !isSurfaceShown("dataset.splits");
 
   // Only a split-name link needs the split catalog. Other filters must also
   // hydrate when splits are unavailable or their capability is disabled.
@@ -295,6 +321,14 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
         // column filters still re-queries the grid.
         patch.hydratedAt = Date.now();
       }
+      // A link that names its rows by a hidden filter opens every row: say so.
+      const hidden = hiddenFilterDefaults();
+      const asked = systemFilters(patch).length;
+      if (asked > systemFilters({ ...patch, ...hidden }).length)
+        notify(
+          "This link's row filter isn't part of this release. All rows are shown.",
+          { key: "grid-link-filter", variant: "info" },
+        );
       const next = new URLSearchParams(window.location.search);
       next.delete("filters");
       setSearchParams(next, { replace: true });

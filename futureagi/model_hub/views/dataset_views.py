@@ -68,7 +68,21 @@ def _views(request):
     )
 
 
+def _can_share(request):
+    """Whether the workspace role writes; shared views are workspace content.
+
+    The effective level cannot answer this: it counts the organization level,
+    so an organization Member seated here as a Viewer reads as a Member.
+    """
+    if not hasattr(request, "_dataset_view_can_share"):
+        workspace = _scope(request)[1]
+        request._dataset_view_can_share = request.user.can_write_to_workspace(workspace)
+    return request._dataset_view_can_share
+
+
 def _can_delete(request, view):
+    if view.shared and not _can_share(request):
+        return False
     return view.created_by_id == request.user.id or (
         view.shared and _scope(request)[2] >= Level.ADMIN
     )
@@ -97,6 +111,12 @@ def _success(result):
 
 class DatasetSavedViewsView(APIView):
     permission_classes = [IsAuthenticated]
+    # A private view is a personal preference, so a Viewer may keep their own.
+    # Shared views still need the workspace write role, checked below.
+    workspace_write_exempt = True
+    # The dataset ACL treats every non-read method as an edit; a saved view
+    # needs only View on the dataset.
+    dataset_permissions = {"post": "view"}
 
     @validated_request(
         query_serializer=DatasetViewQuerySerializer,
@@ -138,19 +158,19 @@ class DatasetSavedViewsView(APIView):
                         id=data["restore_id"],
                         dataset=dataset,
                     )
+                    if view.shared and not _can_share(request):
+                        raise PermissionDenied(
+                            "Sharing a view requires workspace write access."
+                        )
                     if not _can_delete(request, view):
                         raise PermissionDenied(
                             "Only the author or an administrator can restore this view."
-                        )
-                    if view.shared and _scope(request)[2] < Level.MEMBER:
-                        raise PermissionDenied(
-                            "Sharing a view requires workspace write access."
                         )
                     validate_grid_state(view.state, dataset)
                     view.deleted = False
                     view.save(update_fields=["deleted"])
                 else:
-                    if data["shared"] and _scope(request)[2] < Level.MEMBER:
+                    if data["shared"] and not _can_share(request):
                         raise PermissionDenied(
                             "Sharing a view requires workspace write access."
                         )
@@ -175,6 +195,9 @@ class DatasetSavedViewsView(APIView):
 
 class DatasetSavedViewDetailView(APIView):
     permission_classes = [IsAuthenticated]
+    # As above: the caller's own private view, or the workspace write role.
+    workspace_write_exempt = True
+    dataset_permissions = {"delete": "view"}
 
     @validated_request(responses={200: DatasetViewDeletedResponseSerializer})
     def delete(self, request, view_id):
@@ -182,6 +205,10 @@ class DatasetSavedViewDetailView(APIView):
             view = get_object_or_404(
                 _views(request).select_for_update(), id=view_id, deleted=False
             )
+            if view.shared and not _can_share(request):
+                raise PermissionDenied(
+                    "Deleting a shared view requires workspace write access."
+                )
             if not _can_delete(request, view):
                 raise PermissionDenied(
                     "Only the author or an administrator can delete this view."

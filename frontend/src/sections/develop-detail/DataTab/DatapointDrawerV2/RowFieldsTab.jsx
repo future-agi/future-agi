@@ -779,9 +779,9 @@ const RowFieldsTab = ({
               mode={mode}
               edit={edit}
               metaKey={edit.metaKey}
-              // L1 verify 2 must-fix: dev's classic writes have no row
-              // metadata write, so no "Other metadata" pencil there.
-              canEditRowMeta={!gridWritesClassic()}
+              // Classic writes have no row metadata write, so no "Other
+              // metadata" pencil there. The Row view passes its write mode.
+              canEditRowMeta={!(edit.classic ?? gridWritesClassic())}
             />
           </RowSection>
         )}

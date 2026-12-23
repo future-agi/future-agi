@@ -60,16 +60,14 @@ mocks.get.mockImplementation(async (url, { params = {} } = {}) => {
   if (url.endsWith("/splits/")) return { data: { result: { splits: [] } } };
   if (params.column_config_only)
     return { data: { result: { column_config: COLUMNS } } };
-  const filters = JSON.parse(params.filters ?? "[]");
-  const ids = filters.flatMap((f) => f?.filter_config?.filter_value ?? []);
-  const table = ids.length ? ROWS.filter((r) => ids.includes(r.row_id)) : ROWS;
+  // The latest table read answers every row whatever `system:*` filter it gets.
   return {
     data: {
       result: {
         column_config: COLUMNS,
-        table,
+        table: ROWS,
         metadata: {
-          total_rows: table.length,
+          total_rows: ROWS.length,
           dataset_name: "Golden",
           has_more: false,
         },
@@ -107,6 +105,9 @@ describe("Download dialog Rows line (HO D6)", () => {
     );
     expect(rowsText()).toBe(selection.label);
     expect(rowsText()).not.toMatch(/The current filter/);
+    // The file holds the picked rows only, and no request names them.
+    expect(screen.getByTestId("export-size")).toHaveTextContent(/^3 rows/);
+    expect(JSON.stringify(mocks.get.mock.calls)).not.toContain("system:");
   });
 
   it("a grid filter without a label keeps 'The current filter'", async () => {

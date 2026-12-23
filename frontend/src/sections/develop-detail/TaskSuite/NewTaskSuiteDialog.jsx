@@ -24,6 +24,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { openAddData } from "src/sections/common/AddData/addDataStore";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 
 const STANDARD_COLUMNS = [
   "title",
@@ -59,6 +60,12 @@ const START_FROM = [
     icon: "solar:document-text-linear",
   },
 ];
+
+// The other two starts add tasks in the Add-data sheet: offered with it only.
+const startOptions = () =>
+  isSurfaceShown("dataset.fromProduction")
+    ? START_FROM
+    : START_FROM.filter((o) => o.id === "empty");
 
 /**
  * New dataset › Task suite (R2-SPEC §5.3.8 a), 600 px: name, environment
@@ -312,7 +319,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
             Start from
           </Typography>
           <Stack gap={0.75} role="radiogroup" aria-label="Start from">
-            {START_FROM.map((o) => {
+            {startOptions().map((o) => {
               const on = startFrom === o.id;
               return (
                 <CustomTooltip

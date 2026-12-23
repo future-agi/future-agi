@@ -103,7 +103,10 @@ const EvalsCardGraphs = ({
     (overviewRows ?? []).forEach((r) => {
       map[r.id] = {
         count: r.failing ?? 0,
-        href: datasetGridHref(datasetId, r.failingFilters, { version }),
+        // Without a filter the link would open every row.
+        href: r.failingFilters?.length
+          ? datasetGridHref(datasetId, r.failingFilters, { version })
+          : null,
       };
     });
     return map;
@@ -351,6 +354,9 @@ const EvalsCardGraphs = ({
               };
               const applySort = Boolean(item?.is_numeric_eval);
               const overviewRow = rowByTemplate[item.id];
+              // eval-stats sends a score eval's percentiles, not a histogram:
+              // without bins the percentile chart below shows them.
+              const hasHistogram = Boolean(overviewRow?.histogram?.length);
               const { graphLabels, graphData } =
                 item.output_type == "Pass/Fail"
                   ? getPassFailChartData(item?.result)
@@ -394,11 +400,9 @@ const EvalsCardGraphs = ({
                     )}
                   </ShowComponent>
                   <ShowComponent
-                    condition={
-                      item.output_type == "score" && Boolean(overviewRow)
-                    }
+                    condition={item.output_type == "score" && hasHistogram}
                   >
-                    {overviewRow && (
+                    {hasHistogram && (
                       <EvalHistogramCard
                         row={overviewRow}
                         datasetId={datasetId}
@@ -408,7 +412,7 @@ const EvalsCardGraphs = ({
                   </ShowComponent>
                   <ShowComponent
                     condition={
-                      (item.output_type == "score" && !overviewRow) ||
+                      (item.output_type == "score" && !hasHistogram) ||
                       item.output_type === OutputTypes.NUMERIC
                     }
                   >

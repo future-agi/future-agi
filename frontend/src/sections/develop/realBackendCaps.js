@@ -49,10 +49,13 @@ export const REAL_LIST_COLUMNS = Object.freeze([
   "derivedDatasets",
 ]);
 
-/** Metadata columns remain absent from both table and picker until qualified. */
+/**
+ * Metadata columns remain absent from both table and picker until qualified.
+ * Owner too: get-datasets names no owner, so every row would show a dash.
+ */
 export const realListColumnIds = () =>
   datasetCaps(true).listColumns
-    ? [...REAL_LIST_COLUMNS, "owner", "source", "updatedAt"]
+    ? [...REAL_LIST_COLUMNS, "source", "updatedAt"]
     : REAL_LIST_COLUMNS;
 
 /** Columns shown by default on the real backend (the rest one click away).
@@ -154,18 +157,18 @@ export function datasetCaps(real = isRealBackend()) {
     // own surface, not the real/prototype switch.
     exportVersions: versioned,
     exportSplits: shown("dataset.splits"),
-    // Selection bar items, one capability each. Assign split writes through
-    // the scoped splits/membership/ route, New experiment sends the create's
-    // row_ids, and Generate more like these sends the rows as examples: all
-    // work against the real backend (a launch build offers the last through
-    // SyntheticMoreAction, which follows its own surface switch). Status &
-    // tags are change-set operations (set_status, set_tags), so they need
-    // versioned writes. Download (n) reads the selection through the table
-    // read's `system:row_ids` filter, so it exports on the real backend too.
-    selectionSplits: true,
+    // Selection bar items, one capability each. Assign split follows the
+    // splits surface. New experiment sends the create's row_ids, and Generate
+    // more like these sends the rows as examples (a launch build offers it
+    // through SyntheticMoreAction, which follows its own surface switch).
+    // Status & tags, Archive and Restore stay off on the real backend: its
+    // latest table read returns no row status or tags, so the result of a
+    // saved change would never show. Download (n) keeps the picked rows of
+    // the table read itself (datasetExport.js).
+    selectionSplits: shown("dataset.splits"),
     selectionExperiment: true,
     selectionGenerate: !real,
-    selectionStatusTags: versioned,
+    selectionStatusTags: !real,
     selectionDownload: true,
     // hook(F33): align the production-import command with its capability.
     ...productionImportCaps(real),

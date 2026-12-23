@@ -6,10 +6,11 @@ import {
 } from "src/launch/launchSwitch";
 import { sanitizeLaunchSearch } from "src/launch/launchSearch";
 
+const PILLS = "dataset.filtersSystem.pills";
 const state = (claimed) => ({
   launch: true,
   experimentsBasic: false,
-  madeReal: new Set(claimed ? ["dataset.filtersSystem.pills"] : []),
+  madeReal: new Set(claimed ? [PILLS] : []),
 });
 
 // The gates read the show-unreleased switch from the override; these cases
@@ -18,35 +19,38 @@ beforeEach(() => setLaunchOverrideForTest({ showUnreleased: false }));
 afterEach(() => setLaunchOverrideForTest(null));
 
 describe("failed-filter capability isolation", () => {
-  it("registers the proven pill in the grid slot", () => {
-    expect(MADE_REAL.GRID).toContain("dataset.filtersSystem.pills");
+  it("is not claimed: the latest table read ignores the filter", () => {
+    expect(MADE_REAL.GRID).not.toContain(PILLS);
     expect(
-      surfaceShownIn("dataset.filtersSystem.pills", {
+      surfaceShownIn(PILLS, {
         ...state(false),
         madeReal: madeRealSurfaceIds(),
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("shows expressions, versions, splits and saved views with or without the claim", () => {
+  it("its claim shows the pills alone; versions and saved views need none", () => {
     for (const claimed of [false, true]) {
+      expect(surfaceShownIn(PILLS, state(claimed))).toBe(claimed);
       for (const id of [
-        "dataset.filtersSystem.pills",
         "dataset.filtersSystem.expressions",
-        "dataset.versions",
         "dataset.splits",
-        "dataset.savedViews",
-      ]) {
+      ])
+        expect(surfaceShownIn(id, state(claimed)), id).toBe(false);
+      for (const id of ["dataset.versions", "dataset.savedViews"])
         expect(surfaceShownIn(id, state(claimed)), id).toBe(true);
-      }
     }
   });
 
-  it("retains failed-filter links with every parameter, with or without the claim", () => {
+  it("keeps the failed-filter link keys only with the claim", () => {
     const query =
       "?failed=1&fevals=quality&expr=value&splits=training&version=1";
     const path = "/dashboard/develop/filter-dataset";
-    expect(sanitizeLaunchSearch(query, path, state(true)).search).toBe(query);
-    expect(sanitizeLaunchSearch(query, path, state(false)).search).toBe(query);
+    expect(sanitizeLaunchSearch(query, path, state(true)).search).toBe(
+      "?failed=1&fevals=quality&version=1",
+    );
+    expect(sanitizeLaunchSearch(query, path, state(false)).search).toBe(
+      "?version=1",
+    );
   });
 });

@@ -356,8 +356,25 @@ export function datasetFile({
 }
 
 /**
+ * A selection's `system:row_ids` filter, taken out of the request: the latest
+ * table read has no such filter (it would answer every row), so the caller
+ * keeps these rows from the pages itself. `ids` is null with no selection.
+ */
+function splitRowIds(filters) {
+  const isRowIds = (f) => f?.column_id === "system:row_ids";
+  const picked = (filters ?? []).filter(isRowIds);
+  return {
+    sent: (filters ?? []).filter((f) => !isRowIds(f)),
+    ids: picked.length
+      ? new Set(picked.flatMap((f) => f.filter_config?.filter_value ?? []))
+      : null,
+  };
+}
+
+/**
  * Every row of one version (and filter), paged. Latest reads get-dataset-
- * table; an older version reads N3. Returns `{columns, rows, total,
+ * table; an older version reads N3. A row selection reads until each picked
+ * row is found and returns only those. Returns `{columns, rows, total,
  * datasetName, datasetConfig, version}`.
  * @param {{datasetId: string, version?: {id: string, number: number}|null,
  *   isLatest?: boolean, splitIds?: string[], filters?: object[], search?: string,
@@ -372,8 +389,10 @@ export async function fetchDatasetRows({
   search = "",
   onProgress,
 }) {
-  const allFilters = [...(filters ?? []), ...splitsFilter(splitIds)];
+  const { sent, ids } = splitRowIds(filters);
+  const allFilters = [...sent, ...splitsFilter(splitIds)];
   const rows = [];
+  let read = 0;
   let columns = [];
   let total = null;
   let datasetName = null;
@@ -410,12 +429,13 @@ export async function fetchDatasetRows({
       meta = result.metadata ?? null;
     }
     const table = result.table ?? [];
-    rows.push(...table);
-    onProgress?.(rows.length, total);
+    read += table.length;
+    rows.push(...(ids ? table.filter((r) => ids.has(r.row_id)) : table));
+    onProgress?.(read, total);
     const more =
       result.metadata?.has_more ??
-      (total != null ? rows.length < total : table.length === EXPORT_PAGE_SIZE);
-    if (!more || !table.length) break;
+      (total != null ? read < total : table.length === EXPORT_PAGE_SIZE);
+    if (!more || !table.length || (ids && rows.length >= ids.size)) break;
   }
   // N3 lists an older version's user columns without their `role`; the
   // roles are the dataset's (latest column_config), so read them once.
@@ -435,7 +455,7 @@ export async function fetchDatasetRows({
   return {
     columns,
     rows,
-    total: total ?? rows.length,
+    total: ids ? rows.length : total ?? rows.length,
     datasetName,
     datasetConfig,
     version: meta?.version ?? null,
@@ -451,13 +471,15 @@ export async function countDatasetRows({
   filters = null,
   search = "",
 }) {
+  const { sent, ids } = splitRowIds(filters);
+  if (ids) return ids.size;
   const { url, params } = tableRequestFor({
     datasetId,
     versionNumber: isLatest ? null : version?.number ?? null,
     versionId: isLatest ? null : version?.id ?? null,
     compare: "none",
     params: {
-      filters: JSON.stringify([...(filters ?? []), ...splitsFilter(splitIds)]),
+      filters: JSON.stringify([...sent, ...splitsFilter(splitIds)]),
       current_page_index: 0,
       page_size: 1,
       ...(search

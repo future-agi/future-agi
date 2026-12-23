@@ -3,7 +3,11 @@ import { endpoints } from "src/utils/axios";
 import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { useCarryOverPreview } from "src/api/develop/experiment-create";
 import { carryOverPreviewBody } from "./experimentBody";
-import { carryMoved, savedVersionIdOf } from "./costEstimateModel";
+import {
+  CARRY_OVER_OFFERED,
+  carryMoved,
+  savedVersionIdOf,
+} from "./costEstimateModel";
 
 /** The dataset version number the form runs on (the latest when none is picked). */
 export const versionNumberOf = (values, versions) => {
@@ -32,7 +36,9 @@ export function useCarryPreview({
     versionNumber: versionNumberOf(values, versions),
     versionId: savedVersionIdOf(values, savedVersions),
   });
-  const on = moved;
+  // Not asked while carry over is not offered: with no count, every estimate
+  // prices all the rows, which is what runs.
+  const on = CARRY_OVER_OFFERED && moved;
   const runsKey = JSON.stringify(values?.promptConfig ?? null);
   const evalsKey = JSON.stringify(values?.userEvalMetrics ?? null);
   const body = useMemo(

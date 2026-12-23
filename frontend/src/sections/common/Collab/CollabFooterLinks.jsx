@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Link, Menu, MenuItem, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { notify } from "src/sections/common/ux/toast";
 import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
 import {
@@ -54,15 +55,26 @@ const Dot = () => (
 const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
   const [menu, setMenu] = useState(null);
   const [assignRows, setAssignRows] = useState(null);
-  const comments = useDatasetComments(datasetId, { status: "open" });
-  const mine = useAssignments(datasetId, { assignee: "me", status: "open" });
+  // Every link and `Show rows…` command here is a grid filter. Without that
+  // surface only the read behind `Assign selected rows` is needed.
+  const viewsShown = isSurfaceShown("dataset.filtersSystem.pills");
+  const viewReads = { enabled: Boolean(datasetId) && viewsShown };
+  const comments = useDatasetComments(datasetId, { status: "open" }, viewReads);
+  const mine = useAssignments(
+    datasetId,
+    { assignee: "me", status: "open" },
+    viewReads,
+  );
   const anyone = useAssignments(datasetId, {
     assignee: "anyone",
     status: "open",
   });
-  const open = comments.data?.total_open ?? 0;
-  const mentions = comments.data?.mentions_of_me ?? 0;
-  const assigned = footerAssignedText(mine.data?.counts, mine.data?.open_rows);
+  const open = viewsShown ? comments.data?.total_open ?? 0 : 0;
+  const mentions = viewsShown ? comments.data?.mentions_of_me ?? 0 : 0;
+  const myOpen = viewsShown ? mine.data?.counts?.open ?? 0 : 0;
+  const assigned = viewsShown
+    ? footerAssignedText(mine.data?.counts, mine.data?.open_rows)
+    : null;
   const people = anyone.data?.people ?? [];
   const meId = mine.data?.me?.id;
   const canAssign = Boolean(anyone.data?.me?.perms?.edit);
@@ -164,7 +176,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
             icon: "solar:user-check-linear",
             keywords: ["assigned", "todo", "mine"],
             run: () => showAssigned("me", ASSIGNED_VIEW.me),
-            when: () => (mine.data?.counts?.open ?? 0) > 0,
+            when: () => myOpen > 0,
           },
           {
             id: "rows.assignSelected",
@@ -177,7 +189,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
           },
         ]
       : [],
-    [datasetId, open, mentions, selected, canAssign, mine.data?.counts?.open],
+    [datasetId, open, mentions, selected, canAssign, myOpen],
   );
 
   const parts = [];
@@ -229,7 +241,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
         {assigned}
       </Link>,
     );
-  if (people.length || (anyone.data?.counts?.open ?? 0) > 0)
+  if (viewsShown && (people.length || (anyone.data?.counts?.open ?? 0) > 0))
     parts.push(
       <Link
         key="menu"

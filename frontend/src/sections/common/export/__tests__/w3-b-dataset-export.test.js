@@ -17,6 +17,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 const {
+  countDatasetRows,
   datasetFile,
   datasetRecords,
   defaultMessageRoles,
@@ -273,6 +274,53 @@ describe("W3-6 B2 · dataset export model", () => {
         },
       },
     ]);
+  });
+
+  it("a row selection returns only its rows and stops once they are in", async () => {
+    // get-dataset-table's answer (model_hub/views/develop_dataset.py): no
+    // `system:*` filter is applied, so every page holds every row.
+    const total = 1200;
+    mocks.get.mockImplementation(async (_url, { params }) => {
+      const page = params.current_page_index;
+      const size = params.page_size;
+      const start = page * size;
+      const more = start + size < total;
+      return {
+        data: {
+          result: {
+            metadata: {
+              dataset_name: "GS",
+              total_rows: total,
+              total_pages: Math.ceil(total / size),
+              page_size: size,
+              current_page_index: page,
+              has_more: more,
+              next_page_index: more ? page + 1 : null,
+            },
+            column_config: COLUMNS,
+            table: Array.from(
+              { length: Math.min(size, total - start) },
+              (_, i) => ({ row_id: `r${start + i}`, order: start + i }),
+            ),
+          },
+        },
+      };
+    });
+    const { datasetSelectionFilter } = await import(
+      "src/sections/common/Selection/exportSelection"
+    );
+    const { filters } = datasetSelectionFilter(["r3", "r700"]);
+    const got = await fetchDatasetRows({ datasetId: "DS", filters });
+    expect(got.rows.map((r) => r.row_id)).toEqual(["r3", "r700"]);
+    expect(got.total).toBe(2);
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    for (const [, { params }] of mocks.get.mock.calls)
+      expect(JSON.parse(params.filters)).toEqual([]);
+    mocks.get.mockClear();
+    await expect(
+      countDatasetRows({ datasetId: "DS", isLatest: true, filters }),
+    ).resolves.toBe(2);
+    expect(mocks.get).not.toHaveBeenCalled();
   });
 
   it("an older version reads N3 and takes the column roles from the dataset", async () => {

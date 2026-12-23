@@ -9,16 +9,12 @@ import PropTypes from "prop-types";
 import { useAgThemeWithoutGridWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { ROW_HEIGHT } from "src/theme/sizes";
-import { DynamicColumnOriginTypes } from "../common";
 
 const getOriginType = (item) => item?.originType ?? item?.origin_type;
 
-const isRunnableColumn = (item) => {
-  const originType = getOriginType(item);
-  return (
-    originType === "run_prompt" || DynamicColumnOriginTypes.includes(originType)
-  );
-};
+// Only prompts and evals run on the selected rows. A dynamic column's rerun
+// has no row selection: it clears and recomputes the whole column.
+const isRunnableColumn = (item) => getOriginType(item) === "run_prompt";
 
 const RunEvals = ({ gridRef, setIsData }) => {
   const [mainData, setMainData] = useState(null);

@@ -3,13 +3,17 @@
 // the Review step's carry line must read that list. Picking a saved version
 // that is not the one the source ran on shows the carry line with the
 // server's counts, not "nothing to carry".
+// This release does not offer it (CARRY_OVER_OFFERED): the first block reads
+// the real switch, the second turns it on for the code kept behind it.
 import React from "react";
 import PropTypes from "prop-types";
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, renderHook, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useForm } from "react-hook-form";
 import { wizardVersionsOf } from "src/api/develop/experiment-create";
 import { CarryOverToggle } from "../StartFromExperiment";
+import { carryOf } from "../costEstimateModel";
+import { useCarryPreview } from "../useCarryPreview";
 
 const SOURCE = "e0e0e0e0-0000-4000-8000-000000000004";
 const V1 = "9a8b7c6d-0000-4000-8000-000000000001";
@@ -20,8 +24,18 @@ const h = vi.hoisted(() => ({
   list: [],
   preview: null,
   asked: [],
+  offered: null,
 }));
 
+vi.mock("../costEstimateModel", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    get CARRY_OVER_OFFERED() {
+      return h.offered ?? actual.CARRY_OVER_OFFERED;
+    },
+  };
+});
 vi.mock("src/api/develop/experiment-create", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -80,13 +94,62 @@ afterEach(() => {
   cleanup();
   h.asked.length = 0;
   h.preview = null;
+  h.offered = null;
+});
+
+h.list = [saved(V2, "2026-01-02T00:00:00Z"), saved(V1, "2026-01-01T00:00:00Z")];
+
+describe("carry over is not offered in this release", () => {
+  // The server's own count (CarryPlan.summary, as readPreview returns it):
+  // the wizard still shows, asks and prices nothing from it.
+  const PREVIEW = {
+    carried: 3,
+    toRun: 1,
+    variants: [{ variantId: "v1", carried: 3, toRun: 1, reason: null }],
+  };
+
+  it.each([
+    ["the current rows", null],
+    ["an earlier saved version", V2],
+    ["the version the source ran on", V1],
+  ])("shows no line and asks nothing on %s", (_, datasetVersionId) => {
+    h.preview = PREVIEW;
+    render(<Harness values={values({ datasetVersionId })} />);
+    expect(screen.queryByTestId("carry-over")).toBeNull();
+    expect(screen.queryByText(/carry|carried|unchanged/i)).toBeNull();
+    expect(h.asked).toHaveLength(0);
+  });
+
+  it("prices every row: the estimates get no count to narrow them by", () => {
+    h.preview = PREVIEW;
+    const form = values();
+    const { versions, savedVersions } = wizardVersionsOf(h.list, true);
+    const { result } = renderHook(() =>
+      useCarryPreview({
+        values: form,
+        versions,
+        savedVersions,
+        datasetId: "dataset-a",
+      }),
+    );
+    expect(result.current.preview).toBeNull();
+    expect(h.asked).toHaveLength(0);
+    expect(
+      carryOf({
+        values: form,
+        versions,
+        savedVersions,
+        history: [],
+        preview: result.current.preview,
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("carry-over line in the launch build", () => {
-  h.list = [
-    saved(V2, "2026-01-02T00:00:00Z"),
-    saved(V1, "2026-01-01T00:00:00Z"),
-  ];
+  beforeEach(() => {
+    h.offered = true;
+  });
 
   it("reads the saved versions, which a launch build lists apart", () => {
     expect(wizardVersionsOf(h.list, true).versions).toEqual([]);

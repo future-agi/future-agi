@@ -182,7 +182,7 @@ describe("DevelopDataSelectionActive bulk run", () => {
                 {
                   id: "eval-1",
                   name: "Quality eval",
-                  evalTemplateName: "Quality eval",
+                  eval_template_name: "Quality eval",
                 },
               ],
             },
@@ -198,13 +198,29 @@ describe("DevelopDataSelectionActive bulk run", () => {
                 {
                   id: "static-col",
                   name: "Question",
-                  origin_type: "dataset",
+                  origin_type: "OTHERS",
+                  source_id: null,
                 },
                 {
-                  id: "entities-col",
-                  name: "Entities",
-                  origin_type: "extracted_entities",
+                  id: "prompt-col",
+                  name: "Answer",
+                  origin_type: "run_prompt",
+                  source_id: "prompt-1",
                 },
+                ...[
+                  "vector_db",
+                  "extracted_entities",
+                  "extracted_json",
+                  "python_code",
+                  "classification",
+                  "api_call",
+                  "conditional",
+                ].map((origin) => ({
+                  id: `${origin}-col`,
+                  name: `Dynamic ${origin}`,
+                  origin_type: origin,
+                  source_id: null,
+                })),
               ],
             },
           },
@@ -217,14 +233,18 @@ describe("DevelopDataSelectionActive bulk run", () => {
     mocks.axiosPost.mockResolvedValue({ data: { result: {} } });
   });
 
-  it("runs selected dynamic columns through the bulk row run action", async () => {
+  // A dynamic column's rerun takes no rows: it clears the whole column.
+  it("offers only evals and prompts, and runs them on the selected rows", async () => {
     const user = userEvent.setup();
     renderWithQueryClient(<DevelopDataSelectionActive />);
 
     await user.click(screen.getByRole("button", { name: /^run$/i }));
 
-    await screen.findByText("Entities");
-    await user.click(screen.getByLabelText("Select Entities"));
+    await screen.findByText("Answer");
+    expect(screen.getByText("Quality eval")).toBeInTheDocument();
+    expect(screen.queryByText(/^Dynamic /)).not.toBeInTheDocument();
+    expect(screen.queryByText("Question")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Select Answer"));
 
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^run$/i })).toBeEnabled(),
@@ -233,18 +253,19 @@ describe("DevelopDataSelectionActive bulk run", () => {
 
     await waitFor(() => {
       expect(mocks.axiosPost).toHaveBeenCalledWith(
-        "/model-hub/columns/entities-col/rerun-operation/",
-        { operation_type: "extract_entities" },
+        "/model-hub/run-prompt-for-rows/",
+        {
+          run_prompt_ids: ["prompt-1"],
+          row_ids: ["row-1", "row-2"],
+          selected_all_rows: false,
+        },
       );
     });
 
-    expect(mocks.axiosPost).not.toHaveBeenCalledWith(
-      "/model-hub/evaluate-rows/",
-      expect.anything(),
-    );
-    expect(mocks.axiosPost).not.toHaveBeenCalledWith(
-      "/model-hub/run-prompt-for-rows/",
-      expect.anything(),
-    );
+    expect(
+      mocks.axiosPost.mock.calls.filter(([url]) =>
+        String(url).includes("/rerun-operation/"),
+      ),
+    ).toEqual([]);
   });
 });

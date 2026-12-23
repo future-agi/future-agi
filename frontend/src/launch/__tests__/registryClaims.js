@@ -166,8 +166,25 @@ export const CLAIM_REQUIRED_SURFACES = new Set([
   "evals.agreementTools",
 ]);
 
+// Independent pin (the registry's requiresClaim): these ship shown, yet a
+// launch build hides them until their claim, because the latest dataset table
+// read answers none of them.
+export const LAUNCH_CLAIM_SURFACES = new Set([
+  "dataset.splits",
+  "dataset.filtersSystem.pills",
+  "dataset.filtersSystem.expressions",
+  "exp.new.splitScope",
+  // The server never reports the capabilities stars and metadata wait for,
+  // and it keeps no agent attachment.
+  "list.organize.star",
+  "list.organize.metadata",
+  "list.organize.agents",
+]);
+
 export function expectedShown(id, state, claims) {
   if (CLAIM_REQUIRED_SURFACES.has(id) && !claims.has(id)) return false;
+  if (state.launch && LAUNCH_CLAIM_SURFACES.has(id) && !claims.has(id))
+    return false;
   // J09 REVISED / 767: the named classic-only split is not a WORKS activation.
   // Census A/B moves only the enumerated pre-existing options to this split;
   // every NEW surface keeps its contract.

@@ -113,8 +113,9 @@ export default function CreateSyntheticDatasetOptionModal({
                   fontWeight="fontWeightRegular"
                   color="text.secondary"
                 >
-                  The current synthetic dataset will be replaced by the newly
-                  configured dataset
+                  Deletes every row and column in this dataset, including
+                  evaluation, run prompt and hand-made columns and any rows you
+                  added, then generates new rows.
                 </Typography>
               </Stack>
             }
@@ -169,38 +170,8 @@ export default function CreateSyntheticDatasetOptionModal({
               />
             </Box>
           </ShowComponent>
-          <FormControlLabel
-            value="add_to_existing_dataset"
-            sx={{ padding: 0, alignItems: "flex-start" }}
-            control={
-              <Radio
-                sx={{
-                  padding: 0,
-                  paddingLeft: "10px",
-                  paddingTop: "4px",
-                }}
-              />
-            }
-            label={
-              <Stack sx={{ pl: "12px" }} direction="column" gap="2px">
-                <Typography
-                  variant="s1"
-                  color="text.primary"
-                  fontWeight="fontWeightMedium"
-                >
-                  Add it to existing dataset
-                </Typography>
-                <Typography
-                  variant="s2"
-                  fontWeight="fontWeightRegular"
-                  color="text.secondary"
-                >
-                  We will generate a new dataset and add it to the previously
-                  generated synthetic dataset
-                </Typography>
-              </Stack>
-            }
-          />
+          {/* No "add to this dataset" choice: update-synthetic-config/ reads the
+              form as the whole wanted dataset and deletes what is not in it. */}
         </RadioGroup>
         {/* <ShowComponent condition={optionState.option === "new_dataset"}>
           <Divider
@@ -271,7 +242,9 @@ export default function CreateSyntheticDatasetOptionModal({
             color="primary"
             variant="contained"
           >
-            {editMode ? "Add" : "Create Dataset"}
+            {editMode && optionState.option === "replace_dataset"
+              ? "Delete and replace"
+              : "Create Dataset"}
           </LoadingButton>
         </Stack>
       </DialogActions>

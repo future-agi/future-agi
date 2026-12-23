@@ -131,16 +131,14 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
   // As-of mode (`?version=5`, §3.2): every write is off while viewing an
   // older version.
   const [searchParams] = useSearchParams();
-  const latestVersion = tableData?.data?.result?.metadata?.version?.number;
   const asOfVersion = Number.parseInt(searchParams.get("version") ?? "", 10);
-  // While the link resolves or is unavailable the live table is not read,
-  // so latestVersion is unknown: still read-only, with the reason.
-  const { liveRowsHeld } = useAsOfVersion(dataset, {
+  // The versions list says which version is the latest (the latest table read
+  // names no version). While the link resolves or is unavailable the page is
+  // read-only too, with the reason.
+  const { liveRowsHeld, isAsOf } = useAsOfVersion(dataset, {
     enabled: Boolean(dataset) && searchParams.has("version"),
   });
-  const asOf =
-    Number.isFinite(asOfVersion) &&
-    (liveRowsHeld || (latestVersion != null && asOfVersion !== latestVersion));
+  const asOf = Number.isFinite(asOfVersion) && (liveRowsHeld || isAsOf);
   const isSyntheticDataset = Boolean(
     tableData?.data?.result?.synthetic_dataset,
   );
@@ -317,7 +315,9 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
       },
       {
         id: "grid.importRows",
-        label: "Import rows (file, traces, another dataset)",
+        label: isSurfaceShown("dataset.fromProduction")
+          ? "Import rows (file, traces, another dataset)"
+          : "Import rows (file, paste, another dataset)",
         icon: "solar:database-linear",
         run: () => setAddRowDrawerOpen(true),
         when: () => !writeOff,

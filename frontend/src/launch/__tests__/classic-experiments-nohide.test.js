@@ -158,10 +158,10 @@ describe("classic experiments in a build with experimentsBasic explicitly off", 
     ]) {
       expect(new URLSearchParams(search.search).has(key), key).toBe(false);
     }
-    // All-on F50: the split surfaces leave the hold; their claims admit them.
-    expect(new URLSearchParams(search.search).get("split")).toBe("test");
+    // The split surfaces need their claims, which the release does not make.
+    expect(new URLSearchParams(search.search).has("split")).toBe(false);
     expect(new URLSearchParams(search.search).get("version_id")).toBe("v1");
-    expect(isSurfaceShown("dataset.splits")).toBe(true);
+    expect(isSurfaceShown("dataset.splits")).toBe(false);
     // Dataset settings, folders and decision-tree evals are no longer held
     // (launchSwitch.js holds nothing); their claims admit them in this build
     // too. They are not experiment surfaces, so the flag does not hide them.

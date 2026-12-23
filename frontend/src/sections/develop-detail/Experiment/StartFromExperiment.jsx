@@ -32,6 +32,7 @@ import { useExperimentForm } from "./ExperimentFormContext";
 import { valuesFromExperiment } from "./experimentFormValues";
 import { withInlinePromptCards } from "./copiedPrompts";
 import {
+  CARRY_OVER_OFFERED,
   carryOverLine,
   carryOverState,
   savedVersionIdOf,
@@ -369,12 +370,14 @@ const StartFromExperiment = ({ control, setValue, getValues }) => {
           rows: exp.rows,
           // v2.1 g4 (action:start-from): the copied cards run as they are on
           // the one run engine (no designed story replays over them), and
-          // unchanged rows carry over (the toggle turns it off).
+          // unchanged rows carry over (the toggle turns it off) where carry
+          // over is offered: the create asks for it only with versionMoved.
           preset: preset ?? null,
           carryOver: true,
           versionMoved:
+            CARRY_OVER_OFFERED &&
             Number(exp.versionNumber) <
-            Math.max(0, ...(versions ?? []).map((v) => v.number)),
+              Math.max(0, ...(versions ?? []).map((v) => v.number)),
         },
         { shouldDirty: true },
       );
@@ -630,8 +633,6 @@ StartFromExperiment.propTypes = {
  */
 export const CarryOverToggle = (props) =>
   CARRY_OVER_OFFERED ? <CarryOverToggleBody {...props} /> : null;
-
-const CARRY_OVER_OFFERED = true;
 
 const CarryOverToggleBody = ({ control, setValue }) => {
   const { datasetId, versions, savedVersions, exampleCount } =

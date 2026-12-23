@@ -126,17 +126,13 @@ it("moves the whole selection atomically by folder identity", async () => {
     ]),
   ).toBeTruthy();
 });
-it("offers every organize action and the folder query as shipped", () => {
+it("offers folders, not metadata or agents, and the folder query as shipped", () => {
   setLaunchOverrideForTest({
     showUnreleased: false,
     launch: true,
     madeReal: ["list.organize.folders"],
   });
-  expect(offeredOrganizeItems().map((item) => item.kind)).toEqual([
-    "metadata",
-    "folder",
-    "agents",
-  ]);
+  expect(offeredOrganizeItems().map((item) => item.kind)).toEqual(["folder"]);
   const malformedCfg = datasetListQueryConfig(
     { folderPath: "support", filters: "unsupported" },
     true,
@@ -150,11 +146,7 @@ it("offers every organize action and the folder query as shipped", () => {
     launch: true,
     madeReal: [],
   });
-  expect(offeredOrganizeItems().map((item) => item.kind)).toEqual([
-    "metadata",
-    "folder",
-    "agents",
-  ]);
+  expect(offeredOrganizeItems().map((item) => item.kind)).toEqual(["folder"]);
   const folderCfg = datasetListQueryConfig({ folderPath: "support" }, true);
   expect(folderCfg.queryKey[1]).toBe("query");
   expect(JSON.parse(folderCfg.queryKey.at(-1).filters)).toEqual([

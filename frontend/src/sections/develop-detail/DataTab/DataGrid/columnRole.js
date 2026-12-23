@@ -2,6 +2,10 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { ROLE_LABEL } from "./dataGridView";
 
+// The server does not store a column's role yet: edit_dataset_behavior and
+// add_static_column drop it. Every control that sets one stays hidden.
+export const COLUMN_ROLES_SAVED = false;
+
 // G3 "Set role ▸": persists `column_config[id].role` through
 // edit_dataset_behavior and patches the cached column configs so the header
 // tag changes at once.

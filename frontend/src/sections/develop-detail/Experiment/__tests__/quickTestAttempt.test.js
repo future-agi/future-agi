@@ -57,6 +57,21 @@ const CELL = {
 };
 
 describe("quickTestAttemptOf", () => {
+  it("reads an agent's stored output ports as text", () => {
+    // An agent run records the graph's output payload, {"<port>": value}.
+    const outputOf = (output) =>
+      quickTestAttemptOf(
+        { ...CELL, output, trials_detail: [{ ...TRIAL, output }] },
+        { metrics: [] },
+      ).output;
+    expect(outputOf({ response: "Refund sent." })).toBe("Refund sent.");
+    expect(outputOf({ reply: "Refund sent.", route: "billing" })).toBe(
+      '{"reply":"Refund sent.","route":"billing"}',
+    );
+    expect(outputOf("Refund sent.")).toBe("Refund sent.");
+    expect(outputOf(null)).toBeNull();
+  });
+
   it("maps the full R3 cell and the summary metrics to the attempt", () => {
     const attempt = quickTestAttemptOf(CELL, { metrics: METRICS });
     expect(attempt).toMatchObject({

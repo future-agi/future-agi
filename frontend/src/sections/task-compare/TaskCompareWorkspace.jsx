@@ -21,7 +21,7 @@ import DesignEmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { isUUID } from "src/utils/utils";
 import { useHideFab } from "src/sections/common/ux/useFabGutter";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
@@ -29,6 +29,7 @@ import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import { guardedNavigate } from "src/sections/common/CommandPalette/navigationGuard";
 import { iterateHref } from "src/sections/common/Analysis/analysisLinks";
 import { openAddData } from "src/sections/common/AddData/addDataStore";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { copyText } from "src/sections/common/ux/CopyButton";
 import notify from "src/sections/common/ux/toast";
 import EmptyState from "src/sections/common/ux/EmptyState";
@@ -329,7 +330,7 @@ TaskCompareWorkspace.propTypes = { datasetId: PropTypes.string.isRequired };
 function Workspace({ datasetId }) {
   useHideFab(true);
   const { role, user } = useAuthContext();
-  const isViewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const isViewer = READ_ONLY_ROLES.includes(role);
   const me = user?.name ?? user?.full_name ?? "You";
   const phone = useMediaQuery("(max-width:420px)");
   const fitLanes = useMediaQuery("(max-width:900px)");
@@ -943,25 +944,30 @@ function Workspace({ datasetId }) {
           },
         ]
       : []),
-    {
-      label: "Add output to dataset as expected…",
-      icon: "solar:database-linear",
-      onClick: () =>
-        openAddData({
-          source: {
-            kind: "experiment",
-            dataset_id: datasetId,
-            run_id: lane.id,
-            row_ids: [d.rowId],
+    // Offered with the Add-data sheet it opens, never without it.
+    ...(isSurfaceShown("dataset.fromProduction")
+      ? [
+          {
+            label: "Add output to dataset as expected…",
+            icon: "solar:database-linear",
+            onClick: () =>
+              openAddData({
+                source: {
+                  kind: "experiment",
+                  dataset_id: datasetId,
+                  run_id: lane.id,
+                  row_ids: [d.rowId],
+                },
+                target: null,
+                shape: "rows",
+              }),
+            disabled: lane.kind === "production" || isViewer,
+            reason: isViewer
+              ? "You have view access. Ask an editor to add data."
+              : "Use Observe to add production traces",
           },
-          target: null,
-          shape: "rows",
-        }),
-      disabled: lane.kind === "production" || isViewer,
-      reason: isViewer
-        ? "You have view access. Ask an editor to add data."
-        : "Use Observe to add production traces",
-    },
+        ]
+      : []),
     ...(legacyCompare
       ? []
       : [

@@ -16,7 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
@@ -196,7 +196,7 @@ const RowView = ({ grid, suppressed = false }) => {
   const open = Boolean(url.rowId) && !suppressed;
   const rowId = open ? url.rowId : null;
   const { role } = useAuthContext();
-  const viewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const viewer = READ_ONLY_ROLES.includes(role);
   const asOf = versionParam != null && versionParam !== "";
 
   const wide = useMediaQuery("(min-width:1440px)");
@@ -956,7 +956,7 @@ const RowView = ({ grid, suppressed = false }) => {
         title={n ? `Delete Row ${n}?` : "Delete this row?"}
         body={
           // The delete's own write mode (useRowActions), not the fields'.
-          gridWritesClassic()
+          gridWritesClassic() || actions.deletesNow
             ? `${n ? `Row ${n}` : "This row"} is deleted from the dataset now. This can't be undone.`
             : `${n ? `Row ${n}` : "This row"} is removed from the dataset when you save the next version. Older versions and the experiments that ran on them keep it. You can undo for 10 seconds.`
         }

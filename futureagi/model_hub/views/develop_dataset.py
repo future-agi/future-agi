@@ -2329,10 +2329,14 @@ class GetDatasetsView(APIView):
                     ),
                     Value(0),
                 ),
+                # A quick test's hidden host is in no experiment list, so the
+                # count leaves it out too.
                 number_of_experiments=Coalesce(
                     Subquery(
-                        ExperimentsTable.objects.filter(
-                            dataset=OuterRef("pk"), deleted=False
+                        without_quick_tests(
+                            ExperimentsTable.objects.filter(
+                                dataset=OuterRef("pk"), deleted=False
+                            )
                         )
                         .values("dataset")
                         .annotate(count=Count("id"))
@@ -2377,6 +2381,7 @@ class GetDatasetsView(APIView):
                 "derived_datasets": "derived_datasets_count",
                 "derived_datasets_count": "derived_datasets_count",
                 "created_at": "created_at",
+                "updated_at": "updated_at",
             }
             for sort_param in sort_params:
                 column = sort_param.get("column_id")
@@ -6547,10 +6552,29 @@ class EditDatasetBehaviorView(APIView):
             # Get dataset
             dataset = get_object_or_404(Dataset, id=dataset_id, deleted=False)
 
-            if dataset_config:
-                dataset.dataset_config = {
-                    "dismiss_banner": dataset_config.get("dismiss_banner")
-                }
+            if dataset_config and isinstance(dataset_config, dict):
+                # The same field holds the version label history, the environment
+                # and the import state, so only the settings sent here change.
+                stored_config = dataset.dataset_config
+                merged_config = (
+                    dict(stored_config) if isinstance(stored_config, dict) else {}
+                )
+                if "dismiss_banner" in dataset_config:
+                    merged_config["dismiss_banner"] = dataset_config["dismiss_banner"]
+                if "environment_labels" in dataset_config:
+                    labels = dataset_config["environment_labels"]
+                    # Same rule as a version tag: a label is assigned as one.
+                    if not isinstance(labels, list) or not all(
+                        isinstance(label, str)
+                        and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,29}", label)
+                        for label in labels
+                    ):
+                        return self._gm.bad_request(
+                            "Environment labels use lowercase letters, numbers, "
+                            "dots, dashes or underscores (max 30)."
+                        )
+                    merged_config["environment_labels"] = list(dict.fromkeys(labels))
+                dataset.dataset_config = merged_config
 
             # Update dataset name if provided
             if dataset_name:

@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SchemaDrawer from "../SchemaDrawer";
@@ -67,6 +68,11 @@ const STORED = {
     schema: { declared: DEFINITION, enforce: "off", preset: "inferred" },
   },
 };
+// The only row misses its required value, so enabling the preview asks first.
+const MISMATCHED = {
+  ...STORED,
+  table: [{ row_id: "sample-row", question: { cell_value: "" } }],
+};
 const UNAVAILABLE = "Dataset schema could not be loaded. Refresh to try again.";
 const STALE =
   "Refresh failed. Showing the last loaded sample. Refresh before saving.";
@@ -83,7 +89,11 @@ beforeEach(() => {
       mutations: { retry: false },
     },
   });
-  putSchema.mockResolvedValue({ data: { status: true } });
+  // DatasetSchemaView.put (model_hub/views/dataset_schema.py) answers what it
+  // stored.
+  putSchema.mockImplementation(async (_url, body) => ({
+    data: { status: true, result: body },
+  }));
 });
 
 afterEach(() => {
@@ -191,9 +201,9 @@ describe("SchemaDrawer read states", () => {
 
   it("retains a draft after refresh failure and blocks stale saves including an open confirmation", async () => {
     readDataset
-      .mockResolvedValueOnce(STORED)
+      .mockResolvedValueOnce(MISMATCHED)
       .mockRejectedValueOnce(new Error("Refresh unavailable"))
-      .mockResolvedValue(STORED);
+      .mockResolvedValue(MISMATCHED);
     openDrawer();
     const editor = await screen.findByRole("textbox", {
       name: "Declared schema",
@@ -206,10 +216,7 @@ describe("SchemaDrawer read states", () => {
       screen.getByRole("button", { name: "Refresh", exact: true }),
     );
     fireEvent.click(
-      screen.getByRole("button", {
-        name: "Reject edits and imports that don't match",
-        exact: true,
-      }),
+      screen.getByRole("button", { name: "Preview mismatches", exact: true }),
     );
     expect(
       await screen.findByRole("alert", { hidden: true }),
@@ -220,7 +227,7 @@ describe("SchemaDrawer read states", () => {
       "Declare",
       "Save",
       "Preview mismatches",
-      "Reject from now on",
+      "Enable preview",
     ]) {
       const button = screen.getByRole("button", {
         name,
@@ -254,5 +261,49 @@ describe("SchemaDrawer read states", () => {
       },
     );
     await waitFor(() => expect(refreshGrid).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("SchemaDrawer mismatch choices", () => {
+  const NOTE = /set to reject rows that don't match, but file imports/;
+  const choices = async () =>
+    within(
+      await screen.findByRole("group", { name: "Schema enforcement" }),
+    ).getAllByRole("button");
+
+  it("offers Off and Preview mismatches, and no rejection the server does not make", async () => {
+    readDataset.mockResolvedValue(STORED);
+    openDrawer();
+    expect((await choices()).map((choice) => choice.textContent)).toEqual([
+      "Off",
+      "Preview mismatches",
+    ]);
+    expect(screen.getByRole("button", { name: "Off" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it("opens a dataset stored as reject, says what is not checked and writes only on a choice", async () => {
+    const stored = { ...STORED.dataset_config.schema, enforce: "reject" };
+    readDataset.mockResolvedValue({
+      ...STORED,
+      dataset_config: { schema: stored },
+    });
+    openDrawer();
+    const buttons = await choices();
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons)
+      expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText(NOTE)).toBeVisible();
+    expect(putSchema).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    await waitFor(() =>
+      expect(putSchema).toHaveBeenCalledExactlyOnceWith(
+        `/model-hub/datasets/${DATASET_ID}/schema/`,
+        { ...stored, enforce: "off" },
+      ),
+    );
   });
 });

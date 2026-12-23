@@ -10,25 +10,33 @@ import {
 } from "../summaryApi";
 import { defaultPair } from "../JudgeHumanMatrix";
 
+// The shape of GET dataset/<id>/eval-stats/: futureagi/tfc/utils/functions.py
+// get_eval_stats, get_score_stats and get_pass_fail_stats.
 const stats = [
   {
     id: "T1",
     name: "groundedness_policy_kb",
     output_type: "score",
+    total_avg: 79,
     result: [
       {
         id: "E2",
         name: "Groundedness",
         total_cells: 245,
-        evaluator_version: "v3",
-        latest_version: "v3",
-        higher_is_better: true,
-        pass_threshold: 0.7,
-        pass_rate: 0.8449,
-        mean: 0.79,
-        below_threshold: 38,
-        failing_filters: [{ column_id: "C", filter_config: {} }],
-        histogram: [{ x0: 0, x1: 0.1, count: 2 }],
+        output: {
+          p5: 0.1,
+          p10: 0.2,
+          p20: 0.4,
+          p30: 0.6,
+          p40: 0.7,
+          p50: 0.8,
+          p60: 0.85,
+          p70: 0.9,
+          p80: 0.95,
+          p90: 1,
+          p95: 1,
+          p100: 1,
+        },
       },
     ],
   },
@@ -36,14 +44,29 @@ const stats = [
     id: "T0",
     name: "correctness_vs_reference",
     output_type: "Pass/Fail",
+    total_pass_rate: 80,
+    total_fail_rate: 18.8,
+    total_error_rate: 1.2,
+    total_unknown_rate: 0,
+    total_error_count: 3,
+    total_unknown_count: 0,
+    status: "error",
     result: [
       {
         id: "E1",
         name: "Correctness",
-        total_cells: 245,
-        below_threshold: 47,
-        pass_threshold: null,
-        mean: 0.8,
+        total_cells: 250,
+        output: {
+          pass: 80,
+          fail: 18.8,
+          error: 1.2,
+          unknown: 0,
+          pass_count: 200,
+          fail_count: 47,
+          error_count: 3,
+          unknown_count: 0,
+          status: "error",
+        },
       },
     ],
   },
@@ -52,19 +75,36 @@ const stats = [
 describe("dataset Summary readers", () => {
   it("flattens eval-stats into overview rows", () => {
     const [g, c] = flattenEvalStats(stats);
+    expect(c).toMatchObject({
+      id: "E1",
+      name: "Correctness",
+      passFail: true,
+      passRate: 0.8,
+      scored: 250,
+      errors: 3,
+      failing: 47,
+      failingFilters: [],
+    });
+    // What a score eval does not send stays unknown, never 0.
     expect(g).toMatchObject({
       id: "E2",
       name: "Groundedness",
-      version: "v3",
-      passThreshold: 0.7,
-      failing: 38,
+      passFail: false,
+      passRate: null,
+      mean: null,
       scored: 245,
+      errors: null,
+      failing: null,
+      failingFilters: [],
     });
-    expect(c.passFail).toBe(true);
-    expect(c.mean).toBeNull();
-    expect(failingText(g)).toBe("38 rows below 0.70");
+  });
+
+  it("words the failing rows by threshold and direction", () => {
+    const [g, c] = flattenEvalStats(stats);
+    const scored = { ...g, passThreshold: 0.7, failing: 38 };
     expect(failingText(c)).toBe("47 rows fail");
-    expect(failingText({ ...g, higherIsBetter: false, failing: 1 })).toBe(
+    expect(failingText(scored)).toBe("38 rows below 0.70");
+    expect(failingText({ ...scored, higherIsBetter: false, failing: 1 })).toBe(
       "1 row above 0.70",
     );
   });

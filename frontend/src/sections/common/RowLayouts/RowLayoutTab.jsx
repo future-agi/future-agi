@@ -5,6 +5,7 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box } from "@mui/material";
+import { savedViewsServed } from "src/api/develop/r3";
 import { notify } from "src/sections/common/ux/toast";
 import {
   rowLabel,
@@ -12,6 +13,7 @@ import {
 } from "src/sections/common/Datasets/datasetKind";
 import { rowNumberOf } from "src/sections/develop-detail/DataTab/DatapointDrawerV2/rowModel";
 import {
+  LAYOUT_SURFACE,
   defaultLayout,
   layoutColumns,
   rowKindOf,
@@ -44,7 +46,7 @@ const errText = (err) =>
  * then the selected layout, or `children` (today's Row tab) on Default.
  * While Customize is open the Row tab previews the draft.
  */
-const RowLayoutTab = ({
+const RowLayouts = ({
   datasetId,
   rowId,
   row,
@@ -220,7 +222,19 @@ const RowLayoutTab = ({
   );
 };
 
-RowLayoutTab.propTypes = {
+/**
+ * Layouts only where this server keeps them: it stores grid views alone and
+ * has no route that changes one, so a layout could be neither saved nor
+ * edited. The plain Row tab shows instead.
+ */
+const RowLayoutTab = (props) =>
+  savedViewsServed(LAYOUT_SURFACE, props.datasetId) ? (
+    <RowLayouts {...props} />
+  ) : (
+    props.children ?? null
+  );
+
+RowLayouts.propTypes = {
   datasetId: PropTypes.string.isRequired,
   rowId: PropTypes.string.isRequired,
   row: PropTypes.object,
@@ -231,5 +245,6 @@ RowLayoutTab.propTypes = {
   viewer: PropTypes.bool,
   children: PropTypes.node,
 };
+RowLayoutTab.propTypes = RowLayouts.propTypes;
 
 export default RowLayoutTab;

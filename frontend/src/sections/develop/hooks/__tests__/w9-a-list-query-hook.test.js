@@ -137,12 +137,25 @@ describe("datasetListQueryConfig server query routing", () => {
     }));
     const { datasetListQueryConfig } = await import("../useDatasetListQuery");
     const { setLaunchOverrideForTest } = await import("src/launch/launchSwitch");
+    // The release offers no stars: a starred link reads the plain list.
     setLaunchOverrideForTest({
       showUnreleased: false,
       launch: true,
       madeReal: [],
     });
+    const noStarsCfg = datasetListQueryConfig({ starred: true }, true);
+    expect(noStarsCfg.queryKey.slice(0, 3)).toEqual([
+      "datasets",
+      "list",
+      "get-datasets",
+    ]);
+    expect(noStarsCfg.queryKey.at(-1)).not.toHaveProperty("starred");
 
+    setLaunchOverrideForTest({
+      showUnreleased: false,
+      launch: true,
+      madeReal: ["list.organize.star"],
+    });
     const starredCfg = datasetListQueryConfig({ starred: true }, true);
     expect(starredCfg.queryKey[1]).toBe("query");
     expect(JSON.parse(starredCfg.queryKey.at(-1).filters)).toEqual([

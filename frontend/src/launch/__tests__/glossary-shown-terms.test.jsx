@@ -40,8 +40,6 @@ const UNCLAIMED_TERMS = [
   "check",
   "pairwise",
   "blind",
-  "asConversations",
-  "splits",
   ...GRID_TERMS,
 ];
 

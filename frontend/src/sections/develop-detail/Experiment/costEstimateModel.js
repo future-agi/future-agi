@@ -462,6 +462,13 @@ export const savedVersionIdOf = (values, savedVersions) =>
   null;
 
 /**
+ * Whether New experiment offers carry over. Off: the wizard cannot tell yet
+ * whether the current rows changed, and its count request is refused for runs
+ * with variables. So every row runs, and is priced, again.
+ */
+export const CARRY_OVER_OFFERED = false;
+
+/**
  * Whether a `Start from` source ran on an older dataset version than the one
  * this experiment runs on (the only case rows can carry over).
  */

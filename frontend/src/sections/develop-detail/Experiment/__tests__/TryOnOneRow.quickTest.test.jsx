@@ -19,25 +19,11 @@ import TryOnOneRow from "../TryOnOneRow";
 import { ExperimentFormContext } from "../ExperimentFormContext";
 import { cardRunConfig } from "../tryOnOneRowModel";
 
-// The quick-tests route is not in the generated contract yet (the real
-// apiPath throws for it); only the transport and endpoint helpers change.
-vi.mock("src/utils/axios", () => ({
+// Only the transport is replaced: every address comes from the real endpoint
+// table, so a route it does not hold fails here as it does in the app.
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
   default: { get: vi.fn(), post: vi.fn() },
-  endpoints: {
-    develop: {
-      r2: {
-        iterate: (experimentId) =>
-          `/model-hub/experiments/v2/${experimentId}/runs/`,
-        quickTests: (datasetId) =>
-          `/model-hub/datasets/${datasetId}/quick-tests/`,
-      },
-      datasetRuns: {
-        list: (datasetId) => `/model-hub/datasets/${datasetId}/runs/`,
-        results: (datasetId) => `/model-hub/datasets/${datasetId}/results/`,
-        run: (runId) => `/model-hub/experiment-runs/${runId}/`,
-      },
-    },
-  },
 }));
 const { dataset } = vi.hoisted(() => ({ dataset: { current: null } }));
 vi.mock("src/sections/common/Datasets/datasetKind", async (importOriginal) => ({
@@ -96,75 +82,164 @@ const ROWS = [
 ];
 const FORM = { datasetId: DATASET, rows: ROWS, columns: [], sampleRow: null };
 
-const METRICS = [
-  { key: "eval:polite_reply", name: "Polite reply", type: "eval" },
-];
-const SUMMARY = { metrics: METRICS, runs: [{ run_id: RUN }] };
-const FULL_CELL = {
+const EXAMPLE = "22222222-2222-4222-8222-222222222222";
+const TRACE = "33333333-3333-4333-8333-333333333333";
+const RESULT = "44444444-4444-4444-8444-444444444444";
+const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const AGENT_VERSION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const COLUMN = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+// What the run recorded for the row, by card kind (futureagi/model_hub:
+// native_run_recording.record_attempt and http_run_recording). A quick test's
+// host experiment has no evaluator, so nothing is scored.
+const PROMPT_ITEM = {
   status: "completed",
   output: OUTPUT,
-  scores: {},
   error: null,
+  cost: 0.0012,
+  latency_ms: 840,
+  trace_id: TRACE,
+};
+// An agent run stores its output ports, and no cost or time of its own.
+const AGENT_ITEM = {
+  ...PROMPT_ITEM,
+  output: { response: OUTPUT },
+  cost: null,
+  latency_ms: null,
+};
+// An endpoint that returns no trace id of its own.
+const HTTP_ITEM = { ...PROMPT_ITEM, cost: null, trace_id: null };
+
+// results_grid.trial_record and result_cell.
+const fullCell = (item) => {
+  const trial = {
+    trial_number: 1,
+    status: item.status === "failed" ? "error" : item.status,
+    output: item.output,
+    error: item.error,
+    scores: {},
+    cost_usd: item.cost,
+    wall_ms: item.latency_ms,
+    cost: item.cost,
+    latency_ms: item.latency_ms,
+    trace_id: item.trace_id,
+    result_id: RESULT,
+    carried: false,
+    availability: null,
+  };
+  return {
+    status: trial.status,
+    output: trial.output,
+    scores: {},
+    error: null,
+    output_trial_number: 1,
+    result_id: RESULT,
+    trials: 1,
+    trials_detail: [trial],
+    trace_ids: [trial.trace_id],
+    trace_summary: [{ status: trial.status, trial_number: 1, carried: false }],
+    cost_usd: item.cost,
+    cost: item.cost,
+    latency_ms: item.latency_ms,
+    carried: false,
+  };
+};
+// The paged grid strips the trial detail and bounds the output (grid_results).
+const gridCell = (item) => ({
+  ...fullCell(item),
+  output_truncated: false,
+  output_bytes: item.output == null ? 0 : JSON.stringify(item.output).length,
   trials_detail: [
     {
       trial_number: 1,
-      status: "completed",
-      output: OUTPUT,
-      error: null,
-      scores: {
-        "eval:polite_reply": {
-          value: 1,
-          status: "completed",
-          passed: true,
-          explanation: "Polite and brief",
-        },
-      },
-      cost_usd: 0.0012,
-      wall_ms: 840,
-      trace_id: "trace-1",
+      status: fullCell(item).status,
+      trace_id: item.trace_id,
     },
   ],
-  trace_ids: ["trace-1"],
-  trace_summary: [{ status: "completed", trial_number: 1, carried: false }],
-  cost_usd: 0.0012,
-  latency_ms: 840,
-};
-// The paged grid strips the trial detail and cuts the output.
-const GRID_CELL = {
-  ...FULL_CELL,
-  output: "Your refund was",
-  trials_detail: [
-    { trial_number: 1, status: "completed", trace_id: "trace-1" },
+});
+// results_grid.build_rows, summary and response_parts.
+const page = (cell) => ({
+  total: 1,
+  rows: [
+    {
+      example_id: EXAMPLE,
+      row_id: ROW_A,
+      legacy_row_id: ROW_A,
+      row_order: 0,
+      row_label: "1",
+      inputs: { question: "Where is my refund?" },
+      expected: { value: null },
+      values: { question: "Where is my refund?" },
+      metadata: {},
+      group_values: {},
+      results: { [RUN]: cell },
+    },
   ],
-};
-const page = (rows) => ({
-  rows,
-  example_ids: rows.map((r) => r.example_id),
-  total: rows.length,
-  pagination: { page: 0, page_size: 1, has_more: false, next: null },
-  scope: { complete: true },
-  summary: SUMMARY,
+  summary: {
+    runs: [{ run_id: RUN, listed: false }],
+    metrics: [],
+    human_metrics: [],
+    system_metrics: [],
+    aggregates: {},
+    examples_total: 1,
+    examples_in_view: 1,
+    metadata_keys: [],
+    metadata_values: {},
+    baseline_run_id: null,
+    show_counts: null,
+    custom_columns: [],
+  },
+  vs_baseline: null,
+  pagination: { page: 0, page_size: 1, total: 1, has_more: false, next: null },
+  scope: { population: 1, complete: true, selection_id: "s1" },
 });
 const ok = (result) => ({ status: 200, data: { status: true, result } });
-// The run detail read: the run's header with its status and item counts.
-const runHeader = (status) => ({
-  id: RUN,
-  experiment_id: EXPERIMENT,
-  status: status.toLowerCase(),
-  item_counts: {
-    pending: 0,
-    running: 0,
-    completed: status === "Completed" ? 1 : 0,
-    failed: 0,
-    skipped: 0,
-    not_started: 0,
-  },
-});
+// The run detail read (ExperimentRunReadSerializer).
+const TASK_KIND = { prompt: "prompt", agent: "graph", http: "external" };
+const runHeader = (status, kind = "prompt") => {
+  const over = ["Completed", "Failed"].includes(status);
+  return {
+    id: RUN,
+    ordinal: 7,
+    label: "#7",
+    app_url: null,
+    dataset_id: DATASET,
+    dataset_version_id: VERSION,
+    experiment_id: EXPERIMENT,
+    task_kind: TASK_KIND[kind],
+    status: status.toLowerCase(),
+    expected_items: [{ example_id: EXAMPLE, trial_number: 1 }],
+    evaluator_bindings: [],
+    model_config: {},
+    metadata: {},
+    started_at: null,
+    completed_at: over ? "2026-01-01T00:00:02Z" : null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    plan_size: 1,
+    item_counts: {
+      pending: 0,
+      running: status === "Running" ? 1 : 0,
+      completed: status === "Completed" ? 1 : 0,
+      failed: status === "Failed" ? 1 : 0,
+      skipped: 0,
+      not_started: status === "Queued" ? 1 : 0,
+    },
+    summary: {
+      passed: status === "Completed" ? 1 : 0,
+      total: over ? 1 : 0,
+      pass_rate: over ? Number(status === "Completed") : null,
+      median_latency_ms: null,
+    },
+  };
+};
 
 let client;
 let events;
 let statuses;
 let r1Calls;
+let recorded;
+let runKind;
 
 const tick = async (ms = 1) => {
   await act(async () => {
@@ -195,6 +270,8 @@ beforeEach(() => {
   events = [];
   statuses = ["Queued", "Running", "Completed"];
   r1Calls = [];
+  recorded = PROMPT_ITEM;
+  runKind = "prompt";
   client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -216,18 +293,12 @@ beforeEach(() => {
       const status = statuses[Math.min(r1Calls.length, statuses.length - 1)];
       r1Calls.push(params);
       events.push(`R1 ${status}`);
-      return ok(runHeader(status));
+      return ok(runHeader(status, runKind));
     }
     if (url === RESULTS_URL) {
       events.push(`R3 ${params.example_id ? "row" : "grid"}`);
-      return ok(
-        page([
-          {
-            example_id: "ex-1",
-            results: { [RUN]: params.example_id ? FULL_CELL : GRID_CELL },
-          },
-        ]),
-      );
+      const cell = params.example_id ? fullCell(recorded) : gridCell(recorded);
+      return ok(page(cell));
     }
     throw new Error(`unexpected GET ${url}`);
   });
@@ -279,16 +350,17 @@ describe("TryOnOneRow runs a prompt card through the quick-tests route", () => {
       expect(String(params.runs)).toBe(RUN);
       expect(params.baseline).toBe("none");
     });
-    const full = r3.find((params) => params.example_id === "ex-1");
+    const full = r3.find((params) => params.example_id === EXAMPLE);
     expect(full).toBeTruthy();
     expect(String(full.full)).toBe("true");
 
     expect(screen.getAllByText(OUTPUT).length).toBeGreaterThan(0);
-    expect(shown("polite_reply ✓")).toBe(true);
+    // The run scored nothing, so no eval is shown, not even with evals picked.
+    expect(screen.queryByText("Evals")).toBeNull();
     const open = screen.getByRole("button", { name: /Open full trace/ });
     expect(open.disabled).toBe(false);
     fireEvent.click(open);
-    expect(screen.getByTestId("full-trace").textContent).toBe("trace-1");
+    expect(screen.getByTestId("full-trace").textContent).toBe(TRACE);
 
     // Over: no more polling, and still one POST.
     const polled = r1Calls.length;
@@ -357,10 +429,12 @@ describe("TryOnOneRow runs a prompt card through the quick-tests route", () => {
     fireEvent.click(tryButton());
     await tick(10);
     await tick(60000);
-    expect(screen.queryByText(/took too long/)).toBeNull();
+    expect(screen.queryByText(/No result after 2 minutes/)).toBeNull();
     await tick(62000);
     expect(
-      shown("Couldn't run this row: This try took too long and was stopped."),
+      shown(
+        "Couldn't run this row: No result after 2 minutes. This try may still be running.",
+      ),
     ).toBe(true);
     const polled = r1Calls.length;
     await tick(10000);
@@ -380,30 +454,88 @@ describe("TryOnOneRow runs a prompt card through the quick-tests route", () => {
   });
 });
 
+const AGENT_CONFIG = {
+  kind: "agent",
+  agent: { graph_id: AGENT, name: "Router", version_id: AGENT_VERSION },
+  variable_mapping: { query: COLUMN },
+  trials: 1,
+};
+const HTTP_CONFIG = {
+  kind: "http",
+  http: { url: "https://bot.acme.test/answer", method: "POST" },
+  variable_mapping: { question: COLUMN },
+  trials: 1,
+};
+const tryUntil = async (testid) => {
+  fireEvent.click(tryButton());
+  await tick(10);
+  for (let i = 0; i < 30 && !screen.queryByTestId(testid); i += 1)
+    await tick(500);
+};
+
+describe("TryOnOneRow shows what an agent or HTTP run recorded", () => {
+  it("shows an agent's one output port as its text, with no claim about its tools", async () => {
+    // The reply says it acted; the read counts no tool calls, so the panel
+    // cannot say that none was made.
+    const said = "Your order was cancelled and refunded.";
+    recorded = { ...AGENT_ITEM, output: { response: said } };
+    runKind = "agent";
+    view({ kind: "agent", config: AGENT_CONFIG });
+    await tryUntil("try-result");
+
+    expect(screen.getAllByText(said).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\[object Object\]/)).toBeNull();
+    expect(screen.queryByTestId("try-unbacked-claim")).toBeNull();
+    // Cost and time the run did not record are not shown as zero.
+    expect(shown("— · — · not saved")).toBe(true);
+  });
+
+  it("shows an endpoint's reply, and no trace to open when it returned none", async () => {
+    recorded = HTTP_ITEM;
+    runKind = "http";
+    view({ kind: "http", config: HTTP_CONFIG });
+    await tryUntil("try-result");
+
+    expect(screen.getAllByText(OUTPUT).length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("button", { name: /Open full trace/ }).disabled,
+    ).toBe(true);
+  });
+
+  it("says why an endpoint's row failed", async () => {
+    // http_experiment_source._error.
+    const message =
+      "Output path was not found. Check the response mapping and retry.";
+    recorded = {
+      ...HTTP_ITEM,
+      status: "failed",
+      output: null,
+      error: { code: "output_path", message, retryable: false },
+    };
+    runKind = "http";
+    statuses = ["Queued", "Failed"];
+    view({ kind: "http", config: HTTP_CONFIG });
+    await tryUntil("try-result");
+
+    expect(screen.queryByTestId("try-result")).toBeNull();
+    expect(shown(`Couldn't run this row: ${message}`)).toBe(true);
+  });
+});
+
 describe("TryOnOneRow runs agent and HTTP cards through the quick-tests route", () => {
   it.each([
     [
       "agent",
-      {
-        kind: "agent",
-        agent: { graph_id: "g1", name: "Router", version_id: "v1" },
-        variable_mapping: { query: "c1" },
-        trials: 1,
-      },
-      { kind: "agent", agent_id: "g1", agent_version: "v1" },
+      AGENT_CONFIG,
+      { kind: "agent", agent_id: AGENT, agent_version: AGENT_VERSION },
     ],
     [
       "http",
+      HTTP_CONFIG,
       {
         kind: "http",
         http: { url: "https://bot.acme.test/answer", method: "POST" },
-        variable_mapping: { question: "c1" },
-        trials: 1,
-      },
-      {
-        kind: "http",
-        http: { url: "https://bot.acme.test/answer", method: "POST" },
-        variable_mapping: { question: "c1" },
+        variable_mapping: { question: COLUMN },
       },
     ],
   ])("posts the %s card once", async (kind, config, sent) => {

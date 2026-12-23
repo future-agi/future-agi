@@ -1,5 +1,7 @@
-// Row view Prev/Next reads the same system filters as the grid: the whole
-// grid view (row ids, collaboration view, expression), not four toggles.
+// Row view Prev/Next knows the same system filters as the grid: the whole
+// grid view (row ids, collaboration view, expression), not four toggles. The
+// row read itself never sends them (api/develop/row-view.js): it takes column
+// ids only and leaves the neighbours to the grid.
 import { renderHook } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { createElement } from "react";
@@ -35,7 +37,7 @@ const A = "7b1f0c52-3d8e-4a64-9a55-0e2f6d1c8a01";
 const B = "c4a9e7d3-52b6-4f08-8e1d-93a7b0f2d612";
 
 describe("row navigation system-filter parity", () => {
-  it("sends the grid's row ids, collab view and expression to get-row-data", () => {
+  it("hands the grid's row ids, collab view and expression to the row read", () => {
     h.gridView = {
       failedOnly: false,
       failedEvalIds: [],

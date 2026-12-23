@@ -330,7 +330,10 @@ const TryOnOneRow = ({
         if (stopped) return;
         if (!isQuickTestDone(run)) {
           if (Date.now() - startedAt >= QUICK_TEST_POLL_DEADLINE_MS) {
-            fail({ message: "This try took too long and was stopped." });
+            fail({
+              message:
+                "No result after 2 minutes. This try may still be running.",
+            });
             return;
           }
           timer = setTimeout(step, QUICK_TEST_POLL_MS);

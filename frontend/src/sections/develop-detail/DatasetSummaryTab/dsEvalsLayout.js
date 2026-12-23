@@ -11,12 +11,15 @@ export const DS_EVALS_TIPS = {
     "Share of scored rows that pass the eval's threshold. Lowest first.",
   mean: "Average score. Pass/Fail evals have no mean.",
   scored: "Rows with a result, of all rows in view.",
-  errors: "Rows where the eval errored (not counted in the pass rate).",
+  errors: "Rows where the eval errored (they count against the pass rate).",
   agreement:
     "How often the eval agrees with your reviewers' labels, and Cohen's kappa.",
 };
 
-/** The catalog, in table order; widths drive the table's minWidth. */
+/**
+ * The catalog, in table order; widths drive the table's minWidth. Mean and
+ * Distribution are left out: eval-stats sends neither, so both stay blank.
+ */
 export const DS_EVALS_COLUMNS = Object.freeze([
   { id: "name", label: "Eval", locked: true, sortable: true, width: 200 },
   {
@@ -41,15 +44,6 @@ export const DS_EVALS_COLUMNS = Object.freeze([
     align: "right",
     width: 128,
   },
-  {
-    id: "mean",
-    label: "Mean",
-    sortable: true,
-    align: "right",
-    description: DS_EVALS_TIPS.mean,
-    width: 72,
-  },
-  { id: "dist", label: "Distribution", sortable: false, width: 116 },
   {
     id: "scored",
     label: "Scored",

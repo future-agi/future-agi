@@ -11,12 +11,14 @@ import {
 } from "src/utils/test-utils";
 import { evalPresentationTheme } from "src/sections/evals/components/__tests__/evalPresentationTheme";
 import DevelopView from "../DevelopView";
+import { normalizeDatasetRow } from "../hooks/useDatasetsList";
 
 const h = vi.hoisted(() => ({
   data: null,
   delete: vi.fn(),
   notify: vi.fn(),
   finishUndo: null,
+  viewMenu: null,
   noop: () => {},
   Null: () => null,
 }));
@@ -44,7 +46,11 @@ vi.mock("../hooks/useDatasetListQuery", () => ({
 }));
 vi.mock("../realBackendCaps", async (original) => ({
   ...(await original()),
-  datasetCaps: () => ({ real: true, searchScope: "name" }),
+  datasetCaps: () => ({
+    real: true,
+    listSavedViews: true,
+    searchScope: "name",
+  }),
 }));
 vi.mock("../hooks/useDatasetStars", () => ({ default: h.noop }));
 vi.mock("../hooks/useGroupCollapse", () => ({ default: () => [[], h.noop] }));
@@ -68,7 +74,10 @@ vi.mock("src/sections/common/ux/oneview/useColumnLayout", () => ({
   }),
 }));
 vi.mock("src/sections/common/ux/oneview/ViewMenu", () => ({
-  ViewMenu: h.Null,
+  ViewMenu: (props) => {
+    h.viewMenu = props;
+    return null;
+  },
 }));
 vi.mock("src/sections/common/ux/viewState", async () => {
   const { useCallback, useState } = await import("react");
@@ -159,21 +168,44 @@ vi.mock("@mui/x-data-grid", () => ({
 }));
 /* eslint-enable react/prop-types */
 
-// The list's count is stale (0) while the server knows experiments now use
-// it: the confirm offers Delete, and the server answers 409 dataset_in_use.
-const USED_DATASET = {
-  id: "dataset-used",
-  name: "Golden dataset",
-  numberOfExperiments: 0,
-};
-const UNUSED_DATASET = {
-  id: "dataset-unused",
-  name: "Scratch dataset",
-  numberOfExperiments: 0,
-};
-const SERVER_MESSAGE =
-  "This dataset is used by 2 experiments. Delete those experiments first, then delete the dataset.";
+// A row as GetDatasetsView sends it (model_hub/views/develop_dataset.py),
+// read the way the list reads it.
+const rowOf = (id, name, experiments) =>
+  normalizeDatasetRow({
+    id,
+    name,
+    number_of_datapoints: 42,
+    number_of_experiments: experiments,
+    number_of_optimisations: 0,
+    derived_datasets: 0,
+    created_at: "2026-12-20 09:30",
+    dataset_type: "GenerativeLLM",
+    source: "build",
+    updated_at: "2026-12-20T09:30:00Z",
+  });
+const USED_DATASET = rowOf(
+  "11111111-1111-4111-8111-111111111111",
+  "Golden dataset",
+  2,
+);
+const UNUSED_DATASET = rowOf(
+  "22222222-2222-4222-8222-222222222222",
+  "Scratch dataset",
+  0,
+);
 const GENERIC_FAILURE = "Couldn't delete. The dataset is back in the list.";
+// The error body DeleteDatasetView answers (build_error_envelope), as the
+// app's axios rejects with it.
+const refusal = (statusCode, type, code, message) => ({
+  statusCode,
+  status: false,
+  type,
+  code,
+  detail: message,
+  message,
+  error: message,
+  result: message,
+});
 
 let client;
 function mount(items = [USED_DATASET, UNUSED_DATASET]) {
@@ -217,83 +249,63 @@ afterEach(() => {
   client.clear();
 });
 
-describe("dataset list delete refusal handling", () => {
-  it("shows the server message for a 409 dataset_in_use refusal and keeps the dataset in the list", async () => {
-    h.delete.mockRejectedValueOnce({
-      statusCode: 409,
-      status: false,
-      type: "conflict",
-      code: "dataset_in_use",
-      message: SERVER_MESSAGE,
-      detail: SERVER_MESSAGE,
-      error: SERVER_MESSAGE,
-      result: SERVER_MESSAGE,
-      details: { experiment_count: ["2"] },
+describe("deleting a dataset that has experiments", () => {
+  it("names the experiments that go with it and sends the delete", async () => {
+    h.delete.mockResolvedValueOnce({
+      data: { status: true, result: "1 datasets deleted successfully" },
     });
 
     mount();
-    await confirmAndFinishDelete(USED_DATASET);
+    fireEvent.click(screen.getByLabelText(USED_DATASET.name));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete 1", exact: true }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent('Delete "Golden dataset"?');
+    expect(dialog).toHaveTextContent(
+      "2 experiments on this dataset will be deleted too.",
+    );
+    const confirm = within(dialog).getByRole("button", {
+      name: "Delete",
+      exact: true,
+    });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    // Nothing is sent until the Undo window ends.
+    expect(h.delete).not.toHaveBeenCalled();
+    await act(async () => h.finishUndo(false));
 
     await waitFor(() =>
-      expect(h.notify).toHaveBeenCalledWith(SERVER_MESSAGE, {
-        variant: "error",
-        key: "dataset-delete-failed",
+      expect(h.delete).toHaveBeenCalledExactlyOnceWith("/datasets/delete", {
+        data: { dataset_ids: [USED_DATASET.id] },
       }),
     );
-    expect(screen.getByLabelText(USED_DATASET.name)).toBeInTheDocument();
+    expect(h.notify).not.toHaveBeenCalledWith(
+      GENERIC_FAILURE,
+      expect.anything(),
+    );
   });
 
-  it("reads the server message from a raw axios 409 dataset_in_use response", async () => {
-    h.delete.mockRejectedValueOnce({
-      message: "Request failed with status code 409",
-      response: {
-        status: 409,
-        data: {
-          code: "dataset_in_use",
-          message: SERVER_MESSAGE,
-          detail: SERVER_MESSAGE,
-          result: SERVER_MESSAGE,
-        },
-      },
-    });
-
+  it("says nothing about experiments on a dataset without any", () => {
     mount();
-    await confirmAndFinishDelete(USED_DATASET);
-
-    await waitFor(() =>
-      expect(h.notify).toHaveBeenCalledWith(SERVER_MESSAGE, {
-        variant: "error",
-        key: "dataset-delete-failed",
-      }),
+    fireEvent.click(screen.getByLabelText(UNUSED_DATASET.name));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete 1", exact: true }),
     );
-    expect(screen.getByLabelText(USED_DATASET.name)).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("experiment");
   });
+});
 
-  it("keeps the generic message for other delete failures", async () => {
-    h.delete.mockRejectedValueOnce({
-      statusCode: 500,
-      code: "server_error",
-      message: "Internal failure",
-    });
-
-    mount();
-    await confirmAndFinishDelete(UNUSED_DATASET);
-
-    await waitFor(() =>
-      expect(h.notify).toHaveBeenCalledWith(GENERIC_FAILURE, {
-        variant: "error",
-        key: "dataset-delete-failed",
-      }),
+describe("dataset list delete failure handling", () => {
+  it("keeps the dataset in the list when the server fails", async () => {
+    h.delete.mockRejectedValueOnce(
+      refusal(
+        500,
+        "server_error",
+        "server_error",
+        "Unable to delete dataset. Please try again.",
+      ),
     );
-    expect(screen.getByLabelText(UNUSED_DATASET.name)).toBeInTheDocument();
-  });
-
-  it("keeps the generic message for a 409 with a different error code", async () => {
-    h.delete.mockRejectedValueOnce({
-      statusCode: 409,
-      code: "conflict",
-      message: "Unrelated conflict",
-    });
 
     mount();
     await confirmAndFinishDelete(UNUSED_DATASET);
@@ -306,4 +318,34 @@ describe("dataset list delete refusal handling", () => {
     );
     expect(screen.getByLabelText(UNUSED_DATASET.name)).toBeInTheDocument();
   });
+
+  it("keeps the generic message for a dataset the server no longer finds", async () => {
+    h.delete.mockRejectedValueOnce(
+      refusal(
+        400,
+        "validation_error",
+        "invalid",
+        `No datasets were found.: ${UNUSED_DATASET.id}`,
+      ),
+    );
+
+    mount();
+    await confirmAndFinishDelete(UNUSED_DATASET);
+
+    await waitFor(() =>
+      expect(h.notify).toHaveBeenCalledWith(GENERIC_FAILURE, {
+        variant: "error",
+        key: "dataset-delete-failed",
+      }),
+    );
+    expect(screen.getByLabelText(UNUSED_DATASET.name)).toBeInTheDocument();
+  });
+});
+
+// The server keeps saved views of a dataset's grid only
+// (model_hub/serializers/dataset_views.py), so the list's stay in this browser.
+it("offers no sharing on the list's saved views", () => {
+  mount();
+  expect(h.viewMenu.savedViews).toBeDefined();
+  expect(h.viewMenu.savedViews.canShare).toBeUndefined();
 });

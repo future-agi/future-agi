@@ -8,6 +8,7 @@
 //   POST   develops/clone-dataset/{id}/      {} (dev names it "Copy of <name>")
 // None of them sends a DSX-only field (`pending`, `dry_run`, `scope`).
 import axios, { endpoints } from "src/utils/axios";
+import { MAX_VERSION_SNAPSHOT_ROWS } from "src/sections/develop/snapshotSizeWarning";
 
 /** The cell value as dev stores it from text: objects as JSON, null as "". */
 export function cellValueText(value) {
@@ -31,6 +32,29 @@ export function deleteRowsClassic({ datasetId, rowIds }) {
     data: { row_ids: rowIds, selected_all_rows: false },
   });
 }
+
+/** Rows one staged delete can name (dataset_version_save.py string_ids). */
+export const MAX_STAGED_DELETE_ROWS = 10_000;
+
+/**
+ * True when a version could never save this delete: it names too many rows,
+ * or the dataset (`datasetRows`, unfiltered) is above the snapshot limit.
+ * Such a delete is written at once instead of being staged.
+ */
+export const deleteTooBigToStage = ({ count, datasetRows }) =>
+  count > MAX_STAGED_DELETE_ROWS ||
+  (Number(datasetRows) || 0) > MAX_VERSION_SNAPSHOT_ROWS;
+
+export const DELETE_NEEDS_NO_PENDING =
+  "Save or discard your unsaved changes first. This delete is too big to save with a version, so it happens at once.";
+
+/**
+ * The dataset's row count from the page's unfiltered first read, if loaded
+ * (its key is getDatasetQueryKey's; importing that module here is a cycle).
+ */
+export const datasetRowsNow = (queryClient, datasetId) =>
+  queryClient.getQueryData(["dataset-detail", datasetId, 0, [], [], ""])?.data
+    ?.result?.metadata?.total_rows;
 
 /** Copy rows now; dev writes them at once and answers `new_row_ids`. */
 export function duplicateRowsClassic({ datasetId, rowIds, copies = 1 }) {

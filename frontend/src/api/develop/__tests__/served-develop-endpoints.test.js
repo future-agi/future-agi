@@ -14,8 +14,14 @@ describe("served Develop V2 & Evals endpoint wiring in axios.js", () => {
     vi.restoreAllMocks();
   });
 
-  it("exposes all 12 served, Swagger-contracted Develop & Evals route builders", () => {
+  it("exposes all 14 served, Swagger-contracted Develop & Evals route builders", () => {
     expect(endpoints.develop.decisionModels).toBe("/agentcc/decisions/models/");
+    expect(endpoints.develop.datasetRuns.run(runId)).toBe(
+      `/model-hub/experiment-runs/${runId}/`,
+    );
+    expect(endpoints.develop.w5.addExpressionColumn(datasetId)).toBe(
+      `/model-hub/develops/${datasetId}/add_expression_column/`,
+    );
     expect(endpoints.develop.experiment.carryOverPreview()).toBe(
       "/model-hub/experiments/v2/carry-over-preview/",
     );
