@@ -1275,6 +1275,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           rowType,
           currentRow,
           spanDetail,
+          projectId,
           mapping: evalItem?.mapping || {},
           codeParams,
           singleEvalConfigExtras: configExtras,
@@ -1312,7 +1313,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         setIsTesting(false);
       }
     });
-  }, [currentRow, evalsDetails, spanDetail, rowType]);
+  }, [currentRow, evalsDetails, projectId, spanDetail, rowType]);
 
   // Expose runTest to parent via ref so the Test button in the page
   // footer can trigger it

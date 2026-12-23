@@ -240854,6 +240854,12 @@
                     "format": "uuid",
                     "x-nullable": true
                 },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "session_id": {
                     "title": "Session id",
                     "type": "string",

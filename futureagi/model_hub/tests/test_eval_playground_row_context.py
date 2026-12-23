@@ -610,3 +610,45 @@ def test_supplied_session_id_is_not_rederived(preview):
     assert kwargs["session_context"] is not None
     preview.reader.get.assert_not_called()
     preview.reader.trace_session_ids_by_trace_ids.assert_not_called()
+
+
+def test_trace_request_with_project_id_pins_lookup_to_that_project(preview):
+    """When two authorized projects share a trace_id, sending project_id pins
+    the playground lookup to the previewed project."""
+    preview.org_projects.append(OTHER_PROJECT_ID)
+    preview.template.config = {"data_injection": {"trace_context": True}}
+    preview.reader.newest_trace_project.side_effect = (
+        lambda _tid, pids: OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    )
+    other_spans = [_span(project_id=OTHER_PROJECT_ID, output=json.dumps("other"))]
+    default_spans = preview.reader.list_by_trace_bounded.return_value.spans
+
+    def list_bounded(_tid, *, project_id, **_kwargs):
+        spans = other_spans if project_id == OTHER_PROJECT_ID else default_spans
+        return BoundedSpanList(spans=spans, total=len(spans))
+
+    preview.reader.list_by_trace_bounded.side_effect = list_bounded
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
+
+    assert kwargs["trace_context"] is not None
+    preview.reader.newest_trace_project.assert_called_once_with(TRACE_ID, [PROJECT_ID])
+    assert preview.reader.list_by_trace_bounded.call_args.kwargs["project_id"] == (
+        PROJECT_ID
+    )
+    assert all(
+        [str(p) for p in lookup["project_id__in"]] == [PROJECT_ID]
+        for lookup in preview.trace_lookups
+        if "id" in lookup
+    )
+
+
+def test_trace_request_with_unowned_project_id_returns_no_trace_context(preview):
+    """Sending a project_id outside the caller's authorized projects returns no
+    trace_context and reads no trace spans."""
+    preview.template.config = {"data_injection": {"trace_context": True}}
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=OTHER_PROJECT_ID)
+
+    assert kwargs["trace_context"] is None
+    _assert_no_trace_read(preview)

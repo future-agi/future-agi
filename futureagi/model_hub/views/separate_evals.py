@@ -9273,6 +9273,7 @@ class EvalPlayGroundAPIView(APIView):
             call_context = validated_data.get("call_context")
             _span_id = validated_data.get("span_id")
             _trace_id = validated_data.get("trace_id")
+            _project_id = validated_data.get("project_id")
             _session_id = validated_data.get("session_id")
             _call_id = validated_data.get("call_id")
             _run_test_id = validated_data.get("run_test_id")
@@ -9391,7 +9392,11 @@ class EvalPlayGroundAPIView(APIView):
                         _path_reads_a_side(path) for path in _paths.values()
                     )
                     trace_context = _playground_trace_context(
-                        _trace_id, org, mapped_paths=_paths, check_mapped=_reads_content
+                        _trace_id,
+                        org,
+                        project_id=_project_id,
+                        mapped_paths=_paths,
+                        check_mapped=_reads_content,
                     )
                 except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
                     # A mapped value is never evaluated against a preview, nor
