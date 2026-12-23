@@ -13,6 +13,10 @@ from accounts.models.workspace import Workspace
 from agentcc.models import AgentccAPIKey
 from agentcc.models.api_key_ownership import ApiKeyOwnershipImmutableError
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_current_workspace,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -138,3 +142,59 @@ class TestAgentccAPIKeyOwnershipImmutability:
         slim.save(update_fields=["name"])
 
         assert AgentccAPIKey._base_manager.get(pk=key.pk).name == "Updated via deferred"
+
+    def test_create_with_null_workspace_binds_context_on_insert_and_stays_immutable(
+        self,
+    ):
+        org, ws_a, user = _make_org_ws_user("immut-ctx-insert")
+        ws_b = Workspace.objects.create(
+            name=f"immut-ctx-b-{uuid.uuid4().hex[:8]}", organization=org
+        )
+        try:
+            set_current_workspace(ws_a)
+            key = _make_key(org, workspace=None, user=user)
+            key.refresh_from_db()
+            assert key.workspace_id == ws_a.pk
+
+            key.workspace = ws_b
+            with pytest.raises(ApiKeyOwnershipImmutableError, match="workspace"):
+                key.save()
+
+            key.workspace = None
+            with pytest.raises(ApiKeyOwnershipImmutableError, match="workspace"):
+                key.save(update_fields=["workspace"])
+
+            assert AgentccAPIKey._base_manager.get(pk=key.pk).workspace_id == ws_a.pk
+        finally:
+            clear_workspace_context()
+
+    def test_updating_null_workspace_key_under_active_context_never_reassigns_workspace(
+        self,
+    ):
+        org, ws_a, user = _make_org_ws_user("immut-ctx-update")
+        try:
+            clear_workspace_context()
+            key = _make_key(org, workspace=None, user=user)
+            assert key.workspace_id is None
+
+            set_current_workspace(ws_a)
+            key.name = "Updated org-wide key"
+            key.save()
+
+            stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+            assert stored.name == "Updated org-wide key"
+            assert stored.workspace_id is None
+        finally:
+            clear_workspace_context()
+
+    def test_create_with_mismatched_org_workspace_context_does_not_cross_assign(self):
+        _, ws_a, _ = _make_org_ws_user("immut-xorg-a")
+        org_b, _, user_b = _make_org_ws_user("immut-xorg-b")
+        try:
+            set_current_workspace(ws_a)
+            key = _make_key(org_b, workspace=None, user=user_b)
+            key.refresh_from_db()
+            assert key.organization_id == org_b.pk
+            assert key.workspace_id is None
+        finally:
+            clear_workspace_context()

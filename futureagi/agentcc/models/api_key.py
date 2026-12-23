@@ -4,7 +4,10 @@ from django.db import models
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
-from agentcc.models.api_key_ownership import enforce_api_key_ownership_immutable
+from agentcc.models.api_key_ownership import (
+    apply_api_key_insert_scope_defaults,
+    enforce_api_key_ownership_immutable,
+)
 from tfc.utils.base_model import BaseModel
 
 
@@ -147,6 +150,11 @@ class AgentccAPIKey(BaseModel):
             using = args[2]
         if len(args) >= 4:
             update_fields = args[3]
+        is_insert = bool(force_insert) or (
+            self._state.adding and not bool(force_update)
+        )
+        if is_insert:
+            apply_api_key_insert_scope_defaults(self)
         enforce_api_key_ownership_immutable(
             self,
             force_insert=bool(force_insert),

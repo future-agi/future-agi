@@ -22,6 +22,38 @@ class ApiKeyOwnershipImmutableError(ValueError):
     """Raised when an existing ``AgentccAPIKey`` attempts to change owner scope."""
 
 
+def apply_api_key_insert_scope_defaults(instance: Any) -> None:
+    """Resolve thread-local organization/workspace context prior to INSERT.
+
+    Because ``AgentccAPIKey.id`` defaults to ``uuid.uuid4``, ``instance.pk`` is
+    already populated before ``pre_save`` and ``tfc.utils.signals`` skips
+    pre-save auto-assignment. Binding context scope here prior to INSERT keeps
+    creation atomic (single SQL INSERT) so post-save signals never perform a
+    post-creation ``workspace`` UPDATE that violates ownership immutability.
+    """
+    from tfc.middleware.workspace_context import (
+        get_current_organization,
+        get_current_workspace,
+    )
+
+    if not instance.organization_id and not getattr(
+        instance, "disable_auto_organization_assignment", False
+    ):
+        current_organization = get_current_organization()
+        if current_organization is not None:
+            instance.organization = current_organization
+
+    if not instance.workspace_id and not getattr(
+        instance, "disable_auto_workspace_assignment", False
+    ):
+        current_workspace = get_current_workspace()
+        if current_workspace is not None and (
+            not instance.organization_id
+            or current_workspace.organization_id == instance.organization_id
+        ):
+            instance.workspace = current_workspace
+
+
 def enforce_api_key_ownership_immutable(
     instance: Any,
     *,

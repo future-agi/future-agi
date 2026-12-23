@@ -500,33 +500,58 @@ def provision_key(
 
                 encrypted_raw = CredentialManager.encrypt({"api_key": raw_key})
 
-            api_key, created = AgentccAPIKey.no_workspace_objects.update_or_create(
-                gateway_key_id=result["id"],
-                defaults={
-                    "project": project,
-                    "user": user,
-                    "organization": org,
-                    "workspace": None,
-                    "key_prefix": (
-                        display_key_prefix(raw_key)
-                        if raw_key
-                        else result.get("key_prefix", "")
-                    ),
-                    "key_hash": computed_hash,
-                    "name": name,
-                    "owner": owner,
-                    "status": AgentccAPIKey.ACTIVE,
-                    "allowed_models": result.get("models") or [],
-                    "allowed_providers": result.get("providers") or [],
-                    "metadata": stored_metadata,
-                    "metadata_enforcement": metadata_enforcement,
-                    "is_platform_key": bool(is_platform_key),
-                    "encrypted_raw_key": encrypted_raw,
-                    "deleted": False,
-                    # Key metadata can set an expiry too: store the gateway's.
-                    "expires_at": expires_at or _gateway_expires_at(result),
-                },
+            non_ownership_fields: dict[str, Any] = {
+                "project": project,
+                "key_prefix": (
+                    display_key_prefix(raw_key)
+                    if raw_key
+                    else result.get("key_prefix", "")
+                ),
+                "key_hash": computed_hash,
+                "name": name,
+                "owner": owner,
+                "status": AgentccAPIKey.ACTIVE,
+                "allowed_models": result.get("models") or [],
+                "allowed_providers": result.get("providers") or [],
+                "metadata": stored_metadata,
+                "metadata_enforcement": metadata_enforcement,
+                "is_platform_key": bool(is_platform_key),
+                "encrypted_raw_key": encrypted_raw,
+                "deleted": False,
+                # Key metadata can set an expiry too: store the gateway's.
+                "expires_at": expires_at or _gateway_expires_at(result),
+            }
+            raced_row = (
+                AgentccAPIKey.no_workspace_objects.select_for_update()
+                .filter(gateway_key_id=result["id"])
+                .first()
             )
+            if raced_row is None:
+                api_key = AgentccAPIKey.no_workspace_objects.create(
+                    gateway_key_id=result["id"],
+                    user=user,
+                    organization=org,
+                    workspace=None,
+                    **non_ownership_fields,
+                )
+            else:
+                # Complete a row that a racing sync stored without key_hash/user,
+                # preserving its established organization and workspace scope.
+                if (
+                    raced_row.user_id is None
+                    and user is not None
+                    and not raced_row.key_hash
+                ):
+                    AgentccAPIKey.no_workspace_objects.filter(
+                        pk=raced_row.pk, user__isnull=True, key_hash=""
+                    ).update(user=user)
+                    raced_row.user = user
+                for field_name, field_value in non_ownership_fields.items():
+                    setattr(raced_row, field_name, field_value)
+                raced_row.save(
+                    update_fields=[*non_ownership_fields.keys(), "updated_at"]
+                )
+                api_key = raced_row
         # A workspace delete revokes its keys, deactivates the workspace, then
         # revokes keys stored before that pass. This check runs after the row is
         # stored, so a key the last pass did not see finds the workspace
