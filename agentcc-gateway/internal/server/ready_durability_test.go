@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -107,5 +111,32 @@ func TestHealthShowsTheAccountPoolErrorToAnAdmin(t *testing.T) {
 	}
 	if w := holdServe(srv, http.MethodGet, "/-/health", ""); w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "no vault") {
 		t.Errorf("/-/health without the admin token = %d %s, want 401 and no error text", w.Code, w.Body)
+	}
+}
+
+// The release note and the README name the port: with a listener of its own for
+// the admin endpoints, /-/health stays on the serving port.
+func TestHealthAnswersOnTheServingPort(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Admin.Token = budgetHoldAdminToken
+	cfg.Admin.ListenAddr = "127.0.0.1:0"
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, "", registry, pipeline.NewEngine(), auth.NewKeyStore(cfg.Auth), nil, nil, nil, testModelDBPtr(), nil, nil)
+	for name, tc := range map[string]struct {
+		handler http.Handler
+		code    int
+	}{
+		"serving port": {srv.httpServer.Handler, http.StatusOK},
+		"admin port":   {srv.AdminHandler(), http.StatusNotFound},
+	} {
+		w, r := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/-/health", nil)
+		r.Header.Set("Authorization", "Bearer "+budgetHoldAdminToken)
+		tc.handler.ServeHTTP(w, r)
+		if w.Code != tc.code {
+			t.Errorf("/-/health on the %s = %d, want %d", name, w.Code, tc.code)
+		}
 	}
 }
