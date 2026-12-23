@@ -8,8 +8,8 @@ one that isn't in it is dropped, and a failure stands only on a quote that
 shows it. Where the agent used tools, or the text couldn't show everything (an
 image, a turn left out, steps not read), a claim that it made something up
 stands only on the tool result, or the user's own words, that say otherwise,
-since its source may only be out of sight. A message this analysis cut is never judged for what it left
-out."""
+since its source may only be out of sight. A message this analysis cut is
+never judged for what the cut left out."""
 
 from __future__ import annotations
 
@@ -407,7 +407,8 @@ _SPEAKERS = {
 CALL_LINE = re.compile(
     r'^[ \t]*(?:\[Turn \d+\] )?User: \{\s*"transcript"\s*:\s*\[', re.MULTILINE
 )
-_CALL_SPOKE = re.compile(r'"role"\s*:\s*"(\w+)"')
+# Past a cut, no one is named until the next message.
+_CALL_SPOKE = re.compile(rf'"role"\s*:\s*"(\w+)"|{CUT_NOTE.pattern}')
 _CALL_SPEAKERS = {"user": "user", "agent": "agent", "assistant": "agent"}
 
 
@@ -422,7 +423,7 @@ def speakers(content: str) -> list[tuple[str, int, int]]:
             starts = [0, *(m.start() for m in spoke[1:])]
             ends = [*(start - 1 for start in starts[1:]), len(line)]
             for message, start, end in zip(spoke, starts, ends, strict=True):
-                who = _CALL_SPEAKERS.get(message.group(1).lower(), "")
+                who = _CALL_SPEAKERS.get(str(message.group(1)).lower(), "")
                 found.append((who, at + start, at + end))
         else:
             match = _SPEAKER.match(line)
@@ -529,10 +530,11 @@ _ASKED = re.compile(r"\bwhen (?:the )?(?:user|customer|asked)\b[^,;.]*", re.IGNO
 def _judges_unseen(facets: dict, basis: str, content: str, showing: list[dict]) -> bool:
     """Whether the failure says a message held too little when this analysis
     itself left part of that message out: each of the agent's messages its
-    quotes come from, or, with none quoted, its answers to what is. A mistake
-    the reading calls plainly wrong or contradicted is in the part shown, so
-    there only words about the message's end or amount count; and what the user
-    wrote after such a message stands, since they had all of it."""
+    quotes come from, or, with none quoted, the answer after each quote. A
+    recorded call is cut as one, whole messages with it. A mistake the reading
+    calls plainly wrong or contradicted is in the part shown, so there only
+    words about the message's end or amount count; and what the user wrote
+    after such a message stands, since they had all of it."""
     went_wrong = "\n".join(
         _ASKED.sub("", facets[key]) for key in ("lens_answer", "failure_mode")
     )
@@ -551,7 +553,9 @@ def _judges_unseen(facets: dict, basis: str, content: str, showing: list[dict]) 
     if not judged:
         answers = (next((a for a in agent if a > n), None) for n in quoted)
         judged = [n for n in answers if n is not None]
-    if not judged or not all(CUT_NOTE.search(content, *said[n][1:]) for n in judged):
+    call = CALL_LINE.search(content) is not None
+    spans = [(0, len(content)) if call else said[n][1:] for n in judged]
+    if not spans or not all(CUT_NOTE.search(content, *span) for span in spans):
         return False
     return not any(said[n][0] == "user" and n > min(judged) for n in quoted)
 

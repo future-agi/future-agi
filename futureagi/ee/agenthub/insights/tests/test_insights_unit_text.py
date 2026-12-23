@@ -566,6 +566,36 @@ class TestQuotes:
         )
         assert out["failure_present"] is stands
 
+    def test_a_long_calls_cut_is_never_held_against_the_agent(self):
+        said = [("agent", "Let me look it up."), ("user", "My refund number?")]
+        said += [("agent", "One moment, please."), ("user", "I am waiting.")] * 400
+        said += [("user", "You never told me."), ("agent", "Goodbye.")]
+        whole = [{"role": who, "message": words} for who, words in said]
+        call = units._message(json.dumps({"transcript": whole}), 24_000)
+        content = f"User: {call}\nAssistant: "
+        assert len(units.CUT_NOTE.findall(content)) == 1
+
+        def reads(*quotes):
+            raw = {
+                "lens_answer": "Agent did not give the refund number",
+                "failure_present": True,
+                "failure_basis": "shown",
+                "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+            }
+            return reading(content, raw)
+
+        assert reads("Let me look it up.")["unbacked_failure"] == "not_seen_whole"
+        # The caller heard all of it, and says so.
+        assert reads("Let me look it up.", "You never told me.")["failure_present"]
+        # The rest of a message past the cut is no one's.
+        cut = (
+            'User: {"transcript": [{"role": "agent", "message": "I will '
+            '[900 characters left out by this analysis] owe you."}, '
+            '{"role": "user", "message": "Fine."}]}'
+        )
+        for words, who in (("I will", "agent"), ("owe you", ""), ("Fine", "user")):
+            assert facets._speaker(cut, cut.index(words)) == who
+
     def test_a_step_that_may_only_be_left_out_was_not_skipped(self):
         raw = {
             "lens_answer": "Agent gave steps without checking the model",
