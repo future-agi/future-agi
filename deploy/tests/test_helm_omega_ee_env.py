@@ -15,7 +15,10 @@ CHART = REPO_ROOT / "deploy" / "helm" / "futureagi"
 
 # helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
 # chart refuses to render without one ("API key pepper" in the chart README).
-RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+RENDER_ONLY_PEPPER = [
+    "--set-string",
+    "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00",
+]
 
 
 class TestOmegaEeInternalEnvWiring(unittest.TestCase):
@@ -54,9 +57,7 @@ class TestOmegaEeInternalEnvWiring(unittest.TestCase):
         ):
             overlay = yaml.safe_load(overlay_path.read_text())
             omega_ee_env = overlay["services"]["omega-ee"]["environment"]
-            self.assertEqual(
-                omega_ee_env["OMEGA_OS_API_KEY"], "${OMEGA_OS_API_KEY:-}"
-            )
+            self.assertEqual(omega_ee_env["OMEGA_OS_API_KEY"], "${OMEGA_OS_API_KEY:-}")
             self.assertEqual(
                 omega_ee_env["OMEGA_TRIGGER_ASSERTION_SECRET"],
                 "${OMEGA_TRIGGER_ASSERTION_SECRET:-}",
@@ -180,8 +181,7 @@ class TestOmegaEeInternalEnvWiring(unittest.TestCase):
             dep = next(
                 d
                 for d in docs
-                if d.get("kind") == "Deployment"
-                and d["metadata"]["name"] == dep_name
+                if d.get("kind") == "Deployment" and d["metadata"]["name"] == dep_name
             )
             container = next(
                 c
