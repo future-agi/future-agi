@@ -125,6 +125,23 @@ Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 **Who notices:** a caller that sends background requests to Groq. **What to
 do:** send them without `background`.
 
+### The config history loads in pages
+
+- **Config history** in the console shows the newest 20 versions, and **Load
+  older versions** adds the next ones.
+- `GET /agentcc/org-configs/` takes `limit` (1 to 100) and `before_version`,
+  and returns the versions newest first. While older versions remain, the
+  answer has `next_before_version`: send it as `before_version` to get the
+  next page. Without `limit` the answer holds every version, as before.
+
+Proof: `agentcc/tests/test_org_config_list_pages.py`,
+`ConfigHistoryDrawer.pages.test.tsx`.
+
+**Who notices:** an organization with many config versions: its history opens
+faster. A script that sent `limit` to this endpoint now gets that many
+versions, or a 400 above 100; it was ignored before. **What to do:** such a
+script must follow `next_before_version`, or leave `limit` out.
+
 ### A config rollback reaches the gateway
 
 - The gateway keeps the org config that was saved or activated last. It kept
@@ -422,6 +439,29 @@ Proof: `internal/server`
 metadata value. **What to do:** shorten the name, and send long content in the
 request itself.
 
+### Evaluations and prompt runs stop when the gateway refuses them for an organization rule
+
+**Who notices:** an organization with a provider lock or a data policy. An
+evaluation or a prompt run with a provider or a model that the rule refuses
+worked before, and now fails. **What to do:** choose a model that the rule
+allows, or change the rule. For `zdr` and `data_collection: deny` on your own
+keys, mark the provider as `zdr_attested`. For `allowed_regions`, set its
+`data_region`. Both are settings of a provider in the gateway, so add the
+provider there first if its key is saved only under **Settings > AI
+Providers**.
+
+- This is about the model calls that prompt runs, dataset columns,
+  experiments and evaluations send through the gateway. When the gateway
+  refuses such a call because of the organization's `routing.provider_lock` or
+  `routing.data_policy`, the call now ends there. It is not sent to the
+  provider in another way, and no other model answers.
+- The run or the row ends with an error. A saved provider key is not marked
+  as rejected by such a refusal.
+- A 403 for another reason, such as a limit of the platform's own key, is
+  handled as before.
+
+Proof: `futureagi/agentic_eval/tests/test_org_rule_refusals.py`.
+
 ### Org rate limits: embeddings counted, the user header everywhere, token limits admit by estimate
 
 These changes to the org config's `rate_limiting` (Org Config > Rate
@@ -507,6 +547,32 @@ the missing setting. `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` is now an
 opt-out for a rolling upgrade from a release that cannot read `enc::`; before
 rolling back to such a release, set it and run
 `python manage.py encrypt_provider_credentials --reverse`.
+
+### The memory response cache has a limit in bytes
+
+- The `memory` cache backend removed old replies by count only, 10,000 by
+  default, so large replies could use all the memory of the gateway. It now
+  has a limit on their size too, `cache.max_size_bytes`
+  (`AGENTCC_CACHE_MAX_SIZE_BYTES`), and removes the least recently used replies
+  until both limits fit.
+- The default is a quarter of the Go memory limit (`GOMEMLIMIT`) and at least
+  64 MiB. It is 192 MiB with `docker-compose.yml` and the Helm chart, which set
+  that limit to 768 MiB. Without `GOMEMLIMIT` it is 410 MiB in a 2 GiB
+  container. A negative value turns the limit off.
+- A reply larger than the limit is served and not stored.
+- The semantic `memory` backend has a limit of its own with the same default,
+  `cache.semantic.max_size_bytes` (`AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES`).
+  In a container under 1 GiB with both caches on, set both limits lower than the
+  default.
+
+Proof: `TestMemoryStoresEvictByBytes`,
+`TestMemoryStoresSkipAReplyLargerThanTheLimit`,
+`TestStoreSizeMatchesTheHeap`, `TestResolveMaxBytes`.
+
+**Who notices:** a self-hosted gateway with the `memory` cache whose stored
+replies take more than the default: it keeps fewer of them, so it has fewer
+hits. **What to do:** nothing, or set the limits to the memory you want to
+give the cache.
 
 ### A budget block answers 429 insufficient_quota, not rate_limit_error
 
@@ -639,6 +705,31 @@ Proof: `TestFailClosedByDefaultWhenAGuardrailCheckErrorsOrTimesOut`,
 `TestGuardrailsFailOpenDefaultsToFalse`,
 `TestGuardrailsFailOpenExplicitTrueIsKept`; frontend
 `GuardrailConfigTab.R7i.test.jsx`.
+
+### Revoking a key holds when the gateway breaks the connection
+
+When the gateway closed or reset the connection in the middle of its answer,
+for example during a restart, Revoke in the console answered an error and the
+key stayed active on the platform. The key is now revoked on the platform at
+once, the answer carries the warning that the gateway could not be reached, and
+the platform sends the revoke again until the gateway confirms it. A rotation
+that revokes the old key now returns the new secret with that warning; it
+answered an error and the new secret was lost.
+
+The platform's other calls to the gateway treat such a break as a gateway that
+does not answer. The calls that do something new each time keep their old
+answer, because the gateway may have done the work: creating a key, submitting
+a batch, running an MCP tool and sending a test alert.
+
+Proof: `agentcc/tests/test_gateway_client_broken_connection.py`.
+
+**Who notices:** a person who revokes or rotates a key while the gateway
+restarts; a person who deletes a key or a workspace then, who is told that the
+gateway call failed instead of getting a server error; a reader of the list of
+decision models, who gets 503 instead of 500. **What to do:** delete again when
+the gateway is back. The platform still shows the key or the workspace until
+then, and the gateway may already refuse the key, or some keys of the
+workspace.
 
 ### Tool capabilities are on by default
 
