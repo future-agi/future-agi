@@ -2340,6 +2340,52 @@ def test_the_credits_left_limit_the_estimate_and_refuse_the_start(
 
 
 @pytest.mark.django_db
+def test_used_up_developer_credits_offer_adding_credits_or_upgrading(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """The Developer plan includes no monthly AI credits: once its sign-up and
+    added credits are used up, billing refuses with a limit of 0. That is
+    credits running out, not a paused budget or an unpaid invoice."""
+    from ee.usage.schemas.events import CheckResult, UpgradeCTA
+
+    refusal = CheckResult(
+        allowed=False,
+        error_code="DEVELOPER_CREDITS_EXHAUSTED",
+        reason="Developer plan allowance (0) and credits are exhausted.",
+        dimension="ai_credits",
+        current_usage=1000.0,
+        limit=0.0,
+        upgrade_cta=UpgradeCTA(
+            text="Upgrade to Team for pay-as-you-go usage", plan="team"
+        ),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda org_id, event_type, amount=0: refusal,
+    )
+    message = (
+        "This run needs about 1.2 credits; your credits are used up. "
+        "Add credits or upgrade your plan in billing to run it."
+    )
+    estimate = _estimate(auth_client, observe_project)
+    check = estimate["credit_check"]
+    assert check["allowed"] is False
+    assert check["error_code"] == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert check["blocked"] is False
+    assert check["credits_left"] == 0.0
+    assert check["message"] == message
+    assert not any(c["allowed"] for c in estimate["choices"])
+
+    refused = _start(auth_client, observe_project, [yes_no], sample_size=20)
+    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    detail = refused.json()["result"]
+    assert detail["error_code"] == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert detail["credits_left"] == 0.0
+    assert detail["message"] == message
+    assert detail["sample_size"] is None
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("code", "http", "words"),
     [

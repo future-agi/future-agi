@@ -31,6 +31,7 @@ import {
 // Error codes emitted by backend's usage pre-check (see CheckResult.error_code).
 const USAGE_LIMIT_CTA = {
   FREE_TIER_LIMIT: "Upgrade for more usage",
+  DEVELOPER_CREDITS_EXHAUSTED: "Upgrade for more usage",
   RATE_LIMITED: "Upgrade to raise rate limit",
   ENTITLEMENT_LIMIT: "Upgrade to increase limits",
   ENTITLEMENT_DENIED: "Upgrade plan to unlock",

@@ -5,6 +5,7 @@ import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 
 const CREDIT_ERROR_CODES = [
   "FREE_TIER_LIMIT",
+  "DEVELOPER_CREDITS_EXHAUSTED",
   "BUDGET_PAUSED",
   "ENTITLEMENT_LIMIT",
   "ENTITLEMENT_DENIED",

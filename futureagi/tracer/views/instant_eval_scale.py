@@ -635,8 +635,9 @@ CREDIT_CHECK_UNAVAILABLE = (
 )
 
 # Refusals that say what is left, so a smaller run may fit: the free tier's
-# credits, or a pause budget the run would cross.
-CAP_CODES = ("FREE_TIER_LIMIT", "BUDGET_LIMIT")
+# credits (none, once the Developer plan's are used up), or a pause budget the
+# run would cross.
+CAP_CODES = ("FREE_TIER_LIMIT", "DEVELOPER_CREDITS_EXHAUSTED", "BUDGET_LIMIT")
 
 
 def credit_check_unavailable(gm):
@@ -697,6 +698,12 @@ def _credit_count(credits: float) -> str:
 
 
 def _credit_message(result, credits: float, left: float | None, fits, unit) -> str:
+    if result.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
+        # Sign-up and added credits: none of them come back next month.
+        return (
+            f"This run needs about {_credit_count(credits)}; your credits are used "
+            "up. Add credits or upgrade your plan in billing to run it."
+        )
     if result.error_code in CAP_CODES and left is not None:
         budget = result.error_code == "BUDGET_LIMIT"
         some = left >= 0.05

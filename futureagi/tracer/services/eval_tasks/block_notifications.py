@@ -53,7 +53,12 @@ DEFAULT_INTERNAL_ORG_NAMES = frozenset({"future agi", "futureagi"})
 DEFAULT_INTERNAL_DOMAINS = frozenset({"futureagi.com"})
 RATE_LIMIT_CODES = frozenset({"RATE_LIMITED"})
 CREDIT_CODES = frozenset(
-    {"FREE_TIER_LIMIT", "INSUFFICIENT_CREDITS", "BALANCE_EXHAUSTED"}
+    {
+        "FREE_TIER_LIMIT",
+        "DEVELOPER_CREDITS_EXHAUSTED",
+        "INSUFFICIENT_CREDITS",
+        "BALANCE_EXHAUSTED",
+    }
 )
 
 

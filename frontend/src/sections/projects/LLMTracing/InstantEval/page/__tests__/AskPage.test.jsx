@@ -1265,6 +1265,34 @@ describe("the Ask page", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("says a Developer plan's credits are used up, not that more come next month", async () => {
+    fakes.estimate.mockResolvedValue({
+      ...ESTIMATE,
+      credit_check: {
+        allowed: false,
+        error_code: "DEVELOPER_CREDITS_EXHAUSTED",
+        current_usage: 1000,
+        limit: 0,
+        credits_left: 0,
+        blocked: false,
+        message:
+          "This run needs about 60 credits; your credits are used up. Add credits or upgrade your plan in billing to run it.",
+      },
+      credit_max_sample: 0,
+    });
+    renderAt(askLink(PROJECT, { unit: "sessions" }));
+    await screen.findByRole("radio", { name: /All 104,233/ });
+    expect(
+      screen.getAllByText(
+        /your credits are used up\. Add credits or upgrade your plan in billing to run it\./,
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText(/left this month/)).toBeNull();
+    expect(
+      screen.getAllByRole("link", { name: "Open billing" }).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("prints a run's credits under 1 to a tenth", () => {
     fakes.askRuns["task-sessions"] = { ...runOf(), creditsUsed: 0.72 };
     renderAt(

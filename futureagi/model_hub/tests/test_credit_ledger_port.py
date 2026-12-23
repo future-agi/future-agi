@@ -977,6 +977,30 @@ class TestUsageRefusals:
         assert cl.is_terminal_refusal(error)
         assert cl.refusal_code(error) == "FREE_TIER_LIMIT"
 
+    @pytest.mark.requires_ee
+    def test_used_up_developer_credits_say_so(self):
+        exceptions = pytest.importorskip("ee.usage.exceptions")
+        events = pytest.importorskip("ee.usage.schemas.events")
+        error = exceptions.UsageLimitExceeded(
+            events.CheckResult(
+                allowed=False,
+                reason="Developer plan allowance (0) and credits are exhausted.",
+                error_code="DEVELOPER_CREDITS_EXHAUSTED",
+                dimension="ai_credits",
+                current_usage=1000.0,
+                limit=0.0,
+                upgrade_cta=events.UpgradeCTA(
+                    text="Upgrade to Team for pay-as-you-go usage", plan="team"
+                ),
+            )
+        )
+
+        assert cl.is_terminal_refusal(error)
+        assert cl.refusal_code(error) == "DEVELOPER_CREDITS_EXHAUSTED"
+        assert cl.refusal_message(error) == (
+            "Your credits are used up. Add credits or upgrade your plan to continue."
+        )
+
 
 class TestRealRefusalContract:
     @pytest.mark.parametrize(

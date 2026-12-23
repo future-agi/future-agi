@@ -112,4 +112,33 @@ describe("ErrorCellRenderer", () => {
     expect(screen.getByText("Upgrade for more usage")).toBeTruthy();
     expect(screen.getByText("Upgrade")).toBeTruthy();
   });
+
+  it("offers the upgrade when a Developer plan's credits are used up", () => {
+    // The value_infos the evaluation task stores for a refused usage check.
+    const reason =
+      "Developer plan allowance (0) and onboarding/wallet credits " +
+      "($0.00 available) are exhausted for ai_credits. Add credits at " +
+      "/dashboard/settings/billing#credits or upgrade to Team " +
+      "($29/mo minimum) at " +
+      "/dashboard/settings/billing?tab=plans&upgrade=team.";
+    renderCell({
+      valueReason: reason,
+      valueInfos: {
+        error_code: "DEVELOPER_CREDITS_EXHAUSTED",
+        reason,
+        dimension: "ai_credits",
+        current_usage: 1000,
+        limit: 0,
+        upgrade_cta: {
+          text: "Upgrade to Team for pay-as-you-go usage",
+          plan: "team",
+        },
+      },
+    });
+
+    expect(screen.getByText("Upgrade for more usage")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Upgrade" })).toBeTruthy();
+    // The reason, with its page paths, stays in the tooltip.
+    expect(screen.queryByText(reason)).toBeNull();
+  });
 });

@@ -892,7 +892,11 @@ def _credit_verdict(
     left = fits = None
     # The free tier's credits, or a pause budget the step would cross: what
     # is left, and the largest report sample it pays for.
-    if refused.error_code in ("FREE_TIER_LIMIT", "BUDGET_LIMIT"):
+    if refused.error_code in (
+        "FREE_TIER_LIMIT",
+        "DEVELOPER_CREDITS_EXHAUSTED",
+        "BUDGET_LIMIT",
+    ):
         budget = refused.error_code == "BUDGET_LIMIT"
         left = max(0.0, float(refused.limit or 0) - float(refused.current_usage or 0))
         # A report on a run's calls reads every call: no smaller sample fits.
@@ -907,7 +911,13 @@ def _credit_verdict(
         else:
             have = f"you have {_credit_amount(left) if some else 'none'} left"
         message = f"{what} needs about {_credit_count(needed)}; {have} this month."
-        if fits:
+        if refused.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
+            # Sign-up and added credits: none of them come back next month.
+            message = (
+                f"{what} needs about {_credit_count(needed)}; your credits are used "
+                "up. Add credits or upgrade your plan in billing to run it."
+            )
+        elif fits:
             message += f" A sample of up to {fits:,} {unit} fits."
         elif budget:
             message += " Raise or remove it in billing to run this."
