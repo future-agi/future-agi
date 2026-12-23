@@ -27,6 +27,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.models.audit_log import AuditLog
 from tfc.temporal.topics import resort
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -235,6 +236,27 @@ def test_a_review_decision_waits_for_a_removal_that_needs_its_item(
     assert response.status_code == status.HTTP_200_OK, response.content
     made = Topic.objects.get(id=response.json()["result"]["topic_id"])
     assert made.examples == ["It never arrived"]
+
+
+def _public_delete(project, trace_ids):
+    return trace_delete.delete_traces(
+        project, trace_ids, actor=None, source=trace_delete.SOURCE_PUBLIC_API
+    )
+
+
+def test_a_public_delete_holds_no_trace_while_it_waits_for_the_project(
+    observe_project,
+):
+    """Every other removal takes the project and then its traces."""
+    trace = Trace.objects.create(project=observe_project)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            answer, pid = second(
+                pool, lambda: _public_delete(observe_project, [str(trace.pk)])
+            )
+            assert _table(Project) in blocked_query(pid)
+            assert Trace.objects.filter(pk=trace.pk).update(name="Read again") == 1
+        assert answer.result(timeout=10) == ([str(trace.pk)], [])
 
 
 def _rename(client, project, row):
@@ -657,6 +679,91 @@ def test_a_delete_asks_clickhouse_about_its_sessions_before_it_takes_the_project
 
     assert set(asked) == {(False, True)}
     assert TopicSessionFact._base_manager.get(pk=fact.pk).deleted
+
+
+@pytest.fixture
+def spans_of(observe_project, monkeypatch):
+    """ClickHouse's live spans, ``{trace id: how many}``, and in ``asked``
+    each count of them: of which traces, and whether anything was held."""
+    live_spans: dict[str, int] = {}
+    asked: list[tuple] = []
+
+    def count(project_id, trace_ids, **_):
+        held = connection.in_atomic_block or not project_is_free(observe_project)
+        asked.append((list(trace_ids), held))
+        return {t: live_spans[t] for t in trace_ids if t in live_spans}
+
+    def tombstone(project_id, trace_ids, **_):
+        return sum(live_spans.pop(trace_id, 0) for trace_id in trace_ids)
+
+    monkeypatch.setattr(collector_tombstones, "live_span_counts", count)
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", tombstone)
+    monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *_: [])
+    return SimpleNamespace(live=live_spans, asked=asked)
+
+
+def test_a_public_delete_counts_clickhouse_spans_with_nothing_held(
+    observe_project, spans_of
+):
+    in_both, collected, unknown = (str(uuid.uuid4()) for _ in range(3))
+    Trace.objects.create(id=in_both, project=observe_project)
+    spans_of.live.update({in_both: 2, collected: 3})
+
+    answer = _public_delete(observe_project, [in_both, collected, unknown])
+
+    assert answer == ([in_both, collected], [])
+    assert spans_of.asked == [([collected, unknown], False)]
+
+
+@pytest.mark.parametrize("still_live", [True, False], ids=["live", "gone"])
+def test_a_trace_that_loses_its_row_meanwhile_is_deleted_if_clickhouse_has_it(
+    observe_project, spans_of, still_live
+):
+    """Another removal takes the row of a trace this delete has not counted,
+    since it had one. Its spans can outlive the row: then they go here, and
+    only a trace with none left is not found."""
+    lost, kept = (Trace.objects.create(project=observe_project) for _ in range(2))
+    if still_live:
+        spans_of.live[str(lost.pk)] = 3
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            answer, pid = second(
+                pool,
+                lambda: _public_delete(observe_project, [str(lost.pk), str(kept.pk)]),
+            )
+            assert _table(Project) in blocked_query(pid)
+            Trace.objects.filter(pk=lost.pk).update(deleted=True)
+        deleted, failed = answer.result(timeout=10)
+
+    assert deleted == [str(kept.pk), *([str(lost.pk)] if still_live else [])]
+    assert failed == [] and spans_of.live == {}
+    assert spans_of.asked == [([str(lost.pk)], False)]
+
+
+@pytest.mark.parametrize(
+    "refusal", [trace_delete.DeleteTooLarge, trace_delete.DeleteUnavailable]
+)
+def test_a_refused_public_delete_changes_nothing(
+    observe_project, settings, monkeypatch, spans_of, refusal
+):
+    """Too many spans in both stores together, or no count from ClickHouse."""
+    trace = Trace.objects.create(project=observe_project)
+    trace_ids = [str(trace.pk), str(uuid.uuid4())]
+    spans_of.live[trace_ids[1]] = 3
+    settings.PUBLIC_TRACE_DELETE_MAX_SPANS = 2
+    if refusal is trace_delete.DeleteUnavailable:
+        down = Mock(side_effect=TimeoutError)
+        monkeypatch.setattr(collector_tombstones, "live_span_counts", down)
+
+    with pytest.raises(refusal):
+        _public_delete(observe_project, trace_ids)
+
+    trace.refresh_from_db()
+    assert not trace.deleted and spans_of.live
+    recorded = AuditLog.objects.filter(target_id=observe_project.pk)
+    failed = [entry.metadata["trace_ids"] for entry in recorded]
+    unavailable = refusal is trace_delete.DeleteUnavailable
+    assert failed == ([trace_ids] if unavailable else [])
 
 
 @pytest.mark.parametrize("stored", ["none", "live", "off"])

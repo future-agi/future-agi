@@ -36,9 +36,9 @@ logger = structlog.get_logger(__name__)
 MAX_DELETE_SPANS_SETTING = "PUBLIC_TRACE_DELETE_MAX_SPANS"
 DEFAULT_MAX_DELETE_SPANS = 50_000
 
-# The server cap of the live span count, which runs while the request's
-# Postgres trace rows are locked: the cap the public tag route gives the same
-# read (``trace_tags._TAG_READ_TIMEOUT_MS``). A count the server stops is
+# The server cap of the live span count, which the request waits for: the cap
+# the public tag route gives the same read
+# (``trace_tags._TAG_READ_TIMEOUT_MS``). A count the server stops is
 # DeleteUnavailable (503), or, on the recount after a give-up, every id failed.
 LIVE_SPAN_READ_CAP_MS = 5_000
 
@@ -520,14 +520,33 @@ def delete_traces(
         raise
 
 
+def _ch_only_counts(project, trace_ids: list[str]) -> dict[str, int]:
+    """The live ClickHouse spans of these traces, which have no Postgres row:
+    a trace with none is absent. Raises ``DeleteUnavailable`` when ClickHouse
+    can't say."""
+    if not trace_ids or not collector_tombstones.clickhouse_reads_enabled():
+        return {}
+    try:
+        return collector_tombstones.live_span_counts(
+            project.id, trace_ids, server_execution_cap_ms=LIVE_SPAN_READ_CAP_MS
+        )
+    except Exception as exc:
+        logger.warning(
+            "public_trace_delete_ch_lookup_failed",
+            project_id=str(project.id),
+            error_type=type(exc).__name__,
+        )
+        raise DeleteUnavailable from exc
+
+
 def _delete_traces(
     project, trace_ids: list[str], *, actor, source: str, api_key=None
 ) -> tuple[list[str], list[str]]:
+    from tracer.models.project import Project
     from tracer.services.analysis_retention import read_session_aliases
     from tracer.views.trace import _soft_delete_trace_tree
 
     cap = max_delete_spans()
-    ch_counts: dict[str, int] = {}
     # A ClickHouse read, so before anything is locked. A trace that joins a
     # session after it leaves that session to the queued retry.
     session_ids = list(
@@ -538,36 +557,48 @@ def _delete_traces(
         .distinct()
     )
     session_aliases = read_session_aliases(session_ids)
-    with transaction.atomic():
-        traces = list(
-            Trace.no_workspace_objects.select_for_update(of=("self",))
-            .filter(project=project, id__in=trace_ids, deleted=False)
-            .order_by("pk")
-            .only("id", "project_id", "session_id")
+    rows = Trace.no_workspace_objects.filter(
+        project=project, id__in=trace_ids, deleted=False
+    )
+    found = {str(pk) for pk in rows.using("default").values_list("pk", flat=True)}
+    missing = [t for t in trace_ids if t not in found]
+    asked: set[str] = set()
+    ch_counts: dict[str, int] = {}
+    while True:
+        # ClickHouse is asked before anything is locked, too.
+        ch_counts.update(
+            _ch_only_counts(project, [t for t in missing if t not in asked])
         )
-        found = {str(trace.id) for trace in traces}
-        total = ObservationSpan.no_workspace_objects.filter(
-            trace_id__in=[trace.id for trace in traces], deleted=False
-        ).count()
-        missing = [t for t in trace_ids if t not in found]
-        if missing and collector_tombstones.clickhouse_reads_enabled():
-            try:
-                ch_counts = collector_tombstones.live_span_counts(
-                    project.id, missing, server_execution_cap_ms=LIVE_SPAN_READ_CAP_MS
-                )
-            except Exception as exc:
-                logger.warning(
-                    "public_trace_delete_ch_lookup_failed",
-                    project_id=str(project.id),
-                    error_type=type(exc).__name__,
-                )
-                raise DeleteUnavailable from exc
-            total += sum(ch_counts.values())
-        if total > cap:
-            raise DeleteTooLarge
-        tree = _soft_delete_trace_tree(traces, session_aliases=session_aliases)
-        deleted = [str(t) for t in tree]
-        retire_trace_comments(project, deleted)
+        asked.update(missing)
+        with transaction.atomic():
+            # The project before its traces, as every other removal takes them.
+            list(
+                Project._base_manager.using("default")
+                .select_for_update(no_key=True)
+                .filter(pk=project.id)
+                .values_list("pk", flat=True)
+            )
+            traces = list(
+                rows.select_for_update(of=("self",))
+                .order_by("pk")
+                .only("id", "project_id", "session_id")
+            )
+            found = {str(trace.id) for trace in traces}
+            missing = [t for t in trace_ids if t not in found]
+            if asked.issuperset(missing):
+                total = ObservationSpan.no_workspace_objects.filter(
+                    trace_id__in=[trace.id for trace in traces], deleted=False
+                ).count() + sum(ch_counts.get(t, 0) for t in missing)
+                if total > cap:
+                    raise DeleteTooLarge
+                tree = _soft_delete_trace_tree(traces, session_aliases=session_aliases)
+                deleted = [str(t) for t in tree]
+                retire_trace_comments(project, deleted)
+                break
+        # A trace lost its Postgres row since ClickHouse was asked, and may
+        # still be live there. Nothing has changed yet: that one is asked
+        # about as well (each only once, so this ends), and the delete starts
+        # over with what it knows now.
     ch_ids = [t for t in missing if t in ch_counts]
     failed: list[str] = []
     gone: list[str] = []
