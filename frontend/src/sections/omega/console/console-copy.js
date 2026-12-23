@@ -78,7 +78,7 @@ const unreachableCopy = (where, admin) => ({
 // The Console is there, and still did not load in all that time.
 const TOO_SLOW_COPY = {
   title: "Omega Console is taking too long to load",
-  body: "Your connection may be slow. Check it, then try again.",
+  body: "Your connection may be slow, or part of the Console didn't arrive. Try again.",
 };
 
 // The opening panel once it takes long: nothing is wrong yet.

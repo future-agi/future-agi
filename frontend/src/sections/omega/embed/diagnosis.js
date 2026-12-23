@@ -26,6 +26,9 @@ export const DIAGNOSIS = Object.freeze({
 
 // What `explainNoHello` answers while the page is still loading: keep waiting.
 export const STILL_LOADING = "still-loading";
+// And when the frame holds a page that can never say hello although the right
+// one is there now: load the frame once more.
+export const LOAD_AGAIN = "load-again";
 
 const LOCAL_NETWORK_PERMISSIONS = ["loopback-network", "local-network-access"];
 

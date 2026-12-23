@@ -251,8 +251,10 @@ EmbeddedSurface.propTypes = {
   /** The same for a key handed over, when the child needs longer to check it. */
   keyCheckTimeoutMs: PropTypes.number,
   /**
-   * Asked when no hello came in time: ({src, loaded, waitedMs}) => STILL_LOADING
-   * to keep waiting, a DIAGNOSIS cause, or undefined for the shared diagnosis.
+   * Asked when no hello came in time: ({src, loaded, waitedMs, frame,
+   * loadedAgain}) => STILL_LOADING to keep waiting, LOAD_AGAIN to load the frame
+   * once more (once until a hello), a DIAGNOSIS cause, or undefined for the
+   * shared diagnosis.
    */
   explainNoHello: PropTypes.func,
   /** When a wait counts as slow; the panel then shows `copy.slow`. Off without it. */

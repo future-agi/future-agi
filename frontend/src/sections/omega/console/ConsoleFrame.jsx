@@ -211,8 +211,9 @@ export default function ConsoleFrame({
         // "open it directly" link (an empty string turns it off).
         openHref=""
         noKeyTimeoutMs={CONSOLE_NO_KEY_TIMEOUT_MS}
-        // A slow line or a restarting server is a wait, not a broken
-        // installation: the panel says so and keeps going.
+        // A slow line or a busy server is a wait, not a broken installation:
+        // the panel says so and keeps going. A frame left with an error page
+        // is loaded once more.
         keyCheckTimeoutMs={CONSOLE_KEY_CHECK_TIMEOUT_MS}
         explainNoHello={explainConsoleNoHello}
         slowAfterMs={CONSOLE_SLOW_AFTER_MS}

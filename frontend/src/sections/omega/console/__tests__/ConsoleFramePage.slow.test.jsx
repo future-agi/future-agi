@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMBED_STATUS, HELLO_TIMEOUT_MS } from "src/sections/omega/embed";
 
 import ConsoleFramePage from "../ConsoleFramePage";
-import { CONSOLE_LOAD_LIMIT_MS } from "../console-answer";
+import { ASK_AGAIN_MS, CONSOLE_LOAD_LIMIT_MS } from "../console-answer";
 import {
   CONSOLE_KEY_CHECK_TIMEOUT_MS,
   CONSOLE_SLOW_AFTER_MS,
@@ -64,7 +64,17 @@ const open = () => {
 
 const frame = () => screen.getByTestId("omega-embed-frame");
 const pageState = () => screen.getByTestId("omega-tab-console").dataset.state;
-const load = () => act(() => fireEvent.load(frame()));
+const FOLDER = `${window.location.origin}/omega/console/`;
+const CONSOLE_PAGE = `<script src="${FOLDER}assets/console-1.js"></script><div id="root"></div>`;
+// The frame's load event, with what a browser would hold in the frame then.
+const load = (page = CONSOLE_PAGE) =>
+  act(() => {
+    Object.defineProperty(frame(), "contentDocument", {
+      configurable: true,
+      value: new DOMParser().parseFromString(page, "text/html"),
+    });
+    fireEvent.load(frame());
+  });
 const pass = (ms) => act(async () => vi.advanceTimersByTimeAsync(ms));
 const say = (data) =>
   act(async () => {
@@ -144,10 +154,46 @@ describe("ConsoleFramePage on a slow line", () => {
   ])("still says so within seconds for %s", async (_name, body, status) => {
     serving(body, status);
     open();
-    load();
-    await pass(HELLO_TIMEOUT_MS + 100);
+    load(body);
+    await pass(HELLO_TIMEOUT_MS + ASK_AGAIN_MS + 100);
     expect(pageState()).toBe(EMBED_STATUS.timeout);
     expect(screen.getByText(BROKEN)).toBeInTheDocument();
+  });
+
+  it("loads the frame once more by itself when the Console restarted as it loaded, and opens", async () => {
+    servingConsole();
+    open();
+    const first = frame();
+    load("<h1>502 Bad Gateway</h1>");
+    await pass(HELLO_TIMEOUT_MS + 100);
+    expect(frame()).not.toBe(first);
+    expect(pageState()).toBe(EMBED_STATUS.connecting);
+    expect(screen.queryByText(BROKEN)).toBeNull();
+
+    load();
+    await say(HELLO);
+    await say({ type: "embed.gate", state: "ready", doc: DOC });
+    expect(pageState()).toBe(EMBED_STATUS.connected);
+  });
+
+  it("loads the frame once more only once, and again after the person's own Try again", async () => {
+    servingConsole();
+    open();
+    load("<h1>Blocked</h1>");
+    await pass(HELLO_TIMEOUT_MS + 100);
+    const second = frame();
+    load("<h1>Blocked</h1>");
+    await pass(HELLO_TIMEOUT_MS + 100);
+    expect(frame()).toBe(second);
+    expect(pageState()).toBe(EMBED_STATUS.timeout);
+    expect(screen.getByText(BROKEN)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const third = frame();
+    load("<h1>Blocked</h1>");
+    await pass(HELLO_TIMEOUT_MS + 100);
+    expect(frame()).not.toBe(third);
+    expect(pageState()).toBe(EMBED_STATUS.connecting);
   });
 });
 

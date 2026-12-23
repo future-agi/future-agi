@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DIAGNOSIS, STILL_LOADING } from "src/sections/omega/embed";
+import { DIAGNOSIS, LOAD_AGAIN, STILL_LOADING } from "src/sections/omega/embed";
 
 import {
+  ASK_AGAIN_MS,
   CONSOLE_LOAD_LIMIT_MS,
   CONSOLE_UNSEEN_LIMIT_MS,
   consoleBuildUrl,
@@ -17,34 +18,98 @@ const answering = (body, init) =>
   vi.fn(async () => new Response(body, { status: 200, ...init }));
 const CONSOLE = JSON.stringify({ build: "0123456789ab" });
 
-const explain = (wait, fetchImpl) =>
-  explainConsoleNoHello(
-    { src: SAME, loaded: true, waitedMs: 6000, ...wait },
+const holding = (html) => ({
+  contentDocument: new DOMParser().parseFromString(html, "text/html"),
+});
+const SCRIPT = `<script src="${HERE}/omega/console/assets/console-1.js"></script>`;
+const CONSOLE_PAGE = holding(`${SCRIPT}<div id="root"></div>`);
+const FAILED_PAGE = holding(
+  `${SCRIPT}<div id="root"><main role="alert">Console cannot load.</main></div>`,
+);
+const ERROR_PAGE = holding("<h1>502 Bad Gateway</h1>");
+const OWN_PAGE = holding(
+  `<script src="${HERE}/assets/index-1.js"></script><div id="root"></div>`,
+);
+const BLOCKED = { contentDocument: null };
+
+const explain = async (wait, fetchImpl) => {
+  const answer = explainConsoleNoHello(
+    { src: SAME, loaded: true, waitedMs: 6000, frame: ERROR_PAGE, ...wait },
     { origin: HERE, fetchImpl },
   );
+  await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
+  return answer;
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("explainConsoleNoHello", () => {
-  it("keeps waiting for a frame that has no page yet, and asks nothing", async () => {
+  it("keeps waiting for a frame that has no page yet while a Console is served at the address", async () => {
     const fetchImpl = answering(CONSOLE);
-    expect(await explain({ loaded: false }, fetchImpl)).toBe(STILL_LOADING);
+    const wait = { loaded: false, frame: BLOCKED };
+    expect(await explain(wait, fetchImpl)).toBe(STILL_LOADING);
     expect(
       await explain(
-        { loaded: false, waitedMs: CONSOLE_LOAD_LIMIT_MS - 1 },
+        { ...wait, waitedMs: CONSOLE_LOAD_LIMIT_MS - 1 },
         fetchImpl,
       ),
     ).toBe(STILL_LOADING);
+    expect(
+      await explain({ ...wait, waitedMs: CONSOLE_LOAD_LIMIT_MS }, fetchImpl),
+    ).toBe(DIAGNOSIS.tooSlow);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe(`${HERE}/omega/console/build.json`);
+    expect(init).toMatchObject({
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  });
+
+  it("knows the Console's own page in the frame without asking, and names the slow line in the end", async () => {
+    const fetchImpl = answering("Unauthorized", { status: 401 });
+    const wait = { frame: CONSOLE_PAGE };
+    expect(await explain(wait, fetchImpl)).toBe(STILL_LOADING);
+    expect(
+      await explain({ ...wait, waitedMs: CONSOLE_LOAD_LIMIT_MS }, fetchImpl),
+    ).toBe(DIAGNOSIS.tooSlow);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("keeps waiting while a Console is served at the address, and names the slow line in the end", async () => {
+  it.each([
+    ["an error page", ERROR_PAGE],
+    ["this site's own page", OWN_PAGE],
+    ["a page the browser blocked", BLOCKED],
+  ])(
+    "loads the frame once more when it holds %s and the Console is there, then names the installation",
+    async (_name, frame) => {
+      const fetchImpl = answering(CONSOLE);
+      expect(await explain({ frame }, fetchImpl)).toBe(LOAD_AGAIN);
+      expect(
+        await explain({ frame, loadedAgain: true }, fetchImpl),
+      ).toBeUndefined();
+    },
+  );
+
+  it("loads the Console once more when its own page says it cannot load, then says it did not arrive", async () => {
     const fetchImpl = answering(CONSOLE);
-    expect(await explain({}, fetchImpl)).toBe(STILL_LOADING);
-    expect(await explain({ waitedMs: CONSOLE_LOAD_LIMIT_MS }, fetchImpl)).toBe(
+    const wait = { frame: FAILED_PAGE };
+    expect(await explain(wait, fetchImpl)).toBe(LOAD_AGAIN);
+    expect(await explain({ ...wait, loadedAgain: true }, fetchImpl)).toBe(
       DIAGNOSIS.tooSlow,
     );
-    const [url, init] = fetchImpl.mock.calls[0];
-    expect(url).toBe(`${HERE}/omega/console/build.json`);
-    expect(init).toMatchObject({ credentials: "omit", cache: "no-store" });
+  });
+
+  it("does not call the address broken for one lost question", async () => {
+    const fetchImpl = answering(CONSOLE).mockRejectedValueOnce(
+      new TypeError("Failed to fetch"),
+    );
+    expect(await explain({ loaded: false }, fetchImpl)).toBe(STILL_LOADING);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -60,26 +125,22 @@ describe("explainConsoleNoHello", () => {
     ],
   ])("leaves %s to the installation message at once", async (_name, answer) => {
     expect(await explain({}, answer)).toBeUndefined();
+    expect(await explain({ loaded: false }, answer)).toBeUndefined();
   });
 
   it("counts no answer in time as a slow line until the limit", async () => {
-    vi.useFakeTimers();
-    try {
-      const silent = vi.fn(
-        (_url, { signal }) =>
-          new Promise((_resolve, reject) => {
-            signal.addEventListener("abort", () => reject(signal.reason));
-          }),
-      );
-      const early = explain({}, silent);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(await early).toBe(STILL_LOADING);
-      const late = explain({ waitedMs: CONSOLE_LOAD_LIMIT_MS }, silent);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(await late).toBeUndefined();
-    } finally {
-      vi.useRealTimers();
-    }
+    const silent = vi.fn(
+      (_url, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }),
+    );
+    const early = explain({}, silent);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await early).toBe(STILL_LOADING);
+    const late = explain({ waitedMs: CONSOLE_LOAD_LIMIT_MS }, silent);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await late).toBeUndefined();
   });
 
   it("waits less for a Console on its own origin, whose answer it cannot read", async () => {
@@ -92,11 +153,18 @@ describe("explainConsoleNoHello", () => {
     expect(await explain({ src: OTHER }, opaque)).toBe(STILL_LOADING);
     expect(opaque).toHaveBeenCalledWith(
       "https://console.example.com/build.json",
-      expect.objectContaining({ mode: "no-cors" }),
+      expect.objectContaining({ mode: "no-cors", credentials: "omit" }),
     );
     expect(
       await explain({ src: OTHER, waitedMs: CONSOLE_UNSEEN_LIMIT_MS }, opaque),
     ).toBeUndefined();
+    // Without a page yet it is the line that is slow.
+    expect(
+      await explain(
+        { src: OTHER, loaded: false, waitedMs: CONSOLE_UNSEEN_LIMIT_MS },
+        opaque,
+      ),
+    ).toBe(STILL_LOADING);
   });
 
   it("leaves a Console on this computer to the shared diagnosis", async () => {

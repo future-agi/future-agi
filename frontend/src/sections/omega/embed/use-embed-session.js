@@ -14,6 +14,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { createEmbedBridge } from "./bridge";
 import {
   HELLO_TIMEOUT_MS,
+  LOAD_AGAIN,
   STILL_LOADING,
   diagnoseMissingHello,
 } from "./diagnosis";
@@ -90,6 +91,9 @@ export function useEmbedSession({
   const [attempt, setAttempt] = useState(0);
   // This attempt has been waiting for longer than slowAfterMs.
   const [slow, setSlow] = useState(false);
+  // The frame was loaded once more by itself (LOAD_AGAIN), and no hello came since.
+  const loadedAgain = useRef(false);
+  const startOver = useRef(() => {});
 
   const bridgeRef = useRef(null);
   const helloSeen = useRef(false);
@@ -178,7 +182,8 @@ export function useEmbedSession({
   // Waits helloTimeoutMs for a hello. None: find out why, then show the cause.
   // A surface's own `explainNoHello` is asked first: it can say that the page is
   // still loading (the wait goes on, and it is asked again after the same
-  // time), name the cause, or leave it to the shared diagnosis.
+  // time), have the frame loaded once more, name the cause, or leave it to the
+  // shared diagnosis.
   const waitForHello = useCallback(() => {
     cancelHelloWait();
     helloSeen.current = false;
@@ -196,14 +201,22 @@ export function useEmbedSession({
         src,
         loaded: frameLoaded.current,
         waitedMs: Date.now() - startedAt,
+        frame: frameRef.current,
+        loadedAgain: loadedAgain.current,
       });
       if (over()) return;
       if (cause === STILL_LOADING) {
         timer = setTimeout(look, timeoutMs);
         return;
       }
-      if (!cause) setStatus(EMBED_STATUS.diagnosing);
-      const result = cause
+      if (cause === LOAD_AGAIN && !loadedAgain.current) {
+        loadedAgain.current = true;
+        startOver.current();
+        return;
+      }
+      const named = cause && cause !== LOAD_AGAIN;
+      if (!named) setStatus(EMBED_STATUS.diagnosing);
+      const result = named
         ? { cause }
         : await diagnoseMissingHello({ src, probePath: probe });
       if (over()) return;
@@ -215,7 +228,7 @@ export function useEmbedSession({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cancelHelloWait]);
+  }, [cancelHelloWait, frameRef]);
 
   // The bridge lives as long as the frame's origin does.
   useEffect(() => {
@@ -254,6 +267,7 @@ export function useEmbedSession({
         switch (event.kind) {
           case "hello":
             helloSeen.current = true;
+            loadedAgain.current = false;
             break;
           case GATE_EVENT.document:
             // A new document (requireDoc): what the old one was handed or
@@ -396,7 +410,7 @@ export function useEmbedSession({
   }, [attempt, waiting, slowAfterMs]);
 
   // Reloads the frame and starts a fresh handshake and timer.
-  const retry = useCallback(() => {
+  const reload = useCallback(() => {
     clearNoKeyTimer();
     // A new frame element: its document has not loaded yet.
     frameLoaded.current = false;
@@ -411,6 +425,12 @@ export function useEmbedSession({
     setStatus(EMBED_STATUS.connecting);
     setAttempt((n) => n + 1);
   }, [clearNoKeyTimer]);
+  startOver.current = reload;
+  // The person's own retry: the frame may load itself once more again.
+  const retry = useCallback(() => {
+    loadedAgain.current = false;
+    reload();
+  }, [reload]);
 
   return { status, diagnosis, attempt, slow, retry, onFrameLoad };
 }
