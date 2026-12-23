@@ -960,8 +960,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
         except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
             raise
-        except Exception:
-            logger.warning("monitor_threshold_preview_failed")
+        except Exception:  # noqa: BLE001 - request boundary; return sanitized 500
+            logger.exception("monitor_threshold_preview_failed")
             return self._gm.internal_server_error_response("Failed to preview monitor")
 
     @validated_request(
