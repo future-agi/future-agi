@@ -15,6 +15,7 @@ while Redis is down, the org's ManagedCreditAccount row in Postgres.
 from __future__ import annotations
 
 import os
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, Protocol
@@ -190,6 +191,15 @@ _V2_VOICE_ADMISSION_DIMENSION = "rl_environment_model_usd"
 _V2_VOICE_ADMISSION_ESTIMATE_USD_PER_CALL = 0.01
 
 
+def _v2_catalog(pv2: Any) -> Any:
+    """The billing catalog, by the path that Cloud V2's admission uses too. The
+    catalog's cache holds one path, so with another spelling of the same file
+    every check would read it anew."""
+    from django.conf import settings
+
+    return pv2.load_catalog(getattr(settings, "BILLING_CONFIG_PATH", None))
+
+
 def _is_v2_voice_per_minute_retired() -> bool:
     """Return True when Cloud Pricing V2 has retired per-minute ``voice_sim_minutes``."""
     try:
@@ -205,7 +215,7 @@ def _is_v2_voice_per_minute_retired() -> bool:
     if "voice_sim_minutes" in retired:
         return True
     try:
-        cat = pv2.load_catalog()
+        cat = _v2_catalog(pv2)
     except Exception:  # noqa: BLE001 - treat unreadable catalog conservatively
         return False
     usage_rates = getattr(cat, "usage_rates", None)
@@ -246,7 +256,7 @@ def _resolve_v2_call_type_fallback(
         return None
 
     try:
-        cat = pv2.load_catalog()
+        cat = _v2_catalog(pv2)
     except Exception:  # noqa: BLE001 - fall back to unknown-event handling
         return None
 
@@ -335,6 +345,18 @@ def _configured_free_allowance(config: Any, dimension: str, plan: str) -> Any:
     return config.get_free_allowance(dimension, plan)
 
 
+def _is_of_an_earlier_month(flag: Any) -> bool:
+    """A pause flag holds the month it belongs to (YYYY-MM) and ends with it. Late
+    usage of a closed month can leave one behind."""
+    if isinstance(flag, (bytes, bytearray)):
+        flag = flag.decode(errors="ignore")
+    return (
+        isinstance(flag, str)
+        and re.fullmatch(r"\d{4}-\d{2}", flag) is not None
+        and flag < _get_current_period()
+    )
+
+
 def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
     """Read the EE budget flag on every admission; an unreadable flag is not an allow."""
     try:
@@ -347,6 +369,8 @@ def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
             reason="Budget status is unavailable. Retry when the check is restored.",
             dimension=scope,
         )
+    if _is_of_an_earlier_month(paused):
+        return None
     if paused and isinstance(paused, (str, bytes, bytearray, int, bool)):
         return CheckResult(
             allowed=False,
