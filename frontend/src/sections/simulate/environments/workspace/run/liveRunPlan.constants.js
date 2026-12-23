@@ -166,6 +166,14 @@ const formatDurationValue = (seconds) => {
   return `${roundedSeconds} sec`;
 };
 
+/**
+ * @typedef {object} ExecutionLimits
+ * @property {number | string | null} [callTimeoutSeconds] The contract types every agent setting as text; a limit sent as text isn't shown.
+ * @property {number | null} [maxTurns]
+ * @property {number | null} [jobMaxDurationSeconds]
+ */
+
+/** @param {ExecutionLimits} [limits] */
 export const formatExecutionLimits = ({
   callTimeoutSeconds = null,
   maxTurns = null,

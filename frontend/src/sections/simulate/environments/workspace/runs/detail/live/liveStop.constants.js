@@ -55,8 +55,6 @@ const NON_STOP_LIVE_RUN_STATUSES = new Set([
   LIVE_RUN_STATUS.FAILED,
 ]);
 
-
-
 export const LIVE_STOP_COPY = Object.freeze({
   stopButtonAriaLabel: "Stop simulation",
   stoppingLabel: "Stopping…",
@@ -158,6 +156,10 @@ export function resolveStopBannerVariant(runStatus, stop, variant) {
     : LIVE_STOP_BANNER_VARIANT.LIVE;
 }
 
+/**
+ * @param {import("src/generated/api-contracts/api.schemas").RunStopApi | null | undefined} stop
+ * @param {{ runStatus?: string | null, voice?: boolean, variant?: string | null }} [context]
+ */
 export function resolveStopBannerModel(
   stop,
   { runStatus = null, voice = false, variant = null } = {},
