@@ -185,8 +185,15 @@ ScenarioMediaPreview.propTypes = {
   title: PropTypes.string,
 };
 
-export function ScenarioMaterializationCard({ materializationSpec }) {
-  const summary = getMaterializationSummary(materializationSpec);
+export function ScenarioMaterializationCard({
+  materializationSpec,
+  heldOut = false,
+  split = "",
+}) {
+  const summary = getMaterializationSummary(materializationSpec, {
+    heldOut,
+    split,
+  });
   if (!summary) return null;
 
   const metaParts = [
@@ -263,4 +270,6 @@ export function ScenarioMaterializationCard({ materializationSpec }) {
 
 ScenarioMaterializationCard.propTypes = {
   materializationSpec: PropTypes.object,
+  heldOut: PropTypes.bool,
+  split: PropTypes.string,
 };

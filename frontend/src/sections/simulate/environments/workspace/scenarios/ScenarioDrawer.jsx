@@ -729,6 +729,8 @@ function ScenarioSheet({
       {materializationSpec && (
         <ScenarioMaterializationCard
           materializationSpec={materializationSpec}
+          heldOut={isTestSplit}
+          split={row?.split}
         />
       )}
       {envId && row.scenarioKey && (

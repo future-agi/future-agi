@@ -328,10 +328,11 @@ export default function ScenarioEditor({
       keywordsEditable ||
       draft.keywords,
   );
+  const isTestSplit = isHeldOutTestSplit(row);
   const materializationSummary = getMaterializationSummary(
     getScenarioMaterialization(row),
+    { heldOut: isTestSplit, split: row?.split },
   );
-  const isTestSplit = isHeldOutTestSplit(row);
   const handleRefineMutationsInChat = () => {
     const scenarioLabel = base?.name || row.name || "this scenario";
     injectComposerScaffold(

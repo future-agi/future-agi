@@ -10271,10 +10271,9 @@ class HostedHarnessGateway:
         )
 
         bind_authoring_key(job, simulator_env, attempt=attempt, lease=capability.lease)
-        from simulate.services.harness_designs import design_launch_for
+        from simulate.services.harness_designs import design_tts_env_and_egress
 
-        design = design_launch_for(job)
-        design_env = dict(design.env) if (design is not None and design.env) else {}
+        design_env, _design_tts_hosts = design_tts_env_and_egress(job)
         cache_attempt_redaction_values(
             attempt.id,
             (
@@ -10440,28 +10439,47 @@ class HostedHarnessGateway:
                         .values_list("sequence", flat=True)
                         .first()
                     )
-                    waiting.update(
-                        state=HostedHarnessConversationMessage.State.COMPLETED,
-                        updated_at=timezone.now(),
+                    has_streaming = locked_chat.messages.filter(
+                        role=HostedHarnessConversationMessage.Role.ASSISTANT,
+                        state=HostedHarnessConversationMessage.State.STREAMING,
+                    ).exists()
+                    target_state = (
+                        HostedHarnessConversation.State.RETIRED
+                        if locked_chat.state
+                        == HostedHarnessConversation.State.RETIRED
+                        else HostedHarnessConversation.State.COLD
                     )
-                    settle_interrupted_turn(locked_chat)
-                    if (
+                    needs_chat_update = (
                         max_seq is not None
-                        and max_seq > locked_chat.command_acked_through
-                    ):
-                        locked_chat.command_acked_through = max_seq
-                    locked_chat.active_invocation_id = None
-                    locked_chat.blocking_input = None
-                    locked_chat.state = HostedHarnessConversation.State.COLD
-                    locked_chat.save(
-                        update_fields=[
-                            "command_acked_through",
-                            "active_invocation_id",
-                            "blocking_input",
-                            "state",
-                            "updated_at",
-                        ]
+                        or locked_chat.active_invocation_id is not None
+                        or locked_chat.blocking_input is not None
+                        or locked_chat.state != target_state
                     )
+                    if max_seq is not None:
+                        waiting.update(
+                            state=HostedHarnessConversationMessage.State.COMPLETED,
+                            updated_at=timezone.now(),
+                        )
+                    if has_streaming:
+                        settle_interrupted_turn(locked_chat)
+                    if needs_chat_update:
+                        if (
+                            max_seq is not None
+                            and max_seq > locked_chat.command_acked_through
+                        ):
+                            locked_chat.command_acked_through = max_seq
+                        locked_chat.active_invocation_id = None
+                        locked_chat.blocking_input = None
+                        locked_chat.state = target_state
+                        locked_chat.save(
+                            update_fields=[
+                                "command_acked_through",
+                                "active_invocation_id",
+                                "blocking_input",
+                                "state",
+                                "updated_at",
+                            ]
+                        )
             if retired_ref:
                 self._retire_deleted_or_handoff(conversation.id, retired_ref)
             return None
@@ -11197,12 +11215,12 @@ class HostedHarnessGateway:
             allowed_domains = _normalize_egress_domains(
                 [*allowed_domains, *url_gym.authoring_egress(job)]
             )
-        from simulate.services.harness_designs import design_launch_for
+        from simulate.services.harness_designs import design_tts_env_and_egress
 
-        chat_design = design_launch_for(job)
-        if chat_design is not None and chat_design.egress_hosts:
+        chat_tts_env, chat_tts_hosts = design_tts_env_and_egress(job)
+        if chat_tts_hosts:
             allowed_domains = _normalize_egress_domains(
-                [*allowed_domains, *chat_design.egress_hosts]
+                [*allowed_domains, *chat_tts_hosts]
             )
         allowed_domains = _validate_resolved_egress_domains(
             allowed_domains,
@@ -11441,8 +11459,8 @@ class HostedHarnessGateway:
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
             chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
-            if chat_design is not None and chat_design.env:
-                for env_key, env_val in chat_design.env:
+            if chat_tts_env:
+                for env_key, env_val in chat_tts_env.items():
                     chat_exports[str(env_key)] = str(env_val)
             if overlay is not None:
                 chat_exports["PYTHONPATH"] = "/work/alk-src"

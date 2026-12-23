@@ -38,6 +38,7 @@ from minio.error import S3Error
 from simulate.constants.harness_environment import (
     ADAPTATION_APPROVAL_PREFIX,
     ADAPTATION_APPROVALS,
+    SYNTHETIC_MODALITIES,
 )
 from simulate.constants.hosted_harness import PROVIDER_IMPORT_CONNECTORS
 from simulate.models import (
@@ -101,6 +102,18 @@ BENCHMARK_PROOF_ENGINES: frozenset[str] = frozenset(
         "benchmark_grader_parity",
         "bench_oracle_nop_contrast",
     }
+)
+_MATERIALIZED_CONFIG = "materialization_config.json"
+_MATERIALIZED_PRIVATE_GT_DIR = "private/ground_truth"
+_MATERIALIZED_PROOF_GATES: tuple[str, ...] = (
+    "materialized",
+    "ground_truth_digest",
+    "inv2_isolated",
+    "media_digest",
+    "quality_passed",
+)
+_MATERIALIZED_RUNTIME_ENGINES: frozenset[str] = frozenset(
+    {"materialization", "materialized"}
 )
 # A release's world snapshot, and the table its configurable policy lives in (contract §2.1).
 WORLD = "world"
@@ -790,6 +803,151 @@ def _extract_bench_splits(
     return normalized
 
 
+def _extract_materialized_splits(suite_dir: Path) -> dict[str, str] | None:
+    """Read, unwrap, and validate ``splits.json`` for a materialized suite release.
+
+    ALK's ``dump_splits`` writes ``{"rule": ..., "splits": {key: "train"|"test"}}``;
+    unwrapping persists the clean ``{key: "train"|"test"}`` map required by
+    ``harness_release_locks`` and ``ready_splits``.
+    """
+    from simulate.models.harness_versioning import TaskSplit
+
+    splits_path = suite_dir / "splits.json"
+    if not splits_path.is_file():
+        return None
+    doc = _read_object(suite_dir, "splits.json")
+    raw_splits = doc.get("splits") if "splits" in doc else doc
+    if not isinstance(raw_splits, Mapping) or not raw_splits:
+        raise _error(
+            "release_invalid",
+            "materialized suite splits.json must be a non-empty mapping of scenario keys to train or test",
+        )
+    valid_splits = (TaskSplit.TRAIN, TaskSplit.TEST)
+    normalized: dict[str, str] = {}
+    for key, val in raw_splits.items():
+        if not isinstance(key, str) or not key.strip() or val not in valid_splits:
+            raise _error(
+                "release_invalid",
+                "materialized suite splits.json must map non-empty scenario keys to train or test",
+            )
+        normalized[key] = str(val)
+    return normalized
+
+
+def _require_materialized_proof(
+    suite_dir: Path,
+    suite: Mapping[str, Any],
+    proofs_doc: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Fail-closed proof check for sealed materialized synthetic-modality suites.
+
+    Mirrors ALK ``fi.alk.harness.releases._require_materialized_proof``:
+    1. ``materialization_config.json`` is a valid JSON object naming a supported
+       synthetic modality in ``SYNTHETIC_MODALITIES``.
+    2. ``suite["scenarios"]`` is a non-empty list of scenario entry dicts.
+    3. ``proofs.json`` has ``runtime`` either omitted/null or an object with
+       ``runtime.engine in {"materialization", "materialized"}``.
+    4. ``proofs.json["scenarios"]`` is an object where every scenario has
+       ``holds is True`` and all five fail-closed gates strictly ``True``.
+    5. INV-2 filesystem check: ``private/ground_truth/<key>.json`` exists as a
+       regular non-symlink file and no stray ``ground_truth.json`` sits under
+       the scenario folder.
+    """
+    suite_name = str(suite.get("name") or "suite")
+    config_path = suite_dir / _MATERIALIZED_CONFIG
+    if config_path.is_symlink() or not config_path.is_file():
+        raise _error(
+            "release_invalid",
+            f"{suite_name} is missing {_MATERIALIZED_CONFIG}",
+        )
+    config = _read_object(suite_dir, _MATERIALIZED_CONFIG)
+    modality = str(config.get("modality") or "").strip().lower()
+    if modality not in SYNTHETIC_MODALITIES:
+        raise _error(
+            "release_invalid",
+            f"{suite_name}: unsupported materialization modality {modality!r}",
+        )
+    scenarios = suite.get("scenarios")
+    if (
+        not isinstance(scenarios, list)
+        or not scenarios
+        or not all(
+            isinstance(entry, Mapping)
+            and isinstance(entry.get("key"), str)
+            and bool(entry["key"].strip())
+            for entry in scenarios
+        )
+    ):
+        raise _error(
+            "release_invalid",
+            f"{suite_name}: materialized suite must declare a non-empty list of scenario objects",
+        )
+
+    runtime = proofs_doc.get("runtime")
+    if runtime is not None:
+        if not isinstance(runtime, Mapping):
+            raise _error(
+                "release_invalid",
+                f"{suite_name}: proofs.json runtime must be an object or null",
+            )
+        engine = str(runtime.get("engine") or "").strip().lower()
+        if engine not in _MATERIALIZED_RUNTIME_ENGINES:
+            raise _error(
+                "suite_runtime_unproved",
+                f"{suite_name}: materialized suite has unexpected runtime proof engine "
+                f"{runtime.get('engine')!r}",
+            )
+
+    scenarios_proof = proofs_doc.get("scenarios")
+    if not isinstance(scenarios_proof, Mapping):
+        raise _error(
+            "release_invalid",
+            f"{suite_name}: proofs.json scenarios must be an object",
+        )
+
+    for entry in scenarios:
+        key = str(entry["key"])
+        rec = scenarios_proof.get(key)
+        if not isinstance(rec, Mapping) or rec.get("holds") is not True:
+            raise _error(
+                "suite_runtime_unproved",
+                f"{suite_name}: materialized scenario {key!r} proof does not hold",
+            )
+        gates = rec.get("gates")
+        if not isinstance(gates, Mapping):
+            raise _error(
+                "suite_runtime_unproved",
+                f"{suite_name}: materialized scenario {key!r} is missing proof gates",
+            )
+        missing_gates = [
+            gate for gate in _MATERIALIZED_PROOF_GATES if gates.get(gate) is not True
+        ]
+        if missing_gates:
+            raise _error(
+                "suite_runtime_unproved",
+                f"{suite_name}: materialized scenario {key!r} failed proof gates: "
+                + ", ".join(missing_gates),
+            )
+        private_gt = suite_dir / _MATERIALIZED_PRIVATE_GT_DIR / f"{key}.json"
+        if private_gt.is_symlink() or not private_gt.is_file():
+            raise _error(
+                "suite_runtime_unproved",
+                f"{suite_name}: private sealed ground truth missing for {key!r}",
+            )
+        folder = scenario_folder(entry)
+        stray_gt = (
+            suite_dir / folder / "ground_truth.json"
+            if folder
+            else suite_dir / "ground_truth.json"
+        )
+        if stray_gt.exists() or stray_gt.is_symlink():
+            raise _error(
+                "suite_runtime_unproved",
+                f"{suite_name}: INV-2 violation: unisolated ground_truth.json in {folder or '.'}",
+            )
+    return config
+
+
 def _checked_suite(
     suite_dir: Path,
     environment_digest: str,
@@ -857,33 +1015,20 @@ def _checked_suite(
                 f"{suite['name']} has no passing benchmark grader parity proof",
             )
     else:
-        is_materialized = (suite_dir / "materialization_config.json").is_file()
-        scenarios_proof = proofs_doc.get("scenarios") or {}
-        materialized_proved = bool(
-            is_materialized
-            and suite["scenarios"]
-            and all(
-                isinstance(scenarios_proof.get(entry["key"]), dict)
-                and scenarios_proof[entry["key"]].get("holds") is True
-                and isinstance(scenarios_proof[entry["key"]].get("gates"), dict)
-                and all(
-                    scenarios_proof[entry["key"]]["gates"].get(g) is True
-                    for g in (
-                        "materialized",
-                        "ground_truth_digest",
-                        "inv2_isolated",
-                        "media_digest",
-                        "quality_passed",
-                    )
-                )
-                for entry in suite["scenarios"]
-            )
-        )
-        if not materialized_proved:
-            runtime = proofs_doc.get("runtime") or {}
-            proved = runtime.get("scenarios") or {}
+        is_materialized = (suite_dir / _MATERIALIZED_CONFIG).is_file()
+        if is_materialized:
+            _require_materialized_proof(suite_dir, suite, proofs_doc)
+            _extract_materialized_splits(suite_dir)
+        else:
+            runtime = proofs_doc.get("runtime")
+            if not isinstance(runtime, Mapping):
+                runtime = {}
+            proved = runtime.get("scenarios")
+            if not isinstance(proved, Mapping):
+                proved = {}
             if runtime.get("engine") != RUNTIME_ENGINE or not all(
-                (proved.get(entry["key"]) or {}).get("holds")
+                isinstance(proved.get(entry["key"]), Mapping)
+                and proved[entry["key"]].get("holds")
                 for entry in suite["scenarios"]
             ):
                 raise _error(
@@ -895,6 +1040,12 @@ def _checked_suite(
     if is_bench and not suite["scenarios"] and not provision_path.is_file():
         return suite, []
     personas = _read_object(suite_dir, "provision.json").get("personas") or []
+    if not isinstance(personas, list) or not all(
+        isinstance(persona, Mapping) for persona in personas
+    ):
+        raise _error(
+            "release_invalid", "provision.json personas must be a list of objects"
+        )
     if [persona.get("scenario_key") for persona in personas] != [
         entry["key"] for entry in suite["scenarios"]
     ]:
@@ -931,10 +1082,10 @@ def _store_suite(
         splits_payload = {"blind": blind_handles}
     elif _has_bench_world_runtime(suite, environment.manifest):
         splits_payload = _extract_bench_splits(suite_dir, suite)
-    elif (suite_dir / "materialization_config.json").is_file() and (
+    elif (suite_dir / _MATERIALIZED_CONFIG).is_file() and (
         suite_dir / "splits.json"
     ).is_file():
-        splits_payload = _read_object(suite_dir, "splits.json")
+        splits_payload = _extract_materialized_splits(suite_dir)
     object_key = _key(organization, "suite", suite["digest"])
     _upload(object_key, _archive(suite_dir))
     return HarnessSuiteRelease.no_workspace_objects.create(

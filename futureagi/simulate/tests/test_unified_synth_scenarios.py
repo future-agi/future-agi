@@ -24,6 +24,7 @@ import json
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -34,9 +35,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     SYNTHETIC_MODALITIES,
-    SYNTHETIC_MODALITY_MULTIMODAL_VQA,
     SYNTHETIC_MODALITY_OCR_DOCUMENT,
-    SYNTHETIC_MODALITY_PROCEDURAL_SIM,
     SYNTHETIC_MODALITY_SPEECH_ASR,
 )
 from simulate.models import (
@@ -618,10 +617,7 @@ def test_index_suite_release_scenarios_materialized_all_modalities_and_media_art
     assert vqa_api_row["split"] == "test"
     vqa_spec = vqa_api_row["materialization_spec"]["spec"]
     assert "custom_html" not in vqa_spec
-    assert len(vqa_spec["qa_tasks"]) == 1
-    assert vqa_spec["qa_tasks"][0]["question"] == "What is Q3 margin percentage?"
-    assert "answer" not in vqa_spec["qa_tasks"][0]
-    assert "expected" not in vqa_spec["qa_tasks"][0]
+    assert "qa_tasks" not in vqa_spec
     assert "34.5" not in json.dumps(vqa_api_row)
 
     proc_api_row = harness_scenarios.scenario_row(
@@ -632,7 +628,7 @@ def test_index_suite_release_scenarios_materialized_all_modalities_and_media_art
     assert proc_api_row["media_kind"] == ""
     proc_spec = proc_api_row["materialization_spec"]["spec"]
     assert proc_spec["domain"] == "portsim"
-    assert proc_spec["closed_berths"] == [2, 3]
+    assert "closed_berths" not in proc_spec
     assert "optimal_value" not in proc_spec
     assert "optimal_certificate" not in proc_spec
     assert "142.5" not in json.dumps(proc_api_row)
@@ -658,6 +654,8 @@ def test_inv2_sanitize_materialization_spec_strips_document_field_overrides_and_
                     "target_field": "grand_total",
                     "original_value": 500.0,
                     "new_value": 450.0,
+                    "value": "$999",
+                    "corrected_text": "SECRET_CORRECTION",
                 },
                 {"op": "diagonal_stamp", "text": "VOID", "opacity": 0.7},
             ],
@@ -671,14 +669,99 @@ def test_inv2_sanitize_materialization_spec_strips_document_field_overrides_and_
     assert "field_overrides" not in spec
     assert "custom_html" not in spec
     assert spec["family"] == "invoice"
-    assert spec["mutations"][0] == {
-        "op": "handwritten_overwrite",
-        "target_field": "grand_total",
-    }
-    assert spec["mutations"][1]["op"] == "diagonal_stamp"
+    assert spec["mutations"] == [
+        {"op": "handwritten_overwrite"},
+        {"op": "diagonal_stamp"},
+    ]
     dumped = json.dumps(sanitized)
-    for leaked in ("07AABCT1234L1ZP", "52340", "450.0", "500.0", "data-gt"):
+    for leaked in (
+        "07AABCT1234L1ZP",
+        "52340",
+        "450.0",
+        "500.0",
+        "$999",
+        "SECRET_CORRECTION",
+        "VOID",
+        "grand_total",
+        "data-gt",
+    ):
         assert leaked not in dumped
+
+
+@pytest.mark.parametrize("held_out_split", ["test", "blind", "held_out"])
+def test_inv2_strict_display_allowlist_strips_arbitrary_secret_keys_and_mutation_values(
+    held_out_split: str,
+) -> None:
+    """P1-4 regression: strict allowlist blocks slot_overrides, data, extra, value, script."""
+    raw = {
+        "type": "utterance",
+        "domain": "banking_ivr",
+        "secret_top_level": "DO_NOT_LEAK_TOP",
+        "spec": {
+            "domain": "banking_ivr",
+            "language": "en",
+            "difficulty": "hard",
+            "acoustic_profile": "street_noise",
+            "script": "My DOB is 1990-02-01 and OTP is 4829",
+            "slot_overrides": {"dob": "1990-02-01"},
+            "data": {"ans": 42},
+            "extra": {"k": "v"},
+            "parameters": {"secret_param": "xyz"},
+            "written_form": "4829",
+            "field_overrides": {"account": "9999"},
+            "custom_html": "<b>secret</b>",
+            "mutations": [
+                {
+                    "op": "handwritten_overwrite",
+                    "name": "amt_override",
+                    "value": "$999",
+                    "corrected_text": "nine ninety nine",
+                    "new_value": "999",
+                    "text": "leaked_text",
+                }
+            ],
+            "perturbations": [
+                {"op": "street_horn_burst", "value": "secret_horn_val"},
+            ],
+        },
+    }
+    sanitized = harness_scenarios.sanitize_materialization_spec(
+        raw, split=held_out_split
+    )
+    assert sanitized == {
+        "type": "utterance",
+        "domain": "banking_ivr",
+        "spec": {
+            "domain": "banking_ivr",
+            "language": "en",
+            "difficulty": "hard",
+            "acoustic_profile": "street_noise",
+            "mutations": [{"op": "handwritten_overwrite", "name": "amt_override"}],
+            "perturbations": [{"op": "street_horn_burst"}],
+        },
+    }
+    dumped = json.dumps(sanitized)
+    for forbidden in (
+        "DO_NOT_LEAK_TOP",
+        "slot_overrides",
+        "1990-02-01",
+        "4829",
+        '"data"',
+        "42",
+        "extra",
+        "parameters",
+        "written_form",
+        "field_overrides",
+        "custom_html",
+        "$999",
+        "corrected_text",
+        "nine ninety nine",
+        "new_value",
+        "leaked_text",
+        "secret_horn_val",
+        '"script"',
+    ):
+        assert forbidden not in dumped
 
 
 @pytest.mark.django_db
@@ -847,24 +930,124 @@ def test_prebuilt_rl_corpora_contracts_preserved() -> None:
     assert not bad_byo.is_valid()
 
 
-def test_checked_suite_accepts_verified_materialized_proofs_and_rejects_failed_gate(
-    tmp_path: Path,
-) -> None:
-    suite_dir = tmp_path / "suite"
-    scen_dir = suite_dir / "scenarios" / "void_gst"
-    scen_dir.mkdir(parents=True)
-    scen_bytes = json.dumps({"key": "void_gst", "name": "Void GST"}).encode("utf-8")
-    (scen_dir / "scenario.json").write_bytes(scen_bytes)
+def _build_materialized_suite_dir(
+    suite_dir: Path,
+    *,
+    env_digest: str,
+    scenario_keys: tuple[str, ...] = ("void_gst",),
+    config_obj: Any = None,
+    proofs_obj: Any = None,
+    splits_obj: Any = None,
+    create_private_gt: bool = True,
+    create_stray_gt: bool = False,
+    manifest_scenarios_override: Any = None,
+    suite_name: str = "gst_unified",
+) -> dict[str, Any]:
+    """Create and seal a materialized suite directory on disk for proof/split tests."""
+    if suite_dir.exists():
+        import shutil
+
+        shutil.rmtree(suite_dir)
+    suite_dir.mkdir(parents=True)
+
+    scenario_entries = []
+    personas = []
+    for key in scenario_keys:
+        scen_dir = suite_dir / "scenarios" / key
+        scen_dir.mkdir(parents=True)
+        scen_bytes = json.dumps(
+            {"key": key, "name": f"Scenario {key}", "use_case": "ocr"}
+        ).encode("utf-8")
+        (scen_dir / "scenario.json").write_bytes(scen_bytes)
+        if create_private_gt:
+            gt_dir = suite_dir / "private" / "ground_truth"
+            gt_dir.mkdir(parents=True, exist_ok=True)
+            (gt_dir / f"{key}.json").write_text(
+                json.dumps({"key": key, "expected": {"status": "CANCELLED"}}),
+                encoding="utf-8",
+            )
+        if create_stray_gt:
+            (scen_dir / "ground_truth.json").write_text(
+                json.dumps({"leaked": True}), encoding="utf-8"
+            )
+        scenario_entries.append(
+            {
+                "key": key,
+                "origin": "authored",
+                "path": f"scenarios/{key}/scenario.json",
+                "sha256": hashlib.sha256(scen_bytes).hexdigest(),
+            }
+        )
+        personas.append({"scenario_key": key, "name": f"Extractor {key}"})
+
+    cfg = (
+        {"modality": "ocr_document", "domain": "invoice"}
+        if config_obj is None
+        else config_obj
+    )
     (suite_dir / "materialization_config.json").write_text(
-        json.dumps({"modality": "ocr_document", "domain": "invoice"}), encoding="utf-8"
+        json.dumps(cfg), encoding="utf-8"
     )
     (suite_dir / "provision.json").write_text(
-        json.dumps({"personas": [{"scenario_key": "void_gst", "name": "AP Extractor"}]}),
-        encoding="utf-8",
+        json.dumps({"personas": personas}), encoding="utf-8"
     )
-    (suite_dir / "splits.json").write_text(
-        json.dumps({"train": ["void_gst"], "test": []}), encoding="utf-8"
+    if splits_obj is not None:
+        (suite_dir / "splits.json").write_text(json.dumps(splits_obj), encoding="utf-8")
+
+    base_gates = {
+        "materialized": True,
+        "ground_truth_digest": True,
+        "inv2_isolated": True,
+        "media_digest": True,
+        "quality_passed": True,
+    }
+    proofs = (
+        {
+            "environment": env_digest,
+            "runtime": None,
+            "scenarios": {
+                key: {"holds": True, "gates": dict(base_gates)} for key in scenario_keys
+            },
+        }
+        if proofs_obj is None
+        else proofs_obj
     )
+    (suite_dir / "proofs.json").write_text(json.dumps(proofs), encoding="utf-8")
+
+    file_records = []
+    for fp in sorted(
+        p for p in suite_dir.rglob("*") if p.is_file() and p.name != "suite.json"
+    ):
+        raw = fp.read_bytes()
+        file_records.append(
+            {
+                "path": fp.relative_to(suite_dir).as_posix(),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "size": len(raw),
+            }
+        )
+    suite_manifest = {
+        "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
+        "name": suite_name,
+        "environment": {"digest": env_digest},
+        "scenarios": (
+            scenario_entries
+            if manifest_scenarios_override is None
+            else manifest_scenarios_override
+        ),
+        "files": file_records,
+    }
+    suite_manifest["digest"] = harness_releases._release_digest(suite_manifest)
+    (suite_dir / "suite.json").write_text(
+        json.dumps(suite_manifest), encoding="utf-8"
+    )
+    return suite_manifest
+
+
+def test_checked_suite_accepts_verified_materialized_proofs_and_rejects_bypasses(
+    tmp_path: Path,
+) -> None:
+    """P1-3 regression: Platform's materialized proof gate mirrors ALK fail-closed checks."""
     env_digest = "sha256:" + "a" * 64
     base_gates = {
         "materialized": True,
@@ -873,66 +1056,458 @@ def test_checked_suite_accepts_verified_materialized_proofs_and_rejects_failed_g
         "media_digest": True,
         "quality_passed": True,
     }
-    proofs = {
-        "environment": env_digest,
-        "runtime": None,
-        "scenarios": {"void_gst": {"holds": True, "gates": dict(base_gates)}},
-    }
-    def _seal_manifest(proofs_obj: dict) -> None:
-        (suite_dir / "proofs.json").write_text(json.dumps(proofs_obj), encoding="utf-8")
-        file_records = []
-        for fp in sorted(p for p in suite_dir.rglob("*") if p.is_file() and p.name != "suite.json"):
-            raw = fp.read_bytes()
-            file_records.append(
-                {
-                    "path": fp.relative_to(suite_dir).as_posix(),
-                    "sha256": hashlib.sha256(raw).hexdigest(),
-                    "size": len(raw),
-                }
-            )
-        suite_manifest = {
-            "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
-            "name": "gst_unified",
-            "environment": {"digest": env_digest},
-            "scenarios": [
-                {
-                    "key": "void_gst",
-                    "origin": "authored",
-                    "path": "scenarios/void_gst/scenario.json",
-                    "sha256": hashlib.sha256(scen_bytes).hexdigest(),
-                }
-            ],
-            "files": file_records,
-        }
-        suite_manifest["digest"] = harness_releases._release_digest(suite_manifest)
-        (suite_dir / "suite.json").write_text(json.dumps(suite_manifest), encoding="utf-8")
+    valid_splits = {"rule": "futureagi.split.v1", "splits": {"void_gst": "train"}}
 
-    _seal_manifest(proofs)
-
-    # 1. All 5 materialized gates true -> accepted without PostgreSQL runtime proof.
+    # 1. Valid materialized suite with runtime=None -> accepted.
+    suite_dir = tmp_path / "suite_ok"
+    _build_materialized_suite_dir(
+        suite_dir, env_digest=env_digest, splits_obj=valid_splits
+    )
     suite, personas = harness_releases._checked_suite(
-        suite_dir,
-        env_digest,
-        environment_manifest={"name": "gst_unified"},
+        suite_dir, env_digest, environment_manifest={"name": "gst_unified"}
     )
     assert suite["name"] == "gst_unified"
     assert len(personas) == 1
 
-    # 2. Fail-closed: if any materialized gate (e.g. inv2_isolated) is False -> rejected.
-    bad_proofs = {
-        "environment": env_digest,
-        "runtime": None,
-        "scenarios": {
-            "void_gst": {
-                "holds": True,
-                "gates": {**base_gates, "inv2_isolated": False},
-            }
+    # 2. Valid materialized suite with runtime={"engine": "materialization"} -> accepted.
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        splits_obj=valid_splits,
+        proofs_obj={
+            "environment": env_digest,
+            "runtime": {"engine": "materialization"},
+            "scenarios": {"void_gst": {"holds": True, "gates": dict(base_gates)}},
         },
+    )
+    suite, _ = harness_releases._checked_suite(
+        suite_dir, env_digest, environment_manifest={"name": "gst_unified"}
+    )
+    assert suite["name"] == "gst_unified"
+
+    # 3. Bypass: empty materialization_config.json {} -> release_invalid.
+    _build_materialized_suite_dir(
+        suite_dir, env_digest=env_digest, config_obj={}, splits_obj=valid_splits
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "release_invalid"
+
+    # 4. Bypass: bad modality -> release_invalid.
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        config_obj={"modality": "unsupported_video"},
+        splits_obj=valid_splits,
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "release_invalid"
+
+    # 5. Bypass: proofs.json scenarios is non-dict [1] -> release_invalid (NEVER AttributeError!).
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        splits_obj=valid_splits,
+        proofs_obj={"environment": env_digest, "runtime": None, "scenarios": [1]},
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "release_invalid"
+
+    # 6. Bypass: suite.json scenarios is [1] -> release_invalid (NEVER AttributeError!).
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        splits_obj=valid_splits,
+        manifest_scenarios_override=[1],
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "release_invalid"
+
+    # 7. Bypass: suite.json scenarios is empty [] -> release_invalid.
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        scenario_keys=(),
+        proofs_obj={"environment": env_digest, "runtime": None, "scenarios": {}},
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "release_invalid"
+
+    # 8. Bypass: wrong runtime engine -> suite_runtime_unproved.
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        splits_obj=valid_splits,
+        proofs_obj={
+            "environment": env_digest,
+            "runtime": {"engine": "fake_engine"},
+            "scenarios": {"void_gst": {"holds": True, "gates": dict(base_gates)}},
+        },
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "suite_runtime_unproved"
+
+    # 9. Bypass: missing private/ground_truth/<key>.json -> suite_runtime_unproved.
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        splits_obj=valid_splits,
+        create_private_gt=False,
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "suite_runtime_unproved"
+    assert "private sealed ground truth missing" in exc_info.value.message
+
+    # 10. Bypass: stray scenarios/<key>/ground_truth.json -> suite_runtime_unproved (INV-2).
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        splits_obj=valid_splits,
+        create_stray_gt=True,
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "suite_runtime_unproved"
+    assert "INV-2 violation" in exc_info.value.message
+
+    # 11. Bypass: missing/false proof gate (inv2_isolated=False) -> suite_runtime_unproved.
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_digest,
+        splits_obj=valid_splits,
+        proofs_obj={
+            "environment": env_digest,
+            "runtime": None,
+            "scenarios": {
+                "void_gst": {
+                    "holds": True,
+                    "gates": {**base_gates, "inv2_isolated": False},
+                }
+            },
+        },
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(suite_dir, env_digest)
+    assert exc_info.value.code == "suite_runtime_unproved"
+    assert "inv2_isolated" in exc_info.value.message
+
+
+@pytest.mark.django_db
+def test_store_suite_unwraps_alk_splits_envelope_and_enables_release_locking(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """P0-1 regression: _store_suite unwraps ALK's {"rule": ..., "splits": {...}} envelope
+    so harness_release_locks and ready_splits preserve held-out test splits."""
+    import uuid as _uuid
+
+    from simulate.services import harness_release_locks
+    from simulate.services.harness_versioning import locked_versions, ready_splits
+
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    (env_dir / "tools.json").write_text(json.dumps({"tools": []}), encoding="utf-8")
+    (env_dir / "policy.json").write_text(json.dumps({}), encoding="utf-8")
+    tools_raw = (env_dir / "tools.json").read_bytes()
+    policy_raw = (env_dir / "policy.json").read_bytes()
+    env_manifest = {
+        "schema_version": harness_releases.ENVIRONMENT_RELEASE_SCHEMA,
+        "name": f"mat_env_{uuid4().hex[:6]}",
+        "files": [
+            {
+                "path": "policy.json",
+                "sha256": hashlib.sha256(policy_raw).hexdigest(),
+                "size": len(policy_raw),
+            },
+            {
+                "path": "tools.json",
+                "sha256": hashlib.sha256(tools_raw).hexdigest(),
+                "size": len(tools_raw),
+            },
+        ],
     }
-    _seal_manifest(bad_proofs)
-    with pytest.raises(HostedHarnessError, match="no PostgreSQL proof"):
-        harness_releases._checked_suite(
-            suite_dir,
-            env_digest,
-            environment_manifest={"name": "gst_unified"},
+    env_manifest["digest"] = harness_releases._release_digest(env_manifest)
+    (env_dir / "release.json").write_text(json.dumps(env_manifest), encoding="utf-8")
+
+    # Need at least MIN_TEST_TASKS test tasks + 1 train task for lock_release.
+    n_test = locked_versions.MIN_TEST_TASKS
+    keys = ("train_0", *(f"test_{i}" for i in range(n_test)))
+    expected_splits = {"train_0": "train", **{f"test_{i}": "test" for i in range(n_test)}}
+    alk_splits_envelope = {
+        "rule": "futureagi.split.v1",
+        "splits": expected_splits,
+    }
+
+    suite_dir = tmp_path / "suite"
+    _build_materialized_suite_dir(
+        suite_dir,
+        env_digest=env_manifest["digest"],
+        scenario_keys=keys,
+        splits_obj=alk_splits_envelope,
+        suite_name=f"mat_suite_{uuid4().hex[:6]}",
+    )
+
+    stored_objects: dict[str, bytes] = {}
+    monkeypatch.setattr(
+        harness_releases,
+        "_upload",
+        lambda key, body: stored_objects.__setitem__(key, body),
+    )
+    monkeypatch.setattr(
+        harness_releases,
+        "_download",
+        lambda key: stored_objects[key],
+    )
+
+    env_release = harness_releases._store_environment(None, env_dir, env_manifest)
+    checked_suite, checked_personas = harness_releases._checked_suite(
+        suite_dir, env_manifest["digest"], environment_manifest=env_manifest
+    )
+    suite_release = harness_releases._store_suite(
+        None,
+        suite_dir,
+        checked_suite,
+        checked_personas,
+        env_release,
+    )
+
+    # 1. Stored splits is the clean unwrapped {key: "train"|"test"} map, NOT {"rule": ..., "splits": ...}!
+    assert suite_release.splits == expected_splits
+    assert "rule" not in suite_release.splits
+
+    # 2. ready_splits.release_splits and locked_versions._ready_plan preserve held-out test splits!
+    resolved = ready_splits.release_splits(suite_release)
+    assert resolved == expected_splits
+    tasks = [
+        locked_versions.Task(
+            scenario_id=_uuid.uuid5(_uuid.NAMESPACE_URL, key),
+            key=key,
+            category="ocr",
         )
+        for key in keys
+    ]
+    ready_line = locked_versions.ReadyLine(
+        release=suite_release,
+        splits=resolved,
+        keys=frozenset(keys),
+        comparable=True,
+        source_lock=None,
+    )
+    plan = locked_versions._ready_plan(tasks, {}, ready_line)
+    assert plan.train == 1
+    assert plan.test == n_test
+    assert {
+        task.key: plan.splits[task.scenario_id] for task in tasks
+    } == expected_splits
+
+    # 3. harness_release_locks.lock_release succeeds and preserves all held-out test splits!
+    monkeypatch.setattr(
+        harness_release_locks, "_verified_tasks", lambda _suite, _files: tasks
+    )
+    lock = harness_release_locks.lock_release(suite_release)
+    assert lock.document["splits"] == expected_splits
+    assert lock.document["train"] == 1
+    assert lock.document["test"] == n_test
+
+    # 4. Malformed splits.json (e.g. non-train/test values) fails closed in _checked_suite!
+    bad_suite_dir = tmp_path / "suite_bad_splits"
+    _build_materialized_suite_dir(
+        bad_suite_dir,
+        env_digest=env_manifest["digest"],
+        scenario_keys=("train_0",),
+        splits_obj={"train": ["train_0"], "test": []},
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases._checked_suite(bad_suite_dir, env_manifest["digest"])
+    assert exc_info.value.code == "release_invalid"
+
+
+@pytest.mark.django_db
+def test_design_tts_env_and_egress_skips_archives_and_checkpoints(monkeypatch) -> None:
+    """P1-12 regression: lightweight TTS helper resolves env/egress without touching checkpoints/archives."""
+    for var in (
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
+        "VERTEX_PROJECT_ID",
+        "VERTEX_TTS_ACCESS_TOKEN",
+        "GOOGLE_CLOUD_TTS_ACCESS_TOKEN",
+        "GOOGLE_CLOUD_TTS_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(harness_designs, "_mint_vertex_tts_access_token", lambda: None)
+    monkeypatch.setenv("CARTESIA_API_KEY", "cartesia-lightweight-key")
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    speech_job = _make_design_job(org, modality=SYNTHETIC_MODALITY_SPEECH_ASR)
+    # Attach a missing resume_from checkpoint & template reference to prove
+    # design_tts_env_and_egress never downloads archives or fails on missing checkpoints.
+    speech_job.payload["metadata"]["design"]["resume_from"] = str(uuid4())
+    speech_job.payload["metadata"]["design"]["template"] = {
+        "environment": "sha256:" + "1" * 64,
+        "suite": "sha256:" + "2" * 64,
+    }
+    speech_job.save(update_fields=["payload", "updated_at"])
+
+    # Full design_launch_for would fail/touch archives; lightweight helper succeeds cleanly!
+    monkeypatch.setattr(
+        harness_designs,
+        "_release_archives",
+        MagicMock(side_effect=AssertionError("must not download template archives")),
+    )
+    env, hosts = harness_designs.design_tts_env_and_egress(speech_job)
+    assert env == {"CARTESIA_API_KEY": "cartesia-lightweight-key"}
+    assert hosts == ["api.cartesia.ai"]
+
+    # Non-speech design returns empty env/hosts.
+    ocr_job = _make_design_job(org, modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    assert harness_designs.design_tts_env_and_egress(ocr_job) == ({}, [])
+
+    # Both gateway chat launch methods (attempt-attached & cold-resume) use the
+    # lightweight helper and never invoke full design_launch_for().
+    import inspect
+
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+
+    for method_name in ("_start_chat_in_sandbox", "_start_chat_sandbox"):
+        src = inspect.getsource(getattr(HostedHarnessGateway, method_name))
+        assert "design_tts_env_and_egress" in src
+        assert "design_launch_for" not in src
+
+
+@pytest.mark.django_db
+def test_terminal_design_ensure_conversation_runtime_is_idempotent_and_preserves_retired(
+    monkeypatch,
+) -> None:
+    """P2-8 regression: terminal-design settlement in ensure_conversation_runtime is strictly
+    idempotent (zero DB writes once settled) and NEVER flips RETIRED back to COLD."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.models.hosted_harness import (
+        HostedHarnessConversation,
+        HostedHarnessConversationMessage,
+    )
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_design_job(org, modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.save(update_fields=["state", "updated_at"])
+
+    conversation, _ = HostedHarnessConversation.no_workspace_objects.update_or_create(
+        job=job,
+        defaults={
+            "organization": org,
+            "state": HostedHarnessConversation.State.RESPONDING,
+            "active_invocation_id": uuid4(),
+            "blocking_input": {"source": "chat"},
+        },
+    )
+    user_cmd = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        role=HostedHarnessConversationMessage.Role.USER,
+        sequence=1,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        content="finish design",
+    )
+    assistant_reply = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        role=HostedHarnessConversationMessage.Role.ASSISTANT,
+        sequence=2,
+        state=HostedHarnessConversationMessage.State.STREAMING,
+        content="working...",
+    )
+
+    gateway = HostedHarnessGateway(require_provider=False)
+
+    # 1. First call settles unacked command + streaming reply and moves RESPONDING -> COLD.
+    assert (
+        gateway.ensure_conversation_runtime(
+            job,
+            conversation=conversation,
+            endpoint_base_url="https://api.example.test",
+        )
+        is None
+    )
+    conversation.refresh_from_db()
+    user_cmd.refresh_from_db()
+    assistant_reply.refresh_from_db()
+    assert conversation.state == HostedHarnessConversation.State.COLD
+    assert conversation.command_acked_through == 1
+    assert conversation.active_invocation_id is None
+    assert conversation.blocking_input is None
+    assert user_cmd.state == HostedHarnessConversationMessage.State.COMPLETED
+    assert assistant_reply.state == HostedHarnessConversationMessage.State.FAILED
+    settled_updated_at = conversation.updated_at
+
+    # 2. Second call on already-settled COLD conversation performs ZERO DB writes.
+    with CaptureQueriesContext(connection) as ctx:
+        assert (
+            gateway.ensure_conversation_runtime(
+                job,
+                conversation=conversation,
+                endpoint_base_url="https://api.example.test",
+            )
+            is None
+        )
+    write_sqls = [
+        q["sql"]
+        for q in ctx.captured_queries
+        if q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+    ]
+    assert write_sqls == []
+    conversation.refresh_from_db()
+    assert conversation.state == HostedHarnessConversation.State.COLD
+    assert conversation.updated_at == settled_updated_at
+
+    # 3. Clean RETIRED conversation stays RETIRED (NEVER flipped to COLD) with ZERO DB writes.
+    conversation.state = HostedHarnessConversation.State.RETIRED
+    conversation.save(update_fields=["state", "updated_at"])
+    retired_updated_at = conversation.updated_at
+    with CaptureQueriesContext(connection) as ctx:
+        assert (
+            gateway.ensure_conversation_runtime(
+                job,
+                conversation=conversation,
+                endpoint_base_url="https://api.example.test",
+            )
+            is None
+        )
+    write_sqls = [
+        q["sql"]
+        for q in ctx.captured_queries
+        if q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+    ]
+    assert write_sqls == []
+    conversation.refresh_from_db()
+    assert conversation.state == HostedHarnessConversation.State.RETIRED
+    assert conversation.updated_at == retired_updated_at
+
+    # 4. RETIRED conversation with a leftover unacked command settles it AND stays RETIRED.
+    leftover_cmd = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        role=HostedHarnessConversationMessage.Role.USER,
+        sequence=3,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        content="stray",
+    )
+    assert (
+        gateway.ensure_conversation_runtime(
+            job,
+            conversation=conversation,
+            endpoint_base_url="https://api.example.test",
+        )
+        is None
+    )
+    conversation.refresh_from_db()
+    leftover_cmd.refresh_from_db()
+    assert conversation.state == HostedHarnessConversation.State.RETIRED
+    assert conversation.command_acked_through == 3
+    assert leftover_cmd.state == HostedHarnessConversationMessage.State.COMPLETED

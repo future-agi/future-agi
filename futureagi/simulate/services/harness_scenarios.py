@@ -58,56 +58,35 @@ _ALWAYS_STRIPPED_SPEC_KEYS: frozenset[str] = frozenset(
         "password",
     }
 )
-_TEST_SPLIT_FORBIDDEN_SPEC_KEYS: frozenset[str] = frozenset(
+# Strict display-key allowlist for held-out (test/blind/held_out) materialization specs.
+# Any key outside these allowlists is dropped so new answer/override/payload fields can
+# never leak ground truth on held-out splits (INV-2).
+_HELD_OUT_TOP_LEVEL_KEYS: frozenset[str] = frozenset({"type", "domain", "spec"})
+_HELD_OUT_SPEC_DISPLAY_KEYS: frozenset[str] = frozenset(
     {
-        "field_overrides",
-        "written_form",
-        "spoken_form",
-        "transcript",
-        "gold_transcript",
-        "reference_transcript",
-        "reference",
-        "reference_text",
-        "reference_json",
-        "reference_fields",
-        "ground_truth",
-        "ground_truth_text",
-        "ground_truth_fields",
-        "gt",
-        "gt_text",
-        "expected",
-        "expected_text",
-        "expected_value",
-        "expected_values",
-        "expected_fields",
-        "expected_answer",
-        "expected_answers",
-        "expected_output",
-        "answer",
-        "answers",
-        "answer_key",
-        "target",
-        "target_text",
-        "optimal_solution",
-        "optimal_value",
-        "optimal_certificate",
-        "solution",
-        "certificate",
-        "check",
-        "check_code",
-        "custom_html",
-        "raw_html",
-        "html",
-        "new_value",
-        "original_value",
-        "override_value",
-        "corrected_value",
-        "replacement_value",
+        "domain",
+        "family",
+        "template",
+        "layout",
+        "document_type",
+        "theme",
+        "viewport",
+        "scan_profile",
+        "acoustic_profile",
+        "perturb_profile",
+        "difficulty",
+        "language",
+        "languages",
+        "script",
     }
 )
-_UTTERANCE_TEST_FORBIDDEN_KEYS: frozenset[str] = frozenset(
-    {"text", "utterance", "script", "prompt_text"}
+# On speech/utterance specs, ``script`` may carry spoken transcript text.
+_HELD_OUT_UTTERANCE_EXCLUDED_DISPLAY_KEYS: frozenset[str] = frozenset({"script"})
+_HELD_OUT_MUTATION_LIST_KEYS: frozenset[str] = frozenset(
+    {"mutations", "perturbations", "acoustic_mutations", "visual_mutations"}
 )
+_HELD_OUT_MUTATION_ENTRY_KEYS: tuple[str, ...] = ("op", "name")
+_HELD_OUT_VIEWPORT_KEYS: frozenset[str] = frozenset({"width", "height", "scale", "dpi"})
 
 if TYPE_CHECKING:
     from simulate.services.harness_actor_rules import ActorRecord
@@ -791,57 +770,134 @@ def _effective_scenario_split(row: HostedHarnessScenario) -> str:
     return ""
 
 
+def _sanitize_held_out_mutation_entry(item: Any) -> dict[str, str] | str | None:
+    if isinstance(item, str):
+        cleaned = item.strip()
+        return cleaned or None
+    if not isinstance(item, Mapping):
+        return None
+    out: dict[str, str] = {}
+    for key in _HELD_OUT_MUTATION_ENTRY_KEYS:
+        val = item.get(key)
+        if isinstance(val, str) and val.strip():
+            out[key] = val.strip()
+    return out or None
+
+
+def _sanitize_held_out_inner_spec(
+    inner: Mapping[str, Any], *, is_utterance: bool
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for raw_k, raw_v in inner.items():
+        k = str(raw_k)
+        k_lower = k.lower()
+        if k_lower in _ALWAYS_STRIPPED_SPEC_KEYS or isinstance(
+            raw_v, (bytes, bytearray, memoryview)
+        ):
+            continue
+        if k_lower in _HELD_OUT_MUTATION_LIST_KEYS:
+            if isinstance(raw_v, list):
+                cleaned_items = [
+                    cleaned
+                    for item in raw_v
+                    if (cleaned := _sanitize_held_out_mutation_entry(item)) is not None
+                ]
+                out[k] = cleaned_items
+            continue
+        if k_lower not in _HELD_OUT_SPEC_DISPLAY_KEYS:
+            continue
+        if is_utterance and k_lower in _HELD_OUT_UTTERANCE_EXCLUDED_DISPLAY_KEYS:
+            continue
+        if k_lower == "languages":
+            if isinstance(raw_v, list):
+                langs = [s.strip() for s in raw_v if isinstance(s, str) and s.strip()]
+                if langs:
+                    out[k] = langs
+            elif isinstance(raw_v, str) and raw_v.strip():
+                out[k] = raw_v.strip()
+            continue
+        if k_lower == "viewport":
+            if isinstance(raw_v, str) and raw_v.strip():
+                out[k] = raw_v.strip()
+            elif isinstance(raw_v, Mapping):
+                vp = {
+                    str(vk): vv
+                    for vk, vv in raw_v.items()
+                    if str(vk).lower() in _HELD_OUT_VIEWPORT_KEYS
+                    and isinstance(vv, (int, float))
+                    and not isinstance(vv, bool)
+                }
+                if vp:
+                    out[k] = vp
+            continue
+        if isinstance(raw_v, (str, int, float, bool)):
+            out[k] = raw_v
+    return out
+
+
 def sanitize_materialization_spec(
     spec: Any, *, split: str | None = None
 ) -> dict[str, Any] | None:
     """Return a JSON-safe copy of ``materialization_spec`` enforcing INV-2.
 
-    For held-out splits (``test``, ``blind``, ``held_out``), strips all ground-truth
-    fields (``field_overrides``, ``written_form``, ``qa_tasks[*].answer``, ``expected``,
-    ``ground_truth``, ``custom_html``, ``check``, overwrite values, and utterance
-    transcript text) so ZERO test-split ground truth leaks in Scenarios API or Drawer.
+    For held-out splits (``test``, ``blind``, ``held_out``), applies a strict
+    display-key allowlist so ZERO ground-truth overrides, answers, transcript
+    text, custom HTML, or arbitrary mutation payload values can ever leak in
+    the Scenarios API or Drawer.
     """
     if not isinstance(spec, Mapping) or not spec:
         return None
 
-    is_held_out = _normalize_split(split) in _HELD_OUT_SPLITS
+    effective_split = _normalize_split(split)
+    if not effective_split:
+        effective_split = _normalize_split(spec.get("split"))
+        if not effective_split and isinstance(spec.get("spec"), Mapping):
+            effective_split = _normalize_split(spec["spec"].get("split"))
+    is_held_out = effective_split in _HELD_OUT_SPLITS
     spec_type = str(spec.get("type") or "").strip().lower()
 
-    def _clean(value: Any, *, in_utterance_spec: bool = False) -> Any:
+    if is_held_out:
+        out: dict[str, Any] = {}
+        for raw_k, raw_v in spec.items():
+            k = str(raw_k)
+            k_lower = k.lower()
+            if k_lower not in _HELD_OUT_TOP_LEVEL_KEYS:
+                continue
+            if k_lower == "spec":
+                if isinstance(raw_v, Mapping):
+                    inner_type = str(raw_v.get("type") or "").strip().lower()
+                    out[k] = _sanitize_held_out_inner_spec(
+                        raw_v,
+                        is_utterance=(
+                            spec_type == "utterance" or inner_type == "utterance"
+                        ),
+                    )
+            elif isinstance(raw_v, str) and raw_v.strip():
+                out[k] = raw_v.strip()
+        return out or None
+
+    def _clean(value: Any) -> Any:
         if isinstance(value, (bytes, bytearray, memoryview)):
             return None
         if isinstance(value, Mapping):
-            out: dict[str, Any] = {}
-            node_type = str(value.get("type") or "").strip().lower()
-            is_utt_here = in_utterance_spec or node_type == "utterance"
+            out_map: dict[str, Any] = {}
             for raw_k, raw_v in value.items():
                 k = str(raw_k)
-                k_lower = k.lower()
-                if k_lower in _ALWAYS_STRIPPED_SPEC_KEYS:
+                if k.lower() in _ALWAYS_STRIPPED_SPEC_KEYS:
                     continue
                 if isinstance(raw_v, (bytes, bytearray, memoryview)):
                     continue
-                if is_held_out and k_lower in _TEST_SPLIT_FORBIDDEN_SPEC_KEYS:
-                    continue
-                if (
-                    is_held_out
-                    and is_utt_here
-                    and k_lower in _UTTERANCE_TEST_FORBIDDEN_KEYS
-                ):
-                    continue
-                # Mutation entries are not utterance transcripts; keep stamp labels intact.
-                child_is_utt = is_utt_here and k_lower != "mutations"
-                out[k] = _clean(raw_v, in_utterance_spec=child_is_utt)
-            return out
+                out_map[k] = _clean(raw_v)
+            return out_map
         if isinstance(value, list):
             return [
-                _clean(item, in_utterance_spec=in_utterance_spec)
+                _clean(item)
                 for item in value
                 if not isinstance(item, (bytes, bytearray, memoryview))
             ]
         return copy.deepcopy(value)
 
-    cleaned = _clean(spec, in_utterance_spec=(spec_type == "utterance"))
+    cleaned = _clean(spec)
     return cleaned if isinstance(cleaned, dict) else None
 
 

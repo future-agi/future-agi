@@ -69,7 +69,8 @@ def test_dockerfiles_bind_mount_and_run_shared_alk_redirect_check() -> None:
             )
     dev_text = DEV_DOCKERFILE.read_text(encoding="utf-8")
     assert (
-        '/opt/alk-venv/bin/python -c "import ortools, highspy, fi.alk.synth.hosted"'
+        '/opt/alk-venv/bin/python -c '
+        '"import ortools, highspy, fi.alk.synth.materialize, fi.alk.harness.design.materialization"'
         in dev_text
     )
 

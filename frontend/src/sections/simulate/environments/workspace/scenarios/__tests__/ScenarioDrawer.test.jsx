@@ -493,18 +493,25 @@ describe("ScenarioDrawer media preview, mutations, and held-out split", () => {
           mutations: [
             { op: "diagonal_stamp", text: "VOID", color: "#cc0000" },
             { op: "torn_corner" },
-            { op: "handwritten_overwrite" },
+            {
+              op: "handwritten_overwrite",
+              value: "$999",
+              corrected_text: "SECRET_CORRECTION",
+            },
             { op: "office_scan" },
           ],
         },
       },
     });
 
-    // Held-out test split banner (INV-2 UX) and zero leakage of field_overrides
+    // Held-out test split banner (INV-2 UX) and zero leakage of field_overrides or mutation values
     expect(screen.getByTestId("scenario-heldout-banner")).toHaveTextContent(
       "Held-out test split — ground-truth reference is hidden",
     );
     expect(container.textContent).not.toContain("SECRET_GSTIN_DO_NOT_LEAK");
+    expect(container.textContent).not.toContain("$999");
+    expect(container.textContent).not.toContain("SECRET_CORRECTION");
+    expect(container.textContent).not.toContain("diagonal_stamp: VOID");
 
     // Inline image preview + click-to-zoom modal
     const img = screen.getByTestId("scenario-drawer-image");
@@ -523,12 +530,12 @@ describe("ScenarioDrawer media preview, mutations, and held-out split", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Close zoom preview" }));
 
-    // Edge-case mutation chips
+    // Edge-case mutation chips on held-out test split show operator labels ONLY
     const chips = screen
       .getAllByTestId("scenario-mutation-chip")
       .map((el) => el.textContent);
     expect(chips).toEqual([
-      "diagonal_stamp: VOID",
+      "diagonal_stamp",
       "torn_corner",
       "handwritten_overwrite",
       "office_scan",

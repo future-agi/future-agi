@@ -85,7 +85,7 @@ export function getScenarioMaterialization(row) {
   return isPlainRecord(raw) ? raw : null;
 }
 
-export function formatMutationChip(entry) {
+export function formatMutationChip(entry, options = {}) {
   if (typeof entry === "string") {
     return entry.trim();
   }
@@ -97,13 +97,19 @@ export function formatMutationChip(entry) {
   ).trim();
   if (!op) return "";
 
+  const isHeldOut =
+    Boolean(options?.heldOut) ||
+    isHeldOutTestSplit({ split: options?.split });
+  if (isHeldOut) {
+    return op;
+  }
+
   const qualifierRaw =
     entry.text ??
     entry.profile ??
     entry.target_field ??
     entry.label ??
-    entry.mode ??
-    entry.value;
+    entry.mode;
   if (
     (typeof qualifierRaw === "string" && qualifierRaw.trim()) ||
     (typeof qualifierRaw === "number" && Number.isFinite(qualifierRaw))
@@ -116,7 +122,7 @@ export function formatMutationChip(entry) {
   return op;
 }
 
-export function extractMutationChips(materializationSpec) {
+export function extractMutationChips(materializationSpec, options = {}) {
   if (!isPlainRecord(materializationSpec)) return [];
   const spec = isPlainRecord(materializationSpec.spec)
     ? materializationSpec.spec
@@ -124,6 +130,7 @@ export function extractMutationChips(materializationSpec) {
 
   const rawLists = [
     spec.mutations,
+    spec.perturbations,
     spec.acoustic_mutations,
     spec.visual_mutations,
   ];
@@ -140,7 +147,7 @@ export function extractMutationChips(materializationSpec) {
   for (const list of rawLists) {
     if (!Array.isArray(list)) continue;
     for (const item of list) {
-      addChip(formatMutationChip(item));
+      addChip(formatMutationChip(item, options));
     }
   }
 
@@ -155,7 +162,7 @@ export function extractMutationChips(materializationSpec) {
   return chips;
 }
 
-export function getMaterializationSummary(materializationSpec) {
+export function getMaterializationSummary(materializationSpec, options = {}) {
   if (!isPlainRecord(materializationSpec)) return null;
   const type =
     typeof materializationSpec.type === "string"
@@ -173,7 +180,7 @@ export function getMaterializationSummary(materializationSpec) {
     : typeof spec.language === "string" && spec.language.trim()
       ? [spec.language.trim()]
       : [];
-  const mutations = extractMutationChips(materializationSpec);
+  const mutations = extractMutationChips(materializationSpec, options);
 
   if (
     !type &&

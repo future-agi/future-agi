@@ -890,6 +890,26 @@ def platform_tts_env_and_egress(
     return {}, []
 
 
+def design_tts_env_and_egress(
+    job: HostedHarnessJob,
+) -> tuple[dict[str, str], list[str]]:
+    """Lightweight TTS env + egress resolver for speech_asr design jobs.
+
+    Unlike ``design_launch_for``, this never downloads source snapshots, template
+    archives, document bundles, container images, or resume checkpoints.
+    """
+    design = design_of(job)
+    if design is None:
+        return {}, []
+    if str(design.get("modality") or "").strip() != SYNTHETIC_MODALITY_SPEECH_ASR:
+        return {}, []
+    synth_cfg = design.get("synthesis")
+    raw_tts_backend = (
+        synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None
+    )
+    return platform_tts_env_and_egress(str(raw_tts_backend or "auto"))
+
+
 def design_output_dir_for(job: HostedHarnessJob) -> str:
     """Return the sandbox output directory for ``job`` (unified across all modalities)."""
     return DESIGN_OUTPUT
@@ -1061,16 +1081,7 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
         uploads.append(
             ("/work/authoring.tar.gz", restorable_design_checkpoint(checkpoint))
         )
-    tts_env: dict[str, str] = {}
-    tts_hosts: list[str] = []
-    if str(design.get("modality") or "").strip() == SYNTHETIC_MODALITY_SPEECH_ASR:
-        synth_cfg = design.get("synthesis")
-        raw_tts_backend = (
-            synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None
-        )
-        tts_env, tts_hosts = platform_tts_env_and_egress(
-            str(raw_tts_backend or "auto")
-        )
+    tts_env, tts_hosts = design_tts_env_and_egress(job)
     return DesignLaunch(
         uploads=tuple(uploads),
         prepare_command=" && ".join(prepare) or "true",
