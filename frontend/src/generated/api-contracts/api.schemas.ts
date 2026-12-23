@@ -5780,6 +5780,8 @@ export interface GatewayConfigPatchRequestApi {
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
   managed_models?: GatewayConfigPatchRequestApiManagedModels;
+  /** @minimum 1 */
+  expected_version?: number;
   /** @maxLength 500 */
   change_description?: string;
 }

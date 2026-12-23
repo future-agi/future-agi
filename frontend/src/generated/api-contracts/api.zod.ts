@@ -9798,6 +9798,7 @@ export const AgentccGatewaysUpdateConfigBody = zod.object({
   managed_models: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .optional(),
+  expected_version: zod.number().min(1).optional(),
   change_description: zod
     .string()
     .max(agentccGatewaysUpdateConfigBodyChangeDescriptionMax)
