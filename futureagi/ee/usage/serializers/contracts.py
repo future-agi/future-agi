@@ -972,7 +972,7 @@ class UsageBudgetSerializer(serializers.Serializer):
 
 class UsageBudgetScopeSerializer(serializers.Serializer):
     value = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
     unit = serializers.CharField(help_text='Unit of the limit; "USD" is money.')
     actions = serializers.ListField(
         child=serializers.ChoiceField(choices=("notify", "warn", "pause"))
