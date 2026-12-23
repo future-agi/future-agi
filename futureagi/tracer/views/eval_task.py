@@ -246,9 +246,7 @@ class _BoundedEvalTaskListQuerySerializer(EvalTaskListQuerySerializer):
         min_value=1,
         max_value=_EVAL_TASK_ROOT_MAX_PAGE_SIZE,
     )
-    source_type = serializers.ChoiceField(
-        choices=[SOURCE_TYPE_DATASET], required=False
-    )
+    source_type = serializers.ChoiceField(choices=[SOURCE_TYPE_DATASET], required=False)
 
 
 class _BoundedEvalTaskListWithProjectNameQuerySerializer(

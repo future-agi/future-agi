@@ -460,9 +460,7 @@ def test_list_rows_carry_the_saved_sampling_policy(
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_list_eval_tasks_source_type_dataset(
-    auth_client, project, custom_eval_config
-):
+def test_list_eval_tasks_source_type_dataset(auth_client, project, custom_eval_config):
     """list_eval_tasks?source_type=dataset returns only non-continuous dataset tasks."""
     _tasks(
         project,

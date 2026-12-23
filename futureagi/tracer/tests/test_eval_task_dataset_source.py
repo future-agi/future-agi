@@ -565,9 +565,7 @@ def test_attach_to_existing_dataset_task_still_works(
 ):
     from tracer.models.eval_task import EvalTask
 
-    first_dataset = _seed_dataset_with_rows(
-        organization, workspace, name="Dataset One"
-    )
+    first_dataset = _seed_dataset_with_rows(organization, workspace, name="Dataset One")
     second_dataset = _seed_dataset_with_rows(
         organization, workspace, name="Dataset Two"
     )
