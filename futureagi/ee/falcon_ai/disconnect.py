@@ -72,11 +72,23 @@ def capture_mcp_revocation(connector):
         if not use_basic_auth and secret:
             data["client_secret"] = secret
         with guarded_httpx_client(timeout=HTTP_TIMEOUT) as client:
-            stream_kwargs = {"data": data, "headers": headers}
             if use_basic_auth:
-                stream_kwargs["auth"] = (client_id, secret)
-            with client.stream("POST", endpoint, **stream_kwargs) as response:
-                status_code = response.status_code
+                with client.stream(
+                    "POST",
+                    endpoint,
+                    data=data,
+                    headers=headers,
+                    auth=(client_id, secret),
+                ) as response:
+                    status_code = response.status_code
+            else:
+                with client.stream(
+                    "POST",
+                    endpoint,
+                    data=data,
+                    headers=headers,
+                ) as response:
+                    status_code = response.status_code
         # RFC 7009 succeeds even for an already-invalid token. Do not read,
         # parse, or log the body: a provider can echo tokens or stream an
         # unbounded response there, including on failure.
