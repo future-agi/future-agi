@@ -600,7 +600,8 @@ def test_child_only_trace_does_not_enable_foreground_score(
 
         delete_ch_spans([sid], project_ids=[project.pk])
         clear_owned_falcon_redis_state(
-            org_ids=[project.organization_id], trace_ids=[tid]
+            org_ids=[project.organization_id],
+            project_trace_pairs=[(project.pk, tid)],
         )
 
 
