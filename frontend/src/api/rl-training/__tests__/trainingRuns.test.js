@@ -174,59 +174,59 @@ describe("training runs adapters", () => {
     expect(result.current.data).toBeUndefined();
   });
 
-  it("groups ready rows under ready:<id> and routes ready hooks to rl-ui/ready/", async () => {
-    const suiteId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    const readyId = `ready:${suiteId}`;
-    const grouped = workspaceRunsFromApi({
+  it("groups ready rows and routes ready hooks to rl-ui/ready/", async () => {
+    const sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const rid = `ready:${sid}`;
+    const u = (p) => `/simulate/api/rl-ui/ready/${sid}/${p}`;
+    const run = {
+      run_ref: "tr_r1",
+      kind: "labelled",
+      trains: "model",
+      name: "ppo",
+      state: "finished",
+    };
+    const { groups } = workspaceRunsFromApi({
       count: 1,
       results: [
         {
           environment_id: null,
-          suite_release_id: suiteId,
+          suite_release_id: sid,
           environment_name: "Retail",
           active_lock: null,
-          run: {
-            run_ref: "tr_r1",
-            kind: "labelled",
-            trains: "model",
-            name: "retail-ppo-1",
-            state: "finished",
-          },
+          run,
         },
       ],
     });
-    expect(grouped.groups[0]).toMatchObject({
-      environmentId: readyId,
-      suiteReleaseId: suiteId,
+    expect(groups[0]).toMatchObject({
+      environmentId: rid,
+      suiteReleaseId: sid,
       isReady: true,
       environmentName: "Retail",
     });
-
-    axios.get.mockReset().mockResolvedValue({
-      data: { count: 0, named_count: 0, results: [] },
-    });
-    const client = new QueryClient();
+    axios.get
+      .mockReset()
+      .mockResolvedValue({ data: { count: 0, named_count: 0, results: [] } });
     const wrapper = ({ children }) =>
-      createElement(QueryClientProvider, { client }, children);
-    renderHook(() => useTrainingRuns(readyId), { wrapper });
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        children,
+      );
+    renderHook(() => useTrainingRuns(rid), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(
-        `/simulate/api/rl-ui/ready/${suiteId}/runs/`,
-        { params: { page: 1, page_size: 10 } },
-      ),
+      expect(axios.get).toHaveBeenCalledWith(u("runs/"), {
+        params: { page: 1, page_size: 10 },
+      }),
     );
-    renderHook(() => useTrainingRun(readyId, "tr_r1"), { wrapper });
+    renderHook(() => useTrainingRun(rid, "tr_r1"), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(
-        `/simulate/api/rl-ui/ready/${suiteId}/runs/tr_r1/`,
-      ),
+      expect(axios.get).toHaveBeenCalledWith(u("runs/tr_r1/")),
     );
-    renderHook(() => useCompare(readyId, ["tr_r1", "tr_r2"]), { wrapper });
+    renderHook(() => useCompare(rid, ["tr_r1", "tr_r2"]), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(
-        `/simulate/api/rl-ui/ready/${suiteId}/compare/`,
-        { params: { runs: "tr_r1,tr_r2" } },
-      ),
+      expect(axios.get).toHaveBeenCalledWith(u("compare/"), {
+        params: { runs: "tr_r1,tr_r2" },
+      }),
     );
   });
 });

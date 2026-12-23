@@ -27,13 +27,7 @@ const WORKSPACE_RUNS = '/simulate/api/rl-ui/workspace/runs/';
 const PAGE_SIZE = 10;
 
 // futureagi/simulate/serializers/rl_ui.py RlUiWorkspaceRunRowSerializer.
-interface RunRow {
-  environment_id: string | null;
-  suite_release_id: string | null;
-  environment_name: string;
-  active_lock: unknown;
-  run: unknown;
-}
+interface RunRow { environment_id: string | null; suite_release_id: string | null; environment_name: string; active_lock: unknown; run: unknown }
 interface RunPage { count: number; results: RunRow[] }
 
 const isRunsRead = (response: Response) =>
@@ -86,11 +80,7 @@ test(
     const runs = await actor.api.get<RunPage>(WORKSPACE_RUNS, { page: 1, page_size: PAGE_SIZE });
     await testInfo.attach('workspace-runs', { contentType: 'application/json', body: JSON.stringify(runs) });
     expect(runs.results.filter((row) => row.environment_id === environment.environmentId)).toEqual([{
-      environment_id: environment.environmentId,
-      suite_release_id: null,
-      environment_name: name,
-      active_lock: null,
-      run: null,
+      environment_id: environment.environmentId, suite_release_id: null, environment_name: name, active_lock: null, run: null,
     }]);
 
     await test.step('sign in through the sign-in page', async () => {

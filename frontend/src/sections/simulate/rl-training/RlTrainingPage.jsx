@@ -29,7 +29,6 @@ const PAGE_SIZES = [10, 25, 50];
 function ReadyTrainingView({ readyId, stateName }) {
   const [rlActions, setRlActions] = useState(null);
   const envId = `${READY_RL_PREFIX}${readyId}`;
-  // Shares the page-1 cache entry with RlTrainingView for direct loads.
   const readyRuns = useTrainingRuns(envId, { enabled: !stateName });
   const envName =
     stateName ||

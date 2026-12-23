@@ -108,21 +108,18 @@ describe("run detail reads", () => {
     expect(attempt.hasLog).toBeNull();
   });
 
-  it("reads ready release attempts and detail via ready:<id> prefix", async () => {
-    const suiteId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    const readyId = `ready:${suiteId}`;
-    renderHook(() => useRunAttempts(readyId, "tr_r1"), { wrapper });
+  it("routes ready attempts and detail to rl-ui/ready/", async () => {
+    const sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const u = (p) => `/simulate/api/rl-ui/ready/${sid}/${p}`;
+    renderHook(() => useRunAttempts(`ready:${sid}`, "tr_r1"), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(
-        `/simulate/api/rl-ui/ready/${suiteId}/attempts/`,
-        { params: { run: "tr_r1", page: 1, page_size: 50 } },
-      ),
+      expect(axios.get).toHaveBeenCalledWith(u("attempts/"), {
+        params: { run: "tr_r1", page: 1, page_size: 50 },
+      }),
     );
-    renderHook(() => useAttempt(readyId, "s_1"), { wrapper });
+    renderHook(() => useAttempt(`ready:${sid}`, "s_1"), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(
-        `/simulate/api/rl-ui/ready/${suiteId}/attempts/s_1/`,
-      ),
+      expect(axios.get).toHaveBeenCalledWith(u("attempts/s_1/")),
     );
   });
 });

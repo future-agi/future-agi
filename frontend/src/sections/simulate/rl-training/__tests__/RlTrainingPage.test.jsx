@@ -155,12 +155,12 @@ describe("RlTrainingPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent("?pageSize=25");
   });
 
-  it("renders ready environment runs and routes clicks to ?ready= URLs", async () => {
-    const suiteId = "11111111-2222-3333-4444-5555555555aa";
+  it("renders ready runs, routes clicks to ?ready=, and reads title on cold load", async () => {
+    const sid = "11111111-2222-3333-4444-5555555555aa";
     read.current = ok([
       {
         environment_id: null,
-        suite_release_id: suiteId,
+        suite_release_id: sid,
         environment_name: "Retail",
         active_lock: null,
         run: {
@@ -171,29 +171,27 @@ describe("RlTrainingPage", () => {
         },
       },
     ]);
-    renderPage();
+    const first = renderPage();
     expect(screen.getByRole("link", { name: "Retail" })).toHaveAttribute(
       "href",
-      `/dashboard/simulate/rl-training?ready=${suiteId}`,
+      `/dashboard/simulate/rl-training?ready=${sid}`,
     );
     expect(screen.getByText("Ready")).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("row", { name: "Open retail-ppo-1" }),
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      `/dashboard/simulate/rl-training?ready=${suiteId}&rlRun=tr_ready-1`,
+      `/dashboard/simulate/rl-training?ready=${sid}&rlRun=tr_ready-1`,
     );
     expect(screen.getByTestId("rl-training-view-stub")).toHaveTextContent(
-      `ready:${suiteId}|Retail`,
+      `ready:${sid}|Retail`,
     );
-  });
+    first.unmount();
 
-  it("reads the ready title from useTrainingRuns on direct load without fetching workspace/runs", () => {
-    const suiteId = "11111111-2222-3333-4444-5555555555aa";
     read.readyRuns = { data: { environmentName: "Retail", results: [] } };
-    renderPage(`/dashboard/simulate/rl-training?ready=${suiteId}`);
+    renderPage(`/dashboard/simulate/rl-training?ready=${sid}`);
     expect(screen.getByTestId("rl-training-view-stub")).toHaveTextContent(
-      `ready:${suiteId}|Retail`,
+      `ready:${sid}|Retail`,
     );
     expect(read.args.at(-1)).toMatchObject({ enabled: false });
   });

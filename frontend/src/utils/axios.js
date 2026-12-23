@@ -684,12 +684,6 @@ const withQuery = (path, params) => {
   return queryString ? `${path}?${queryString}` : path;
 };
 
-export const READY_RL_PREFIX = "ready:";
-export const isReadyEnvId = (id) =>
-  typeof id === "string" && id.startsWith(READY_RL_PREFIX);
-export const readyReleaseId = (id) =>
-  isReadyEnvId(id) ? id.slice(READY_RL_PREFIX.length) : null;
-
 export const endpoints = {
   getStarted: {
     getTabs: apiPath("/accounts/first-checks/"),
@@ -3759,14 +3753,6 @@ export const endpoints = {
     poll: apiPath("/tracer/imagine-analysis/"),
   },
 };
-
-Object.entries(endpoints.rlTrainingReady).forEach(([key, readyFn]) => {
-  const envFn = endpoints.rlTraining[key];
-  endpoints.rlTraining[key] = (id, ...rest) =>
-    isReadyEnvId(id)
-      ? readyFn(readyReleaseId(id), ...rest)
-      : envFn(id, ...rest);
-});
 
 // One shared, contracted projection for page, detail and cohort evidence.
 export function traceSkillsEndpoint() {

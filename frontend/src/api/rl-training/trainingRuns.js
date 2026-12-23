@@ -1,13 +1,17 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import axios, {
-  READY_RL_PREFIX,
-  endpoints,
-  isReadyEnvId,
-} from "src/utils/axios";
+import axios, { endpoints } from "src/utils/axios";
 import { rlTrainingKeys } from "./keys";
 import { useRlAccess } from "./rlAccess";
 
-export { READY_RL_PREFIX, isReadyEnvId };
+export const READY_RL_PREFIX = "ready:";
+export const isReadyEnvId = (id) =>
+  typeof id === "string" && id.startsWith(READY_RL_PREFIX);
+export const readyReleaseId = (id) =>
+  isReadyEnvId(id) ? id.slice(READY_RL_PREFIX.length) : null;
+export const rlTrainingUrl = (key, id, ...rest) =>
+  isReadyEnvId(id)
+    ? endpoints.rlTrainingReady[key](readyReleaseId(id), ...rest)
+    : endpoints.rlTraining[key](id, ...rest);
 
 // runs/, runs/<run_ref>/ and compare/ (rl_ui_runs.py). Rates are
 // 0-1. A run_ref (tr_, hr_, or "untagged") is opaque here: it is only sent back.
@@ -206,7 +210,7 @@ export const useTrainingRuns = (
       lock === null
         ? NO_RUNS
         : (
-            await axios.get(endpoints.rlTraining.runs(envId), {
+            await axios.get(rlTrainingUrl("runs", envId), {
               params: {
                 page,
                 page_size: pageSize,
@@ -233,7 +237,7 @@ export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.run(envId, runRef),
     queryFn: async () =>
-      (await axios.get(endpoints.rlTraining.run(envId, runRef))).data,
+      (await axios.get(rlTrainingUrl("run", envId, runRef))).data,
     select: runDetailFromApi,
     enabled: Boolean(envId && runRef) && enabled,
     meta: { errorHandled: true },
@@ -261,7 +265,7 @@ export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
     queryKey: rlTrainingKeys.compare(envId, refs),
     queryFn: async () =>
       (
-        await axios.get(endpoints.rlTraining.compare(envId), {
+        await axios.get(rlTrainingUrl("compare", envId), {
           params: { runs: refs.join(",") },
         })
       ).data,
