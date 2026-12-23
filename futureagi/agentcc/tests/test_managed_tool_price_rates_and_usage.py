@@ -3,11 +3,13 @@ and managed tool usage/settings APIs (tenant isolation, permissions, pagination)
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.management import call_command
@@ -32,7 +34,7 @@ from agentcc.models.managed_tool_price_rate import (
     micros_to_usd,
     usd_to_micros,
 )
-from agentcc.services import managed_tool_usage
+from agentcc.services import config_push, managed_tool_usage
 from agentcc.services.managed_tool_price_rates import (
     load_rates_from_json_source,
     resolve_managed_tool_price_rate,
@@ -424,6 +426,169 @@ def test_managed_tool_settings_permissions_updates_and_isolation():
         format="json",
     )
     assert cross.status_code == 404
+
+
+def _active_config(org: Organization) -> AgentccOrgConfig:
+    return AgentccOrgConfig.no_workspace_objects.get(
+        organization=org, is_active=True, deleted=False
+    )
+
+
+def _put_switch(client: APIClient, workspace: Workspace, body: dict, on_commit):
+    """PUT the switch and run its on-commit push against a recording gateway."""
+    gateway = MagicMock()
+    with (
+        patch.object(config_push, "get_gateway_client", return_value=gateway),
+        on_commit(execute=True),
+    ):
+        response = client.put(
+            f"/agentcc/managed-tools/settings/?workspace={workspace.pk}",
+            body,
+            format="json",
+        )
+    return response, gateway
+
+
+@pytest.mark.django_db
+def test_managed_tools_switch_is_stored_under_tools_and_pushed_alone(
+    django_capture_on_commit_callbacks,
+):
+    org, ws = _make_org_and_workspace("switch-push")
+    admin = _make_member(org, ws, "switch-push@example.com", Level.ADMIN)
+    other_sections = {
+        "capabilities": {"search": {"pinned": {"note": "stored-only-value"}}},
+        "policy": {"zdr_required": True},
+    }
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        tool_policy={"deny": ["shell"]},
+        tools=other_sections,
+    )
+
+    response, gateway = _put_switch(
+        _authed_client(admin, org, ws),
+        ws,
+        {"enabled": False, "workspace_override": True},
+        django_capture_on_commit_callbacks,
+    )
+
+    assert response.status_code == 200, response.content
+    switch = {"enabled": False, "workspaces": {str(ws.pk): True}}
+    active = _active_config(org)
+    assert active.version == 2
+    assert active.tool_policy == {"deny": ["shell"]}
+    assert active.tools == {**other_sections, "managed": switch}
+    config_push.validate_org_config(active)
+
+    gateway.set_org_config.assert_called_once()
+    pushed_org, pushed = gateway.set_org_config.call_args.args
+    assert pushed_org == str(org.pk)
+    assert pushed["meta"]["version"] == 2
+    assert pushed["tools"] == {"managed": switch}
+    assert pushed["tool_policy"] == {"deny": ["shell"]}
+    assert "stored-only-value" not in json.dumps(pushed)
+
+
+@pytest.mark.django_db
+def test_managed_tools_switch_moves_out_of_tool_policy_on_write(
+    django_capture_on_commit_callbacks,
+):
+    org, ws = _make_org_and_workspace("switch-legacy")
+    admin = _make_member(org, ws, "switch-legacy@example.com", Level.ADMIN)
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        tool_policy={"managed": {"enabled": False}, "deny": ["shell"]},
+    )
+    client = _authed_client(admin, org, ws)
+
+    before = client.get(f"/agentcc/managed-tools/settings/?workspace={ws.pk}")
+    assert before.json()["org_enabled"] is False
+
+    response, gateway = _put_switch(
+        client, ws, {"workspace_override": True}, django_capture_on_commit_callbacks
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json() == {
+        "workspace_id": str(ws.pk),
+        "org_enabled": False,
+        "workspace_override": True,
+        "enabled": True,
+    }
+    switch = {"enabled": False, "workspaces": {str(ws.pk): True}}
+    active = _active_config(org)
+    assert active.tool_policy == {"deny": ["shell"]}
+    assert active.tools == {"managed": switch}
+    pushed = gateway.set_org_config.call_args.args[1]
+    assert pushed["tools"] == {"managed": switch}
+    assert pushed["tool_policy"] == {"deny": ["shell"]}
+
+
+@pytest.mark.django_db
+def test_managed_tools_switch_refused_by_the_gateway_contract_changes_nothing(
+    django_capture_on_commit_callbacks,
+):
+    org, ws = _make_org_and_workspace("switch-refused")
+    admin = _make_member(org, ws, "switch-refused@example.com", Level.ADMIN)
+    before = AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        mcp={"guardrails": {"custom_patterns": []}},
+    )
+
+    response, gateway = _put_switch(
+        _authed_client(admin, org, ws),
+        ws,
+        {"enabled": False},
+        django_capture_on_commit_callbacks,
+    )
+
+    assert response.status_code == 400
+    assert "mcp.guardrails.custom_patterns" in response.json()["message"]
+    versions = AgentccOrgConfig.no_workspace_objects.filter(organization=org)
+    assert [(row.pk, row.is_active) for row in versions] == [(before.pk, True)]
+    assert _active_config(org).tools == {}
+    gateway.set_org_config.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stored", "tools", "tool_policy"),
+    [
+        (
+            {"tool_policy": {"managed": {"enabled": False}, "deny": ["shell"]}},
+            {"managed": {"enabled": False}},
+            {"deny": ["shell"]},
+        ),
+        (
+            {
+                "tools": {"managed": {"enabled": True}},
+                "tool_policy": {"managed": {"enabled": False}},
+            },
+            {"managed": {"enabled": True}},
+            {},
+        ),
+        ({"tools": {"policy": {"zdr_required": True}}}, None, {}),
+    ],
+    ids=["legacy-only", "tools-wins", "no-switch"],
+)
+def test_pushed_payload_carries_only_the_managed_tools_switch(
+    stored, tools, tool_policy
+):
+    org, _ws = _make_org_and_workspace("switch-payload")
+    config = AgentccOrgConfig(organization=org, **copy.deepcopy(stored))
+
+    config_push.validate_org_config(config)
+    payload = config_push._build_payload(str(org.pk), config)
+
+    assert payload.get("tools") == tools
+    assert payload["tool_policy"] == tool_policy
+    assert {name: getattr(config, name) for name in stored} == stored
 
 
 @pytest.mark.django_db

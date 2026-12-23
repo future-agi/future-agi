@@ -369,6 +369,9 @@ class TestUnrelatedSavesKeepTheSections:
 
         active = _active_config(organization)
         assert active.version == 2
-        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == KEPT_SECTIONS
+        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == {
+            **KEPT_SECTIONS,
+            "tools": {**KEPT_SECTIONS["tools"], "managed": {"enabled": False}},
+        }
         settings = managed_tool_usage.settings_for(organization, workspace)
         assert settings["org_enabled"] is False

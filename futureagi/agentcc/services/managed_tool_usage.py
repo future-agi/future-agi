@@ -8,10 +8,10 @@ Rows default to ``pending`` until ``is_booked`` reports their idempotency key
 as booked. ``capability`` and ``vendor`` are tenant-chosen text capped at
 ``MAX_NAME_LENGTH`` characters.
 
-The managed-tools switch is stored under the active ``AgentccOrgConfig``
-(``tools.managed`` if the ``tools`` column exists, otherwise
-``tool_policy.managed``): ``enabled`` (default True) and per-workspace boolean
-overrides under ``workspaces.<workspace_id>``.
+The managed-tools switch is stored under the active ``AgentccOrgConfig`` as
+``tools.managed``: ``enabled`` (default True) and per-workspace boolean
+overrides under ``workspaces.<workspace_id>``. An older version can hold it as
+``tool_policy.managed``, which is read as a fallback and removed on write.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from typing import TYPE_CHECKING, TypedDict
 
 from django.db import transaction
@@ -36,6 +37,12 @@ from agentcc.models.mcp_tool_call import AgentccToolCall
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.request_log import AgentccRequestLog
 from agentcc.org_config_defaults import default_cost_tracking_config
+from agentcc.services.config_push import (
+    lock_org_payload,
+    push_org_config,
+    stored_managed_tools,
+    validate_org_config,
+)
 from agentcc.services.guardrail_sync import lock_org_config_writer
 from tfc.utils.audit import log_audit
 
@@ -348,17 +355,6 @@ def usage_page(
     return Page(rows=rows, next_cursor=next_cursor)
 
 
-def _read_tools_section(config: AgentccOrgConfig | None) -> dict[str, object]:
-    if config is None:
-        return {}
-    tools_attr = getattr(config, "tools", None)
-    if isinstance(tools_attr, dict) and "managed" in tools_attr:
-        return tools_attr
-    if isinstance(config.tool_policy, dict):
-        return config.tool_policy
-    return {}
-
-
 def settings_for(
     org: Organization | None, workspace: Workspace | None
 ) -> ManagedToolSettings:
@@ -368,8 +364,7 @@ def settings_for(
     config = AgentccOrgConfig.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     ).first()
-    tools_section = _read_tools_section(config)
-    managed = tools_section.get("managed")
+    managed = stored_managed_tools(config) if config is not None else None
     org_enabled_raw = managed.get("enabled") if isinstance(managed, dict) else None
     org_enabled = org_enabled_raw if isinstance(org_enabled_raw, bool) else True
     workspaces_map = managed.get("workspaces") if isinstance(managed, dict) else None
@@ -416,11 +411,17 @@ def apply_settings_change(
     change: ManagedToolSettingsChange,
     actor: User | None,
 ) -> AgentccOrgConfig:
-    """Persist ``change`` as a new active ``AgentccOrgConfig`` version and audit it."""
+    """Persist ``change`` as a new active ``AgentccOrgConfig`` version and audit it.
+
+    Raises ``OrgConfigRejected``, keeping the active version, when the gateway
+    cannot accept the new one. The new version is pushed once it is committed.
+    """
     if org is None or workspace is None or workspace.organization_id != org.pk:
         raise UsageQueryError("workspace", "Workspace not found in organization.")
 
     with transaction.atomic():
+        # Before the writer lock, the order every other validated save takes.
+        lock_org_payload(org.pk)
         lock_org_config_writer(org)
         current = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
@@ -437,7 +438,14 @@ def apply_settings_change(
             if current is not None and isinstance(current.tool_policy, dict)
             else {}
         )
-        raw_managed = base_tool_policy.get("managed")
+        # The gateway refuses the switch under tool_policy.
+        base_tool_policy.pop("managed", None)
+        base_tools = (
+            copy.deepcopy(current.tools)
+            if current is not None and isinstance(current.tools, dict)
+            else {}
+        )
+        raw_managed = stored_managed_tools(current) if current is not None else None
         managed = dict(raw_managed) if isinstance(raw_managed, dict) else {}
         if "enabled" in change:
             managed["enabled"] = change["enabled"]
@@ -452,13 +460,10 @@ def apply_settings_change(
                 managed["workspaces"] = overrides
             else:
                 managed.pop("workspaces", None)
-        base_tool_policy["managed"] = managed
+        base_tools["managed"] = managed
 
         if current is not None:
-            AgentccOrgConfig.no_workspace_objects.filter(pk=current.pk).update(
-                is_active=False
-            )
-            new_config = AgentccOrgConfig.no_workspace_objects.create(
+            new_config = AgentccOrgConfig(
                 organization=org,
                 workspace=current.workspace,
                 version=next_version,
@@ -478,22 +483,31 @@ def apply_settings_change(
                 model_database=copy.deepcopy(current.model_database),
                 model_map=copy.deepcopy(current.model_map),
                 managed_models=copy.deepcopy(current.managed_models),
-                tools=copy.deepcopy(current.tools),
+                tools=base_tools,
                 identity=copy.deepcopy(current.identity),
                 is_active=True,
                 created_by=actor,
                 change_description="managed tools switch changed by an organization admin",
             )
         else:
-            new_config = AgentccOrgConfig.no_workspace_objects.create(
+            new_config = AgentccOrgConfig(
                 organization=org,
                 version=next_version,
                 cost_tracking=default_cost_tracking_config(),
-                tool_policy=base_tool_policy,
+                tools=base_tools,
                 is_active=True,
                 created_by=actor,
                 change_description="managed tools switch changed by an organization admin",
             )
+        # Before the switch of versions: an active version the gateway cannot
+        # take makes running gateways drop the organization's providers.
+        validate_org_config(new_config)
+        if current is not None:
+            AgentccOrgConfig.no_workspace_objects.filter(pk=current.pk).update(
+                is_active=False
+            )
+        new_config.save()
+        transaction.on_commit(partial(push_org_config, str(org.pk), new_config))
 
     log_audit(
         organization=org,

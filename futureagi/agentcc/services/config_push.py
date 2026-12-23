@@ -2003,6 +2003,29 @@ def _mcp_payload(org_id, mcp):
     return result
 
 
+def stored_managed_tools(config):
+    """The stored managed-tools switch, or None when none is stored.
+
+    It is ``tools.managed``. A version saved before the switch moved there
+    holds it as ``tool_policy.managed``, read only when the first is absent.
+    """
+    for section in (getattr(config, "tools", None), config.tool_policy):
+        managed = section.get("managed") if isinstance(section, dict) else None
+        if isinstance(managed, dict):
+            return managed
+    return None
+
+
+def _tool_policy_payload(tool_policy):
+    """``tool_policy`` without a switch stored in it, which the gateway refuses
+    there: ``_build_payload`` sends the switch as ``tools.managed``."""
+    if not isinstance(tool_policy, dict) or not isinstance(
+        tool_policy.get("managed"), dict
+    ):
+        return tool_policy
+    return {key: value for key, value in tool_policy.items() if key != "managed"}
+
+
 def _build_payload(org_id, config, *, refuse_collisions=False):
     """Build the config payload for the gateway, assembling providers from credentials.
 
@@ -2035,13 +2058,18 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
         "privacy": _privacy_payload(org_id, config.privacy),
-        "tool_policy": config.tool_policy,
+        "tool_policy": _tool_policy_payload(config.tool_policy),
         "mcp": _mcp_payload(org_id, config.mcp),
         "a2a": config.a2a,
         "audit": config.audit,
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    managed_tools = stored_managed_tools(config)
+    if managed_tools is not None:
+        # The switch only: the other stored tools sections are not sent, and
+        # they can hold credentials.
+        payload["tools"] = {"managed": managed_tools}
     managed_models = getattr(config, "managed_models", None)
     if managed_models is not None and managed_models != {}:
         payload["managed_models"] = managed_models

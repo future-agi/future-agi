@@ -130,6 +130,28 @@ class TestOrgConfigBulk:
         assert checks["secret-detection"]["enabled"] is True
         assert checks["secret-detection"]["action"] == "log"
 
+    def test_a_managed_tools_switch_is_served_under_tools_wherever_it_is_stored(
+        self, admin_client, organization
+    ):
+        # The contract takes the switch under tools only. An org named unbuilt
+        # for one stored under tool_policy would lose its providers.
+        _make_active_config(
+            organization, tool_policy={"managed": {"enabled": False}, "deny": ["x"]}
+        )
+        peer = Organization.objects.create(name="Bulk Sync Switch Org")
+        _make_active_config(
+            peer,
+            tools={"managed": {"enabled": True}, "policy": {"zdr_required": True}},
+        )
+
+        body = admin_client.get(BULK_URL).json()
+
+        assert body["unbuilt_org_ids"] == []
+        legacy = body["result"][str(organization.id)]
+        assert legacy["tools"] == {"managed": {"enabled": False}}
+        assert legacy["tool_policy"] == {"deny": ["x"]}
+        assert body["result"][str(peer.id)]["tools"] == {"managed": {"enabled": True}}
+
     def test_multi_org_configs_all_returned(self, admin_client, organization, db):
         _make_active_config(organization)
         org_b = Organization.objects.create(name="Bulk Sync Peer Org")
