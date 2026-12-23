@@ -34,6 +34,24 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### The Logs export holds every column the table can show
+
+- `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
+  `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
+  `credential_type` and `attempt_count` after the columns it had.
+- Each custom property your organization declared is a `metadata.<name>` column
+  at the end of the CSV file, and a field of the `metadata` object of each JSON
+  row. Metadata you did not declare as a custom property is not in the file.
+- `api_key_name` is the name the key had when the request was made. It is empty
+  where the gateway recorded none, as for a refused tool call; `api_key_id` is
+  still there.
+- A program that reads the CSV file by position keeps working: the first 19
+  columns did not change.
+
+Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
+`test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
+`test_json_holds_the_agent_the_key_and_the_custom_properties`
+
 ### Batches and the tool catalogue: answers that match what happened
 
 - An unknown batch on `/v1/batches` answers 404 with the `/v1` error object
@@ -509,8 +527,8 @@ Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
 
 - `GET /agentcc/request-logs/export/?export_format=json` answers one JSON array,
   as `application/json`. Before, `agentcc-logs.json` held one object on each
-  line, which a JSON reader refuses. The fields of a row are the same. The rows
-  are still streamed. If the export stops before the end, the array stays open,
+  line, which a JSON reader refuses. This does not change the fields of a
+  row. The rows are still streamed. If the export stops before the end, the array stays open,
   so a JSON reader refuses the file.
 - The export of MCP tool calls keeps one object on each line, and its file name
   now says so: `mcp-tool-calls.ndjson`, before `mcp-tool-calls.json`.
