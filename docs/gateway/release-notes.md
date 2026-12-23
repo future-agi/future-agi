@@ -690,6 +690,31 @@ Proof: `TestFailClosedByDefaultWhenAGuardrailCheckErrorsOrTimesOut`,
 `TestGuardrailsFailOpenExplicitTrueIsKept`; frontend
 `GuardrailConfigTab.R7i.test.jsx`.
 
+### Revoking a key holds when the gateway breaks the connection
+
+When the gateway closed or reset the connection in the middle of its answer,
+for example during a restart, Revoke in the console answered an error and the
+key stayed active on the platform. The key is now revoked on the platform at
+once, the answer carries the warning that the gateway could not be reached, and
+the platform sends the revoke again until the gateway confirms it. A rotation
+that revokes the old key now returns the new secret with that warning; it
+answered an error and the new secret was lost.
+
+The platform's other calls to the gateway treat such a break as a gateway that
+does not answer. The calls that do something new each time keep their old
+answer, because the gateway may have done the work: creating a key, submitting
+a batch, running an MCP tool and sending a test alert.
+
+Proof: `agentcc/tests/test_gateway_client_broken_connection.py`.
+
+**Who notices:** a person who revokes or rotates a key while the gateway
+restarts; a person who deletes a key or a workspace then, who is told that the
+gateway call failed instead of getting a server error; a reader of the list of
+decision models, who gets 503 instead of 500. **What to do:** delete again when
+the gateway is back. The platform still shows the key or the workspace until
+then, and the gateway may already refuse the key, or some keys of the
+workspace.
+
 ### Tool capabilities are on by default
 
 A tool capability (search, fetch and the like) is on for an organization when
