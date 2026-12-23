@@ -283,7 +283,6 @@ import type {
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
   AgentccOrgConfigsBulkListParams,
-  AgentccOrgConfigsList200,
   AgentccOrgConfigsListParams,
   AgentccProviderCredentialApi,
   AgentccProviderCredentialCreateApi,
@@ -1832,6 +1831,7 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgConfigListResponseApi,
   OrgPackAttachApi,
   OrgPackAttachResponseApi,
   OrgPackDetachRequestApi,
@@ -21609,9 +21609,14 @@ export type agentccGatewaysUpdateConfigResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysUpdateConfigResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysUpdateConfigResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysUpdateConfigResponseSuccess =
@@ -21620,6 +21625,7 @@ export type agentccGatewaysUpdateConfigResponseSuccess =
   };
 export type agentccGatewaysUpdateConfigResponseError = (
   | agentccGatewaysUpdateConfigResponse400
+  | agentccGatewaysUpdateConfigResponse409
   | agentccGatewaysUpdateConfigResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -28423,23 +28429,30 @@ export const agentccMcpVendorConnectionsConnectCreate = async (
 };
 
 export type agentccOrgConfigsListResponse200 = {
-  data: AgentccOrgConfigsList200;
+  data: OrgConfigListResponseApi;
   status: 200;
+};
+
+export type agentccOrgConfigsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
 };
 
 export type agentccOrgConfigsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
 };
 
 export type agentccOrgConfigsListResponseSuccess =
   agentccOrgConfigsListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type agentccOrgConfigsListResponseError =
-  agentccOrgConfigsListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type agentccOrgConfigsListResponseError = (
+  | agentccOrgConfigsListResponse400
+  | agentccOrgConfigsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type agentccOrgConfigsListResponse =
   | agentccOrgConfigsListResponseSuccess
@@ -28468,7 +28481,9 @@ export const getAgentccOrgConfigsListUrl = (
 };
 
 /**
- * Per-org gateway configuration management. Configs are versioned and immutable.
+ * With ``limit`` the versions come in pages. While older versions remain,
+``next_before_version`` is the ``before_version`` of the next page.
+ * @summary List the organization's config versions, newest first.
  */
 export const agentccOrgConfigsList = async (
   params?: AgentccOrgConfigsListParams,

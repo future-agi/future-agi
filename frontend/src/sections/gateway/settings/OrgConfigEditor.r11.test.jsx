@@ -22,6 +22,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: { active: "/agentcc/org-configs/active/" },
       apiKeys: "/agentcc/api-keys/",
     },
@@ -186,7 +187,7 @@ describe("Admission draft navigation", () => {
     const client = makeClient();
     const panel = (blocked) => (
       <QueryClientProvider client={client}>
-        <AdmissionCapEditor blocked={blocked} />
+        <AdmissionCapEditor gatewayId="gw-1" blocked={blocked} />
       </QueryClientProvider>
     );
     const { rerender } = render(panel(false));

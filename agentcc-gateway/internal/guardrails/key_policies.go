@@ -513,7 +513,7 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 		return message, "blocked"
 	}
 	if cr.InputRewritten {
-		if rc != nil && rc.Request != nil && !rc.GuardrailInspectionOnly {
+		if cr.WireRewritten && rc != nil && rc.Request != nil && !rc.GuardrailInspectionOnly {
 			return message, "redacted"
 		}
 		return message + passThroughNote, "logged"
@@ -543,7 +543,7 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 	if !monitor && writesWire && cr.InputRewritten && action != ActionBlock {
 		message, outcome = cr.Message, "redacted"
 	}
-	forwardedUnchanged := (rc.Request == nil || rc.GuardrailInspectionOnly) && !writesWire
+	forwardedUnchanged := (!cr.WireRewritten || rc.Request == nil || rc.GuardrailInspectionOnly) && !writesWire
 	wouldAction := ""
 	if monitor {
 		wouldAction = actionString(configuredAction)
