@@ -607,10 +607,12 @@ managed:
 #   claude-sonnet-4-20250514: anthropic
 
 # Virtual API key authentication.
-# When enabled, all requests must include Authorization: Bearer sk-agentcc-xxx
-# Setting AGENTCC_INTERNAL_API_KEY in the environment turns this on automatically
-# and registers that key. Running with no key and no auth block leaves the
-# gateway open — only do that on a trusted, non-public network.
+# Enabled by default when auth.enabled is omitted: requests must include
+# Authorization: Bearer sk-agentcc-xxx. Setting AGENTCC_INTERNAL_API_KEY in
+# the environment also registers that key.
+# Upgrade note: existing installs that relied on unauthenticated access must
+# either configure auth.keys / control_plane or explicitly set
+# auth.enabled: false (or AGENTCC_AUTH_ENABLED=false) on a trusted network.
 # auth:
 #   enabled: true
 #   keys:
