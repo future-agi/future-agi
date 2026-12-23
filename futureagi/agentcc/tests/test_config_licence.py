@@ -239,6 +239,18 @@ def test_turning_on_needs_the_plan(
 
 
 @both_routes
+def test_an_invalid_setting_beside_the_feature_is_refused_first(
+    auth_client, organization, plan, url
+):
+    privacy = {**MASKING, "no_such_setting": True}
+
+    response = _post(auth_client, url, {"privacy": privacy})
+
+    assert response.status_code == 400, response.content
+    assert _active(organization) is None
+
+
+@both_routes
 def test_on_in_another_spelling_the_gateway_accepts_needs_the_plan(
     auth_client, organization, plan, url
 ):
