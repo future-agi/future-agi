@@ -129,7 +129,8 @@ test('AUTH-E2E-030: an invited member reviews and revokes API keys made after se
       data: {},
     });
     expect(rest.status).toBe(200);
-    expect(rest.body.revoked).toBe(1);
+    // Every listed key counts, the one revoked above too: revoke-all disables it again.
+    expect(rest.body.revoked).toBe(2);
   });
 
   await test.step('Postgres records both keys as disabled', async () => {

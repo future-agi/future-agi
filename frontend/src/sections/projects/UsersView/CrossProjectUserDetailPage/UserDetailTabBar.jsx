@@ -14,6 +14,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import FixedTab from "src/components/observe-tabs/FixedTab";
 import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
+import { handleTabListKeyDown } from "src/components/observe-tabs/tabListKeys";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useQueryClient } from "@tanstack/react-query";
@@ -268,8 +269,15 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
     [updateSavedView],
   );
 
+  const hasOpenTab =
+    FIXED_TABS.some((t) => t.key === activeTab) ||
+    customViews.some((v) => activeTab === `view-${v.id}`);
+
   return (
     <Box
+      role="tablist"
+      aria-label="User detail views"
+      onKeyDown={handleTabListKeyDown}
       sx={{
         display: "flex",
         alignItems: "center",
@@ -296,6 +304,7 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
             icon={tab.icon}
             shortcut={tab.shortcut}
             isActive={activeTab === tab.key}
+            isTabStop={!hasOpenTab && tab === FIXED_TABS[0]}
             onClick={(key) => {
               // Reset context + URL synchronously in the click event so they
               // batch with setActiveTab/setSubTab into one commit. Otherwise

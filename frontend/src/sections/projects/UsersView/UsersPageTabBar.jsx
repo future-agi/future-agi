@@ -13,6 +13,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import FixedTab from "src/components/observe-tabs/FixedTab";
 import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
+import { handleTabListKeyDown } from "src/components/observe-tabs/tabListKeys";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import {
@@ -144,6 +145,9 @@ const UsersPageTabBar = ({
       }}
     >
       <Box
+        role="tablist"
+        aria-label="User views"
+        onKeyDown={handleTabListKeyDown}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -159,6 +163,7 @@ const UsersPageTabBar = ({
           icon="solar:users-group-rounded-linear"
           shortcut="1"
           isActive={activeTab === ALL_USERS_KEY}
+          isTabStop={!customViews.some((v) => activeTab === `view-${v.id}`)}
           onClick={onTabChange}
         />
 

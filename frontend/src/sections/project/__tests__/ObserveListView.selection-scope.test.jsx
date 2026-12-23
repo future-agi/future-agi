@@ -227,6 +227,41 @@ describe("ObserveListView selection scope and pagination", () => {
     expect(setSelectedRowsData).toHaveBeenLastCalledWith([]);
   });
 
+  it("keeps the selection when a refetch returns the same projects", async () => {
+    const { setSelectedRowsData } = mountList();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Project 0" }));
+    axiosGetMock.mockClear();
+
+    // A changed value, so the table gets new row objects for the same ids.
+    projects = makeProjects(51).map((row) => ({ ...row, issues: 1 }));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["observe-projects"] });
+    });
+
+    expect(axiosGetMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("checkbox", { name: "Project 0" })).toBeChecked();
+    expect(setSelectedRowsData).toHaveBeenLastCalledWith(["project-0"]);
+  });
+
+  it("clears a selection made before the typed search applies", async () => {
+    const { update, setSelectedRowsData } = mountList({ searchQuery: "" });
+    await screen.findByRole("checkbox", { name: "Project 1" });
+
+    update({ searchQuery: "Project 1" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Project 1" }));
+    expect(setSelectedRowsData).toHaveBeenLastCalledWith(["project-1"]);
+
+    // The search applies once typing pauses; the same project stays listed.
+    await waitFor(
+      () => expect(screen.getByTestId("total")).toHaveTextContent("11"),
+      { timeout: 3000 },
+    );
+    expect(setSelectedRowsData).toHaveBeenLastCalledWith([]);
+    expect(
+      screen.getByRole("checkbox", { name: "Project 1" }),
+    ).not.toBeChecked();
+  });
+
   it("preserves later-page selection when equivalent empty filters are recreated", async () => {
     const { update, setSelectedRowsData } = mountList({ filters: [] });
     await screen.findByRole("checkbox", { name: "Project 0" });

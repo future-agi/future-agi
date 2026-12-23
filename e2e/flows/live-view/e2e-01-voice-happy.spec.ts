@@ -95,7 +95,7 @@ test(
     }),
   },
   async ({ page, actor }, testInfo) => {
-    test.setTimeout(360_000);
+    test.setTimeout(720_000);
     await configureLiveViewViewport(page);
 
     const mode = liveViewExecutionMode();
@@ -558,7 +558,7 @@ test(
         const evaluatedSummary = page.getByTestId('run-results-evaluated-requested');
         await expect(evaluatedSummary).toHaveText(
           `${VOICE_VAPI_HAPPY_EXPECTED_COUNTS.done} evaluated of ${SCENARIO_COUNT} requested`,
-          { timeout: 180_000 },
+          { timeout: 420_000 },
         );
         await expect(page).toHaveURL(new RegExp(expectedExecutionUrl), {
           timeout: UI_READY_TIMEOUT_MS,

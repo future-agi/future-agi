@@ -162,6 +162,29 @@ describe("ObserveTabBar — Query integration", () => {
   });
 });
 
+describe("ObserveTabBar — tab keys", () => {
+  beforeEach(() => {
+    mockSavedViewsList = [];
+    capabilities.denied = new Set();
+  });
+
+  it("moves focus between the tabs with the arrow keys", () => {
+    renderWithCtx({ activeTab: "traces" });
+    const trace = screen.getByRole("tab", { name: "Trace" });
+    act(() => trace.focus());
+    fireEvent.keyDown(trace, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Sessions" })).toHaveFocus();
+  });
+
+  it("keeps one tab stop when the open view is not in the list", () => {
+    renderWithCtx({ activeTab: "view-gone" });
+    const stops = screen
+      .getAllByRole("tab")
+      .filter((tab) => tab.tabIndex === 0);
+    expect(stops).toEqual([screen.getByRole("tab", { name: "Trace" })]);
+  });
+});
+
 describe("ObserveTabBar — workspace roles", () => {
   beforeEach(() => {
     mockSavedViewsList = [
