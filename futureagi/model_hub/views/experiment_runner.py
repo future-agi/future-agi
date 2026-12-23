@@ -26,9 +26,7 @@ from model_hub.models.experiments import (
 from model_hub.models.run_prompt import UserResponseSchema
 from model_hub.models.tts_voices import TTSVoice
 from model_hub.services.column_service import create_experiment_column
-from model_hub.services.experiment_config_resolver import (
-    DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
-)
+from model_hub.services.experiment_config_resolver import experiment_template_format
 from model_hub.services.experiment_tools import experiment_tools
 from model_hub.services.experiment_utils import is_experiment_cancelled
 from model_hub.services.row_failures import (
@@ -1526,10 +1524,10 @@ class ExperimentRunner:
                     row.id,
                     column.id,
                     model_name=model,
-                    # Legacy configs without a format use the experiment
-                    # default. Cell values are inserted as written.
-                    template_format=model_config.get("template_format")
-                    or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                    # Cell values are inserted as written.
+                    template_format=experiment_template_format(
+                        model_config, self.experiment
+                    ),
                     escape_mustache=False,
                 )
                 if output_format != "audio":
@@ -3739,8 +3737,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                     item.input["values"],
                     context["columns"],
                     config["model"],
-                    configuration.get("template_format")
-                    or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                    experiment_template_format(configuration, experiment),
                 )
                 if config and not eval_only
                 else messages
@@ -4109,10 +4106,8 @@ def _process_row_impl(
                 row_id,
                 column_id,
                 model_name=model,
-                # Legacy configs without a format use the experiment default.
                 # Cell values are inserted as written.
-                template_format=model_config.get("template_format")
-                or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                template_format=experiment_template_format(model_config, experiment),
                 escape_mustache=False,
             )
             if output_format != "audio":

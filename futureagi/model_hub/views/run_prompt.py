@@ -16,7 +16,12 @@ import litellm
 import structlog
 import yaml
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    close_old_connections,
+    transaction,
+)
 from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
@@ -1168,14 +1173,15 @@ def populate_placeholders(
 ):
     """Fill a prompt's placeholders with this row's values.
 
-    With ``strict`` (the default), a placeholder the template prints that has
-    no value in this row (a missing or deleted column, a column whose value
-    could not be read, a missing key) raises
-    ``UnresolvedPromptPlaceholdersError`` and the prompt is not sent. Only
-    the template is checked, so text inside a value that looks like a
-    placeholder stays literal. A column the template does not use never
-    blocks the row. ``strict=False`` keeps the best-effort rendering for
-    callers that only display the prompt.
+    A placeholder that has no value in this row (a missing or deleted column,
+    a missing key, an index past the end of a list) renders as empty text, so
+    optional values do not stop a row. f-string templates refuse it.
+
+    With ``strict`` (the default), a prompt that could not be prepared, or
+    whose column values could not be read from the database, raises instead of
+    being returned with its placeholders in it, and text inside a value that
+    looks like a placeholder is kept as written. ``strict=False`` keeps the
+    best-effort rendering for callers that only display the prompt.
     """
     try:
         dataset = Dataset.objects.get(id=dataset_id)
@@ -1247,6 +1253,10 @@ def populate_placeholders(
                     sanitized_col_id = sanitize_uuid_for_jinja(column_id)
                     context[sanitized_col_id] = cell_value
             except Exception as e:
+                if strict and isinstance(e, (DatabaseError, InterfaceError)):
+                    # The row may have a value: do not send a blank in its place.
+                    logger.exception("prompt_column_read_failed")
+                    raise PromptPreparationError() from None
                 logger.exception(
                     f"Error processing column {column_id} ({column.name if 'column' in locals() else 'unknown'}): {e}"
                 )
@@ -1553,14 +1563,23 @@ def process_text_with_media(
         if effective_format == "jinja":
             effective_format = TEMPLATE_FORMAT_JINJA2
         try:
+            # A placeholder without a value in this row renders as empty text.
             processed_text = render_template(
                 part.text,
                 context,
                 template_format=effective_format,
-                strict=strict,
                 escape_mustache=escape_mustache,
             )
         except PromptRenderLimitError:
+            if strict and effective_format in (None, "", TEMPLATE_FORMAT_JINJA2):
+                # Jinja cannot read a key of a missing column, and that failure
+                # is reported as a size limit. Name the column instead.
+                render_template(
+                    part.text,
+                    context,
+                    template_format=effective_format,
+                    strict=True,
+                )
             raise
         except Exception as error:  # noqa: BLE001 - renderers raise distinct errors
             if template_format != TEMPLATE_FORMAT_FSTRING:
@@ -1569,8 +1588,8 @@ def process_text_with_media(
             raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
         # The template's own {{<column id>}} placeholders were sanitized before
-        # rendering, and a strict render already refused any without a value,
-        # so in strict mode such text came from a value and is kept as written.
+        # rendering, so such text came from a value. Strict mode keeps it as
+        # written.
         if not strict and re.search(uuid_pattern, processed_text, re.IGNORECASE):
             logger.warning("unreplaced_uuid_placeholders")
             processed_text = re.sub(

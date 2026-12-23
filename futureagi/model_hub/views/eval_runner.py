@@ -810,8 +810,9 @@ def _resolve_special_value(value, row, runner):
             epc = getattr(runner.experiment_dataset, "prompt_config", None)
             if epc:
                 messages = epc.get_messages()
-                # Resolved through the version ownership check.
-                tf = resolve_prompt_config(epc)["configuration"]["template_format"]
+                # Resolved through the version ownership check. An experiment
+                # from before the upgrade has no format.
+                tf = resolve_prompt_config(epc)["configuration"].get("template_format")
             else:
                 # Check if this is an agent experiment
                 eac = getattr(runner.experiment_dataset, "agent_config", None)

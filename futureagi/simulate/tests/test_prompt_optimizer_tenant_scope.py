@@ -1,5 +1,6 @@
 """W11: immutable creation lineage is independent of mutable worker links."""
 
+from datetime import UTC, datetime
 from unittest.mock import Mock
 
 import pytest
@@ -325,6 +326,87 @@ def test_scope_refusal_uses_write_alias_not_replica_object(monkeypatch, runs):
     assert stored.status == "failed" and stored.error_message == SCOPE_FAILURE_MESSAGE
     assert stored.name == "own" and stored.tenant_lineage is None
     assert own._state.db == "replica" and own.status == "pending"
+
+
+def _make_run_from_before_the_upgrade(run, **fields):
+    """Give a run the state the previous version left it in."""
+    AgentPromptOptimiserRun.no_workspace_objects.filter(pk=run.pk).update(
+        tenant_lineage=None, created_at=datetime(2020, 1, 1, tzinfo=UTC), **fields
+    )
+
+
+@pytest.mark.parametrize("status", ["pending", "running"])
+def test_a_run_active_at_the_upgrade_continues(runs, status):
+    from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+
+    own = runs["own"]
+    _make_run_from_before_the_upgrade(own, status=status)
+
+    loaded = load_scoped_prompt_run(str(own.pk))
+
+    assert loaded.test_execution.run_test_id == own.test_execution.run_test_id
+    own.refresh_from_db()
+    assert own.status == status and own.error_message is None
+    # No lineage is written for it.
+    assert own.tenant_lineage is None
+
+
+def test_a_run_active_at_the_upgrade_can_finish(monkeypatch, runs):
+    from asgiref.sync import async_to_sync, sync_to_async
+
+    from tfc.temporal.agent_prompt_optimiser import activities
+
+    monkeypatch.setattr(activities, "close_old_connections", lambda: None)
+    monkeypatch.setattr(
+        activities,
+        "sync_to_async",
+        lambda fn, **kwargs: sync_to_async(fn, thread_sensitive=True),
+    )
+    own = runs["own"]
+    _make_run_from_before_the_upgrade(own, status="running")
+
+    async_to_sync(activities.finalize_run_activity)(
+        {"run_id": str(own.pk), "status": "completed"}
+    )
+
+    own.refresh_from_db()
+    assert own.status == "completed" and own.error_message is None
+
+
+@pytest.mark.parametrize(
+    "field", ["test_execution", "agent_optimiser_run", "agent_optimiser"]
+)
+def test_a_run_active_at_the_upgrade_needs_matching_links(runs, field):
+    from simulate.utils.prompt_optimizer_scope import (
+        PromptOptimiserScopeError,
+        load_scoped_prompt_run,
+    )
+
+    own = runs["own"]
+    _make_run_from_before_the_upgrade(
+        own,
+        status="running",
+        **{field + "_id": getattr(runs["foreign"], field + "_id")},
+    )
+
+    with pytest.raises(PromptOptimiserScopeError):
+        load_scoped_prompt_run(str(own.pk))
+
+    own.refresh_from_db()
+    assert own.status == "failed" and own.error_message == SCOPE_FAILURE_MESSAGE
+
+
+def test_a_run_that_ended_before_the_upgrade_stays_refused(runs):
+    from simulate.utils.prompt_optimizer_scope import (
+        PromptOptimiserScopeError,
+        load_scoped_prompt_run,
+    )
+
+    own = runs["own"]
+    _make_run_from_before_the_upgrade(own, status="completed")
+
+    with pytest.raises(PromptOptimiserScopeError):
+        load_scoped_prompt_run(str(own.pk))
 
 
 @pytest.mark.parametrize("terminal", ["completed", "failed"])

@@ -8,6 +8,8 @@ consume directly — one model per config, no inner loop needed.
 
 from copy import copy
 
+from tfc.utils.upgrade_time import created_before_migration
+
 PARAM_ALIASES = {
     "maxTokens": "max_tokens",
     "topP": "top_p",
@@ -17,6 +19,8 @@ PARAM_ALIASES = {
     "toolChoice": "tool_choice",
 }
 DEFAULT_EXPERIMENT_TEMPLATE_FORMAT = "mustache"
+# Applied by the upgrade that made experiments render in their prompt's format.
+SAVED_FORMAT_MIGRATION = ("model_hub", "0144_datasets_experiments_v2_triggers")
 VERSION_PARAMS = frozenset(
     {
         "temperature",
@@ -46,6 +50,31 @@ def normalize_prompt_params(params):
         }
     )
     return normalized
+
+
+def _renders_without_a_format(record):
+    """True for an experiment, a variant or a prompt version from before the upgrade.
+
+    Experiments then rendered with Jinja whatever format the prompt was saved in,
+    and with list cells as their JSON text. A rerun has to give the same prompt.
+    """
+    return created_before_migration(
+        getattr(record, "created_at", None), *SAVED_FORMAT_MIGRATION
+    )
+
+
+def experiment_template_format(configuration, experiment):
+    """The format to render an experiment's row in.
+
+    None is the renderer's own default: Jinja, with list cells as JSON text.
+    It is not the same as "jinja", which turns list cells into lists.
+    """
+    template_format = (configuration or {}).get("template_format")
+    if template_format:
+        return template_format
+    if _renders_without_a_format(experiment):
+        return None
+    return DEFAULT_EXPERIMENT_TEMPLATE_FORMAT
 
 
 def _version_configuration(epc):
@@ -137,11 +166,20 @@ def resolve_prompt_config(exp_prompt_config):
     # Render in the format the prompt was written in: the experiment's own
     # choice, else the format the version was saved with. Prompts saved
     # before the format existed use Mustache, the default everywhere else.
-    configuration["template_format"] = (
-        configuration.get("template_format")
-        or saved.get("template_format")
-        or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT
-    )
+    # A variant from before the upgrade has no format and gets none here, so
+    # it keeps its rendering on every run. A version saved after the upgrade
+    # never rendered that way: a variant switched to it uses its saved format.
+    if not configuration.get("template_format"):
+        saved_format = saved.get("template_format")
+        if _renders_without_a_format(exp_prompt_config.experiment_dataset) and (
+            not saved_format
+            or _renders_without_a_format(exp_prompt_config.prompt_version)
+        ):
+            configuration.pop("template_format", None)
+        else:
+            configuration["template_format"] = (
+                saved_format or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT
+            )
 
     config = {
         "name": exp_prompt_config.name,

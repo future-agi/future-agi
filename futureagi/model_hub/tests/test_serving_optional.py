@@ -605,6 +605,33 @@ class TestEmbeddingEvalPreprocessing:
 
         assert inputs["_model_serving_url"] == "http://ml-host:9000"
 
+    @pytest.mark.parametrize(
+        "eval_name", ["embedding_similarity", "semantic_list_contains"]
+    )
+    def test_fails_when_the_sandbox_cannot_reach_serving(self, eval_name, monkeypatch):
+        """The sandbox refuses private addresses, and the eval code turns that
+        into a 0 score."""
+        from evaluations.engine.preprocessing import (
+            SERVING_OUT_OF_REACH_MESSAGE,
+            preprocess_inputs,
+        )
+
+        monkeypatch.setenv("MODEL_SERVING_URL", "http://10.0.0.5:8080")
+        with pytest.raises(ServingUnavailableError) as excinfo:
+            preprocess_inputs(eval_name, {"output": "a", "expected": "b"})
+
+        assert str(excinfo.value) == SERVING_OUT_OF_REACH_MESSAGE
+
+    def test_a_public_serving_address_is_left_to_the_sandbox(self, monkeypatch):
+        from evaluations.engine.preprocessing import preprocess_inputs
+
+        monkeypatch.setenv("MODEL_SERVING_URL", "https://8.8.8.8")
+        inputs = preprocess_inputs(
+            "embedding_similarity", {"output": "a", "expected": "b"}
+        )
+
+        assert inputs["_model_serving_url"] == "https://8.8.8.8"
+
     def test_clip_score_fails_fast_without_model_serving(self, model_serving_down):
         from evaluations.engine.preprocessing import preprocess_inputs
 

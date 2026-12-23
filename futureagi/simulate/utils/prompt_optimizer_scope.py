@@ -2,9 +2,18 @@
 
 Historical runs have no immutable tenant anchor. Never backfill one from their
 mutable links: they fail closed until an independently verified migration exists.
+
+One exception, so an upgrade does not stop work in progress: a run created before
+the anchor existed that is still pending or running may continue while its links
+pass the checks a new run has to pass. Nothing is stored for it, and once it ends
+it fails closed like any other historical run.
 """
 
 from django.db import router, transaction
+
+from tfc.utils.upgrade_time import created_before_migration
+
+LINEAGE_MIGRATION = ("simulate", "0187_sdk_prompt_chat_send_and_prompt_opt_lineage")
 
 SCOPE_FAILURE_MESSAGE = (
     "Prompt optimization refused because its tenant scope could not be verified. "
@@ -52,6 +61,17 @@ def creation_lineage(run, using):
     }
 
 
+def _lineage_of_run_active_at_upgrade(run, using):
+    """The checked lineage of a run the upgrade found in progress, else None."""
+    if (
+        run.tenant_lineage is not None
+        or run.status not in (run.Status.PENDING, run.Status.RUNNING)
+        or not created_before_migration(run.created_at, *LINEAGE_MIGRATION, using=using)
+    ):
+        return None
+    return creation_lineage(run, using)
+
+
 def load_scoped_prompt_run(run_id):
     """Refuse unverified scope and terminalize active runs without following FKs."""
     from simulate.models import AgentPromptOptimiserRun
@@ -62,7 +82,9 @@ def load_scoped_prompt_run(run_id):
         runs = AgentPromptOptimiserRun.no_workspace_objects.using(using)
         run = runs.select_for_update().get(pk=run_id)
         try:
-            _validate_prompt_run(run, using)
+            _validate_prompt_run(
+                run, using, _lineage_of_run_active_at_upgrade(run, using)
+            )
         except PromptOptimiserScopeError as exc:
             # Never save a caller/replica-loaded instance or invoke lineage capture.
             # Preserve every field except active status/error, including old results.
@@ -83,11 +105,11 @@ def load_scoped_prompt_run(run_id):
     return run
 
 
-def _validate_prompt_run(run, using):
+def _validate_prompt_run(run, using, lineage=None):
     """Validate scalar links before reading execution data or analysis results."""
     from simulate.models import AgentOptimiser, AgentOptimiserRun, TestExecution
 
-    anchor = getattr(run, "tenant_lineage", None)
+    anchor = lineage or getattr(run, "tenant_lineage", None)
     required = {
         "organization_id",
         "workspace_id",

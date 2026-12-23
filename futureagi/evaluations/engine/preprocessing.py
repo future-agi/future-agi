@@ -23,10 +23,20 @@ from agentic_eval.core.embeddings.serving_client import (
     serving_base_url,
 )
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
-from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.ssrf_guard import (
+    HostNotResolved,
+    SsrfBlocked,
+    assert_url_host_public,
+    safe_fetch,
+)
 from tfc.utils.storage_client import storage_endpoint_address
 
 logger = structlog.get_logger(__name__)
+
+SERVING_OUT_OF_REACH_MESSAGE = (
+    "This eval cannot run on this deployment: eval code runs in a sandbox that "
+    "cannot reach the model server on the private network."
+)
 
 # Eval types that need preprocessing
 PREPROCESSORS = {}
@@ -279,9 +289,20 @@ def _preprocess_serving_embeddings(inputs):
     Fails fast when serving is not running, instead of letting the sandbox
     time out on it and report a 0 score, and hands the sandbox the configured
     ``MODEL_SERVING_URL`` in place of its built-in ``http://serving:8080``.
+
+    Also fails when serving is on a private address. The sandbox has no network
+    by default, and its egress policy refuses private addresses when it has one,
+    so the eval code would report its connection error as a 0 score.
     """
     require_serving()
-    inputs["_model_serving_url"] = serving_base_url()
+    base_url = serving_base_url()
+    try:
+        assert_url_host_public(base_url)
+    except HostNotResolved:
+        pass  # Not known to be private: the eval code reports what it finds.
+    except SsrfBlocked:
+        raise ServingUnavailableError(SERVING_OUT_OF_REACH_MESSAGE) from None
+    inputs["_model_serving_url"] = base_url
     return inputs
 
 
