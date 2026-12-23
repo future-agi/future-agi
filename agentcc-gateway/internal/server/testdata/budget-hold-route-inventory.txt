@@ -1,0 +1,166 @@
+# Whether a call on each route a caller can execute holds budget while it runs.
+# New or stale rows fail TestEveryRouteIsClassedByItsBudgetHold.
+
+# Holds budget. Its row in TestNoBudgetRoomIsTheAnswerOnEveryRoute shows the
+# answer when there is no room.
+held GET /cartesia/stt/turns/websocket
+held GET /cartesia/stt/websocket
+held GET /cartesia/tts/websocket
+held GET /deepgram/v1/listen
+held GET /deepgram/v1/speak
+held POST /v1/a2a
+held POST /v1/audio/speech
+held POST /v1/audio/speech/stream
+held POST /v1/audio/transcriptions
+held POST /v1/audio/translations
+held POST /v1/batches
+held POST /v1/capabilities/echo
+held POST /v1/chat/completions
+held POST /v1/completions
+held POST /v1/decisions
+held POST /v1/embeddings
+held POST /v1/images/generations
+held POST /v1/messages
+held POST /v1/ocr
+held POST /v1/rerank
+held POST /v1/responses
+held POST /v1/systemone
+held POST /v1beta/models/{model_action}
+held POST /v1beta/models/{provider}/{model_action}
+
+# Runs its calls through a held route: chat, a batch line, an A2A task, or
+# embeddings (MCP tool search, which ranks by words when it gets no embedding).
+inherits POST /-/batches
+inherits POST /-/delegated/v1/chat/completions
+inherits POST /a2a
+inherits POST /cap-mcp
+inherits POST /cap-mcp/v/{vs_id}
+
+# The gateway records no cost for these calls.
+no-hold:unpriced GET /v1/assistants
+no-hold:unpriced POST /v1/assistants
+no-hold:unpriced DELETE /v1/assistants/{assistant_id}
+no-hold:unpriced GET /v1/assistants/{assistant_id}
+no-hold:unpriced POST /v1/assistants/{assistant_id}
+no-hold:unpriced GET /v1/files
+no-hold:unpriced POST /v1/files
+no-hold:unpriced DELETE /v1/files/{file_id}
+no-hold:unpriced GET /v1/files/{file_id}
+no-hold:unpriced GET /v1/files/{file_id}/content
+no-hold:unpriced POST /v1/messages/count_tokens
+no-hold:unpriced POST /v1/threads
+no-hold:unpriced POST /v1/threads/runs
+no-hold:unpriced DELETE /v1/threads/{thread_id}
+no-hold:unpriced GET /v1/threads/{thread_id}
+no-hold:unpriced POST /v1/threads/{thread_id}
+no-hold:unpriced GET /v1/threads/{thread_id}/messages
+no-hold:unpriced POST /v1/threads/{thread_id}/messages
+no-hold:unpriced DELETE /v1/threads/{thread_id}/messages/{message_id}
+no-hold:unpriced GET /v1/threads/{thread_id}/messages/{message_id}
+no-hold:unpriced POST /v1/threads/{thread_id}/messages/{message_id}
+no-hold:unpriced GET /v1/threads/{thread_id}/runs
+no-hold:unpriced POST /v1/threads/{thread_id}/runs
+no-hold:unpriced GET /v1/threads/{thread_id}/runs/{run_id}
+no-hold:unpriced POST /v1/threads/{thread_id}/runs/{run_id}
+no-hold:unpriced POST /v1/threads/{thread_id}/runs/{run_id}/cancel
+no-hold:unpriced GET /v1/threads/{thread_id}/runs/{run_id}/steps
+no-hold:unpriced GET /v1/threads/{thread_id}/runs/{run_id}/steps/{step_id}
+no-hold:unpriced POST /v1/threads/{thread_id}/runs/{run_id}/submit_tool_outputs
+no-hold:unpriced GET /v1/vector_stores
+no-hold:unpriced POST /v1/vector_stores
+no-hold:unpriced DELETE /v1/vector_stores/{vector_store_id}
+no-hold:unpriced GET /v1/vector_stores/{vector_store_id}
+no-hold:unpriced POST /v1/vector_stores/{vector_store_id}
+no-hold:unpriced POST /v1/vector_stores/{vector_store_id}/file_batches
+no-hold:unpriced GET /v1/vector_stores/{vector_store_id}/files
+no-hold:unpriced POST /v1/vector_stores/{vector_store_id}/files
+no-hold:unpriced DELETE /v1/vector_stores/{vector_store_id}/files/{file_id}
+no-hold:unpriced POST /v1/vector_stores/{vector_store_id}/search
+
+# A video job reserves its price in the job's own store.
+no-hold:own-reservation POST /v1/videos
+
+# No provider serves search, so a call ends in 501 before the budget.
+no-hold:unserved POST /v1/search
+
+# Answers 501 in this build.
+no-hold:switched-off POST /v1/scheduled
+
+# Open to internal and licence keys only, and relayed with no budget.
+no-hold:internal-keys GET /v1/realtime
+
+# Starts no model call: stored objects, tools, account settings, feedback, and
+# the reads and cancels of jobs.
+no-hold:no-model-call POST /-/admin/providers/{id}/rotate/promote
+no-hold:no-model-call POST /-/admin/video/jobs/{id}/attach
+no-hold:no-model-call POST /-/catalog/refresh
+no-hold:no-model-call POST /-/mcp/probe
+no-hold:no-model-call POST /-/mcp/prompts/get
+no-hold:no-model-call POST /-/mcp/resources/read
+no-hold:no-model-call POST /-/mcp/test
+no-hold:no-model-call POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test
+no-hold:no-model-call POST /-/orgs/{org_id}/alerting/channels/test
+no-hold:no-model-call GET /agentcc/account-pools
+no-hold:no-model-call POST /agentcc/account-pools
+no-hold:no-model-call GET /agentcc/account-pools/health
+no-hold:no-model-call GET /agentcc/account-pools/models
+no-hold:no-model-call POST /agentcc/account-pools/models/refresh
+no-hold:no-model-call GET /agentcc/account-pools/oauth/callback
+no-hold:no-model-call GET /agentcc/account-pools/oauth/client-config
+no-hold:no-model-call POST /agentcc/account-pools/oauth/client-config
+no-hold:no-model-call PUT /agentcc/account-pools/oauth/client-config
+no-hold:no-model-call POST /agentcc/account-pools/oauth/exchange
+no-hold:no-model-call POST /agentcc/account-pools/oauth/start
+no-hold:no-model-call GET /agentcc/account-pools/policy
+no-hold:no-model-call POST /agentcc/account-pools/policy
+no-hold:no-model-call POST /agentcc/account-pools/test
+no-hold:no-model-call DELETE /agentcc/account-pools/{id}
+no-hold:no-model-call PATCH /agentcc/account-pools/{id}
+no-hold:no-model-call POST /agentcc/account-pools/{id}/oauth/refresh
+no-hold:no-model-call DELETE /cap-mcp
+no-hold:no-model-call GET /cap-mcp
+no-hold:no-model-call GET /cap-mcp/approvals/{approval_id}
+no-hold:no-model-call DELETE /cap-mcp/v/{vs_id}
+no-hold:no-model-call GET /cap-mcp/v/{vs_id}
+no-hold:no-model-call GET /cap-mcp/v/{vs_id}/approvals/{approval_id}
+no-hold:no-model-call GET /v1/account-pools
+no-hold:no-model-call POST /v1/account-pools
+no-hold:no-model-call GET /v1/account-pools/health
+no-hold:no-model-call GET /v1/account-pools/models
+no-hold:no-model-call POST /v1/account-pools/models/refresh
+no-hold:no-model-call GET /v1/account-pools/oauth/callback
+no-hold:no-model-call GET /v1/account-pools/oauth/client-config
+no-hold:no-model-call POST /v1/account-pools/oauth/client-config
+no-hold:no-model-call PUT /v1/account-pools/oauth/client-config
+no-hold:no-model-call POST /v1/account-pools/oauth/exchange
+no-hold:no-model-call POST /v1/account-pools/oauth/start
+no-hold:no-model-call GET /v1/account-pools/policy
+no-hold:no-model-call POST /v1/account-pools/policy
+no-hold:no-model-call POST /v1/account-pools/test
+no-hold:no-model-call DELETE /v1/account-pools/{id}
+no-hold:no-model-call PATCH /v1/account-pools/{id}
+no-hold:no-model-call POST /v1/account-pools/{id}/oauth/refresh
+no-hold:no-model-call DELETE /v1/async/{job_id}
+no-hold:no-model-call GET /v1/async/{job_id}
+no-hold:no-model-call GET /v1/batches
+no-hold:no-model-call GET /v1/batches/{batch_id}
+no-hold:no-model-call POST /v1/batches/{batch_id}/cancel
+no-hold:no-model-call GET /v1/capabilities
+no-hold:no-model-call POST /v1/connectors/triggers/{endpointId}
+no-hold:no-model-call POST /v1/connectors/{serverId}/proxy
+no-hold:no-model-call POST /v1/count_tokens
+no-hold:no-model-call GET /v1/decisions/models
+no-hold:no-model-call POST /v1/feedback
+no-hold:no-model-call GET /v1/models/{model...}
+no-hold:no-model-call DELETE /v1/responses/{id}
+no-hold:no-model-call GET /v1/responses/{id}
+no-hold:no-model-call GET /v1/scheduled
+no-hold:no-model-call DELETE /v1/scheduled/{job_id}
+no-hold:no-model-call GET /v1/scheduled/{job_id}
+no-hold:no-model-call POST /v1/tools/execute
+no-hold:no-model-call POST /v1/tools/search
+no-hold:no-model-call GET /v1/videos
+no-hold:no-model-call DELETE /v1/videos/{video_id}
+no-hold:no-model-call GET /v1/videos/{video_id}
+no-hold:no-model-call POST /v1/videos/{video_id}/cancel
+no-hold:no-model-call GET /v1/videos/{video_id}/content
