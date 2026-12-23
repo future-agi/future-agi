@@ -214,7 +214,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if unreadable != "" {
 		refusal := models.ErrBadRequest("invalid_request", unreadable)
 		if ctx.Err() != nil { // the request ran out of time, not a bad body
-			refusal = models.ErrRequestTimeout("request timed out before provider call")
+			refusal = models.ErrEndedBeforeCall(ctx)
 		}
 		writeAnthropicErrorFromError(w, refusal)
 		return
@@ -916,6 +916,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			ttft.Write(ev.Raw)
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
 				slog.Warn("error writing anthropic stream", "request_id", rc.RequestID, "error", writeErr)
+				markShutdownCut(ctx, rc, sawTerminal)
 				// Client gone, tokens still spent — detach from its context.
 				finalize(true)
 				return
@@ -1289,6 +1290,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// own translation ended it: none of the causes call_end names.
 	var streamFailure *models.APIError
 	var translatorEnded bool
+	// stopRead is set once the stream's message_stop was read: a shutdown that
+	// then closes the client's connection cut nothing of the provider's answer.
+	var stopRead bool
 	// upstreamErr is what the serving attempt's upstream ended with: its
 	// error, the request's end cutting it, or nil for a stream it finished.
 	// A stream the gateway's own translation ended was served by the
@@ -1315,7 +1319,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	finalize := func(detach bool) {
 		settle() // before the post-plugins: the caller may leave while they run
 		drainUsage()
-		markStreamCallEnd(rc, upstreamEnded || translatorEnded, ctx, opened.ctx, clientWriteFailed, streamFailure)
+		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
 		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		// After the usage: the tee has finished writing the capture.
@@ -1515,6 +1519,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			if isStop {
 				// The provider finished. Many callers close on message_stop, so
 				// this cannot wait until it is written.
+				stopRead = true
 				settle()
 			}
 			if _, writeErr := w.Write(event); writeErr != nil {
