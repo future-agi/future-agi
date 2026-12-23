@@ -1497,9 +1497,12 @@ class CHSpanReader:
         *,
         project_id: str | None = None,
         project_ids: Iterable[str] | None = None,
+        trace_id: str | None = None,
     ) -> CHSpan | None:
         """Equivalent to ObservationSpan.objects.get(id=span_id), returns None
         if absent (matches the pattern most callers wrap with try/except).
+        ``trace_id`` (optional) reads only that trace's copy: two traces of a
+        project can hold the same span id.
 
         ``project_id`` scopes to one tenant. ``project_ids`` restricts the
         read to a caller's projects. One of them is required
@@ -1533,6 +1536,9 @@ class CHSpanReader:
                 "ORDER BY _dedup_version DESC, project_id_str DESC,"
                 " trace_id DESC, start_time DESC LIMIT 1"
             )
+        if trace_id:
+            where.append("trace_id = %(trace_id)s")
+            params["trace_id"] = str(trace_id)
         rows = self._client.query(
             _dedup_sql(
                 " AND ".join(where),
@@ -1672,6 +1678,7 @@ class CHSpanReader:
         include_heavy: bool = True,
         project_id: str | None = None,
         project_ids: Iterable[str] | None = None,
+        limit: int | None = None,
     ) -> list[CHSpan]:
         """Equivalent to ObservationSpan.objects.filter(trace=trace, deleted=False).
 
@@ -1684,6 +1691,9 @@ class CHSpanReader:
         With ``include_heavy=False`` the fat JSON columns (attributes_extra /
         span_events / resource_attrs) come back as '' — opt out when only
         scalar columns are needed (e.g. the lean-first eval path).
+
+        ``limit`` (optional) returns at most that many spans, the earliest in
+        that order. It bounds the rows returned, not the rows scanned.
 
         ``trace_id`` sits below the primary-key prefix, so this prunes only via
         the ``idx_trace_id`` bloom — off under FINAL on CH 25.3 by default,
@@ -1704,10 +1714,13 @@ class CHSpanReader:
         if pids is not None:
             where.append("project_id IN %(pids)s")
             params["pids"] = pids
+        if limit is not None:
+            params["limit"] = int(limit)
         rows = self._client.query(
             f"SELECT {select} FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            "ORDER BY start_time, id",
+            "ORDER BY start_time, id"
+            + (" LIMIT %(limit)s" if limit is not None else ""),
             parameters=params,
             settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows

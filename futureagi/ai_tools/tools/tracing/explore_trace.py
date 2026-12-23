@@ -1,10 +1,10 @@
 """
 explore_trace — the Chauffeur step as a Falcon tool.
 
-Reads all spans from the DB, builds a trace outline, calls Haiku to summarize
-sub-flows, and returns a compact report. This is what the old TraceErrorAnalysisAgent's
-Chauffeur + outline builder did — one cheap tool call that replaces dozens of
-get_trace + read_trace_span calls.
+Reads a trace's spans, the first EXPLORE_TRACE_MAX_SPANS of a larger one, builds
+a trace outline, calls Haiku to summarize sub-flows, and returns a compact report.
+This is what the old TraceErrorAnalysisAgent's Chauffeur + outline builder did —
+one cheap tool call that replaces dozens of get_trace + read_trace_span calls.
 """
 
 import copy
@@ -23,6 +23,11 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import section
 from ai_tools.registry import register_tool
 from ai_tools.tools.tracing._scope import project_scope_q, resolve_ch_trace_project
+
+# The most spans one call reads and summarizes, the earliest first. The summary
+# prompt holds the content of each, so a larger trace could not be summarized
+# in one model call anyway.
+EXPLORE_TRACE_MAX_SPANS = 500
 
 
 class ExploreTraceInput(PydanticBaseModel):
@@ -58,10 +63,14 @@ def _span_attributes(span: Any) -> dict[str, Any]:
 
 
 def _spans_content_as_served(
-    spans: Sequence[Any], trace: Any, organization: Any
+    spans: Sequence[Any], trace: Any, organization: Any, *, partial: bool = False
 ) -> dict[int, dict[str, Any]]:
     """Gate every span's input, output and metadata through the trace's
-    recording gate before anything summarizes them."""
+    recording gate before anything summarizes them.
+
+    ``partial`` is set where ``spans`` are not the whole trace: a span left
+    out may hold the mark that withholds it, so the trace's evidence is then
+    read whatever the given spans name."""
     from model_hub.utils.eval_playground_span_context import (
         TRACE_SPAN_EVIDENCE_WALL_MS,
     )
@@ -96,7 +105,9 @@ def _spans_content_as_served(
     triples = list(zip(gate_attributes, gate_metadata, gate_resources, strict=True))
     evidence: recordings.TraceEvidence | None = None
     unique_keys = list(dict.fromkeys(gate_keys))
-    if unique_keys and recordings.spans_may_link_a_call(organization, triples, memo):
+    if unique_keys and (
+        partial or recordings.spans_may_link_a_call(organization, triples, memo)
+    ):
         evidence = recordings.read_trace_evidence(
             unique_keys,
             execute=recordings.evidence_execute,
@@ -136,7 +147,8 @@ class ExploreTraceTool(BaseTool):
     # it up, while letting the canonical navigator keep the short name.
     name = "explore_trace_legacy"
     description = (
-        "Explores a trace by reading ALL spans and producing a compact summary. "
+        "Explores a trace by reading its spans (the first 500 of a larger trace) "
+        "and producing a compact summary. "
         "Returns a span tree outline and a Chauffeur analysis that identifies "
         "logical sub-flows, flags anomalies, and summarizes what each part of "
         "the trace did. Prefer ``explore_trace`` (the on-demand navigator) "
@@ -170,12 +182,23 @@ class ExploreTraceTool(BaseTool):
                 id=params.trace_id, project_id=project_id, metadata=None
             )
 
-        # Load all spans from CH 25.3 scoped to the verified project: the
+        # Load the spans from CH 25.3 scoped to the verified project: the
         # same trace id can exist in another project or organization.
+        omitted: list[Any] = []
         with get_reader() as reader:
             spans = reader.list_by_trace(
-                str(params.trace_id), project_id=str(project_id)
+                str(params.trace_id),
+                project_id=str(project_id),
+                limit=EXPLORE_TRACE_MAX_SPANS + 1,
             )
+            truncated = len(spans) > EXPLORE_TRACE_MAX_SPANS
+            if truncated:
+                spans = spans[:EXPLORE_TRACE_MAX_SPANS]
+                # Names and statuses only, in the same order.
+                omitted = reader.scalar_metrics_by_trace_ids(
+                    [str(params.trace_id)], project_id=str(project_id)
+                )[EXPLORE_TRACE_MAX_SPANS:]
+        total_spans = len(spans) + len(omitted)
 
         # Every span's input and output goes to an LLM and back to the agent
         # as the trace's content: a side whose full content could not be read
@@ -210,7 +233,7 @@ class ExploreTraceTool(BaseTool):
         # a trace whose recording state cannot be decided is not summarized.
         try:
             served_by_span = _spans_content_as_served(
-                spans, trace, context.organization
+                spans, trace, context.organization, partial=truncated
             )
         except (
             recordings.RecordingLookupUnavailable,
@@ -221,46 +244,14 @@ class ExploreTraceTool(BaseTool):
                 error_code="EXTERNAL_SERVICE_ERROR",
             )
 
-        # Build span map and tree (same as TraceErrorAnalysisAgent)
-        span_map = {str(s.id): s for s in spans}
-
-        # Build tree structure
-        tree = {}
-        child_ids = set()
-        for s in spans:
-            pid = getattr(s, "parent_span_id", None)
-            if pid and str(pid) in span_map:
-                child_ids.add(str(s.id))
-
-        # Root nodes = spans not in any child set
-        for s in spans:
-            sid = str(s.id)
-            if sid not in child_ids:
-                tree[sid] = {"span": s, "children": []}
-
-        # Build children
-        for s in spans:
-            pid = getattr(s, "parent_span_id", None)
-            if pid:
-                pid_str = str(pid)
-                # Find parent in tree or create
-                parent_node = self._find_node(tree, pid_str)
-                if parent_node:
-                    parent_node["children"].append({"span": s, "children": []})
-                elif pid_str not in tree:
-                    # Orphan — add as root
-                    tree[str(s.id)] = {"span": s, "children": []}
-
-        # Sort children by time
-        for node in tree.values():
-            self._sort_children(node)
+        roots = self._build_tree(spans)
 
         # Build outline (lightweight, no content)
-        outline = self._build_outline(tree, str(params.trace_id), len(spans))
+        outline = self._build_outline(roots, str(params.trace_id), total_spans)
 
         # Build full execution summary (with content for Chauffeur)
         execution_summary = self._build_execution_summary(
-            tree, str(params.trace_id), len(spans), spans, served_by_span
+            roots, str(params.trace_id), total_spans, spans, served_by_span
         )
 
         # Run Chauffeur (Haiku) for sub-flow identification
@@ -268,6 +259,19 @@ class ExploreTraceTool(BaseTool):
 
         # Build the output
         content = section("Trace Exploration", outline)
+
+        if omitted:
+            content += (
+                f"\n\n_Only the first {len(spans)} of {total_spans} spans are "
+                f"outlined and summarized; the other {len(omitted)} are not._\n"
+            )
+            failed = [str(s.id) for s in omitted if s.status == "ERROR"]
+            if failed:
+                shown = ", ".join(f"`{sid}`" for sid in failed[:20])
+                content += (
+                    f"_{len(failed)} of the spans left out failed (ids: {shown}). "
+                    "Use read_trace_span to read them._\n"
+                )
 
         if chauffeur_report.get("sub_flows"):
             content += "\n\n### Chauffeur Analysis\n\n"
@@ -301,78 +305,77 @@ class ExploreTraceTool(BaseTool):
             content=content,
             data={
                 "trace_id": str(params.trace_id),
-                "total_spans": len(spans),
+                "total_spans": total_spans,
                 "sub_flows": chauffeur_report.get("sub_flows", []),
                 "trace_overview": chauffeur_report.get("trace_overview", ""),
             },
         )
 
-    def _find_node(self, tree, target_id):
-        """Find a node in the tree by span ID."""
-        for sid, node in tree.items():
-            if sid == target_id:
-                return node
-            found = self._find_in_children(node, target_id)
-            if found:
-                return found
-        return None
+    @staticmethod
+    def _build_tree(spans):
+        """The top-level nodes of ``spans``, each ``{"span", "children"}``.
 
-    def _find_in_children(self, node, target_id):
-        for child in node.get("children", []):
-            if str(child["span"].id) == target_id:
-                return child
-            found = self._find_in_children(child, target_id)
-            if found:
-                return found
-        return None
-
-    def _sort_children(self, node):
-        node["children"].sort(
-            key=lambda n: (
-                getattr(n["span"], "start_time", None)
-                or getattr(n["span"], "created_at", None)
-            )
+        A span whose parent is not among ``spans`` is top-level, as is one span
+        of each loop of parent links, so every span is in the tree once. The
+        spans come in start-time order, and nodes and children keep it.
+        """
+        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+            _cycle_cut_span_ids,
         )
-        for child in node["children"]:
-            self._sort_children(child)
 
-    def _build_outline(self, tree, trace_id, total_spans):
+        nodes: list[dict[str, Any]] = [{"span": s, "children": []} for s in spans]
+        node_by_id = {str(node["span"].id): node for node in nodes}
+        parents = {
+            sid: str(getattr(node["span"], "parent_span_id", None) or "") or None
+            for sid, node in node_by_id.items()
+        }
+        loop_starts = _cycle_cut_span_ids(parents)
+        roots = []
+        for node in nodes:
+            sid = str(node["span"].id)
+            parent = node_by_id.get(parents[sid] or "")
+            if parent is None or sid in loop_starts:
+                roots.append(node)
+            else:
+                parent["children"].append(node)
+        return roots
+
+    @staticmethod
+    def _walk(roots):
+        """``(span, path)`` of every node, a parent before its children.
+
+        The stack is explicit: a chain of spans can be deeper than the
+        interpreter's recursion limit."""
+        stack = [(node, str(i)) for i, node in enumerate(roots, start=1)][::-1]
+        while stack:
+            node, path = stack.pop()
+            yield node["span"], path
+            children = enumerate(node["children"], start=1)
+            stack.extend([(child, f"{path}.{i}") for i, child in children][::-1])
+
+    def _build_outline(self, roots, trace_id, total_spans):
         """Build lightweight outline — same as TraceErrorAnalysisAgent._build_trace_outline."""
         lines = [
             f"TRACE OUTLINE (Trace ID: {trace_id}, Total Spans: {total_spans})",
             "",
         ]
 
-        def walk(node, path):
-            span = node["span"]
+        for span, path_str in self._walk(roots):
             sid = str(span.id)
             name = getattr(span, "name", "") or ""
             stype = getattr(span, "observation_type", "") or ""
             status = getattr(span, "status", "") or ""
             latency = getattr(span, "latency_ms", None)
             model = getattr(span, "model", "") or ""
-            path_str = ".".join(str(p) for p in path)
             lat = f" ({latency}ms)" if latency else ""
             st = f" [{status}]" if status else ""
             mdl = f" model={model}" if model else ""
             lines.append(f"{path_str}  [{stype}] {name}{st}{lat}{mdl}  (ID: {sid})")
-            for idx, child in enumerate(node["children"], start=1):
-                walk(child, path + [idx])
-
-        roots = sorted(
-            tree.values(),
-            key=lambda n: (
-                getattr(n["span"], "start_time", None)
-                or getattr(n["span"], "created_at", None)
-            ),
-        )
-        for i, root in enumerate(roots, start=1):
-            walk(root, [i])
 
         return "\n".join(lines)
 
     def _build_execution_summary(
-        self, tree, trace_id, total_spans, spans, served_by_span
+        self, roots, trace_id, total_spans, spans, served_by_span
     ):
         """Build full execution summary — same as TraceErrorAnalysisAgent.create_trace_execution_summary."""
         lines = [
@@ -395,10 +398,8 @@ class ExploreTraceTool(BaseTool):
 
         outline_lines = []
         detail_lines = []
-        step_counter = [0]
 
-        def walk(node, path):
-            span = node["span"]
+        for step, (span, path_str) in enumerate(self._walk(roots), start=1):
             sid = str(span.id)
             name = getattr(span, "name", "") or ""
             stype = getattr(span, "observation_type", "") or ""
@@ -406,12 +407,10 @@ class ExploreTraceTool(BaseTool):
             sinput = served.get("input") or ""
             soutput = served.get("output") or ""
             smetadata = served.get("metadata")
-            path_str = ".".join(str(p) for p in path)
 
             outline_lines.append(f"{path_str}  {name}  [Span ID: {sid}]")
 
-            step_counter[0] += 1
-            detail_lines.append(f"STEP {step_counter[0]} [Path {path_str}]:")
+            detail_lines.append(f"STEP {step} [Path {path_str}]:")
             detail_lines.append(f"Span ID: {sid}")
             detail_lines.append(f"Span Name: {name}")
             detail_lines.append(f"Span Type: {stype}")
@@ -449,19 +448,6 @@ class ExploreTraceTool(BaseTool):
                     detail_lines.append(f"Metadata: {json.dumps(relevant, indent=2)}")
             detail_lines.append("=" * 50)
             detail_lines.append("")
-
-            for idx, child in enumerate(node["children"], start=1):
-                walk(child, path + [idx])
-
-        roots = sorted(
-            tree.values(),
-            key=lambda n: (
-                getattr(n["span"], "start_time", None)
-                or getattr(n["span"], "created_at", None)
-            ),
-        )
-        for i, root in enumerate(roots, start=1):
-            walk(root, [i])
 
         lines.append("OUTLINE (Path → Span):")
         lines.extend(outline_lines)

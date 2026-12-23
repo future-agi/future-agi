@@ -55,7 +55,12 @@ from tracer.services.simulation_recordings import (
 logger = structlog.get_logger(__name__)
 
 _MAX_ACCESSIBLE_PROJECTS = 4096
+# The most live spans one trace detail serves.
 _MAX_PHYSICAL_SPANS = 1000
+# The most span identities read to find them. Deleted spans, and copies of the
+# trace in other readable projects, are listed too but never served, so they
+# do not count toward the spans served.
+_MAX_IDENTITY_ROWS = 10_000
 _CONTENT_BATCH_SIZE = 200
 _MAX_EVAL_ROWS = 5000
 _MAX_ANNOTATION_ROWS = 5000
@@ -240,7 +245,7 @@ class TraceDetailReadBuilder:
                 GROUP BY project_id, trace_id, id, start_time
             )
             ORDER BY start_time ASC, span_id ASC
-            LIMIT {_MAX_PHYSICAL_SPANS + 1}
+            LIMIT {_MAX_IDENTITY_ROWS + 1}
             """,  # noqa: S608 - Only internal SQL fragments are interpolated.
             {
                 "detail_project_ids": self.project_ids,
@@ -709,9 +714,9 @@ def read_trace_detail(
     identity_rows = execute(
         identity_query,
         identity_params,
-        max_result_rows=_MAX_PHYSICAL_SPANS + 1,
+        max_result_rows=_MAX_IDENTITY_ROWS + 1,
     )
-    if len(identity_rows) > _MAX_PHYSICAL_SPANS:
+    if len(identity_rows) > _MAX_IDENTITY_ROWS:
         raise TraceDetailReadUnavailable("span_limit_exceeded")
 
     live_rows = [
@@ -746,6 +751,8 @@ def read_trace_detail(
         for row in live_rows
         if str(row["project_id"]) == project_id
     ]
+    if len(identities) > _MAX_PHYSICAL_SPANS:
+        raise TraceDetailReadUnavailable("span_limit_exceeded")
     duplicate_ids = [
         span_id
         for span_id, count in Counter(

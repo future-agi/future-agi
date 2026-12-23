@@ -85,6 +85,59 @@ SUPPORTED_SHARED_RESOURCE_TYPES = {
     ResourceType.ERROR_FEED_ISSUE.value,
 }
 
+# The most spans a shared trace is served with. A link is opened with no
+# sign-in, so what one request may load is bounded; past it the trace is
+# refused before its content is processed.
+SHARED_TRACE_MAX_SPANS = 5000
+
+
+class SharedTraceUnreadable(Exception):
+    """A shared trace that exists but is not served: over
+    ``SHARED_TRACE_MAX_SPANS``, or not read in time. Never answered as a trace
+    that is gone."""
+
+    def __init__(self, status_code, message, code):
+        self.status_code = status_code
+        self.message = message
+        self.code = code
+        super().__init__(code)
+
+    @classmethod
+    def try_again(cls):
+        """A read that did not finish: asking again can help."""
+        return cls(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "This trace could not be loaded right now. Please retry.",
+            code="service_unavailable",
+        )
+
+
+def _read_shared_trace_spans(trace_id, project_id, deadline):
+    """The spans of a shared trace, read within ``deadline`` and at most
+    ``SHARED_TRACE_MAX_SPANS``. Raises ``SharedTraceUnreadable``."""
+    from tracer.services.clickhouse.read_budget import (
+        is_clickhouse_api_read_unavailable_error,
+    )
+    from tracer.services.clickhouse.v2 import reader_with_server_cap
+
+    try:
+        with reader_with_server_cap(deadline.remaining_ms()) as reader:
+            spans = reader.list_by_trace(
+                trace_id, project_id=project_id, limit=SHARED_TRACE_MAX_SPANS + 1
+            )
+    except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
+        if not is_clickhouse_api_read_unavailable_error(exc):
+            raise
+        raise SharedTraceUnreadable.try_again() from exc
+    if len(spans) > SHARED_TRACE_MAX_SPANS:
+        raise SharedTraceUnreadable(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"This trace has more than {SHARED_TRACE_MAX_SPANS:,} spans, which is "
+            "more than a shared link can open.",
+            code="trace_too_large",
+        )
+    return spans
+
 
 def _user_can_write(user, organization, workspace):
     """True when the user has write access in the link's workspace."""
@@ -484,8 +537,14 @@ def resolve_shared_link(request, token):
 
     # Resolve the resource. The link decides what it shows, so a signed-in
     # viewer with no workspace reads it as an anonymous viewer does.
-    with restored_workspace_context(no_workspace_access=False):
-        resource_data = _resolve_resource(link)
+    try:
+        with restored_workspace_context(no_workspace_access=False):
+            resource_data = _resolve_resource(link)
+    except SharedTraceUnreadable as exc:
+        logger.warning(
+            "shared_trace_unreadable", link_id=str(link.id), error_code=exc.code
+        )
+        return _gm.custom_error_response(exc.status_code, exc.message, code=exc.code)
     if resource_data is None:
         return _gm.not_found("The shared resource no longer exists")
 
@@ -744,13 +803,13 @@ def _resolve_resource(link):
 
     A trace of a known organization is served only once the recording
     evidence of every stored row of it is read, every time; where that read
-    fails or runs out of time it returns None, as for any read that cannot
-    complete, and no trace is served.
+    fails it returns None, as for any read that cannot complete, and no trace
+    is served. A trace over ``SHARED_TRACE_MAX_SPANS``, or one whose reads run
+    out of time, raises ``SharedTraceUnreadable``.
     """
     try:
         if link.resource_type == "trace":
             from tracer.services.clickhouse.read_budget import ReadDeadline
-            from tracer.services.clickhouse.v2 import get_reader
             from tracer.services.clickhouse.v2.span_reader import CHSpanReader
             from tracer.services.clickhouse.v2.trace_detail_reads import (
                 TRACE_DETAIL_DEADLINE_MS,
@@ -792,8 +851,7 @@ def _resolve_resource(link):
             # Spans read from CH 25.3. The reader returns CHSpan dataclasses;
             # `to_django_dict()` shapes them like ObservationSpanSerializer
             # output so the tree-building below stays unchanged.
-            with get_reader() as reader:
-                ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
+            ch_spans = _read_shared_trace_spans(trace_id, project_id, read_deadline)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
             # The mark and run fields of each span's resource attributes, in
             # the order of ``spans_data``: gate input only, never served.
@@ -900,10 +958,15 @@ def _resolve_resource(link):
         # Extend for other resource types as needed
         return None
 
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+    except (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+        SharedTraceUnreadable,
+    ):
         # The resource exists; its trace content cannot be read right now.
         # The global handler answers 503 (with Retry-After when retrying can
-        # help), never the 404 "no longer exists".
+        # help), or the view the status of a trace over its bounds, never the
+        # 404 "no longer exists".
         raise
     except Exception:
         logger.exception("Failed to resolve shared resource", link_id=str(link.id))
@@ -1260,11 +1323,14 @@ def _shared_trace_version_evidence(project_id, trace_id, deadline):
     rows the identity read saw, so a version stored after that read is read
     too. ``strict`` is set where the read serves the trace in strict mode
     (over its bounds), and ``span_evidence`` is then empty. The read runs
-    under what is left of ``deadline``. A read that fails or runs out of
-    time raises ``TraceDetailReadUnavailable``: no verdict is reached, so
-    the trace is not served.
+    under what is left of ``deadline``. A read that fails raises
+    ``TraceDetailReadUnavailable``: no verdict is reached, so the trace is
+    not served. Nor is it where the read runs out of time or memory, which
+    raises ``SharedTraceUnreadable``: the trace is there, and its spans may
+    have used up the time.
     """
     from tracer.services import simulation_recordings
+    from tracer.services.clickhouse.read_budget import is_read_budget_error
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         TraceDetailReadUnavailable,
     )
@@ -1277,6 +1343,9 @@ def _shared_trace_version_evidence(project_id, trace_id, deadline):
             deadline=deadline,
         )
     except simulation_recordings.TraceEvidenceUnavailable as exc:
+        cause = exc.__cause__
+        if isinstance(cause, Exception) and is_read_budget_error(cause):
+            raise SharedTraceUnreadable.try_again() from exc
         raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
     if key in evidence.strict:
         return (), True

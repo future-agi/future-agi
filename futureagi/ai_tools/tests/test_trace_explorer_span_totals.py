@@ -73,7 +73,10 @@ def _spans(project_id):
 def session_trace(tool_context, monkeypatch):
     project = make_project(tool_context)
     reader = MagicMock()
-    reader.list_by_trace.return_value = _spans(str(project.id))
+    spans = _spans(str(project.id))
+    reader.newest_trace_project.return_value = str(project.id)
+    reader.list_by_trace.side_effect = lambda *_args, limit, **_kwargs: spans[:limit]
+    reader.scalar_metrics_by_trace_ids.return_value = spans
     cm = MagicMock()
     cm.__enter__.return_value = reader
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
@@ -120,8 +123,49 @@ def test_default_limit_reports_whole_trace_counts_and_omitted_error(
         "omitted_count": 1,
         "trace_id": "trace-1",
     }
-    reader.list_by_trace.assert_called_once()
-    assert str(project.id) in reader.list_by_trace.call_args.kwargs["project_ids"]
+    # Only the spans shown are read with their content; the totals come from a
+    # read of the whole trace without it.
+    reader.list_by_trace.assert_called_once_with(
+        "trace-1", project_id=str(project.id), limit=50
+    )
+    reader.scalar_metrics_by_trace_ids.assert_called_once_with(
+        ["trace-1"], project_id=str(project.id)
+    )
+
+
+def test_a_trace_two_projects_hold_is_listed_from_the_sessions_project(
+    tool_context, session_trace
+):
+    eval_id, reader, project = session_trace
+    session_project = make_project(tool_context, name="Session Project")
+    held = {str(project.id), str(session_project.id)}
+    copies = {pid: _spans(pid)[:2] for pid in held}
+    reader.newest_trace_project.side_effect = lambda _trace_id, project_ids: next(
+        (pid for pid in (str(project.id), *held) if pid in project_ids), None
+    )
+    reader.list_by_trace.side_effect = lambda *_args, project_id, **_kwargs: copies[
+        project_id
+    ]
+
+    # The context names no project: the newest copy, as the trace page opens.
+    unnamed = _list_spans(eval_id, tool_context)
+    assert not unnamed.is_error, unnamed.content
+    assert unnamed.data["span_count"] == 2
+    assert reader.list_by_trace.call_args.kwargs["project_id"] == str(project.id)
+
+    load_context_data(
+        eval_id,
+        "session",
+        {"project_id": str(session_project.id), "traces": [{"id": "trace-1"}]},
+    )
+    named = _list_spans(eval_id, tool_context)
+    assert not named.is_error, named.content
+    assert named.data["span_count"] == 2
+    assert reader.list_by_trace.call_args.kwargs["project_id"] == str(
+        session_project.id
+    )
+    # Two spans, all shown: no second read for the totals.
+    reader.scalar_metrics_by_trace_ids.assert_not_called()
 
 
 def test_larger_limit_agrees_on_trace_counts_and_omits_nothing(

@@ -53,6 +53,7 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
 )
 from tracer.models.trace import Trace
 from tracer.services import simulation_recordings
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2 import trace_detail_reads
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -402,14 +403,23 @@ def _no_row(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _out_of_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The wall the link's reads share has run out before the evidence read.
+    # The wall the link's reads share has run out before the span read.
     monkeypatch.setattr(trace_detail_reads, "TRACE_DETAIL_DEADLINE_MS", 1)
+
+
+def _evidence_out_of_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The span read left the evidence read too little of the wall.
+    def execute(*_args: Any) -> list[dict[str, Any]]:
+        raise ReadDeadlineExceeded("read deadline exceeded")
+
+    monkeypatch.setattr(simulation_recordings, "evidence_execute", execute)
 
 
 FAILURES: dict[str, Callable[[pytest.MonkeyPatch], None]] = {
     "store_error": _store_error,
     "no_row": _no_row,
     "out_of_time": _out_of_time,
+    "evidence_out_of_time": _evidence_out_of_time,
 }
 
 
@@ -432,10 +442,15 @@ def test_a_shared_trace_is_unavailable_when_the_version_evidence_read_fails(
     detail = auth_client.get(f"/tracer/trace/{trace_id}/")
 
     # No verdict, so no trace: the link answers as it does any read it
-    # cannot complete, with no span and no trace header at all.
-    assert resolved.status_code == status.HTTP_404_NOT_FOUND
+    # cannot complete, with no span and no trace header at all. A read that
+    # ran out of time says so: the trace is there.
     body = resolved.json()
-    assert "no longer exists" in body["detail"]
+    if failure in ("out_of_time", "evidence_out_of_time"):
+        assert resolved.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert body["code"] == "service_unavailable"
+    else:
+        assert resolved.status_code == status.HTTP_404_NOT_FOUND
+        assert "no longer exists" in body["detail"]
     assert "data" not in body
     assert "trace" not in body
     text = resolved.content.decode()

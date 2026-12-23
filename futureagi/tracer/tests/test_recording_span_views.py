@@ -329,12 +329,10 @@ def test_retrieve_loading_fails_closed_503_when_evidence_unavailable(
         **_span_payload_fields(),
     )
 
-    # Trace has no ClickHouse rows in an org with simulation runs -> fail closed 503.
-    monkeypatch.setattr(
-        simulation_recordings,
-        "evidence_execute",
-        _evidence_execute({}),
-    )
+    def _boom(*args, **kwargs):
+        raise RuntimeError("clickhouse down")
+
+    monkeypatch.setattr(simulation_recordings, "evidence_execute", _boom)
 
     resp = auth_client.get(
         "/tracer/observation-span/retrieve_loading/",
@@ -342,6 +340,20 @@ def test_retrieve_loading_fails_closed_503_when_evidence_unavailable(
     )
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert RECORDING_URL not in _blob(resp.data)
+
+    # A trace ClickHouse holds no row of is served, with no URL at all: a retry
+    # cannot bring the row back where its mirror write was lost.
+    monkeypatch.setattr(
+        simulation_recordings, "evidence_execute", _evidence_execute({})
+    )
+    resp = auth_client.get(
+        "/tracer/observation-span/retrieve_loading/",
+        {"observation_span_id": str(span.id)},
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert "pg-only" in _blob(resp.data)
+    assert RECORDING_URL not in _blob(resp.data)
+    assert OTHER_URL not in _blob(resp.data)
 
 
 # --- 2. Inherited list (GET /tracer/observation-span/) -------------------------
@@ -443,6 +455,17 @@ def test_postgres_span_list_fails_closed_503_on_evidence_error(
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert RECORDING_URL not in _blob(resp.data)
 
+    # A trace ClickHouse holds no row of is served, with no URL at all.
+    monkeypatch.setattr(
+        simulation_recordings, "evidence_execute", _evidence_execute({})
+    )
+    resp = auth_client.get("/tracer/observation-span/", {"project_id": str(project.id)})
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    rows = resp.data.get("results") if isinstance(resp.data, dict) else resp.data
+    assert [row["name"] for row in rows] == ["s"]
+    assert RECORDING_URL not in _blob(rows)
+    assert OTHER_URL not in _blob(rows)
+
 
 # --- 3. update / partial_update (PUT/PATCH /tracer/observation-span/{id}/) -----
 
@@ -516,7 +539,7 @@ def test_patch_and_put_span_echo_respects_recording_rules(
     assert RECORDING_URL in _blob(patch_k.data)
 
 
-def test_patch_span_fails_closed_503_when_evidence_unavailable(
+def test_patch_span_of_a_trace_clickhouse_holds_no_row_of(
     auth_client, organization, workspace, monkeypatch
 ):
     _run(organization, workspace, NO_RECORDINGS, calls=0)
@@ -540,9 +563,69 @@ def test_patch_span_fails_closed_503_when_evidence_unavailable(
         simulation_recordings, "evidence_execute", _evidence_execute({})
     )
 
-    resp = auth_client.patch(f"/tracer/observation-span/{span.id}/", {}, format="json")
-    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    # A plain edit is saved and echoed with no URL at all.
+    resp = auth_client.patch(
+        f"/tracer/observation-span/{span.id}/", {"name": "renamed"}, format="json"
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert resp.data["name"] == "renamed"
     assert RECORDING_URL not in _blob(resp.data)
+    assert OTHER_URL not in _blob(resp.data)
+    span.refresh_from_db()
+    assert span.name == "renamed"
+    assert span.span_attributes["recording_url"] == RECORDING_URL
+
+    # Dropping metadata could drop a link, so it still waits for a verdict.
+    resp = auth_client.patch(
+        f"/tracer/observation-span/{span.id}/", {"metadata": {}}, format="json"
+    )
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.data
+    assert RECORDING_URL not in _blob(resp.data)
+    span.refresh_from_db()
+    assert span.metadata == {"recording": RECORDING_URL}
+
+
+def test_patch_span_saved_before_the_evidence_fails_is_not_answered_with_an_error(
+    auth_client, organization, workspace, monkeypatch
+):
+    _run(organization, workspace, NO_RECORDINGS, calls=0)
+    project = Project.objects.create(
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        name=f"proj-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+    )
+    trace = Trace.objects.create(project=project, name="t-late-failure")
+    span = ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        observation_type="llm",
+        name="original-name",
+        **_span_payload_fields(),
+    )
+    readable = _evidence_execute({str(trace.id): [({"note": "unmarked"}, {})]})
+
+    def fails_once_saved(*args, **kwargs):
+        if ObservationSpan.no_workspace_objects.get(id=span.id).name == "renamed":
+            raise RuntimeError("clickhouse down")
+        return readable(*args, **kwargs)
+
+    # The memo answers the second read of a request; without it, both ask.
+    monkeypatch.setattr(
+        simulation_recordings, "request_recording_memo", lambda request: {}
+    )
+    monkeypatch.setattr(simulation_recordings, "evidence_execute", fails_once_saved)
+
+    resp = auth_client.patch(
+        f"/tracer/observation-span/{span.id}/", {"name": "renamed"}, format="json"
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert resp.data["name"] == "renamed"
+    assert RECORDING_URL not in _blob(resp.data)
+    assert OTHER_URL not in _blob(resp.data)
+    span.refresh_from_db()
+    assert span.name == "renamed"
 
 
 # --- 4. non-Observe list_spans -------------------------------------------------
@@ -965,9 +1048,12 @@ def test_postgres_span_list_single_row_page_withholds_when_off_page_pg_only_chil
     assert OTHER_URL not in _blob(rows[0])
 
 
-def test_postgres_span_list_fails_closed_503_when_pg_sibling_row_cap_exceeded(
+def test_postgres_span_reads_serve_no_url_for_a_trace_over_the_pg_sibling_row_cap(
     auth_client, organization, workspace, monkeypatch
 ):
+    """Over the row bound a retry cannot help: the spans of that trace are
+    served and can be edited, with no URL; the page's other traces are not
+    affected."""
     project = Project.objects.create(
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
         name=f"proj-{uuid.uuid4().hex[:8]}",
@@ -976,8 +1062,9 @@ def test_postgres_span_list_fails_closed_503_when_pg_sibling_row_cap_exceeded(
         trace_type="observe",
     )
     trace = Trace.objects.create(project=project, name="cap-trace")
+    small_trace = Trace.objects.create(project=project, name="small-trace")
     now = datetime.now(UTC)
-    ObservationSpan.objects.create(
+    span = ObservationSpan.objects.create(
         trace=trace,
         project=project,
         observation_type="chain",
@@ -993,23 +1080,53 @@ def test_postgres_span_list_fails_closed_503_when_pg_sibling_row_cap_exceeded(
         start_time=now - timedelta(seconds=5),
         **_span_payload_fields(),
     )
+    ObservationSpan.objects.create(
+        trace=small_trace,
+        project=project,
+        observation_type="llm",
+        name="small-span",
+        start_time=now - timedelta(seconds=10),
+        **_span_payload_fields(),
+    )
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
-        _evidence_execute({str(trace.id): [({"note": "unmarked"}, {})]}),
+        _evidence_execute(
+            {
+                str(trace.id): [({"note": "unmarked"}, {})],
+                str(small_trace.id): [({"note": "unmarked"}, {})],
+            }
+        ),
     )
 
-    monkeypatch.setattr(span_views, "_PG_TRACE_SPAN_MARKS_ROW_CAP", 2)
-    ok_resp = auth_client.get(
-        "/tracer/observation-span/",
-        {"project_id": str(project.id), "page_number": 0, "page_size": 1},
-    )
-    assert ok_resp.status_code == status.HTTP_200_OK, ok_resp.data
+    def listed():
+        resp = auth_client.get(
+            "/tracer/observation-span/",
+            {"project_id": str(project.id), "page_number": 0, "page_size": 10},
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        rows = resp.data.get("results") if isinstance(resp.data, dict) else resp.data
+        return {row["name"]: _blob(row) for row in rows}
+
+    monkeypatch.setattr(span_views, "_PG_TRACE_SPAN_MARKS_ROW_CAP", 3)
+    served = listed()
+    assert set(served) == {"span-1", "span-2", "small-span"}
+    assert all(RECORDING_URL in row for row in served.values())
 
     monkeypatch.setattr(span_views, "_PG_TRACE_SPAN_MARKS_ROW_CAP", 1)
-    resp = auth_client.get(
-        "/tracer/observation-span/",
-        {"project_id": str(project.id), "page_number": 0, "page_size": 1},
+    served = listed()
+    assert set(served) == {"span-1", "span-2", "small-span"}
+    assert RECORDING_URL in served["small-span"]
+    for name in ("span-1", "span-2"):
+        assert RECORDING_URL not in served[name]
+        assert OTHER_URL not in served[name]
+
+    resp = auth_client.patch(
+        f"/tracer/observation-span/{span.id}/", {"name": "renamed"}, format="json"
     )
-    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.data
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert resp.data["name"] == "renamed"
     assert RECORDING_URL not in _blob(resp.data)
+    span.refresh_from_db()
+    assert span.name == "renamed"
+    assert span.span_attributes["recording_url"] == RECORDING_URL

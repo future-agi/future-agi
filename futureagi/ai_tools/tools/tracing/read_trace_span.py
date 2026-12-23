@@ -1,5 +1,6 @@
 import json
 import re
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -169,37 +170,39 @@ class ReadTraceSpanTool(BaseTool):
                 return ToolResult.not_found("Trace", str(params.trace_id))
             project_id = project.id
 
-        # Read all spans for the trace from CH 25.3 scoped to the verified
-        # project: the same trace id can exist in another project or org.
+        # Read the span from CH 25.3 scoped to the verified project: the same
+        # trace id can exist in another project or org. Only this span's
+        # content is read, whatever the size of the trace: an agent calls this
+        # once per span it looks at.
+        trace_id = str(params.trace_id)
+        listed: list[Any] = []
         with get_reader() as reader:
-            ch_spans = reader.list_by_trace(
-                str(params.trace_id), project_id=str(project_id)
+            # 1. Exact ID match
+            span = reader.get(
+                params.span_id, project_id=str(project_id), trace_id=trace_id
             )
-        all_spans = [(s.id, s.name) for s in ch_spans]
-        valid_ids = {str(sid) for sid, _ in all_spans}
-        valid_names = {name: str(sid) for sid, name in all_spans if name}
-        by_id = {str(s.id): s for s in ch_spans}
-
-        span = None
-
-        # 1. Exact ID match
-        if params.span_id in valid_ids:
-            span = by_id[params.span_id]
-
-        # 2. Exact name match
-        if not span and params.span_id in valid_names:
-            span = by_id[valid_names[params.span_id]]
-
-        # 3. Case-insensitive name match
-        if not span:
-            for name, sid in valid_names.items():
-                if params.span_id.lower() == name.lower():
-                    span = by_id[sid]
-                    break
+            if span is None:
+                # The trace's span ids and names, with no content.
+                listed = reader.scalar_metrics_by_trace_ids(
+                    [trace_id], project_id=str(project_id)
+                )
+                valid_names = {s.name: str(s.id) for s in listed if s.name}
+                # 2. Exact name match
+                found_id = valid_names.get(params.span_id)
+                # 3. Case-insensitive name match
+                if found_id is None:
+                    for name, sid in valid_names.items():
+                        if params.span_id.lower() == name.lower():
+                            found_id = sid
+                            break
+                if found_id is not None:
+                    span = reader.get(
+                        found_id, project_id=str(project_id), trace_id=trace_id
+                    )
 
         # 4. Not found — return error with valid IDs so LLM can self-correct
         if not span:
-            hint_lines = [f"  `{s[0]}` — {s[1] or '(unnamed)'}" for s in all_spans[:20]]
+            hint_lines = [f"  `{s.id}` — {s.name or '(unnamed)'}" for s in listed[:20]]
             return ToolResult.error(
                 f"Span `{params.span_id}` not found in trace `{params.trace_id}`.\n\n"
                 f"Valid span IDs for this trace:\n" + "\n".join(hint_lines),
