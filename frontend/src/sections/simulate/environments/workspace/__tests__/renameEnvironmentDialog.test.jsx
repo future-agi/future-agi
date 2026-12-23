@@ -52,6 +52,23 @@ describe("RenameEnvironmentDialog", () => {
     expect(mutate).not.toHaveBeenCalled();
   });
 
+  it("says why the server refused the name", async () => {
+    const mutate = vi.fn((_, { onError }) =>
+      onError({
+        detail: "Another environment has this name.",
+        statusCode: 400,
+      }),
+    );
+    useRenameEnvironment.mockReturnValue({ mutate, isPending: false });
+    render(<RenameEnvironmentDialog open env={env} onClose={vi.fn()} />);
+
+    await userEvent.type(screen.getByLabelText(/Environment name/), "{Enter}");
+
+    expect(
+      await screen.findByText("Another environment has this name."),
+    ).toBeVisible();
+  });
+
   it("closes from Escape, a click outside and Cancel", async () => {
     useRenameEnvironment.mockReturnValue({ mutate: vi.fn(), isPending: false });
     const onClose = vi.fn();

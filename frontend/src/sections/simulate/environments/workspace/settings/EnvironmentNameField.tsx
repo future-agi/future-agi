@@ -3,6 +3,7 @@ import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import { useController, useForm } from "react-hook-form";
 
 import { useRenameEnvironment } from "src/api/simulate-environments/environments";
+import { getApiErrorText } from "src/utils/apiError";
 import ViewerLock from "../../components/ViewerLock";
 import { MAX_ENV_NAME } from "../renameEnvironment";
 import { WORKSPACE_COPY } from "../workspace.constants";
@@ -49,7 +50,8 @@ export default function EnvironmentNameField({
         onSuccess: () => reset(),
         onError: (failure) =>
           setError("name", {
-            message: failure?.message || "Couldn't rename the environment.",
+            message:
+              getApiErrorText(failure) || "Couldn't rename the environment.",
           }),
       },
     ),

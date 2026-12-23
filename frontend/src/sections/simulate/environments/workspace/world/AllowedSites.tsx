@@ -1,4 +1,3 @@
-import PropTypes from "prop-types";
 import { useRef, useState } from "react";
 import {
   Alert,
@@ -8,28 +7,41 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { getApiErrorText } from "src/utils/apiError";
 import {
   MAX_BROWSER_SITES,
   isValidPublicSitePattern,
 } from "../../buildDrawer/forms/BrowserSurfaceFields";
 
+interface AllowedSitesProps {
+  serverSites?: string[] | null;
+  canEdit?: boolean;
+  /** Resolves to the environment as the server has it now. */
+  onSaveSites?: (
+    sites: string[],
+  ) => Promise<{ surface?: { allowed_sites?: string[] } } | null | undefined>;
+}
+
 export default function AllowedSites({
-  serverSites = null,
+  serverSites,
   canEdit = true,
-  onSaveSites = null,
-}) {
+  onSaveSites,
+}: AllowedSitesProps) {
   const [siteInput, setSiteInput] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   // What a save answered, shown until the environment is read again.
-  const [saved, setSaved] = useState(null);
+  const [saved, setSaved] = useState<{
+    over: AllowedSitesProps["serverSites"];
+    sites: string[];
+  } | null>(null);
   const inFlightRef = useRef(false);
   const current =
     saved && saved.over === serverSites ? saved.sites : serverSites;
   const allowedSites = Array.isArray(current) ? current : [];
 
-  const commitSites = async (nextSites, fallbackError) => {
-    if (inFlightRef.current) return;
+  const commitSites = async (nextSites: string[], fallbackError: string) => {
+    if (inFlightRef.current) return false;
     inFlightRef.current = true;
     setError("");
     setSaving(true);
@@ -42,7 +54,7 @@ export default function AllowedSites({
       });
       return true;
     } catch (err) {
-      setError(err?.message || fallbackError);
+      setError(getApiErrorText(err) || fallbackError);
       return false;
     } finally {
       inFlightRef.current = false;
@@ -78,7 +90,7 @@ export default function AllowedSites({
     }
   };
 
-  const handleRemoveSite = async (host) => {
+  const handleRemoveSite = async (host: string) => {
     if (saving || inFlightRef.current) return;
     await commitSites(
       allowedSites.filter((s) => s !== host),
@@ -163,9 +175,3 @@ export default function AllowedSites({
     </>
   );
 }
-
-AllowedSites.propTypes = {
-  serverSites: PropTypes.arrayOf(PropTypes.string),
-  canEdit: PropTypes.bool,
-  onSaveSites: PropTypes.func,
-};

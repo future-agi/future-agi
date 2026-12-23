@@ -1,24 +1,48 @@
-import PropTypes from "prop-types";
-import { Button, DialogActions, DialogContent, Stack } from "@mui/material";
+import {
+  Button,
+  DialogActions,
+  DialogContent,
+  Stack,
+  type TextFieldProps,
+} from "@mui/material";
+import type { ComponentType } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useForm, type Control } from "react-hook-form";
 import { z } from "zod";
+import type { useRenameEnvironment } from "src/api/simulate-environments/environments";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
+import { getApiErrorText } from "src/utils/apiError";
 import { validateEnvName, MAX_ENV_NAME } from "./renameEnvironment";
 
 const schema = z.object({
   name: z.string().superRefine((name, ctx) => {
     const check = validateEnvName(name);
-    if (!check.ok) ctx.addIssue({ code: "custom", message: check.error });
+    if (check.error) ctx.addIssue({ code: "custom", message: check.error });
   }),
 });
+
+// The shared text field, typed for this form: its own props aren't.
+const NameField: ComponentType<
+  Omit<TextFieldProps, "ref"> & {
+    control: Control<z.infer<typeof schema>>;
+    fieldName: "name";
+  }
+> = FormTextFieldV2;
+
+interface RenameEnvironmentFormProps {
+  env: { id: string; name?: string };
+  rename: Pick<ReturnType<typeof useRenameEnvironment>, "mutate" | "isPending">;
+  onClose?: () => void;
+  /** Saves a name that isn't on the server yet, instead of renaming. */
+  onSave?: (name: string) => void;
+}
 
 export default function RenameEnvironmentForm({
   env,
   rename,
   onClose,
   onSave,
-}) {
+}: RenameEnvironmentFormProps) {
   const { control, handleSubmit, setError } = useForm({
     resolver: zodResolver(schema),
     defaultValues: { name: env?.name || "" },
@@ -40,7 +64,8 @@ export default function RenameEnvironmentForm({
         onError: (failure) =>
           setError("name", {
             message:
-              failure?.message || "Couldn't rename the environment. Try again.",
+              getApiErrorText(failure) ||
+              "Couldn't rename the environment. Try again.",
           }),
       },
     );
@@ -50,7 +75,7 @@ export default function RenameEnvironmentForm({
     <form onSubmit={submit} noValidate>
       <DialogContent sx={{ pt: 0 }}>
         <Stack sx={{ pt: 1 }}>
-          <FormTextFieldV2
+          <NameField
             control={control}
             fieldName="name"
             autoFocus
@@ -58,6 +83,7 @@ export default function RenameEnvironmentForm({
             label="Environment name"
             helperText={`1–${MAX_ENV_NAME} characters.`}
             inputProps={{ maxLength: MAX_ENV_NAME + 1 }}
+            InputLabelProps={{ style: { background: "none", paddingRight: 0 } }}
           />
         </Stack>
       </DialogContent>
@@ -72,13 +98,3 @@ export default function RenameEnvironmentForm({
     </form>
   );
 }
-
-RenameEnvironmentForm.propTypes = {
-  env: PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
-  rename: PropTypes.shape({
-    mutate: PropTypes.func.isRequired,
-    isPending: PropTypes.bool,
-  }).isRequired,
-  onClose: PropTypes.func,
-  onSave: PropTypes.func,
-};
