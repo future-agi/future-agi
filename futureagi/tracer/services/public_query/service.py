@@ -27,6 +27,14 @@ from tracer.services.clickhouse.list_cursor import (
     encode_list_cursor,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, WallCappedAnalytics
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.clickhouse.v2.saved_tags_guard import read_saved_tags_tolerant
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    build_saved_tags_query,
+    saved_tags_from_rows,
+    tag_names,
+)
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_SPAN, ENTITY_TRACE
 from tracer.services.public_query.builder import PublicObserveQueryBuilder
 from tracer.services.public_query.expression import Comparison
 from tracer.services.public_query.fields import (
@@ -241,8 +249,8 @@ def _trace_record(row: dict[str, Any], content, tags, fields) -> dict:
     payload["root_run_id"] = payload["id"]
     payload["id"] = payload.pop("trace_id")
     if tags is not None:
-        # Native trace tags win; a trace without a trace row keeps its root
-        # span's tags.
+        # Saved trace tags win, then native ones; a trace with neither keeps
+        # its root span's tags.
         payload["tags"] = _tags(tags)
     if "inputs" in fields:
         payload["inputs"] = _json_or_text((content or {}).get("input"))
@@ -318,11 +326,43 @@ def _content_for(row, contents):
     )
 
 
+def _saved_tags(builder, entity_type, entity_ids, deadline=None) -> dict[str, Any]:
+    """Names of the tags saved in Observe, per id that has a live saved row.
+
+    A cleared list is a saved value (``[]``). Nothing is read while saved tags
+    are off, and a missing table reads as no saved rows.
+    """
+    if not saved_tags_enabled():
+        return {}
+    query, params = build_saved_tags_query(
+        project_id=builder.project_id, entity_type=entity_type, entity_ids=entity_ids
+    )
+    rows: list[dict[str, Any]] = read_saved_tags_tolerant(
+        lambda: _execute(query, params, deadline), default=[]
+    )
+    saved = saved_tags_from_rows((r["entity_id"], r["latest_tags"]) for r in rows)
+    return {entity_id: tag_names(tags) for entity_id, tags in saved.items()}
+
+
+def _with_saved_run_tags(
+    builder, rows: list[dict[str, Any]], fields, deadline=None
+) -> list[dict[str, Any]]:
+    if "tags" not in fields or not rows:
+        return rows
+    saved = _saved_tags(builder, ENTITY_SPAN, [row["id"] for row in rows], deadline)
+    return [
+        {**row, "tags": saved[str(row["id"])]} if str(row["id"]) in saved else row
+        for row in rows
+    ]
+
+
 def _trace_tags(builder, rows, fields, deadline=None) -> dict[str, Any]:
     if "tags" not in fields or not rows:
         return {}
-    query, params = builder.build_public_trace_tags([row["trace_id"] for row in rows])
-    return {str(r["trace_id"]): r["tags"] for r in _execute(query, params, deadline)}
+    ids = [row["trace_id"] for row in rows]
+    query, params = builder.build_public_trace_tags(ids)
+    native = {str(r["trace_id"]): r["tags"] for r in _execute(query, params, deadline)}
+    return {**native, **_saved_tags(builder, ENTITY_TRACE, ids, deadline)}
 
 
 def _thread_names(builder, rows, fields, deadline=None) -> dict[str, str]:
@@ -399,6 +439,49 @@ def _window_leaf(start: datetime, end: datetime) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _page_rows(
+    builder: PublicObserveQueryBuilder,
+    resource: str,
+    *,
+    order: OrderSpec,
+    keyset: tuple[Any, ...] | None,
+    limit: int,
+    deadline: ReadDeadline,
+) -> list[dict[str, Any]]:
+    """The first ``limit`` rows of a page.
+
+    Runs and traces ordered by start time are read from the page boundary
+    outwards, one part of the window at a time, and stop at the part that
+    fills the page. All parts share the request's one deadline.
+    """
+
+    if resource == THREADS:
+        query, params = builder.build_public_threads_page(
+            order=order, keyset=keyset, limit=limit
+        )
+        return _execute(query, params, deadline)
+    roots_only = resource == TRACES
+    build = (
+        builder.build_public_traces_page
+        if roots_only
+        else builder.build_public_runs_page
+    )
+    rows: list[dict[str, Any]] = []
+    for time_slice in builder.public_time_slices(
+        order=order, keyset=keyset, roots_only=roots_only
+    ):
+        query, params = build(
+            order=order,
+            keyset=keyset,
+            limit=limit - len(rows),
+            time_slice=time_slice,
+        )
+        rows.extend(_execute(query, params, deadline))
+        if len(rows) >= limit:
+            break
+    return rows
+
+
 def list_resource(
     request,
     project,
@@ -443,13 +526,14 @@ def list_resource(
         project_id=str(project.id), filters=builder_filters
     )
     window_start, window_end = builder.parse_time_range(builder.filters)
-    build = {
-        RUNS: builder.build_public_runs_page,
-        TRACES: builder.build_public_traces_page,
-        THREADS: builder.build_public_threads_page,
-    }[resource]
-    query, params = build(order=order_spec, keyset=keyset, limit=limit + 1)
-    rows = _execute(query, params, deadline)
+    rows = _page_rows(
+        builder,
+        resource,
+        order=order_spec,
+        keyset=keyset,
+        limit=limit + 1,
+        deadline=deadline,
+    )
     has_more = len(rows) > limit
     rows = rows[:limit]
 
@@ -469,6 +553,7 @@ def list_resource(
 
     if resource == RUNS:
         contents = _content_map(builder, rows, fields, deadline)
+        rows = _with_saved_run_tags(builder, rows, fields, deadline)
         data = [_run_record(row, _content_for(row, contents), fields) for row in rows]
     elif resource == TRACES:
         contents = _content_map(builder, rows, fields, deadline)
@@ -504,6 +589,7 @@ def get_resource(
         if not rows:
             return None
         contents = _content_map(builder, rows, fields, deadline)
+        rows = _with_saved_run_tags(builder, rows, fields, deadline)
         return cast(
             dict[str, Any],
             _resolve_media_fields(

@@ -49,7 +49,6 @@ MAPPED_BUILTIN = ("want", "short", "feel")
 MAP_ONLY = "did"
 WINDOW_DAYS = 7
 FILTER_DAYS = 14
-FILTER_LIMIT = 50000
 UNMAPPED_LENS = "This grouping isn't on the map yet."
 
 
@@ -93,7 +92,6 @@ def _matching(request, project, config, filters: list[dict], end):
             unit,
             filters,
             (end - timedelta(days=FILTER_DAYS), end),
-            limit=FILTER_LIMIT,
         )
     except unavailable:
         logger.info("topics_map_filters_unavailable", project_id=str(project.id))

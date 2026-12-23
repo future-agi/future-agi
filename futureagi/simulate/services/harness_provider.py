@@ -935,7 +935,10 @@ def get_harness_provider():
 def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
     """Refuse to continue a parked copy while its paused gateway workflow is still exiting:
     starting that workflow id again would attach to it instead of launching the copy."""
-    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness import (
+        HostedHarnessError,
+        still_stopping_error,
+    )
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
 
     try:
@@ -948,11 +951,9 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             retryable=True,
         ) from exc
     if workflow_running:
-        raise HostedHarnessError(
-            "customization_still_stopping",
+        raise still_stopping_error(
+            "customization",
             "This copy is still stopping. Try again in a moment.",
-            status_code=409,
-            retryable=True,
         )
 
 

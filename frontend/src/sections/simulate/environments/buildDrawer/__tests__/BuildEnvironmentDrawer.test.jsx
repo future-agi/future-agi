@@ -223,6 +223,20 @@ beforeEach(() => {
 });
 
 describe("agent reading availability", () => {
+  it("does not ask whether agent reading is on while the drawer is closed", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    baseRender(
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDrawer open={false} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(client.getQueryState(availabilityKey)?.fetchStatus ?? "idle").toBe(
+      "idle",
+    );
+  });
+
   it("hides Code from tabs and search while leaving hosted agents available", () => {
     render({}, false);
     expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();

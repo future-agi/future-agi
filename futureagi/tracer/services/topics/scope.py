@@ -731,9 +731,9 @@ def matching_unit_ids(
     filter narrows (a date range among them doesn't: the window decides
     time). Read with the Observe list builders, so a session matches when
     any trace or call in it matches. Every match is read, so the counts
-    drawn from them are exact; a caller that only draws a sample (the map's
-    dots) passes ``limit`` and gets the builders' fixed hash sample of that
-    many ids.
+    drawn from them are exact; a caller that refuses more than some number
+    of units passes ``limit``, one more than that, and gets no more than the
+    builders' fixed hash sample of that many ids: never a population.
 
     The window is widened to whole minutes, so a page's requests share one
     read, and a request asking while another reads the same waits for its
@@ -1298,6 +1298,19 @@ def pinned_values(filters: list[dict]) -> dict[str, list[str]]:
 ORG_TOO_SLOW = "Filter fields took too long to read."
 
 
+def _without_zone(value):
+    """A time as an E22 statement sends it, alone or in a tuple: in UTC,
+    without its zone. ClickHouse reads the literal in the column's own zone,
+    UTC, while the driver writes an aware time in the server's: on a server
+    in India a window would move by 5.5 hours, and none of the hours asked
+    for would be a whole one."""
+    if isinstance(value, datetime):
+        return _utc(value).replace(tzinfo=None)
+    if isinstance(value, tuple):
+        return tuple(_without_zone(item) for item in value)
+    return value
+
+
 def _org_statement(sql: str, params: dict, deadline) -> list[dict]:
     """One E22 statement, on the filter value reads' settings and capped at
     what is left of the read's ``deadline`` (ORG_READ_CAP_MS for all of
@@ -1316,7 +1329,7 @@ def _org_statement(sql: str, params: dict, deadline) -> list[dict]:
     try:
         result = V2AnalyticsQueryService().execute_ch_query(
             sql,
-            params,
+            {key: _without_zone(value) for key, value in params.items()},
             timeout_ms=None,
             settings=settings,
             server_execution_cap_ms=deadline.remaining_ms(floor_ms=ORG_READ_FLOOR_MS),

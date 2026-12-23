@@ -23,7 +23,7 @@ from simulate.services.harness_design_review import (
     stored_review,
 )
 from simulate.services.harness_designs import store_design_document
-from simulate.services.harness_environment import _status_q, status_for
+from simulate.services.harness_environment import filter_for_list, status_for
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.tests.test_harness_design_review import CONTRACT
 from simulate.tests.test_harness_provider import _v1_payload
@@ -214,8 +214,8 @@ class TestBothReadings:
 @pytest.mark.django_db
 class TestStatus:
     def _listed(self, job, status):
-        return HostedHarnessJob.no_workspace_objects.filter(
-            _status_q(status), id=job.id
+        return filter_for_list(
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id), status=status
         ).exists()
 
     def test_a_design_waiting_on_its_sources_reads_as_reading(
@@ -249,7 +249,7 @@ class TestStatus:
             annotate_for_list,
             environment_detail,
             environment_rows,
-            status_counts,
+            listed_status_counts,
         )
         from simulate.services.harness_provider import serialize_job
 
@@ -278,7 +278,7 @@ class TestStatus:
         assert not self._listed(job, "reading")
 
         qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
-        counts = status_counts(qs)
+        counts, _ = listed_status_counts(qs)
         assert counts["source_failed"] == 1
         assert counts["needs_input"] == 0
         assert counts["needs_review"] == 0
@@ -325,7 +325,7 @@ class TestStatus:
             annotate_for_list,
             environment_detail,
             environment_rows,
-            status_counts,
+            listed_status_counts,
         )
         from simulate.services.harness_provider import serialize_job
 
@@ -339,7 +339,7 @@ class TestStatus:
         )
 
         qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
-        counts = status_counts(qs)
+        counts, _ = listed_status_counts(qs)
         assert counts["reading_sources"] == 1
         assert counts["applying_sources"] == 0
         assert counts["reading"] == 0
@@ -376,7 +376,7 @@ class TestStatus:
             annotate_for_list,
             environment_detail,
             environment_rows,
-            status_counts,
+            listed_status_counts,
         )
         from simulate.services.harness_provider import serialize_job
 
@@ -431,7 +431,7 @@ class TestStatus:
         assert not self._listed(job, "reading")
         assert not self._listed(job, "awaiting_approval")
 
-        counts = status_counts(qs)
+        counts, _ = listed_status_counts(qs)
         assert counts["applying_sources"] == 1
         assert counts["reading_sources"] == 0
         assert counts["reading"] == 0
@@ -482,7 +482,7 @@ class TestStatus:
             annotate_for_list,
             environment_detail,
             environment_rows,
-            status_counts,
+            listed_status_counts,
         )
         from simulate.services.harness_provider import serialize_job
 
@@ -507,7 +507,7 @@ class TestStatus:
         assert not self._listed(job, "source_failed")
         assert not self._listed(job, "needs_input")
         assert not self._listed(job, "awaiting_approval")
-        counts = status_counts(qs)
+        counts, _ = listed_status_counts(qs)
         assert counts["needs_review"] == 1
         assert counts["source_failed"] == 0
         assert counts["needs_input"] == 0
@@ -543,7 +543,7 @@ class TestStatus:
         from simulate.services.harness_environment import (
             annotate_for_list,
             environment_rows,
-            status_counts,
+            listed_status_counts,
         )
         from simulate.services.harness_provider import serialize_job
 
@@ -593,7 +593,7 @@ class TestStatus:
         assert self._listed(job, "reading_sources")
         assert not self._listed(job, "reading")
         assert not self._listed(job, "awaiting_approval")
-        assert status_counts(qs)["reading_sources"] == 1
+        assert listed_status_counts(qs)[0]["reading_sources"] == 1
         assert environment_rows(list(annotate_for_list(qs)))[0]["status"] == (
             "reading_sources"
         )
@@ -614,7 +614,7 @@ class TestStatus:
         assert self._listed(job, "applying_sources")
         assert not self._listed(job, "reading_sources")
         assert not self._listed(job, "awaiting_approval")
-        assert status_counts(qs)["applying_sources"] == 1
+        assert listed_status_counts(qs)[0]["applying_sources"] == 1
         assert environment_rows(list(annotate_for_list(qs)))[0]["status"] == (
             "applying_sources"
         )
@@ -644,7 +644,7 @@ class TestStatus:
         assert self._listed(job, "source_failed")
         assert not self._listed(job, "needs_input")
         assert not self._listed(job, "awaiting_approval")
-        assert status_counts(qs)["source_failed"] == 1
+        assert listed_status_counts(qs)[0]["source_failed"] == 1
         assert environment_rows(list(annotate_for_list(qs)))[0]["status"] == (
             "source_failed"
         )
@@ -671,7 +671,7 @@ class TestStatus:
         assert self._listed(job, "needs_review")
         assert not self._listed(job, "source_failed")
         assert not self._listed(job, "awaiting_approval")
-        assert status_counts(qs)["needs_review"] == 1
+        assert listed_status_counts(qs)[0]["needs_review"] == 1
         assert environment_rows(list(annotate_for_list(qs)))[0]["status"] == (
             "needs_review"
         )
@@ -688,7 +688,7 @@ class TestStatus:
         )
         assert status_for(job) == "awaiting_approval"
         assert self._listed(job, "awaiting_approval")
-        assert status_counts(qs)["awaiting_approval"] == 1
+        assert listed_status_counts(qs)[0]["awaiting_approval"] == 1
         expected_ready_stage = (
             "awaiting_approval" if flow == "design" else AWAITING_REVIEW
         )

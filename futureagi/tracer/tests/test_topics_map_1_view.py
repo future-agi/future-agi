@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import timedelta
 
 import pytest
 from django.core.cache import cache
@@ -208,6 +209,42 @@ def test_what_the_ai_did_is_always_a_map_grouping(auth_client, observe_project):
     assert response.status_code == status.HTTP_200_OK, response.content
     # No did topics yet: the map waits for the grouping to finish sorting.
     assert response.json()["result"]["meta"]["state"] == "sorting"
+
+
+def test_a_filter_is_drawn_and_counted_from_every_match(
+    auth_client, observe_project, monkeypatch
+):
+    from tracer.services.topics import scope
+
+    seeded(observe_project)
+    asked = []
+    kept = {f"r-{i:03d}" for i in range(4)}
+
+    def matching_unit_ids(project_id, unit, filters, window, limit=None):
+        asked.append((window, limit))
+        return kept
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching_unit_ids)
+    filters = [
+        {
+            "column_id": "model",
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "gpt-5.1-mini",
+            },
+        }
+    ]
+    response = read(auth_client, observe_project, filters=json.dumps(filters))
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # No limit: a sample of the matches would fade dots that match and count
+    # only itself.
+    assert asked == [((NOW - timedelta(days=14), NOW), None)]
+    result = response.json()["result"]
+    assert result["meta"]["matched"] == 4
+    assert {p["id"] for p in result["points"] if p["matches"]} == kept
+    # What the build keeps for itself stays off a filtered answer too.
+    assert not [key for key in result if key.startswith("_")]
 
 
 def test_filters_that_cannot_be_resolved_leave_a_note(

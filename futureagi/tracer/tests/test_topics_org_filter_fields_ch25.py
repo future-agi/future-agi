@@ -164,7 +164,9 @@ def test_every_value_is_listed_with_about_its_traces(reads, monkeypatch, project
     assert found.keys() == every.keys()
     if project == BUSY:
         assert ("model", "import") in found and ("model", "released") in found
-        assert params["in_blocks"] == (WINDOW[0] + timedelta(hours=20),)
+        # Sent without a zone: the text is UTC, whatever the server's zone.
+        busy = (WINDOW[0] + timedelta(hours=20)).replace(tzinfo=None)
+        assert params["in_blocks"] == (busy,)
         assert params["one_block_in"] == 5
         for key, traces in every.items():
             within = 0.25 if traces > 500 else 0.6
