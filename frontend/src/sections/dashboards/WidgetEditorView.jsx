@@ -4865,7 +4865,10 @@ function WidgetEditorBody() {
               formatter: (val, { seriesIndex, dataPointIndex, w } = {}) =>
                 isAbsentChartPoint(w, seriesIndex, dataPointIndex)
                   ? "-"
-                  : formatVal(val),
+                  : escapeHtml(String(formatVal(val) ?? "")),
+              title: {
+                formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
+              },
             },
           }
         : {
