@@ -251,8 +251,9 @@ def test_optional_bounds_only_narrow_the_scoped_read(settings):
     reader.get("span-1", project_id=OWN, trace_id=TRACE)
     sql, params, _ = client.calls[-1]
     # Filtered with the ids every version of a row shares, before the dedup.
-    assert "id = %(span_id)s AND project_id = %(pid)s AND trace_id = %(trace_id)s" in (
-        sql.split("LIMIT 1 BY", 1)[0]
+    assert (
+        "id = %(span_id)s AND project_id = %(pid)s AND trace_id = %(trace_id)s"
+        in (sql.split("LIMIT 1 BY", 1)[0])
     )
     assert params == {"span_id": "span-1", "pid": OWN, "trace_id": TRACE}
 
