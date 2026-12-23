@@ -177,6 +177,27 @@ def test_the_first_step_still_leads_when_it_is_the_largest():
     assert result == change_points.detect(hourly(values), min_effect=2)
 
 
+@pytest.mark.parametrize(
+    ("levels", "at", "delta"),
+    [
+        # A deploy breaks it and a rollback mends it, a little past where it
+        # was: the return is the larger step, and only the recovery.
+        ((10, 21, 9.5), 24, 11),
+        # The way down took two steps: the larger of them leads.
+        ((90, 70, 40, 92), 48, -30),
+        # It broke again after it had come back, and worse.
+        ((90, 70, 91, 30), 72, -61),
+        # Far past where it was is no return: that step moved it.
+        ((50, 40, 90), 48, 50),
+    ],
+)
+def test_a_recovery_is_not_what_moved_the_number(levels, at, delta):
+    values = hourly(steps(*levels))
+    result = change_points.detect(values, min_effect=2, largest=True)
+    assert result["onset"]["t"] == T0 + timedelta(hours=at)
+    assert result["onset"]["delta"] == pytest.approx(delta, abs=0.05)
+
+
 def test_two_stretches_are_set_apart_by_their_own_levels():
     at = T0 + timedelta(days=7)
     before = {"start": T0, "end": at, "value": 35.0, "n": 60}

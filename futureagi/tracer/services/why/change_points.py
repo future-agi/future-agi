@@ -29,6 +29,9 @@ RESIDUAL_EFFECT = 2.0
 # the onset moves past such points for up to a week.
 REFINE_SHARE = 0.25
 REFINE_SPAN = timedelta(weeks=1)
+# A later break is an earlier one's recovery when it lands within this share
+# of the way it had been off from the level before that one.
+RETURN_SHARE = 0.25
 NO_BAND = {"lo": None, "hi": None, "method": "none"}
 
 
@@ -365,13 +368,22 @@ def _band(points, before, same_weekday=True) -> dict:
 
 def _largest(values, breaks: list[int]) -> int:
     """Which break moved the number most, by the means of the segments on
-    either side of it; the earliest of equals."""
-    bounds = [0, *breaks, len(values)]
-    moves = [
-        abs(float(values[k:hi].mean() - values[lo:k].mean()))
-        for lo, k, hi in zip(bounds, bounds[1:], bounds[2:], strict=False)
+    either side of it; the earliest of equals. One that only takes the number
+    back near its level before an earlier break (RETURN_SHARE) is that
+    break's recovery, never what moved it: an error rate of 1%, 12% and then
+    0.8% broke at the first step, though the second one is the larger."""
+    means = [
+        float(values[lo:hi].mean()) for lo, hi in pairwise([0, *breaks, len(values)])
     ]
-    return moves.index(max(moves))
+    moved: list[int] = []
+    for i in range(len(breaks)):
+        came_back = any(
+            abs(means[i + 1] - means[j]) <= RETURN_SHARE * abs(means[i] - means[j])
+            for j in moved
+        )
+        if not came_back:
+            moved.append(i)
+    return max(moved, key=lambda i: abs(means[i + 1] - means[i]))
 
 
 def detect(
