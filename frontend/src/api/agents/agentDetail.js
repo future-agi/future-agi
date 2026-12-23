@@ -9,7 +9,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { agentKeys } from "./agentKeys";
-import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
+import { envStatusFor } from "src/api/simulate-environments/harnessJobToRow";
 
 // Agent detail page data (agent pages contract, sections 2-6).
 

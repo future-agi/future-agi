@@ -31,7 +31,12 @@ export const DEFAULT_DIST_TEST_FIXTURE_MARKERS = Object.freeze([
 ]);
 
 // Folders of the API layer that must not import from the UI built on it.
-const ONE_WAY_API_FOLDERS = ["api/simulate-environments/", "api/rl-training/"];
+const ONE_WAY_API_FOLDERS = [
+  "api/simulate-environments/",
+  "api/rl-training/",
+  "api/agents/",
+  "api/agent-definition/",
+];
 const UI_FOLDERS = ["sections/", "pages/", "components/"];
 
 function isTestOrStoryPath(filePath) {
