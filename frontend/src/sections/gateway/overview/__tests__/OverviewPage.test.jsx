@@ -234,6 +234,42 @@ describe("first request and independent recovery", () => {
     },
   );
 
+  it("offers the models of a provider the API returns without a pushed field and completes the provider step", async () => {
+    // Every field the providers API sends for one provider; `pushed` is not
+    // one of them.
+    state.providers = [
+      {
+        id: "openai",
+        name: "openai",
+        status: "healthy",
+        healthy: true,
+        circuit_state: "n/a",
+        display_name: "OpenAI",
+        base_url: "https://api.openai.com",
+        api_format: "openai",
+        models: ["gpt-4o", "gpt-4o-mini"],
+        request_count: 0,
+        avg_latency: 0,
+        error_rate: 0,
+      },
+    ];
+    renderPage();
+    const panel = screen.getByTestId("overview-endpoint");
+    expect(
+      within(panel).queryByText(/No usable configured model is selected/),
+    ).toBeNull();
+    await userEvent.selectOptions(
+      within(panel).getByRole("combobox", { name: "Configured model" }),
+      "openai/gpt-4o",
+    );
+    expect(panel.querySelector("pre").textContent).toContain(
+      '"model": "openai/gpt-4o"',
+    );
+    expect(
+      screen.getByRole("listitem", { name: "Add a provider: Complete" }),
+    ).toBeInTheDocument();
+  });
+
   it("offers setup and discovery, not a model placeholder, with no usable selection", async () => {
     state.providers = [{ ...PROVIDERS[0], pushed: false }];
     renderPage();
@@ -883,9 +919,14 @@ describe("AI Gateway overview", () => {
       ...PROVIDERS,
     ];
     renderPage();
-    const endpoint = within(screen.getByTestId("overview-endpoint"));
-    expect(endpoint.getByText(/"model": "openai\/gpt-4o"/)).toBeInTheDocument();
-    expect(endpoint.queryByText(/walk-flaky-model/)).toBeNull();
+    const panel = screen.getByTestId("overview-endpoint");
+    expect(
+      within(panel).getByText(/"model": "openai\/gpt-4o"/),
+    ).toBeInTheDocument();
+    // Offered in the list, never picked for the example.
+    expect(panel.querySelector("pre").textContent).not.toContain(
+      "walk-flaky-model",
+    );
   });
 
   it("shows setup instead of a placeholder when no provider is confirmed usable", () => {
@@ -898,6 +939,7 @@ describe("AI Gateway overview", () => {
         models: ["walk-flaky-model"],
         request_count: 1,
         error_rate: 100,
+        pushed: false,
       },
       { ...PROVIDERS[0], status: "unhealthy", healthy: false },
     ];

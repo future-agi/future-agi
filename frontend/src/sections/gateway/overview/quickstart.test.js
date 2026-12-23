@@ -12,8 +12,43 @@ const provider = (overrides = {}) => ({
   id: "own-provider", pushed: true, status: "healthy", request_count: 0,
   models: ["team/model"], ...overrides,
 });
+// One entry as the providers API returns it: every field it sends, and no
+// `pushed`.
+const apiProvider = (overrides = {}) => ({
+  id: "openai",
+  name: "openai",
+  status: "healthy",
+  healthy: true,
+  circuit_state: "n/a",
+  display_name: "OpenAI",
+  base_url: "https://api.openai.com",
+  api_format: "openai",
+  models: ["gpt-4o", "gpt-4o-mini"],
+  request_count: 0,
+  avg_latency: 0,
+  error_rate: 0,
+  ...overrides,
+});
 
 describe("configured quickstart routes", () => {
+  it("offers every model of a provider the API returns without a pushed field", () => {
+    expect(
+      configuredRouteCandidates([apiProvider()]).map((route) => route.id),
+    ).toEqual(["openai/gpt-4o", "openai/gpt-4o-mini"]);
+    expect(quickstartModel([apiProvider({ request_count: 20 })])).toBe(
+      "openai/gpt-4o",
+    );
+  });
+
+  it.each([
+    { pushed: false },
+    { models: [] },
+    { healthy: false, status: "unhealthy" },
+    { status: "degraded", circuit_state: "half_open" },
+  ])("still leaves out an API provider that is not usable: %j", (overrides) => {
+    expect(configuredRouteCandidates([apiProvider(overrides)])).toEqual([]);
+  });
+
   it.each([0, 1, 4])("offers exact qualified IDs at %s requests without claiming health or Chat support", (count) => {
     const candidates = configuredRouteCandidates([provider({ request_count: count })]);
     expect(candidates).toHaveLength(1);
@@ -28,7 +63,7 @@ describe("configured quickstart routes", () => {
     }
   });
 
-  it("prefers measured health and excludes unpushed, unknown-push and explicitly unhealthy routes", () => {
+  it("prefers measured health and excludes only unpushed and explicitly unhealthy routes", () => {
     const providers = [
       provider(), provider({ id: "not-pushed", pushed: false }),
       provider({ id: "unknown-push", pushed: undefined }),
@@ -37,7 +72,7 @@ describe("configured quickstart routes", () => {
       provider({ id: "measured", request_count: 6 }),
     ];
     expect(configuredRouteCandidates(providers).map((route) => route.id)).toEqual([
-      "measured/team/model", "own-provider/team/model",
+      "measured/team/model", "own-provider/team/model", "unknown-push/team/model",
     ]);
     expect(quickstartChoice(providers)).toMatchObject({ provider: "measured", model: "team/model" });
     expect(quickstartModel(providers)).toBe("measured/team/model");
@@ -65,7 +100,7 @@ describe("configured quickstart routes", () => {
   });
 
   it.each([
-    { providers: undefined }, { providers: [] },
+    { providers: undefined }, { providers: [] }, { providers: [null] },
     { providers: [provider({ pushed: false })] },
     { providers: [provider({ models: [] })] },
   ])(

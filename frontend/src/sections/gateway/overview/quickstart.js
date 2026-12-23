@@ -237,9 +237,18 @@ export function configuredRouteCandidates(providers) {
   }));
   const seen = new Set();
   const candidates = list.flatMap((provider) => {
-    const health = providerStatusKey(provider);
+    const status = providerStatusKey(provider);
+    // The providers read's status is the gateway's breaker, not the org's own
+    // failures: at 50% or more failed, never call the provider healthy.
+    const health =
+      status === "healthy" && Number(provider?.error_rate) >= 50
+        ? "unknown"
+        : status;
+    // `pushed` is optional in the providers read: only an explicit false says
+    // the gateway does not have the provider.
     if (
-      provider?.pushed !== true ||
+      !provider ||
+      provider.pushed === false ||
       provider.healthy === false ||
       ["unhealthy", "degraded", "not_pushed"].includes(health)
     )

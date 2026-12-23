@@ -20,7 +20,11 @@ function providerReadiness(providers) {
   return anyReady(entries.map((provider) => {
     if (provider?.pushed === true) return READY;
     if (provider?.pushed === false) return NOT_READY;
-    return UNKNOWN;
+    // `pushed` is optional in the providers read. Without it a provider counts
+    // once it lists a model: with none there is no model to offer here.
+    return Array.isArray(provider?.models) && provider.models.length > 0
+      ? READY
+      : UNKNOWN;
   }));
 }
 
@@ -56,7 +60,8 @@ function managedReadiness(status) {
  * stale data. No queries are issued here.
  *
  * `source`, `key`, `managed` each return ready | not-ready | unknown.
- * A source is a pushed own-key provider OR available, enabled, funded credits.
+ * A source is an own-key provider (pushed, or with no `pushed` state and at
+ * least one listed model) OR available, enabled, funded credits.
  * `now` is an optional epoch-millisecond clock (or Date) for expiry checks.
  */
 export function setupReadiness({ providers, keys, managedStatus, now = Date.now() } = {}) {
