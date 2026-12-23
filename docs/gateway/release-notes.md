@@ -264,14 +264,16 @@ Proof: `internal/server`
 metadata value. **What to do:** shorten the name, and send long content in the
 request itself.
 
-### Provider lock and data policy: they hold on evaluations and prompt runs
+### Evaluations and prompt runs stop when the gateway refuses them for an organization rule
 
 **Who notices:** an organization with a provider lock or a data policy. An
 evaluation or a prompt run with a provider or a model that the rule refuses
 worked before, and now fails. **What to do:** choose a model that the rule
 allows, or change the rule. For `zdr` and `data_collection: deny` on your own
 keys, mark the provider as `zdr_attested`. For `allowed_regions`, set its
-`data_region`.
+`data_region`. Both are settings of a provider in the gateway, so add the
+provider there first if its key is saved only under **Settings > AI
+Providers**.
 
 - This is about the model calls that prompt runs, dataset columns,
   experiments and evaluations send through the gateway. When the gateway
