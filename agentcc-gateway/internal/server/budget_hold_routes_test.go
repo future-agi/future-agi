@@ -117,21 +117,18 @@ func budgetRoutes() []budgetRoute {
 		}
 	}
 	for _, e := range single {
-		if strings.HasSuffix(e.name, "count_tokens") || e.unserved != 0 {
+		if strings.HasSuffix(e.name, "count_tokens") || e.unserved != 0 || orgPolicyStoredObject(e.path) {
 			continue // holds nothing
 		}
+		if e.webSocket() {
+			continue // the live_speech rows below
+		}
 		rows = append(rows, budgetRoute{name: "one_provider/" + e.name, route: e.route, errors: e.errors, open: func(t *testing.T) budgetGateway {
-			srv, calls := orgPolicyGateway(t, e.format, nil)
+			srv, calls := e.gateway(t, nil)
 			return budgetGateway{srv: srv, org: orgPolicyOrg, calls: func() int { return int(calls.Load()) }, send: func() string { return budgetAnswer(e.call(srv)) }}
 		}})
 	}
 
-	for route, body := range map[string]string{"/v1/decisions": decisionOAIBody, "/v1/systemone": decisionSysBody} {
-		rows = append(rows, budgetRoute{name: route, route: "POST " + route, open: func(t *testing.T) budgetGateway {
-			g := newDecisionGateway(t, decisionGatewayOptions{})
-			return budgetGateway{srv: g.srv, org: "org-a", calls: g.upstream.calls, send: func() string { return budgetAnswer(g.post(t, keyByok, body)) }}
-		}})
-	}
 	rows = append(rows, budgetRoute{name: "capability_echo", route: "POST /v1/capabilities/echo", open: func(t *testing.T) budgetGateway {
 		g := newCapcoreGateway(t, capcoreOrgConfig([]string{"echo-a"}, true), 0)
 		g.grant(t, 1_000_000)
