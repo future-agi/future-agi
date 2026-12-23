@@ -74,6 +74,11 @@ jobs:
               context: agentcc-gateway,
               file: agentcc-gateway/Dockerfile,
             }
+          - {
+              tag: reading-route,
+              context: e2e/stack/reading-route,
+              file: e2e/stack/reading-route/Dockerfile,
+            }
     env:
       CACHE_REPO: ghcr.io/${{ github.repository }}/e2e-cache
     steps:

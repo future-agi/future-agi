@@ -975,3 +975,193 @@ class TestModelEndpoint:
         assert relayed == [_START]
         assert await sync_to_async(_spent)(token) == HOLD
         assert await sync_to_async(_in_flight)(token) == 0
+
+    async def test_a_direct_marked_token_logs_used_the_backend_route_once_across_calls(
+        self, async_client, gateway, monkeypatch
+    ):
+        logged: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            reading_model.logger,
+            "info",
+            lambda event, **kw: logged.append((event, kw)),
+        )
+        token = await sync_to_async(_mint)(label="scan=scan-1")
+        await sync_to_async(credentials.mark_direct_route)(token)
+        gateway.reply = lambda request: httpx.Response(200, json={"id": "msg-1"})
+
+        first = await _post(async_client, "messages", _MESSAGES, token=token)
+        gateway.reply = _stream(_START, _STOP)
+        second = await _post(
+            async_client, "messages", {**_MESSAGES, "stream": True}, token=token
+        )
+        await _body(second)
+
+        assert (first.status_code, second.status_code) == (200, 200)
+        route_logs = [
+            (event, kw)
+            for event, kw in logged
+            if event == "reading_model_used_backend_route"
+        ]
+        assert len(route_logs) == 1
+        event, kw = route_logs[0]
+        assert "used the backend route" in kw["detail"]
+        assert "moved" not in f"{event} {json.dumps(kw)}".lower()
+        assert kw["label"] == "scan=scan-1"
+        assert kw["organization_id"] == ORG
+        assert kw["model"] == MODEL
+        assert kw["endpoint"] == "messages"
+        assert token not in json.dumps(logged, default=str)
+        assert HARNESS_KEY not in json.dumps(logged, default=str)
+
+    async def test_a_direct_marked_token_logs_once_when_first_call_is_streamed(
+        self, async_client, gateway, monkeypatch
+    ):
+        logged: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            reading_model.logger,
+            "info",
+            lambda event, **kw: logged.append((event, kw)),
+        )
+        token = await sync_to_async(_mint)(label="scan=stream-first")
+        await sync_to_async(credentials.mark_direct_route)(token)
+        gateway.reply = _stream(_START, _STOP)
+
+        first = await _post(
+            async_client, "messages", {**_MESSAGES, "stream": True}, token=token
+        )
+        await _body(first)
+        gateway.reply = lambda request: httpx.Response(200, json={"id": "msg-2"})
+        second = await _post(async_client, "messages", _MESSAGES, token=token)
+
+        assert (first.status_code, second.status_code) == (200, 200)
+        route_logs = [
+            kw for event, kw in logged if event == "reading_model_used_backend_route"
+        ]
+        assert len(route_logs) == 1
+        assert route_logs[0]["detail"] == "used the backend route"
+
+    async def test_concurrent_calls_on_a_direct_marked_token_log_once(
+        self, async_client, gateway, monkeypatch
+    ):
+        logged: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            reading_model.logger,
+            "info",
+            lambda event, **kw: logged.append((event, kw)),
+        )
+        token = await sync_to_async(_mint)(label="scan=concurrent-1")
+        await sync_to_async(credentials.mark_direct_route)(token)
+        gateway.reply = lambda request: httpx.Response(200, json={"id": "msg-c"})
+
+        responses = await asyncio.gather(
+            *(_post(async_client, "messages", _MESSAGES, token=token) for _ in range(4))
+        )
+
+        assert [r.status_code for r in responses] == [200, 200, 200, 200]
+        route_logs = [
+            kw for event, kw in logged if event == "reading_model_used_backend_route"
+        ]
+        assert len(route_logs) == 1
+        assert route_logs[0]["detail"] == "used the backend route"
+
+    async def test_an_unmarked_token_does_not_log_used_the_backend_route(
+        self, async_client, gateway, monkeypatch
+    ):
+        logged: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            reading_model.logger,
+            "info",
+            lambda event, **kw: logged.append((event, kw)),
+        )
+        token = await sync_to_async(_mint)(label="scan=unmarked-1")
+
+        response = await _post(async_client, "messages", _MESSAGES, token=token)
+
+        assert response.status_code == 200
+        assert not [
+            event
+            for event, _kw in logged
+            if event == "reading_model_used_backend_route"
+        ]
+
+    async def test_a_disallowed_model_does_not_consume_the_one_shot_backend_route_log(
+        self, async_client, gateway, monkeypatch
+    ):
+        logged: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            reading_model.logger,
+            "info",
+            lambda event, **kw: logged.append((event, kw)),
+        )
+        token = await sync_to_async(_mint)(label="scan=other-model")
+        await sync_to_async(credentials.mark_direct_route)(token)
+
+        refused = await _post(
+            async_client, "messages", {**_MESSAGES, "model": OTHER_MODEL}, token=token
+        )
+        assert refused.status_code == 403
+        assert not [
+            event
+            for event, _kw in logged
+            if event == "reading_model_used_backend_route"
+        ]
+
+        allowed = await _post(async_client, "messages", _MESSAGES, token=token)
+        assert allowed.status_code == 200
+        route_logs = [
+            kw for event, kw in logged if event == "reading_model_used_backend_route"
+        ]
+        assert len(route_logs) == 1
+
+    async def test_a_direct_marked_token_still_logs_once_if_upstream_is_unreachable(
+        self, async_client, gateway, monkeypatch
+    ):
+        logged: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            reading_model.logger,
+            "info",
+            lambda event, **kw: logged.append((event, kw)),
+        )
+        token = await sync_to_async(_mint)(label="scan=unreachable")
+        await sync_to_async(credentials.mark_direct_route)(token)
+        gateway.error = httpx.ConnectError("refused")
+
+        first = await _post(async_client, "messages", _MESSAGES, token=token)
+        second = await _post(async_client, "messages", _MESSAGES, token=token)
+
+        assert (first.status_code, second.status_code) == (502, 502)
+        route_logs = [
+            kw for event, kw in logged if event == "reading_model_used_backend_route"
+        ]
+        assert len(route_logs) == 1
+
+    async def test_revoke_clears_both_direct_route_mark_and_logged_keys(
+        self, async_client, gateway
+    ):
+        token = await sync_to_async(_mint)(label="scan=revoke-both")
+        await sync_to_async(credentials.mark_direct_route)(token)
+        digest = credentials._digest(token)
+        assert (
+            await sync_to_async(cache.get)(credentials._direct_route_key(digest)) == 1
+        )
+
+        response = await _post(async_client, "messages", _MESSAGES, token=token)
+        assert response.status_code == 200
+        assert (
+            await sync_to_async(cache.get)(
+                credentials._direct_route_fallback_logged_key(digest)
+            )
+            == 1
+        )
+
+        await sync_to_async(credentials.revoke)(token)
+        assert (
+            await sync_to_async(cache.get)(credentials._direct_route_key(digest))
+            is None
+        )
+        assert (
+            await sync_to_async(cache.get)(
+                credentials._direct_route_fallback_logged_key(digest)
+            )
+            is None
+        )

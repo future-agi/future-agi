@@ -136,3 +136,59 @@ func TestGrantRefusalOnAnUnreadableStoreSaysSo(t *testing.T) {
 		t.Fatalf("refusal on an unreadable store: %q", msg)
 	}
 }
+
+// Keep the unreadable-budget wording distinct from a spent-budget refusal:
+// callers read "cannot be read" to tell a broken spend store from a spent cap.
+func TestBudgetRefusalMessageDistinguishesUnreadableFromSpent(t *testing.T) {
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+
+	invalidBudget, ok := ParseBudget(map[string]string{
+		MetaBudgetLimitUSD: "not-a-number",
+		MetaBudgetPeriod:   PeriodGrant,
+	})
+	if !ok || invalidBudget.Valid() {
+		t.Fatalf("ParseBudget(invalid) = %+v %v, want unreadable budget", invalidBudget, ok)
+	}
+	grantBudget, ok := ParseBudget(map[string]string{
+		MetaBudgetLimitUSD: "5",
+		MetaBudgetPeriod:   PeriodGrant,
+	})
+	if !ok || !grantBudget.Valid() {
+		t.Fatalf("ParseBudget(grant) = %+v %v, want valid grant budget", grantBudget, ok)
+	}
+
+	unreadableCases := []struct {
+		name   string
+		budget Budget
+		spent  int64
+	}{
+		{name: "invalid_metadata", budget: invalidBudget, spent: 0},
+		{name: "unreadable_store", budget: grantBudget, spent: SpentUnreadable},
+	}
+	for _, tc := range unreadableCases {
+		err := ErrBudgetExhausted("key_1", tc.budget, tc.spent, now)
+		if err.Status != 402 || err.Code != CodeBudgetExhausted {
+			t.Fatalf("%s: got status=%d code=%q, want 402 %q", tc.name, err.Status, err.Code, CodeBudgetExhausted)
+		}
+		if !strings.Contains(err.Message, "cannot be read") {
+			t.Errorf("%s: message %q does not contain %q", tc.name, err.Message, "cannot be read")
+		}
+	}
+
+	for _, period := range []string{PeriodGrant, PeriodDaily, PeriodWeekly, PeriodMonthly} {
+		b, ok := ParseBudget(map[string]string{
+			MetaBudgetLimitUSD: "5",
+			MetaBudgetPeriod:   period,
+		})
+		if !ok || !b.Valid() {
+			t.Fatalf("ParseBudget(%s) = %+v %v, want valid", period, b, ok)
+		}
+		err := ErrBudgetExhausted("key_1", b, b.LimitMicros, now)
+		if err.Status != 402 || err.Code != CodeBudgetExhausted {
+			t.Fatalf("spent_%s: got status=%d code=%q, want 402 %q", period, err.Status, err.Code, CodeBudgetExhausted)
+		}
+		if strings.Contains(strings.ToLower(err.Message), "cannot be read") {
+			t.Errorf("spent_%s: message %q must not contain %q", period, err.Message, "cannot be read")
+		}
+	}
+}

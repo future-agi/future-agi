@@ -350,6 +350,218 @@ test('Daytona serves environment_sources prepare and accept operations over proc
   assert.match(missingHead.result, /futureagi-path-absent/);
 });
 
+test('mock-daytona records redacted reading inspections, replays direct keys, and hands held readings to reading-route', async (t) => {
+  const http = await import('node:http');
+  const gatewayCalls = [];
+  const gateway = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    gatewayCalls.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+    const status = gatewayCalls.length === 1 ? 200 : 401;
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(
+      status === 200
+        ? { content: [{ type: 'text', text: 'echo: e2e reading sandbox model probe' }] }
+        : { type: 'error', error: { type: 'authentication_error', code: 'invalid_api_key', message: 'revoked' } },
+    ));
+  });
+  gateway.listen(0, '127.0.0.1');
+  await once(gateway, 'listening');
+  t.after(() => gateway.close());
+
+  const routeSessions = [];
+  const routeDeletes = [];
+  const readingRoute = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.method === 'POST' && req.url === '/sessions') {
+      const parsed = JSON.parse(body);
+      routeSessions.push(parsed);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({
+        sandboxId: parsed.sandboxId,
+        ready: true,
+        routeActive: true,
+        directEnvAbsent: true,
+        commandHasFourNames: true,
+        commandHasDirectNames: false,
+      }));
+    }
+    if (req.method === 'DELETE' && req.url.startsWith('/sessions/')) {
+      routeDeletes.push(req.url.slice('/sessions/'.length));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ closed: true }));
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+  readingRoute.listen(0, '127.0.0.1');
+  await once(readingRoute, 'listening');
+  t.after(() => readingRoute.close());
+
+  const platform = http.createServer(async (req, res) => {
+    for await (const _chunk of req) { /* drain */ }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ content: [{ type: 'text', text: 'echo: e2e reading sandbox model probe' }] }));
+  });
+  platform.listen(0, '127.0.0.1');
+  await once(platform, 'listening');
+  t.after(() => platform.close());
+
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url),
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      PORT: String(port),
+      PLATFORM_URL: `http://127.0.0.1:${platform.address().port}`,
+      GATEWAY_URL: `http://127.0.0.1:${gateway.address().port}`,
+      READING_ROUTE_URL: `http://127.0.0.1:${readingRoute.address().port}`,
+    },
+  });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch { assert.ok(attempt < 100); await delay(25); }
+  }
+  const post = async (path, data) => (await fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  })).json();
+
+  const runToken = 'fagi_ep_rd_unit-run-token';
+  const directKey = 'fagi_direct_unit-ephemeral-key';
+  const sharedKey = 'shared-platform-key-never-uploaded';
+  const sharedHash = createHash('sha256').update(sharedKey).digest('hex');
+
+  // 1. Unheld reading with direct key: live call hits gateway, replay returns 401, no secret served.
+  const box1 = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-d-1' } });
+  const form1 = new FormData();
+  form1.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  form1.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken,
+    ALK_CLAUDE_GATEWAY_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    ALK_CLAUDE_GATEWAY_API_KEY: runToken,
+    ALK_HARNESS_MODEL: 'gpt-4o',
+    ALK_READING_DIRECT_GATEWAY_URL: 'http://agentcc-gateway:8080',
+    ALK_READING_DIRECT_GATEWAY_API_KEY: directKey,
+  })]), 'simulator-secrets.json');
+  form1.append('files[1].path', '/work/job.json');
+  form1.append('files[1].file', new Blob([JSON.stringify({ metadata: { name: 'unheld-scan' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${box1.id}/files/bulk-upload`, { method: 'POST', body: form1 });
+  await post(`/toolbox/${box1.id}/process/session`, { sessionId: 'agent-reading' });
+  const daytonaCmd = `export AGENTCC_API_KEY='${runToken}' AGENTCC_BASE_URL='https://platform.e2e.invalid/simulate/api/agent-reading-model' ALK_CLAUDE_GATEWAY_API_KEY='${runToken}' ALK_CLAUDE_GATEWAY_URL='https://platform.e2e.invalid/simulate/api/agent-reading-model' && python -m fi.alk.harness.hosted_authoring_entrypoint`;
+  await post(`/toolbox/${box1.id}/process/session/agent-reading/exec`, { command: daytonaCmd });
+
+  const { inspections } = await (await fetch(`${base}/reading-inspections`)).json();
+  assert.equal(inspections.length, 1);
+  assert.equal(inspections[0].sandboxId, box1.id);
+  assert.ok(inspections[0].secretsKeys.includes('ALK_READING_DIRECT_GATEWAY_URL'));
+  assert.ok(inspections[0].secretsKeys.includes('ALK_READING_DIRECT_GATEWAY_API_KEY'));
+  assert.deepEqual(inspections[0].commandExportNames, [
+    'AGENTCC_API_KEY', 'AGENTCC_BASE_URL', 'ALK_CLAUDE_GATEWAY_API_KEY', 'ALK_CLAUDE_GATEWAY_URL',
+  ]);
+  assert.equal(inspections[0].commandContainsDirectNames, false);
+  assert.equal(inspections[0].commandContainsDirectKeyValue, false);
+  assert.equal(inspections[0].keyKind, 'run-token');
+  assert.equal(inspections[0].directKeyKind, 'gateway-key');
+  assert.equal(inspections[0].directLiveCall.status, 200);
+  const runTokenHash = createHash('sha256').update(runToken).digest('hex');
+  const directKeyHash = createHash('sha256').update(directKey).digest('hex');
+  assert.equal(inspections[0].runTokenHash, runTokenHash);
+  assert.equal(inspections[0].directKeyHash, directKeyHash);
+  assert.ok(inspections[0].uploadedValueHashes.includes(runTokenHash));
+  assert.ok(inspections[0].uploadedValueHashes.includes(directKeyHash));
+  assert.ok(!inspections[0].uploadedValueHashes.includes(sharedHash));
+
+  // Positive leak-detection check: if the shared platform key is uploaded, its hash appears.
+  const leakBox = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-leak-check' } });
+  const leakForm = new FormData();
+  leakForm.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  leakForm.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken,
+    LEAKED_KEY: sharedKey,
+  })]), 'simulator-secrets.json');
+  await fetch(`${base}/toolbox/${leakBox.id}/files/bulk-upload`, { method: 'POST', body: leakForm });
+  await post(`/toolbox/${leakBox.id}/process/session`, { sessionId: 'agent-reading' });
+  await post(`/toolbox/${leakBox.id}/process/session/agent-reading/exec`, { command: daytonaCmd });
+  const { inspections: afterLeak } = await (await fetch(`${base}/reading-inspections`)).json();
+  const leakInspection = afterLeak.find((one) => one.sandboxId === leakBox.id);
+  assert.ok(leakInspection.uploadedValueHashes.includes(sharedHash));
+
+  const replayDirect = await post('/model-calls/replay-direct', { sandboxId: box1.id });
+  assert.equal(replayDirect.status, 401);
+  assert.equal(JSON.parse(replayDirect.reply).error.code, 'invalid_api_key');
+
+  const safeText = JSON.stringify([inspections, replayDirect]);
+  assert.ok(!safeText.includes(runToken), 'run token must never appear in inspection/replay output');
+  assert.ok(!safeText.includes(directKey), 'direct gateway key must never appear in inspection/replay output');
+
+  // 2. Held reading: hands secrets + command to reading-route and stays pending until released.
+  await post('/reading-route/hold', { name: 'held-scan-1', swapDeadDirectGateway: true });
+  const box2 = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-c-1' } });
+  const form2 = new FormData();
+  form2.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  form2.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken,
+    ALK_READING_DIRECT_GATEWAY_URL: 'http://agentcc-gateway:8080',
+    ALK_READING_DIRECT_GATEWAY_API_KEY: directKey,
+  })]), 'simulator-secrets.json');
+  form2.append('files[1].path', '/work/job.json');
+  form2.append('files[1].file', new Blob([JSON.stringify({ metadata: { name: 'held-scan-1' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${box2.id}/files/bulk-upload`, { method: 'POST', body: form2 });
+  await post(`/toolbox/${box2.id}/process/session`, { sessionId: 'agent-reading' });
+  const exec2 = await post(`/toolbox/${box2.id}/process/session/agent-reading/exec`, { command: daytonaCmd });
+  assert.equal(routeSessions.length, 1);
+  assert.equal(routeSessions[0].sandboxId, box2.id);
+  assert.equal(routeSessions[0].swapDeadDirectGateway, true);
+  assert.equal(routeSessions[0].secrets.ALK_READING_DIRECT_GATEWAY_API_KEY, directKey);
+  assert.equal(routeSessions[0].command, daytonaCmd);
+
+  const pendingStatus = await (await fetch(`${base}/toolbox/${box2.id}/process/session/agent-reading/command/${exec2.cmdId}`)).json();
+  assert.equal(pendingStatus.exitCode, undefined);
+
+  await post('/reading-route/release', { sandboxId: box2.id });
+  assert.deepEqual(routeDeletes, [box2.id]);
+  const doneStatus = await (await fetch(`${base}/toolbox/${box2.id}/process/session/agent-reading/command/${exec2.cmdId}`)).json();
+  assert.equal(doneStatus.exitCode, 0);
+
+  // 3. Held reading with stalled-connect timeout options forwarded to reading-route.
+  await post('/reading-route/hold', {
+    name: 'held-scan-stalled',
+    swapStalledDirectGateway: true,
+    connectTimeoutSeconds: 1.5,
+  });
+  const box3 = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-c-2' } });
+  const form3 = new FormData();
+  form3.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  form3.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken,
+    ALK_READING_DIRECT_GATEWAY_URL: 'http://agentcc-gateway:8080',
+    ALK_READING_DIRECT_GATEWAY_API_KEY: directKey,
+  })]), 'simulator-secrets.json');
+  form3.append('files[1].path', '/work/job.json');
+  form3.append('files[1].file', new Blob([JSON.stringify({ metadata: { name: 'held-scan-stalled' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${box3.id}/files/bulk-upload`, { method: 'POST', body: form3 });
+  await post(`/toolbox/${box3.id}/process/session`, { sessionId: 'agent-reading' });
+  await post(`/toolbox/${box3.id}/process/session/agent-reading/exec`, { command: daytonaCmd });
+  assert.equal(routeSessions.length, 2);
+  assert.equal(routeSessions[1].sandboxId, box3.id);
+  assert.equal(routeSessions[1].swapDeadDirectGateway, false);
+  assert.equal(routeSessions[1].swapStalledDirectGateway, true);
+  assert.equal(routeSessions[1].connectTimeoutSeconds, 1.5);
+  await post('/reading-route/release', { sandboxId: box3.id });
+  assert.deepEqual(routeDeletes, [box2.id, box3.id]);
+});
+
 test('Daytona /reading-hold keeps only the named version reading command in flight until released', async (t) => {
   const listener = net.createServer();
   listener.listen(0, '127.0.0.1');
@@ -402,4 +614,195 @@ test('Daytona /reading-hold keeps only the named version reading command in flig
 
   const doneStatus = await (await fetch(`${base}/toolbox/${heldBox.id}/process/session/agent-reading/command/${heldCmd.cmdId}`)).json();
   assert.equal(doneStatus.exitCode, 0);
+});
+
+test('Daytona /reading-hold and /reading-route/hold stay isolated across sandboxes and on one dual-held sandbox', async (t) => {
+  const http = await import('node:http');
+  const routeDeletes = [];
+  const readingRoute = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.method === 'POST' && req.url === '/sessions') {
+      const parsed = JSON.parse(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ sandboxId: parsed.sandboxId, ready: true, routeActive: true }));
+    }
+    if (req.method === 'DELETE' && req.url.startsWith('/sessions/')) {
+      routeDeletes.push(req.url.slice('/sessions/'.length));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ closed: true }));
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+  readingRoute.listen(0, '127.0.0.1');
+  await once(readingRoute, 'listening');
+  t.after(() => readingRoute.close());
+
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url),
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      PORT: String(port),
+      READING_ROUTE_URL: `http://127.0.0.1:${readingRoute.address().port}`,
+    },
+  });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch { assert.ok(attempt < 100); await delay(25); }
+  }
+  const post = async (path, data) => {
+    const response = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const pollCommand = async (sandboxId, cmdId) => (
+    await fetch(`${base}/toolbox/${sandboxId}/process/session/agent-reading/command/${cmdId}`)
+  ).json();
+
+  // 1. Separate sandboxes: releasing /reading-hold leaves /reading-route/hold pending, and vice versa.
+  await post('/reading-hold', { versionId: 'ver-iso' });
+  await post('/reading-route/hold', { name: 'job-iso' });
+  const verBox = await post('/api/sandbox', { labels: { 'futureagi.agent_version': 'ver-iso' } });
+  const routeBox = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-iso' } });
+  const routeForm = new FormData();
+  routeForm.append('files[0].path', '/work/job.json');
+  routeForm.append('files[0].file', new Blob([JSON.stringify({ metadata: { name: 'job-iso' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${routeBox.id}/files/bulk-upload`, { method: 'POST', body: routeForm });
+  for (const box of [verBox, routeBox]) {
+    await post(`/toolbox/${box.id}/process/session`, { sessionId: 'agent-reading' });
+  }
+  const verCmd = await post(`/toolbox/${verBox.id}/process/session/agent-reading/exec`, { command: 'read' });
+  const routeCmd = await post(`/toolbox/${routeBox.id}/process/session/agent-reading/exec`, { command: 'read' });
+
+  // Calling /reading-route/release on the /reading-hold-only sandbox leaves it pending.
+  assert.deepEqual(
+    await post('/reading-route/release', { sandboxId: verBox.id }),
+    { released: false, sandboxId: verBox.id, holdTimedOut: false },
+  );
+  assert.equal((await pollCommand(verBox.id, verCmd.cmdId)).exitCode, undefined);
+  assert.equal((await pollCommand(routeBox.id, routeCmd.cmdId)).exitCode, undefined);
+
+  // Releasing /reading-hold finishes verBox but leaves routeBox pending until /reading-route/release.
+  const relVer = await fetch(`${base}/reading-hold`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ versionId: 'ver-iso' }),
+  });
+  assert.equal(relVer.status, 200);
+  assert.equal((await pollCommand(verBox.id, verCmd.cmdId)).exitCode, 0);
+  assert.equal((await pollCommand(routeBox.id, routeCmd.cmdId)).exitCode, undefined);
+  await post('/reading-route/release', { sandboxId: routeBox.id });
+  assert.equal((await pollCommand(routeBox.id, routeCmd.cmdId)).exitCode, 0);
+
+  // 2. Single sandbox carrying BOTH holds stays pending until both are released (regardless of order).
+  await post('/reading-hold', { versionId: 'ver-both' });
+  await post('/reading-route/hold', { name: 'job-both' });
+  const bothBox = await post('/api/sandbox', { labels: { 'futureagi.agent_version': 'ver-both' } });
+  const bothForm = new FormData();
+  bothForm.append('files[0].path', '/work/job.json');
+  bothForm.append('files[0].file', new Blob([JSON.stringify({ metadata: { name: 'job-both' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${bothBox.id}/files/bulk-upload`, { method: 'POST', body: bothForm });
+  await post(`/toolbox/${bothBox.id}/process/session`, { sessionId: 'agent-reading' });
+  const bothCmd = await post(`/toolbox/${bothBox.id}/process/session/agent-reading/exec`, { command: 'read' });
+
+  assert.equal((await pollCommand(bothBox.id, bothCmd.cmdId)).exitCode, undefined);
+  await post('/reading-route/release', { sandboxId: bothBox.id });
+  assert.equal((await pollCommand(bothBox.id, bothCmd.cmdId)).exitCode, undefined);
+
+  const relBoth = await fetch(`${base}/reading-hold`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ versionId: 'ver-both' }),
+  });
+  assert.equal(relBoth.status, 200);
+  assert.equal((await pollCommand(bothBox.id, bothCmd.cmdId)).exitCode, 0);
+  assert.ok(routeDeletes.includes(routeBox.id));
+  assert.ok(routeDeletes.includes(bothBox.id));
+});
+
+test('Daytona expired /reading-route/hold records timeout and exits non-zero (124)', async (t) => {
+  const http = await import('node:http');
+  const routeDeletes = [];
+  const readingRoute = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.method === 'POST' && req.url === '/sessions') {
+      const parsed = JSON.parse(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ sandboxId: parsed.sandboxId, ready: true, routeActive: true }));
+    }
+    if (req.method === 'DELETE' && req.url.startsWith('/sessions/')) {
+      routeDeletes.push(req.url.slice('/sessions/'.length));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ closed: true }));
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+  readingRoute.listen(0, '127.0.0.1');
+  await once(readingRoute, 'listening');
+  t.after(() => readingRoute.close());
+
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url),
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      PORT: String(port),
+      READING_ROUTE_URL: `http://127.0.0.1:${readingRoute.address().port}`,
+      HOLD_TIMEOUT_MS: '80',
+    },
+  });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch { assert.ok(attempt < 100); await delay(25); }
+  }
+  const post = async (path, data) => {
+    const response = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+
+  await post('/reading-route/hold', { name: 'expiring-scan' });
+  const box = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-expire' } });
+  const form = new FormData();
+  form.append('files[0].path', '/work/job.json');
+  form.append('files[0].file', new Blob([JSON.stringify({ metadata: { name: 'expiring-scan' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form });
+  await post(`/toolbox/${box.id}/process/session`, { sessionId: 'agent-reading' });
+  const exec = await post(`/toolbox/${box.id}/process/session/agent-reading/exec`, { command: 'read' });
+
+  let status;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    status = await (await fetch(`${base}/toolbox/${box.id}/process/session/agent-reading/command/${exec.cmdId}`)).json();
+    if (status.exitCode !== undefined) break;
+    await delay(25);
+  }
+  assert.equal(status.exitCode, 124);
+  const { inspections } = await (await fetch(`${base}/reading-inspections`)).json();
+  const insp = inspections.find((one) => one.sandboxId === box.id);
+  assert.equal(insp.holdTimedOut, true);
+  assert.deepEqual(
+    await post('/reading-route/release', { sandboxId: box.id }),
+    { released: false, sandboxId: box.id, holdTimedOut: true },
+  );
+  assert.ok(routeDeletes.includes(box.id));
 });

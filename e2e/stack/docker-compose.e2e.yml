@@ -468,10 +468,36 @@ services:
       # A reading session makes one model call on its run's token, at the backend as the
       # compose network reaches it (the token's material names the public base URL).
       PLATFORM_URL: http://backend
+      READING_ROUTE_URL: http://reading-route:8080
+      GATEWAY_URL: http://agentcc-gateway:8080
     volumes:
       - ./e2e/stack/mock-daytona/server.mjs:/srv/server.mjs:ro
     ports:
       - "127.0.0.1:28084:8080"
+    restart: "no"
+  reading-route:
+    image: futureagi/reading-route:${FUTURE_AGI_VERSION:-latest}
+    build:
+      context: ./e2e/stack/reading-route
+      dockerfile: Dockerfile
+    profiles: ["reading-route"]
+    environment:
+      PLATFORM_URL: http://backend
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+    ports:
+      - "127.0.0.1:${E2E_READING_ROUTE_PORT:-28086}:8080"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     restart: "no"
   worker-sql-workbench:
     networks: !override [default, link-public]

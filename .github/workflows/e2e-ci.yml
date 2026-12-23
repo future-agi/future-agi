@@ -989,6 +989,7 @@ jobs:
           - { image: gateway, target: gateway }
           - { image: fi-collector, target: fi-collector }
           - { image: code-executor, target: code-executor }
+          - { image: reading-route, target: reading-route }
     env: &e2e_image_env
       E2E_STACK: ${{ matrix.stack || 'distributed' }}
     steps: &e2e_image_steps
@@ -1347,7 +1348,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: "{e2e-image-backend-${{ matrix.stack == 'standalone' && 'slim' || 'standard' }}-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
+          pattern: "{e2e-image-backend-${{ matrix.stack == 'standalone' && 'slim' || 'standard' }}-*,e2e-image-code-executor-*,e2e-image-fi-collector-*,e2e-image-frontend-*,e2e-image-gateway-*${{ matrix.stack == 'distributed' && ',e2e-image-reading-route-*' || '' }}${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true && needs.changes.outputs.db_artifact != '' && format(',{0}', needs.changes.outputs.db_artifact) || '' }}}"
           path: ${{ runner.temp }}/e2e-images
 
       - name: Stage prefetched database dump
@@ -1386,6 +1387,7 @@ jobs:
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
+          if [ "$E2E_STACK" = distributed ] && [ "${SKILLS_COHORT:-ordinary}" = ordinary ]; then targets+=(reading-route); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
           if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
             docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
@@ -1400,7 +1402,7 @@ jobs:
       - name: Verify the release image carries no E2E-only modules
         if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
         run: |
-          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None'
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'import os; from importlib.util import find_spec; root = os.path.dirname(os.path.dirname(find_spec("tfc").origin)); target = os.path.join(root, "simulate", "views", "e2e_reading_route"); assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and not os.path.exists(target + ".py") and not os.path.exists(target)'
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -1678,6 +1680,7 @@ jobs:
           if [[ $BUILD_BACKEND == true ]]; then built+=("futureagi/future-agi:$IMAGE_TAG" "futureagi/fi-collector:$IMAGE_TAG"); fi
           if [[ $BUILD_FRONTEND == true ]]; then built+=("futureagi/frontend:$IMAGE_TAG"); fi
           if [[ $BUILD_GATEWAY == true ]]; then built+=("futureagi/agentcc-gateway:$IMAGE_TAG"); fi
+          if [[ $E2E_STACK == distributed ]]; then built+=("futureagi/reading-route:$IMAGE_TAG"); fi
           if [[ $E2E_STACK == standalone ]]; then built+=("futureagi/standalone:$IMAGE_TAG"); fi
           built_json=$(printf '%s\n' "${built[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')
           bin/e2e compose ps --all --quiet | xargs -r docker inspect --format '{{.Config.Image}}' | sort -u |
@@ -2277,6 +2280,7 @@ jobs:
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
+          if [ "$E2E_STACK" = distributed ] && [ "${SKILLS_COHORT:-ordinary}" = ordinary ]; then targets+=(reading-route); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
           if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
             docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
@@ -2291,7 +2295,7 @@ jobs:
       - name: Verify the release image carries no E2E-only modules
         if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
         run: |
-          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None'
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'import os; from importlib.util import find_spec; root = os.path.dirname(os.path.dirname(find_spec("tfc").origin)); target = os.path.join(root, "simulate", "views", "e2e_reading_route"); assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and not os.path.exists(target + ".py") and not os.path.exists(target)'
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
@@ -2756,6 +2760,7 @@ jobs:
           if [ "$BUILD_BACKEND" = true ]; then targets+=(backend fi-collector); fi
           if [ "$BUILD_FRONTEND" = true ]; then targets+=(frontend); fi
           if [ "$BUILD_GATEWAY" = true ]; then targets+=(gateway); fi
+          if [ "$E2E_STACK" = distributed ] && [ "${SKILLS_COHORT:-ordinary}" = ordinary ]; then targets+=(reading-route); fi
           docker buildx bake -f e2e/stack/docker-bake.hcl --print "${targets[@]}"
           if ! python3 -I .github/scripts/e2e_images.py load "${targets[@]}"; then
             docker buildx bake -f e2e/stack/docker-bake.hcl "${targets[@]}"
@@ -2770,7 +2775,7 @@ jobs:
       - name: Verify the release image carries no E2E-only modules
         if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
         run: |
-          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None'
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'import os; from importlib.util import find_spec; root = os.path.dirname(os.path.dirname(find_spec("tfc").origin)); target = os.path.join(root, "simulate", "views", "e2e_reading_route"); assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None and not os.path.exists(target + ".py") and not os.path.exists(target)'
 
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'

@@ -218,11 +218,22 @@ flows/simulate/bundle-upload.spec.ts	attached page.request	8	undefined
 flows/simulate/evidence-import-from-observe.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-observe-in-drawer.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-tenant-scope.spec.ts	binding browser,request,scopeActors,scopeProbe	1	backendRequestContext
-flows/simulate/reading-model-token.spec.ts	binding request,actor,probe	1	backendRequestContext
-flows/simulate/reading-model-token.spec.ts	send request.post `${E2E.apiUrl}${SCAN_PATH}`	1	backendRequestContext
-flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.apiUrl}${SCAN_PATH}${scanId}/`	1	backendRequestContext
-flows/simulate/reading-model-token.spec.ts	send request.get MODEL_CALLS	1	mock-daytona loopback only
-flows/simulate/reading-model-token.spec.ts	send request.post MODEL_REPLAY	1	mock-daytona loopback only
+flows/simulate/reading-model-token.spec.ts	binding request,actor,probe	3	backendRequestContext
+flows/simulate/reading-model-token.spec.ts	send request.post `${E2E.apiUrl}${SCAN_PATH}`	4	backendRequestContext
+flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.apiUrl}${SCAN_PATH}${scanId}/`	2	backendRequestContext
+flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.apiUrl}${SCAN_PATH}${directScanId}/`	1	backendRequestContext
+flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.apiUrl}${SCAN_PATH}${noKeyScanId}/`	1	backendRequestContext
+flows/simulate/reading-model-token.spec.ts	send request.get MODEL_CALLS	2	mock-daytona loopback only
+flows/simulate/reading-model-token.spec.ts	send request.post MODEL_REPLAY	3	mock-daytona loopback only
+flows/simulate/reading-model-token.spec.ts	send request.get READING_INSPECTIONS	3	mock-daytona loopback only
+flows/simulate/reading-model-token.spec.ts	send request.post MODEL_REPLAY_DIRECT	3	mock-daytona loopback only
+flows/simulate/reading-model-token.spec.ts	send request.post READING_ROUTE_HOLD	1	mock-daytona loopback only
+flows/simulate/reading-model-token.spec.ts	send request.post READING_ROUTE_RELEASE	2	mock-daytona loopback only
+flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.readingRouteUrl}/sessions/${encodeURIComponent(sandboxId	1	reading-route loopback only
+flows/simulate/reading-model-token.spec.ts	send request.post `${E2E.readingRouteUrl}/sessions/${encodeURIComponent(sandboxId	1	reading-route loopback only
+flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.gatewayUrl}/-/keys`	1	gateway admin loopback only
+flows/simulate/reading-model-token.spec.ts	send request.delete `${E2E.gatewayUrl}/-/keys/${encodeURIComponent(keyId	2	gateway admin loopback only
+flows/simulate/reading-model-token.spec.ts	send request.get `${E2E.gatewayUrl}/healthz`	1	gateway loopback only
 flows/simulate/reading-model-token.spec.ts	send request.post `${E2E.apiUrl}${MODEL_MESSAGES_PATH}`	1	backendRequestContext
 flows/simulate/review-changes-accept-all-failure.spec.ts	attached route.fetch(	1	firstHopOptions
 flows/simulate/sandbox-logs.spec.ts	binding page,actor,request	1	backendRequestContext

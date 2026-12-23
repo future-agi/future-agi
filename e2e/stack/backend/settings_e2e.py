@@ -308,16 +308,26 @@ def _install_e2e_fake_guest_routing() -> None:
     _temporal_client._e2e_fake_guest_routing_installed = True
 
 
-class E2EFakeGuestRoutingConfig(AppConfig):
+class E2EBackendHooksConfig(AppConfig):
+    # Single AppConfig for this module so Django's unique AppConfig.name check passes.
     name = __name__
-    label = "e2e_fake_guest_routing"
+    label = "e2e_backend_hooks"
 
     def ready(self) -> None:
-        _install_e2e_fake_guest_routing()
+        if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
+            _install_e2e_fake_guest_routing()
+        try:
+            from simulate.views.e2e_reading_route import (
+                install_e2e_reading_route_hooks,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"simulate.views", "simulate.views.e2e_reading_route"}:
+                raise
+        else:
+            install_e2e_reading_route_hooks()
 
 
-if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
-    INSTALLED_APPS.append(f"{__name__}.E2EFakeGuestRoutingConfig")
+INSTALLED_APPS.append(f"{__name__}.E2EBackendHooksConfig")
 
 # Per-run Live View E2E log capture for T17 leak audits (configured by stack launcher).
 LIVE_VIEW_BACKEND_LOG_PATH = os.environ.get("LIVE_VIEW_BACKEND_LOG_PATH", "").strip()
