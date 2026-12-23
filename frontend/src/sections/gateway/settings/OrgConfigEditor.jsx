@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useEffect, useId, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { isEqual } from "lodash";
+import { isEqual, pickBy } from "lodash";
 import {
   Alert,
   DialogTitle,
@@ -34,6 +34,7 @@ import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import {
   buildConfigPatch,
   guardrailsForSave,
+  isConfigConflict,
   ORG_CONFIG_QUERY_KEY,
   useConfigPatch,
 } from "../hooks/useConfigPatch";
@@ -373,6 +374,29 @@ const ScopedOrgConfigEditor = ({
     setSavedVersion(version);
     return older;
   };
+  // After a refused save: a section that changed since it was read here takes
+  // its newest values, and its edits go. The other edits stay. A failed read
+  // changes nothing.
+  const loadChangedSections = () => {
+    const query = queryClient.getQueryState([ORG_CONFIG_QUERY_KEY]);
+    const config = query?.data;
+    if (
+      !config ||
+      query.isInvalidated ||
+      (config.organization &&
+        String(config.organization) !== String(currentOrganizationId))
+    )
+      return;
+    const read = readSections(config);
+    const changed = pickBy(read, (value, key) => !isEqual(value, saved[key]));
+    setSaved(read);
+    setDraft((current) => ({ ...current, ...changed }));
+    if (changed.budgets) setAlertEntry(null);
+    if (changed.cache) setCacheThresholdEntry(null);
+    setSavedVersion(config.version ?? null);
+    setOlderBases({});
+    savedSnapshot.current = null;
+  };
   const admissionApplied = (config) => {
     const current = readSections(config);
     const rebase = (value) => ({
@@ -536,6 +560,8 @@ const ScopedOrgConfigEditor = ({
           )
             onClose();
         },
+        onError: (err) =>
+          active.current && isConfigConflict(err) && loadChangedSections(),
       },
     );
   };

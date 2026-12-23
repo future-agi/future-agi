@@ -282,8 +282,8 @@ BATCH_NOT_CONFIRMED = (
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 _CONFIG_CHANGED_MESSAGE = (
-    "Someone else changed these settings, so your change was not saved. Open them "
-    "again, then make your change."
+    "These settings changed after you opened them, so your change was not saved. "
+    "Check the latest values, then make your change again."
 )
 SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 

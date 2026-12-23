@@ -11,7 +11,7 @@ const UPDATE_CONFIG = /\/agentcc\/gateways\/[^/]+\/update-config\/$/;
 const SEED_URL = '/agentcc/gateways/default/update-config/';
 // views/gateway.py _CONFIG_CHANGED_MESSAGE.
 const REFUSAL =
-  'Someone else changed these settings, so your change was not saved. Open them again, then make your change.';
+  'These settings changed after you opened them, so your change was not saved. Check the latest values, then make your change again.';
 // DenyListPanels.jsx, the successMessage of its save.
 const SAVED = 'Deny list saved';
 const UI_READY = 60_000;
