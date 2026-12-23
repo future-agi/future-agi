@@ -611,6 +611,38 @@ that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
 
+### A limit refusal says which limit it is, also with a guardrail
+
+- With an enforced guardrail on a key, a request that a gateway limit refused
+  answered the generic `request_failed` "Request failed before inspected content
+  could be released". It now answers the limit's own code, type and message:
+  organization, team, user, key and tag budgets, the daily model-spend cap, rate
+  limits, the request quota and a paused organization, key credits, Future AGI
+  credits, the spend guard, and an agent key's budget. The HTTP status does not
+  change.
+- A budget refusal carries `error.refusal`, `error.cause` and `error.next` in the
+  OpenAI format, as it does without a guardrail. Its message is the cause and the
+  next step, with the reset time when it is known. It does not name the budget
+  level or the model.
+- A rate limit carries `Retry-After` and its `x-ratelimit-*` headers again. The
+  `x-agentcc-ratelimit-scope` header and `error.metadata` stay left out, because
+  they can name the user or the model of the request.
+- `/v1beta` `generateContent` on a model of another provider follows the same
+  rule as every other endpoint. With an output guardrail, a limit refusal
+  answered 403 `output_guardrail_unsupported`. With an input guardrail, an error
+  message could name the requested model.
+- An error that comes from a provider stays generic, whatever code it carries.
+
+Proof: `TestGatewayLimitIsNamedUnderAnEnforcedGuardrail`,
+`TestInspectedLimitRefusalRequiresTheGatewaysMark`,
+`TestProviderErrorThatLooksLikeAGatewayLimitStaysHidden`,
+`TestRateLimitRefusalIsReleasedWithoutTheRequestsNames`.
+
+**Who notices:** a client of a key with an enforced guardrail that matches
+`request_failed` on a 402 or 429. **What to do:** match the limit's code, such as
+`org_budget_exceeded` or `rate_limit_exceeded`, and wait for `Retry-After` when
+it is there.
+
 ### An organization's budget holds what each call in flight can cost
 
 Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
