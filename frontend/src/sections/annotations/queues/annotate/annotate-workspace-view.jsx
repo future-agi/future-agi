@@ -1079,11 +1079,21 @@ export default function AnnotateWorkspaceView() {
     ],
   );
 
+  const isReservedConflict =
+    detailError?.statusCode === 409 ||
+    detailError?.response?.status === 409 ||
+    detailError?.code === "item_reserved" ||
+    detailError?.response?.data?.code === "item_reserved";
+
   const handleSkip = useCallback(() => {
     if (
       !currentItemId ||
       isAnnotateLockedForReview ||
-      isChangingCompletedVisibility
+      isChangingCompletedVisibility ||
+      isAssignedToOther ||
+      isCurrentItemCompleted ||
+      isReviewWorkspaceMode ||
+      isReservedConflict
     )
       return;
     skipItem(
@@ -1114,6 +1124,10 @@ export default function AnnotateWorkspaceView() {
     requiresReview,
     isAnnotateLockedForReview,
     isChangingCompletedVisibility,
+    isAssignedToOther,
+    isCurrentItemCompleted,
+    isReviewWorkspaceMode,
+    isReservedConflict,
     includeCompletedItems,
   ]);
 
@@ -1433,12 +1447,7 @@ export default function AnnotateWorkspaceView() {
   }
 
   // Reservation conflict
-  if (
-    detailError?.statusCode === 409 ||
-    detailError?.response?.status === 409 ||
-    detailError?.code === "item_reserved" ||
-    detailError?.response?.data?.code === "item_reserved"
-  ) {
+  if (isReservedConflict) {
     const msg =
       detailError?.detail ||
       detailError?.response?.data?.detail ||
@@ -1459,7 +1468,11 @@ export default function AnnotateWorkspaceView() {
         <Alert severity="warning" sx={{ maxWidth: 480 }}>
           {msg}
         </Alert>
-        <Button variant="outlined" onClick={handleSkip}>
+        <Button
+          variant="outlined"
+          onClick={handleNext}
+          disabled={isFetchingNext}
+        >
           Skip to Next Item
         </Button>
         <Button onClick={handleBack}>Back to Queue</Button>
