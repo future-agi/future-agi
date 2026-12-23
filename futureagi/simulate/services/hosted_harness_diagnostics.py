@@ -47,6 +47,9 @@ _LATER_CUT_NOTE = "\n[later output truncated]"
 _CUT_MARGIN_CHARS = 64 * 1024
 # Room for one character of a secret in an escaped spelling, "\xf0\x9f\x98\x80".
 _ESCAPED_CHARACTER_CHARS = 16
+# The characters an escape starts with, and room for the longest named entity.
+_ESCAPE_START = re.compile(r"[%\\&+]")
+_ESCAPE_WIDTH = 40
 _REDACTION_CACHE_LIMIT = 128
 _redaction_cache: dict[str, tuple[str, ...]] = {}
 _redaction_cache_lock = Lock()
@@ -286,19 +289,97 @@ def _redact_private_keys(text: str) -> str:
     return "".join(parts)
 
 
-def _mask_held_values(text: str, held: tuple[str, ...]) -> str:
-    """Mask every held secret value across raw and encoded spellings.
+def _encoded_windows(
+    text: str, held: tuple[str, ...]
+) -> dict[str, list[tuple[int, int]]] | None:
+    """The parts of ``text`` that can hold a spelling of a held value with an
+    escaped character in it, by value. None when an escape in it is too wide, or
+    stands for no character, so that every part can.
+
+    Such a spelling contains an escape that decodes to a character of the value,
+    and what stands before and after it, raw or escaped, fits the value as well.
+    Few places in a log do, so only those are searched character by character.
+    """
+    places: dict[str, list[tuple[str, int]]] = {}
+    for value in held:
+        for index, char in enumerate(value):
+            places.setdefault(char, []).append((value, index))
+    windows: dict[str, list[tuple[int, int]]] = {}
+    ends: set[int] = set()
+    for escape in _ESCAPE_START.finditer(text):
+        start = escape.start()
+        try:
+            options = credential_scrub._escape_options(text, start, short=True)
+        except ValueError:
+            return None
+        for decoded, end in options:
+            if not decoded or end - start > _ESCAPE_WIDTH:
+                return None
+            ends.add(end)
+            for value, index in places.get(decoded[0], ()):
+                rest = index + len(decoded)
+                before_fits = (
+                    index == 0
+                    or text[start - 1 : start] == value[index - 1]
+                    or start in ends
+                )
+                after_fits = (
+                    rest >= len(value)
+                    or text[end : end + 1] == value[rest]
+                    or _ESCAPE_START.match(text, end) is not None
+                )
+                if not (
+                    before_fits and after_fits and value.startswith(decoded, index)
+                ):
+                    continue
+                windows.setdefault(value, []).append(
+                    (
+                        max(0, start - _ESCAPE_WIDTH * index),
+                        end + _ESCAPE_WIDTH * (len(value) - rest),
+                    )
+                )
+    return windows
+
+
+def _held_spans(text: str, held: tuple[str, ...]) -> list[list[int]]:
+    """Every span of ``text`` that spells one of the held values.
 
     Each value is searched for on its own: one search has a fixed step limit, which
     a long log uses up when many values share it.
     """
+    windows = _encoded_windows(text, held)
+    spans: list[list[int]] = []
+    for value in held:
+        if windows is None:
+            spans.extend(credential_scrub._known_spans(text, (value,)))
+            continue
+        position = text.find(value)
+        while position >= 0:
+            spans.append([position, position + len(value)])
+            position = text.find(value, position + 1)
+        joined: list[list[int]] = []
+        for start, end in sorted(windows.get(value, ())):
+            if joined and start <= joined[-1][1]:
+                joined[-1][1] = max(end, joined[-1][1])
+            else:
+                joined.append([start, end])
+        for start, end in joined:
+            spans.extend(
+                [start + first, start + last]
+                for first, last in credential_scrub._known_spans(
+                    text[start:end], (value,)
+                )
+            )
+    return spans
+
+
+def _mask_held_values(text: str, held: tuple[str, ...]) -> str:
+    """Mask every held secret value across raw and encoded spellings."""
     if not held:
         return text
     if len(text) > credential_scrub.DECODED_BODY_LIMIT:
         raise ValueError("text budget")
-    spans: list[list[int]] = []
-    for value in held:
-        spans.extend(credential_scrub._known_spans(text, (value,)))
+    spans = _held_spans(text, held)
     if not spans:
         return text
     merged: list[list[int]] = []
