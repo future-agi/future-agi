@@ -10,41 +10,62 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 const (
 	journalSuffix = ".log"
+	// journalAsideSuffix is added to a part that cannot be read.
+	journalAsideSuffix = ".unreadable"
 	// journalPartBytes is the size at which a part ends and the next begins.
 	journalPartBytes = 4 << 20
-	// recoverBatch is how many log entries one recovered batch holds.
-	recoverBatch = 500
+	// journalQueueBytes bounds the entries that wait for a slow disk.
+	journalQueueBytes = 16 << 20
 )
+
+// journalWait is how long Add waits for its entry to be in the folder. A disk
+// that is slower than this does not hold the calls up.
+const journalWait = 100 * time.Millisecond
 
 // Journal is the copy on disk of the request logs that wait in memory for the
 // next send. A gateway that is killed leaves it behind, and the next one
 // spools what it holds. The logs a part holds are removed with it, once all
 // of them have left the memory.
 type Journal struct {
-	path     string
-	maxBytes int64
-	left     []string // the parts of an earlier gateway
+	share statedir.Share
+	left  []string // the parts of an earlier gateway
 
 	mu     sync.Mutex
+	queue  []journalOp
+	queued int64         // bytes of the entries in queue
+	idle   chan struct{} // closed when the queue is worked off, nil while it is
+	slow   bool          // an Add gave up waiting since the queue was empty
+	lossy  bool          // the last entry has no copy, and that was logged
+
+	// The rest is only used by the goroutine that works the queue off.
 	last   *journalPart
 	next   int64
 	bytes  int64
 	holder map[string]*journalPart // by request id
-	broken bool
 }
 
 type journalPart struct {
 	file  *os.File
 	bytes int64
 	ids   map[string]struct{}
+}
+
+// journalOp is an entry to write, or the ids of entries that are done.
+type journalOp struct {
+	id      string
+	line    []byte
+	written chan struct{} // closed when the entry was written, or could not be
+	done    []string
 }
 
 // journalLine is an entry, or the ids of entries that need no copy any more.
@@ -54,27 +75,23 @@ type journalLine struct {
 	Done  []string        `json:"done,omitempty"`
 }
 
-// OpenJournal opens the journal in the folder path. Call Recover next.
-func OpenJournal(path string, maxBytes int64) (*Journal, error) {
-	if err := os.MkdirAll(path, 0o700); err != nil {
+// OpenJournal opens the journal in share. Call Recover next.
+func OpenJournal(share statedir.Share) (*Journal, error) {
+	if err := os.MkdirAll(share.Path, 0o700); err != nil {
 		return nil, fmt.Errorf("create the log journal: %w", err)
 	}
-	entries, err := os.ReadDir(path)
+	entries, err := os.ReadDir(share.Path)
 	if err != nil {
 		return nil, fmt.Errorf("read the log journal: %w", err)
 	}
-	j := &Journal{path: path, maxBytes: maxBytes, holder: map[string]*journalPart{}}
-	for _, e := range entries { // in the order of their numbers
-		number, ok := strings.CutSuffix(e.Name(), journalSuffix)
-		if !ok {
-			continue
+	j := &Journal{share: share, holder: map[string]*journalPart{}}
+	for _, e := range entries { // in the order of their names, which is that of time
+		if info, err := e.Info(); err == nil {
+			j.bytes += info.Size()
 		}
-		n, err := strconv.ParseInt(number, 10, 64)
-		if err != nil {
-			continue
+		if strings.HasSuffix(e.Name(), journalSuffix) {
+			j.left = append(j.left, filepath.Join(share.Path, e.Name()))
 		}
-		j.left = append(j.left, filepath.Join(path, e.Name()))
-		j.next = max(j.next, n+1)
 	}
 	return j, nil
 }
@@ -84,32 +101,75 @@ func OpenJournal(path string, maxBytes int64) (*Journal, error) {
 func (j *Journal) Recover(ctx context.Context, spool Spool, key []byte) (int, error) {
 	recovered := 0
 	for len(j.left) > 0 {
-		entries, err := readJournalPart(j.left[0])
-		if err != nil {
-			return recovered, err
-		}
-		for start := 0; start < len(entries); start += recoverBatch {
-			if err := ctx.Err(); err != nil {
-				return recovered, err
-			}
-			batch, _, err := NewBatch(key, time.Now(), entries[start:min(start+recoverBatch, len(entries))], nil)
+		part := j.left[0]
+		entries, unreadable := readJournalPart(part)
+		for _, chunk := range Split(entries) {
+			n, err := recoverChunk(ctx, spool, key, part, chunk)
+			recovered += n
 			if err != nil {
 				return recovered, err
 			}
-			if _, _, err := spool.Put(ctx, batch); err != nil {
+		}
+		if unreadable != nil {
+			aside := part + journalAsideSuffix
+			slog.Warn("log journal: a part of it cannot be read and was set aside", "file", aside, "recovered", len(entries), "error", unreadable)
+			if err := os.Rename(part, aside); err != nil {
+				slog.Warn("log journal: the part cannot be set aside and is read again at the next start", "error", err)
+			}
+		} else {
+			info, err := os.Stat(part)
+			if err == nil {
+				err = os.Remove(part)
+			}
+			if err != nil {
 				return recovered, err
 			}
-			recovered += len(batch.Entries)
-		}
-		if err := os.Remove(j.left[0]); err != nil {
-			return recovered, err
+			j.bytes -= info.Size()
 		}
 		j.left = j.left[1:]
 	}
 	return recovered, nil
 }
 
-func readJournalPart(path string) ([]json.RawMessage, error) {
+// recoverChunk spools entries of a part and then marks them done in it. After
+// a kill between the two, the same batch comes again and replaces itself: its
+// id is made of the entries' ids.
+func recoverChunk(ctx context.Context, spool Spool, key []byte, part string, entries []json.RawMessage) (int, error) {
+	batch, _, err := NewBatch(key, time.Now(), entries, nil)
+	if err != nil {
+		return 0, err
+	}
+	ids := make([]string, 0, len(batch.Entries))
+	for _, e := range batch.Entries {
+		if line, _, err := parseSpend(e); err == nil {
+			ids = append(ids, line.RequestID)
+		}
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	batch.ID = statedir.Name(append([]string{filepath.Base(part)}, ids...)...)
+	batch.Seal(key)
+	if _, _, err := spool.Put(ctx, batch); err != nil {
+		return 0, err
+	}
+	raw, err := json.Marshal(journalLine{Done: ids})
+	if err != nil {
+		return len(ids), err
+	}
+	f, err := os.OpenFile(part, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return len(ids), err
+	}
+	defer f.Close()
+	// On a line of its own: the last one may have been cut off by the kill.
+	_, err = f.Write(slices.Concat([]byte{'\n'}, raw, []byte{'\n'}))
+	return len(ids), err
+}
+
+// readJournalPart returns what waits in a part, also when the error says that
+// some of the part cannot be read.
+func readJournalPart(path string) (waiting []json.RawMessage, unreadable error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -117,17 +177,21 @@ func readJournalPart(path string) ([]json.RawMessage, error) {
 	defer f.Close()
 	var order []string
 	entries := map[string]json.RawMessage{}
-	r := bufio.NewReader(f)
-	for {
+	damaged := 0
+	for r := bufio.NewReader(f); ; {
 		raw, err := r.ReadBytes('\n')
-		if errors.Is(err, io.EOF) {
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				unreadable = err
+			}
 			break // a last line without its end was cut off by the kill
 		}
-		if err != nil {
-			return nil, err
+		if len(raw) == 1 {
+			continue
 		}
 		var line journalLine
 		if json.Unmarshal(raw, &line) != nil {
+			damaged++
 			continue
 		}
 		if line.ID != "" {
@@ -138,70 +202,192 @@ func readJournalPart(path string) ([]json.RawMessage, error) {
 			delete(entries, id)
 		}
 	}
-	out := make([]json.RawMessage, 0, len(entries))
+	if damaged > 1 && unreadable == nil { // one can be a line that a kill cut off
+		unreadable = fmt.Errorf("%d damaged lines", damaged)
+	}
 	for _, id := range order {
 		if entry, ok := entries[id]; ok {
-			out = append(out, entry)
+			waiting = append(waiting, entry)
 			delete(entries, id)
 		}
 	}
-	return out, nil
+	return waiting, unreadable
 }
 
 // Add keeps a copy of a log entry until Done. It is written, not synced: it
-// survives a killed gateway, not a power cut.
+// survives a killed gateway, not a power cut. It returns after journalWait
+// even when the disk does not answer.
 func (j *Journal) Add(id string, entry json.RawMessage) {
 	if j == nil || id == "" {
 		return
 	}
-	raw, err := json.Marshal(journalLine{ID: id, Entry: entry})
+	line, err := json.Marshal(journalLine{ID: id, Entry: entry})
 	if err != nil {
+		return
+	}
+	line = append(line, '\n')
+	op := journalOp{id: id, line: line, written: make(chan struct{})}
+	j.mu.Lock()
+	if j.queued+int64(len(line)) > journalQueueBytes {
+		j.lose(errors.New("the disk is too slow"))
+		j.mu.Unlock()
+		return
+	}
+	j.queued += int64(len(line))
+	j.put(op)
+	slow := j.slow
+	j.mu.Unlock()
+	if slow {
+		return // one call waited in vain already
+	}
+	timer := time.NewTimer(journalWait)
+	defer timer.Stop()
+	select {
+	case <-op.written:
+	case <-timer.C:
+		j.mu.Lock()
+		j.slow = j.idle != nil
+		j.mu.Unlock()
+	}
+}
+
+// Done drops the copies of entries that were delivered, spooled or dropped. It
+// does not wait for the disk.
+func (j *Journal) Done(ids []string) {
+	if j == nil || len(ids) == 0 {
 		return
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.bytes+int64(len(raw)) > j.maxBytes {
-		j.fail(errors.New("it is full"))
-		return
-	}
-	if j.last == nil || j.last.bytes >= journalPartBytes {
-		if err := j.begin(); err != nil {
-			j.fail(err)
-			return
-		}
-	}
-	part := j.last
-	if err := j.write(part, raw); err != nil {
-		j.fail(err)
-		j.last = nil // the next line must not follow half of this one
-		if len(part.ids) == 0 {
-			j.end(part)
-		}
-		return
-	}
-	j.broken = false
-	if earlier := j.holder[id]; earlier != nil && earlier != part {
-		j.done(id)
-		if len(earlier.ids) == 0 {
-			j.end(earlier)
-		}
-	}
-	part.ids[id] = struct{}{}
-	j.holder[id] = part
+	j.put(journalOp{done: ids})
 }
 
-// Done drops the copies of entries that were delivered, spooled or dropped.
-func (j *Journal) Done(ids []string) {
+// Flush waits until everything before it is in the folder, or ctx ends.
+func (j *Journal) Flush(ctx context.Context) {
 	if j == nil {
 		return
 	}
 	j.mu.Lock()
-	defer j.mu.Unlock()
+	idle := j.idle
+	j.mu.Unlock()
+	if idle == nil {
+		return
+	}
+	select {
+	case <-idle:
+	case <-ctx.Done():
+	}
+}
+
+// put hands op to the goroutine that writes, which lives while there is work.
+// The caller holds mu.
+func (j *Journal) put(op journalOp) {
+	j.queue = append(j.queue, op)
+	if j.idle == nil {
+		j.idle = make(chan struct{})
+		go j.work()
+	}
+}
+
+func (j *Journal) work() {
+	for {
+		j.mu.Lock()
+		ops := j.queue
+		j.queue, j.queued = nil, 0
+		if len(ops) == 0 {
+			close(j.idle)
+			j.idle, j.slow = nil, false
+			j.mu.Unlock()
+			return
+		}
+		j.mu.Unlock()
+		for len(ops) > 0 {
+			if ops[0].written == nil {
+				j.finish(ops[0].done)
+				ops = ops[1:]
+				continue
+			}
+			n := slices.IndexFunc(ops, func(op journalOp) bool { return op.written == nil })
+			if n < 0 {
+				n = len(ops)
+			}
+			j.write(ops[:n])
+			ops = ops[n:]
+		}
+	}
+}
+
+// write appends entries to the last part, all in one write.
+func (j *Journal) write(adds []journalOp) {
+	var lines []byte
+	for _, op := range adds {
+		defer close(op.written)
+		lines = append(lines, op.line...)
+	}
+	err := j.append(lines)
+	j.mu.Lock()
+	if err != nil {
+		j.lose(err)
+	} else {
+		j.lossy = false
+	}
+	j.mu.Unlock()
+	if err != nil {
+		return
+	}
+	part := j.last
+	for _, op := range adds {
+		if earlier := j.holder[op.id]; earlier != nil && earlier != part {
+			j.release(op.id)
+			if len(earlier.ids) == 0 {
+				j.end(earlier)
+			}
+		}
+		part.ids[op.id] = struct{}{}
+		j.holder[op.id] = part
+	}
+}
+
+func (j *Journal) append(lines []byte) error {
+	if j.bytes+int64(len(lines)) > j.share.MaxBytes {
+		return errors.New("it is full")
+	}
+	if j.last == nil || j.last.bytes >= journalPartBytes {
+		if err := j.begin(); err != nil {
+			return err
+		}
+	}
+	part := j.last
+	err := j.writeTo(part, lines)
+	if err != nil && len(part.ids) == 0 {
+		j.end(part)
+	}
+	return err
+}
+
+func (j *Journal) writeTo(part *journalPart, lines []byte) error {
+	n, err := part.file.Write(lines)
+	if err != nil {
+		// No line must follow half of another one.
+		if part.file.Truncate(part.bytes) == nil {
+			n = 0
+		} else if part == j.last {
+			j.last = nil
+		}
+	}
+	part.bytes += int64(n)
+	j.bytes += int64(n)
+	return err
+}
+
+// finish marks ids as done in their parts, and removes the parts that hold
+// nothing else.
+func (j *Journal) finish(ids []string) {
 	byPart := map[*journalPart][]string{}
 	for _, id := range ids {
 		if part := j.holder[id]; part != nil {
 			byPart[part] = append(byPart[part], id)
-			j.done(id)
+			j.release(id)
 		}
 	}
 	for part, ids := range byPart {
@@ -210,34 +396,26 @@ func (j *Journal) Done(ids []string) {
 			continue
 		}
 		if raw, err := json.Marshal(journalLine{Done: ids}); err == nil {
-			_ = j.write(part, raw) // without it these are sent once more
+			_ = j.writeTo(part, append(raw, '\n')) // without it these are sent once more after a kill
 		}
 	}
 }
 
-func (j *Journal) done(id string) {
-	if part := j.holder[id]; part != nil {
-		delete(part.ids, id)
-		delete(j.holder, id)
-	}
+func (j *Journal) release(id string) {
+	delete(j.holder[id].ids, id)
+	delete(j.holder, id)
 }
 
 func (j *Journal) begin() error {
+	// Named by the time, so that no two parts ever had the same name.
+	j.next = max(j.next+1, time.Now().UnixNano())
 	name := fmt.Sprintf("%020d%s", j.next, journalSuffix)
-	f, err := os.OpenFile(filepath.Join(j.path, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(filepath.Join(j.share.Path, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	j.next++
 	j.last = &journalPart{file: f, ids: map[string]struct{}{}}
 	return nil
-}
-
-func (j *Journal) write(part *journalPart, raw []byte) error {
-	n, err := part.file.Write(append(raw, '\n'))
-	part.bytes += int64(n)
-	j.bytes += int64(n)
-	return err
 }
 
 func (j *Journal) end(part *journalPart) {
@@ -251,10 +429,11 @@ func (j *Journal) end(part *journalPart) {
 	}
 }
 
-// fail says once, until a write works again, that logs have no copy.
-func (j *Journal) fail(err error) {
-	if !j.broken {
+// lose says once, until a write works again, that logs have no copy. The
+// caller holds mu.
+func (j *Journal) lose(err error) {
+	if !j.lossy {
 		slog.Warn("log journal: request logs that wait for the next send are in memory only; a killed gateway loses them", "error", err)
 	}
-	j.broken = true
+	j.lossy = true
 }

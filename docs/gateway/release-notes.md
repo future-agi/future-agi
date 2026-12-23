@@ -47,14 +47,24 @@ match the new ones.
   taken yet. Before, a gateway without Redis had them in memory: a kill lost
   the last seconds, and a restart while the control plane was down lost all
   that waited, with their spend.
-- After a restart the gateway counts these logs against budgets, then sends
-  them. The control plane keeps one log for each request, also when one is sent
-  twice.
-- The copy has no request or answer text and no headers, so a log that comes
-  back this way shows none, as with Redis. Webhook events of guardrails and
-  budgets that waited for the same send are not kept over a kill.
-- The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`. When that is full,
-  the oldest are dropped, and the gateway's log says so.
+- After a restart the gateway reads the recorded spend, adds that of the logs
+  that wait to the budgets, and only then sends them, also when the control
+  plane comes back late. The control plane keeps one log for each request, also
+  when one is sent twice.
+- The copy has no request or answer body and no headers, so a log that comes
+  back this way shows none, as with Redis. It does hold the client's address,
+  the user id, the key's name, metadata, and the text of errors and guardrail
+  results. Webhook events of guardrails and budgets that waited for the same
+  send are not kept over a kill.
+- The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`, which all
+  organizations share. When that is full, the oldest are dropped, and the
+  gateway's log says so. A full disk drops none that are there already.
+- A batch that the control plane refuses with 400 or 413 no longer holds the
+  others up: it is sent in parts, and only a log that is refused on its own is
+  given up, with one error in the gateway's log. With a state folder it is kept
+  in `logs-refused`. A gateway that stops with thousands of waiting logs saves
+  them in batches that the control plane takes. Both hold with Redis too.
+- A slow disk holds a call up by at most a tenth of a second.
 - A power cut can still lose the last seconds: the copy is not forced to the
   disk for each request.
 
@@ -62,7 +72,11 @@ Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
 `TestTheCopyOfALogEndsWithTheLog`,
 `TestFolderSpoolKeepsItsBatchesOverARestart`,
 `TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend`,
-`TestSeedCountsWhatWaitedInAKilledGateway`.
+`TestSeedCountsWhatWaitedInAKilledGateway`,
+`TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate`,
+`TestALogTheWebhookRefusesDoesNotHoldTheOthersUp`,
+`TestTheStopSpoolsBatchesThatTheWebhookTakes`,
+`TestTheJournalDoesNotHoldCallsUp`.
 
 **Who notices:** nobody, unless the gateway is killed or the control plane is
 down. **What to do:** nothing.

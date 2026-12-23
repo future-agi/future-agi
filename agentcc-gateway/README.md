@@ -373,7 +373,10 @@ state_dir:
 - Responses may take a fifth, and one organization's responses a tenth. They expire 24 hours after they were made. A response that does not fit is kept in memory only, and the log says so.
 - Every limit counts the space on the disk: a file or a response takes at least 4 KB.
 - A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
-- Request logs may take a fifth. The gateway sends them to the control plane every few seconds; until then, and while the control plane does not answer, a copy without the request and answer text waits in the folder. After a restart the gateway counts them against budgets and sends them. A log that was sent just before a kill can be sent once more: the control plane keeps one for each request. When there is no more room, the oldest go; their spend still counts against budgets until the period ends.
+- Request logs may take a fifth, which all organizations share. The gateway sends them to the control plane every few seconds; until then, and while the control plane does not answer, a copy waits in the folder. After a restart the gateway reads the recorded spend, adds that of the waiting logs to the budgets, and only then sends them. A log that was sent just before a kill can be sent once more: the control plane keeps one for each request. When there is no more room, the oldest go; their spend still counts against budgets until the period ends.
+- The copy of a log holds the client's address, the user id, the key's name, the metadata of the call, the model, tokens and cost, and the text of errors and of guardrail results, which can quote the request. It holds no request or answer body and no headers.
+- A log that the control plane refuses on its own (400 or 413) is not sent again. The gateway logs one error and keeps it in `logs-refused`, up to a hundredth of `max_mb`. Nothing reads that folder: delete it when you have looked at it.
+- `logs.key` in the folder is the key that the waiting logs are sealed with, unless `AGENTCC_LOGSPOOL_KEY` is set. Without it the gateway drops the logs that wait.
 - One gateway uses a folder. A second one that names it waits up to 10 seconds for the first to stop, and then runs without it. Several replicas need Redis.
 - With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
 - To remove one organization's files and responses, run this in the folder with the organization's id, then restart the gateway:
@@ -383,9 +386,9 @@ state_dir:
     head -n 1 "$f" | grep -qF '"org_id":"ORGANIZATION_ID"' && rm "$f"
   done
   ```
-- A record that is damaged is never given out. The gateway moves it to `files/unreadable` or `responses/unreadable` at the next start and logs one line. Those take no part in the limits; delete them when you do not need them.
+- A record that is damaged is never given out. The gateway moves it to `files/unreadable`, `responses/unreadable` or `logs/unreadable` at the next start and logs one line; a part of `log-journal` that cannot be read gets the ending `.unreadable`. Those take no part in the limits; delete them when you do not need them.
 - On Windows a state folder is not supported: the gateway says so and keeps this state in memory.
-- Only the gateway's user can read the folder. It holds uploads and answers as they are, so protect its backups.
+- Only the gateway's user can read the folder. It holds uploads, answers and the waiting logs as they are, so protect its backups.
 
 ### 🎬 Video generation
 

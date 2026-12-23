@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -33,7 +34,10 @@ func startStateDirGateway(t *testing.T, folder string) *stateDirGateway {
 	dir := t.TempDir()
 	g := &stateDirGateway{t: t, url: fmt.Sprintf("http://127.0.0.1:%d", port), log: filepath.Join(dir, "log"), exited: make(chan error, 1)}
 	config := filepath.Join(dir, "gateway.yaml")
-	text := fmt.Sprintf("server:\n  host: 127.0.0.1\n  port: %d\nstate_dir:\n  path: %q\n", port, folder)
+	// The control plane is away, and the copies of the request logs are on.
+	text := fmt.Sprintf("server:\n  host: 127.0.0.1\n  port: %d\nstate_dir:\n  path: %q\n"+
+		"control_plane:\n  url: http://127.0.0.1:1\nadmin:\n  token: %s\nlogging:\n  request_logging:\n    enabled: true\n",
+		port, folder, testAdminToken)
 	if err := os.WriteFile(config, []byte(withTestConnectorCatalog(text)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -87,14 +91,16 @@ func (g *stateDirGateway) waitFor(what string, ok func() bool) {
 	}
 }
 
+// ready reports whether the gateway has started: it only waits for the control
+// plane.
 func (g *stateDirGateway) ready() bool {
 	resp, err := http.Get(g.url + "/readyz")
 	if err != nil {
 		return false
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	defer resp.Body.Close()
+	answer, _ := io.ReadAll(resp.Body)
+	return strings.Contains(string(answer), "waiting for the first key sync")
 }
 
 func TestARunningGatewayKeepsItsStateFolderToItself(t *testing.T) {
@@ -129,4 +135,34 @@ func TestARunningGatewayKeepsItsStateFolderToItself(t *testing.T) {
 		t.Fatal("the second gateway runs without the folder")
 	}
 	mustBeInUse("after the second gateway took over")
+}
+
+// The server has shut down, and the last request logs still wait for the
+// control plane. A gateway that is killed then leaves their copies.
+func TestAStoppingGatewayKeepsItsStateFolderUntilItsLastLogs(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "state")
+	g := startGateway(t, 30*time.Second, true, fmt.Sprintf("state_dir:\n  path: %q\n", folder))
+	if err := g.chat("hi"); err != nil {
+		t.Fatal(err)
+	}
+	g.signal(syscall.SIGTERM)
+	select {
+	case <-g.logsPosted:
+	case <-g.exited:
+		g.skipIfFlushedEarly()
+		t.Fatal("the gateway exited before its last flush")
+	}
+	if root, err := statedir.Open(folder, 1<<20); !errors.Is(err, statedir.ErrInUse) {
+		if err == nil {
+			root.Close()
+		}
+		t.Fatalf("a second gateway gets the folder before the last logs are sent: %v", err)
+	}
+	_ = g.cmd.Process.Kill()
+	<-g.exited
+	cfg := spoolConfig("http://127.0.0.1:1")
+	spool, _, _ := newLogSpool(cfg, nil, "", openRoot(t, folder))
+	if st, err := spool.Stats(context.Background()); err != nil || st.Pending != 1 {
+		t.Fatalf("the next gateway finds %+v, %v; want the log of the call", st, err)
+	}
 }

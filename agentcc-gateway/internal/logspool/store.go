@@ -475,6 +475,12 @@ func (s *Store) Tombstones(ctx context.Context, start time.Time) (map[string]flo
 	return out, err
 }
 
+// KeepRefused keeps nothing: the Redis that the replicas share is no place for
+// logs that nobody reads.
+func (s *Store) KeepRefused(context.Context, []json.RawMessage) (string, error) {
+	return "", nil
+}
+
 // Stats are the spool's gauges.
 type Stats struct {
 	Pending int64

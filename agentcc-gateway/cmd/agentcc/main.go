@@ -1124,6 +1124,8 @@ type spendSeeder struct {
 	// of the recorded spend adds what is in the spool (readSpend).
 	seeded     chan struct{}
 	seededOnce sync.Once
+	// spoolUnread is set while the spool cannot be read, once that was logged.
+	spoolUnread bool
 }
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool logspool.Spool, spoolKey []byte) *spendSeeder {
@@ -1226,10 +1228,10 @@ func (s *spendSeeder) readSpool() *logspool.Raw {
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
 	raw, err := s.spool.Snapshot(ctx, s.spoolKey)
-	if err != nil {
+	if err != nil && !s.spoolUnread && s.ctx.Err() == nil {
 		slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", err)
-		return nil
 	}
+	s.spoolUnread = err != nil
 	return raw
 }
 

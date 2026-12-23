@@ -16,7 +16,12 @@ import (
 
 func folderSpool(t *testing.T) *logspool.DirStore {
 	t.Helper()
-	root, err := statedir.Open(t.TempDir(), 1<<20)
+	return folderSpoolIn(t, t.TempDir())
+}
+
+func folderSpoolIn(t *testing.T, path string) *logspool.DirStore {
+	t.Helper()
+	root, err := statedir.Open(path, 64<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,12 +30,16 @@ func folderSpool(t *testing.T) *logspool.DirStore {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return logspool.NewDirStore(dir, "monthly")
+	refused, err := root.Dir("logs-refused", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return logspool.NewDirStore(dir, refused, "monthly")
 }
 
 func openJournal(t *testing.T, path string) *logspool.Journal {
 	t.Helper()
-	j, err := logspool.OpenJournal(path, 1<<20)
+	j, err := logspool.OpenJournal(statedir.Share{Path: path, MaxBytes: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +106,10 @@ func TestTheCopyOfALogEndsWithTheLog(t *testing.T) {
 			wh.set(http.StatusBadRequest, "invalid_log_batch")
 			f.flush()
 		},
+		"refused at the stop": func(f *LogFlusher, wh *spoolWebhook) {
+			wh.set(http.StatusBadRequest, "invalid_log_batch")
+			f.Close(context.Background())
+		},
 		"spooled at the stop": func(f *LogFlusher, wh *spoolWebhook) {
 			wh.set(http.StatusServiceUnavailable, "")
 			f.Close(context.Background())
@@ -112,6 +125,7 @@ func TestTheCopyOfALogEndsWithTheLog(t *testing.T) {
 				t.Fatal("no copy while the log waits")
 			}
 			leave(f, wh)
+			f.journal.Flush(context.Background())
 			if text := journalText(t, path); text != "" {
 				t.Fatalf("the copy is still there: %s", text)
 			}
@@ -129,6 +143,7 @@ func TestADroppedLogHasNoCopy(t *testing.T) {
 	for _, id := range []string{"req-1", "req-2", "req-3"} {
 		f.Enqueue(spoolRecord(id))
 	}
+	f.journal.Flush(context.Background())
 	if f.Dropped() != 1 {
 		t.Fatalf("dropped %d logs, want 1", f.Dropped())
 	}

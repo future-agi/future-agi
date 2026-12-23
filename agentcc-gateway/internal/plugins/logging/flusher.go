@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,7 +103,13 @@ type LogFlusher struct {
 	spoolKey  []byte
 	spill     []TraceRecord
 	journal   *logspool.Journal // SetJournal; nil keeps no copy
+	drainGate <-chan struct{}   // HoldDrain; nil never holds
 	drainKick chan struct{}
+	// accepted is when the webhook last took log records, in unix ns, and
+	// refusedAt, for the drain only, when it first refused a spooled batch in
+	// all its parts.
+	accepted  atomic.Int64
+	refusedAt map[string]time.Time
 	spoolMu   sync.Mutex
 	spooled   int64            // under spoolMu: batches written to the spool
 	dropped   map[string]int64 // under spoolMu: spool batches dropped, by reason
@@ -116,6 +123,9 @@ var spoolDrainInterval = 30 * time.Second
 // spoolOldestWarn is the age past which the oldest spooled batch is logged
 // as a warning at every drain.
 const spoolOldestWarn = time.Hour
+
+// spoolWriteTimeout is the most that one write to the spool may take.
+const spoolWriteTimeout = 2 * time.Second
 
 // Spool drop reason for entries that carry no request id.
 const reasonNoRequestID = "no_request_id"
@@ -314,6 +324,12 @@ func (f *LogFlusher) SetSpool(store logspool.Spool, key []byte) {
 // Spool is the flusher's spool, nil when off.
 func (f *LogFlusher) Spool() logspool.Spool { return f.spool }
 
+// HoldDrain makes the flusher deliver nothing from the spool until open is
+// closed: the budgets are first seeded from the recorded spend plus the
+// spooled one, and a batch that moves from one to the other meanwhile would
+// count twice, or not at all. Call before Run.
+func (f *LogFlusher) HoldDrain(open <-chan struct{}) { f.drainGate = open }
+
 // SetJournal makes the flusher keep a copy on disk of the records that wait
 // in memory, so that a killed gateway does not lose them. Call before Run.
 func (f *LogFlusher) SetJournal(j *logspool.Journal) { f.journal = j }
@@ -330,10 +346,9 @@ func (f *LogFlusher) Run(ctx context.Context) {
 	defer ticker.Stop()
 	drainTicker := time.NewTicker(spoolDrainInterval)
 	defer drainTicker.Stop()
-	if f.spool != nil {
-		// Batches a previous run left are delivered first.
-		f.requestDrain()
-	}
+	// Batches a previous run left are delivered first.
+	f.requestDrain()
+	gate := f.drainGate
 
 	slog.Info("log flusher started",
 		"interval", f.interval.String(),
@@ -356,6 +371,9 @@ func (f *LogFlusher) Run(ctx context.Context) {
 		case <-drainTicker.C:
 			f.drain(ctx)
 		case <-f.drainKick:
+			f.drain(ctx)
+		case <-gate:
+			gate = nil
 			f.drain(ctx)
 		}
 	}
@@ -1071,9 +1089,8 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage,
 			cause = slog.Int("status", status)
 		}
 		if attempt > maxFlushRetries && !f.closing() {
-			if f.spoolRecords(records, events) {
-				slog.Warn("log flusher: webhook unavailable, spooled records for later delivery",
-					cause, "count", len(records), "consecutive_failures", attempt)
+			if f.spool != nil {
+				f.keepForLater(records, events, "webhook unavailable", cause, "consecutive_failures", attempt)
 				return false
 			}
 			slog.Error("log flusher: max retries exceeded, dropping records",
@@ -1096,11 +1113,17 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage,
 		return false
 	}
 	if status >= 400 {
-		// Any refusal but a malformed batch may pass later (a secret being
-		// rotated, say): with the spool on it is kept.
-		if !permanentRefusal(status, code) && f.spoolRecords(records, events) {
-			slog.Warn("log flusher: webhook refused the batch, spooled it for later delivery",
-				"status", status, "count", len(records))
+		// Any refusal but that of one malformed record may pass later (a secret
+		// being rotated, say): with the spool on the batch is kept. The drain
+		// finds the record that a batch is refused for.
+		if f.spool != nil && !f.refusedForGood(status, code, len(records)) {
+			f.keepForLater(records, events, "webhook refused the batch", "status", status)
+			return true
+		}
+		if entries, err := f.spoolEntries(records); err == nil && f.spool != nil && len(entries) > 0 {
+			f.setAside(f.sendCtx, status, entries)
+			f.drop(records)
+			f.countLostEvents(len(events))
 			return true
 		}
 		// Client error — retrying won't help, drop immediately.
@@ -1114,6 +1137,7 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage,
 		return true
 	}
 
+	f.noteAccepted(len(records))
 	f.forget(records)
 	// The webhook takes batches again: deliver any the spool holds.
 	f.requestDrain()
@@ -1160,11 +1184,12 @@ func (f *LogFlusher) Close(ctx context.Context) {
 	if len(records) > 0 {
 		var left []TraceRecord
 		left, err = f.deliverLeft(ctx, records)
-		undelivered = len(left)
-		if undelivered > 0 && f.spoolRecords(left, nil) {
-			slog.Info("log flusher: spooled undelivered request logs at shutdown", "count", undelivered)
-			undelivered = 0
+		if f.spool != nil && len(left) > 0 {
+			before := len(left)
+			left, _ = f.spoolRecords(left, nil)
+			slog.Info("log flusher: spooled undelivered request logs at shutdown", "count", before-len(left))
 		}
+		undelivered = len(left)
 		f.droppedRecords.Add(int64(undelivered))
 	}
 	f.spoolSpill()
@@ -1204,6 +1229,10 @@ func (f *LogFlusher) Close(ctx context.Context) {
 	case len(records) > 0:
 		slog.Info("log flusher: delivered buffered request logs before shutdown", "count", len(records))
 	}
+	// Which copies are done must be on the disk before the process ends.
+	flushCtx, cancel := context.WithTimeout(context.Background(), spoolWriteTimeout)
+	defer cancel()
+	f.journal.Flush(flushCtx)
 	slog.Info("log flusher stopped")
 }
 
@@ -1239,10 +1268,14 @@ func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]
 		if !errors.As(err, &status) || retryable(status.status, nil) {
 			return append(undelivered, records[start:]...), err
 		}
-		if !permanentRefusal(status.status, status.code) {
+		if !f.refusedForGood(status.status, status.code, len(batch)) {
 			undelivered = append(undelivered, batch...)
 		} else {
-			f.droppedRecords.Add(int64(len(batch)))
+			if entries, err := f.spoolEntries(batch); f.spool != nil && err == nil {
+				f.setAside(ctx, status.status, entries)
+			} else {
+				f.droppedRecords.Add(int64(len(batch)))
+			}
 			f.forget(batch)
 		}
 		start += len(batch)
@@ -1321,6 +1354,19 @@ const invalidLogBatch = "invalid_log_batch"
 // permanentRefusal reports whether the webhook refused a batch for good.
 func permanentRefusal(status int, code string) bool {
 	return status == http.StatusBadRequest && code == invalidLogBatch
+}
+
+// refusedForGood reports whether a batch of so many records is not worth
+// keeping. A spooled batch with more than one is: the drain sends its parts.
+func (f *LogFlusher) refusedForGood(status int, code string, records int) bool {
+	return permanentRefusal(status, code) && (f.spool == nil || records <= 1)
+}
+
+// noteAccepted notes that the webhook took log records just now.
+func (f *LogFlusher) noteAccepted(records int) {
+	if records > 0 {
+		f.accepted.Store(time.Now().UnixNano())
+	}
 }
 
 // retryable reports whether a send that returned status and err may succeed
@@ -1525,7 +1571,8 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 }
 
 // spoolEntries are records' log entries as the spool keeps them: never the
-// request or response bodies or the request headers.
+// request or response bodies or the request headers. The error is that of a
+// record that cannot be encoded; its entry is nil.
 func (f *LogFlusher) spoolEntries(records []TraceRecord) ([]json.RawMessage, error) {
 	f.mu.Lock()
 	states := make([]*requestState, len(records))
@@ -1533,15 +1580,17 @@ func (f *LogFlusher) spoolEntries(records []TraceRecord) ([]json.RawMessage, err
 		states[i] = f.states[rec.RequestID]
 	}
 	f.mu.Unlock()
-	out := make([]json.RawMessage, 0, len(records))
+	out := make([]json.RawMessage, len(records))
+	var failed error
 	for i, rec := range records {
 		raw, err := spoolEntry(rec, states[i])
 		if err != nil {
-			return nil, err
+			failed = err
+			continue
 		}
-		out = append(out, raw)
+		out[i] = raw
 	}
-	return out, nil
+	return out, failed
 }
 
 func spoolEntry(rec TraceRecord, st *requestState) (json.RawMessage, error) {
@@ -1554,28 +1603,69 @@ func spoolEntry(rec TraceRecord, st *requestState) (json.RawMessage, error) {
 	return json.Marshal(buildLogEntryV1(rec))
 }
 
-// spoolRecords writes records (and events) to the spool as one sealed batch,
-// and reports whether it did; on false the caller treats them as before.
-func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessage) bool {
-	if f.spool == nil || (len(records) == 0 && len(events) == 0) {
-		return false
-	}
+// spoolRecords writes records (and events) to the spool, in as many sealed
+// batches as they need. It stops at the first one the spool does not take, and
+// returns the records from there on with the reason. The events go with the
+// first batch.
+func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessage) ([]TraceRecord, error) {
 	entries, err := f.spoolEntries(records)
 	if err != nil {
-		slog.Error("log flusher: spool encode failed", "error", err, "count", len(records))
-		return false
+		// They never can be. The others must not stay behind for them.
+		var bad, good []TraceRecord
+		for i, rec := range records {
+			if entries[i] == nil {
+				bad = append(bad, rec)
+			} else {
+				good = append(good, rec)
+			}
+		}
+		slog.Error("log flusher: request logs that cannot be encoded are dropped", "count", len(bad), "error", err)
+		f.droppedRecords.Add(int64(len(bad)))
+		f.drop(bad)
+		records, entries = good, slices.DeleteFunc(entries, func(e json.RawMessage) bool { return e == nil })
 	}
+	parts := logspool.Split(entries)
+	if len(parts) == 0 && len(events) > 0 {
+		parts = [][]json.RawMessage{nil}
+	}
+	for _, part := range parts {
+		if err := f.spoolBatch(part, events); err != nil {
+			f.countLostEvents(len(events))
+			return records, err
+		}
+		events = nil
+		f.forget(records[:len(part)])
+		records = records[len(part):]
+	}
+	return nil, nil
+}
+
+// keepForLater spools records and events that the webhook did not take now.
+func (f *LogFlusher) keepForLater(records []TraceRecord, events []json.RawMessage, why string, attrs ...any) {
+	left, err := f.spoolRecords(records, events)
+	if err == nil || len(left) < len(records) {
+		slog.Warn("log flusher: "+why+", spooled records for later delivery", append(attrs, "count", len(records)-len(left))...)
+	}
+	f.spillAgain(left, err)
+}
+
+func (f *LogFlusher) spoolBatch(entries, events []json.RawMessage) error {
 	batch, skipped, err := logspool.NewBatch(f.spoolKey, time.Now(), entries, events)
 	if err != nil {
-		slog.Error("log flusher: spool batch failed", "error", err)
-		return false
+		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), spoolWriteTimeout)
 	defer cancel()
 	evictedBatches, evictedRecords, err := f.spool.Put(ctx, batch)
+	if evictedBatches > 0 {
+		slog.Warn("log flusher: spool full, oldest batches dropped (their spend is kept for the budget seed)",
+			"dropped_batches", evictedBatches, "dropped_records", evictedRecords)
+		f.countDropped(logspool.ReasonSize, int64(evictedBatches))
+		f.droppedRecords.Add(int64(evictedRecords))
+	}
 	if err != nil {
-		slog.Error("log flusher: spool write failed", "error", err, "count", len(records))
-		return false
+		slog.Error("log flusher: spool write failed", "error", err, "count", len(entries))
+		return err
 	}
 	if skipped > 0 {
 		slog.Warn("log flusher: entries without a request id are not spooled", "count", skipped)
@@ -1583,19 +1673,10 @@ func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessag
 		f.countDropped(reasonNoRequestID, int64(skipped))
 		f.droppedRecords.Add(int64(skipped))
 	}
-	if evictedBatches > 0 {
-		slog.Warn("log flusher: spool full, oldest batches dropped (their spend is kept for the budget seed)",
-			"dropped_batches", evictedBatches, "dropped_records", evictedRecords)
-		f.countDropped(logspool.ReasonSize, int64(evictedBatches))
-	}
-	if evictedRecords > 0 {
-		f.droppedRecords.Add(int64(evictedRecords))
-	}
 	f.spoolMu.Lock()
 	f.spooled++
 	f.spoolMu.Unlock()
-	f.forget(records)
-	return true
+	return nil
 }
 
 // spoolSpill spools the records the buffer could not take.
@@ -1604,13 +1685,29 @@ func (f *LogFlusher) spoolSpill() {
 	spill := f.spill
 	f.spill = nil
 	f.mu.Unlock()
-	if len(spill) == 0 {
+	if len(spill) > 0 {
+		left, err := f.spoolRecords(spill, nil)
+		f.spillAgain(left, err)
+	}
+}
+
+// spillAgain keeps records that the spool did not take for its next write, as
+// many as there is room for. Those it can never take are dropped.
+func (f *LogFlusher) spillAgain(records []TraceRecord, err error) {
+	if len(records) == 0 {
 		return
 	}
-	if !f.spoolRecords(spill, nil) {
-		slog.Error("log flusher: could not spool records the buffer refused, dropping them", "count", len(spill))
-		f.droppedRecords.Add(int64(len(spill)))
-		f.drop(spill)
+	f.mu.Lock()
+	kept := 0
+	if !errors.Is(err, logspool.ErrTooLarge) {
+		kept = max(0, min(len(records), 2*f.maxBuffer-len(f.spill)))
+		f.spill = append(f.spill, records[:kept]...)
+	}
+	f.mu.Unlock()
+	if lost := records[kept:]; len(lost) > 0 {
+		slog.Error("log flusher: could not spool records, dropping them", "count", len(lost), "error", err)
+		f.droppedRecords.Add(int64(len(lost)))
+		f.drop(lost)
 	}
 }
 
@@ -1641,31 +1738,55 @@ func (f *LogFlusher) requestDrain() {
 	}
 }
 
-// drainBatches is how many spooled batches one drain reads at a time, and
-// drainRounds how many times it reads before it yields to the flushes.
 const (
+	// drainBatches is how many spooled batches one drain reads at a time after
+	// its first, and drainRounds how often it reads before it yields to the
+	// flushes.
 	drainBatches = 20
 	drainRounds  = 10
+	// drainSkips is how many batches, refused in all their parts, one drain
+	// passes over before it leaves the webhook alone.
+	drainSkips = 3
+	// refusalsInARow is how many log entries of a batch the webhook refuses,
+	// each on its own and none accepted, until the fault is taken to be the
+	// webhook's, a wrong secret for one, and not that of the entries.
+	refusalsInARow = 3
 )
+
+// drainHeld reports whether HoldDrain still holds the spool back.
+func (f *LogFlusher) drainHeld() bool {
+	if f.drainGate == nil {
+		return false
+	}
+	select {
+	case <-f.drainGate:
+		return false
+	default:
+		return true
+	}
+}
 
 // drain delivers spooled batches, oldest first, under the spool's lease, so
 // replicas never deliver the same batch at once. A delivered batch is marked
-// and removed by id in one script; one the webhook refuses for good is
-// removed; a batch whose MAC fails is dropped unsent and uncounted; one past
-// its age is dropped and its spend kept. Any other failure stops the drain
-// until the next one.
+// and removed by id in one script; a batch whose MAC fails is dropped unsent
+// and uncounted; one past its age is dropped and its spend kept. A batch that
+// the webhook refuses is sent in parts (sendItems), so that one log entry
+// does not hold the others up. A failed send stops the drain until the next
+// one.
 func (f *LogFlusher) drain(ctx context.Context) {
 	if f.spool == nil {
 		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	stats, err := f.spool.Stats(dctx)
+	statsCtx, cancelStats := context.WithTimeout(ctx, spoolWriteTimeout)
+	stats, err := f.spool.Stats(statsCtx)
+	cancelStats()
 	if err != nil {
-		return
+		return // the flushes go on, also when the disk hangs
 	}
 	f.noteStats(stats)
-	if stats.Pending == 0 {
+	if stats.Pending == 0 || f.drainHeld() {
 		return
 	}
 	lease, err := f.spool.Acquire(dctx)
@@ -1673,63 +1794,195 @@ func (f *LogFlusher) drain(ctx context.Context) {
 		return
 	}
 	defer lease.Release(context.Background())
+	defer f.refreshStats(dctx)
+	skipped := map[string]bool{}
 	for round := 0; round < drainRounds; round++ {
-		batches, err := f.spool.Oldest(dctx, drainBatches)
-		if err != nil || len(batches) == 0 {
-			break
+		n := 1 // while the webhook is away there is no use in reading more
+		if round > 0 {
+			n = drainBatches + len(skipped)
+		}
+		batches, err := f.spool.Oldest(dctx, n)
+		if err != nil {
+			slog.Warn("log flusher: the spool cannot be read", "error", err)
+			return
+		}
+		batches = slices.DeleteFunc(batches, func(st logspool.Stored) bool { return skipped[st.ID] })
+		if len(batches) == 0 {
+			return
 		}
 		for _, st := range batches {
 			if !lease.Renew(dctx) {
 				return
 			}
-			if !f.drainOne(dctx, lease, st) {
-				f.refreshStats(dctx)
+			switch f.drainOne(dctx, lease, st) {
+			case drainStop:
 				return
+			case drainSkip:
+				if skipped[st.ID] = true; len(skipped) == drainSkips {
+					return
+				}
 			}
 		}
 	}
-	f.refreshStats(dctx)
 }
 
-// drainOne handles one spooled batch, and reports whether the drain goes on.
-func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logspool.Stored) bool {
+// What drain does after a batch.
+type drainNext int
+
+const (
+	drainOn   drainNext = iota
+	drainSkip           // the batch stays; try the others
+	drainStop           // no batch would get through now
+)
+
+// drainOne handles one spooled batch.
+func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logspool.Stored) drainNext {
+	onUnless := func(err error) drainNext {
+		if err != nil {
+			return drainStop
+		}
+		return drainOn
+	}
 	switch {
 	case st.Corrupt || st.Batch == nil || !st.Batch.Verify(f.spoolKey):
-		if lease.Drop(ctx, st.ID) == nil {
+		err := lease.Drop(ctx, st.ID)
+		if err == nil {
 			f.countSpooledDrop(logspool.ReasonMAC, st.Batch)
 			slog.Error("log flusher: a spooled batch failed its integrity check and was dropped")
 		}
-		return true
+		return onUnless(err)
 	case st.Delivered:
-		return lease.Remove(ctx, st.ID) == nil
+		return onUnless(lease.Remove(ctx, st.ID))
 	case !st.ExpireAt.IsZero() && time.Now().After(st.ExpireAt):
-		if lease.Evict(ctx, st.ID) == nil {
+		err := lease.Evict(ctx, st.ID)
+		if err == nil {
 			f.countSpooledDrop(logspool.ReasonAge, st.Batch)
 			slog.Warn("log flusher: a spooled batch passed its age bound and was dropped (its spend is kept for the budget seed)")
 		}
-		return true
+		return onUnless(err)
 	}
-	body, err := st.Batch.Body()
-	if err != nil {
-		return false
+	items := make([]spooledItem, 0, len(st.Batch.Entries)+len(st.Batch.Events))
+	for _, raw := range st.Batch.Entries {
+		items = append(items, spooledItem{raw: raw})
 	}
-	postCtx, cancel := f.batchContext(ctx, len(st.Batch.Entries)+len(st.Batch.Events))
-	status, code, err := f.post(postCtx, body)
-	cancel()
+	for _, raw := range st.Batch.Events {
+		items = append(items, spooledItem{raw: raw, event: true})
+	}
+	sent := sentItems{refusedAt: f.refusedAt[st.ID]}
+	f.sendItems(ctx, items, &sent)
+	delete(f.refusedAt, st.ID)
+	if len(sent.refused) > 0 {
+		if entries, _ := entriesAndEvents(sent.refused); f.judges(&sent) {
+			f.setAside(ctx, sent.status, entries)
+		} else {
+			sent.left = append(sent.refused, sent.left...)
+			if f.refusedAt == nil {
+				f.refusedAt = map[string]time.Time{}
+			}
+			f.refusedAt[st.ID] = time.Now()
+		}
+	}
+	// What the sends came to is kept, also when they took all the time.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spoolWriteTimeout)
+	defer cancel()
+	if len(sent.left) == 0 {
+		return onUnless(lease.Delivered(ctx, st.ID))
+	}
+	entries, events := entriesAndEvents(sent.left)
+	st.Batch.Attempts++
+	st.Batch.Fill(f.spoolKey, entries, events)
+	if err := lease.Update(ctx, st.Batch); err != nil || sent.failed {
+		return drainStop
+	}
+	return drainSkip
+}
+
+// spooledItem is a log entry or an event of a spooled batch.
+type spooledItem struct {
+	raw   json.RawMessage
+	event bool
+}
+
+func entriesAndEvents(items []spooledItem) (entries, events []json.RawMessage) {
+	for _, item := range items {
+		if item.event {
+			events = append(events, item.raw)
+		} else {
+			entries = append(entries, item.raw)
+		}
+	}
+	return entries, events
+}
+
+// sentItems is what became of a spooled batch's items.
+type sentItems struct {
+	accepted bool          // the webhook took some
+	refused  []spooledItem // it refuses these, each on its own
+	status   int           // with this status
+	invalid  bool          // and calls one of them malformed
+	left     []spooledItem // not sent, or not answered
+	failed   bool          // a send got no answer, or an error that is not about its items
+
+	refusedAt time.Time // when an earlier drain had them all refused
+}
+
+// judges reports whether the refusals in s are about the items: the webhook
+// says so, or takes others of the batch, or took other logs after it had
+// refused the batch.
+func (f *LogFlusher) judges(s *sentItems) bool {
+	return s.accepted || s.invalid || (!s.refusedAt.IsZero() && f.accepted.Load() > s.refusedAt.UnixNano())
+}
+
+// sendItems sends items in one batch, and the two halves of it when the
+// webhook refuses it as malformed or too large.
+func (f *LogFlusher) sendItems(ctx context.Context, items []spooledItem, s *sentItems) {
+	if s.failed || (len(s.refused) >= refusalsInARow && !f.judges(s)) {
+		s.left = append(s.left, items...)
+		return
+	}
+	entries, events := entriesAndEvents(items)
+	body, err := (&logspool.Batch{Entries: entries, Events: events}).Body()
+	status, code := 0, ""
+	if err == nil {
+		postCtx, cancel := f.batchContext(ctx, len(items))
+		status, code, err = f.post(postCtx, body)
+		cancel()
+	}
 	switch {
 	case err == nil && status < 400:
-		return lease.Delivered(ctx, st.ID) == nil
-	case err == nil && permanentRefusal(status, code):
-		if lease.Remove(ctx, st.ID) == nil {
-			f.countSpooledDrop(logspool.ReasonRefused, st.Batch)
-			slog.Error("log flusher: the webhook refused a spooled batch as malformed; it was removed", "status", status)
+		s.accepted = true
+		f.noteAccepted(len(entries))
+	case err == nil && (status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge):
+		if len(items) == 1 {
+			s.refused, s.status = append(s.refused, items[0]), status
+			s.invalid = s.invalid || permanentRefusal(status, code)
+			return
 		}
-		return true
+		half := len(items) / 2
+		f.sendItems(ctx, items[:half], s)
+		f.sendItems(ctx, items[half:], s)
+	default:
+		s.failed = true
+		s.left = append(s.left, items...)
 	}
-	st.Batch.Attempts++
-	st.Batch.Seal(f.spoolKey)
-	_ = lease.Update(ctx, st.Batch)
-	return false
+}
+
+// setAside gives up log entries that the webhook refuses, each on its own:
+// they are not sent again. A folder spool keeps some for the operator.
+func (f *LogFlusher) setAside(ctx context.Context, status int, entries []json.RawMessage) {
+	if len(entries) == 0 {
+		return
+	}
+	f.countDropped(logspool.ReasonRefused, 1)
+	f.droppedRecords.Add(int64(len(entries)))
+	attrs := []any{"status", status, "count", len(entries)}
+	folder, err := f.spool.KeepRefused(ctx, entries)
+	if err != nil {
+		attrs = append(attrs, "not_kept", err)
+	} else if folder != "" {
+		attrs = append(attrs, "kept_in", folder)
+	}
+	slog.Error("log flusher: the webhook refuses these request logs, each on its own; they are not sent again", attrs...)
 }
 
 func (f *LogFlusher) refreshStats(ctx context.Context) {

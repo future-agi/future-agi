@@ -101,33 +101,28 @@ func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 }
 
 func rawOf(batches []Stored, tombs map[string]float64, tombStart time.Time, keys ...[]byte) *Raw {
-	c := rawCount{raw: &Raw{Tombs: tombs, TombStart: tombStart}, seen: map[seenKey]bool{}, keys: keys}
+	r := &Raw{Tombs: tombs, TombStart: tombStart}
+	seen := map[seenKey]bool{}
 	for _, st := range batches {
-		c.add(st)
+		if st.Corrupt || st.Delivered || st.Batch == nil || !st.Batch.Verify(keys...) {
+			continue
+		}
+		r.add(st.Batch.Spend, seen)
 	}
-	return c.raw
+	return r
 }
 
 type seenKey struct{ org, id string }
 
-// rawCount adds batches to a Raw one at a time.
-type rawCount struct {
-	raw  *Raw
-	seen map[seenKey]bool
-	keys [][]byte
-}
-
-func (c *rawCount) add(st Stored) {
-	if st.Corrupt || st.Delivered || st.Batch == nil || !st.Batch.Verify(c.keys...) {
-		return
-	}
-	for _, l := range st.Batch.Spend {
+// add counts the lines of one batch, except for the requests in seen.
+func (r *Raw) add(lines []SpendLine, seen map[seenKey]bool) {
+	for _, l := range lines {
 		k := seenKey{l.Org, l.RequestID}
-		if c.seen[k] {
+		if seen[k] {
 			continue
 		}
-		c.seen[k] = true
-		c.raw.Lines = append(c.raw.Lines, l)
+		seen[k] = true
+		r.Lines = append(r.Lines, l)
 	}
 }
 
