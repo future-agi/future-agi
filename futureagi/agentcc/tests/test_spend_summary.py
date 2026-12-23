@@ -229,7 +229,7 @@ class TestSpendSummary:
         assert orgs[str(org2.id)]["per_key"] == {}
 
     @pytest.fixture
-    def spending_organizations(self, now):
+    def spending_organizations(self, db, now):
         """Five organizations with spend, two of them only in metric buckets."""
         spend = {}
         for number in range(1, 8):
