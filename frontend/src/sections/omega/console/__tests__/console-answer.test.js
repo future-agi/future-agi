@@ -108,6 +108,29 @@ describe("explainConsoleNoHello", () => {
     );
   });
 
+  it("loads the Console once more when one of its own scripts got an error for an answer", async () => {
+    const fetchImpl = answering(CONSOLE);
+    const main = `${HERE}/omega/console/assets/console-1.js`;
+    const answered = (...answers) => ({
+      ...CONSOLE_PAGE,
+      contentWindow: { performance: { getEntriesByType: () => answers } },
+    });
+    const wait = { frame: answered({ name: main, responseStatus: 502 }) };
+    expect(await explain(wait, fetchImpl)).toBe(LOAD_AGAIN);
+    expect(await explain({ ...wait, loadedAgain: true }, fetchImpl)).toBe(
+      DIAGNOSIS.tooSlow,
+    );
+    // Its code arrived, the browser does not keep the status, or it is not a
+    // script of the page: a wait.
+    for (const frame of [
+      answered({ name: main, responseStatus: 200 }),
+      answered({ name: main }),
+      answered({ name: `${HERE}/omega/api/x`, responseStatus: 404 }),
+    ]) {
+      expect(await explain({ frame }, fetchImpl)).toBe(STILL_LOADING);
+    }
+  });
+
   it("does not call the address broken for one lost question", async () => {
     const fetchImpl = answering(CONSOLE).mockRejectedValueOnce(
       new TypeError("Failed to fetch"),
@@ -139,12 +162,17 @@ describe("explainConsoleNoHello", () => {
           signal.addEventListener("abort", () => reject(signal.reason));
         }),
     );
-    const early = explain({}, silent);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(await early).toBe(STILL_LOADING);
-    const late = explain({ waitedMs: CONSOLE_LOAD_LIMIT_MS }, silent);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(await late).toBeUndefined();
+    const after = async (waitedMs, wait) => {
+      const answer = explain({ waitedMs, ...wait }, silent);
+      await vi.advanceTimersByTimeAsync(5000);
+      return answer;
+    };
+    const noPage = { loaded: false, frame: BLOCKED };
+    expect(await after(CONSOLE_LOAD_LIMIT_MS - 1, noPage)).toBe(STILL_LOADING);
+    expect(await after(CONSOLE_LOAD_LIMIT_MS, noPage)).toBeUndefined();
+    // The frame already holds an error page: that is no slow line.
+    expect(await after(CONSOLE_UNSEEN_LIMIT_MS - 1)).toBe(STILL_LOADING);
+    expect(await after(CONSOLE_UNSEEN_LIMIT_MS)).toBeUndefined();
   });
 
   it("waits less for a Console on its own origin, whose answer it cannot read", async () => {

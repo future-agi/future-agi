@@ -253,7 +253,7 @@ EmbeddedSurface.propTypes = {
   /**
    * Asked when no hello came in time: ({src, loaded, waitedMs, frame,
    * loadedAgain}) => STILL_LOADING to keep waiting, LOAD_AGAIN to load the frame
-   * once more (once until a hello), a DIAGNOSIS cause, or undefined for the
+   * once more (once until it has worked for a minute), a DIAGNOSIS cause, or undefined for the
    * shared diagnosis. While that is shown it is asked again without a frame:
    * LOAD_AGAIN then says that the page is back.
    */

@@ -13,7 +13,10 @@ import {
 } from "src/sections/omega/embed";
 
 import ConsoleFramePage from "../ConsoleFramePage";
-import { RETURN_CHECK_MS } from "src/sections/omega/embed/use-embed-session";
+import {
+  LOADED_WELL_MS,
+  RETURN_CHECK_MS,
+} from "src/sections/omega/embed/use-embed-session";
 import { ASK_AGAIN_MS, CONSOLE_LOAD_LIMIT_MS } from "../console-answer";
 import {
   CONSOLE_KEY_CHECK_TIMEOUT_MS,
@@ -180,6 +183,51 @@ describe("ConsoleFramePage on a slow line", () => {
     await say(HELLO);
     await say({ type: "embed.gate", state: "ready", doc: DOC });
     expect(pageState()).toBe(EMBED_STATUS.connected);
+  });
+
+  // The Console says hello, breaks as a whole page, and only then does the
+  // frame's load event come.
+  const sayHelloAndBreak = async (state) => {
+    await say(HELLO);
+    if (state) await say({ type: "embed.gate", state, doc: DOC });
+    load(
+      `${CONSOLE_PAGE.replace("</div>", '<main role="alert">Something went wrong</main></div>')}`,
+    );
+    await pass(HELLO_TIMEOUT_MS + 100);
+  };
+
+  it.each([["ready"], [undefined]])(
+    "does not load a Console without end that says hello and then breaks (gate: %s)",
+    async (state) => {
+      servingConsole();
+      open();
+      const frames = new Set([frame()]);
+      for (let round = 0; round < 6; round += 1) {
+        await sayHelloAndBreak(state);
+        frames.add(frame());
+      }
+      expect(frames.size).toBe(2);
+      expect(
+        screen.getByText("Omega Console is taking too long to load"),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("may load the frame once more again after the Console has worked for a minute", async () => {
+    servingConsole();
+    open();
+    load("<h1>502 Bad Gateway</h1>");
+    await pass(HELLO_TIMEOUT_MS + 100);
+    const second = frame();
+    load();
+    await say(HELLO);
+    await say({ type: "embed.gate", state: "ready", doc: DOC });
+    await pass(LOADED_WELL_MS);
+    // The frame reloads in place while the Console restarts again.
+    load("<h1>502 Bad Gateway</h1>");
+    await pass(HELLO_TIMEOUT_MS + 100);
+    expect(frame()).not.toBe(second);
+    expect(pageState()).toBe(EMBED_STATUS.connecting);
   });
 
   it("opens by itself when a stopped Console is back, and asks rarely until then", async () => {

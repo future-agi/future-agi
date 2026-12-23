@@ -17,9 +17,10 @@ import { consoleOrigin, isLoopbackOrigin } from "./console-config";
 // the frame's start and again from its load. The whole Console without
 // compression on a 400 kbit/s line needs a little under two minutes.
 export const CONSOLE_LOAD_LIMIT_MS = 120000;
-// The same for a Console on its own origin once the frame has loaded a page:
-// the browser hides what that page is, so an address that is not routed to the
-// Console looks like one that is still loading.
+// The same once the frame has loaded a page that is not the Console's while the
+// address stays silent, and for a Console on its own origin: the browser hides
+// what that page is, so an address that is not routed to the Console looks like
+// one that is still loading.
 export const CONSOLE_UNSEEN_LIMIT_MS = 30000;
 const ASK_TIMEOUT_MS = 5000;
 // One lost question says nothing about the address: a bad answer is asked for
@@ -35,7 +36,7 @@ const ANSWER = Object.freeze({
 
 const HOLDS = Object.freeze({
   console: "console", // the Console's own page, whose code is on its way
-  failed: "failed", // the Console's own page, which says it cannot load
+  failed: "failed", // the Console's own page, which cannot load
   other: "other", // an error page, another page, or one the browser blocked
 });
 
@@ -59,12 +60,24 @@ function frameHolds(frame, folder) {
   } catch {
     // Not readable: not a page of this site.
   }
-  const scripts = [...(page?.querySelectorAll("script[src]") ?? [])];
-  if (!scripts.some((script) => script.src.startsWith(folder)))
-    return HOLDS.other;
-  return page.querySelector('#root [role="alert"]')
+  const scripts = [...(page?.querySelectorAll("script[src]") ?? [])]
+    .map((script) => script.src)
+    .filter((src) => src.startsWith(folder));
+  if (scripts.length === 0) return HOLDS.other;
+  return page.querySelector('#root [role="alert"]') || lost(frame, scripts)
     ? HOLDS.failed
     : HOLDS.console;
+}
+
+// Did one of the page's own scripts get an error for an answer? Then nothing in
+// the page can say so, or say hello. (A browser that does not keep the status
+// of an answer leaves it a wait.)
+function lost(frame, scripts) {
+  const answers =
+    frame.contentWindow?.performance?.getEntriesByType?.("resource") ?? [];
+  return answers.some(
+    (answer) => answer.responseStatus >= 400 && scripts.includes(answer.name),
+  );
 }
 
 async function askOnce(src, { origin, fetchImpl }) {
@@ -129,8 +142,9 @@ export async function explainConsoleNoHello(
   // The Console is there, and this frame will never hold it as it is.
   if (loaded && holds === HOLDS.other && answer === ANSWER.console)
     return loadedAgain ? undefined : LOAD_AGAIN;
+  // The frame holds a page, and it is not the Console's or cannot be seen.
   const limit =
-    loaded && answer === ANSWER.unseen
+    loaded && (answer === ANSWER.unseen || holds === HOLDS.other)
       ? CONSOLE_UNSEEN_LIMIT_MS
       : CONSOLE_LOAD_LIMIT_MS;
   if (waitedMs < limit) return STILL_LOADING;

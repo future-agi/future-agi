@@ -59,6 +59,11 @@ const keyCheckBound = ({ keyCheckTimeoutMs, noKeyTimeoutMs }) => {
 // asked whether that has changed.
 export const RETURN_CHECK_MS = 15000;
 
+// A frame may load itself once more (LOAD_AGAIN), and again only after its page
+// has been connected for this long. A hello is not enough: a page that says
+// hello and then breaks would be loaded without end.
+export const LOADED_WELL_MS = 60000;
+
 const WAITING = new Set([
   EMBED_STATUS.connecting,
   EMBED_STATUS.checking,
@@ -96,7 +101,7 @@ export function useEmbedSession({
   const [attempt, setAttempt] = useState(0);
   // This attempt has been waiting for longer than slowAfterMs.
   const [slow, setSlow] = useState(false);
-  // The frame was loaded once more by itself (LOAD_AGAIN), and no hello came since.
+  // The frame was loaded once more by itself (LOAD_AGAIN; see LOADED_WELL_MS).
   const loadedAgain = useRef(false);
   const startOver = useRef(() => {});
 
@@ -282,7 +287,6 @@ export function useEmbedSession({
         switch (event.kind) {
           case "hello":
             helloSeen.current = true;
-            loadedAgain.current = false;
             break;
           case GATE_EVENT.document:
             // A new document (requireDoc): what the old one was handed or
@@ -425,6 +429,15 @@ export function useEmbedSession({
     const timer = setTimeout(() => setSlow(true), slowAfterMs);
     return () => clearTimeout(timer);
   }, [attempt, waiting, slowAfterMs]);
+
+  const connected = status === EMBED_STATUS.connected;
+  useEffect(() => {
+    if (!connected) return undefined;
+    const timer = setTimeout(() => {
+      loadedAgain.current = false;
+    }, LOADED_WELL_MS);
+    return () => clearTimeout(timer);
+  }, [connected, attempt]);
 
   // Reloads the frame and starts a fresh handshake and timer.
   const reload = useCallback(() => {
