@@ -1476,6 +1476,97 @@ class TestProcessSpansChunkTask:
         assert "Input 0" in values[str(dataset_columns[0].id)]
         assert "Output 0" in values[str(dataset_columns[1].id)]
 
+    def test_unkeyed_chunk_emits_dataset_storage_usage(
+        self,
+        organization,
+        workspace,
+        user,
+        dataset,
+        dataset_columns,
+        observe_spans,
+        ch_seed,
+    ):
+        from model_hub.models.develop_dataset import Cell, Row
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        span = observe_spans[0]
+        ch_seed([span])
+        column_span_mapping_data = [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            },
+            {
+                "column_id": str(dataset_columns[1].id),
+                "column_name": "output",
+                "span_field": "output",
+            },
+        ]
+
+        with patch("ee.usage.services.emitter.emit") as mock_emit:
+            result = process_spans_chunk_task.run_sync(
+                [span.id],
+                str(dataset.id),
+                column_span_mapping_data,
+                str(span.project_id),
+                str(span.project.organization_id),
+                scope=export_scope(organization, workspace, user),
+            )
+
+        assert result == {"rows_created": 1, "cells_created": 2}
+        row = Row.objects.get(dataset=dataset)
+        cells = list(Cell.objects.filter(dataset=dataset, row=row))
+        expected_bytes = sum(len(str(c.value or "").encode()) for c in cells)
+
+        mock_emit.assert_called_once()
+        event = mock_emit.call_args.args[0]
+        assert event.event_type == "dataset_row_from_spans"
+        assert event.org_id == str(organization.id)
+        assert event.amount == expected_bytes
+        assert event.properties["source_id"] == str(dataset.id)
+        assert event.properties["rows_created"] == 1
+
+    def test_keyed_chunk_does_not_emit_inline(
+        self,
+        organization,
+        workspace,
+        user,
+        dataset,
+        dataset_columns,
+        observe_spans,
+        ch_seed,
+    ):
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        span = observe_spans[0]
+        ch_seed([span])
+        column_span_mapping_data = [
+            {
+                "column_id": str(dataset_columns[0].id),
+                "column_name": "input",
+                "span_field": "input",
+            },
+        ]
+
+        with (
+            patch("ee.usage.services.emitter.emit") as mock_emit,
+            patch("tracer.tasks.dataset._publish_import_chunk_receipt"),
+        ):
+            process_spans_chunk_task.run_sync(
+                [span.id],
+                str(dataset.id),
+                column_span_mapping_data,
+                str(span.project_id),
+                str(span.project.organization_id),
+                scope=export_scope(organization, workspace, user),
+                import_chunk=(str(uuid.uuid4()), 0),
+            )
+
+        mock_emit.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # Select-all carries the grid's filters, so the dataset receives exactly the
