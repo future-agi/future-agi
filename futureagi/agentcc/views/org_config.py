@@ -51,6 +51,7 @@ from agentcc.serializers.org_config import (
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
+from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
@@ -111,41 +112,6 @@ _SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retr
 # A save's refusals that name fields and never a stored value: those every
 # settings save words, and the guardrail policy's validation errors.
 _SAVE_WORDED_ERRORS = (*WORDED_ERRORS, DRFValidationError)
-
-
-def _has_active_data_masking(privacy: object) -> bool:
-    """True when the privacy payload enables data masking / PII redaction.
-
-    Empty or explicitly disabled privacy payloads (``{}`` or ``{"enabled": False}``
-    with no masking/patterns) do not trigger the Enterprise Data Masking gate so
-    basic Community OSS gateway config saves continue working smoothly.
-    """
-    if not isinstance(privacy, dict) or not privacy:
-        return False
-    if privacy.get("enabled") is True:
-        return True
-    masking = privacy.get("masking")
-    if isinstance(masking, dict) and masking.get("enabled") is True:
-        return True
-    patterns = privacy.get("redact_patterns") or privacy.get("redactPatterns")
-    if isinstance(patterns, list) and len(patterns) > 0:
-        return True
-    mode = privacy.get("mode")
-    if isinstance(mode, str) and mode.lower() not in ("", "none"):
-        return True
-    return False
-
-
-def _has_active_audit_export(audit: object) -> bool:
-    """True when the audit payload enables audit logging or configures export sinks."""
-    if not isinstance(audit, dict) or not audit:
-        return False
-    if audit.get("enabled") is True:
-        return True
-    sinks = audit.get("sinks")
-    if isinstance(sinks, list) and len(sinks) > 0:
-        return True
-    return False
 
 
 def _has_enabled_protect_guardrail(guardrails: object) -> bool:
@@ -265,21 +231,6 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
-
-            if _has_active_data_masking(data.get("privacy")):
-                from tfc.ee_gating import EEFeature, check_ee_feature
-
-                check_ee_feature(EEFeature.DATA_MASKING, org_id=str(org.id))
-
-            if _has_enabled_protect_guardrail(data.get("guardrails")):
-                from tfc.ee_gating import EEFeature, check_ee_feature
-
-                check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
-
-            if _has_active_audit_export(data.get("audit")):
-                from tfc.ee_gating import EEFeature, check_ee_feature
-
-                check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
 
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:
@@ -586,6 +537,7 @@ class AgentccOrgConfigViewSet(
                 # Fail closed: a version the gateway contract rejects must not
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
+                require_licence_to_turn_on(active, config)
 
             try:
                 synced, pushed = push_active_org_config(
@@ -703,6 +655,7 @@ class AgentccOrgConfigViewSet(
                 # alongside concurrent writes.
                 validate_org_config(instance)
                 active = lock_active_org_config(org)
+                require_licence_to_turn_on(active, instance)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
                 previous = active.guardrails if active else {}

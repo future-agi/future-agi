@@ -22,6 +22,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from django.http import JsonResponse
@@ -414,17 +415,10 @@ class TestBackendViewAndMiddlewareEnforcement:
         _configure_cloud()
         assert _saml_sso_entitled() is True
 
-    def test_gateway_data_masking_and_protect_helpers_distinguish_oss_vs_ee(self):
-        from agentcc.views.org_config import (
-            _has_active_data_masking,
-            _has_enabled_protect_guardrail,
-        )
+    def test_gateway_protect_helper_distinguishes_oss_vs_ee(self):
+        from agentcc.views.org_config import _has_enabled_protect_guardrail
 
-        # Basic OSS gateway saves (empty/disabled privacy & BYOK guardrails)
-        assert _has_active_data_masking(None) is False
-        assert _has_active_data_masking({}) is False
-        assert _has_active_data_masking({"enabled": False}) is False
-        assert _has_active_data_masking({"enabled": False, "mode": "none"}) is False
+        # Basic OSS gateway saves (BYOK or disabled guardrails)
         assert (
             _has_enabled_protect_guardrail(
                 {
@@ -446,15 +440,7 @@ class TestBackendViewAndMiddlewareEnforcement:
             is False
         )
 
-        # Enterprise Data Masking & Protect guardrails
-        assert _has_active_data_masking({"enabled": True}) is True
-        assert _has_active_data_masking({"masking": {"enabled": True}}) is True
-        assert (
-            _has_active_data_masking(
-                {"redact_patterns": [{"name": "ssn", "pattern": r"\d{3}-\d{2}-\d{4}"}]}
-            )
-            is True
-        )
+        # Enterprise Protect guardrails
         assert (
             _has_enabled_protect_guardrail(
                 {
@@ -472,90 +458,48 @@ class TestBackendViewAndMiddlewareEnforcement:
             is True
         )
 
-    def test_gateway_data_masking_and_protect_deny_402_in_oss_and_unlock_with_ee(self):
-        from agentcc.views.org_config import AgentccOrgConfigViewSet
-
-        _configure_oss_image()
-        view = AgentccOrgConfigViewSet()
-        req = MagicMock()
-        req.organization = SimpleNamespace(id="org-1")
-        req.user = SimpleNamespace(id="user-1", organization=req.organization)
-
-        with patch(
-            "agentcc.views.org_config.AgentccOrgConfigWriteSerializer"
-        ) as mock_ser:
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {"privacy": {"enabled": True}}
-            with pytest.raises(FeatureUnavailable) as exc_info:
-                view.create(req)
-        assert exc_info.value.feature == EEFeature.DATA_MASKING.value
-
-        with patch(
-            "agentcc.views.org_config.AgentccOrgConfigWriteSerializer"
-        ) as mock_ser:
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {
-                "guardrails": {
-                    "checks": {
-                        "futureagi-eval": {"enabled": True, "provider": "futureagi"}
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "feature,sections",
+        [
+            (EEFeature.DATA_MASKING, {"privacy": {"enabled": True}}),
+            (
+                EEFeature.PROTECT,
+                {
+                    "guardrails": {
+                        "checks": {
+                            "futureagi-eval": {"enabled": True, "provider": "futureagi"}
+                        }
                     }
-                }
-            }
-            with pytest.raises(FeatureUnavailable) as exc_info:
-                view.create(req)
-        assert exc_info.value.feature == EEFeature.PROTECT.value
+                },
+            ),
+            (
+                EEFeature.AUDIT_LOGS,
+                {"audit": {"enabled": True, "sinks": [{"type": "stdout"}]}},
+            ),
+        ],
+        ids=lambda value: getattr(value, "value", ""),
+    )
+    def test_gateway_settings_deny_402_in_oss_and_unlock_with_ee(
+        self, feature, sections
+    ):
+        from accounts.authentication import custom_exception_handler
+        from agentcc.models import AgentccOrgConfig
+        from agentcc.services.config_licence import require_licence_to_turn_on
 
-        _configure_self_hosted_ee(
-            _snapshot(
-                state=LicenseState.ACTIVE,
-                features=frozenset({"data_masking", "protect", "audit_logs"}),
-            )
-        )
-        check_ee_feature(EEFeature.DATA_MASKING, org_id="org-1")
-        check_ee_feature(EEFeature.PROTECT, org_id="org-1")
-        check_ee_feature(EEFeature.AUDIT_LOGS, org_id="org-1")
-
-    def test_gateway_audit_export_denies_402_in_oss_and_unlocks_with_ee(self):
-        from agentcc.views.org_config import (
-            AgentccOrgConfigViewSet,
-            _has_active_audit_export,
-        )
-
-        assert _has_active_audit_export(None) is False
-        assert _has_active_audit_export({}) is False
-        assert _has_active_audit_export({"enabled": False, "sinks": []}) is False
-        assert _has_active_audit_export({"enabled": True}) is True
-        assert (
-            _has_active_audit_export(
-                {"sinks": [{"type": "webhook", "url": "https://siem.example.test"}]}
-            )
-            is True
-        )
+        config = AgentccOrgConfig(organization_id=uuid4(), **sections)
 
         _configure_oss_image()
-        view = AgentccOrgConfigViewSet()
-        req = MagicMock()
-        req.organization = SimpleNamespace(id="org-1")
-        req.user = SimpleNamespace(id="user-1", organization=req.organization)
-
-        with patch(
-            "agentcc.views.org_config.AgentccOrgConfigWriteSerializer"
-        ) as mock_ser:
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {
-                "audit": {
-                    "enabled": True,
-                    "sinks": [{"type": "webhook", "url": "https://siem.example.test"}],
-                }
-            }
-            with pytest.raises(FeatureUnavailable) as exc_info:
-                view.create(req)
-        assert exc_info.value.feature == EEFeature.AUDIT_LOGS.value
+        with pytest.raises(FeatureUnavailable) as exc_info:
+            require_licence_to_turn_on(None, config)
+        response = custom_exception_handler(exc_info.value, context={})
+        assert response.status_code == 402
+        assert response.data["error"]["detail"]["feature"] == feature.value
+        # A version that already runs it is kept.
+        require_licence_to_turn_on(config, config)
+        require_licence_to_turn_on(None, AgentccOrgConfig(organization_id=uuid4()))
 
         _configure_self_hosted_ee(
-            _snapshot(
-                state=LicenseState.ACTIVE,
-                features=frozenset({"audit_logs"}),
-            )
+            _snapshot(state=LicenseState.ACTIVE, features=frozenset({feature.value}))
         )
-        check_ee_feature(EEFeature.AUDIT_LOGS, org_id="org-1")
+        require_licence_to_turn_on(None, config)  # must not raise
