@@ -5,6 +5,7 @@ from typing import Any
 
 from agentcc.models.request_log import RequestLogTag
 from agentcc.services.cost_pricing import is_unpriced_log, log_cost_source
+from agentcc.services.failed_attempts import failed_attempts, failed_attempts_text
 from tfc.services.csv_export import DEFAULT_MAX_EXPORT_ROWS, ExportColumn, ExportService
 
 CSV_COLUMNS = [
@@ -38,6 +39,7 @@ CSV_COLUMNS = [
     "billing_mode",
     "credential_type",
     "attempt_count",
+    "failed_attempts",
 ]
 
 # Columns read from the request's metadata: the caller's application and
@@ -61,6 +63,8 @@ def _csv_cell(log, col):
         return log_cost_source(log)
     if col == "cost" and is_unpriced_log(log):
         return ""
+    if col == "failed_attempts":
+        return failed_attempts_text(log)
     if col in _METADATA_COLUMNS:
         return _metadata_cell(log, _METADATA_COLUMNS[col])
     return getattr(log, col, "")
@@ -76,6 +80,8 @@ def _json_field(log, col):
         return log_cost_source(log) or None
     if col == "cost" and is_unpriced_log(log):
         return None
+    if col == "failed_attempts":
+        return failed_attempts(log)
     if col in _METADATA_COLUMNS:
         return _metadata_value(log, _METADATA_COLUMNS[col])
     val = getattr(log, col, "")

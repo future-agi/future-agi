@@ -65,6 +65,8 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   const canDelete = module === "prototype" || observePermissions.canDelete;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
+  const initialPiiSettings = getProjectPiiSettings(projectDetail);
+
   const {
     control,
     setValue,
@@ -77,9 +79,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       projectName: projectDetail?.name || "",
       samplingRate: getSamplingRatePercent(projectDetail, module),
       samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
-      piiRedactionEnabled: projectDetail?.pii_redaction_enabled ?? false,
-      piiRedactionMode: projectDetail?.pii_redaction_mode ?? "mask_pii",
-      piiCustomRules: projectDetail?.pii_custom_rules ?? [],
+      piiRedactionEnabled: initialPiiSettings.piiRedactionEnabled,
+      piiRedactionMode: initialPiiSettings.piiRedactionMode,
+      piiCustomRules: initialPiiSettings.piiCustomRules,
     },
     resolver: zodResolver(projectSchema),
     mode: "onChange",
@@ -146,8 +148,10 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       payload.pii_redaction_enabled = data.piiRedactionEnabled;
       payload.pii_redaction_mode = data.piiRedactionMode;
       const customRules = data.piiCustomRules ?? [];
+      const existingCustomRules =
+        getProjectPiiSettings(projectDetail).piiCustomRules;
       // Send an empty list only when clearing rules the project already had.
-      if (customRules.length || projectDetail.pii_custom_rules?.length) {
+      if (customRules.length || existingCustomRules.length) {
         payload.pii_custom_rules = customRules.map(
           ({ name, regex, replacement }) => ({ name, regex, replacement }),
         );
@@ -158,14 +162,15 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
 
   useEffect(() => {
     if (projectDetail) {
+      const piiSettings = getProjectPiiSettings(projectDetail);
       reset({
         projectName: projectDetail.name || "",
         samplingRate: getSamplingRatePercent(projectDetail, module),
         samplingContactAttribute:
           projectDetail?.sampling_contact_attribute || "",
-        piiRedactionEnabled: projectDetail.pii_redaction_enabled ?? false,
-        piiRedactionMode: projectDetail.pii_redaction_mode ?? "mask_pii",
-        piiCustomRules: projectDetail.pii_custom_rules ?? [],
+        piiRedactionEnabled: piiSettings.piiRedactionEnabled,
+        piiRedactionMode: piiSettings.piiRedactionMode,
+        piiCustomRules: piiSettings.piiCustomRules,
       });
     }
   }, [module, projectDetail, reset]);
@@ -563,4 +568,20 @@ export function getSamplingRatePercent(projectDetail, module) {
     return module === "observe" ? 0 : undefined;
   }
   return Math.round(projectDetail.sampling_rate * 10000) / 100;
+}
+
+export function getProjectPiiSettings(projectDetail) {
+  const metadata = projectDetail?.metadata;
+  return {
+    piiRedactionEnabled:
+      projectDetail?.pii_redaction_enabled ??
+      metadata?.pii_redaction_enabled ??
+      false,
+    piiRedactionMode:
+      projectDetail?.pii_redaction_mode ??
+      metadata?.pii_redaction_mode ??
+      "mask_pii",
+    piiCustomRules:
+      projectDetail?.pii_custom_rules ?? metadata?.pii_custom_rules ?? [],
+  };
 }

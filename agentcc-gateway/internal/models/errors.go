@@ -143,6 +143,9 @@ type APIError struct {
 
 	// Per-process HMAC-SHA256 digests of adapter-removed provider keys.
 	removedSecretFingerprints [][32]byte
+
+	// Set only by MarkLimitRefusal, never from the wire.
+	limitRefusal bool
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.
@@ -326,9 +329,12 @@ func IsGatewayRateLimit(err error) bool {
 // learn that the endpoint wants a bearer token.
 const BearerChallenge = `Bearer realm="agentcc-gateway"`
 
+// CodeGuardrailUnavailable is the code of ErrGuardrailUnavailable.
+const CodeGuardrailUnavailable = "guardrail_unavailable"
+
 // ErrGuardrailUnavailable distinguishes execution failures from content decisions.
 func ErrGuardrailUnavailable(message string) *APIError {
-	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_unavailable", message)
+	return newAPIError(http.StatusServiceUnavailable, "guardrail", CodeGuardrailUnavailable, message)
 }
 
 // WriteError writes an OpenAI-compatible error JSON response. A 401 carries
