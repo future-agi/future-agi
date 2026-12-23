@@ -34,7 +34,8 @@ def review_low_balance(
     it changed on ``account``. Call with the row locked, and save the fields.
 
     A low period gets one mail. It starts with the first debit that ends below
-    the level, and a balance back at the level ends it.
+    the level. A balance back at the level ends it, and so does a write while
+    the mail is off.
     """
     changed = []
     is_default = account.low_balance_threshold_micros is None
@@ -46,11 +47,9 @@ def review_low_balance(
         account.last_credit_micros = account.find_last_credit_micros()
         changed.append("last_credit_micros")
     level = alert_level_micros(account)
-    if level is None:
-        return None, changed
     send = False
     alerted = account.low_balance_alerted
-    if after >= level:
+    if level is None or after >= level:
         alerted = False
     elif after < before:
         # A mark from another level says nothing about a crossing of this one.
@@ -122,7 +121,14 @@ def _deliver(
     org_id: str, balance_micros: int, threshold_micros: int, is_default: bool
 ) -> None:
     """Only active organization billing admins, never workspace-only admins."""
-    org = Organization.objects.get(pk=org_id)
+    org = Organization.objects.filter(pk=org_id).first()
+    if org is None:
+        logger.warning(
+            "managed_credit_alert_unavailable",
+            org_id=org_id,
+            reason="organization_gone",
+        )
+        return
     if not email_delivery_configured():
         logger.warning(
             "managed_credit_alert_unavailable",

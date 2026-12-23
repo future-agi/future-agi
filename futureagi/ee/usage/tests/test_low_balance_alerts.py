@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from django.db import connection, transaction
@@ -656,6 +657,22 @@ def test_a_level_raised_above_the_balance_after_a_topup_sends_again(
     assert len(mailoutbox) == 2 and "$150.00" in mailoutbox[1].body
 
 
+def test_a_low_period_that_began_while_the_mail_was_off_sends_once_it_is_on(
+    organization, user, mailoutbox, django_capture_on_commit_callbacks
+):
+    capture = django_capture_on_commit_callbacks
+    _topup(organization, 100, "pi_w2_off_first")
+    _spend(organization, "w2-off-low", 85 * MICROS, capture)
+    _save(organization, user, low_balance_alert_enabled=False)
+    _topup(organization, 100, "pi_w2_off_second")
+    _spend(organization, "w2-off-low-again", 100 * MICROS, capture)
+    assert len(mailoutbox) == 1
+    _save(organization, user, low_balance_alert_enabled=True)
+    _spend(organization, "w2-on-next", MICROS, capture)
+    _spend(organization, "w2-on-after", MICROS, capture)
+    assert len(mailoutbox) == 2 and "$14.00" in mailoutbox[1].body
+
+
 def test_a_silent_crossing_forgets_the_mail_of_the_old_level(
     organization, user, mailoutbox, django_capture_on_commit_callbacks, auto_topup_on
 ):
@@ -746,6 +763,14 @@ def test_a_mail_server_that_fails_once_still_gives_exactly_one_mail(
     assert len(mailoutbox) == 1
     _spend(organization, "w2-retry-later", MICROS, capture)
     assert len(started) == 1
+
+
+@pytest.mark.django_db
+def test_a_mail_for_a_deleted_organization_is_not_retried(mailoutbox):
+    attempt = get_activity_by_name(low_balance_alerts.send_low_balance_alert.name)
+    # Returning, not raising, is what ends the job.
+    attempt["func"](str(uuid4()), MICROS, 2 * MICROS, True)
+    assert mailoutbox == []
 
 
 @pytest.mark.parametrize("mail_server_up", [True, False])
