@@ -1,13 +1,16 @@
 """The checker's pull endpoints (SPEC §4.1, §9.4): secret, leases, retries and result integrity."""
 
+import hashlib
 import json
 from datetime import timedelta
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
 from omega_hub.models import CheckJob, Submission
 from omega_hub.services import checks
+from omega_hub.services.bundles import catalog_digest, pack_canonical, read_canonical
 from omega_hub.tests.helpers import (
     build_report,
     checker_client,
@@ -176,23 +179,92 @@ def _failed_checks(world, **manifest) -> Submission:
     return submission
 
 
-def test_a_deeply_nested_manifest_is_stored(world):
-    nested: dict = {"text": "a\x00b"}
-    for level in range(600):
-        nested = {"in": [nested]} if level % 2 else {"in": nested}
-    submission = _failed_checks(world, notes_for_tests=nested)
-    kept = submission.manifest["notes_for_tests"]
-    while "in" in kept:
-        kept = kept["in"][0] if isinstance(kept["in"], list) else kept["in"]
-    assert kept == {"text": "a\ufffdb"}
+def _nested(levels: int) -> str:
+    """JSON of so many lists and objects inside each other, around a text."""
+    pairs, one = levels // 2, levels % 2
+    opening, closing = '{"in": [' * pairs + "[" * one, "]" * one + "]}" * pairs
+    return f'{opening}"a\\u0000b"{closing}'
 
-    text: str | list = "a\x00b"
-    for _ in range(5000):
-        text = [text]
-    stored = checks._storable(text)
-    while isinstance(stored, list):
-        (stored,) = stored
-    assert stored == "a\ufffdb"
+
+# So deep that reading the JSON fails.
+UNREADABLE = checks.DEEPEST * 300
+
+
+def _result_with(world, *, in_manifest=None, in_report=None) -> Submission:
+    """Upload an entry and send its result, with such a value in the manifest or in the report."""
+    _, files = queued(world)
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    report, _ = build_report(job, files, flags=[("A7-1", "A7")])
+    raw = json.loads(files["omega.hub.json"])
+    if in_manifest is not None:
+        text = json.dumps({**raw, "notes_for_tests": "HERE"})
+        files["omega.hub.json"] = text.replace('"HERE"', in_manifest).encode()
+    bundle = pack_canonical(files)
+    report["bundleSha256"] = hashlib.sha256(bundle).hexdigest()
+    report["digest"] = catalog_digest(read_canonical(bundle), raw)
+    text = json.dumps({**report, "extra": "HERE"})
+    parts = {
+        "report": SimpleUploadedFile(
+            "report.json", text.replace('"HERE"', in_report or "null").encode()
+        ),
+        "bundle": SimpleUploadedFile("bundle.tar.gz", bundle),
+    }
+    response = checker.post(
+        f"/omega-hub/internal/checker/jobs/{job['job']}/result",
+        parts,
+        format="multipart",
+    )
+    assert response.status_code == 200, response.content
+    return Submission.objects.get()
+
+
+@pytest.mark.parametrize("where", ["in_manifest", "in_report"])
+def test_what_nests_as_deeply_as_it_may_is_stored(world, where):
+    # The manifest and the report are themselves the first level.
+    submission = _result_with(world, **{where: _nested(checks.DEEPEST - 1)})
+    assert submission.status == "in_review"
+    if where == "in_manifest":
+        kept = submission.manifest["notes_for_tests"]
+    else:
+        kept = CheckJob.objects.get().report["extra"]
+    while not isinstance(kept, str):
+        kept = kept["in"] if isinstance(kept, dict) else kept[0]
+    assert kept == "a\ufffdb"
+
+
+@pytest.mark.parametrize("where", ["in_manifest", "in_report"])
+@pytest.mark.parametrize("levels", [checks.DEEPEST, UNREADABLE])
+def test_what_nests_more_deeply_ends_as_failed_checks_with_the_reason(
+    world, where, levels
+):
+    submission = _result_with(world, **{where: _nested(levels)})
+    assert submission.status == "checks_failed" and submission.manifest is None
+    job = CheckJob.objects.get()
+    assert (job.status, job.attempt) == ("failed", 1)
+    (finding,) = [
+        item
+        for step in job.report["steps"]
+        for item in step["findings"]
+        if item["severity"] == "block"
+    ]
+    assert finding["file"] == "omega.hub.json"
+    assert finding["message"] == "This file is nested too deeply"
+    assert not checks._too_deep(job.report)
+    assert job.report.get("extra") is None
+
+
+def test_a_reference_that_nests_too_deeply_to_be_read_is_none(world):
+    queued(world)
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    context = checker.post(
+        job["contextUrl"],
+        f'{{"name": "first-agent", "remixOf": {_nested(UNREADABLE)}}}',
+        content_type="application/json",
+    )
+    assert context.status_code == 200, context.content
+    assert context.json()["remixTargetOk"] is not True
 
 
 @pytest.mark.parametrize(

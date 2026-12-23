@@ -27,6 +27,10 @@ CODE_HASHES_CACHE = "omega_hub:code_hashes"  # == cache_keys.CODE_HASHES
 REPORT_SCHEMA = "omega-hub-check-report/v1"
 # What Postgres refuses in text and JSON: NUL, and half of a UTF-16 pair (a text cut inside an emoji).
 _UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
+# The most levels of lists and objects a report or a manifest may nest; the checker holds the same
+# limit (services/omega-hub-checker/src/unpack.mjs). No entry needs that many.
+DEEPEST = 100
+TOO_DEEP = "This file is nested too deeply"
 
 
 def _urls(job_id) -> dict:
@@ -300,6 +304,48 @@ def heartbeat(job_id, checker_id: str) -> dict:
     return {"leaseExpiresAt": job.lease_expires_at.isoformat()}
 
 
+def _too_deep(value, levels: int = DEEPEST) -> bool:
+    """Whether a value nests its lists and objects more than so many levels. It goes level by level
+    and not with a call for each one: how deep a value nests is up to the upload."""
+    level = [value]
+    for _ in range(levels):
+        level = [
+            inner
+            for part in level
+            if isinstance(part, (dict, list))
+            for inner in (part.values() if isinstance(part, dict) else part)
+        ]
+        if not level:
+            return False
+    return any(isinstance(part, (dict, list)) for part in level)
+
+
+def _refused_as_too_deep(report: dict) -> dict:
+    """The report as failed checks that say why, without the parts that nest too deeply."""
+    finding = {
+        "id": "nested-too-deeply",
+        "step": "unpack",
+        "severity": "block",
+        "rule": "manifest",
+        "file": "omega.hub.json",
+        "line": None,
+        "message": TOO_DEEP,
+        "fix": f"keep lists and objects to {DEEPEST} levels",
+    }
+    kept = {
+        key: part for key, part in report.items() if not _too_deep(part, DEEPEST - 1)
+    }
+    steps = [
+        step
+        for step in report["steps"]
+        if isinstance(step, dict)
+        and step.get("id") != "unpack"
+        and not _too_deep(step, DEEPEST - 2)
+    ]
+    unpack = {"id": "unpack", "status": "fail", "ms": 0, "findings": [finding]}
+    return {**kept, "outcome": "checks_failed", "steps": [unpack, *steps]}
+
+
 def _storable(value):
     """`value` with each character the database refuses shown as U+FFFD.
 
@@ -371,15 +417,45 @@ def result(
     job_id,
     checker_id: str,
     *,
-    report: dict,
+    report: dict | None,
     bundle: bytes | None,
     log: bytes | None,
     cast: bytes | None,
 ) -> dict:
+    """What the checker found. `report` is None when it nests too deeply to be read."""
     job = _leased(job_id, checker_id)
-    _validate_report(report, job)
-    report = _storable(report)
     submission = job.submission
+    deep = report is None
+    if report is None:
+        report = {
+            "schema": REPORT_SCHEMA,
+            "job": str(job.pk),
+            "submission": str(submission.pk),
+            "outcome": "checks_failed",
+            "steps": [],
+        }
+    _validate_report(report, job)
+    deep = deep or _too_deep(report)
+    sha = ""
+    files: dict[str, dict[str, bytes]] = {}
+    manifest: dict = {}
+    if bundle and not deep and report["outcome"] != "error":
+        sha = storage.sha256_hex(bundle)
+        if sha != report.get("bundleSha256"):
+            raise HubError(
+                "OMEGA_HUB_BUNDLE_MISMATCH",
+                400,
+                "the bundle's SHA-256 is not the report's bundleSha256",
+            )
+        files = bundles.read_canonical(bundle)
+        try:
+            manifest = bundles.manifest_of(files)
+            deep = _too_deep(manifest)
+        except RecursionError:
+            deep = True
+    if deep:
+        report, bundle = _refused_as_too_deep(report), None
+    report = _storable(report)
     if report["outcome"] == "error":
         _fail_attempt(
             job,
@@ -400,15 +476,6 @@ def result(
         storage.put_bytes(job.cast_key, cast)
     failed = _blocked(report) or report["outcome"] == "checks_failed"
     if bundle:
-        sha = storage.sha256_hex(bundle)
-        if sha != report.get("bundleSha256"):
-            raise HubError(
-                "OMEGA_HUB_BUNDLE_MISMATCH",
-                400,
-                "the bundle's SHA-256 is not the report's bundleSha256",
-            )
-        files = bundles.read_canonical(bundle)
-        manifest = bundles.manifest_of(files)
         digest = bundles.catalog_digest(files, manifest)
         manifest = _storable(manifest)  # as the report is by now
         declared = report.get("manifest") or {}
