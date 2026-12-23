@@ -11,7 +11,7 @@ from uuid import UUID, uuid5
 
 from . import wire
 from .binding import Parent, Scope
-from .reads import MAX_PARENTS, ReadTarget, attachment_status_page
+from .reads import MAX_PARENTS, ReadTarget, Truncation, attachment_status_page
 from .references import InvalidReference
 
 
@@ -31,7 +31,9 @@ def _request_scope(request, project_id):
         return None
 
 
-def _enrich_parents(*, request, project_id, observations, reader):
+def _enrich_parents(
+    *, request, project_id, observations, reader, mark_trace_cut=False
+):
     """One bounded authorized batch of (response row, explicit parent) pairs.
 
     Missing explicit workspace fails closed, rather than adopting an older
@@ -39,15 +41,15 @@ def _enrich_parents(*, request, project_id, observations, reader):
     a trace read is not media permission.
     """
     if reader is None:
-        return {}, False
+        return {}, False, Truncation()
     scope = _request_scope(request, project_id)
     if scope is None:
-        return {}, False
+        return {}, False, Truncation()
     selected = [
         (observation, ReadTarget(scope, parent))
         for observation, parent in islice(observations, MAX_PARENTS)
     ]
-    statuses, complete = attachment_status_page(
+    statuses, complete, truncation = attachment_status_page(
         viewer=request,
         targets=[target for _, target in selected],
         reader=reader,
@@ -59,7 +61,20 @@ def _enrich_parents(*, request, project_id, observations, reader):
             observation["attachments"] = statuses[target]
         else:
             observation.pop("attachments", None)
-    return {target: statuses.get(target, ()) for _, target in selected}, complete
+        if target in truncation.targets:
+            observation["attachments_truncated"] = True
+        else:
+            observation.pop("attachments_truncated", None)
+        if mark_trace_cut:
+            if truncation.trace:
+                observation["attachments_trace_truncated"] = True
+            else:
+                observation.pop("attachments_trace_truncated", None)
+    return (
+        {target: statuses.get(target, ()) for _, target in selected},
+        complete,
+        truncation,
+    )
 
 
 def enrich_trace_detail(*, request, result, reader=None):
@@ -80,6 +95,7 @@ def enrich_trace_detail(*, request, result, reader=None):
         project_id=(result.get("trace") or {}).get("project"),
         observations=parents(),
         reader=reader,
+        mark_trace_cut=True,
     )
 
 
@@ -96,12 +112,13 @@ def enrich_observations(*, request, project_id, observations, reader=None):
                 continue
             yield observation, parent
 
-    return _enrich_parents(
+    mapping, complete, _ = _enrich_parents(
         request=request,
         project_id=project_id,
         observations=parents(),
         reader=reader,
     )
+    return mapping, complete
 
 
 RECORDING_PURPOSE = "conversation_recording"
