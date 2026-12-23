@@ -244,6 +244,7 @@ from agentcc.services.settings_errors import (
     failure_response,
     log_failure,
 )
+from agentcc.services.siem_settings import export_enabled
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from model_hub.services.gateway_provider_keys import (
     DISCOVERY_EXTRA_CONFIG_KEYS,
@@ -3462,6 +3463,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
                 "client_oauth": client_oauth_enabled(),
+                "siem_export": export_enabled(),
             },
         }
         caps = probe_gateway_runtime_capabilities()

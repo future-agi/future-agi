@@ -45,6 +45,35 @@ func TestAccountPoolAdminTokenAcceptsPreviousTokenDuringRotation(t *testing.T) {
 	}
 }
 
+func TestAccountPoolAdminTokenRejectsPreviousTokenWhenCurrentEmpty(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Admin.Token = ""
+	cfg.Admin.PreviousToken = "fedcba9876543210fedcba9876543210"
+	reg, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	s := New(cfg, "", reg, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	defer s.batchProcessor.Stop()
+
+	for _, tc := range []struct {
+		name   string
+		header string
+		value  string
+	}{
+		{"previous bearer", "Authorization", "Bearer " + cfg.Admin.PreviousToken},
+		{"previous x-header", "X-Gateway-Admin-Token", cfg.Admin.PreviousToken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/-/account-pools", nil)
+			req.Header.Set(tc.header, tc.value)
+			if s.matchesAdminBearerToken(req) || s.matchesAdminHeaderToken(req) {
+				t.Fatalf("expected previous token to be refused when current admin token is empty")
+			}
+		})
+	}
+}
+
 func TestApplyReloadRejectsStaleBaseConfig(t *testing.T) {
 	base := config.DefaultConfig()
 	base.Admin.Token = "0123456789abcdef0123456789abcdef"

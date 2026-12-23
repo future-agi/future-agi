@@ -154,6 +154,12 @@ VIEWER_REFUSALS = [
     ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),
     ("post", f"{ENVIRONMENT}actor-validation/", "change actors"),
     ("put", f"{ENVIRONMENT}actor-limits/", "change actor limits"),
+    ("post", f"{ENVIRONMENT}drafts/hand-edits/", "edit the environment's contract"),
+    (
+        "post",
+        f"{ENVIRONMENT}drafts/hand-edits/{OTHER.hex}/undo/",
+        "edit the environment's contract",
+    ),
     ("post", f"{ENVIRONMENT}actor-unresolved/accept/", "change actors"),
     ("put", f"{ENVIRONMENT}observability/", "change observability"),
     ("put", f"{ENVIRONMENT}scenario-tags/scenarios/one/", "change scenario tags"),

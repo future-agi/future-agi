@@ -385,7 +385,7 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 		if rc != nil && rc.Metadata != nil {
 			allowedCSV = rc.Metadata[metaKeyAllowedProviders]
 		}
-		p, providerID, upstream, host, dCount, dID, err := h.orgRouteForFiltered(orgID, orgCfg, model, nil, allowedCSV, rc.Flags.AdmissionDryRun != nil)
+		p, providerID, upstream, host, dCount, dID, err := h.orgRouteForFiltered(rc, orgID, orgCfg, model, nil, allowedCSV, rc.Flags.AdmissionDryRun != nil)
 		deniedCount, firstDeniedID = dCount, dID
 		if p != nil {
 			rc.Provider = providerID
@@ -402,7 +402,7 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			if rc.Request == nil {
 				return nil, "", primaryErr
 			}
-			return h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, model)
+			return h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
 		}
 		if deniedCount > 0 && h.orgProvidersOnly(ctx, rc) {
 			return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
@@ -413,7 +413,7 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 	} else if ok {
 		return p, upstream, nil
 	}
-	p, upstream, err := h.resolveProviderFor(ctx, rc, orgCfg, model)
+	p, upstream, err := h.resolveProviderFor(ctx, rc, orgCfg, orgCfg, model)
 	if err != nil && deniedCount > 0 {
 		var apiErr *models.APIError
 		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
@@ -740,7 +740,7 @@ func (h *Handlers) overrideWithOrgKey(rc *models.RequestContext, orgID string, o
 // that the call is the org's own (byok) and the id the org registered when it
 // differs from model (metaOrgUpstreamModel).
 func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string) {
-	p, providerID, upstream, host, _ := h.orgRouteFor(orgID, orgCfg, model)
+	p, providerID, upstream, host, _ := h.orgRouteFor(rc, orgID, orgCfg, model)
 	if p == nil {
 		return nil, "", ""
 	}
@@ -758,8 +758,8 @@ func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, o
 // prefix; "" for a model_map route to a provider that does not list model.
 // When it cannot be built, it returns the failure and that provider's ID
 // instead.
-func (h *Handlers) orgProviderFor(orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, error) {
-	p, providerID, _, host, err := h.orgRouteFor(orgID, orgCfg, model, dryRun...)
+func (h *Handlers) orgProviderFor(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, error) {
+	p, providerID, _, host, err := h.orgRouteFor(rc, orgID, orgCfg, model, dryRun...)
 	return p, providerID, host, err
 }
 
@@ -779,6 +779,9 @@ func (h *Handlers) orgProviderFor(orgID string, orgCfg *tenant.OrgConfig, model 
 //     matches model, in sorted provider-id order (byte order): the first that
 //     builds.
 //
+// Rules 1 and 3 pass over a provider that the org's provider lock or data
+// policy refuses for rc while another one serves model.
+//
 // A provider that lists model is sent the id it registered for it
 // (orgProviderListing), in the form its adapter needs (orgModelFor), and
 // that id is the fourth result; it is "" when the provider does not list
@@ -786,12 +789,12 @@ func (h *Handlers) orgProviderFor(orgID string, orgCfg *tenant.OrgConfig, model 
 //
 // When the provider it chose (or every one that lists model) fails to build,
 // it returns the first failure and that provider's ID instead.
-func (h *Handlers) orgRouteFor(orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, string, error) {
-	return h.orgRouteForExcluding(orgID, orgCfg, model, nil, dryRun...)
+func (h *Handlers) orgRouteFor(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, string, error) {
+	return h.orgRouteForExcluding(rc, orgID, orgCfg, model, nil, dryRun...)
 }
 
-func (h *Handlers) orgRouteForExcluding(orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, dryRun ...bool) (providers.Provider, string, string, string, error) {
-	p, providerID, upstream, host, _, _, err := h.orgRouteForFiltered(orgID, orgCfg, model, excluded, "", dryRun...)
+func (h *Handlers) orgRouteForExcluding(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, dryRun ...bool) (providers.Provider, string, string, string, error) {
+	p, providerID, upstream, host, _, _, err := h.orgRouteForFiltered(rc, orgID, orgCfg, model, excluded, "", dryRun...)
 	return p, providerID, upstream, host, err
 }
 
@@ -799,7 +802,7 @@ func providerAllowedByCSV(allowedCSV, providerID string) bool {
 	return allowedCSV == "" || eligibility.CSVContains(allowedCSV, providerID)
 }
 
-func (h *Handlers) orgRouteForFiltered(orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, allowedCSV string, dryRun ...bool) (providers.Provider, string, string, string, int, string, error) {
+func (h *Handlers) orgRouteForFiltered(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, allowedCSV string, dryRun ...bool) (providers.Provider, string, string, string, int, string, error) {
 	if orgCfg == nil || h.orgProviderCache == nil {
 		return nil, "", model, "", 0, "", nil
 	}
@@ -812,6 +815,22 @@ func (h *Handlers) orgRouteForFiltered(orgID string, orgCfg *tenant.OrgConfig, m
 				firstDeniedID = id
 			}
 		}
+	}
+	// The first provider the org's rules pass over is the answer only when no
+	// other serves model: the caller's own check then refuses the call with
+	// the rule as the reason.
+	var refused struct {
+		p                        providers.Provider
+		providerID, upstream, id string
+	}
+	ruledOut := func(p providers.Provider, providerID, upstream, id string) bool {
+		if !passedOver(h.ownKeyPolicyRefusal(rc, orgCfg, providerID, upstream, p), model, providerID) {
+			return false
+		}
+		if refused.p == nil {
+			refused.p, refused.providerID, refused.upstream, refused.id = p, providerID, upstream, id
+		}
+		return true
 	}
 	if providerID, upstream, ok := orgMappedRoute(orgCfg, model); ok && !excluded[providerID] {
 		if !providerAllowedByCSV(allowedCSV, providerID) {
@@ -826,10 +845,13 @@ func (h *Handlers) orgRouteForFiltered(orgID string, orgCfg *tenant.OrgConfig, m
 				}
 				return nil, providerID, model, "", len(deniedIDs), firstDeniedID, err
 			}
-			if host, ok := orgProviderListing(pcfg, providerID, model); ok {
-				return p, providerID, orgModelFor(p, model, host), host, len(deniedIDs), firstDeniedID, nil
+			host, listed := orgProviderListing(pcfg, providerID, model)
+			if listed {
+				upstream = orgModelFor(p, model, host)
 			}
-			return p, providerID, upstream, "", len(deniedIDs), firstDeniedID, nil
+			if !ruledOut(p, providerID, upstream, host) {
+				return p, providerID, upstream, host, len(deniedIDs), firstDeniedID, nil
+			}
 		}
 	}
 	if providerID, pcfg := orgPrefixProvider(orgCfg, model); pcfg != nil && !excluded[providerID] {
@@ -842,6 +864,9 @@ func (h *Handlers) orgRouteForFiltered(orgID string, orgCfg *tenant.OrgConfig, m
 					slog.Warn("failed to create org provider for model",
 						"org_id", orgID, "provider", providerID, "model", model, "error", err)
 				}
+				if refused.p != nil {
+					return refused.p, refused.providerID, refused.upstream, refused.id, len(deniedIDs), firstDeniedID, nil
+				}
 				return nil, providerID, model, "", len(deniedIDs), firstDeniedID, err
 			}
 			host, _ := orgProviderListing(pcfg, providerID, model)
@@ -853,6 +878,9 @@ func (h *Handlers) orgRouteForFiltered(orgID string, orgCfg *tenant.OrgConfig, m
 	for after, started := "", false; ; started = true {
 		providerID, pcfg := nextOrgProviderListing(orgCfg, model, after, started)
 		if pcfg == nil {
+			if refused.p != nil {
+				return refused.p, refused.providerID, refused.upstream, refused.id, len(deniedIDs), firstDeniedID, nil
+			}
 			return nil, failedID, model, "", len(deniedIDs), firstDeniedID, firstErr
 		}
 		after = providerID
@@ -875,8 +903,24 @@ func (h *Handlers) orgRouteForFiltered(orgID string, orgCfg *tenant.OrgConfig, m
 			continue
 		}
 		host, _ := orgProviderListing(pcfg, providerID, model)
-		return p, providerID, orgModelFor(p, model, host), host, len(deniedIDs), firstDeniedID, nil
+		upstream := orgModelFor(p, model, host)
+		if ruledOut(p, providerID, upstream, host) {
+			continue
+		}
+		return p, providerID, upstream, host, len(deniedIDs), firstDeniedID, nil
 	}
+}
+
+// passedOver reports whether refusal, the answer of the org's provider lock or
+// data policy for providerID, leaves it out of the choice of a provider for
+// model. One the caller named ("<provider>/<model>", compared without case as
+// orgPrefixProvider does) is never passed over: its refusal is the answer.
+func passedOver(refusal *models.APIError, model, providerID string) bool {
+	if refusal == nil {
+		return false
+	}
+	prefix, _, ok := strings.Cut(model, "/")
+	return !ok || !strings.EqualFold(prefix, providerID)
 }
 
 // orgPrefixProvider is the org's usable provider that a "<provider>/<model>"
@@ -1531,7 +1575,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	rc.Request = &req
 	rc.IsStream = req.Stream
 	rc.UserID = req.User
-	if !completeChatWire(body) {
+	if req.HasUnknownMessageFields {
 		rc.GuardrailInputUnsupported = "chat request contains unknown message fields"
 	}
 
@@ -1739,7 +1783,7 @@ func (h *Handlers) applyOrgOverrides(orgCfg *tenant.OrgConfig, rc *models.Reques
 // model apart.
 func (h *Handlers) unavailableModelError(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) error {
 	if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" {
-		if _, providerID, _, err := h.orgProviderFor(orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil); err != nil {
+		if _, providerID, _, err := h.orgProviderFor(rc, orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil); err != nil {
 			return orgProviderError(model, providerID, err)
 		}
 	}
@@ -1856,15 +1900,15 @@ func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.
 	return target, nil
 }
 
-// resolveProvider resolves the provider for a model under the stored config
-// of the request's org: resolveProviderFor for the handlers that do not run
-// call-order step 4.
-func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, string, error) {
-	var orgCfg *tenant.OrgConfig
-	if h.orgProvidersOnly(ctx, rc) {
-		_, orgCfg = h.resolveOrgConfig(rc)
+// resolveProvider is resolveProviderFor for the handlers that do not run
+// call-order step 4. An internal key uses the gateway's own providers here:
+// orgCfg, the config of the request's org, gives it only the org's rules.
+func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	rules := orgCfg
+	if !h.orgProvidersOnly(ctx, rc) {
+		orgCfg = nil
 	}
-	return h.resolveProviderFor(ctx, rc, orgCfg, model)
+	return h.resolveProviderFor(ctx, rc, orgCfg, rules, model)
 }
 
 // resolveProviderFor resolves the provider for a model and the model name to
@@ -1874,8 +1918,9 @@ func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContex
 // has no rc.Request and puts the returned name on its own request.
 // orgCfg decides managed models for a key limited to its org's providers:
 // the effective org config on chat, so a rollout candidate's managed_models
-// applies to candidate traffic.
-func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+// applies to candidate traffic. rules is the config whose provider lock and
+// data policy narrow the choice, also where orgCfg is nil.
+func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestContext, orgCfg, rules *tenant.OrgConfig, model string) (providers.Provider, string, error) {
 	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
 		return nil, "", err
 	}
@@ -1971,6 +2016,14 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	if len(rc.OrgModelMap) > 0 {
 		if providerID, ok := rc.OrgModelMap[model]; ok {
 			p, found := h.registry.GetProvider(providerID)
+			if found && passedOver(h.orgPolicyRefusal(rc, rules, providerID, model, p), model, providerID) {
+				for id, pcfg := nextOrgProviderListing(rules, model, "", false); pcfg != nil; id, pcfg = nextOrgProviderListing(rules, model, id, true) {
+					if other, ok := h.registry.GetProvider(id); ok && !passedOver(h.orgPolicyRefusal(rc, rules, id, model, other), model, id) {
+						providerID, p = id, other
+						break
+					}
+				}
+			}
 			if found {
 				rc.Provider = providerID
 				rc.Metadata["model_map_matched"] = model
@@ -2073,7 +2126,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		}
 		return nil, "", err
 	}
-	result, err := h.resolveRegistryModelPreferred(model, h.stickyPromptCacheProvider(rc, model))
+	result, err := h.resolveAllowedRegistryModel(rc, rules, model)
 	if err == nil {
 		rc.Provider = result.Provider.ID()
 		if result.StrategyName != "" {
@@ -2175,7 +2228,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			}
 			if orgCfg != nil && !h.orgProvidersOnly(ctx, rc) {
 				for ctx.Err() == nil {
-					orgProv, orgProvID, upstreamModel, _, _ := h.orgRouteForExcluding(rc.Metadata["org_id"], orgCfg, fbModel, modelExcluded)
+					orgProv, orgProvID, upstreamModel, _, _ := h.orgRouteForExcluding(rc, rc.Metadata["org_id"], orgCfg, fbModel, modelExcluded)
 					if orgProv == nil || modelExcluded[orgProvID] {
 						break
 					}

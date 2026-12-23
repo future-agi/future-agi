@@ -18,6 +18,9 @@ const MAX_ENV = 128;
 const MAX_SECRETS = 64;
 const MAX_VALUE_BYTES = 32 * 1024;
 
+/** What EE shows instead of a variable's value. It is never a value itself. */
+export const MASKED_VALUE = "[redacted]";
+
 export function nameProblem(name) {
   if (!name) return "Name the deployment.";
   if (!NAME_PATTERN.test(name))
@@ -33,6 +36,15 @@ export function envNameProblem(name) {
   return null;
 }
 
+function envValueProblem(value) {
+  if (value === MASKED_VALUE)
+    return `${MASKED_VALUE} only stands for a hidden value. Type the real one.`;
+  if (new TextEncoder().encode(value).length > MAX_VALUE_BYTES)
+    return "Values are at most 32 KB.";
+  if (value.includes("\0")) return "Values cannot hold a NUL character.";
+  return null;
+}
+
 /** Rows [{ key, value }] -> { env, problems: { [rowIndex]: message } } */
 export function envFromRows(rows, secretRefs = []) {
   const env = {};
@@ -45,9 +57,7 @@ export function envFromRows(rows, secretRefs = []) {
       envNameProblem(key) ||
       (Object.hasOwn(env, key) && `${key} is listed twice.`) ||
       (secretRefs.includes(key) && `${key} is also picked as a secret.`) ||
-      (new TextEncoder().encode(row.value).length > MAX_VALUE_BYTES &&
-        "Values are at most 32 KB.") ||
-      (row.value.includes("\0") && "Values cannot hold a NUL character.");
+      envValueProblem(row.value);
     if (problem) problems[index] = problem;
     else env[key] = row.value;
   });
@@ -56,8 +66,47 @@ export function envFromRows(rows, secretRefs = []) {
   return { env, problems };
 }
 
-export const rowsFromEnv = (env = {}) =>
-  Object.entries(env).map(([key, value]) => ({ key, value }));
+/**
+ * What a new revision does with one variable of the deployment: "kept",
+ * "changed" (a value typed for it), "removed", "typed" (the person added a row
+ * of the same name, which wins) or "missing" (the engine cannot keep it, so its
+ * value is needed). `variable` is { name, choice, value } from lib/redeploy.js.
+ */
+export function variableState({ name, choice }, { keepsEnv, typedNames }) {
+  if (typedNames.includes(name)) return "typed";
+  if (choice === "remove") return "removed";
+  if (choice === "change") return "changed";
+  return keepsEnv ? "kept" : "missing";
+}
+
+export const typedNamesOf = (rows) =>
+  rows.map((row) => row.key.trim()).filter(Boolean);
+
+/** The deployment's own variables -> { env, keepEnv, problems: { [name] } } */
+function envFromVariables(variables, { keepsEnv, rows, secretRefs }) {
+  const env = {};
+  const keepEnv = [];
+  const problems = {};
+  const typedNames = typedNamesOf(rows);
+  for (const variable of variables) {
+    const { name, value } = variable;
+    const state = variableState(variable, { keepsEnv, typedNames });
+    if (state === "typed" || state === "removed") continue;
+    const problem =
+      (secretRefs.includes(name) &&
+        `${name} is also picked as a secret. Remove one of the two.`) ||
+      (state !== "kept" &&
+        (value === ""
+          ? keepsEnv
+            ? "Type the new value, or keep the old one."
+            : "Type its value again, or remove it."
+          : envValueProblem(value)));
+    if (problem) problems[name] = problem;
+    else if (state === "kept") keepEnv.push(name);
+    else env[name] = value;
+  }
+  return { env, keepEnv, problems };
+}
 
 /** Why EE would refuse to inject this name, or null (see vaultNames.js). */
 function unusableReason(name, matches, now) {
@@ -113,8 +162,10 @@ export function studioProblem(studio, scaling) {
 }
 
 export function settingsProblems({
+  base = null,
   name,
   rows,
+  variables = [],
   secretRefs,
   studio,
   scaling,
@@ -123,7 +174,16 @@ export function settingsProblems({
   planCap,
   existingMaxReplicas,
 }) {
-  const { env, problems } = envFromRows(rows, secretRefs);
+  const typed = envFromRows(rows, secretRefs);
+  const problems = typed.problems;
+  const own = envFromVariables(variables, {
+    keepsEnv: base?.keepsEnv === true,
+    rows,
+    secretRefs,
+  });
+  const env = { ...own.env, ...typed.env };
+  if (Object.keys(env).length + own.keepEnv.length > MAX_ENV)
+    problems.form = `At most ${MAX_ENV} variables.`;
   const nameError = nameProblem(name);
   const secretError = secretRefsProblem(secretRefs);
   const scalingErrors = scaling
@@ -133,8 +193,10 @@ export function settingsProblems({
   const studioError = studioProblem(studio, scaling);
   return {
     env,
+    keepEnv: own.keepEnv,
     nameError,
     rowProblems: problems,
+    variableProblems: own.problems,
     secretError,
     scalingProblems: scalingErrors,
     tracingProblems: tracingErrors,
@@ -142,6 +204,7 @@ export function settingsProblems({
     ok:
       !nameError &&
       Object.keys(problems).length === 0 &&
+      Object.keys(own.problems).length === 0 &&
       !secretError &&
       Object.keys(scalingErrors).length === 0 &&
       Object.keys(tracingErrors).length === 0 &&

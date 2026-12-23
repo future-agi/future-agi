@@ -352,7 +352,14 @@ export default function HubEntryPage() {
   }
 
   const unavailableVersion = [404, 410].includes(pinned.error?.status);
-  const signedIn = Boolean(me.data?.user);
+  // Signed in, signed out, or (undefined) not known yet: the account answer
+  // is still on its way, or it failed and can be asked for again.
+  const signedOut = [401, 403].includes(me.error?.status);
+  const signedIn = me.data
+    ? Boolean(me.data.user)
+    : signedOut
+      ? false
+      : undefined;
   const manifest = version?.manifest || {};
   const commands =
     cliReleased && version ? cliCommands(data.ref, version.version) : null;
@@ -636,6 +643,9 @@ export default function HubEntryPage() {
         entry={data}
         version={version}
         signedIn={signedIn}
+        onRetryAccount={
+          me.isError && signedIn === undefined ? () => me.refetch() : undefined
+        }
         isMaintainer={Boolean(me.data?.isMaintainer)}
         onReport={() => setReporting(true)}
         commands={commands}

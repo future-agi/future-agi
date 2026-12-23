@@ -790,6 +790,111 @@ class TestMCPAnalyticsSecurityAndIsolation:
                 f"Unexpected unbounded tool_call query: {sql}"
             )
 
+    @pytest.mark.parametrize(
+        ("row", "expected"),
+        [
+            ({"outcome": "success"}, "ok"),
+            ({"outcome": "success", "checked": ["pii"]}, "ok"),
+            ({"outcome": "success", "blocked": None}, "ok"),
+            ({"outcome": "success", "masked": ["pii"], "shadow": ["injection"]}, "ok"),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "rate_limit",
+                    "error_code": "tool_rate_limited",
+                },
+                "error",
+            ),
+            ({"outcome": "denied", "denied_by": "budget"}, "error"),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "registry",
+                    "error_code": "tool_quarantined",
+                },
+                "error",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "tool_call_blocked",
+                },
+                "blocked",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "tool_result_blocked",
+                },
+                "blocked",
+            ),
+            ({"outcome": "denied", "blocked": ["pii"]}, "blocked"),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "tool_denied",
+                },
+                "blocked",
+            ),
+        ],
+        ids=[
+            "success",
+            "success-checked",
+            "success-null",
+            "success-masked",
+            "rate-limit",
+            "budget",
+            "quarantined",
+            "guardrail-blocks-the-call",
+            "guardrail-blocks-the-result",
+            "named-check",
+            "tool-denied",
+        ],
+    )
+    def test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it(
+        self, auth_client, organization, row, expected
+    ):
+        """The gateway sends all four guardrail lists with every call, empty
+        also when a guardrail blocked it; other rows can name a check."""
+        guardrail = {
+            "checked": row.get("checked", []),
+            "blocked": row.get("blocked", []),
+            "masked": row.get("masked", []),
+            "shadow": row.get("shadow", []),
+        }
+        AgentccToolCall.objects.create(
+            organization=organization,
+            event_id="gr_lists",
+            tool_call_id="gr_lists",
+            started_at=timezone.now() - timedelta(minutes=5),
+            server_id="docs",
+            tool="read_page",
+            outcome=row["outcome"],
+            denied_by=row.get("denied_by", ""),
+            error_code=row.get("error_code", ""),
+            guardrail=guardrail,
+            latency_ms=20,
+        )
+
+        resp = auth_client.get("/agentcc/mcp/analytics/", {"range": "24h"})
+
+        assert resp.status_code == status.HTTP_200_OK
+        data = resp.json()
+        assert [c["status"] for c in data["recent_calls"]] == [expected]
+        counts = {
+            "ok": {"success_calls": 1, "errors": 0, "guardrail_blocks": 0},
+            "error": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
+            "blocked": {"success_calls": 0, "errors": 0, "guardrail_blocks": 1},
+        }[expected]
+        assert data["summary"]["success_rate"] == 100.0 * counts["success_calls"]
+        assert data["summary"]["guardrail_blocks"] == counts["guardrail_blocks"]
+        assert data["summary"]["errors"] == counts["errors"]
+        for name, count in counts.items():
+            assert sum(b[name] for b in data["buckets"]) == count
+
     def test_credential_scope_fallback_classifies_end_user_and_user_as_personal(
         self, auth_client, organization, user
     ):
