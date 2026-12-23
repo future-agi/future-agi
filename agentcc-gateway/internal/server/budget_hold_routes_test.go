@@ -316,6 +316,7 @@ func TestNoBudgetRoomKeepsTheRulesOfTheModelFallback(t *testing.T) {
 	const customer, gateway = orgPolicyCustomerKey, orgPolicyKey
 	both := []string{"allowed-a", "allowed-b"}
 	on500 := &tenant.RoutingConfig{Failover: &tenant.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{500}}}
+	on401 := &tenant.RoutingConfig{Failover: &tenant.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{401}}}
 	off := &tenant.RoutingConfig{}
 	if err := json.Unmarshal([]byte(`{"fallback_enabled":false}`), off); err != nil {
 		t.Fatal(err)
@@ -341,6 +342,8 @@ func TestNoBudgetRoomKeepsTheRulesOfTheModelFallback(t *testing.T) {
 			noRoomFallbackCall{full: append(both, "allowed-routed"), statusFallback: http.StatusInternalServerError, rules: two}, "502 provider_500", "allowed-fallback"},
 		{"the org's list has no 429", []string{customer}, noRoomFallbackCall{full: both, rules: on500}, "429 budget_throttled", ""},
 		{"the other target answers an error that allows none", []string{customer}, noRoomFallbackCall{full: both[:1], statusB: http.StatusBadRequest}, "400", "allowed-b"},
+		{"the other target refuses the key", []string{customer, gateway}, noRoomFallbackCall{full: both[:1], statusB: http.StatusUnauthorized}, "200", "allowed-b allowed-fallback"},
+		{"the org's list has only 401", []string{customer}, noRoomFallbackCall{full: both, rules: on401}, "429 budget_throttled", ""},
 		{"a rule refuses the targets", []string{customer}, noRoomFallbackCall{rules: refuseBoth}, "403", ""},
 		{"no room at the fallback either", []string{customer, gateway}, noRoomFallbackCall{full: append(both, "allowed-fallback")}, "429 budget_throttled", ""},
 	} {
