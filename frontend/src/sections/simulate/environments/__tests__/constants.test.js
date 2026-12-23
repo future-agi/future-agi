@@ -1,7 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_ENTRY_TAB } from "../environmentOptions";
 import { CODE_UPLOAD_COPY } from "../codeUpload.constants";
-import { ENTRY_AGENT_TYPES, MODALITY } from "../agentTypes";
+import {
+  DESIGN_MODALITY_LABELS,
+  ENTRY_AGENT_TYPES,
+  MODALITY,
+} from "../agentTypes";
 import { HOSTED_PLATFORMS_BY_TYPE } from "../hostedPlatforms";
 import { REPO_PROVIDERS } from "../repoProviders";
 import { ENV_STATUS, STATUS_META } from "../myEnvironments.constants";
@@ -35,6 +39,21 @@ describe("agentTypes", () => {
     expect(labels).toContain("Browser");
     expect(labels).toContain("Computer use");
     expect(MODALITY.browser).toMatchObject({ id: "browser", label: "Browser" });
+  });
+
+  it("exposes shared human-readable labels for all synthetic modalities", () => {
+    expect(MODALITY.ocr_document.label).toBe("OCR & Documents");
+    expect(MODALITY.speech_asr.label).toBe("Speech & ASR");
+    expect(MODALITY.multimodal_vqa.label).toBe("Multimodal & Charts");
+    expect(MODALITY.procedural_sim.label).toBe("Procedural Sim");
+    expect(DESIGN_MODALITY_LABELS).toMatchObject({
+      chat: "Chat",
+      voice: "Voice",
+      ocr_document: "OCR & Documents",
+      speech_asr: "Speech & ASR",
+      multimodal_vqa: "Multimodal & Charts",
+      procedural_sim: "Procedural Sim",
+    });
   });
 });
 

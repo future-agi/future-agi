@@ -5,8 +5,8 @@ import PageHeader from "src/components/page-header";
 import { useAgentVersion } from "src/api/agents/agentDetail";
 import SectionCard from "../components/SectionCard";
 import { PlanLine, PlanRow } from "./planParts";
+import { DESIGN_MODALITY_LABELS } from "../agentTypes";
 
-const CHANNELS = { chat: "Chat", voice: "Voice" };
 // An agent's own type, as its version stores it.
 const AGENT_CHANNELS = { text: "Chat", voice: "Voice" };
 
@@ -41,7 +41,7 @@ export default function SourceReviewDesign({
   const rows = designBuild
     ? [
         ["Description", requirements || "None"],
-        ["Channel", CHANNELS[modality] || "Not decided yet"],
+        ["Channel", DESIGN_MODALITY_LABELS[modality] || "Not decided yet"],
         ["Agent", "None yet. Connect one after you save."],
       ]
     : [

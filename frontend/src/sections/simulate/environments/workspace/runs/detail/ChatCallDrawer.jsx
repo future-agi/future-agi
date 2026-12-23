@@ -35,6 +35,7 @@ import {
 } from "./trace/traceTable.constants";
 import AgentLogsPane from "./AgentLogsPane";
 import ChatTranscriptPane from "./ChatTranscriptPane";
+import CorpusEpisodeMedia, { isSafeMediaUrl } from "./CorpusEpisodeMedia";
 import VisualReplayPane from "./VisualReplayPane";
 import TrialPicker from "./TrialPicker";
 import CallHeadline from "./CallHeadline";
@@ -586,18 +587,34 @@ export default function ChatCallDrawer({
               switching ? (
               <TranscriptSkeleton />
             ) : (
-              <ChatTranscriptPane
-                turns={turns}
-                customerName={callDetail?.persona}
-                participants={callDetail?.participants || []}
-                hasCustomer={callDetail?.hasCustomer}
-                focusTurn={focusTurn}
-                notice={callDetail?.processingSkipReason}
-                errorTurns={errorTurns}
-                onOpenLogLine={openLogLine}
-                query={transcriptQuery}
-                onQueryChange={setTranscriptQuery}
-              />
+              <>
+                {isSafeMediaUrl(
+                  visualEvidence?.corpus_episode?.media_url,
+                  visualEvidence?.corpus_episode?.media_kind,
+                ) && (
+                  <Box
+                    data-testid="transcript-corpus-media"
+                    sx={{ px: 2, pt: 1.5, pb: 0.5 }}
+                  >
+                    <CorpusEpisodeMedia
+                      corpusEpisode={visualEvidence.corpus_episode}
+                      compact
+                    />
+                  </Box>
+                )}
+                <ChatTranscriptPane
+                  turns={turns}
+                  customerName={callDetail?.persona}
+                  participants={callDetail?.participants || []}
+                  hasCustomer={callDetail?.hasCustomer}
+                  focusTurn={focusTurn}
+                  notice={callDetail?.processingSkipReason}
+                  errorTurns={errorTurns}
+                  onOpenLogLine={openLogLine}
+                  query={transcriptQuery}
+                  onQueryChange={setTranscriptQuery}
+                />
+              </>
             )}
           </Box>
         </Stack>

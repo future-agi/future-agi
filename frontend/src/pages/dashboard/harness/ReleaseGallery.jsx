@@ -269,7 +269,14 @@ UseReleaseDialog.propTypes = {
 
 // Our own agent: instructions and a model, reaching the environment's tools over MCP. The
 // platform binds it directly, so the environment is ready to run as soon as it is created.
-export function HostedAgentDialog({ release, open, onClose }) {
+// When `environmentId` is provided, attaches in place onto that finished Build from scratch
+// environment and stays on the current page instead of creating a new environment row.
+export function HostedAgentDialog({
+  release,
+  open,
+  onClose,
+  environmentId = null,
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const suites = release?.suites || [];
@@ -285,7 +292,10 @@ export function HostedAgentDialog({ release, open, onClose }) {
     if (!open) inFlightRef.current = false;
   }, [open]);
   const ready = Boolean(
-    suiteId && name.trim() && instructions.trim() && model.trim(),
+    (suiteId || environmentId) &&
+      name.trim() &&
+      instructions.trim() &&
+      model.trim(),
   );
 
   const submit = async () => {
@@ -295,14 +305,21 @@ export function HostedAgentDialog({ release, open, onClose }) {
     setError("");
     try {
       const created = await createHarnessHostedAgent({
-        suite_id: suiteId,
+        ...(suiteId ? { suite_id: suiteId } : {}),
+        ...(environmentId ? { environment_id: environmentId } : {}),
         name: name.trim(),
         instructions: instructions.trim(),
         model: model.trim(),
         idempotency_key: idempotencyKey,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      navigate(paths.dashboard.simulate.environments.detail(created.id));
+      if (environmentId) {
+        inFlightRef.current = false;
+        setSubmitting(false);
+        onClose();
+      } else {
+        navigate(paths.dashboard.simulate.environments.detail(created.id));
+      }
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
         setIdempotencyKey(harnessIdempotencyKey());
@@ -317,7 +334,7 @@ export function HostedAgentDialog({ release, open, onClose }) {
       open={open}
       onClose={onClose}
       title={`Run our agent on ${release?.name}`}
-      actionBtnTitle="Create environment"
+      actionBtnTitle={environmentId ? "Attach agent" : "Create environment"}
       isValid={ready}
       isLoading={submitting}
       onSubmit={submit}
@@ -387,6 +404,7 @@ HostedAgentDialog.propTypes = {
   release: PropTypes.object,
   open: PropTypes.bool,
   onClose: PropTypes.func.isRequired,
+  environmentId: PropTypes.string,
 };
 
 function ReleaseCard({ release, onUse, onHosted, onCustomize }) {

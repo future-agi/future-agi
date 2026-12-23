@@ -284,12 +284,32 @@ class _HostedAgentModelField(serializers.ChoiceField):
 class HarnessHostedAgentRequestSerializer(serializers.Serializer):
     """Our own agent on a release suite (contract §6.4): its spec and the suite it runs on."""
 
-    suite_id = serializers.UUIDField()
+    suite_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="The ready environment's suite. Optional with environment_id.",
+    )
+    environment_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Attach our hosted agent onto this finished Build from scratch environment "
+            "instead of making a new one; it binds to the suite that environment runs, "
+            "and replaces an agent connected before."
+        ),
+    )
     name = serializers.CharField(max_length=255)
     instructions = serializers.CharField(max_length=65536)
     model = _HostedAgentModelField(choices=HOSTED_AGENT_MODELS)
     idempotency_key = serializers.CharField(max_length=255)
     parallelism = _parallelism_field()
+
+    def validate(self, attrs):
+        if not attrs.get("suite_id") and not attrs.get("environment_id"):
+            raise serializers.ValidationError(
+                {"suite_id": "suite_id or environment_id is required"}
+            )
+        return attrs
 
 
 class HarnessHostedAgentResponseSerializer(serializers.Serializer):

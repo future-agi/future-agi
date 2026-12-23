@@ -114,6 +114,41 @@ describe("ReleaseGallery build dialogs double-click protection", () => {
     });
   });
 
+  it("sends environment_id, closes without navigating, and stays on the current page when attaching in place", async () => {
+    const onClose = vi.fn();
+    mocks.createHarnessHostedAgent.mockResolvedValueOnce({
+      id: "env-design-1",
+      agent_version_id: "ver-hosted-1",
+    });
+
+    render(
+      <HostedAgentDialog
+        release={RELEASE}
+        environmentId="env-design-1"
+        open
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Instructions"), {
+      target: { value: "Extract totals from every invoice." },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Attach agent" }));
+
+    await waitFor(() => {
+      expect(mocks.createHarnessHostedAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          suite_id: "suite-1",
+          environment_id: "env-design-1",
+          instructions: "Extract totals from every invoice.",
+        }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
   it("sends only one request when UseReleaseDialog submit is double-clicked in the same tick", async () => {
     const user = userEvent.setup();
     mocks.createHarnessAdaptation.mockImplementation(() => new Promise(() => {}));

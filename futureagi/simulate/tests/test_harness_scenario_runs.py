@@ -425,3 +425,46 @@ def test_list_and_drawer_agree_on_zero_trial_run(user, workspace, storage):
     assert detail[0]["outcome"] == runs_selector.ScenarioRunOutcome.INCONCLUSIVE
     assert detail[0]["total_trials"] == 0
     assert detail[0]["trials"] == []
+
+
+def test_scenario_runs_on_design_environment_with_zero_runs_returns_200_empty_runs(
+    organization, workspace, auth_client
+):
+    from simulate.services import harness_designs as designs
+    from simulate.services.hosted_harness import create_hosted_job
+
+    payload = designs.design_payload(
+        organization,
+        name="OCR Invoice Design",
+        requirements="Extract totals from scanned invoices.",
+        modality="ocr_document",
+    )
+    design_job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"design-runs-{uuid.uuid4().hex}",
+        workspace=workspace,
+    )
+    design_job.state = HostedHarnessJob.State.COMPLETED
+    design_job.save(update_fields=["state"])
+
+    HostedHarnessScenario.no_workspace_objects.create(
+        job=design_job,
+        scenario_key="test.invoice.0",
+        name="Invoice 0",
+    )
+
+    response = auth_client.get(
+        f"{ENVS_BASE}/{design_job.id}/scenarios/test.invoice.0/runs/"
+    )
+    assert response.status_code == 200, response.content
+    assert response.json() == {
+        "scenario_key": "test.invoice.0",
+        "runs": [],
+        "truncated": False,
+    }
+
+    missing = auth_client.get(
+        f"{ENVS_BASE}/{design_job.id}/scenarios/does-not-exist/runs/"
+    )
+    assert missing.status_code == 404

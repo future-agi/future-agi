@@ -340,7 +340,7 @@ const suiteLabel = (suite) =>
   pairing measures. Run the measurable cases straight away, or Adapt to my agent: its design
   opens at once, and nothing is built until it's approved.
 */
-function UseTab({ world, onBusyChange, onOtherWorld }) {
+function UseTab({ world, environmentId = null, onBusyChange, onOtherWorld }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { canEdit, canRun } = useSimulationAccess();
@@ -650,6 +650,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                     suites,
                   }
                 }
+                environmentId={environmentId || world?.environmentId || null}
                 open={hostedDialogOpen}
                 onClose={() => setHostedDialogOpen(false)}
               />
@@ -1073,10 +1074,13 @@ CustomizeTab.propTypes = { world: PropTypes.object.isRequired };
  */
 export default function ReadyEnvironmentPanel({
   item,
+  environmentId = null,
   onBusyChange,
   onOtherWorld,
 }) {
   const { world } = item;
+  const resolvedEnvironmentId =
+    environmentId || item?.environmentId || world?.environmentId || null;
   const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const [params] = useSearchParams();
   const connecting = Boolean(params.get(READY_CONNECT_PARAM));
@@ -1139,6 +1143,7 @@ export default function ReadyEnvironmentPanel({
         "start",
         <UseTab
           world={world}
+          environmentId={resolvedEnvironmentId}
           onBusyChange={busyChanged}
           onOtherWorld={onOtherWorld}
         />,
@@ -1149,6 +1154,7 @@ export default function ReadyEnvironmentPanel({
 }
 ReadyEnvironmentPanel.propTypes = {
   item: PropTypes.object.isRequired,
+  environmentId: PropTypes.string,
   onBusyChange: PropTypes.func,
   // Back to the ready environments, to pick another.
   onOtherWorld: PropTypes.func,

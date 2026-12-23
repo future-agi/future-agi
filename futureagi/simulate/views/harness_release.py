@@ -52,6 +52,7 @@ from simulate.services.harness_fit import (
 )
 from simulate.services.harness_provider import (
     HostedHarnessProvider,
+    _scoped_job,
     request_organization,
     request_workspace,
     scope_jobs,
@@ -59,9 +60,11 @@ from simulate.services.harness_provider import (
 from simulate.services.harness_releases import (
     adaptation_of,
     approve_adaptation,
+    connect_target,
     create_hosted_agent_composition,
     list_releases,
     organization_agent_version,
+    refuse_pending_connect,
     visible_suite,
 )
 from simulate.services.hosted_harness import HostedHarnessError
@@ -384,19 +387,26 @@ class HarnessHostedAgentViewSet(viewsets.ViewSet):
         organization = request_organization(request)
         if organization is None:
             return _no_organization()
+        workspace = request_workspace(request)
         data = request.validated_data
         try:
+            target = None
+            if data.get("environment_id"):
+                target = _scoped_job(request, data["environment_id"])
+                suite = connect_target(target, data.get("suite_id"))
+                refuse_pending_connect(target)
+            else:
+                suite = visible_suite(organization, data["suite_id"], workspace)
             job = create_hosted_agent_composition(
                 organization,
-                request_workspace(request),
-                suite=visible_suite(
-                    organization, data["suite_id"], request_workspace(request)
-                ),
+                workspace,
+                suite=suite,
                 name=data["name"],
                 instructions=data["instructions"],
                 model=data["model"],
                 idempotency_key=data["idempotency_key"],
                 parallelism=data.get("parallelism"),
+                onto=target.id if target is not None else None,
             )
             run_test = job.run_test
             if run_test is None or run_test.agent_version_id is None:
@@ -462,7 +472,7 @@ class HarnessDesignViewSet(viewsets.ViewSet):
                 openapi.IN_FORM,
                 type=openapi.TYPE_FILE,
                 required=True,
-                description="One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or MD.",
+                description="One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT, MD, PNG, JPG, JPEG, WAV, MP3 or M4A.",
             ),
         ],
         responses={

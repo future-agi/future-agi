@@ -68,7 +68,46 @@ export const MODALITY = {
     label: "Tools & protocols",
     icon: "solar:widget-6-linear",
   },
+  ocr_document: {
+    id: "ocr_document",
+    label: "OCR & Documents",
+    icon: "solar:document-text-linear",
+  },
+  speech_asr: {
+    id: "speech_asr",
+    label: "Speech & ASR",
+    icon: "solar:soundwave-linear",
+  },
+  multimodal_vqa: {
+    id: "multimodal_vqa",
+    label: "Multimodal & Charts",
+    icon: "solar:chart-square-linear",
+  },
+  procedural_sim: {
+    id: "procedural_sim",
+    label: "Procedural Sim",
+    icon: "solar:cpu-bolt-linear",
+  },
 };
+
+// Design modalities shared across DesignForm, DesignWorkspace, and SourceReviewDesign.
+// Keys match backend `HarnessDesignRequestSerializer.modality` choices.
+export const DESIGN_MODALITIES = [
+  { value: "chat", label: "Chat" },
+  { value: "voice", label: "Voice" },
+  { value: "ocr_document", label: MODALITY.ocr_document.label },
+  { value: "speech_asr", label: MODALITY.speech_asr.label },
+  { value: "multimodal_vqa", label: MODALITY.multimodal_vqa.label },
+  { value: "procedural_sim", label: MODALITY.procedural_sim.label },
+];
+
+export const SPECIALIZED_DESIGN_MODALITIES = DESIGN_MODALITIES.filter(
+  (item) => item.value !== "chat" && item.value !== "voice",
+);
+
+export const DESIGN_MODALITY_LABELS = Object.fromEntries(
+  DESIGN_MODALITIES.map((item) => [item.value, item.label]),
+);
 
 // Shown when a row's agent type is missing or unrecognised. We deliberately do
 // NOT fall back to Chat — an unknown modality is not a chat agent, and labelling

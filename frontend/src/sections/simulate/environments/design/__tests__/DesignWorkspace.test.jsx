@@ -2,6 +2,7 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DesignWorkspace from "../DesignWorkspace";
+import SourceReviewDesign from "../SourceReviewDesign";
 import {
   designApproved,
   designQuestion,
@@ -368,5 +369,31 @@ describe("Agent type", () => {
     expect(send).toHaveBeenCalledWith("Revise the design. Agent type: Chat");
     expect(screen.getByRole("combobox")).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("status")).toHaveTextContent(/redrawing/);
+  });
+
+  it("renders shared human-readable synthetic modality labels in DesignWorkspace and SourceReviewDesign", () => {
+    const { unmount } = render(
+      <DesignWorkspace
+        canEdit
+        chat={{ send: vi.fn() }}
+        modality="ocr_document"
+        question={question}
+      />,
+    );
+    expect(screen.getByText("OCR & Documents")).toBeInTheDocument();
+    expect(screen.queryByText("ocr_document")).toBeNull();
+    expect(screen.queryByText("Not decided yet")).toBeNull();
+    unmount();
+
+    render(
+      <SourceReviewDesign
+        requirements="Transcribe noisy clinic calls."
+        modality="speech_asr"
+        review={<div>Review stub</div>}
+      />,
+    );
+    expect(screen.getByText("Speech & ASR")).toBeInTheDocument();
+    expect(screen.queryByText("speech_asr")).toBeNull();
+    expect(screen.queryByText("Not decided yet")).toBeNull();
   });
 });

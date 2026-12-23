@@ -21,6 +21,7 @@ import useScratchDesignEdits, {
   answersApprove,
   ruleParts,
 } from "./useScratchDesignEdits";
+import { DESIGN_MODALITY_LABELS } from "../agentTypes";
 
 const shortName = (item) => String(item).split("(")[0].trim();
 const NAMED = new Set(["records", "tools", "people"]);
@@ -52,8 +53,6 @@ function withApproveRoutedTo(turns, question, approve) {
       : turn,
   );
 }
-
-const CHANNELS = { chat: "Chat", voice: "Voice" };
 
 // The agent types; the builder takes chat and voice only for now.
 const AGENT_TYPES = [
@@ -163,7 +162,7 @@ function ProposedPlan({
       description: proposal
         ? [proposal.one_liner, proposal.summary].filter(Boolean).join("\n\n")
         : question?.prompt || requirements,
-      channel: CHANNELS[modality] || modality || "Not decided yet",
+      channel: DESIGN_MODALITY_LABELS[modality] || modality || "Not decided yet",
       // Proposed with its reason, or asked. A design started with a type
       // (from an agent or a template) keeps it.
       agentType:

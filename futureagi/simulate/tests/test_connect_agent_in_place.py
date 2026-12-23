@@ -636,3 +636,89 @@ class TestConnectKeepsItsAgent:
 
         payload["metadata"]["adaptation"] = {"agent_version_id": "v1"}
         assert reused_agent_runtime(organization.id, workspace.id, payload) is None
+
+
+@pytest.mark.django_db
+class TestHostedAgentAttachInPlace:
+    def _post(self, client, **body):
+        from simulate.serializers.harness_job import HOSTED_AGENT_MODELS
+
+        return client.post(
+            "/simulate/api/harness-hosted-agents/",
+            {
+                "name": "Hosted OCR agent",
+                "instructions": "Read the invoice and answer accurately.",
+                "model": HOSTED_AGENT_MODELS[0],
+                "idempotency_key": f"hosted-{body.pop('key', '1')}",
+                **body,
+            },
+            format="json",
+        )
+
+    def test_with_environment_id_attaches_in_place_and_replays_idempotently(
+        self, auth_client, organization, workspace, suite
+    ):
+        built = _built(organization, suite, modality="ocr_document", key="ocr-design")
+        built.workspace = workspace
+        built.save(update_fields=["workspace"])
+        before = _environments(organization)
+
+        first = self._post(
+            auth_client,
+            key="attach-1",
+            environment_id=str(built.id),
+            suite_id=str(suite.id),
+        )
+        assert first.status_code == 201, first.content
+        body = first.json()
+        assert body["id"] == str(built.id)
+        assert _environments(organization) == before
+
+        built.refresh_from_db()
+        assert built.payload["agent"]["connector"] == releases.HOSTED_AGENT
+        assert built.run_test is not None
+        assert str(built.run_test.agent_version_id) == body["agent_version_id"]
+
+        # Exact same request + idempotency key replays cleanly without creating a second agent version.
+        replay = self._post(
+            auth_client,
+            key="attach-1",
+            environment_id=str(built.id),
+            suite_id=str(suite.id),
+        )
+        assert replay.status_code == 201, replay.content
+        assert replay.json() == body
+        assert _environments(organization) == before
+
+        # Same idempotency key with different instructions raises 409 idempotency_conflict.
+        conflict = self._post(
+            auth_client,
+            key="attach-1",
+            environment_id=str(built.id),
+            suite_id=str(suite.id),
+            instructions="Different instructions entirely.",
+        )
+        assert conflict.status_code == 409, conflict.content
+        assert conflict.json()["error"] == "idempotency_conflict"
+
+    def test_without_environment_id_creates_new_composition_as_before(
+        self, auth_client, organization, workspace, suite
+    ):
+        before = _environments(organization)
+        created = self._post(
+            auth_client,
+            key="standalone-1",
+            suite_id=str(suite.id),
+        )
+        assert created.status_code == 201, created.content
+        body = created.json()
+        assert _environments(organization) == before + 1
+
+        replay = self._post(
+            auth_client,
+            key="standalone-1",
+            suite_id=str(suite.id),
+        )
+        assert replay.status_code == 201, replay.content
+        assert replay.json() == body
+        assert _environments(organization) == before + 1

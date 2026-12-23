@@ -1,10 +1,9 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { diffChars, diffWords } from "diff";
 import {
   Alert,
   Box,
-  Button,
   Chip,
   Divider,
   Stack,
@@ -17,33 +16,12 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import CorpusEpisodeMedia, {
+  isPlainRecord,
+  isSafeMediaUrl,
+} from "./CorpusEpisodeMedia";
 
 const REVEAL_SPLITS = new Set(["train", "validation"]);
-
-function isPlainRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function isSafeMediaUrl(url, mediaKind) {
-  if (typeof url !== "string") return false;
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
-    return true;
-  }
-  if (mediaKind === "audio") {
-    return (
-      trimmed.startsWith("data:audio/wav;base64,") ||
-      trimmed.startsWith("data:audio/mpeg;base64,")
-    );
-  }
-  return (
-    trimmed.startsWith("data:image/png;base64,") ||
-    trimmed.startsWith("data:image/jpeg;base64,") ||
-    trimmed.startsWith("data:image/webp;base64,")
-  );
-}
 
 function stringifyValue(value) {
   if (value === null || value === undefined) return "";
@@ -80,8 +58,6 @@ function formatErrorRate(rate, unit) {
  *   renders score-only with an explicit held-out notice and NEVER renders reference data.
  */
 export default function CorpusEpisodePanel({ corpusEpisode }) {
-  const [zoomed, setZoomed] = useState(false);
-
   const isRecord = isPlainRecord(corpusEpisode);
   const mediaKind =
     isRecord && typeof corpusEpisode.media_kind === "string"
@@ -127,10 +103,6 @@ export default function CorpusEpisodePanel({ corpusEpisode }) {
   const mediaUrl = isSafeMediaUrl(corpusEpisode.media_url, mediaKind)
     ? corpusEpisode.media_url.trim()
     : null;
-  const caption =
-    typeof corpusEpisode.caption === "string" && corpusEpisode.caption.trim()
-      ? corpusEpisode.caption.trim()
-      : null;
   const verifierId =
     typeof corpusEpisode.verifier_id === "string" &&
     corpusEpisode.verifier_id.trim()
@@ -280,102 +252,7 @@ export default function CorpusEpisodePanel({ corpusEpisode }) {
       )}
 
       <Stack spacing={1.5}>
-        {mediaUrl && mediaKind === "audio" && (
-          <Box
-            data-testid="corpus-audio-container"
-            sx={{
-              p: 1.25,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: 1,
-              bgcolor: "background.neutral",
-            }}
-          >
-            <Stack spacing={0.75}>
-              <Stack direction="row" spacing={0.75} alignItems="center">
-                <Iconify icon="solar:volume-loud-linear" width={16} />
-                <Typography variant="caption" color="text.secondary" fontWeight={600}>
-                  Audio input
-                </Typography>
-              </Stack>
-              <Box
-                component="audio"
-                controls
-                src={mediaUrl}
-                data-testid="corpus-episode-audio"
-                sx={{ width: "100%" }}
-              />
-              {caption && (
-                <Typography variant="caption" color="text.secondary">
-                  {caption}
-                </Typography>
-              )}
-            </Stack>
-          </Box>
-        )}
-
-        {mediaUrl && mediaKind !== "audio" && (
-          <Box
-            data-testid="corpus-image-container"
-            sx={{
-              p: 1,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: 1,
-              bgcolor: "background.paper",
-            }}
-          >
-            <Stack
-              direction="row"
-              alignItems="center"
-              justifyContent="space-between"
-              sx={{ mb: 0.75 }}
-            >
-              <Typography variant="caption" color="text.secondary" fontWeight={600}>
-                {caption || "Document input"}
-              </Typography>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => setZoomed((prev) => !prev)}
-                startIcon={
-                  <Iconify
-                    icon={
-                      zoomed
-                        ? "solar:magnifier-zoom-out-linear"
-                        : "solar:magnifier-zoom-in-linear"
-                    }
-                    width={14}
-                  />
-                }
-              >
-                {zoomed ? "Reset zoom" : "Zoom in"}
-              </Button>
-            </Stack>
-            <Box
-              sx={{
-                maxHeight: zoomed ? 720 : 320,
-                overflow: "auto",
-                borderRadius: 0.5,
-                bgcolor: "background.neutral",
-              }}
-            >
-              <Box
-                component="img"
-                src={mediaUrl}
-                alt={caption || "Corpus episode document"}
-                data-testid="corpus-episode-image"
-                sx={{
-                  display: "block",
-                  width: zoomed ? "160%" : "100%",
-                  maxWidth: zoomed ? "none" : "100%",
-                  height: "auto",
-                  objectFit: "contain",
-                }}
-              />
-            </Box>
-          </Box>
-        )}
+        <CorpusEpisodeMedia corpusEpisode={corpusEpisode} />
 
         {!allowReference ? (
           <Alert

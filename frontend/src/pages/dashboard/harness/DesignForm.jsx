@@ -38,29 +38,13 @@ import { BUILD_FILES_ACCEPT } from "src/sections/simulate/environments/buildDraw
 import { suggestedNameOf } from "src/sections/simulate/environments/design/design";
 import { errorMessage } from "./harnessShared";
 import {
+  DESIGN_MODALITIES,
+  SPECIALIZED_DESIGN_MODALITIES,
+} from "src/sections/simulate/environments/agentTypes";
+import {
   classifyErrorReason,
   trackBuildSubmitted,
 } from "src/sections/simulate/environments/buildDrawer/buildTelemetry";
-
-const MODALITIES = [
-  { value: "chat", label: "Chat" },
-  { value: "voice", label: "Voice" },
-  { value: "ocr_document", label: "OCR & Documents" },
-  { value: "speech_asr", label: "Speech & ASR" },
-  { value: "multimodal_vqa", label: "Multimodal & Charts" },
-  { value: "procedural_sim", label: "Procedural Sim" },
-];
-
-const SPECIALIZED_MODALITIES = new Set([
-  "ocr_document",
-  "speech_asr",
-  "multimodal_vqa",
-  "procedural_sim",
-]);
-
-const SCRATCH_MODALITY_OPTIONS = MODALITIES.filter((item) =>
-  SPECIALIZED_MODALITIES.has(item.value),
-);
 
 // The design request (environment-releases.md §7.9): requirements, and optionally a root release
 // to customize and the person's documents. The harness asks for anything else it needs.
@@ -219,7 +203,7 @@ export default function DesignForm({
           inputProps={{ "data-testid": "scratch-modality-input" }}
         >
           <MenuItem value="">Auto (chat or voice)</MenuItem>
-          {SCRATCH_MODALITY_OPTIONS.map((item) => (
+          {SPECIALIZED_DESIGN_MODALITIES.map((item) => (
             <MenuItem key={item.value} value={item.value}>
               {item.label}
             </MenuItem>
@@ -319,7 +303,7 @@ export default function DesignForm({
         value={modality}
         onChange={(event) => setModality(event.target.value)}
       >
-        {MODALITIES.map((item) => (
+        {DESIGN_MODALITIES.map((item) => (
           <MenuItem key={item.value} value={item.value}>
             {item.label}
           </MenuItem>

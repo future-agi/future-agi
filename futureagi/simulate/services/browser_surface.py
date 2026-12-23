@@ -2395,31 +2395,68 @@ def _resolve_materialized_scenario_corpus_episode(
         episode["caption"] = caption
 
     # Project verifier score & pass status from harness_evaluations (never ground truth).
+    # Ingestion emits sub-goal checkpoints before verifier metrics, so resolve in two passes:
+    # 1. verifier_id + score from the first metric eval (falling back to checkpoint only if
+    #    no metric exists);
+    # 2. passed from the checkpoint matching verifier_id -> harness_outcome_status -> first
+    #    checkpoint.
     raw_evals = meta.get("harness_evaluations")
-    if isinstance(raw_evals, list):
-        for ev in raw_evals:
-            if not isinstance(ev, Mapping):
-                continue
-            ev_kind = str(ev.get("kind") or "").strip().lower()
-            ev_name = _non_empty_text(ev.get("name"))
-            if ev_kind == "metric" and ev.get("score") is not None:
-                score_val = _finite_float_or_none(ev.get("score"))
-                if score_val is not None and "score" not in episode:
-                    episode["score"] = score_val
-                if ev_name and "verifier_id" not in episode:
-                    episode["verifier_id"] = re.sub(r"_score$", "", ev_name)
-            elif ev_kind == "checkpoint" and isinstance(ev.get("passed"), bool):
-                if "passed" not in episode:
-                    episode["passed"] = ev["passed"]
-                if ev_name and "verifier_id" not in episode:
-                    episode["verifier_id"] = ev_name
+    eval_items = (
+        [ev for ev in raw_evals if isinstance(ev, Mapping)]
+        if isinstance(raw_evals, list)
+        else []
+    )
+    metric_verifier_id: str | None = None
+    for ev in eval_items:
+        ev_kind = str(ev.get("kind") or "").strip().lower()
+        if ev_kind != "metric":
+            continue
+        ev_name = _non_empty_text(ev.get("name"))
+        if ev.get("score") is not None:
+            score_val = _finite_float_or_none(ev.get("score"))
+            if score_val is not None and "score" not in episode:
+                episode["score"] = score_val
+        if ev_name and metric_verifier_id is None:
+            metric_verifier_id = re.sub(r"_score$", "", ev_name) or ev_name
 
-    if "passed" not in episode:
+    first_checkpoint_name: str | None = None
+    first_checkpoint_passed: bool | None = None
+    matching_checkpoint_passed: bool | None = None
+    for ev in eval_items:
+        ev_kind = str(ev.get("kind") or "").strip().lower()
+        if ev_kind != "checkpoint" or not isinstance(ev.get("passed"), bool):
+            continue
+        ev_name = _non_empty_text(ev.get("name"))
+        if first_checkpoint_passed is None:
+            first_checkpoint_passed = ev["passed"]
+        if first_checkpoint_name is None and ev_name:
+            first_checkpoint_name = ev_name
+        if (
+            metric_verifier_id is not None
+            and matching_checkpoint_passed is None
+            and ev_name
+            and (
+                ev_name == metric_verifier_id
+                or re.sub(r"_score$", "", ev_name) == metric_verifier_id
+            )
+        ):
+            matching_checkpoint_passed = ev["passed"]
+
+    if metric_verifier_id:
+        episode["verifier_id"] = metric_verifier_id
+    elif first_checkpoint_name:
+        episode["verifier_id"] = first_checkpoint_name
+
+    if matching_checkpoint_passed is not None:
+        episode["passed"] = matching_checkpoint_passed
+    else:
         outcome = str(meta.get("harness_outcome_status") or "").strip().lower()
         if outcome in {"passed", "pass"}:
             episode["passed"] = True
         elif outcome in {"failed", "fail", "error"}:
             episode["passed"] = False
+        elif first_checkpoint_passed is not None:
+            episode["passed"] = first_checkpoint_passed
 
     return episode
 

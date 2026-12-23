@@ -1955,9 +1955,11 @@ def create_hosted_agent_composition(
     model: str,
     idempotency_key: str,
     parallelism: int | None = None,
+    onto: uuid.UUID | str | None = None,
 ) -> HostedHarnessJob:
     """Our own agent (a new text agent definition and version holding its spec) composed with
-    `suite` through the binding the platform builds for it."""
+    `suite` through the binding the platform builds for it. When `onto` is supplied, attaches
+    in place onto that finished Build from scratch environment instead of creating a new row."""
     config = {"name": name, "instructions": instructions, "model": model}
     # The expanded job payload holds generated IDs and can change after a suite edit.
     # Compare the submitted request instead, before creating an agent or version.
@@ -1967,11 +1969,13 @@ def create_hosted_agent_composition(
         idempotency_lock_name,
     )
 
+    onto_id = str(onto) if onto is not None else None
     request = {
         "connector": HOSTED_AGENT,
         "suite_id": str(suite.id),
         "config": config,
         "parallelism": parallelism,
+        **({"environment_id": onto_id} if onto_id is not None else {}),
     }
     request_digest = canonical_digest(request)
     advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
@@ -1985,6 +1989,25 @@ def create_hosted_agent_composition(
     )
     if existing is not None:
         return existing
+    if onto_id is not None:
+        target_row = (
+            HostedHarnessJob._base_manager.select_for_update()
+            .filter(id=onto_id, organization=organization, deleted=False)
+            .first()
+        )
+        if target_row is None:
+            raise _error("environment_not_found", "environment not found", 404)
+        recorded = ((target_row.payload or {}).get("metadata") or {}).get(
+            "hosted_agent_idempotency"
+        )
+        if isinstance(recorded, Mapping) and recorded.get("key") == idempotency_key:
+            if recorded.get("request_digest") != request_digest:
+                raise _error(
+                    "idempotency_conflict",
+                    "the idempotency key was already used for a different request",
+                    409,
+                )
+            return target_row
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
     _refuse_corpus_composition(suite)
@@ -2007,7 +2030,7 @@ def create_hosted_agent_composition(
         agent_version=version, digest=canonical_digest(config), document=config
     )
     chain = _chain(suite)
-    return create_composition(
+    job = create_composition(
         organization,
         workspace,
         suite=suite,
@@ -2017,6 +2040,7 @@ def create_hosted_agent_composition(
         idempotency_key=idempotency_key,
         parallelism=parallelism,
         request_digest=request_digest,
+        onto=onto_id,
         binding=hosted_agent_binding(version, config, chain[-1].digest),
         # It calls the environment's tools by their own names (attached servers' tools too).
         alignment={
@@ -2032,6 +2056,17 @@ def create_hosted_agent_composition(
             "conflicts": [],
         },
     )
+    if onto_id is not None:
+        payload = dict(job.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        metadata["hosted_agent_idempotency"] = {
+            "key": idempotency_key,
+            "request_digest": request_digest,
+        }
+        payload["metadata"] = metadata
+        job.payload = payload
+        job.save(update_fields=["payload", "updated_at"])
+    return job
 
 
 # --- run manifests ---------------------------------------------------------------------------------
@@ -3966,11 +4001,15 @@ def designer_agent() -> dict[str, Any]:
 
 
 def copy_modality(environment: HarnessEnvironmentRelease) -> str:
-    """The copy's channel is its ready world's: voice when the catalogue says so, else chat."""
-    catalogue = ((environment.manifest or {}).get("metadata") or {}).get(
-        "catalogue"
-    ) or {}
-    return "voice" if catalogue.get("channel") == "voice" else "chat"
+    """The copy's channel is its ready world's: synthetic modalities and voice pass through, else chat."""
+    metadata = (environment.manifest or {}).get("metadata") or {}
+    catalogue = metadata.get("catalogue") or {}
+    channel = str(
+        catalogue.get("channel") or metadata.get("modality") or ""
+    ).strip().lower()
+    if channel in SYNTHETIC_MODALITIES or channel == "voice":
+        return channel
+    return "chat"
 
 
 def customization_payload(

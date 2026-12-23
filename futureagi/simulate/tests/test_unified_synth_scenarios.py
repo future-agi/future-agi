@@ -1511,3 +1511,24 @@ def test_terminal_design_ensure_conversation_runtime_is_idempotent_and_preserves
     assert conversation.state == HostedHarnessConversation.State.RETIRED
     assert conversation.command_acked_through == 3
     assert leftover_cmd.state == HostedHarnessConversationMessage.State.COMPLETED
+
+
+@pytest.mark.parametrize("modality", SYNTHETIC_MODALITIES)
+def test_copy_modality_preserves_synthetic_modalities(modality: str) -> None:
+    env_from_catalogue = SimpleNamespace(
+        manifest={"metadata": {"catalogue": {"channel": modality}}}
+    )
+    assert harness_releases.copy_modality(env_from_catalogue) == modality
+
+    env_from_metadata = SimpleNamespace(
+        manifest={"metadata": {"modality": modality}}
+    )
+    assert harness_releases.copy_modality(env_from_metadata) == modality
+
+    voice_env = SimpleNamespace(
+        manifest={"metadata": {"catalogue": {"channel": "voice"}}}
+    )
+    assert harness_releases.copy_modality(voice_env) == "voice"
+
+    default_env = SimpleNamespace(manifest={"metadata": {}})
+    assert harness_releases.copy_modality(default_env) == "chat"

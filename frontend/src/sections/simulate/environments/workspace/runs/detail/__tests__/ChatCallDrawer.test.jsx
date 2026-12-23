@@ -894,3 +894,100 @@ describe("ChatCallDrawer provider, words, and tool calls", () => {
     mocks.callDetail = null;
   });
 });
+
+describe("ChatCallDrawer corpus episode inline media", () => {
+  it("renders document image media in both Replay & Actions and Transcript tabs", async () => {
+    const user = userEvent.setup();
+    mocks.callDetail = {
+      turns: [
+        { role: "customer", text: "Extract the invoice total.", at: 0 },
+        { role: "agent", text: "Total: $142.50", at: 2 },
+      ],
+      visualEvidence: {
+        surface: "corpus",
+        steps: [],
+        screenshots: [],
+        corpus_episode: {
+          media_kind: "image",
+          media_url: "https://cdn.futureagi.com/corpus/invoice-42.png",
+          caption: "Scanned invoice #42",
+          split: "test",
+          reference_redacted: true,
+          verifier_id: "ocr_cer",
+          score: 0.92,
+          passed: true,
+        },
+      },
+      trial_state: null,
+    };
+
+    render(
+      <ChatCallDrawer
+        task={{ id: "chat-call-ocr-media", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Defaults to Replay & Actions when visualEvidence is present.
+    expect(screen.getByTestId("corpus-episode-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("corpus-episode-image")).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/corpus/invoice-42.png",
+    );
+
+    // Switch to Transcript tab: inline media preview must render above transcript too.
+    await user.click(screen.getByRole("tab", { name: "Transcript" }));
+    expect(screen.getByTestId("transcript-corpus-media")).toBeInTheDocument();
+    expect(screen.getByTestId("corpus-episode-image")).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/corpus/invoice-42.png",
+    );
+    expect(screen.getByText("Total: $142.50")).toBeInTheDocument();
+    mocks.callDetail = null;
+  });
+
+  it("renders playable WAV audio in both Replay & Actions and Transcript tabs", async () => {
+    const user = userEvent.setup();
+    mocks.callDetail = {
+      turns: [{ role: "agent", text: "Order status confirmed.", at: 1 }],
+      visualEvidence: {
+        surface: "corpus",
+        steps: [],
+        screenshots: [],
+        corpus_episode: {
+          media_kind: "audio",
+          media_url: "https://cdn.futureagi.com/corpus/clip-7.wav",
+          caption: "Hinglish clip #7",
+          split: "test",
+          reference_redacted: true,
+          verifier_id: "asr_error_rate",
+          score: 0.89,
+          passed: true,
+        },
+      },
+      trial_state: null,
+    };
+
+    render(
+      <ChatCallDrawer
+        task={{ id: "chat-call-asr-media", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("corpus-episode-audio")).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/corpus/clip-7.wav",
+    );
+
+    await user.click(screen.getByRole("tab", { name: "Transcript" }));
+    expect(screen.getByTestId("transcript-corpus-media")).toBeInTheDocument();
+    const audio = screen.getByTestId("corpus-episode-audio");
+    expect(audio).toHaveAttribute("controls");
+    expect(audio).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/corpus/clip-7.wav",
+    );
+    mocks.callDetail = null;
+  });
+});

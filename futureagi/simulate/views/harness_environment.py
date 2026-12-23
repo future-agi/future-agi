@@ -1977,7 +1977,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         """Bounded per-run trial outcomes for one scenario, newest first."""
         from simulate.selectors.harness_scenario_runs import scenario_run_history
 
-        job = self._job(request, pk)
+        job = self._job(request, pk, designs=True)
         if job is None:
             return self._not_found()
         # A coding agent's held-back case reads as one the environment does not have.

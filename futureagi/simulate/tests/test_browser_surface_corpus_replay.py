@@ -435,3 +435,119 @@ def test_build_visual_evidence_resolves_media_artifact_id_for_image_and_audio(
     assert direct_key_sanitized["reference_redacted"] is True
     assert "reference" not in direct_key_sanitized
     assert img_key in signed_calls and wav_key in signed_calls
+
+
+@pytest.mark.django_db
+def test_materialized_scenario_verifier_and_passed_precedence_not_hijacked_by_sub_goals(
+    organization, monkeypatch
+) -> None:
+    """Sub-goal checkpoints emitted before a verifier metric must NEVER hijack verifier_id or passed."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models.hosted_harness import (
+        HostedHarnessArtifact,
+        HostedHarnessJob,
+        HostedHarnessScenario,
+    )
+
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        run_id=uuid4(),
+        idempotency_key=f"precedence-{uuid4().hex}",
+        request_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        schema_version="futureagi.harness-job.v1",
+        payload={"metadata": {}},
+        seed=7,
+        scenario_count=1,
+        artifact_level="traces-and-recordings",
+        max_artifact_bytes=10 * 1024 * 1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+    )
+    img_sha = "e" * 64
+    img_key = f"harness-trial-media/{organization.id}/{job.id}/{img_sha}"
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=job,
+        sha256=img_sha,
+        kind="scenario_image",
+        size=1024,
+        content_type="image/png",
+        object_key=img_key,
+        scenario_key="test.invoice.42",
+    )
+    HostedHarnessScenario.no_workspace_objects.create(
+        job=job,
+        scenario_key="test.invoice.42",
+        name="Scanned invoice #42",
+        media_kind="image",
+        media_artifact_id=f"sha256:{img_sha}",
+        split="test",
+    )
+    monkeypatch.setattr(
+        hosted_harness_ingestion,
+        "artifact_read_url",
+        lambda object_key, **_kwargs: f"https://minio.local/presigned/{object_key}?sig=ok",
+    )
+
+    # 1. Sub-goal checkpoint (passed=True) listed BEFORE verifier metric (score=0.35),
+    #    overall harness_outcome_status="failed": verifier_id must be "ocr_cer" and passed=False.
+    subgoal_before_metric = SimpleNamespace(
+        _state=object(),
+        id=uuid4(),
+        hosted_harness_execution=SimpleNamespace(job_id=job.id),
+        call_metadata={
+            "harness_scenario_key": "test.invoice.42",
+            "harness_outcome_status": "failed",
+            "harness_evaluations": [
+                {"kind": "checkpoint", "name": "sub_goal_extract_totals", "passed": True},
+                {"kind": "metric", "name": "ocr_cer_score", "score": 0.35},
+            ],
+        },
+    )
+    ev1 = build_visual_evidence(subgoal_before_metric)
+    assert ev1 is not None
+    ce1 = ev1["corpus_episode"]
+    assert ce1["verifier_id"] == "ocr_cer"
+    assert ce1["score"] == pytest.approx(0.35)
+    assert ce1["passed"] is False
+
+    # 2. Matching verifier checkpoint wins over earlier sub-goal AND harness_outcome_status.
+    matching_checkpoint_call = SimpleNamespace(
+        _state=object(),
+        id=uuid4(),
+        hosted_harness_execution=SimpleNamespace(job_id=job.id),
+        call_metadata={
+            "harness_scenario_key": "test.invoice.42",
+            "harness_outcome_status": "failed",
+            "harness_evaluations": [
+                {"kind": "checkpoint", "name": "sub_goal_format", "passed": False},
+                {"kind": "checkpoint", "name": "asr_error_rate", "passed": True},
+                {"kind": "metric", "name": "asr_error_rate_score", "score": 0.94},
+            ],
+        },
+    )
+    ev2 = build_visual_evidence(matching_checkpoint_call)
+    assert ev2 is not None
+    ce2 = ev2["corpus_episode"]
+    assert ce2["verifier_id"] == "asr_error_rate"
+    assert ce2["score"] == pytest.approx(0.94)
+    assert ce2["passed"] is True
+
+    # 3. When no metric exists and outcome status is absent, fall back to first checkpoint.
+    checkpoint_only_call = SimpleNamespace(
+        _state=object(),
+        id=uuid4(),
+        hosted_harness_execution=SimpleNamespace(job_id=job.id),
+        call_metadata={
+            "harness_scenario_key": "test.invoice.42",
+            "harness_evaluations": [
+                {"kind": "checkpoint", "name": "only_check", "passed": True},
+            ],
+        },
+    )
+    ev3 = build_visual_evidence(checkpoint_only_call)
+    assert ev3 is not None
+    ce3 = ev3["corpus_episode"]
+    assert ce3["verifier_id"] == "only_check"
+    assert ce3["passed"] is True
