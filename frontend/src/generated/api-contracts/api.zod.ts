@@ -202547,6 +202547,12 @@ export const TracerTraceGetTraceExportDataQueryParams = zod.object({
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
     ),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .optional()
+    .describe(
+      "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+    ),
 });
 
 export const TracerTraceGetTraceExportDataResponse = zod.string();

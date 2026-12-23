@@ -156620,6 +156620,18 @@
                         "description": "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "simulation_filter",
+                        "in": "query",
+                        "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "exclude",
+                            "include",
+                            "only"
+                        ]
                     }
                 ],
                 "responses": {

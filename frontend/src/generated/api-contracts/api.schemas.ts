@@ -108275,7 +108275,20 @@ export type TracerTraceGetTraceExportDataParams = {
    * JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.
    */
   attribute_keys?: string;
+  /**
+   * Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.
+   */
+  simulation_filter?: TracerTraceGetTraceExportDataSimulationFilter;
 };
+
+export type TracerTraceGetTraceExportDataSimulationFilter =
+  (typeof TracerTraceGetTraceExportDataSimulationFilter)[keyof typeof TracerTraceGetTraceExportDataSimulationFilter];
+
+export const TracerTraceGetTraceExportDataSimulationFilter = {
+  exclude: "exclude",
+  include: "include",
+  only: "only",
+} as const;
 
 export type TracerTraceGetTraceIdByIndexParams = {
   /**
