@@ -247,6 +247,8 @@ fired; `fired_at` has the time. **What to do:** nothing.
 - A reply larger than the limit is served and not stored.
 - The semantic `memory` backend has a limit of its own with the same default,
   `cache.semantic.max_size_bytes` (`AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES`).
+  In a container under 1 GiB with both caches on, set both limits lower than the
+  default.
 
 Proof: `TestMemoryStoresEvictByBytes`,
 `TestMemoryStoresSkipAReplyLargerThanTheLimit`,
