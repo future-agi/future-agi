@@ -81,10 +81,10 @@ def ensure_workspace_after_save(sender, instance, created, **kwargs):
     """
     if kwargs.get("update_fields"):
         return
-    # AgentccAPIKey binds thread-local organization/workspace context prior to
-    # INSERT in AgentccAPIKey.save(); its ownership scope is immutable after
-    # creation, so post-save backfill must never mutate an existing key.
-    if getattr(instance._meta, "label_lower", "") == "agentcc.agentccapikey":
+    # AgentccAPIKey (app_label="prism") binds thread-local organization/workspace
+    # context prior to INSERT in AgentccAPIKey.save(); its ownership scope is
+    # immutable after creation, so post-save backfill must never mutate a key.
+    if getattr(instance._meta, "label_lower", "") == "prism.agentccapikey":
         return
 
     needs_workspace = (

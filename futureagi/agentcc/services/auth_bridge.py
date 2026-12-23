@@ -473,6 +473,7 @@ def provision_key(
 
             # Never store a new key over another key's row. A row for this same key
             # can exist: a Sync that raced this create stores it without a hash.
+            raced_without_hash = False
             for existing in AgentccAPIKey.no_workspace_objects.filter(
                 gateway_key_id=result["id"]
             ):
@@ -486,6 +487,8 @@ def provision_key(
                         "belongs to another API key; the new key was discarded. "
                         "Upgrade the gateway so it issues unique key ids, then try again."
                     )
+                if not existing.key_hash:
+                    raced_without_hash = True
 
             stored_metadata = dict(gw_metadata)
             if cleaned_allowed_ips:
@@ -521,38 +524,29 @@ def provision_key(
                 # Key metadata can set an expiry too: store the gateway's.
                 "expires_at": expires_at or _gateway_expires_at(result),
             }
-            raced_row = (
-                AgentccAPIKey.no_workspace_objects.select_for_update()
-                .filter(gateway_key_id=result["id"])
-                .first()
+            create_fields: dict[str, Any] = {
+                "user": user,
+                "organization": org,
+                "workspace": None,
+                **non_ownership_fields,
+            }
+            api_key, created = AgentccAPIKey.no_workspace_objects.update_or_create(
+                gateway_key_id=result["id"],
+                defaults=non_ownership_fields,
+                create_defaults=create_fields,
             )
-            if raced_row is None:
-                create_fields: dict[str, Any] = {
-                    "gateway_key_id": result["id"],
-                    "user": user,
-                    "organization": org,
-                    "workspace": None,
-                    **non_ownership_fields,
-                }
-                api_key = AgentccAPIKey.no_workspace_objects.create(**create_fields)
-            else:
+            if (
+                not created
+                and raced_without_hash
+                and api_key.user_id is None
+                and user is not None
+            ):
                 # Complete a row that a racing sync stored without key_hash/user,
                 # preserving its established organization and workspace scope.
-                if (
-                    raced_row.user_id is None
-                    and user is not None
-                    and not raced_row.key_hash
-                ):
-                    AgentccAPIKey.no_workspace_objects.filter(
-                        pk=raced_row.pk, user__isnull=True, key_hash=""
-                    ).update(user=user)
-                    raced_row.user = user
-                for field_name, field_value in non_ownership_fields.items():
-                    setattr(raced_row, field_name, field_value)
-                raced_row.save(
-                    update_fields=[*non_ownership_fields.keys(), "updated_at"]
-                )
-                api_key = raced_row
+                AgentccAPIKey.no_workspace_objects.filter(
+                    pk=api_key.pk, user__isnull=True
+                ).update(user=user)
+                api_key.user = user
         # A workspace delete revokes its keys, deactivates the workspace, then
         # revokes keys stored before that pass. This check runs after the row is
         # stored, so a key the last pass did not see finds the workspace

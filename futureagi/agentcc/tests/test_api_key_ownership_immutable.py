@@ -15,7 +15,7 @@ from agentcc.models.api_key_ownership import ApiKeyOwnershipImmutableError
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
-    set_current_workspace,
+    set_workspace_context,
 )
 
 pytestmark = pytest.mark.django_db
@@ -151,7 +151,7 @@ class TestAgentccAPIKeyOwnershipImmutability:
             name=f"immut-ctx-b-{uuid.uuid4().hex[:8]}", organization=org
         )
         try:
-            set_current_workspace(ws_a)
+            set_workspace_context(workspace=ws_a)
             key = _make_key(org, workspace=None, user=user)
             key.refresh_from_db()
             assert key.workspace_id == ws_a.pk
@@ -177,7 +177,7 @@ class TestAgentccAPIKeyOwnershipImmutability:
             key = _make_key(org, workspace=None, user=user)
             assert key.workspace_id is None
 
-            set_current_workspace(ws_a)
+            set_workspace_context(workspace=ws_a)
             key.name = "Updated org-wide key"
             key.save()
 
@@ -191,7 +191,7 @@ class TestAgentccAPIKeyOwnershipImmutability:
         _, ws_a, _ = _make_org_ws_user("immut-xorg-a")
         org_b, _, user_b = _make_org_ws_user("immut-xorg-b")
         try:
-            set_current_workspace(ws_a)
+            set_workspace_context(workspace=ws_a)
             key = _make_key(org_b, workspace=None, user=user_b)
             key.refresh_from_db()
             assert key.organization_id == org_b.pk
