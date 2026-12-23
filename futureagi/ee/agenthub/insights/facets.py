@@ -403,9 +403,20 @@ _SPEAKERS = {
 }
 
 
+def _said(content: str) -> list[tuple[str, int, int]]:
+    """The lines of a unit's text in order: who each is from ("user",
+    "agent", "tool", or "" for none of them), and where it starts and ends."""
+    said, at = [], 0
+    for line in content.split("\n"):
+        match = _SPEAKER.match(line)
+        who = _SPEAKERS[match.group(1)] if match else ""
+        said.append((who, at, at + len(line)))
+        at += len(line) + 1
+    return said
+
+
 def _speaker(content: str, offset: int) -> str:
-    match = _SPEAKER.match(content, content.rfind("\n", 0, offset) + 1)
-    return _SPEAKERS[match.group(1)] if match else ""
+    return next(who for who, start, end in _said(content) if start <= offset <= end)
 
 
 def _may_hide_source(content: str) -> bool:
@@ -414,7 +425,7 @@ def _may_hide_source(content: str) -> bool:
     not visible."""
     if NOTE.search(content):
         return True
-    return any(_speaker(line, 0) == "tool" for line in content.split("\n"))
+    return any(who == "tool" for who, _, _ in _said(content))
 
 
 def _user_replied(content: str, showing: list[dict]) -> bool:
@@ -469,22 +480,25 @@ def _not_counted(facets: dict, reason: str) -> None:
     )
 
 
-# A failure worded as a message being too little: stopping early, leaving
-# something out, giving fewer than asked. Only a message shown whole can show
-# that.
-_TOO_LITTLE = re.compile(
+# A failure worded as a message ending early or holding less than asked. Only a
+# message shown whole can show that.
+_TOO_SHORT = re.compile(
     r"\b(?:truncat\w*|cut(?:s|ting)?[- ]?(?:off|short|it off|it short)"
     r"|incomplet\w*|unfinished|partial\w*|abrupt\w*|partway"
     r"|mid[- ]?(?:sentence|word|line|list|code|step|way|answer|thought)"
     r"|(?:stop|end|broke|breaks?)\w* (?:off|before|short|early|in the middle|at)"
-    r"|omit\w*|omission|left out|leav\w+ out|missing|miss(?:es|ed)|skip\w*"
     r"|fewer|short of|too short|shorter|without (?:the|any|a) (?:rest|remaining)"
     r"|(?:only|just) (?:\w+ ){0,3}(?:\d+|one|two|three|four|five|six|seven"
     r"|eight|nine|ten|part|half|some)\b"
     r"|\d+ (?:out )?of (?:\w+ ){0,3}\d+)"
-    r"|(?:\bnever|\bnot|n't) (?:\w+ )?(?:finish|complet|includ|cover|reach"
-    r"|provid|deliver|suppl|contain|give|gave|list|writ|explain|answer|address"
-    r"|mention|show|describ)",
+    r"|(?:\bnever|\bnot|n't) (?:\w+ )?(?:finish|complet|reach)",
+    re.IGNORECASE,
+)
+# One worded as something not being in it, which may be in the part not shown.
+_LEFT_OUT = re.compile(
+    r"\b(?:omit\w*|omission|left out|leav\w+ out|missing|skip\w*)"
+    r"|(?:\bnever|\bnot|n't) (?:\w+ )?(?:includ|cover|provid|deliver|suppl"
+    r"|contain|give|gave|list|writ|explain|answer|address|mention|show|describ)",
     re.IGNORECASE,
 )
 
@@ -495,31 +509,34 @@ _TOO_LITTLE = re.compile(
 _ASKED = re.compile(r"\bwhen (?:the )?(?:user|customer|asked)\b[^,;.]*", re.IGNORECASE)
 
 
-def _line_at(content: str, offset: int) -> str:
-    end = content.find("\n", offset)
-    return content[content.rfind("\n", 0, offset) + 1 : end if end >= 0 else None]
-
-
-def _judges_unseen(facets: dict, content: str, showing: list[dict]) -> bool:
+def _judges_unseen(facets: dict, basis: str, content: str, showing: list[dict]) -> bool:
     """Whether the failure says a message held too little when this analysis
-    itself left part of that message out: the agent's messages its quotes come
-    from, or, with none quoted, any the agent sent."""
-    went_wrong = [
+    itself left part of that message out: each of the agent's messages its
+    quotes come from, or, with none quoted, its answers to what is. A mistake
+    the reading calls plainly wrong or contradicted is in the part shown, so
+    there only words about the message's end or amount count; and what the user
+    wrote after such a message stands, since they had all of it."""
+    went_wrong = "\n".join(
         _ASKED.sub("", facets[key]) for key in ("lens_answer", "failure_mode")
-    ]
-    if not any(_TOO_LITTLE.search(words) for words in went_wrong):
-        return False
-    quoted = [
-        _line_at(content, e["start"])
-        for e in showing
-        if _speaker(content, e["start"]) == "agent"
-    ]
-    if quoted:
-        return all(CUT_NOTE.search(line) for line in quoted)
-    return any(
-        CUT_NOTE.search(line) and _speaker(line, 0) == "agent"
-        for line in content.split("\n")
     )
+    in_part_shown = basis in ("wrong", "contradicted")
+    if not _TOO_SHORT.search(went_wrong) and (
+        in_part_shown or not _LEFT_OUT.search(went_wrong)
+    ):
+        return False
+    said = _said(content)
+    quoted = [
+        next(n for n, (_, start, end) in enumerate(said) if start <= e["start"] <= end)
+        for e in showing
+    ]
+    agent = [n for n, (who, _, _) in enumerate(said) if who == "agent"]
+    judged = [n for n in quoted if n in agent]
+    if not judged:
+        answers = (next((a for a in agent if a > n), None) for n in quoted)
+        judged = [n for n in answers if n is not None]
+    if not judged or not all(CUT_NOTE.search(content, *said[n][1:]) for n in judged):
+        return False
+    return not any(said[n][0] == "user" and n > min(judged) for n in quoted)
 
 
 def backed(facets: dict, raw: dict, content: str, key: str) -> dict:
@@ -552,7 +569,7 @@ def backed(facets: dict, raw: dict, content: str, key: str) -> dict:
             reason = "no_quote"
         elif not _contradicted(basis, claim, content, showing):
             reason = "no_contradiction"
-        elif _judges_unseen(facets, content, showing):
+        elif _judges_unseen(facets, basis, content, showing):
             reason = "not_seen_whole"
     facets["failure_basis"] = (
         basis if facets["failure_present"] and basis in FAILURE_BASES else "none"

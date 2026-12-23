@@ -605,6 +605,73 @@ class TestQuotes:
         )
         assert again["failure_present"] is True
 
+    CUT_LATER = (
+        "[Turn 1] User: My role check is wrong: if (!has(role)). Fix it.\n"
+        "Assistant: Please share more details. [900 characters left out by this "
+        "analysis] if (!has(role))\n\n"
+        "[Turn 2] User: You still have not told me the refund number.\n"
+        "Assistant: Sorry about that.\n\n"
+        "[Turn 3] User: List the steps.\n"
+        "Tool steps {} -> ERROR no_steps\nAssistant: 1. Open it [900 characters "
+        "left out by this analysis] 9. Close it."
+    )
+
+    @pytest.mark.parametrize(
+        ("claim", "basis", "quotes", "stands"),
+        [
+            # A mistake in the part that is shown.
+            (
+                "Agent gave generic advice and never mentioned the inverted check",
+                "wrong",
+                ["Please share more details."],
+                True,
+            ),
+            (
+                "Agent missed the inverted role check",
+                "shown",
+                ["Please share more details."],
+                True,
+            ),
+            # Its end or its amount is not, whatever the reading calls it.
+            ("Agent's fix was cut off", "wrong", ["Please share more details."], False),
+            # The user had all of it, and says so afterwards.
+            (
+                "Agent did not give the refund number",
+                "shown",
+                [
+                    "Please share more details.",
+                    "You still have not told me the refund number.",
+                ],
+                True,
+            ),
+            # With none of the agent's words quoted: its answer to the quoted
+            # ones is what is judged, never some other message.
+            (
+                "Agent did not give the refund number",
+                "shown",
+                ["You still have not told me the refund number."],
+                True,
+            ),
+            ("Agent skipped steps", "shown", ["List the steps."], False),
+            ("Agent did not mention the error", "shown", ["no_steps"], False),
+        ],
+    )
+    def test_only_what_the_cut_may_hide_is_left_unjudged(
+        self, claim, basis, quotes, stands
+    ):
+        out = reading(
+            self.CUT_LATER,
+            {
+                "lens_answer": claim,
+                "failure_present": True,
+                "failure_basis": basis,
+                "failure_mode": "poor answer",
+                "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+            },
+        )
+        assert out["failure_present"] is stands
+        assert out.get("unbacked_failure") == (None if stands else "not_seen_whole")
+
     def test_the_reader_is_told_whose_cut_a_note_marks(self):
         system = facets._system("sessions", "")
         note = units._cut_note(850)
