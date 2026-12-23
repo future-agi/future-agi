@@ -142,7 +142,7 @@ Proof: `TestOpenAIModelsCostTheListedPrice`,
 prompts, with its own OpenAI key. Its recorded cost goes up, and that cost
 counts toward its budgets. Platform features that bill from the cost the
 gateway reports, such as the agent evaluator and Falcon chat, follow the new
-price. So does an organization that uses `gpt-6.2-astra` in the platform.
+price. An organization that uses `gpt-6.2-astra` in the platform also pays more.
 **What to do:** check the limit of a budget that covers these models.
 
 ### A config rollback reaches the gateway
