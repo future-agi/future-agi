@@ -30,6 +30,8 @@ def _make_org_project(suffix: str):
         organization=org,
         workspace=ws,
         user=user,
+        model_type="Numeric",
+        trace_type="observe",
     )
     return org, ws, user, project
 
