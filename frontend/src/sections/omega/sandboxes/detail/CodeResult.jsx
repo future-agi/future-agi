@@ -62,8 +62,8 @@ CodeText.propTypes = {
 const PICTURE = PropTypes.shape({
   src: PropTypes.string.isRequired,
   extension: PropTypes.string.isRequired,
-  // Too much to draw in the page: only the download is offered.
-  large: PropTypes.bool,
+  // Why the page only offers the download: "large", "unknown" or false.
+  notDrawn: PropTypes.oneOf([false, "large", "unknown"]),
 });
 
 function DownloadPicture({ image, name }) {
@@ -88,13 +88,38 @@ DownloadPicture.propTypes = {
   name: PropTypes.string.isRequired,
 };
 
+/** A long line of text wraps; the columns of a table stay in line. */
+function TextResult({ text, isTable = false }) {
+  return (
+    <CodeText
+      testId="code-cell-result"
+      sx={
+        isTable
+          ? undefined
+          : { whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
+      }
+    >
+      {text}
+    </CodeText>
+  );
+}
+
+TextResult.propTypes = {
+  text: PropTypes.string.isRequired,
+  isTable: PropTypes.bool,
+};
+
 function ResultImage({ image, text, name }) {
   const [broken, setBroken] = useState(false);
   if (broken) {
     return (
-      <Typography typography="s2" color="text.secondary">
-        This picture can&apos;t be shown. {text}
-      </Typography>
+      <>
+        {text && <TextResult text={text} />}
+        <Typography typography="s2" color="text.secondary">
+          Your browser can&apos;t show this picture. Download it to look at it.
+        </Typography>
+        <DownloadPicture image={image} name={name} />
+      </>
     );
   }
   return (
@@ -199,7 +224,7 @@ ResultTable.propTypes = {
 function CodeResult({ result, name }) {
   const { image, table, text, note } = result;
   const [asText, setAsText] = useState(false);
-  const drawn = image && !image.large;
+  const drawn = image && !image.notDrawn;
   // The text form has every row, unless it is only the name of an object.
   const hasMoreRows =
     table?.more > 0 && text.split("\n").length > table.rows.length;
@@ -208,7 +233,7 @@ function CodeResult({ result, name }) {
       {drawn && <ResultImage image={image} text={text} name={name} />}
       {!drawn && table && !asText && <ResultTable table={table} />}
       {!drawn && (!table || asText) && text && (
-        <CodeText testId="code-cell-result">{text}</CodeText>
+        <TextResult text={text} isTable={Boolean(table)} />
       )}
       {hasMoreRows && (
         <Button
@@ -226,7 +251,7 @@ function CodeResult({ result, name }) {
           {note}
         </Typography>
       )}
-      {image?.large && <DownloadPicture image={image} name={name} />}
+      {image?.notDrawn && <DownloadPicture image={image} name={name} />}
     </>
   );
 }

@@ -29,12 +29,14 @@ function picture(result) {
       };
   }
   // As an image source an SVG can't run scripts or load anything.
-  if (filled(result.svg))
+  if (filled(result.svg)) {
+    const parts = drawnParts(result.svg);
     return {
       src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(result.svg)}`,
       extension: "svg",
-      large: drawnParts(result.svg) > MOST_PARTS,
+      notDrawn: parts === null ? "unknown" : parts > MOST_PARTS && "large",
     };
+  }
   return null;
 }
 
@@ -43,7 +45,8 @@ export function tableOf(html) {
   if (!filled(html)) return null;
   // A parsed document is inert: no script runs and nothing is loaded.
   const { body } = new DOMParser().parseFromString(html, "text/html");
-  for (const style of body.querySelectorAll("style")) style.remove();
+  for (const hidden of body.querySelectorAll("style, script, template"))
+    hidden.remove();
   const tables = body.querySelectorAll("table");
   if (tables.length !== 1) return null;
   const [table] = tables;
@@ -92,8 +95,10 @@ function textOf(result) {
 
 /** What is missing and how to get it, or "". */
 function noteOf({ image, table, text, omitted }) {
-  if (image?.large)
+  if (image?.notDrawn === "large")
     return "This picture is very large, so it is not drawn here. Download it to look at it.";
+  if (image?.notDrawn)
+    return "This picture can't be drawn here. Download it to look at it.";
   if (image) return "";
   if (omitted.some((form) => PICTURES.has(form)))
     return "This picture does not fit into the output limit of the cell. Save it to a file, for example with plt.savefig, and download it from Files.";

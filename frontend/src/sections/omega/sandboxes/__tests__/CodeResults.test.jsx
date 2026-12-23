@@ -169,6 +169,52 @@ describe("the results of a Python cell", () => {
     );
   }, 60_000);
 
+  it("doesn't call a small picture large when it can't be drawn", async () => {
+    await runCell({
+      text: "<Logo>",
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><filter id="soft"/><path filter="url(#soft)"/></svg>',
+    });
+    expect(screen.queryByTestId("code-cell-image")).toBeNull();
+    expect(screen.getByText(/picture can't be drawn here/)).toBeInTheDocument();
+    expect(screen.queryByText(/large/)).toBeNull();
+    expect(screen.getByTestId("code-cell-download")).toBeInTheDocument();
+  });
+
+  it("keeps the download of a picture that the browser can't show", async () => {
+    await runCell({ text: "<Figure>", png: PNG });
+    fireEvent.error(screen.getByTestId("code-cell-image"));
+    expect(screen.queryByTestId("code-cell-image")).toBeNull();
+    expect(screen.getByTestId("code-cell-result")).toHaveTextContent(
+      "<Figure>",
+    );
+    expect(screen.getByText(/can't show this picture/)).toBeInTheDocument();
+    expect(screen.getByTestId("code-cell-download")).toHaveAttribute(
+      "href",
+      `data:image/png;base64,${PNG}`,
+    );
+  });
+
+  it("wraps a long line of text and keeps the columns of a table in line", async () => {
+    const row = "<tr><td>1</td></tr>";
+    await runCell(
+      { text: "A long answer. ".repeat(200) },
+      { text: "a  b\n".repeat(130), html: `<table>${row.repeat(130)}</table>` },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show all rows as text" }),
+    );
+    const [answer, table] = screen.getAllByTestId("code-cell-result");
+    expect(answer).toHaveStyle({ whiteSpace: "pre-wrap" });
+    expect(table).toHaveStyle({ whiteSpace: "pre" });
+  });
+
+  it("leaves out what a table cell does not show", async () => {
+    await runCell({
+      html: "<table><tr><td>day</td></tr><tr><td>Mon<script>hit = 1</script></td></tr></table>",
+    });
+    expect(screen.getByRole("cell", { name: "Mon" })).toBeVisible();
+  });
+
   it("shows a result that can't be read as its text", async () => {
     await runCell(
       { text: "<Drawing>", svg: '<svg xmlns="http://www.w3.org/2000/svg">' },
