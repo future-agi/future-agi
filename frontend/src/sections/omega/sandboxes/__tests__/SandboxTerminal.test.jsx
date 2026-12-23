@@ -1,5 +1,11 @@
 import React from "react";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeApi, renderSandboxes, sandboxView } from "./helpers";
@@ -69,7 +75,9 @@ describe("the sandbox terminal", () => {
     type("sleep 90; echo job finished");
     await last().end({ exitCode: 137, timedOut: true });
     expect(output()).toHaveTextContent("[stopped at the time limit");
-    fireEvent.mouseDown(screen.getByLabelText("Stop after"));
+    // The Code runner below it may have a limit of the same name.
+    const terminal = within(screen.getByTestId("interactive-terminal"));
+    fireEvent.mouseDown(terminal.getByLabelText("Stop after"));
     fireEvent.click(await screen.findByRole("option", { name: "5 min" }));
     type("sleep 90; echo job finished");
     expect(last().input.timeoutSeconds).toBe(300);
