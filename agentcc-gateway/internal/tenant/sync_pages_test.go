@@ -331,7 +331,7 @@ func TestOrgSync_AHungPageFailsTheLoad(t *testing.T) {
 	if saved.Timeout != orgSyncPageTimeout {
 		t.Errorf("the sync client's timeout is %v, want %v for each page", saved.Timeout, orgSyncPageTimeout)
 	}
-	syncHTTPClient = &http.Client{Timeout: 50 * time.Millisecond}
+	syncHTTPClient = &http.Client{Timeout: time.Second}
 	t.Cleanup(func() { syncHTTPClient = saved })
 	cp := newPagedControlPlane(t, 1, orgsAt(3, 2))
 	cp.before = func(n int, _ http.ResponseWriter, r *http.Request) bool {

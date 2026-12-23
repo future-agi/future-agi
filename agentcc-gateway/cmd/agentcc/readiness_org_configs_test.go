@@ -128,6 +128,10 @@ func TestReadiness_WaitsForTheOrgConfigsOfManyOrgs(t *testing.T) {
 	if status, body := g.chatAs(syncedTestKey); status != http.StatusOK {
 		t.Fatalf("/readyz answered 200 after %d org config requests, and the key of an org then got %d: %s", pages.Load(), status, body)
 	}
+	// The first request is refused, and a page holds 100 orgs.
+	if n := pages.Load(); n < 1+orgs/100 {
+		t.Errorf("the configs of %d orgs were loaded in %d requests, want pages of 100", orgs, n)
+	}
 	t.Logf("%d orgs at %v each: ready after %v and %d org config requests", orgs, perOrg, took.Round(10*time.Millisecond), pages.Load())
 }
 
