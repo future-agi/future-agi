@@ -97,7 +97,10 @@ async function tabTo(user, target) {
 }
 
 beforeEach(() => vi.stubEnv("VITE_OMEGA_CONSOLE", "1"));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe("Review page with no Hub checker running", () => {
   it.each(["in_review", "check_error"])(
@@ -128,7 +131,37 @@ describe("Review page with no Hub checker running", () => {
 });
 
 describe("Review page while the Hub checker this server is set up for is silent", () => {
-  afterEach(() => vi.useRealTimers());
+  it("keeps a half-written decision when the server does not answer for a while", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let down = false;
+    serveReview("in_review", CHECKER, [
+      [
+        "get",
+        REVIEW,
+        () => {
+          if (down) throw { statusCode: 503 };
+          return { ...reviewRow("in_review"), checkerRunning: false };
+        },
+      ],
+    ]);
+    openReview();
+    fireEvent.click(await screen.findByTestId("hub-decision-changes-tab"));
+    const text = "The README names a file that is missing.";
+    fireEvent.change(await screen.findByTestId("hub-decision-reason-input"), {
+      target: { value: text },
+    });
+    const reads = () =>
+      calls.filter((c) => c.method === "get" && c.path === REVIEW).length;
+    const before = reads();
+    down = true;
+    await act(() => vi.advanceTimersByTimeAsync(40000));
+    expect(reads()).toBeGreaterThan(before);
+    expect(screen.getByTestId("hub-decision-reason-input")).toHaveValue(text);
+    down = false;
+    await act(() => vi.advanceTimersByTimeAsync(40000));
+    expect(screen.getByTestId("hub-decision-reason-input")).toHaveValue(text);
+    expect(screen.getByTestId("hub-decision-changes-tab")).toBeChecked();
+  });
 
   it("'Run the checks again' is off, says why and sends nothing, and comes on once a checker runs", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

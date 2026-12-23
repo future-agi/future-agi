@@ -459,7 +459,9 @@ export default function HubReviewPage() {
   if (review.isLoading) body = <HubSkeletonPage />;
   else if (review.error?.status === 404)
     body = <HubState icon="search" title="No such submission" />;
-  else if (review.isError || !row)
+  // A read that fails later, while the submission is on the page, does not take
+  // the page away: the reviewer may have a decision half written.
+  else if (!row)
     body = <HubError error={review.error} onRetry={() => review.refetch()} />;
   else {
     const reviewable = row.status === "in_review";

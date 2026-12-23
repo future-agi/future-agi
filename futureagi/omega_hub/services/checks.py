@@ -159,8 +159,11 @@ def _fail_attempt(job: CheckJob, why: str) -> None:
     submission = job.submission
     if job.attempt >= MAX_ATTEMPTS:
         job.status = CheckJob.Status.ERRORED
+        job.lease_expires_at = None
         job.finished_at = timezone.now()
-        job.save(update_fields=["status", "finished_at", "updated_at"])
+        job.save(
+            update_fields=["status", "lease_expires_at", "finished_at", "updated_at"]
+        )
         if submission.status in OPEN:
             move(submission, Submission.Status.CHECK_ERROR, reason=why)
             audit.record_checker(
