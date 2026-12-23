@@ -1,30 +1,38 @@
 // refetchInterval rules for the RL reads. Each gets the raw API body: it runs before select.
 
-const FIRST_RUN_POLL_MS = 3000;
-const LIVE_POLL_MS = 30000;
-const IDLE_POLL_MS = 60000;
+// Listening for a trainer's first run.
+const LISTEN_MS = 3000;
+// runs/ is a heavy read, so a running held-out test re-checks at the header's live-dot rate.
+export const LIVE_MS = 30000;
+export const IDLE_MS = 60000;
 
 const isLive = (run) =>
   run?.state === "running" || run?.held_out?.state === "running";
 
-const pollMsFor = (runs) => (runs.some(isLive) ? LIVE_POLL_MS : IDLE_POLL_MS);
-
-export const runsPollMs = (body, { listening }) => {
-  if (!body) return false;
-  if (listening && !body.count) return FIRST_RUN_POLL_MS;
-  return pollMsFor(body.results ?? []);
+const listPollMs = (runs, runsCanStart) => {
+  if (runs.some(isLive)) return LIVE_MS;
+  return runsCanStart ? IDLE_MS : false;
 };
 
-export const workspaceRunsPollMs = (body) =>
-  body ? pollMsFor((body.results ?? []).map((row) => row.run)) : false;
+export const runsPollMs = (body, { listening, runsCanStart }) => {
+  if (!body) return false;
+  if (listening && !body.count) return LISTEN_MS;
+  return listPollMs(body.results ?? [], runsCanStart);
+};
 
-export const openRunPollMs = (run) => (run ? pollMsFor([run]) : false);
+export const workspaceRunsPollMs = (body) => {
+  const rows = body?.results ?? [];
+  return listPollMs(
+    rows.map((row) => row.run),
+    rows.some((row) => row.active_lock || row.suite_release_id),
+  );
+};
 
 export const listAccessPollMs = (body, { inPlace }) =>
-  body && !inPlace ? IDLE_POLL_MS : false;
+  body?.locked && !inPlace ? IDLE_MS : false;
 
 // rl-access, while a trainer session is live, so the header's dot clears.
 export const accessPollMs = (body) =>
   (body?.sessions ?? []).some((session) => session.status === "running")
-    ? LIVE_POLL_MS
+    ? LIVE_MS
     : false;

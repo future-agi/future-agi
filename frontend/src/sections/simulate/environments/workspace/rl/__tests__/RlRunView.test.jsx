@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -87,6 +87,7 @@ const renderView = (queryClient = new QueryClient()) =>
         <RlRunView
           env={{ id: "env-1", name: "Airline Rebooking Assistant" }}
           runId="run-1"
+          runsCanStart
           onBack={onBack}
         />
       </ThemeProvider>
@@ -104,11 +105,19 @@ beforeEach(() => {
   onBack.mockReset();
 });
 
+afterEach(() => vi.useRealTimers());
+
 describe("RlRunView", () => {
   it.each([
-    ["running", 30000],
-    ["finished", 60000],
-  ])("re-reads a %s run's header and tabs every %ims", (state, ms) => {
+    ["running run", { state: "running" }, 30000],
+    [
+      "finished run whose held-out test is running",
+      { state: "finished", held_out: [{ state: "running" }] },
+      30000,
+    ],
+    ["finished run", { state: "finished", held_out: [] }, 60000],
+    ["cancelled run", { state: "cancelled", held_out: [] }, Infinity],
+  ])("re-reads a %s's header and tabs together", (_, row, ms) => {
     vi.useFakeTimers();
     const client = new QueryClient();
     const header = rlTrainingKeys.run("env-1", "run-1");
@@ -117,14 +126,15 @@ describe("RlRunView", () => {
     const reread = () =>
       [header, logs].map((key) => client.getQueryState(key).isInvalidated);
     reads.run = ok(
-      runDetailFromApi({ ...runDetail(runsFixture.full.results[3]), state }),
+      runDetailFromApi({ ...runDetail(runsFixture.full.results[3]), ...row }),
     );
     renderView(client);
-    act(() => vi.advanceTimersByTime(ms - 1));
+    act(() => vi.advanceTimersByTime(29999));
     expect(reread()).toEqual([false, false]);
     act(() => vi.advanceTimersByTime(1));
-    expect(reread()).toEqual([true, true]);
-    vi.useRealTimers();
+    expect(reread()).toEqual([ms === 30000, ms === 30000]);
+    act(() => vi.advanceTimersByTime(30000));
+    expect(reread()).toEqual([ms <= 60000, ms <= 60000]);
   });
 
   it("shows the run's numbers and curve, and goes back from the arrow", async () => {

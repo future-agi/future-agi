@@ -67,6 +67,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const access = useRlAccess(isReady ? null : env.id, {
     refetchInterval: ({ state }) => listAccessPollMs(state.data, { inPlace }),
   });
+  const runsCanStart = isReady || Boolean(access.data?.locked);
   const listeningFor =
     !isReady && Boolean(access.data?.locked && access.data.trainerKey);
   // Another lock's list (after Unlock and Lock, here or by a teammate) starts on page 1 with
@@ -84,7 +85,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
     enabled: !inPlace,
     keepPage: true,
     refetchInterval: ({ state }) =>
-      runsPollMs(state.data, { listening: listeningFor }),
+      runsPollMs(state.data, { listening: listeningFor, runsCanStart }),
   });
   const data = runs.data;
   const empty = Boolean(data) && !data.count;
@@ -305,6 +306,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <RlRunView
           env={env}
           runId={runId}
+          runsCanStart={runsCanStart}
           onBack={() => setParam(RL_RUN_PARAM, null)}
         />
       )}
@@ -312,6 +314,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <RlCompareView
           env={env}
           runIds={comparing}
+          runsCanStart={runsCanStart}
           onBack={() => setParam(RL_COMPARE_PARAM, null)}
           onChangeRuns={(ids) => setParam(RL_COMPARE_PARAM, ids.join(","))}
         />

@@ -77,10 +77,31 @@ beforeEach(() => {
 });
 
 describe("RlTrainingPage", () => {
-  it("re-reads sooner while any environment's run is live", () => {
+  it.each([
+    ["a run is live", [{ run: null }, { run: { state: "running" } }], 30000],
+    [
+      "an environment is locked",
+      [{ active_lock: LOCK, run: null }, { run: { state: "finished" } }],
+      60000,
+    ],
+    [
+      "a ready-made environment is listed",
+      [{ suite_release_id: "s-1", run: { state: "finished" } }],
+      60000,
+    ],
+    [
+      "no run is live or can start",
+      [
+        { run: null },
+        { run: { state: "finished" } },
+        { run: { state: "cancelled" } },
+      ],
+      false,
+    ],
+    ["the workspace has no rows", [], false],
+  ])("sets how often it re-reads when %s", (_, rows, ms) => {
     renderPage();
-    expect(pollMs([{ run: null }, { run: { state: "running" } }])).toBe(30000);
-    expect(pollMs([{ run: null }, { run: { state: "finished" } }])).toBe(60000);
+    expect(pollMs(rows)).toBe(ms);
   });
 
   it("groups runs by environment and folds a group", async () => {
