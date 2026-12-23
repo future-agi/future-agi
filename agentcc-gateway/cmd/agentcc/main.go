@@ -1225,7 +1225,7 @@ func (s *spendSeeder) readSpool() *logspool.Raw {
 	if s.spool == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.ctx, seedSpoolTimeout)
 	defer cancel()
 	raw, err := s.spool.Snapshot(ctx, s.spoolKey)
 	if err != nil && !s.spoolUnread && s.ctx.Err() == nil {
@@ -1240,6 +1240,10 @@ func (s *spendSeeder) markSeeded(orgs, attempts int) {
 	markSpendSeeded(s.budgetPlugin, orgs, attempts)
 	s.seededOnce.Do(func() { close(s.seeded) })
 }
+
+// seedSpoolTimeout bounds one read of the request-log spool. In a state folder
+// it can be hundreds of megabytes after a long outage.
+const seedSpoolTimeout = 2 * time.Minute
 
 // seedAttemptTimeout bounds one attempt to read the spend summary, all its
 // pages together.

@@ -199,6 +199,31 @@ func TestFolderSpoolDropsAnUnreadableBatchOnly(t *testing.T) {
 	}
 }
 
+// A disk error for one batch, here a folder in its place, holds up no other.
+func TestFolderSpoolPassesOverABatchTheDiskDoesNotGive(t *testing.T) {
+	path := t.TempDir()
+	s, _ := openSpool(t, path, 1<<20)
+	first := batch(t, entry("org-a", "req-1", 1, time.Now()))
+	putBatch(t, s, first)
+	putBatch(t, s, batch(t, entry("org-a", "req-2", 2, time.Now())))
+	file := filepath.Join(path, "logs", statedir.Name(first.ID)+".rec")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := requestIDs(t, s); !reflect.DeepEqual(got, []string{"req-2"}) {
+		t.Fatalf("the spool gives %v, want the other batch", got)
+	}
+	if oldest, err := s.Oldest(context.Background(), 1); err != nil || len(oldest) != 1 {
+		t.Fatalf("the oldest one it can give: %d, %v", len(oldest), err)
+	}
+	if got := total(spendOf(t, s, "daily"), "org-a"); got != 2 {
+		t.Fatalf("spend = %v, want 2", got)
+	}
+}
+
 func TestFolderSpoolKeepsTheOrderOverARestart(t *testing.T) {
 	s, restart := openSpool(t, t.TempDir(), 1<<20)
 	now := time.Now()

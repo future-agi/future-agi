@@ -256,17 +256,20 @@ func (s *DirStore) saveNotes() error {
 	return s.dir.Put(notesRecord, []byte("{}"), body)
 }
 
-// Oldest returns up to n batches, oldest first.
+// Oldest returns up to n batches, oldest first. One that the disk does not give
+// is passed over: the others do not wait for it.
 func (s *DirStore) Oldest(ctx context.Context, n int) ([]Stored, error) {
 	return run(ctx, s, func() ([]Stored, error) {
-		oldest := s.batches[:min(n, len(s.batches))]
-		out := make([]Stored, 0, len(oldest))
-		for _, b := range oldest {
-			st, err := s.read(b)
-			if err != nil {
-				return nil, err
+		var out []Stored
+		for _, b := range s.batches {
+			if len(out) == n || ctx.Err() != nil {
+				break
 			}
-			out = append(out, st)
+			if st, err := s.read(b); err != nil {
+				slog.Warn("log spool: a batch cannot be read now", "records", b.Records, "error", err)
+			} else {
+				out = append(out, st)
+			}
 		}
 		return out, nil
 	})
@@ -336,7 +339,7 @@ func (s *DirStore) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 			}
 			st, err := s.read(b)
 			if err != nil {
-				return nil, err
+				slog.Warn("log spool: a batch cannot be read, and its spend does not count", "records", b.Records, "error", err)
 			}
 			read[b.ID] = nil
 			if st.Batch != nil && st.Batch.Verify(keys...) {

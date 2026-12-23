@@ -1872,8 +1872,11 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logs
 	f.sendItems(ctx, items, &sent)
 	delete(f.refusedAt, st.ID)
 	if len(sent.refused) > 0 {
-		if entries, _ := entriesAndEvents(sent.refused); f.judges(&sent) {
+		if entries, events := entriesAndEvents(sent.refused); f.judges(&sent) {
 			f.setAside(ctx, sent.status, entries)
+			if len(events) > 0 {
+				slog.Warn("log flusher: the webhook refuses spooled events; they are dropped", "status", sent.status, "events", len(events))
+			}
 		} else {
 			sent.left = append(sent.refused, sent.left...)
 			if f.refusedAt == nil {

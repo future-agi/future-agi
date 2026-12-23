@@ -54,8 +54,10 @@ match the new ones.
 - The copy has no request or answer body and no headers, so a log that comes
   back this way shows none, as with Redis. It does hold the client's address,
   the user id, the key's name, metadata, and the text of errors and guardrail
-  results. Webhook events of guardrails and budgets that waited for the same
-  send are not kept over a kill.
+  results.
+- Records of tool calls (MCP) and their usage, of feedback and outcomes, and
+  the notice of unusual spend wait for the same send, but have no copy: a kill,
+  or a stop while the control plane is down, still loses them.
 - The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`, which all
   organizations share. When that is full, the oldest are dropped, and the
   gateway's log says so. A full disk drops none that are there already.
