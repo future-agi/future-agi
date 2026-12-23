@@ -1094,7 +1094,10 @@ def is_cap_overrun(exc: BaseException) -> bool:
 def evidence_statement_settings(result_rows: int) -> dict[str, Any]:
     """The settings of one probe or evidence statement: its own, merged with
     no setting of the caller. One thread, its own read, memory and result
-    caps, and ``max_result_rows`` of ``result_rows`` (the keys it lists)."""
+    caps, ``max_result_rows`` of ``result_rows`` (the keys it lists),
+    ``throw`` for the read, leaf-read, result and timeout overflow modes, and
+    ``final`` off so every stored version is read regardless of the server
+    profile."""
     return {
         "max_threads": 1,
         "max_bytes_to_read": EVIDENCE_MAX_BYTES_TO_READ,
@@ -1102,7 +1105,11 @@ def evidence_statement_settings(result_rows: int) -> dict[str, Any]:
         "max_result_bytes": EVIDENCE_MAX_RESULT_BYTES,
         "max_result_rows": max(1, int(result_rows)),
         "read_overflow_mode": "throw",
+        "read_overflow_mode_leaf": "throw",
         "result_overflow_mode": "throw",
+        "timeout_overflow_mode": "throw",
+        "timeout_overflow_mode_leaf": "throw",
+        "final": 0,
         # One JSON parser for the validity check and every extraction.
         "allow_simdjson": 1,
         # A row that names nothing is not decoded.
@@ -1198,7 +1205,9 @@ def evidence_execute(
 
     A client whose server keeps the read-only mode itself drops a statement's
     own settings, so the evidence caps would not apply: nothing is sent and
-    ``TraceEvidenceUnavailable`` is raised.
+    ``TraceEvidenceUnavailable`` is raised. The ClickHouse user running
+    evidence statements must not have any row policy attached to the spans
+    table, as row policies filter rows without appearing in query settings.
     """
     from tracer.services.clickhouse.application_read_policy import (
         application_read_context,
@@ -1913,20 +1922,40 @@ if not _KEY_GROUP or _KEY_TAIL != "project_id, trace_id":
 _KEY_COLUMNS = "toString(project_id) AS ev_project_id, trace_id AS ev_trace_id"
 
 
+def _statement_setting_columns_sql() -> str:
+    """Effective overflow and row-visibility setting columns reported by every
+    evidence statement (``PROBE_OVERFLOW_SETTINGS`` and
+    ``PROBE_ROW_SETTINGS``)."""
+    modes = (
+        f"any(getSetting({_sql_text(setting)})) AS {name}"
+        for name, setting in PROBE_OVERFLOW_SETTINGS
+    )
+    row_settings = (
+        f"any({expression}) AS {name}" for name, expression in PROBE_ROW_SETTINGS
+    )
+    return ", ".join((*modes, *row_settings))
+
+
 def probe_statement() -> str:
     """The size probe: ``ev_rows``, the physical rows of each listed trace,
-    every version included, read from the key columns only."""
-    return f"SELECT {_KEY_COLUMNS}, count() AS ev_rows\n{_KEY_FILTER}"
+    every version included, read from the key columns only, along with the
+    effective overflow and row-visibility settings."""
+    return (
+        f"SELECT {_KEY_COLUMNS}, count() AS ev_rows, "
+        f"{_statement_setting_columns_sql()}\n{_KEY_FILTER}"
+    )
 
 
 def resource_mark_statement() -> str:
     """The resource mark probe: ``ev_resource_mark``, whether any physical
     row of each listed trace, every version included, has a resource path
     that is a simulation mark or link key (``recording_resource_path_sql``),
-    read from the resource attribute column only."""
+    read from the resource attribute column only, along with the effective
+    overflow and row-visibility settings."""
     return (
         f"SELECT {_KEY_COLUMNS}, "
-        f"max({recording_resource_path_sql()}) AS ev_resource_mark\n{_KEY_FILTER}"
+        f"max({recording_resource_path_sql()}) AS ev_resource_mark, "
+        f"{_statement_setting_columns_sql()}\n{_KEY_FILTER}"
     )
 
 
@@ -2027,12 +2056,13 @@ def capped_candidate_probe_statement(*, provider_ids: bool = True) -> str:
 def evidence_statement(cap: int) -> str:
     """The evidence statement over the listed traces: one row per trace,
     every physical row of it read, with no row limit, time window or
-    version collapse."""
+    version collapse, along with the effective overflow and row-visibility
+    settings."""
     aggregates = evidence_aggregates_sql(cap)
     rows = evidence_row_select_sql(_KEY_SCAN)
     return "\n".join(
         (
-            f"SELECT {_KEY_COLUMNS}, {aggregates}",
+            f"SELECT {_KEY_COLUMNS}, {aggregates}, {_statement_setting_columns_sql()}",
             f"FROM (\n{rows}\n)",
             "GROUP BY project_id, trace_id",
         )
@@ -2295,6 +2325,7 @@ def read_counted_trace_evidence(
     elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
     wanted = set(keys)
     for row in rows:
+        _require_row_settings_safe(row)
         key = _row_key(row)
         if key not in wanted or key in strict:
             continue
@@ -2342,6 +2373,8 @@ def _read_key_evidence(
             kind="probe",
         )
         wanted = set(todo)
+        for row in rows:
+            _require_row_settings_safe(row)
         counts = {
             key: int(row["ev_rows"])
             for row in rows
@@ -2441,6 +2474,8 @@ def read_resource_marked_traces(
             kind="resource_mark",
         )
         wanted = set(todo)
+        for row in rows:
+            _require_row_settings_safe(row)
         marked = {
             key
             for row in rows
@@ -2522,6 +2557,33 @@ def _probe_rows_hidden(row: Mapping[str, Any]) -> bool:
         and _zero_setting(offset)
         and no_result_filter
     )
+
+
+_EFFECTIVE_SETTING_COLUMNS: frozenset[str] = frozenset(
+    name for name, _ in (*PROBE_OVERFLOW_SETTINGS, *PROBE_ROW_SETTINGS)
+)
+
+
+def _require_row_settings_safe(row: Mapping[str, Any]) -> None:
+    """Raise ``TraceEvidenceUnavailable`` when a statement row reports an
+    overflow mode other than ``throw`` or a row-hiding setting (``final``,
+    ``additional_table_filters``, ``limit``, ``offset``,
+    ``additional_result_filter``), or omits any of those columns once setting
+    reporting is present on the row."""
+    if not any(name in row for name in _EFFECTIVE_SETTING_COLUMNS):
+        return
+    try:
+        unsafe = _probe_may_stop_early(row) or _probe_rows_hidden(row)
+    except KeyError as exc:
+        logger.warning("trace_evidence_setting_column_missing", column=str(exc))
+        raise TraceEvidenceUnavailable(
+            "trace evidence setting column missing"
+        ) from exc
+    if unsafe:
+        logger.warning("trace_evidence_unsafe_server_settings")
+        raise TraceEvidenceUnavailable(
+            "trace evidence ran under hiding or stopping settings"
+        )
 
 
 def _detail_trace_needs_read(
