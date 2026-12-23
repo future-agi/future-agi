@@ -9,6 +9,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+from functools import lru_cache
 from typing import Any, NamedTuple, TypeVar
 
 from django.db.models import Q
@@ -23,13 +24,13 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     canonical_check_name,
     check_collision_error,
+    go_pattern_error,
     guardrail_check_collisions,
     guardrail_check_config_error,
     guardrails_empty_pattern_error,
     guardrails_remediation_error,
     mask_guardrail_config_secrets,
     redact_action_error,
-    redaction_pattern_error,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -49,6 +50,7 @@ from agentcc.org_config_defaults import (
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
+    active_org_keys,
     budget_keys_validation_error,
     budget_limits_error,
     match_budget_keys,
@@ -131,7 +133,7 @@ def privacy_patterns_error(
             pattern = entry.get("pattern") if isinstance(entry, dict) else None
             if not isinstance(pattern, str):
                 continue
-            if reason := redaction_pattern_error(pattern):
+            if reason := go_pattern_error(pattern):
                 name = entry.get("name")
                 label = f"'{str(name)[:64]}'" if name else f"number {number}"
                 return (
@@ -997,6 +999,11 @@ def prepare_global_policy_eval_ids(
 
 
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # A list of versions reads the organization's keys once.
+        self._keys_of = lru_cache(maxsize=None)(active_org_keys)
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["cost_tracking"] = normalize_cost_tracking_config(
@@ -1052,6 +1059,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["budget_key_matches"] = match_budget_keys(
             getattr(instance, "organization", None),
             data.get("budgets"),
+            self._keys_of,
         )
         return data
 
@@ -1094,6 +1102,42 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
+ORG_CONFIG_LIST_MAX_PAGE_SIZE = 100
+
+
+class OrgConfigListQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=ORG_CONFIG_LIST_MAX_PAGE_SIZE,
+        help_text="Most versions to return in one page, newest first. Without "
+        "it, every version is returned in one answer.",
+    )
+    before_version = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        help_text="Return the versions older than this one: the "
+        "next_before_version of the page before. Needs limit.",
+    )
+
+    def validate(self, attrs):
+        if "before_version" in attrs and "limit" not in attrs:
+            raise serializers.ValidationError(
+                {"limit": "limit is required with before_version."}
+            )
+        return attrs
+
+
+class OrgConfigListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccOrgConfigSerializer(many=True)
+    next_before_version = serializers.IntegerField(
+        required=False,
+        help_text="The before_version of the next page. Sent only with limit, "
+        "while older versions remain.",
+    )
 
 
 class AgentccOrgConfigWriteSerializer(serializers.Serializer):

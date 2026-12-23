@@ -1208,7 +1208,7 @@ class TestAgentccAPIKeyAPI:
             {"name": "test-key"},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_create_api_key_uses_active_workspace_project(
@@ -1462,7 +1462,9 @@ class TestAgentccAPIKeyAPI:
 
         response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.content
+        )
         key.refresh_from_db()
         assert key.deleted is False
         assert key.status == AgentccAPIKey.ACTIVE
