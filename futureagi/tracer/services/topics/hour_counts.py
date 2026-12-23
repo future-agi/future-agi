@@ -543,6 +543,15 @@ def _mark(pid: str, lens: str, hours: Iterable[datetime]) -> None:
         cursor.execute(MARK_SQL, {"project": pid, "lens": lens, "hours": list(hours)})
 
 
+def mark_units(project_id, started: Iterable[datetime]) -> None:
+    """Has the hours these units started in counted again though nothing the
+    counts hold of them was written: for counts made by an older rule than
+    ``_SUMS`` and ``_CLEAN`` have now, which no trigger can see."""
+    hours = {_floor(moment) for moment in started}
+    if hours:
+        _mark(_pid(project_id), EVERY_UNIT, sorted(hours))
+
+
 def missing() -> list[str]:
     """The triggers that should mark every change and do not: not there (a
     reversal of their migration that stopped part way) or switched off."""

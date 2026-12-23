@@ -5,9 +5,9 @@ from ClickHouse and written into the stored numbers, on a schedule.
 Only what a unit used is read: no text, and no model, so nothing is charged
 and no reading, topic or outcome changes. A unit is read once: its numbers are
 marked as they are written. One whose spans are gone keeps the numbers it has,
-marked as its roots' (``ROOTS``), and is not asked for again. The write marks
-the unit's hours (migration 0175's triggers), so the hour counts follow, and
-the pages' kept copies are left behind (``analytics.note_moved``).
+marked as its roots' (``ROOTS``), and is not asked for again. Its hours are
+marked with it (``_write``), so the hour counts follow, and the pages' kept
+copies are left behind (``analytics.note_moved``).
 """
 
 from __future__ import annotations
@@ -17,10 +17,10 @@ import time
 
 import structlog
 from django.core.cache import cache
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Q
 
-from tracer.services.topics import unit_data
+from tracer.services.topics import hour_counts, unit_data
 
 logger = structlog.get_logger(__name__)
 
@@ -75,18 +75,25 @@ def _read(project_id: str, unit: str, unit_ids: list[str]) -> dict:
     return {canonical_unit_id(key): used for key, used in found.items()}
 
 
-def _write(patches: dict[str, dict]) -> int:
+def _write(project_id: str, patches: dict[str, dict], started) -> int:
+    """Writes the units' numbers, and has the hours they ``started`` in counted
+    again whether or not a number changed: a unit without them was stored by
+    an older version, whose hour counts may hold an older rule too (one
+    answered 'none' was counted as having had a problem)."""
     ids = sorted(patches)
-    with connection.cursor() as cursor:
-        cursor.execute(
-            WRITE_SQL,
-            {
-                "ids": ids,
-                "patches": [json.dumps(patches[i]) for i in ids],
-                "key": unit_data.USAGE_OF,
-            },
-        )
-        return int(cursor.rowcount)
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                WRITE_SQL,
+                {
+                    "ids": ids,
+                    "patches": [json.dumps(patches[i]) for i in ids],
+                    "key": unit_data.USAGE_OF,
+                },
+            )
+            written = int(cursor.rowcount)
+        hour_counts.mark_units(project_id, started)
+    return written
 
 
 def refresh(project, unit: str, *, until: float | None = None) -> dict:
@@ -120,6 +127,7 @@ def refresh(project, unit: str, *, until: float | None = None) -> dict:
             before = (batch[-1][0], batch[-1][1])
             found = _read(pid, unit, [unit_id for _, _, unit_id in batch])
             done = _write(
+                pid,
                 {
                     str(pk): (
                         unit_data.usage_metrics(found[unit_id])
@@ -127,7 +135,8 @@ def refresh(project, unit: str, *, until: float | None = None) -> dict:
                         else {unit_data.USAGE_OF: ROOTS}
                     )
                     for _, pk, unit_id in batch
-                }
+                },
+                [started_at for started_at, _, _ in batch],
             )
             written += done
             left = left or done < len(batch)

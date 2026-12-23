@@ -12,9 +12,19 @@ import pytest
 from django.core.cache import cache
 from django.db import connections, transaction
 
-from tracer.models.topics import TopicConfig, TopicHourMark, TopicSessionFact
+from tracer.models.topics import (
+    TopicConfig,
+    TopicHourCount,
+    TopicHourMark,
+    TopicSessionFact,
+)
 from tracer.services.clickhouse.v2.span_reader import SpanUsage
-from tracer.services.topics import analytics, unit_data, usage_refresh
+from tracer.services.topics import (
+    analytics,
+    hour_counts,
+    unit_data,
+    usage_refresh,
+)
 from tracer.tests._topics import live, topic
 from tracer.tests.test_topics_overview_2_reads import WINDOW, at, fact
 
@@ -90,6 +100,34 @@ def test_a_stored_session_gets_what_all_its_spans_cost(reader, project):
     # The hours are counted again, and the pages' kept copies left behind.
     assert TopicHourMark.objects.filter(project=project, lens="want").exists()
     assert TopicConfig.objects.get(project=project).updated_at > before
+
+
+def test_hours_counted_by_an_older_rule_are_counted_again(reader, project):
+    """Hours counted before 'none' was an answer of no problem held 2 such
+    sessions of 640, and no trigger marks an hour whose sessions stay as they
+    are: these cost what they did, so only the rule has changed."""
+    metrics = {"cost_usd": 0.1, "tokens": 7, "error_count": 0}
+    made = [
+        fact(
+            project,
+            None,
+            at(hours=n),
+            metrics=dict(metrics),
+            lens_readings={"short": {"answer": "none", "label": ""}},
+        )
+        for n in (1, 2, 3)
+    ]
+    reader.usage = {
+        m.unit_id: SpanUsage(cost=0.1, tokens=7, failed_traces=0) for m in made
+    }
+    assert hour_counts.roll_up(project.id)["left"] is None
+    counted = TopicHourCount.objects.filter(project=project, lens="")
+    counted.update(no_problem=0)
+
+    assert usage_refresh.refresh_all(30)["read"] == 3
+    assert hour_counts.roll_up(project.id)["left"] is None
+
+    assert sum(counted.values_list("no_problem", flat=True)) == 3
 
 
 def test_a_session_is_read_once(reader, project):
