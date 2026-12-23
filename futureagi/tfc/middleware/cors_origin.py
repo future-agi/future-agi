@@ -8,13 +8,27 @@ from django.http import HttpResponseForbidden
 from tfc.utils.request_id import request_id_middleware
 
 
+# Another site's page posts a form to these: a customer's identity provider, and
+# the AWS and Google Cloud marketplaces. No allowlist can name every sender, and
+# each view checks the signed message or token it is sent, not the sender.
+EXTERNAL_FORM_POST_PATHS = frozenset(
+    {
+        "/saml2_auth/acs/",
+        "/accounts/aws-marketplace/verify-token/",
+        "/accounts/aws-marketplace/launch-software/",
+        "/accounts/gcp-marketplace/verify-token/",
+    }
+)
+
+
 class OriginCheckMiddleware:
     """Enforce configured CORS origin allowlists on cross-origin requests.
 
     When ``CORS_ALLOW_ALL_ORIGINS`` is True (the default for local installs
     without explicit origins), requests pass through. When explicit origins or
     regexes are configured (``CORS_ALLOW_ALL_ORIGINS`` is False), requests
-    carrying a disallowed cross-origin ``Origin`` header receive 403.
+    carrying a disallowed cross-origin ``Origin`` header receive 403, except a
+    form post to one of ``EXTERNAL_FORM_POST_PATHS``.
     """
 
     def __init__(self, get_response):
@@ -60,7 +74,10 @@ class OriginCheckMiddleware:
 
     def __call__(self, request):
         origin = request.headers.get("Origin")
-        if origin and request.method != "OPTIONS":
+        external_form_post = (
+            request.method == "POST" and request.path_info in EXTERNAL_FORM_POST_PATHS
+        )
+        if origin and request.method != "OPTIONS" and not external_form_post:
             if not self._is_allowed_origin(request, origin):
                 return HttpResponseForbidden("Invalid origin")
 
