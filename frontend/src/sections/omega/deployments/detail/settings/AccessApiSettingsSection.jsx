@@ -15,6 +15,7 @@ import AccessTokenNotice from "../../components/AccessTokenNotice";
 import { isBusy } from "../../lib/format";
 import {
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -212,16 +213,15 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
                       >
                         Rotate
                       </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="error"
+                      <DangerButton
+                        title={`Revoke the access key ${k.name}?`}
+                        description={`Programs that use it can no longer call ${deployment.name}. A revoked key cannot be used again.`}
                         disabled={pending}
-                        onClick={() => handleRevoke(k)}
-                        data-testid={`access-key-revoke-${k.id}`}
+                        onConfirm={() => handleRevoke(k)}
+                        testId={`access-key-revoke-${k.id}`}
                       >
                         Revoke
-                      </Button>
+                      </DangerButton>
                     </Box>
                   ) : null}
                 </Box>
@@ -586,16 +586,15 @@ function MetricsPushCard({ deployment, canManage }) {
                 {pending ? "Saving…" : "Save metrics push"}
               </Button>
               {view?.enabled ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="error"
+                <DangerButton
+                  title="Turn off metrics push?"
+                  description="The collector gets no more metrics, and the stored token is deleted. To turn it on again you need the token."
                   disabled={pending}
-                  onClick={handleDisable}
-                  data-testid="metrics-push-disable"
+                  onConfirm={handleDisable}
+                  testId="metrics-push-disable"
                 >
                   Turn off
-                </Button>
+                </DangerButton>
               ) : null}
             </Box>
           ) : null}

@@ -304,3 +304,51 @@ ConfirmDangerDialog.propTypes = {
   onConfirm: PropTypes.func.isRequired,
   testId: PropTypes.string,
 };
+
+/** A button that takes something away: it asks once and says what is lost. */
+export function DangerButton({
+  children,
+  title,
+  description,
+  disabled = false,
+  onConfirm,
+  testId,
+}) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <Button
+        size="small"
+        variant="outlined"
+        color="error"
+        disabled={disabled}
+        onClick={() => setAsking(true)}
+        data-testid={testId}
+      >
+        {children}
+      </Button>
+      <ConfirmDangerDialog
+        open={asking}
+        title={title}
+        description={description}
+        confirmLabel={children}
+        onClose={() => setAsking(false)}
+        onConfirm={() => {
+          setAsking(false);
+          onConfirm();
+        }}
+        testId={testId ? `${testId}-dialog` : undefined}
+      />
+    </>
+  );
+}
+
+DangerButton.propTypes = {
+  /** The label, the same on the button and in the question. */
+  children: PropTypes.string.isRequired,
+  title: PropTypes.string.isRequired,
+  description: PropTypes.string.isRequired,
+  disabled: PropTypes.bool,
+  onConfirm: PropTypes.func.isRequired,
+  testId: PropTypes.string,
+};

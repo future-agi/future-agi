@@ -19,6 +19,7 @@ import {
 } from "../../api/deploymentSettingsApi";
 import { newIdempotencyKey } from "../../api/idempotency";
 import {
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -589,15 +590,15 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
                     {w.advisory} · {w.package} (expires {w.expiresAt})
                   </Typography>
                   {canManage ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="error"
+                    <DangerButton
+                      title={`Remove the waiver for ${w.advisory}?`}
+                      description="The next deploy can be stopped by this advisory again."
                       disabled={pending}
-                      onClick={() => handleDeleteWaiver(w.id)}
+                      onConfirm={() => handleDeleteWaiver(w.id)}
+                      testId={`waiver-delete-${w.id}`}
                     >
                       Remove
-                    </Button>
+                    </DangerButton>
                   ) : null}
                 </Box>
               ))}
@@ -813,16 +814,15 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                     ) : null}
                   </Box>
                   {canManage ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="error"
+                    <DangerButton
+                      title="Delete this alert?"
+                      description="Nobody is told any more when this happens."
                       disabled={pending}
-                      onClick={() => handleDelete(rule.id)}
-                      data-testid={`alert-delete-${rule.id}`}
+                      onConfirm={() => handleDelete(rule.id)}
+                      testId={`alert-delete-${rule.id}`}
                     >
                       Delete
-                    </Button>
+                    </DangerButton>
                   ) : null}
                 </Box>
               ))}

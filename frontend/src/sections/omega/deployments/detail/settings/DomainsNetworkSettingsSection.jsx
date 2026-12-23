@@ -14,6 +14,7 @@ import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
 import {
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -194,16 +195,15 @@ function CustomDomainsCard({ deployment, canManage }) {
                             Verify DNS
                           </Button>
                         ) : null}
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="error"
+                        <DangerButton
+                          title={`Remove ${dom.hostname}?`}
+                          description={`Calls to this address no longer reach ${deployment.name}. To use it again, add and verify it once more.`}
                           disabled={pending}
-                          onClick={() => handleRemove(dom.hostname)}
-                          data-testid={`domain-remove-${dom.hostname}`}
+                          onConfirm={() => handleRemove(dom.hostname)}
+                          testId={`domain-remove-${dom.hostname}`}
                         >
                           Remove
-                        </Button>
+                        </DangerButton>
                       </Box>
                     ) : null}
                   </Box>

@@ -284,6 +284,9 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     );
 
     await userEvent.click(screen.getByTestId("access-key-revoke-0123456789abcdef"));
+    await userEvent.click(
+      await screen.findByTestId("access-key-revoke-0123456789abcdef-dialog-submit"),
+    );
     await waitFor(() =>
       expect(api.revokeAccessKey).toHaveBeenCalledWith(
         ID,
