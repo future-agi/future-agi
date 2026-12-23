@@ -669,7 +669,7 @@ func main() {
 	}
 
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
-	if stateRoot := openStateDir(cfg, redisClient); stateRoot != nil {
+	if stateRoot := openStateDir(lifetime, cfg, redisClient); stateRoot != nil {
 		if err := srv.UseStateDir(stateRoot); err != nil {
 			slog.Error(stateDirUnusable, "error", err)
 			slog.Warn(stateInMemoryWarning)

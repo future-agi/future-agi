@@ -42,9 +42,16 @@ match the new ones.
 - The Standalone install does this from this release on, in `/data/gateway` on
   its `app-data` volume. It needs no change to your compose file.
 - The folder takes at most 4,096 MB (`AGENTCC_STATE_DIR_MAX_MB`). Files may use
-  half of it, and one organization a quarter. An upload past that answers
-  `file_storage_full`, with 413 for the organization and 507 for the gateway.
-  Such files do not expire: delete the ones you no longer need.
+  half of it, and one organization a quarter and 50,000 files. An upload past
+  that answers `file_storage_full`, with 413 for the organization and 507 for
+  the gateway or a full disk. Such files do not expire: delete the ones you no
+  longer need.
+- Responses may use a fifth, and one organization a tenth. One that does not fit
+  is kept in memory, as before.
+- With Redis the folder is not used. A move to Redis does not take its files
+  and responses along.
+- A download is sent from the disk as it is read. Before, the gateway held the
+  whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
   stayed until a restart.
 - A background response that was not finished when the gateway stopped answers
@@ -52,9 +59,13 @@ match the new ones.
 
 Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_LimitsOneOrganizationAndTheWholeStore`,
+`TestDirStore_LimitsTheNumberOfFilesOfOneOrganization`,
 `TestDirStore_ARestartKeepsResponses`,
-`TestDirStore_ExpiredResponsesLeaveTheDisk`,
-`TestStateDirKeepsFilesAndResponsesOverARestart`.
+`TestDirStore_OneOrganizationTakesHalfAtMost`,
+`TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestStateDirDownloadIsNotReadIntoMemory`,
+`TestStateDirKeepsFilesAndResponsesOverARestart`,
+`TestARunningGatewayKeepsItsStateFolderToItself`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.

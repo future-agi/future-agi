@@ -10,16 +10,23 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
-// ErrStorageFull is returned when the files of all organizations together
-// leave no room for another one. Nothing is stored.
-var ErrStorageFull = errors.New("the gateway's file storage is full")
+const (
+	// maxOrgFiles is the most files one organization keeps in a folder: the
+	// gateway holds the details of each in memory.
+	maxOrgFiles = 50_000
+	// dirRecordOverhead is room for a file's header line: its name and purpose
+	// are bounded by the upload, and JSON writes a byte as six at most.
+	dirRecordOverhead = 2 * statedir.BlockBytes
+)
 
-// dirBackend keeps uploaded files in a folder on disk: a restart keeps them,
-// and only their metadata is in memory. The Store's mutex guards orgBytes.
-type dirBackend struct {
-	dir      *statedir.Dir
-	orgBytes map[string]int64
-}
+var (
+	// ErrStorageFull is returned when the files of all organizations together
+	// leave no room for another one. Nothing is stored.
+	ErrStorageFull = errors.New("the gateway's file storage is full")
+	// ErrTooManyFiles is returned when an organization has Limits().MaxOrgFiles
+	// files. Nothing is stored.
+	ErrTooManyFiles = errors.New("organization has too many files")
+)
 
 // dirRecord is a file's header line in the folder.
 type dirRecord struct {
@@ -27,19 +34,25 @@ type dirRecord struct {
 	Meta  models.FileObject `json:"meta"`
 }
 
-// NewDirStore creates a store that keeps files in dir until they are deleted.
-// One organization's files may take at most half of the space.
+// NewDirStore creates a store that keeps files in dir until they are deleted:
+// a restart keeps them, and only their metadata is in memory. One
+// organization's files may take at most half of the space.
 func NewDirStore(dir *statedir.Dir) *Store {
 	s := NewStore()
-	s.limits = SharedLimits{MaxFileBytes: dir.MaxBytes() / 2, MaxOrgBytes: dir.MaxBytes() / 2}
-	s.dir = &dirBackend{dir: dir, orgBytes: make(map[string]int64)}
-	dir.Load(func(_ string, header []byte) bool {
+	s.dir = dir
+	share := dir.MaxBytes() / 2 / statedir.BlockBytes * statedir.BlockBytes
+	s.limits = SharedLimits{MaxFileBytes: max(share-dirRecordOverhead, 0), MaxOrgBytes: share, MaxOrgFiles: maxOrgFiles}
+	dir.LimitOwners(share, maxOrgFiles)
+	dir.Load(func(_ string, header []byte) (string, error) {
 		var r dirRecord
-		if json.Unmarshal(header, &r) == nil && r.Meta.ID != "" {
-			s.files[r.Meta.ID] = &StoredFile{Meta: r.Meta, OrgID: r.OrgID}
-			s.dir.orgBytes[r.OrgID] += int64(r.Meta.Bytes)
+		if err := json.Unmarshal(header, &r); err != nil {
+			return "", err
 		}
-		return true
+		if r.Meta.ID == "" {
+			return "", errors.New("a file without an id")
+		}
+		s.files[r.Meta.ID] = &StoredFile{Meta: r.Meta, OrgID: r.OrgID}
+		return r.OrgID, nil
 	})
 	return s
 }
@@ -51,55 +64,34 @@ func (s *Store) uploadToDir(f *StoredFile) error {
 	if err != nil {
 		return fmt.Errorf("file store upload: %w", err)
 	}
-	size := int64(len(f.Content))
-	s.mu.Lock()
-	if s.dir.orgBytes[f.OrgID]+size > s.limits.MaxOrgBytes {
-		s.mu.Unlock()
-		return ErrOrgStorageFull
-	}
-	s.dir.orgBytes[f.OrgID] += size
-	s.mu.Unlock()
-
 	name := statedir.Name(f.Meta.ID)
-	err = s.dir.dir.Put(name, header, f.Content)
-
+	err = s.dir.PutFor(f.OrgID, name, header, f.Content)
+	switch {
+	case err == nil:
+	case errors.Is(err, statedir.ErrOwnerFull):
+		return ErrOrgStorageFull
+	case errors.Is(err, statedir.ErrOwnerRecords):
+		return ErrTooManyFiles
+	case errors.Is(err, statedir.ErrFull), errors.Is(err, statedir.ErrDiskFull):
+		return ErrStorageFull
+	default:
+		_ = s.dir.Delete(name)
+		return fmt.Errorf("file store upload: %w", err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err == nil {
-		s.files[f.Meta.ID] = &StoredFile{Meta: f.Meta, OrgID: f.OrgID}
-		return nil
-	}
-	s.dir.release(f.OrgID, size)
-	if errors.Is(err, statedir.ErrFull) {
-		return ErrStorageFull
-	}
-	_ = s.dir.dir.Delete(name)
-	return fmt.Errorf("file store upload: %w", err)
+	s.files[f.Meta.ID] = &StoredFile{Meta: f.Meta, OrgID: f.OrgID}
+	return nil
 }
 
-// getFromDir reads f's content. Nil means that f was deleted meanwhile.
-func (s *Store) getFromDir(f *StoredFile) (*StoredFile, error) {
-	_, content, err := s.dir.dir.Get(statedir.Name(f.Meta.ID))
+// openFromDir opens f's content. Nil means that f was deleted meanwhile.
+func (s *Store) openFromDir(f *StoredFile) (*OpenFile, error) {
+	_, body, err := s.dir.Open(statedir.Name(f.Meta.ID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("file store get: %w", err)
 	}
-	return &StoredFile{Meta: f.Meta, OrgID: f.OrgID, Content: content}, nil
-}
-
-// deleteFromDir removes f from the disk. The caller holds the Store's mutex.
-func (s *Store) deleteFromDir(f *StoredFile) error {
-	if err := s.dir.dir.Delete(statedir.Name(f.Meta.ID)); err != nil {
-		return fmt.Errorf("file store delete: %w", err)
-	}
-	s.dir.release(f.OrgID, int64(f.Meta.Bytes))
-	return nil
-}
-
-func (b *dirBackend) release(orgID string, size int64) {
-	if b.orgBytes[orgID] -= size; b.orgBytes[orgID] <= 0 {
-		delete(b.orgBytes, orgID)
-	}
+	return &OpenFile{Meta: f.Meta, Size: body.Size, Content: body}, nil
 }

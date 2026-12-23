@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
@@ -57,38 +58,136 @@ func TestDirStore_ARestartKeepsFiles(t *testing.T) {
 	}
 }
 
-func TestDirStore_LimitsOneOrganizationAndTheWholeStore(t *testing.T) {
-	const block = 4 << 10
-	path := t.TempDir()
-	s, stop := openDirStore(t, path, 8*block)
-	if got := s.Limits(); got.MaxOrgBytes != 4*block || got.MaxFileBytes != 4*block {
-		t.Fatalf("limits %+v", got)
+// uploadAll uploads files of the same size for orgID until one is refused.
+func uploadAll(t *testing.T, s *Store, orgID string, size int) (ids []string, refusal error) {
+	t.Helper()
+	for range 1000 {
+		meta, err := s.UploadErr(orgID, "a", "batch", make([]byte, size))
+		if err != nil {
+			return ids, err
+		}
+		ids = append(ids, meta.ID)
 	}
-	first, err := s.UploadErr("org-1", "a", "batch", make([]byte, 4*block))
+	t.Fatal("no upload was refused")
+	return nil, nil
+}
+
+func TestDirStore_LimitsOneOrganizationAndTheWholeStore(t *testing.T) {
+	const block = statedir.BlockBytes
+	for _, tc := range []struct {
+		name       string
+		size, fits int
+	}{
+		{"one byte", 1, 8},
+		{"exactly one block", block, 4}, // the details need a second one
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := t.TempDir()
+			s, stop := openDirStore(t, path, 16*block)
+			if got := s.Limits(); got.MaxOrgBytes != 8*block {
+				t.Fatalf("limits %+v", got)
+			}
+			ids, err := uploadAll(t, s, "org-1", tc.size)
+			if len(ids) != tc.fits || !errors.Is(err, ErrOrgStorageFull) {
+				t.Fatalf("%d files, then %v; want %d", len(ids), err, tc.fits)
+			}
+			stop()
+
+			// What an organization has stored counts after a restart too, and
+			// leaves the others their room.
+			s, _ = openDirStore(t, path, 16*block)
+			if _, err := s.UploadErr("org-1", "b", "batch", []byte("x")); !errors.Is(err, ErrOrgStorageFull) {
+				t.Fatalf("over the organization's limit: %v", err)
+			}
+			other, err := uploadAll(t, s, "org-2", tc.size)
+			if len(other) != tc.fits || !errors.Is(err, ErrOrgStorageFull) {
+				t.Fatalf("another organization has %d files, then %v; want %d", len(other), err, tc.fits)
+			}
+			if _, err := s.UploadErr("org-3", "d", "batch", []byte("x")); !errors.Is(err, ErrStorageFull) {
+				t.Fatalf("over the store's limit: %v", err)
+			}
+			if n := s.Count(); n != 2*tc.fits {
+				t.Fatalf("%d files, want %d: a refused one is listed", n, 2*tc.fits)
+			}
+			if ok, err := s.DeleteErr(ids[0], "org-1"); !ok || err != nil {
+				t.Fatalf("delete: %v, %v", ok, err)
+			}
+			if _, err := s.UploadErr("org-1", "b", "batch", []byte("x")); err != nil {
+				t.Fatalf("after a delete there is room again: %v", err)
+			}
+		})
+	}
+}
+
+func TestDirStore_LimitsTheNumberOfFilesOfOneOrganization(t *testing.T) {
+	s, _ := openDirStore(t, t.TempDir(), 1<<20)
+	s.dir.LimitOwners(s.limits.MaxOrgBytes, 3)
+	ids, err := uploadAll(t, s, "org-1", 1)
+	if len(ids) != 3 || !errors.Is(err, ErrTooManyFiles) {
+		t.Fatalf("%d files, then %v; want 3", len(ids), err)
+	}
+	if _, err := s.UploadErr("org-2", "a", "batch", []byte("x")); err != nil {
+		t.Fatalf("another organization is refused: %v", err)
+	}
+}
+
+func TestDirStore_TheLargestFileFits(t *testing.T) {
+	s, _ := openDirStore(t, t.TempDir(), 64*statedir.BlockBytes)
+	// JSON writes each of these bytes as six.
+	name, purpose := strings.Repeat("\x01", 1024), strings.Repeat("\x01", 64)
+	size := s.Limits().MaxFileBytes
+	if _, err := s.UploadErr("8f14e45f-ceea-467f-a0e6-7c1b2f0f6d11", name, purpose, make([]byte, size)); err != nil {
+		t.Fatalf("a file of the size that is promised (%d): %v", size, err)
+	}
+}
+
+func TestDirStore_DetailsComeFromMemory(t *testing.T) {
+	path := t.TempDir()
+	s, _ := openDirStore(t, path, 1<<20)
+	meta, err := s.UploadErr("org-1", "a", "batch", []byte("x"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.RemoveAll(filepath.Join(path, "files")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.MetaErr(meta.ID, "org-1"); err != nil || got == nil || *got != *meta {
+		t.Fatalf("without the disk: %+v, %v", got, err)
+	}
+	if got, err := s.MetaErr(meta.ID, "org-2"); err != nil || got != nil {
+		t.Fatalf("another organization reads the details: %+v, %v", got, err)
+	}
+	if file, err := s.OpenErr(meta.ID, "org-1"); err != nil || file != nil {
+		t.Fatalf("the content is gone, yet: %+v, %v", file, err)
+	}
+}
+
+func TestDirStore_ACutOffFileIsAnError(t *testing.T) {
+	path := t.TempDir()
+	s, stop := openDirStore(t, path, 1<<20)
+	meta, err := s.UploadErr("org-1", "a", "batch", []byte("the content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(path, "files", statedir.Name(meta.ID)+".rec")
+	info, err := os.Stat(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(record, info.Size()-1); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := s.OpenErr(meta.ID, "org-1"); err == nil || file != nil {
+		t.Fatalf("opened: %+v, %v", file, err)
+	}
+	if file, err := s.GetErr(meta.ID, "org-1"); err == nil || file != nil {
+		t.Fatalf("read: %+v, %v", file, err)
+	}
 	stop()
 
-	// What an organization has stored counts after a restart too.
-	s, _ = openDirStore(t, path, 8*block)
-	if _, err := s.UploadErr("org-1", "b", "batch", []byte("x")); !errors.Is(err, ErrOrgStorageFull) {
-		t.Fatalf("over the organization's limit: %v", err)
-	}
-	if _, err := s.UploadErr("org-2", "c", "batch", make([]byte, 2*block)); err != nil {
-		t.Fatalf("another organization is refused: %v", err)
-	}
-	if _, err := s.UploadErr("org-3", "d", "batch", []byte("x")); !errors.Is(err, ErrStorageFull) {
-		t.Fatalf("over the store's limit: %v", err)
-	}
-	if n := s.Count(); n != 2 {
-		t.Fatalf("%d files, want 2: a refused one is listed", n)
-	}
-	if ok, err := s.DeleteErr(first.ID, "org-1"); !ok || err != nil {
-		t.Fatalf("delete: %v, %v", ok, err)
-	}
-	if _, err := s.UploadErr("org-1", "b", "batch", []byte("x")); err != nil {
-		t.Fatalf("after a delete there is room again: %v", err)
+	s, _ = openDirStore(t, path, 1<<20)
+	if n := s.Count(); n != 0 {
+		t.Fatalf("%d files after the restart: the one that is cut off is listed", n)
 	}
 }
 
@@ -103,8 +202,5 @@ func TestDirStore_AFailedWriteIsNoUpload(t *testing.T) {
 	}
 	if n := s.Count(); n != 0 {
 		t.Fatalf("%d files, want 0", n)
-	}
-	if used := s.dir.orgBytes["org-1"]; used != 0 {
-		t.Fatalf("the refused file still counts %d bytes", used)
 	}
 }
