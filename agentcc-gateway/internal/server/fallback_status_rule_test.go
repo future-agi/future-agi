@@ -49,6 +49,9 @@ func TestModelFallbackFollowsTheProvidersOwnStatus(t *testing.T) {
 		status     int
 		moves      bool
 	}
+	// OpenRouter's 403s: only error.metadata tells its moderation from a refused key.
+	const flagged = `{"error":{"code":403,"message":"Your chosen model requires moderation and your input was flagged","metadata":{"reasons":["violence"],"flagged_input":"hi","provider_name":"p","model_slug":"m"}}}`
+	const refusedKey = `{"error":{"code":403,"message":"Key limit exceeded","metadata":{"provider_name":"p"}}}`
 	var refusals []refusal
 	for _, status := range []int{400, 401, 402, 403, 404} {
 		for name, body := range map[string]string{"readable": readable, "text": "refused"} {
@@ -93,11 +96,22 @@ func TestModelFallbackFollowsTheProvidersOwnStatus(t *testing.T) {
 			for _, format := range formats {
 				cases := refusals
 				if format == "openai" {
-					cases = append(cases[:len(cases):len(cases)], refusal{"403 content moderation", `{"error":{"message":"refused","code":"moderation_blocked"}}`, 403, false})
+					cases = append(cases[:len(cases):len(cases)],
+						refusal{"403 content moderation", `{"error":{"message":"refused","code":"moderation_blocked"}}`, 403, false},
+						refusal{"403 flagged input", flagged, 403, false},
+						refusal{"403 refused key with metadata", refusedKey, 403, true},
+						refusal{"flagged input in the stream", "data: " + flagged + "\n\n", 200, false},
+						refusal{"refused key in the stream", "data: " + refusedKey + "\n\n", 200, true})
 				}
 				for _, tc := range cases {
 					for _, stream := range []bool{false, true} {
+						if tc.status == http.StatusOK && !stream {
+							continue
+						}
 						answer.Store(func(w http.ResponseWriter) {
+							if tc.status == http.StatusOK {
+								w.Header().Set("Content-Type", "text/event-stream")
+							}
 							w.WriteHeader(tc.status)
 							_, _ = io.WriteString(w, tc.body)
 						})

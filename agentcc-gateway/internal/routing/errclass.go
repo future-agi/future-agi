@@ -135,9 +135,10 @@ var providerStatusCodes = map[string]int{
 
 // upstreamStatusOf is the HTTP status the provider itself answered e with,
 // 0 when it is unknown: the status the adapter kept on the error, else the
-// one in its code ("provider_<status>", or a named code above). Status lists
-// match it beside e.Status (contract K5), so a list naming the provider's
-// 503 matches the 502 the gateway answers for it.
+// one in its code ("provider_<status>", or a named code above). Retry and
+// circuit breaker lists match it beside e.Status (contract K5), so a list
+// naming the provider's 503 matches the 502 the gateway answers for it.
+// Failover lists do not match both: see MatchesFailoverStatus.
 func upstreamStatusOf(e *models.APIError) int {
 	if e.UpstreamStatus > 0 {
 		return e.UpstreamStatus
@@ -506,7 +507,7 @@ func isContentModerationBlock(e *models.APIError) bool {
 	case "content_blocked", "moderation_blocked", "content_filter":
 		return true
 	}
-	return isContentFilter(e)
+	return e.ContentModerated || isContentFilter(e)
 }
 
 func isBadRequestAuthError(e *models.APIError) bool {

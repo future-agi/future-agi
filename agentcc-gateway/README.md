@@ -1124,7 +1124,7 @@ Retry, failover and circuit-breaker status lists (`routing.retry.on_status_codes
 `routing.circuit_breaker.on_status_codes`) match the status the client gets (a provider's 5xx is answered as 502) or
 the provider's own status, so `[503]` matches a provider outage and `[502]` still matches every provider 5xx.
 The failover list judges a provider's 4xx by that status alone; with no list set it is 401, 402, 403, 404, 429, 500, 502,
-503 and 504. The gateway's own 401, 402, 403 and 404 never fail over.
+503 and 504. The gateway's own 401, 402, 403 and 404, and a provider's 403 for content moderation, never fail over.
 `on_timeout` retries or fails over a provider timeout. A circuit breaker counts a provider timeout (504, or a
 provider's 408 or 504) as a failure whatever its list.
 

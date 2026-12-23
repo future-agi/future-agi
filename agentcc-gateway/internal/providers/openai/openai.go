@@ -1395,11 +1395,12 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// (accepting string or numeric code, and array-wrapped Google RPC envelopes).
 	type openAIErrorEnvelope struct {
 		Error struct {
-			Message string          `json:"message"`
-			Type    string          `json:"type"`
-			Code    json.RawMessage `json:"code"`
-			Status  string          `json:"status"`
-			Param   *string         `json:"param"`
+			Message  string          `json:"message"`
+			Type     string          `json:"type"`
+			Code     json.RawMessage `json:"code"`
+			Status   string          `json:"status"`
+			Param    *string         `json:"param"`
+			Metadata json.RawMessage `json:"metadata"`
 		} `json:"error"`
 	}
 	var errResp openAIErrorEnvelope
@@ -1451,14 +1452,15 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		// Status is what the client gets (an upstream 5xx is a 502);
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
-			Status:          mapProviderStatus(status),
-			Type:            errType,
-			Code:            errCode,
-			SynthesizedType: synthesizedType,
-			SynthesizedCode: synthesizedCode,
-			Message:         withoutFailedGeneration(common.RedactProviderText(errResp.Error.Message, secrets...)),
-			UpstreamStatus:  status,
-			ProviderStatus:  status,
+			Status:           mapProviderStatus(status),
+			Type:             errType,
+			Code:             errCode,
+			SynthesizedType:  synthesizedType,
+			SynthesizedCode:  synthesizedCode,
+			Message:          withoutFailedGeneration(common.RedactProviderText(errResp.Error.Message, secrets...)),
+			UpstreamStatus:   status,
+			ProviderStatus:   status,
+			ContentModerated: isModerationMetadata(errResp.Error.Metadata),
 		}
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)

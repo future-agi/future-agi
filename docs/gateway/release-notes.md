@@ -90,11 +90,14 @@ target's model to one of the key's groups.
   refused the key, the credit, the access or the model. 429, 500, 502, 503,
   504 and timeouts move it as before.
 - A provider's 4xx is judged by that status alone, whatever its error body
-  looks like. Before, a 4xx whose body the gateway could not read counted as
-  the 502 it was answered with, so a 400 could move a request to another
-  model. A list that names only 5xx codes no longer matches such a 4xx.
+  looks like. Before, a 4xx counted as the 502 it was answered with when the
+  gateway could not read its body or, for Anthropic and Gemini, did not know
+  its error type. So a 400 could move a request to another model, for example
+  Gemini's `FAILED_PRECONDITION`, and now does not. A list that names only 5xx
+  codes no longer matches such a 4xx.
 - The gateway's own 401, 402, 403 and 404, and a provider's 403 for content
-  moderation, never move a request, even when the list names the code. A
+  moderation, never move a request, even when the list names the code. The
+  moderation mark in OpenRouter's `error.metadata` counts as one. A
   request that sent `models` still moves past a model that no provider serves,
   or that the key or the organization's rules do not allow.
 - `models`, `fallbacks` and the fallback `on_status_codes` of
@@ -107,8 +110,9 @@ target's model to one of the key's groups.
   refused last, not the one it was routed to first.
 
 Chat and Messages move to the next provider and then down the chain.
-`/v1/responses` moves only to the next provider of the same model. The other
-endpoints make one call and answer the provider's error, as before.
+`/v1/responses` moves only to the next provider of the same model. A queued
+chat job and the other endpoints make one call and answer the provider's
+error, as before.
 
 This replaces the default list in C49 and, for failover, the matching in F38.
 
@@ -116,20 +120,25 @@ Proof: `internal/routing` `TestShouldFailoverJudgesTheProvidersOwnStatus`,
 `internal/server` `TestModelFallbackFollowsTheProvidersOwnStatus`,
 `TestARefusedOwnKeyNeverMovesTheRequestToCredits`,
 `TestAProvidersRefusalMovesOnlyWhereTheOrgRulesAllow`,
+`TestOrgFailoverMovesPastARejectedOwnKey`,
 `TestOnlyChatAndMessagesMoveToAnotherModelAfterARefusal`,
 `TestOwnModelsAreHeldToTheCallersStatusList`,
 `TestResponsesFailoverKeepsWhoPays`.
 
-**Who notices:** an organization that turned on its own failover, or has
-fallback models, and set no list gets the new default. More of its requests
+**Who notices:** an organization that has failover on, or a fallback chain, and
+set no status codes of its own. It gets the new default: more of its requests
 move, which can change their cost. A key that a provider refuses no longer
 shows as failed requests when another provider or model answers. An alert on
 the error rate counts only the final answer, so it can stay silent. The
-request log shows the refused attempt. **What to do:** to keep the old
-triggers, set the failover status codes to 429, 500, 502, 503 and 504. That
-list does not apply to a request that sends its own `models`: such a caller
-sets `on_status_codes` in `x-agentcc-config`. Check the request log for
-refused keys.
+request log shows the refused attempt. An organization that pressed "Reset
+defaults" on the Fallbacks page before holds the old codes as its own list. It
+does not get 401 to 404, and a 401, 403 or 404 with a body that the gateway
+could not read no longer moves its requests. **What to do:** in that case,
+press "Reset defaults" again to get the new list. To keep the old triggers,
+set the failover status codes to 429, 500, 502, 503 and 504. That list does
+not apply to a request that sends its own `models`: such a caller sets
+`on_status_codes` in `x-agentcc-config`. Check the request log for refused
+keys.
 
 ### Responses: background on Groq, the `store` field, and own-key labels
 

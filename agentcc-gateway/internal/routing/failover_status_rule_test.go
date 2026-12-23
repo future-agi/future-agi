@@ -51,6 +51,7 @@ func TestShouldFailoverJudgesTheProvidersOwnStatus(t *testing.T) {
 		"gemini FAILED_PRECONDITION":    {providerAnswer(502, 400, "provider_FAILED_PRECONDITION"), false, false, false},
 		"unparsed 422":                  {unparsed(422), false, false, false},
 		"content moderation 403":        {providerAnswer(403, 403, "moderation_blocked"), false, false, false},
+		"403 that the provider marks":   {&models.APIError{Status: 403, ProviderStatus: 403, Code: "403", Message: "x", ContentModerated: true}, false, false, false},
 		"gateway 401":                   {models.ErrUnauthorized("x"), false, false, false},
 		"gateway 402":                   {models.ErrLimit(402, "x", "managed_credits_exhausted", "x", models.PaymentMeta{}), false, false, false},
 		"gateway 403":                   {models.ErrForbidden("x"), false, false, false},
