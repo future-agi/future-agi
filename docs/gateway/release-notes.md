@@ -104,28 +104,33 @@ Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 **Who notices:** a caller that sends background requests to Groq. **What to
 do:** send them without `background`.
 
-### OpenAI prices: GPT-5.6 Sol and long prompts to GPT-6.2 Sol
+### OpenAI prices: long prompts to GPT-5.6 Sol and GPT-6.2 Sol
 
-- `gpt-5.6-sol`, its alias `gpt-5.6` and `gpt-6.2-sol` cost what OpenAI lists.
-  In USD per million tokens, for the gateway's own-key calls:
+- A prompt over 272,000 tokens to `gpt-5.6-sol` or `gpt-6.2-sol` costs what
+  OpenAI lists, for calls with your own OpenAI key. In USD per million tokens:
 
-  | Price                                                       | Old     | New        |
-  | ----------------------------------------------------------- | ------- | ---------- |
-  | `gpt-5.6`: input, output                                    | 4, 20   | 5, 30      |
-  | `gpt-5.6`: cached input, cache write                        | 0.40, 5 | 0.50, 6.25 |
-  | `gpt-5.6-sol`, `gpt-5.6`: input, output over 272,000 tokens | 8, 30   | 10, 45     |
-  | `gpt-6.2-sol`: input, output over 272,000 tokens            | 2, 10   | 4, 15      |
+  | Prompt over 272,000 tokens | Old input, output | New input, output |
+  | -------------------------- | ----------------- | ----------------- |
+  | `gpt-5.6-sol`              | 8, 30             | 10, 45            |
+  | `gpt-6.2-sol`              | 2, 10             | 4, 15             |
 
+  The daily price fetch did not correct these two.
+
+- The gateway's bundled price of `gpt-5.6`, the alias of `gpt-5.6-sol`, changes
+  from $4 and $20 to $5 and $30. The default daily fetch already gave the right
+  price, so this matters only when the fetch is off, fails or reads another
+  list.
 - The trace collector's bundled prices for `gpt-5.6-sol` and `gpt-5.6` change
-  from $4 and $20 to $5 and $30.
+  from $4 and $20 to $5 and $30. The collector does not read prices for
+  prompts over 272,000 tokens, so their cost on a trace stays too low.
 - Costs that are already recorded do not change.
 
 Proof: `TestOpenAIModelsCostTheListedPrice`,
 `TestBundledOpenAIRatesKeepTheirRatios`,
 `TestBundledOpenAINamesHaveOnePrice`, `TestEmbeddedPriceOfGPT56Sol`.
 
-**Who notices:** an organization that calls these models with its own OpenAI
-key. Its recorded cost goes up, and that cost counts toward its budgets.
+**Who notices:** an organization that sends such long prompts with its own
+OpenAI key. Its recorded cost goes up, and that cost counts toward its budgets.
 Platform features that bill from the cost the gateway reports, such as the
 agent evaluator and Falcon chat, follow the new price.
 **What to do:** check the limit of a budget that covers these models.
