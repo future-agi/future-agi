@@ -2121,7 +2121,7 @@ def serialize_job(
             "job_id": str(job.id),
             "run_id": str(job.run_id),
             "source": _source_for_read(job.payload["source"]),
-            "metadata": public_metadata,
+            "metadata": scrub_value_for_read(public_metadata, scrub_ctx),
             **(
                 {
                     "source_review": {
