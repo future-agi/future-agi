@@ -44,6 +44,7 @@ import hashlib
 import math
 import time as clock
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, time, timedelta
 
 import structlog
@@ -96,7 +97,9 @@ FACT = "fact__"
 MARKERS_TTL_S = 60
 ATTRIBUTION_TTL_S = 600
 # A topic's attribution another caller is reading is waited for this long
-# (``_once``); the mark that it is under way lapses after ONCE_LOCK_S.
+# (``_once``); the mark that it is under way is held for ONCE_LOCK_S at most,
+# and lapses in seconds when its reader's process is killed
+# (``analytics._held``).
 ONCE_WAIT_S = 30.0
 ONCE_POLL_S = 0.05
 ONCE_LOCK_S = 60
@@ -302,24 +305,25 @@ def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
     starts it beside its filters' read
     (``topic_detail.read_markers_ahead``) and asks for it again with its own
     parts, which then wait for that answer."""
+    from tracer.services.topics import analytics
+
     deadline = clock.monotonic() + ONCE_WAIT_S
     mark = f"{key}:running"
     while True:
         cached = _kept(key)
         if cached is not None:
             return cached
-        if cache.add(mark, 1, ONCE_LOCK_S):
+        token, mine = analytics._take(mark, analytics.LOCK_LIFE_S)
+        if mine is not False:
             break
         if clock.monotonic() >= deadline:
             # Too long: read it here, leaving the mark to its reader.
             return read()
         clock.sleep(ONCE_POLL_S)
-    try:
+    with analytics._held(mark, token, ONCE_LOCK_S) if mine else nullcontext():
         with freshness.building() as made_of:
             items = read()
         _keep(key, items, made_of)
-    finally:
-        cache.delete(mark)
     return items
 
 

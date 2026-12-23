@@ -83,15 +83,24 @@ STALE_MAX_S = freshness.MAX_AGE_S
 # stamp (``note_moved``): longer than any copy made before the move is kept.
 MOVED_PREFIX = "topics-moved:v1"
 MOVED_KEPT_S = 2 * STALE_MAX_S
-# One build of a page at a time: its lock lives this long (a reader that
-# died holding it blocks the page no longer), and a read that finds a build
-# under way waits for it as long at most.
+# One build of a page at a time: its lock is held this long at most, and a
+# read that finds a build under way waits for it as long at most.
 REBUILD_LOCK_S = 120
-# Lets a lock go only while it still holds its owner's token: one that was
-# held past its life may be another read's by now.
+# A lock is taken for LOCK_LIFE_S and renewed every LOCK_RENEW_S while the
+# read it is for goes on (``_held``). One whose process was killed is free
+# again within LOCK_LIFE_S: held for the whole time a read may take, it kept
+# every read of its page waiting for as long.
+LOCK_LIFE_S = 15
+LOCK_RENEW_S = 4
+# Lets a lock go, or renews it, only while it still holds its owner's token:
+# one that was held past its life may be another read's by now.
 RELEASE_LUA = (
     "if redis.call('get', KEYS[1]) == ARGV[1] then "
     "return redis.call('del', KEYS[1]) else return 0 end"
+)
+RENEW_LUA = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
 )
 FIRST_BUILD_POLL_S = 0.2
 # A build that is not to be kept (a part could not be read) is still the
@@ -268,6 +277,82 @@ def _let_go(lock: str, token: str) -> None:
         logger.warning("topics_lock_not_let_go", exc_info=True)
 
 
+def _renew(lock: str, token: str, seconds: int) -> None:
+    """``lock`` for ``seconds`` from now, if it is still the one taken under
+    ``token``."""
+    client: Any = getattr(cache, "client", None)
+    try:
+        if hasattr(client, "get_client"):
+            client.get_client(write=True).eval(
+                RENEW_LUA, 1, cache.make_key(lock), client.encode(token), seconds
+            )
+        elif cache.get(lock) == token:
+            cache.touch(lock, seconds)
+    except Exception:  # noqa: BLE001 - it is renewed again, or read twice
+        logger.warning("topics_lock_not_renewed", exc_info=True)
+
+
+class _Keeper:
+    """Renews the locks this process holds (``_held``), all in one thread,
+    which runs only while there are any."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        # By (lock, token): when it is not renewed any more.
+        self.held: dict[tuple[str, str], float] = {}
+        self.thread: threading.Thread | None = None
+
+    def hold(self, lock: str, token: str, seconds: int) -> None:
+        with self.lock:
+            self.held[lock, token] = time.monotonic() + seconds
+            # A thread of the process this one was forked from is not alive.
+            if self.thread is not None and self.thread.is_alive():
+                return
+            self.thread = threading.Thread(
+                target=self._run, name="topics-locks", daemon=True
+            )
+            try:
+                self.thread.start()
+                return
+            except RuntimeError:  # no thread to be had
+                self.thread = None
+                del self.held[lock, token]
+        _renew(lock, token, seconds)
+
+    def drop(self, lock: str, token: str) -> None:
+        with self.lock:
+            self.held.pop((lock, token), None)
+
+    def _run(self) -> None:
+        pause = threading.Event()
+        while True:
+            pause.wait(LOCK_RENEW_S)
+            with self.lock:
+                now = time.monotonic()
+                self.held = {held: end for held, end in self.held.items() if end > now}
+                if not self.held:
+                    self.thread = None
+                    return
+                due = list(self.held)
+            for lock, token in due:
+                _renew(lock, token, LOCK_LIFE_S)
+
+
+_keeper = _Keeper()
+
+
+@contextmanager
+def _held(lock: str, token: str, seconds: int):
+    """Keeps ``lock``, just taken under ``token`` for LOCK_LIFE_S, while the
+    body runs, ``seconds`` at most, then lets it go."""
+    _keeper.hold(lock, token, seconds)
+    try:
+        yield
+    finally:
+        _keeper.drop(lock, token)
+        _let_go(lock, token)
+
+
 def shared_read(
     kind: str,
     project,
@@ -293,7 +378,7 @@ def shared_read(
     if found is not None:
         return cast(_T, found["value"])
     lock = f"{key}:running"
-    token, taken = _take(lock, SHARED_LOCK_S)
+    token, taken = _take(lock, LOCK_LIFE_S)
     if taken is False:
         deadline = time.monotonic() + SHARED_WAIT_S
         while time.monotonic() < deadline:
@@ -306,14 +391,11 @@ def shared_read(
                 return cast(_T, found["value"])
             if not held:
                 break
-    try:
+    with _held(lock, token, SHARED_LOCK_S) if taken else nullcontext():
         with freshness.building() as made_of:
             value = compute()
         kept = made_of.entry(value=value)
         _cache_call("set", key, kept, made_of.life(OVERVIEW_CACHE_S))
-    finally:
-        if taken:
-            _let_go(lock, token)
     return value
 
 
@@ -386,7 +468,7 @@ def serve_last(
     while True:
         # False: another read is building it. None (the cache is down):
         # nobody can be waited for, so build at once.
-        token, mine = _take(lock, REBUILD_LOCK_S)
+        token, mine = _take(lock, LOCK_LIFE_S)
         if mine is not False or time.monotonic() >= deadline:
             break
         if fresh:
@@ -399,13 +481,11 @@ def serve_last(
         if kept is not None:
             freshness.note_kept(kept, STALE_MAX_S)
             return cast(_T, kept["value"])
-        # That build failed: the reads that waited for it take turns, one
-        # building while the others wait for it.
-    try:
+        # That build failed, or its process died (its lock is then free within
+        # LOCK_LIFE_S): the reads that waited for it take turns, one building
+        # while the others wait for it.
+    with _held(lock, token, REBUILD_LOCK_S) if mine else nullcontext():
         return build_and_keep(last, build)
-    finally:
-        if mine:
-            _let_go(lock, token)
 
 
 def _last_build(last: str) -> dict | None:
@@ -469,7 +549,7 @@ def _rebuild_later(lock: str, rebuild: Callable[[], object]) -> bool:
     caller builds the page itself, as it did before."""
     if reader_limit() < 1:
         return False
-    token, taken = _take(lock, REBUILD_LOCK_S)
+    token, taken = _take(lock, LOCK_LIFE_S)
     if taken is False:
         return True
     readers = _readers()
@@ -491,18 +571,18 @@ def _rebuild_later(lock: str, rebuild: Callable[[], object]) -> bool:
         # those end without it.
         _prefetch_slots.set(None)
         _body_over.set(None)
-        try:
-            with pg_memory.parallel_fallback(), freshness.apart():
-                rebuild()
-        except Exception:  # noqa: BLE001 - the next read builds it again
-            logger.warning("topics_rebuild_failed", exc_info=True)
-        finally:
+        with _held(lock, token, REBUILD_LOCK_S):
             try:
-                connections.close_all()
+                with pg_memory.parallel_fallback(), freshness.apart():
+                    rebuild()
+            except Exception:  # noqa: BLE001 - the next read builds it again
+                logger.warning("topics_rebuild_failed", exc_info=True)
             finally:
-                readers.give(1)
-                _rebuilds.give(1)
-                _let_go(lock, token)
+                try:
+                    connections.close_all()
+                finally:
+                    readers.give(1)
+                    _rebuilds.give(1)
 
     context = contextvars.copy_context()
     thread = threading.Thread(

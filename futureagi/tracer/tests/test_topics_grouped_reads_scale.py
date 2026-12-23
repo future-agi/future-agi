@@ -7,7 +7,9 @@
   in the background builds the next; a topic change still reads again at
   once, and a page with a part that could not be read is never kept as the
   last build. Reads that find no last build wait for one build together,
-  though the newest read moves while it runs.
+  though the newest read moves while it runs, and for a builder that was
+  killed only until its lock is no longer renewed. A last build says that a
+  newer one is on its way.
 - A read ahead, and the card on All projects, are never answered with a last
   build, and nothing is kept past STALE_MAX_S after the oldest read in it
   (``freshness``), nor more than briefly when it is short of a part another
@@ -29,6 +31,7 @@ import os
 import threading
 import time
 import uuid
+from contextlib import nullcontext
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -1199,6 +1202,124 @@ def test_a_shared_read_past_its_lock_lets_no_other_reads_lock_go(monkeypatch):
     # One that is still its reader's goes with the read.
     assert read("short", lambda: cache.get(locks[1])) is not None
     assert cache.get(locks[1]) is None
+
+
+@pytest.fixture
+def quick_locks(monkeypatch):
+    """A lock that is not renewed goes in a second, not LOCK_LIFE_S; renewed by
+    a thread of the test's own, not one that sleeps LOCK_RENEW_S already."""
+    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 1)
+    monkeypatch.setattr(analytics, "LOCK_RENEW_S", 0.2)
+    monkeypatch.setattr(analytics, "_keeper", analytics._Keeper())
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("lock_cache", "quick_locks")
+@pytest.mark.parametrize("fresh", [False, True], ids=["a read", "a read ahead"])
+def test_a_page_whose_builder_was_killed_is_built_again_at_once(monkeypatch, fresh):
+    """Its process takes the lock and is gone: nothing renews it."""
+    page = _Page()
+    page.go.set()
+    with monkeypatch.context() as killed:
+
+        def gone(*args):
+            raise SystemExit
+
+        # Neither the read nor the end of its lock is reached.
+        killed.setattr(analytics, "_held", gone)
+        with pytest.raises(SystemExit):
+            page.read()
+    assert cache.get(f"{page.last}:building") is not None
+
+    began = time.monotonic()
+    with freshness.fresh() if fresh else nullcontext():
+        assert page.read() == {"build": 1}
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("lock_cache", "quick_locks")
+@pytest.mark.parametrize("kind", ["page", "behind", "shared", "releases"])
+def test_a_lock_is_kept_for_as_long_as_its_read_goes_on(kind):
+    """Several times the life of a lock that nobody renews, then let go."""
+    from tracer.services.topics import release_attribution
+
+    lock, held = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}:building", []
+
+    def body():
+        for _ in range(5):
+            time.sleep(0.5)
+            held.append(cache.get(lock))
+        return "read", True
+
+    if kind == "page":
+        last = lock.removesuffix(":building")
+        assert analytics.serve_last(last, lambda: None, body) == "read"
+    elif kind == "behind":
+        assert analytics._rebuild_later(lock, body)
+        for thread in threading.enumerate():
+            if thread.name == "topics-rebuild":
+                thread.join(60)
+    elif kind == "releases":
+        lock = f"{lock}:running"
+        key = lock.removesuffix(":running")
+        assert release_attribution._once(key, body) == ("read", True)
+    else:
+        with pytest.MonkeyPatch.context() as patched:
+            taken = analytics._take
+
+            def take(name, seconds):
+                nonlocal lock
+                lock = name
+                return taken(name, seconds)
+
+            patched.setattr(analytics, "_take", take)
+            read = analytics.shared_read(
+                "rows", uuid.uuid4(), "want", {}, body, stamp="s"
+            )
+        assert read == ("read", True)
+    assert len(held) == 5 and None not in held and len(set(held)) == 1
+    assert cache.get(lock) is None
+
+
+@pytest.mark.usefixtures("lock_cache", "quick_locks")
+def test_a_lock_is_not_renewed_for_ever(monkeypatch):
+    """A read that hangs holds its page for as long as it may take at most,
+    and another read's lock is not renewed for it."""
+    lock = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}:building"
+    token, taken = analytics._take(lock, analytics.LOCK_LIFE_S)
+    assert taken
+    with analytics._held(lock, token, 1):
+        time.sleep(3)
+        assert cache.get(lock) is None
+        cache.set(lock, "another", 1)
+        time.sleep(1.5)
+        assert cache.get(lock) is None
+    # The thread that renews them ends with the last of them.
+    ends = time.monotonic() + 10
+    while analytics._keeper.thread is not None and time.monotonic() < ends:
+        time.sleep(0.05)
+    assert analytics._keeper.thread is None and analytics._keeper.held == {}
+
+
+def test_with_no_thread_to_renew_it_a_lock_is_taken_for_the_whole_read(monkeypatch):
+    lock = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}:building"
+    monkeypatch.setattr(analytics, "_keeper", analytics._Keeper())
+    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 1)
+
+    class NoneLeft:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(analytics.threading, "Thread", NoneLeft)
+    token, _ = analytics._take(lock, analytics.LOCK_LIFE_S)
+    with analytics._held(lock, token, 30):
+        time.sleep(1.5)
+        assert cache.get(lock) == token
+    assert cache.get(lock) is None
 
 
 def test_a_build_whose_reader_died_holds_nobody_past_its_lock(monkeypatch):
