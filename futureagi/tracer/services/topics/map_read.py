@@ -129,8 +129,8 @@ WARM_STAMP = "warm-build"
 # served (its key holds the hour, the topics and the open suggestions, so it
 # is out of date only by the sessions read or removed since) while one
 # rebuild runs in the background, and says so (``meta.refreshing``) so its
-# reader asks again; the rebuild's slot is freed after REBUILD_SLOT_S should
-# its process die.
+# reader asks again. The rebuild's slot is held for REBUILD_SLOT_S at most, and
+# lapses in seconds should its process be killed (``analytics._held``).
 KEPT_S = 3600
 FRESH_STAMP = "fresh"
 # The stamp is written just before its build, some 10 MB: for this long a
@@ -1711,42 +1711,35 @@ def _keep_only(key: str, ttl: int) -> None:
 
 def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
     """Builds ``key`` again in the background, once at a time across
-    processes (a single-flight slot); a read meanwhile is served the last
-    build."""
-    from tracer.services.exact_aggregation_cache import (
-        claim_single_flight_slot,
-        release_single_flight_slot,
-    )
+    processes (its slot); a read meanwhile is served the last build. Where
+    the slot can't be asked for (the cache is down), the next read asks
+    again."""
+    from tracer.services.topics import analytics
 
     slot = f"{key}:{REBUILD_STAMP}"
-    try:
-        token = claim_single_flight_slot(slot, timeout_seconds=REBUILD_SLOT_S)
-    except Exception:  # noqa: BLE001 - the next read asks again
-        logger.warning("topics_map_rebuild_slot_unclaimed", exc_info=True)
-        return
-    if token is None:
+    token, mine = analytics._take(slot, analytics.LOCK_LIFE_S)
+    if not mine:
         return
 
     def rebuild() -> None:
-        try:
-            with pg_memory.parallel_fallback():
-                days = day_names(end - timedelta(days=DAYS))
-                meta = _meta(project, lens, unit, days)
-                _hour_build(
-                    project, config, lens, unit, layout, meta, end, rebuild=True
+        with analytics._held(slot, token, REBUILD_SLOT_S):
+            try:
+                with pg_memory.parallel_fallback():
+                    days = day_names(end - timedelta(days=DAYS))
+                    meta = _meta(project, lens, unit, days)
+                    _hour_build(
+                        project, config, lens, unit, layout, meta, end, rebuild=True
+                    )
+            except Exception:  # noqa: BLE001 - the last build is served meanwhile
+                logger.warning(
+                    "topics_map_rebuild_failed",
+                    project_id=str(project.id),
+                    lens=lens,
+                    exc_info=True,
                 )
-        except Exception:  # noqa: BLE001 - the last build is served meanwhile
-            logger.warning(
-                "topics_map_rebuild_failed",
-                project_id=str(project.id),
-                lens=lens,
-                exc_info=True,
-            )
-        finally:
-            release_single_flight_slot(slot, token)
 
     if not _start_rebuild(rebuild):
-        release_single_flight_slot(slot, token)
+        analytics._let_go(slot, token)
 
 
 def _may_rebuild() -> bool:

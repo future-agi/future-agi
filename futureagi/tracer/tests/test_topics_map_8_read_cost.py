@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections import Counter, defaultdict
 from datetime import timedelta
 
@@ -940,6 +941,46 @@ def test_a_lapsed_read_past_the_cap_is_served_and_asks_again(
     token = claim_single_flight_slot(slot, timeout_seconds=5)
     assert token is not None
     release_single_flight_slot(slot, token)
+
+
+def test_a_map_whose_rebuild_was_killed_is_rebuilt_again_in_seconds(
+    live_project, no_map_lobes, monkeypatch
+):
+    """Its slot was held for five minutes, and the map stayed as it was."""
+    from tracer.services.topics import analytics
+
+    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 2)
+    monkeypatch.setattr(analytics, "LOCK_RENEW_S", 0.2)
+    monkeypatch.setattr(analytics, "_keeper", analytics._Keeper())
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    maps.model_for(live_project)
+    _lapse(live_project)
+    maps.model_for(live_project)
+    maps.model_for(live_project)
+    assert len(started) == 1
+    # Its process is gone: nothing does that work, nor renews its slot.
+    time.sleep(2.5)
+    maps.model_for(live_project)
+    assert len(started) == 2
+
+    # One that goes on keeps its slot for longer than that.
+    slot = f"{_key(live_project)}:{map_read.REBUILD_STAMP}"
+    held: list = []
+    real = map_read._hour_build
+
+    def slow(*args, **kwargs):
+        time.sleep(3)
+        held.append(cache.get(slot))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(map_read, "_hour_build", slow)
+    started[1]()
+    assert len(held) == 1 and held[0] is not None
+    assert cache.get(slot) is None
 
 
 # ─── Redis: a build drops the one it replaces ────────────────────────────────

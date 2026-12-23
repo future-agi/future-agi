@@ -29,6 +29,7 @@ import uuid
 import zlib
 from collections import Counter, defaultdict
 from collections.abc import Mapping
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
@@ -53,8 +54,9 @@ CACHE_SECONDS = 300
 # One read at a time per question: a request asking what another is reading
 # right now (All projects' counts and its full read, sent together) waits
 # up to READ_WAIT_S for that answer instead of reading ClickHouse again. The
-# mark that a read is under way lapses after READ_LOCK_S; a refusal is told
-# to the requests waiting on it for READ_REFUSED_S.
+# mark that a read is under way is held for READ_LOCK_S at most, and lapses in
+# seconds when its reader's process is killed (``analytics._held``); a refusal
+# is told to the requests waiting on it for READ_REFUSED_S.
 READ_WAIT_S = 30.0
 READ_POLL_S = 0.05
 READ_LOCK_S = 120
@@ -760,44 +762,56 @@ def matching_unit_ids(
     # refused again at once, without reading.
     if _refused_again(key):
         raise ScopeUnavailable(TOO_MANY)
-    # False: another request reads it now. None (the cache is down): nobody
-    # can be waited for, so read at once.
-    owner = _cache_call("add", f"{key}:running", 1, READ_LOCK_S) is not False
-    if owner:
-        # An earlier read's refusal (it took too long) is not this read's.
-        _cache_call("delete", f"{key}:refused")
-    else:
-        waited = _wait_for(key)
-        if waited is not None:
-            return waited
-    try:
-        if not limit and not _counted_only:
-            joined = _read_in_weeks(project_id, unit, narrowing, (start, end))
-            if joined is not None:
-                return joined
-        return _read_unit_ids(
-            project_id,
-            unit,
-            narrowing,
-            (start, end),
-            limit,
-            key,
-            counted_only=_counted_only,
-        )
-    except ScopeUnavailable as exc:
-        exc.read = key
+    from tracer.services.topics import analytics
+
+    mark = f"{key}:running"
+    deadline = time.monotonic() + READ_WAIT_S
+    waited = False
+    while True:
+        # False: another request reads it now. None (the cache is down):
+        # nobody can be waited for, so read at once.
+        token, marked = analytics._take(mark, analytics.LOCK_LIFE_S)
+        if marked is not False or time.monotonic() >= deadline:
+            break
+        found = _wait_for(key, deadline)
+        if found is not None:
+            return found
+        # That read kept nothing, or its process was killed: those waiting for
+        # it take turns, one reading while the others wait for it.
+        waited = True
+    with analytics._held(mark, token, READ_LOCK_S) if marked else nullcontext():
+        found = _kept(key) if waited else None
+        if found is not None:
+            return found
+        owner = marked is not False
         if owner:
-            reason = str(exc)
-            _cache_call(
-                "set",
-                f"{key}:refused",
-                reason,
-                TOO_MANY_REFUSED_S if reason == TOO_MANY else READ_REFUSED_S,
+            # An earlier read's refusal (it took too long) is not this read's.
+            _cache_call("delete", f"{key}:refused")
+        try:
+            if not limit and not _counted_only:
+                joined = _read_in_weeks(project_id, unit, narrowing, (start, end))
+                if joined is not None:
+                    return joined
+            return _read_unit_ids(
+                project_id,
+                unit,
+                narrowing,
+                (start, end),
+                limit,
+                key,
+                counted_only=_counted_only,
             )
-        raise
-    finally:
-        if owner:
-            _cache_call("delete", f"{key}:running")
+        except ScopeUnavailable as exc:
+            exc.read = key
+            if owner:
+                reason = str(exc)
+                _cache_call(
+                    "set",
+                    f"{key}:refused",
+                    reason,
+                    TOO_MANY_REFUSED_S if reason == TOO_MANY else READ_REFUSED_S,
+                )
+            raise
 
 
 def _cache_call(method: str, *args):
@@ -823,12 +837,11 @@ def _kept(key: str) -> set[str] | None:
     return ids
 
 
-def _wait_for(key: str) -> set[str] | None:
+def _wait_for(key: str, deadline: float) -> set[str] | None:
     """The ids another request is reading under ``key``, once it keeps
-    them, waited for up to READ_WAIT_S. Raises its ScopeUnavailable when it
+    them, waited for until ``deadline``. Raises its ScopeUnavailable when it
     was refused. None when it ended without keeping any (ids too many to
-    keep, a failure) or took too long: the caller reads them itself."""
-    deadline = time.monotonic() + READ_WAIT_S
+    keep, a failure, a process killed) or took too long."""
     while time.monotonic() < deadline:
         time.sleep(READ_POLL_S)
         found = _kept(key)
