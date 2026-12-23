@@ -43,17 +43,31 @@ func TestLevelSpendIsUnknownWhenItCouldBeTooLow(t *testing.T) {
 	newPlugin := func() *Plugin {
 		return New(nil, nil, false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{Limit: 10})))
 	}
-	t.Run("the start-up seed has not read it", func(t *testing.T) {
-		p := newPlugin()
-		p.RequireSpendSeed()
-		if got, known := p.LevelSpend(holdRulesOrg, "key", holdRulesKey, "monthly"); known || got != 0 {
-			t.Fatalf("LevelSpend = %v, %v; want 0, false", got, known)
-		}
-		p.MarkSpendSeeded()
-		if _, known := p.LevelSpend(holdRulesOrg, "key", holdRulesKey, "monthly"); !known {
-			t.Fatal("still unknown after the seed")
-		}
-	})
+	for name, failMode := range map[string]string{"calls wait for it": "", "calls do not wait for it": "open"} {
+		t.Run("the period is not read after a start, "+name, func(t *testing.T) {
+			budgets := keyBudget(&tenant.BudgetLevelConfig{Limit: 10})
+			budgets.FailMode = failMode
+			p := New(nil, nil, false, testTenantStore(holdRulesOrg, budgets))
+			want := func(period string, known bool) {
+				t.Helper()
+				if got, k := p.LevelSpend(holdRulesOrg, "key", holdRulesKey, period); got != 0 || k != known {
+					t.Fatalf("LevelSpend over a %s period = %v, %v; want 0, %v", period, got, k, known)
+				}
+			}
+			p.RequireSpendSeed()
+			want("monthly", false)
+			want("daily", false)
+			p.SpendSeedRead("", "monthly")
+			want("monthly", true)
+			want("daily", false)
+			p.SpendSeedRead(holdRulesOrg, "daily")
+			want("daily", true)
+			p.HoldLateOrg("org-late")
+			if _, known := p.LevelSpend("org-late", "key", holdRulesKey, "monthly"); known {
+				t.Fatal("known for an organization whose settings came late")
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name              string
 		available, readOK bool
