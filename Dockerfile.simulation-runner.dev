@@ -32,7 +32,7 @@ RUN python -m venv /opt/alk-venv \
         "livekit-plugins-openai==${LIVEKIT_AGENTS_VERSION}" \
         "livekit-plugins-silero==${LIVEKIT_AGENTS_VERSION}" \
     && /opt/alk-venv/bin/python -c "import fi.simulate.hosted.child_entrypoint" \
-    && /opt/alk-venv/bin/python -c "import ortools, highspy, fi.alk.synth.hosted" \
+    && /opt/alk-venv/bin/python -c "import ortools, highspy, fi.alk.synth.materialize, fi.alk.harness.design.materialization" \
     && rm -rf /tmp/alk
 
 RUN --mount=type=bind,source=futureagi/simulate/alk_redirect_check.py,target=/opt/alk_redirect_check.py \
