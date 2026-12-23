@@ -513,6 +513,7 @@ export default function AgentConstraintsTab() {
   const unavailableRows = unavailableSurfaceReasons(agent);
   const onCount = isCodeAgent ? constraints.surfaces.length : 0;
   const custom = isCustomConstraints(constraints);
+  const mustPassTotal = agent.mustPassSummary?.total ?? 0;
   const currentModelKey = agent.model ? modelKey(agent.model) : null;
   const approvedKeySet = new Set(constraints.model.approved.map(modelKey));
   const suggestionsPending =
@@ -888,10 +889,21 @@ export default function AgentConstraintsTab() {
               </ToggleButtonGroup>
             ) : (
               <Typography
-                data-testid="constraints-must-pass-total"
                 sx={{ typography: "s1", fontVariantNumeric: "tabular-nums" }}
               >
-                {row.state}
+                {mustPassTotal > 0 ? (
+                  <>
+                    <Box
+                      component="span"
+                      data-testid="constraints-must-pass-total"
+                    >
+                      {mustPassTotal}
+                    </Box>
+                    {" marked"}
+                  </>
+                ) : (
+                  row.state
+                )}
               </Typography>
             )
           }

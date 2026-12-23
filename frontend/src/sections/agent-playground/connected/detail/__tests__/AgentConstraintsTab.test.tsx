@@ -246,7 +246,8 @@ describe("AgentConstraintsTab", () => {
     expect(mustPassRow).toHaveTextContent("2 environments");
     expect(
       within(mustPassRow).getByTestId("constraints-must-pass-total"),
-    ).toHaveTextContent("9 marked");
+    ).toHaveTextContent(/^9$/);
+    expect(mustPassRow).toHaveTextContent("9 marked");
     expect(
       within(table).getByTestId("guardrail-detail-must-pass"),
     ).toHaveTextContent("Checkout QA");
