@@ -671,6 +671,12 @@ def _claim_members(store, project, lens: str, sorting, window, version, now) -> 
         review_id = _ref(topic).get("review_id")
         if not review_id:
             continue
+        # Finding them looks at every reading in Other, so before the lock;
+        # under it, only those found and still there are moved.
+        members = store.suggestion_units(project, lens, review_id, window=window)
+        found = list(members.values_list("pk", flat=True))
+        if not found:
+            continue
         with transaction.atomic():
             store.lock_project(project)
             locked = (
@@ -680,8 +686,7 @@ def _claim_members(store, project, lens: str, sorting, window, version, now) -> 
             )
             if locked is None or _excluded(locked):
                 continue
-            rows = store.suggestion_units(project, lens, review_id, window=window)
-            moved += rows.update(
+            moved += members.filter(pk__in=found).update(
                 topic_id=topic.id,
                 distance=None,
                 assigned_by="centroid",

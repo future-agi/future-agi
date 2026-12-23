@@ -411,10 +411,14 @@ class _Change:
         }
 
     def facts(self, unit_ids) -> list:
+        """The units' readings, with only what placing them needs: they are
+        read while the project is locked, and a move from the map can carry
+        thousands, each reading with its text and a vector per lens."""
         from tracer.services.topics import store
 
         unit = getattr(self.config, "unit", None) or "sessions"
-        return list(store.facts(self.project, unit=unit, unit_ids=set(unit_ids)))
+        rows = store.facts(self.project, unit=unit, unit_ids=set(unit_ids))
+        return list(rows.only("project_id", "unit_id", "started_at", "deleted"))
 
     def place(self, facts, topic_id, version: int) -> None:
         """A person's placement of ``facts`` in a topic (None for Other), in
@@ -780,12 +784,13 @@ class _Change:
         }
         version = self.current_version()
         self.place(facts, target.id if target else None, version)
+        placed = set(found)
         payload: dict[str, Any] = {
             "unit_ids": found,
             "into": str(target.id) if target else None,
             "into_name": target.name if target else None,
             "from": {unit_id: held.get(unit_id) for unit_id in found},
-            "skipped": [u for u in unit_ids if u not in set(found)],
+            "skipped": [u for u in unit_ids if u not in placed],
         }
         affected = _unique([payload["into"], *payload["from"].values()])
         return _Done(payload, affected, version)

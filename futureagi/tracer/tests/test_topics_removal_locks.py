@@ -16,12 +16,14 @@ import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import timedelta
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
@@ -344,16 +346,21 @@ def _return_stranded(project, refunds):
     return split, lambda: resort._return_stranded(project, LENS, 1, timezone.now())
 
 
+def _suggested(project, **fields) -> TopicReviewItem:
+    """A suggestion found in every unit there is, all of them in Other."""
+    item = TopicReviewItem.objects.create(
+        project=project, lens=LENS, proposed_name="Late refunds", **fields
+    )
+    TopicAssignment.objects.update(topic=None)
+    facts = TopicSessionFact.objects.values_list("pk", flat=True)
+    store.mark_suggestion(project, LENS, list(facts), item.id)
+    return item
+
+
 def _absorb(project, refunds):
     """A merged suggestion's units go into the topic it was merged into."""
     refit = pytest.importorskip("ee.agenthub.topics.refit")
-    item = TopicReviewItem.objects.create(
-        project=project,
-        lens=LENS,
-        proposed_name="Late refunds",
-        state="merged",
-        decided_at=timezone.now(),
-    )
+    item = _suggested(project, state="merged", decided_at=timezone.now())
     TopicEdit.objects.create(
         project=project,
         lens=LENS,
@@ -365,13 +372,22 @@ def _absorb(project, refunds):
         },
         taxonomy_version=1,
     )
-    TopicAssignment.objects.update(topic=None)
-    facts = TopicSessionFact.objects.values_list("pk", flat=True)
-    store.mark_suggestion(project, LENS, list(facts), item.id)
     return refunds, lambda: refit.absorb_merged(project, LENS, timezone.now(), "m1")
 
 
-@pytest.mark.parametrize("move", [_return_stranded, _absorb])
+def _claim(project, refunds):
+    """A suggestion's units go into the topic it was added as."""
+    item = _suggested(project)
+    Topic.objects.filter(pk=refunds.pk).update(origin_ref={"review_id": str(item.id)})
+    refunds.refresh_from_db()
+    now = timezone.now()
+    window = (now - timedelta(days=30), now)
+    return refunds, lambda: resort._claim_members(
+        store, project, LENS, [refunds], window, 1, now
+    )
+
+
+@pytest.mark.parametrize("move", [_return_stranded, _absorb, _claim])
 def test_units_moved_together_wait_for_a_removal_and_leave_out_what_it_took(
     observe_project, move
 ):
@@ -394,6 +410,79 @@ def test_units_moved_together_wait_for_a_removal_and_leave_out_what_it_took(
 
 
 # ─── The project is held briefly ─────────────────────────────────────────────
+@pytest.mark.parametrize("take", [_absorb, _claim])
+def test_a_suggestions_units_are_found_before_the_project_is_taken(
+    observe_project, monkeypatch, take
+):
+    """They are known by a mark on their readings, so finding them looks at
+    the reading of every unit in Other. One a person has placed by the time
+    the project is taken is theirs."""
+    refunds = topic(observe_project, "Refunds")
+    facts = [_read(observe_project, unit_id) for unit_id in ("s1", "s2")]
+    for fact in facts:
+        _place(observe_project, fact)
+    into, taking = take(observe_project, refunds)
+    free = []
+
+    def looking(execute, sql, params, many, context):
+        if "suggestion" in str(params):
+            free.append(project_is_free(observe_project))
+        return execute(sql, params, many, context)
+
+    lock = store.lock_project
+
+    def locking(project):
+        store.assign(
+            project, LENS, facts[0], None, assigned_by="human", taxonomy_version=1
+        )
+        lock(project)
+
+    monkeypatch.setattr(store, "lock_project", locking)
+    with connection.execute_wrapper(looking):
+        assert taking() == 1
+
+    assert free[0] is True
+    placed = store.assignments(observe_project, LENS).order_by("unit_id")
+    assert list(placed.values_list("topic_id", "assigned_by"))[0] == (None, "human")
+    assert placed.last().topic_id == into.id
+
+
+def test_a_move_and_its_undo_read_no_words_and_no_vectors(auth_client, observe_project):
+    """A move from the map can carry thousands of units, and reads them while
+    it holds the project: only what placing them needs."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    for unit_id in ("s1", "s2"):
+        _place(observe_project, _read(observe_project, unit_id))
+
+    def edit(**change):
+        scope = {"project_id": str(observe_project.id), "lens": LENS}
+        with CaptureQueriesContext(connection) as asked:
+            response = auth_client.post(
+                "/tracer/topics/edits/", {**scope, **change}, format="json"
+            )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        of_units = [
+            query["sql"]
+            for query in asked
+            if f'FROM "{_table(TopicSessionFact)}"' in query["sql"]
+        ]
+        assert of_units
+        for column in ("embeddings", "lens_readings", "summary", "quotes"):
+            assert not [sql for sql in of_units if f'"{column}"' in sql]
+        return response.json()["result"]
+
+    edit(op="move_session", unit_ids=["s1", "s2", "unread"], into=str(refunds.id))
+    placed = store.assignments(observe_project, LENS)
+    assert set(placed.values_list("topic_id", flat=True)) == {refunds.id}
+
+    moved = TopicEdit.objects.get(project=observe_project, op="move_session")
+    assert set(moved.payload["unit_ids"]) == {"s1", "s2"}
+    assert moved.payload["skipped"] == ["unread"]
+    edit(op="undo", edit_id=str(moved.id))
+    assert set(placed.all().values_list("topic_id", flat=True)) == {None}
+
+
 def test_a_move_from_the_map_finds_its_units_before_it_takes_the_project(
     auth_client, observe_project, monkeypatch
 ):
