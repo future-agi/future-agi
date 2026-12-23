@@ -98,8 +98,8 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 			if err == nil {
 				t.Fatalf("second request to gpt-4o should be refused when per-model limit is exceeded")
 			}
-			if err.StatusCode != 429 || !strings.Contains(err.Message, "per-model budget exceeded") {
-				t.Fatalf("got status=%d msg=%q, want 429 per-model budget exceeded", err.StatusCode, err.Message)
+			if err.Status != 429 || !strings.Contains(err.Message, "per-model budget exceeded") {
+				t.Fatalf("got status=%d msg=%q, want 429 per-model budget exceeded", err.Status, err.Message)
 			}
 
 			// A different model without a per-model limit must still be allowed when overall limit is 0.
@@ -115,8 +115,8 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 			if hopErr == nil {
 				t.Fatalf("CheckHop to exhausted gpt-4o should be refused when overall limit is 0")
 			}
-			if hopErr.StatusCode != 429 || !strings.Contains(hopErr.Message, "per-model budget exceeded") {
-				t.Fatalf("CheckHop got status=%d msg=%q, want 429 per-model budget exceeded", hopErr.StatusCode, hopErr.Message)
+			if hopErr.Status != 429 || !strings.Contains(hopErr.Message, "per-model budget exceeded") {
+				t.Fatalf("CheckHop got status=%d msg=%q, want 429 per-model budget exceeded", hopErr.Status, hopErr.Message)
 			}
 		})
 	}
