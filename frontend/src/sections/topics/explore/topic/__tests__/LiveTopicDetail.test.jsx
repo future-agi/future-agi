@@ -15,7 +15,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -2778,6 +2778,34 @@ describe("live topic conversations", () => {
     expect(url.searchParams.get("topicBack")).toContain(
       `/dashboard/insights/p1/topics/want/${TID}`,
     );
+  });
+
+  // Partly was a mint close to white here, and another green than the list's.
+  it("draws a sub-topic's outcomes in the Topics list's colours", () => {
+    const sub = (id, name, worse) => ({
+      id,
+      name,
+      sessions: 40,
+      outcomes: { resolved: 20, partial: 20 },
+      measure: { value: 0.5 },
+      worse,
+    });
+    h.detail.mockReturnValue({
+      data: detail({
+        subtopics: [sub("a", "Late refund", true), sub("b", "Quick one")],
+      }),
+    });
+    mount();
+    const card = screen.getByRole("region", { name: "Sub-topics" });
+    const bars = within(card).getAllByLabelText(/^Resolved 50%/);
+    expect(bars.map((bar) => bar.getAttribute("data-tone"))).toEqual([
+      null,
+      "calm",
+    ]);
+    const green = palette("light").status.success.solid;
+    expect(bars[0].children[1]).toHaveStyle({
+      backgroundColor: alpha(green, 0.24),
+    });
   });
 
   it("opens a sub-topic's sessions as Topic › sub-topic, red when worse", () => {
