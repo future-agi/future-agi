@@ -374,8 +374,8 @@ func TestTranslateAnalyzeRequest_RejectsUnrecognizedModel(t *testing.T) {
 		if !ok {
 			t.Fatalf("model %q: expected *models.APIError, got %T (%v)", bad, err, err)
 		}
-		if apiErr.StatusCode != http.StatusBadRequest {
-			t.Errorf("model %q: status = %d, want %d", bad, apiErr.StatusCode, http.StatusBadRequest)
+		if apiErr.Status != http.StatusBadRequest {
+			t.Errorf("model %q: status = %d, want %d", bad, apiErr.Status, http.StatusBadRequest)
 		}
 	}
 
@@ -413,8 +413,8 @@ func TestCreateEmbedding_RejectsUnrecognizedModel(t *testing.T) {
 		if !ok {
 			t.Fatalf("model %q: expected *models.APIError, got %T (%v)", bad, err, err)
 		}
-		if apiErr.StatusCode != http.StatusBadRequest {
-			t.Errorf("model %q: status = %d, want %d", bad, apiErr.StatusCode, http.StatusBadRequest)
+		if apiErr.Status != http.StatusBadRequest {
+			t.Errorf("model %q: status = %d, want %d", bad, apiErr.Status, http.StatusBadRequest)
 		}
 	}
 	if upstreamCalled {
