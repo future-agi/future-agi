@@ -227,7 +227,7 @@ _LOG_MAX_BYTES = 256 * 1024
 _MAX_MOVES = 500
 
 
-def _bound_environment_id(request):
+def bound_environment_id(request):
     """The one environment an RL trainer key is limited to, or None for an unbound key."""
     key = getattr(request, "org_api_key", None)
     if key is not None and key.type == "rl_trainer":
@@ -244,7 +244,7 @@ def rl_scope(request, queryset, environment: str):
     scoped = scope_jobs(
         queryset.filter(organization=request_organization(request)), request
     )
-    bound = _bound_environment_id(request)
+    bound = bound_environment_id(request)
     if bound is not None:
         scoped = scoped.filter(**{environment: bound})
     return scoped
@@ -817,7 +817,7 @@ def _ready_suite(request, env_name: str):
     limited to one of the organization's environments reaches no ready one. When
     ``RL_BYO_CORPORA`` is enabled, also resolves the caller's own acknowledged BYO corpus."""
     if (
-        _bound_environment_id(request) is not None
+        bound_environment_id(request) is not None
         or READY_NAME_SEPARATOR not in env_name
     ):
         return None
@@ -869,7 +869,7 @@ def list_environments(request) -> list[str]:
         if name not in own and _listed(lock):
             own.add(name)
     ready: set[str] = set()
-    if _bound_environment_id(request) is None:
+    if bound_environment_id(request) is None:
         ready = {ready_name(suite) for suite in ready_suites()}
         if getattr(settings, "RL_BYO_CORPORA", False):
             from simulate.services import rl_corpora
@@ -5205,8 +5205,8 @@ def check_key(request, env_name: str | None) -> dict[str, Any]:
     body: dict[str, Any] = {
         "ok": True,
         "bound_environment_id": (
-            str(_bound_environment_id(request))
-            if _bound_environment_id(request)
+            str(bound_environment_id(request))
+            if bound_environment_id(request)
             else None
         ),
         "environments": list_environments(request),
