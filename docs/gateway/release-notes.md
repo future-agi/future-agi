@@ -58,6 +58,32 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### Data masking, Protect and audit export: the plan is checked when a save turns one on
+
+- These three gateway settings need a paid plan or a licence. The full config
+  save (`POST /agentcc/org-configs/`) checked it on every save. It now checks
+  only when the save turns a setting on. A setting that is already on can be
+  kept, changed and turned off.
+- On the cloud, the save of the console (`update-config`), the two routes that
+  change one guardrail and the activation of an older config version now check
+  the plan too. Without the plan they answer 402 and save nothing. A setting
+  that was turned off cannot be turned on again without the plan.
+- A self-hosted install without a licence loses nothing: every save that
+  worked still works.
+- Data masking and audit export count as on when `enabled` is true. Saved
+  patterns or sinks in a section that is off do not count.
+- On the cloud, Protect counts as on when the gateway would run a Future AGI
+  check, under any name, for the organization or in a key policy.
+- The console shows one message that says which plan or licence is needed. It
+  showed two, and one was only "Failed to save config".
+
+Proof: `agentcc/tests/test_config_licence.py`,
+`frontend/src/sections/gateway/upgradeRequired.test.jsx`.
+
+**Who notices:** an organization on the cloud whose plan lacks one of these
+settings and that turns it on, in the console or through the API. **What to
+do:** get a plan that includes the feature, or leave the setting off.
+
 ### The Logs export holds every column the table can show
 
 - `GET /agentcc/request-logs/export/` adds `application`, `service`, `agent_id`,
@@ -614,21 +640,54 @@ a rollout or the drain of a node waits 40 seconds longer for a gateway pod.
 **What to do:** nothing with the default. If you set your own value, it stays:
 keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
 
+### Guardrails: a tool call that an access rule refused is not a match, and a block names its check
+
+- A tool call that an access rule refused (`tool_denied`), or that needs an
+  approval, counted as a guardrail match under Guardrails > Analytics and was
+  listed in its Logs as "Rule not recorded". Now only a call that a guardrail
+  blocked counts (`tool_call_blocked`, `tool_result_blocked`). The refused call
+  still shows as Denied in the request logs.
+- The record of a tool call names the guardrail checks that ran (`checked`) and
+  the one that blocked it (`blocked`), on the arguments and on the result. The
+  names are the settings of `mcp.guardrails`: `allowed_servers`,
+  `blocked_tools`, `validate_inputs`, `validate_outputs` and `custom_patterns`.
+  No text of the call is in these lists. Guardrails > Logs and Analytics show the
+  name, and the rule filter of Logs finds it. In the request logs, the details of
+  the call have it on the Metadata tab. `masked` and `shadow` stay empty: no check
+  of a tool call masks, or runs in shadow. A tool's rate limit is a limit, not a
+  check, and is in no list.
+- `avg_guardrail_latency_ms` of `GET /agentcc/analytics/guardrail-overview/`, and
+  `avg_latency_ms` of a rule in `.../guardrail-rules/`, are `null` when no check
+  was timed, not `0`. The console then leaves the Avg latency tile out.
+
+**Who notices:** an organization with MCP access rules: fewer guardrail matches.
+Request logs that were stored before the update keep their old mark. So the days
+before it keep the old number in Guardrails > Analytics until your log retention
+removes these logs; without a retention setting they stay. A script that reads
+one of these latencies can now get `null`. **What to do:** update the gateway
+too, so that a block names its check.
+
+Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
+`test_guardrail_latency_is_null_when_nothing_was_timed`,
+`TestToolCallRecordNamesItsGuardrailChecks`, `TestToolGuardVerdictNamesItsChecks`.
+
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
 The analytics of Connectors & MCP counted every tool call as a guardrail block,
 because the gateway sends an empty list of blocking checks with each call. The
-success rate was 0%. Now a call is a block only when a guardrail or a rule of the
-organization refused it. A call refused for another reason counts under errors:
-a rate limit, a budget, missing credits, the run guard, a missing sign-in, or a
-tool that is quarantined or not listed. Calls that are already stored are counted
-correctly too.
+success rate was 0%. Now a call is a block only when a guardrail blocked it. A
+call refused for another reason counts under errors: an access rule, a rate
+limit, a budget, missing credits, the run guard, a missing sign-in, or a tool
+that is quarantined or not listed. Recent calls shows such a call as "Denied". A
+call that waits for an approval reads "Held for approval", as in the list of tool
+calls, and is in the total only: it is not a success, an error or a block. Every
+other call counts once. Calls that are already stored are counted correctly too.
 
-Proof: `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`.
+Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 
 **Who notices:** everyone who reads MCP analytics, also for past days. The success
-rate goes up and the guardrail blocks go down. Errors go up by the calls refused
-for those other reasons. **What to do:** nothing.
+rate goes up and the guardrail blocks go down. Errors can go up by the calls
+refused for those other reasons. **What to do:** nothing.
 
 ### Alert rules count the requests that the gateway refuses before routing
 
@@ -678,6 +737,34 @@ self-hosted install: emails can start within a minute of the deploy.
 **What to do:** check the limits and recipients of your email alerts before
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
+
+### Webhooks are sent side by side
+
+- A webhook URL that answers slowly, or not at all, no longer holds up the
+  webhooks of other organizations. Before, one delivery run sent them one
+  after another, and each such URL cost it up to 20 seconds.
+- Each webhook still gets its events one at a time, the oldest first.
+- One run has at most 12 requests open, and at most 4 of one organization.
+  An event that becomes due while it waits for a slow URL is sent in the same
+  run, however many events wait for that URL.
+- One run sends at most 500 events of one webhook. Before, the 500 were for all
+  webhooks together.
+- When the process stops or the database connection is lost in the middle of a
+  run, the run still stores the answers to the requests it has open, so those
+  events are not sent again.
+
+Proof: `test_webhooks_are_sent_side_by_side`,
+`test_one_webhook_has_one_post_open_at_a_time`,
+`test_the_slow_webhooks_of_one_organization_leave_room_for_another`,
+`test_an_event_that_becomes_due_during_a_slow_post_goes_out_in_the_same_run`,
+`test_a_long_queue_of_a_slow_webhook_does_not_hold_up_another`,
+`test_a_busy_webhook_at_its_limit_leaves_the_run_to_the_others`,
+`test_a_stop_during_a_run_keeps_the_answers_and_starts_nothing_more`,
+`test_a_lost_database_connection_during_a_run_keeps_the_answers`
+in `agentcc/tests/test_webhook_delivery_claims.py`.
+
+**Who notices:** an organization with several webhooks on one server: up to 4
+requests can arrive there at the same time. **What to do:** nothing.
 
 ### Webhook deliveries: the error is a sentence, not a code
 

@@ -342,6 +342,26 @@ describe("McpAnalyticsDashboard", () => {
     }
   });
 
+  it("shows a call that waits for an approval as held, not as an error", async () => {
+    const [call] = LIVE_PAYLOAD.recent_calls;
+    const recent_calls = [
+      { ...call, id: 1, outcome: undefined, status: "held_for_approval" },
+      { ...call, id: 2, outcome: undefined, status: "denied" },
+    ];
+    api.get.mockResolvedValue({
+      data: { result: { ...LIVE_PAYLOAD, recent_calls } },
+    });
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByTestId("mcp-analytics-subtab-recent"));
+
+    const chip = (label) => screen.getByText(label).parentElement;
+    expect(chip("Held for approval")).toBeVisible();
+    // Another tone than a refusal: the chip's style is another one.
+    expect(chip("Held for approval").className).not.toBe(
+      chip("Denied").className,
+    );
+  });
+
   it("uses org-level /agentcc/mcp/analytics/ when gatewayId is absent and shows honest empty state", async () => {
     api.get.mockResolvedValue({ data: buildEmptyMcpAnalytics("7d", "all") });
 

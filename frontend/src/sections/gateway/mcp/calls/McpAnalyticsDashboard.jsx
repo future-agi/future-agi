@@ -34,6 +34,7 @@ import {
   formatCompactNumber,
   useMcpAnalytics,
 } from "./mcpAnalyticsData";
+import { HELD_FOR_APPROVAL } from "./toolCalls";
 import { PageLink } from "../../components/frame";
 import { READ_TIMEOUT_CODE } from "../../analytics/analyticsPageError";
 import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
@@ -490,6 +491,10 @@ function RecentCallsTable({ calls, range, scope, callLog, onViewCallLogs }) {
               const id = call.id || String(idx);
               const callStatus = call.outcome || call.status || "unknown";
               const isOk = callStatus === "success" || callStatus === "ok";
+              const failedTone =
+                callStatus === HELD_FOR_APPROVAL.value
+                  ? HELD_FOR_APPROVAL.tone
+                  : "error";
               const target = {
                 connectorId: call.connector_id || call.server_id || undefined,
                 callId: call.id || undefined,
@@ -535,7 +540,7 @@ function RecentCallsTable({ calls, range, scope, callLog, onViewCallLogs }) {
                   </TableCell>
                   <TableCell>
                     <GatewayStatusChip
-                      tone={isOk ? "healthy" : "error"}
+                      tone={isOk ? "healthy" : failedTone}
                       label={
                         isOk
                           ? "Success"
