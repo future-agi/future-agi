@@ -27,6 +27,7 @@ import (
 // decisionTarget is where one decision call goes.
 type decisionTarget struct {
 	providerID    string
+	provider      providers.Provider
 	upstreamModel string
 	send          func(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error)
 }
@@ -277,7 +278,7 @@ func chooseDecisionCandidate(req *models.DecisionRequest, candidates []decisionC
 }
 
 func newDecisionTarget(id, upstreamModel string, p providers.Provider, format string) *decisionTarget {
-	t := &decisionTarget{providerID: id, upstreamModel: upstreamModel}
+	t := &decisionTarget{providerID: id, provider: p, upstreamModel: upstreamModel}
 	if format == models.DecisionFormatOpenAI {
 		t.send = p.(providers.DecisionsProvider).CreateDecision
 	} else {
