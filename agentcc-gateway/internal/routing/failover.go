@@ -146,6 +146,23 @@ func SkippedHop(err error) (reason string, prev error, ok bool) {
 // IsHopSkipped reports whether err is a refused hop.
 func IsHopSkipped(err error) bool { return errors.Is(err, ErrHopSkipped) }
 
+// BudgetHopError resolves a skipped-hop error to rc.BudgetHopRefusal when a
+// failover run dispatched no target because no target had budget room.
+func BudgetHopError(rc *models.RequestContext, err error) error {
+	if rc == nil || rc.BudgetHopRefusal == nil {
+		return err
+	}
+	reason, prev, skipped := SkippedHop(err)
+	if !skipped || prev != nil {
+		return err
+	}
+	switch reason {
+	case models.ReasonSkippedBudget, models.ReasonSkippedInsufficientCredits, models.ReasonPolicy:
+		return rc.BudgetHopRefusal
+	}
+	return err
+}
+
 // NewFailover creates a failover handler with optional retry and circuit breaker.
 func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cbReg *CircuitBreakerRegistry) *Failover {
 	if len(cfg.OnStatusCodes) == 0 {

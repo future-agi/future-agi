@@ -187,7 +187,7 @@ func statusClass(rc *models.RequestContext) string {
 	if len(rc.Errors) == 0 {
 		return ""
 	}
-	lastErr := rc.Errors[len(rc.Errors)-1]
+	lastErr := routing.BudgetHopError(rc, rc.Errors[len(rc.Errors)-1])
 	if rc.Metadata["call_end"] == "client_cancelled" || errors.Is(lastErr, context.Canceled) {
 		return ""
 	}

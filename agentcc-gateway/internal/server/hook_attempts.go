@@ -259,10 +259,7 @@ func (h *Handlers) holdAttemptBudget(ctx context.Context, rc *models.RequestCont
 // skipped other targets that may not serve the call or that credits do not
 // cover. Any other error is returned as it is.
 func budgetHopError(rc *models.RequestContext, err error) error {
-	if noBudgetRoom(rc, err) {
-		return rc.BudgetHopRefusal
-	}
-	return err
+	return routing.BudgetHopError(rc, err)
 }
 
 // noBudgetRoom reports whether err ends a run that budgetHopError answers with
