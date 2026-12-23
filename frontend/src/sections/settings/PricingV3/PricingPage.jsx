@@ -58,6 +58,7 @@ import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/Custom
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
+import CardProblemNotice from "./CardProblemNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import {
   ENTERPRISE_SALES_URL,
@@ -1165,6 +1166,17 @@ export default function PricingPage() {
     unavailable: false,
   });
   const [downgradeOpen, setDowngradeOpen] = useState(false);
+  const [cardProblem, setCardProblem] = useState(null);
+
+  // 402: the card was declined or there is none, so the customer needs another
+  // one. True when it was that.
+  const showChangeError = (err, fallback) => {
+    const reason = errorReason(err, fallback);
+    const needsCard = err?.statusCode === 402;
+    if (needsCard) setCardProblem(reason);
+    else enqueueSnackbar(reason, { variant: "error" });
+    return needsCard;
+  };
 
   const fetchPlanPreview = useCallback(async (targetPlan, interval) => {
     const previewEndpoint = getBillingV2Endpoint("planPreview");
@@ -1280,10 +1292,7 @@ export default function PricingPage() {
         })
         .catch((err) => {
           if (cancelled) return;
-          enqueueSnackbar(
-            err?.response?.data?.result || "Failed to confirm upgrade",
-            { variant: "error" },
-          );
+          showChangeError(err, "Failed to confirm upgrade");
         })
         .finally(() => {
           // Clean URL params
@@ -1357,6 +1366,8 @@ export default function PricingPage() {
       }
       return result;
     },
+    meta: { errorHandled: true },
+    onMutate: () => setCardProblem(null),
     onSuccess: (result) => {
       if (result?.checkout_url) return;
       // A 202 for a contract plan (Enterprise): the plan did not change, so
@@ -1375,15 +1386,15 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeUpgradeDialog();
     },
-    onError: (err) =>
-      enqueueSnackbar(
-        err?.response?.data?.result || err?.message || "Upgrade failed",
-        { variant: "error" },
-      ),
+    onError: (err) => {
+      if (showChangeError(err, "Upgrade failed")) closeUpgradeDialog();
+    },
   });
 
   const addonMutation = useMutation({
     mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
+    meta: { errorHandled: true },
+    onMutate: () => setCardProblem(null),
     onSuccess: (res) => {
       const result = res.data?.result;
       enqueueSnackbar(`${result?.plan || "Add-on"} add-on activated!`, {
@@ -1399,8 +1410,8 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeDialog();
     },
-    onError: () => {
-      enqueueSnackbar("Failed to add add-on", { variant: "error" });
+    onError: (err) => {
+      showChangeError(err, "Failed to add add-on");
       closeDialog();
     },
   });
@@ -1714,6 +1725,8 @@ export default function PricingPage() {
         description={pageDescription}
         sx={{ mb: 3 }}
       />
+
+      {cardProblem && <CardProblemNotice reason={cardProblem} />}
 
       {(customContract || hasScopedCredits) && (
         <CustomContractAndCreditsCard
