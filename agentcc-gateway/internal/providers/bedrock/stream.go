@@ -202,15 +202,21 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 	data := msg.Payload
 	if isChunkEvent {
 		var env struct {
-			Bytes []byte `json:"bytes"`
+			Bytes json.RawMessage `json:"bytes"`
 		}
 		if err := json.Unmarshal(data, &env); err != nil {
 			return nil, false, fmt.Errorf("bedrock: malformed chunk envelope")
 		}
-		if len(env.Bytes) == 0 {
-			return nil, false, fmt.Errorf("bedrock: empty chunk payload")
+		if len(env.Bytes) > 0 {
+			var decoded []byte
+			if err := json.Unmarshal(env.Bytes, &decoded); err != nil {
+				return nil, false, fmt.Errorf("bedrock: malformed chunk envelope")
+			}
+			if len(decoded) == 0 {
+				return nil, false, fmt.Errorf("bedrock: empty chunk payload")
+			}
+			data = decoded
 		}
-		data = env.Bytes
 	}
 
 	// The payload for Bedrock Claude streaming is the Anthropic event JSON.
