@@ -11,6 +11,7 @@
 #
 # Usage: ./services/omega-gateway/scripts/init-keys.sh [folder] [key-id]
 #   folder  default: .futureagi-omega in this checkout (ignored by git and by image builds)
+#   key-id  default: selfhost-1, the name the overlays look for; two more lines set another
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
@@ -35,6 +36,8 @@ HOST_EVENTS="${KEYS_DIR}/host-events-secrets.json"
 ISSUER_KEY="${KEYS_DIR}/issuer.pem"
 ISSUER_JWKS="${KEYS_DIR}/issuer.jwks.json"
 
+# An interrupted run can leave this file empty; nothing can use it.
+if [[ -f "$HOST_EVENTS" && ! -s "$HOST_EVENTS" ]]; then rm -f "$HOST_EVENTS"; fi
 "${SCRIPT_DIR}/init-selfhost.sh" "$HOST_EVENTS" "$KEY_ID" >/dev/null
 
 # Written next to its final name first, so an interrupted run leaves no half key.
@@ -62,3 +65,7 @@ OMEGA_ASSERTION_JWKS_FILE=${ISSUER_JWKS}
 OMEGA_ISSUER_PRIVATE_KEY_PATH=${ISSUER_KEY}
 OMEGA_GATEWAY_ROUTE_POLICY_FILE=${REPO_DIR}/services/omega-gateway/config/selfhost-route-policy.json
 LINES
+# The overlays look for keys named selfhost-1 unless .env names another.
+if [[ "$KEY_ID" != selfhost-1 ]]; then
+  printf "%s=%s\n" OMEGA_GATEWAY_HOST_EVENTS_KEY_ID "$KEY_ID" OMEGA_SQUAD_DELEGATION_KEY_ID "$KEY_ID"
+fi

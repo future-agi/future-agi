@@ -5,7 +5,8 @@ a .env that names the key files, as a customer's does: the .env itself is an
 env_file of the Omega containers, so every path in it reaches them too. The
 omega-keys-init tests run that service for real and read the volumes it fills
 back as the user of each container; they need Docker. The init-keys.sh tests
-need openssl only."""
+need openssl only. What omega-keys-init accepts and refuses is tested with the
+script itself, services/omega-gateway/test/copy-keys.test.mjs."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INIT_KEYS = ROOT / "services/omega-gateway/scripts/init-keys.sh"
+COPY_KEYS = "services/omega-gateway/scripts/copy-keys.mjs"
 
 # (compose files, the services that run the app's code, the user they run as)
 STACKS = (
@@ -39,6 +41,15 @@ STACKS = (
         1000,
     ),
 )
+# What the overlays give Future AGI itself (deploy/omega-app-defaults.env).
+APP_DEFAULTS = {
+    "OMEGA_SQUAD_DELEGATION_ISSUER": "https://localhost/omega",
+    "OMEGA_SQUAD_DELEGATION_KEY_ID": "selfhost-1",
+    "OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE": "/etc/futureagi/omega-keys/issuer.pem",
+    "OMEGA_HOST_EVENTS_URL": "http://host.docker.internal:8787/host/events",
+    "OMEGA_HOST_EVENTS_ALLOW_HTTP": "1",
+    "OMEGA_HOST_EVENTS_SECRET_FILE": "/etc/futureagi/omega-keys/host-events-secret",
+}
 PROFILES = ("omega", "omega-ee", "workers")
 
 # What a customer's .env names, all of them paths on the host.
@@ -60,6 +71,10 @@ def _clean_env() -> dict[str, str]:
 
 
 def _compose(project_dir: Path, files: tuple[str, ...], *args: str):
+    """Compose with a .env of its own; `files` are of this checkout or absolute."""
+    for name in ("deploy", "services"):  # paths in the files start here
+        if not (project_dir / name).exists():
+            (project_dir / name).symlink_to(ROOT / name)
     command = ["docker", "compose", "--project-directory", str(project_dir)]
     for name in files:
         command += ["-f", str(ROOT / name)]
@@ -73,11 +88,19 @@ def _compose(project_dir: Path, files: tuple[str, ...], *args: str):
     )
 
 
-def _render(files: tuple[str, ...], settings: dict[str, str]) -> dict:
+def _render(
+    files: tuple[str, ...], settings: dict[str, str], override: dict | None = None
+) -> dict:
+    """The services Compose renders. `override` is the docker-compose.override.yml,
+    between the stack and the overlay, where bin/install writes it."""
     with tempfile.TemporaryDirectory(prefix="omega-overlay-") as tmp:
         (Path(tmp) / ".env").write_text(
             "".join(f"{key}={value}\n" for key, value in settings.items())
         )
+        if override is not None:
+            own = Path(tmp) / "docker-compose.override.yml"
+            own.write_text(json.dumps({"services": override}))  # JSON is YAML
+            files = (files[0], str(own), *files[1:])
         profiles = [arg for name in PROFILES for arg in ("--profile", name)]
         result = _compose(Path(tmp), files, *profiles, "config", "--format", "json")
     if result.returncode != 0:
@@ -203,8 +226,14 @@ class OmegaServerConfigurationTests(unittest.TestCase):
                             "OMEGA_ASSERTION_ISSUER"
                         ],
                     )
+                    # The server the gateway uses, at a name this service knows.
                     self.assertEqual(
-                        env["OMEGA_HOST_EVENTS_URL"], "http://omega-ee:8787/host/events"
+                        env["OMEGA_HOST_EVENTS_URL"],
+                        services["omega-gateway"]["environment"]["OMEGA_REMOTE_BASE_URL"]
+                        + "/host/events",
+                    )
+                    self.assertIn(
+                        "host.docker.internal", " ".join(service["extra_hosts"])
                     )
                     for key in (
                         "OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE",
@@ -212,6 +241,54 @@ class OmegaServerConfigurationTests(unittest.TestCase):
                         "OMEGA_HOST_EVENTS_SECRETS_FILE",
                     ):
                         self.assertTrue(_is_mounted(service, env[key]), key)
+
+    def test_your_own_signing_settings_win_wherever_you_set_them(self) -> None:
+        own = {key: f"own-{number}" for number, key in enumerate(APP_DEFAULTS)}
+        for files, app_services, _ in STACKS:
+            for where, settings, override in (
+                ("nowhere", {}, None),
+                (".env", own, None),
+                (
+                    "docker-compose.override.yml",
+                    {},
+                    {name: {"environment": own} for name in app_services},
+                ),
+            ):
+                services = _render(files, {**HOST_FILES, **settings}, override)
+                wanted = APP_DEFAULTS if where == "nowhere" else own
+                for name in app_services:
+                    with self.subTest(files=files, service=name, set_in=where):
+                        env = services[name]["environment"]
+                        self.assertEqual({key: env.get(key) for key in wanted}, wanted)
+
+    def test_the_job_that_reports_removed_people_is_registered_as_switched_on(
+        self,
+    ) -> None:
+        # On Distributed another service registers it than the one that runs it,
+        # and without these settings it registers an hourly clean-up instead.
+        env = _render(STACKS[1][0], HOST_FILES)["postgres-schema-bootstrap"][
+            "environment"
+        ]
+        for key in ("OMEGA_SQUAD_DELEGATION_ISSUER", "OMEGA_HOST_EVENTS_URL"):
+            self.assertEqual(env.get(key), APP_DEFAULTS[key])
+
+    def test_no_service_needs_the_key_copy_to_succeed(self) -> None:
+        # One that did would make Compose leave the others unstarted as well.
+        for files, app_services, _ in STACKS:
+            waiting = {
+                name: service["depends_on"]["omega-keys-init"]
+                for name, service in _render(files, HOST_FILES).items()
+                if "omega-keys-init" in (service.get("depends_on") or {})
+            }
+            self.assertEqual(
+                set(waiting), {*app_services, "omega-gateway", "omega-ee"}, files
+            )
+            for name, condition in waiting.items():
+                with self.subTest(files=files, service=name):
+                    self.assertIs(condition["required"], False)
+                    self.assertEqual(
+                        condition["condition"], "service_completed_successfully"
+                    )
 
     def test_an_omega_ee_elsewhere_gets_the_events_too(self) -> None:
         remote = "https://omega.example.com"
@@ -308,12 +385,26 @@ class InitKeysTests(unittest.TestCase):
         number = base64.urlsafe_b64decode(key["n"] + "=" * (-len(key["n"]) % 4))
         self.assertEqual(f"Modulus={number.hex().upper()}", modulus)
 
+    def test_a_key_name_of_your_own_comes_with_the_settings_that_name_it(self) -> None:
+        result = self.run_script(str(self.folder), "prod-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        settings = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        self.assertEqual(settings["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"], "prod-1")
+        self.assertEqual(settings["OMEGA_SQUAD_DELEGATION_KEY_ID"], "prod-1")
+
     def test_a_second_run_changes_nothing(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
         before = {file.name: file.read_bytes() for file in self.folder.iterdir()}
         self.assertEqual(self.run_script().returncode, 0)
         after = {file.name: file.read_bytes() for file in self.folder.iterdir()}
         self.assertEqual(before, after)
+
+    def test_a_file_an_interrupted_run_left_empty_is_made_again(self) -> None:
+        self.assertEqual(self.run_script().returncode, 0)
+        secrets = self.folder / "host-events-secrets.json"
+        secrets.write_text("")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(json.loads(secrets.read_text())["keys"][0]["keyId"], "selfhost-1")
 
     def test_a_public_file_without_its_private_key_is_refused(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
@@ -330,6 +421,25 @@ class InitKeysTests(unittest.TestCase):
 class KeyCopyTests(unittest.TestCase):
     """omega-keys-init, run for real on volumes of its own project."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.image = f"omega-keys-test-{uuid.uuid4().hex[:10]}:1"
+        built = subprocess.run(
+            ["docker", "build", "-t", cls.image, str(ROOT / "services/omega-gateway")],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+        if built.returncode != 0:
+            raise AssertionError(built.stderr)
+        cls.addClassCleanup(
+            subprocess.run,
+            ["docker", "image", "rm", "-f", cls.image],
+            capture_output=True,
+            check=False,
+        )
+
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="omega-copy-")
         self.addCleanup(temporary.cleanup)
@@ -341,6 +451,7 @@ class KeyCopyTests(unittest.TestCase):
             check=True,
         )
         self.settings = dict(line.split("=", 1) for line in made.stdout.splitlines())
+        self.settings["OMEGA_GATEWAY_IMAGE"] = self.image
         self.project = f"omega-copy-{uuid.uuid4().hex[:10]}"
 
     def copy_keys(self, files: tuple[str, ...], **changes: str):
@@ -376,7 +487,7 @@ class KeyCopyTests(unittest.TestCase):
                 "alpine:3.21",
                 "sh",
                 "-euc",
-                "cd /keys; for f in *; do stat -c '%u %a' $f | tr '\\n' ' ';"
+                "cd /keys; for f in $(ls); do stat -c '%u %a' $f | tr '\\n' ' ';"
                 " base64 $f | tr -d '\\n'; echo \" $f\"; done",
             ],
             capture_output=True,
@@ -436,20 +547,94 @@ class KeyCopyTests(unittest.TestCase):
                     "-v",
                 )
 
-    def test_a_wrong_setting_is_named_and_stops_the_start(self) -> None:
+    def test_a_wrong_setting_is_named_and_leaves_no_keys(self) -> None:
         folder = self.project_dir / "missing.json"
         folder.mkdir()  # what Docker makes of a host path that does not exist
         for setting, value in (
             ("OMEGA_ASSERTION_JWKS_FILE", str(folder)),
             ("OMEGA_HOST_EVENTS_SECRETS_FILE", str(folder)),
+            ("OMEGA_ISSUER_PRIVATE_KEY_PATH", str(folder)),
             ("OMEGA_ASSERTION_ISSUER", "http://localhost/omega"),
             ("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", "another-key"),
         ):
             with self.subTest(setting=setting):
+                self.assertEqual(self.copy_keys(STACKS[0][0]).returncode, 0)
                 result = self.copy_keys(STACKS[0][0], **{setting: value})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(setting, result.stdout + result.stderr)
                 self.assertIn("deploy/README.md", result.stdout + result.stderr)
+                for user, volume in (
+                    (10001, "omega_app_keys"),
+                    (1000, "omega_gateway_keys"),
+                    (1000, "omega_ee_keys"),
+                ):
+                    self.assertEqual(self.read_as(user, volume), {}, volume)
+
+    def test_future_agi_starts_when_the_copy_is_refused(self) -> None:
+        # The rendered services with stand-ins for the big images. `slow` is the
+        # databases: Future AGI is still waiting for them when the copy ends.
+        for files, app_services, _ in STACKS:
+            with self.subTest(files=files):
+                settings = {**self.settings, "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID": "none"}
+                rendered = _render(files, settings)
+                stand_in = {"image": self.image, "entrypoint": ["sleep", "300"]}
+                slow = {
+                    **stand_in,
+                    "healthcheck": {
+                        "test": ["CMD", "true"],
+                        "interval": "4s",
+                        "retries": 5,
+                    },
+                }
+                services = {"slow": slow}
+                for name in (*app_services, "omega-gateway", "omega-ee"):
+                    wait = rendered[name]["depends_on"]["omega-keys-init"]
+                    services[name] = {
+                        **stand_in,
+                        "depends_on": {
+                            "omega-keys-init": wait,
+                            "slow": {"condition": "service_healthy"},
+                        },
+                    }
+                copy = rendered["omega-keys-init"]
+                for volume in copy["volumes"]:  # not from the folder it was rendered in
+                    if volume["target"] == "/copy-keys.mjs":
+                        volume["source"] = str(ROOT / COPY_KEYS)
+                services["omega-keys-init"] = {
+                    key: copy[key]
+                    for key in ("image", "entrypoint", "environment", "user", "volumes")
+                }
+                volumes = {
+                    volume["source"]: {}
+                    for volume in copy["volumes"]
+                    if volume["type"] == "volume"
+                }
+                stack = self.project_dir / "stack.json"
+                stack.write_text(
+                    json.dumps({"services": services, "volumes": volumes})
+                )
+                project = ("-p", f"{self.project}-up")
+                own = (str(stack),)
+                self.addCleanup(
+                    _compose, self.project_dir, own, *project, "down", "-v", "-t", "1"
+                )
+                up = _compose(self.project_dir, own, *project, "up", "-d")
+                self.assertEqual(up.returncode, 0, up.stderr)
+                running = _compose(
+                    self.project_dir,
+                    own,
+                    *project,
+                    "ps",
+                    "--services",
+                    "--status",
+                    "running",
+                ).stdout.split()
+                self.assertLessEqual({"slow", *app_services}, set(running))
+                log = _compose(
+                    self.project_dir, own, *project, "logs", "omega-keys-init"
+                ).stdout
+                self.assertIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", log)
+                _compose(self.project_dir, own, *project, "down", "-v", "-t", "1")
 
 
 @unittest.skipUnless(_docker_ready(), "needs a running Docker")
@@ -470,7 +655,12 @@ class ImagePullTests(unittest.TestCase):
             capture_output=True,
             check=False,
         )
-        services = ("omega-gateway", "omega-console-bundle", "omega-ee")
+        services = (
+            "omega-gateway",
+            "omega-keys-init",
+            "omega-console-bundle",
+            "omega-ee",
+        )
         settings = HOST_FILES | {
             "OMEGA_GATEWAY_IMAGE": tag,
             "OMEGA_CONSOLE_STATIC_IMAGE": tag,
