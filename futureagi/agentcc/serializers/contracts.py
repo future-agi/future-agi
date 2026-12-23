@@ -807,6 +807,7 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     key_prefix = serializers.CharField(allow_blank=True)
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
+    allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     metadata = serializers.DictField()
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"

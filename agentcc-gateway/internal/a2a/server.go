@@ -129,10 +129,67 @@ func (s *syncTaskStore) StoreUnlessCanceledErr(task *Task, lease taskLease) erro
 	return nil
 }
 
-// CancelForOrg marks a stored task canceled, whatever its state, and returns a
-// copy, but only for the org that created it. Another org's task is reported
-// missing, exactly like an unknown id, and is left unchanged; a caller with no
-// org reaches only tasks created with no org.
+// CancelForCaller marks a stored task canceled, whatever its state, and returns a
+// copy, but only for the key and org that created it. Another key's or org's task
+// is reported missing, exactly like an unknown id, and is left unchanged; a caller
+// with no org or key reaches only tasks created with the same empty owner.
+func (s *syncTaskStore) CancelForCaller(id string, caller Caller) (*Task, bool) {
+	task, ok, _ := s.CancelForCallerErr(id, caller)
+	return task, ok
+}
+
+func (s *syncTaskStore) CancelForCallerErr(id string, caller Caller) (*Task, bool, error) {
+	if id == "" {
+		return nil, false, nil
+	}
+	if s.redis != nil {
+		return s.redis.cancelTaskForCaller(id, caller)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.store.Get(id)
+	if !ok || cur.owner != caller {
+		return nil, false, nil
+	}
+	canceled := cloneTask(cur)
+	canceled.Status = TaskStatus{
+		State:   TaskStatusCanceled,
+		Message: []MessagePart{{Type: "text", Text: "Task canceled"}},
+	}
+	s.store.Store(canceled)
+	return cloneTask(canceled), true, nil
+}
+
+// GetForCaller returns a copy of the task only to the key and org that created it.
+// Another key's or org's task is reported missing, exactly like an unknown id; a
+// caller with no org or key reaches only tasks created with the same empty owner.
+func (s *syncTaskStore) GetForCaller(id string, caller Caller) (*Task, bool) {
+	task, ok, _ := s.GetForCallerErr(id, caller)
+	return task, ok
+}
+
+func (s *syncTaskStore) GetForCallerErr(id string, caller Caller) (*Task, bool, error) {
+	if id == "" {
+		return nil, false, nil
+	}
+	if s.redis != nil {
+		task, ok, err := s.redis.get(id)
+		if err != nil || !ok || task.owner != caller {
+			return nil, false, err
+		}
+		return task, true, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	task, ok := s.store.Get(id)
+	if !ok || task.owner != caller {
+		return nil, false, nil
+	}
+	return cloneTask(task), true, nil
+}
+
+// CancelForOrg marks a stored task canceled for orgID (matching any key in orgID).
+// Deprecated: prefer CancelForCaller for per-key isolation.
 func (s *syncTaskStore) CancelForOrg(id, orgID string) (*Task, bool) {
 	task, ok, _ := s.CancelForOrgErr(id, orgID)
 	return task, ok
@@ -160,9 +217,8 @@ func (s *syncTaskStore) CancelForOrgErr(id, orgID string) (*Task, bool, error) {
 	return cloneTask(canceled), true, nil
 }
 
-// GetForOrg returns a copy of the task only to the org that created it.
-// Another org's task is reported missing, exactly like an unknown id; a caller
-// with no org reaches only tasks created with no org.
+// GetForOrg returns a copy of the task to any caller in orgID.
+// Deprecated: prefer GetForCaller for per-key isolation.
 func (s *syncTaskStore) GetForOrg(id, orgID string) (*Task, bool) {
 	task, ok, _ := s.GetForOrgErr(id, orgID)
 	return task, ok
@@ -752,16 +808,8 @@ func (s *Server) handleTasksGet(w http.ResponseWriter, msg *mcp.Message, caller 
 		return
 	}
 
-	// Another org's task answers "task not found", the same as an unknown id.
-	var task *Task
-	var ok bool
-	var err error
-	if params.TaskID != "" {
-		task, ok, err = s.tasks.GetForOrgErr(params.TaskID, caller.OrgID)
-	}
-	if err == nil && !ok && params.TaskIDSnake != "" && params.TaskIDSnake != params.TaskID {
-		task, ok, err = s.tasks.GetForOrgErr(params.TaskIDSnake, caller.OrgID)
-	}
+	// Another key's or org's task answers "task not found", the same as an unknown id.
+	task, ok, err := s.tasks.GetForCallerErr(params.TaskID, caller)
 	if err != nil {
 		writeA2AStoreUnavailable(w, msg.ID, err)
 		return
@@ -781,17 +829,9 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message, call
 		return
 	}
 
-	// Another org's task answers "task not found", the same as an unknown id,
+	// Another key's or org's task answers "task not found", the same as an unknown id,
 	// and is neither cancelled nor changed.
-	var task *Task
-	var ok bool
-	var err error
-	if params.TaskID != "" {
-		task, ok, err = s.tasks.CancelForOrgErr(params.TaskID, caller.OrgID)
-	}
-	if err == nil && !ok && params.TaskIDSnake != "" && params.TaskIDSnake != params.TaskID {
-		task, ok, err = s.tasks.CancelForOrgErr(params.TaskIDSnake, caller.OrgID)
-	}
+	task, ok, err := s.tasks.CancelForCallerErr(params.TaskID, caller)
 	if err != nil {
 		writeA2AStoreUnavailable(w, msg.ID, err)
 		return
