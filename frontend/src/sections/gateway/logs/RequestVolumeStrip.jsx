@@ -8,7 +8,6 @@ import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 
-import { isGatewayControlHidden } from "../shell/page-status";
 import {
   isVolumeRouteMissing,
   requestLogQueryParams,
@@ -66,10 +65,9 @@ LegendItem.propTypes = {
 
 export default function RequestVolumeStrip({ filters, now }) {
   const theme = useTheme();
-  const volumeHidden = isGatewayControlHidden("requestLogVolume");
   const { startedAfter, startedBefore } = filters;
   const oldest = useOldestRequestTime(filters, {
-    enabled: !volumeHidden && !startedAfter,
+    enabled: !startedAfter,
   });
   const waiting = !startedAfter && oldest.isLoading;
   const none = !startedAfter && !oldest.isLoading && oldest.data === null;
@@ -95,7 +93,7 @@ export default function RequestVolumeStrip({ filters, now }) {
     { start: range.start, end: range.end, granularity: range.granularity },
     {
       meta: { errorHandled: true },
-      enabled: !volumeHidden && !waiting && !none,
+      enabled: !waiting && !none,
     },
   );
 
@@ -122,7 +120,7 @@ export default function RequestVolumeStrip({ filters, now }) {
   const errorColor = theme.palette.error.main;
   const refusedColor = theme.palette.warning.main;
   const hasRefused = volume.refusedTotal > 0;
-  const buckets = volume.ok.length;
+  const wideBars = volume.ok.length <= 60;
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(displayedRange.granularity, displayed);
 
@@ -143,15 +141,16 @@ export default function RequestVolumeStrip({ filters, now }) {
       plotOptions: {
         bar: {
           columnWidth: "70%",
-          borderRadius: buckets <= 60 ? 4 : 0,
+          borderRadius: wideBars ? 4 : 0,
           borderRadiusApplication: "end",
           borderRadiusWhenStacked: "last",
         },
       },
-      // A 2 px gap in the surface colour between stacked segments.
+      // A 2 px gap in the surface colour between stacked segments. The gap is
+      // drawn over the bar, and many bars are narrower than it.
       stroke: {
-        show: true,
-        width: 2,
+        show: wideBars,
+        width: wideBars ? 2 : 0,
         colors: [theme.palette.background.paper],
       },
       dataLabels: { enabled: false },
@@ -185,7 +184,7 @@ export default function RequestVolumeStrip({ filters, now }) {
         x: localTimeTooltip({ day, utc }),
       },
     }),
-    [theme, okColor, errorColor, refusedColor, hasRefused, buckets, day, utc],
+    [theme, okColor, errorColor, refusedColor, hasRefused, wideBars, day, utc],
   );
 
   const retryButton = (
@@ -246,7 +245,7 @@ export default function RequestVolumeStrip({ filters, now }) {
     );
   }
 
-  if (volumeHidden || (isError && isVolumeRouteMissing(error) && !displayed)) {
+  if (isError && isVolumeRouteMissing(error) && !displayed) {
     return null;
   }
 

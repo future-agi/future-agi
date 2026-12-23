@@ -15,10 +15,6 @@ const oldest = vi.hoisted(() => ({
   calls: [],
   result: { isLoading: false, data: "2026-10-20T09:38:06.404Z" },
 }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayControlHidden: () => false,
-}));
 vi.mock("../hooks/useRequestLogs", async (importOriginal) => ({
   ...(await importOriginal()),
   useOldestRequestTime: (filters, options) => {
@@ -237,6 +233,24 @@ describe("Logs request volume strip", () => {
     usage.result = { isLoading: false, isError: true, error, data: undefined };
     render(<RequestVolumeStrip filters={{}} />);
     expect(screen.getByText(message)).toBeInTheDocument();
+  });
+
+  it("draws the gap between segments only where the bars are wider than it", () => {
+    const strokeAt = (count) => {
+      usage.result.data = {
+        granularity: "minute",
+        series: Array.from({ length: count }, (_, i) => ({
+          bucket: new Date(Date.UTC(2026, 9, 22, 2, i)).toISOString(),
+          request_count: 3,
+          error_count: 1,
+        })),
+      };
+      render(<RequestVolumeStrip filters={{}} />);
+      return charts.props.options.stroke;
+    };
+    expect(strokeAt(60)).toMatchObject({ show: true, width: 2 });
+    // Six hours by the minute: a bar is about 3 px wide.
+    expect(strokeAt(360)).toMatchObject({ show: false, width: 0 });
   });
 
   it("says so when the window has no requests", () => {
