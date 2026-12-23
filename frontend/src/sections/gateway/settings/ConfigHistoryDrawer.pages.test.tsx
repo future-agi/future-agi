@@ -27,6 +27,7 @@ const EMPTY = { added: {}, removed: {}, changed: {} };
 let newest: number;
 let active: number;
 let failOlder: boolean;
+let failList: boolean;
 
 const row = (version: number): Version => ({
   id: `cfg-${version}`,
@@ -56,7 +57,7 @@ const range = (from: number, to: number) =>
 const itemOf = (version: number) =>
   within(screen.getByText(`v${version}`).closest("li") as HTMLElement);
 
-function renderDrawer() {
+function renderDrawer(activeConfig = row(active)) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -66,7 +67,7 @@ function renderDrawer() {
         open
         onClose={vi.fn()}
         onActivated={vi.fn()}
-        activeConfig={row(active)}
+        activeConfig={activeConfig}
       />
     </QueryClientProvider>,
   );
@@ -77,11 +78,12 @@ beforeEach(() => {
   newest = 45;
   active = 45;
   failOlder = false;
+  failList = false;
   post.mockReset();
   get.mockReset().mockImplementation(async (url, config) => {
     if (url !== LIST)
       return { data: { result: { routing: EMPTY, warnings: [] } } };
-    if (failOlder && config?.params?.before_version)
+    if (failList || (failOlder && config?.params?.before_version))
       throw { statusCode: 500, message: "down" };
     return { data: listPage(config?.params) };
   });
@@ -135,6 +137,20 @@ describe("config history in pages", () => {
     expect(screen.queryByText("Could not load older versions.")).toBeNull();
   });
 
+  it("reads every loaded page again after a save, with no gap or repeat", async () => {
+    const user = userEvent.setup();
+    const client = renderDrawer();
+    await user.click(await screen.findByRole("button", { name: LOAD_OLDER }));
+    await waitFor(() => expect(shownVersions()).toEqual(range(45, 6)));
+
+    newest = 46;
+    active = 46;
+    client.invalidateQueries({ queryKey: ["agentcc-org-config-history"] });
+    await waitFor(() => expect(shownVersions()).toEqual(range(46, 7)));
+    expect(itemOf(46).getByText("Active")).toBeInTheDocument();
+    expect(screen.getAllByText("Active")).toHaveLength(1);
+  });
+
   it("says nothing of older versions when there are none at all", async () => {
     newest = 0;
     renderDrawer();
@@ -142,6 +158,35 @@ describe("config history in pages", () => {
     expect(listCalls()[0].params.limit).toBe(20);
     expect(screen.queryByRole("button", { name: LOAD_OLDER })).toBeNull();
     expect(screen.queryByText("No older versions")).toBeNull();
+  });
+});
+
+describe("the active version", () => {
+  it("is the one the list marks when the settings page read it earlier", async () => {
+    newest = 46;
+    active = 46;
+    renderDrawer({ ...row(45), is_active: true });
+    await screen.findByText("v46");
+    expect(itemOf(46).getByText("Active")).toBeInTheDocument();
+    expect(itemOf(45).queryByText("Active")).toBeNull();
+    expect(itemOf(45).getByRole("button", { name: "Activate" })).toBeEnabled();
+  });
+
+  it("is the one just activated while the list cannot be read again", async () => {
+    const user = userEvent.setup();
+    renderDrawer();
+    await screen.findByText("v44");
+    await user.click(itemOf(44).getByRole("button", { name: "Activate" }));
+    post.mockResolvedValue({
+      data: { result: { ...row(44), is_active: true } },
+    });
+    failList = true;
+    await user.click(
+      await screen.findByRole("button", { name: "Activate v44" }),
+    );
+    expect(await screen.findByText(/Could not load history/)).toBeVisible();
+    expect(itemOf(44).getByText("Active")).toBeInTheDocument();
+    expect(itemOf(45).queryByText("Active")).toBeNull();
   });
 });
 

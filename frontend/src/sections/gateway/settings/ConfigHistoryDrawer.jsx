@@ -25,7 +25,10 @@ import {
   useActivateOrgConfig,
 } from "../providers/hooks/useOrgConfig";
 import { refreshGatewayConfig } from "../providers/hooks/useGatewayConfig";
-import { reportConfigWarnings } from "../hooks/useConfigPatch";
+import {
+  ORG_CONFIG_HISTORY_QUERY_KEY,
+  reportConfigWarnings,
+} from "../hooks/useConfigPatch";
 import ConfigDiffView from "./ConfigDiffView";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
@@ -130,12 +133,13 @@ const PHONE_TOUCH_SX = (theme) => ({
   [theme.breakpoints.down("sm")]: { minHeight: 44 },
 });
 
-// `activeConfig` is the config in use as the settings page reads it. After a
-// rollback it can be older than every version loaded here.
+// `activeConfig` is the active config as the settings page last read it. It is
+// needed after a rollback, when no version loaded here is the active one.
 const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
   const queryClient = useQueryClient();
   const {
     data: history,
+    dataUpdatedAt,
     isLoading,
     isPending,
     isFetching,
@@ -156,6 +160,8 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
   const [viewConfig, setViewConfig] = useState(null);
   // The version whose Activate was clicked: its diff is shown first.
   const [pendingVersion, setPendingVersion] = useState(null);
+  // The version activated here, until the list is read again.
+  const [activated, setActivated] = useState(null);
 
   const versions = useMemo(() => {
     if (!history) return [];
@@ -163,8 +169,14 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
     return [...arr].sort((a, b) => (b.version || 0) - (a.version || 0));
   }, [history]);
 
+  // Two loaded pages can each have an active version when it changed between
+  // their reads. The older versions were read last.
+  const listedActive = versions.filter((cfg) => cfg.is_active).at(-1);
   const activeVersion =
-    activeConfig || versions.find((cfg) => cfg.is_active) || null;
+    (activated?.readAt === dataUpdatedAt && activated?.config) ||
+    listedActive ||
+    activeConfig ||
+    null;
   const isActive = (cfg) => cfg.id === activeVersion?.id;
   const activeIsOlder =
     versions.length > 0 && activeVersion?.version < versions.at(-1).version;
@@ -183,6 +195,11 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
     activateMutation.mutate(pendingVersion.id, {
       onSuccess: (result) => {
         setPendingVersion(null);
+        setActivated({
+          config: result,
+          readAt: queryClient.getQueryState([ORG_CONFIG_HISTORY_QUERY_KEY])
+            ?.dataUpdatedAt,
+        });
         onActivated?.(result);
         reportConfigWarnings(result?.warnings);
         return refreshGatewayConfig(queryClient);
