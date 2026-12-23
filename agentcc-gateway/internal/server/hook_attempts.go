@@ -59,6 +59,7 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	if rc.Flags.AdmissionDryRun != nil {
 		return ctx, nil, models.ReasonPolicy
 	}
+	kind, reason = recordUnbuiltPrimary(rc, kind, reason)
 	if h.hookObserver != nil {
 		h.hookObserver(hookBeginAttempt, string(kind)+" "+providerID+" "+model, rc)
 	}
@@ -233,6 +234,33 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 			release()
 		}
 	}, ""
+}
+
+// recordUnbuiltPrimary returns the kind and reason of the attempt about to
+// start. When it is made in place of a provider the gateway could not set up
+// (rc.UnbuiltPrimary), it is the model fallback, and that provider goes on the
+// record ahead of it as the request's first attempt: the same two entries a
+// provider that refuses the connection leaves. Nothing was sent to it, so it
+// carries no latency and no charge and does not feed the model's health.
+func recordUnbuiltPrimary(rc *models.RequestContext, kind models.AttemptKind, reason string) (models.AttemptKind, string) {
+	u := rc.UnbuiltPrimary
+	if u == nil || kind != models.AttemptPrimary {
+		return kind, reason
+	}
+	rc.UnbuiltPrimary = nil
+	rc.AddAttempt(models.Attempt{
+		Kind:           models.AttemptPrimary,
+		Provider:       u.Provider,
+		Model:          u.Model,
+		CredentialType: models.CredentialBYOK,
+		StatusCode:     attemptStatusCode(u.Err),
+		Outcome:        models.OutcomeError,
+		ErrorClass:     u.Class,
+		ErrorOrigin:    u.Origin,
+		ErrorMessage:   routing.AttemptErrorMessage(u.Err),
+		StartedAt:      u.At,
+	})
+	return fallbackKind(rc), u.Reason
 }
 
 // holdAttemptBudget holds the attempt's cost against the org's budgets in place

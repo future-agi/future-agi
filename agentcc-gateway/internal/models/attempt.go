@@ -206,6 +206,18 @@ type Attempt struct {
 	DispatchedWithoutUsage bool `json:"-"`
 }
 
+// UnbuiltProvider is a provider a request was routed to and that the gateway
+// could not set up, so no call was sent to it.
+type UnbuiltProvider struct {
+	Provider string
+	Model    string
+	Err      error // the answer the request would have got without a fallback
+	Class    ErrorClass
+	Origin   ErrorOrigin
+	Reason   string // the attempt reason of the fallback that took its place
+	At       time.Time
+}
+
 // AttemptPricing is an immutable snapshot of the admitted cards. Keeping it
 // behind a pointer also keeps Attempt a comparable value for pool hygiene.
 type AttemptPricing struct {

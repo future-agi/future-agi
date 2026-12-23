@@ -146,6 +146,9 @@ type RequestContext struct {
 	BudgetHopRefusal        *APIError // why the org budget had no room for a hop
 	FallbackUnbound         bool
 	RefusedFallbackProvider string
+	// UnbuiltPrimary is the provider the request was routed to, when the
+	// gateway could not set it up and a model fallback took its place.
+	UnbuiltPrimary *UnbuiltProvider
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
@@ -594,6 +597,7 @@ func (rc *RequestContext) Release() {
 	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
+	rc.UnbuiltPrimary = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
 	clear(rc.removedSecretFingerprints)
@@ -646,6 +650,7 @@ func (rc *RequestContext) Release() {
 	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
+	rc.UnbuiltPrimary = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.ProviderUsage = nil

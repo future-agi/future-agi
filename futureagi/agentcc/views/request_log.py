@@ -61,6 +61,10 @@ from agentcc.services.cost_pricing import (
     effective_cost_expression,
 )
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
+from agentcc.services.failed_attempts import (
+    failed_provider_matches,
+    with_failed_attempts,
+)
 from agentcc.services.read_time_limit import limit_read_time
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -166,6 +170,7 @@ def _apply_search(queryset, raw_query):
         | Q(request_id__icontains=q)
         | Q(user_id__icontains=q)
         | Q(session_id__icontains=q)
+        | failed_provider_matches(q)
     )
 
 
@@ -694,6 +699,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             # The export stops once the requester leaves the organization.
             organization = get_request_organization(request)
             property_names = list(_custom_property_names(organization))
+            queryset = with_failed_attempts(queryset)
 
             if fmt == "json":
                 response = IncrementalStreamingHttpResponse(
