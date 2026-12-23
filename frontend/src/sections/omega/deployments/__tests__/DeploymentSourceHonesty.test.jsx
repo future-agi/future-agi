@@ -351,7 +351,7 @@ describe("New deployment wizard Source step controls honesty", () => {
 
     await userEvent.click(screen.getByTestId("wizard-continue"));
     expect(screen.getByTestId("deploy-review")).toHaveTextContent(
-      "Off ($0 zero-retention)",
+      "Observe tracingOff",
     );
   });
 

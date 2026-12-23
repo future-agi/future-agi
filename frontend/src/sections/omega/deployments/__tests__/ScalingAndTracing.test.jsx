@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -90,13 +90,15 @@ function SettingsStepHarness() {
   });
   const checks = settingsProblems(value);
   return (
-    <SettingsStep
-      value={value}
-      checks={checks}
-      nameLocked={false}
-      existing={null}
-      onChange={setValue}
-    />
+    <div data-testid="wizard-settings-under-test">
+      <SettingsStep
+        value={value}
+        checks={checks}
+        nameLocked={false}
+        existing={null}
+        onChange={setValue}
+      />
+    </div>
   );
 }
 
@@ -129,7 +131,7 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(tracingProblems({ enabled: false, projectId: "" })).toEqual({});
   });
 
-  it("serializes scaling as scale and enabled tracing as OTLP env in deploymentCreateRequest (ShowAsCode)", () => {
+  it("serializes scaling as scale and tracing as observe in deploymentCreateRequest (ShowAsCode)", () => {
     const req = deploymentCreateRequest(
       {
         bundle: {
@@ -164,106 +166,51 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(req.json.scaling).toBeUndefined();
     expect(req.json.tracing).toBeUndefined();
     expect(req.json.observe).toEqual({ enabled: true, captureContent: true });
-    expect(req.json.env).toEqual({
-      FI_TRACING_ENABLED: "true",
-      FI_SAMPLE_RATE: "0.01",
-    });
+    expect(req.json.env).toEqual({});
   });
 });
 
 describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
-  it("renders Scaling controls with Scale-to-Zero default and switches to Always-Warm", async () => {
+  it("switches between scale to zero and always on, without prices or invented numbers", async () => {
     renderDeployments(<SettingsStepHarness />);
 
-    expect(screen.getByTestId("scaling-controls-section")).toBeInTheDocument();
-    expect(screen.getByTestId("scaling-mode-badge")).toHaveTextContent(
-      "Scale-to-Zero · $0 idle",
-    );
-    expect(screen.getByTestId("scaling-capacity-strip")).toHaveTextContent(
-      "0–5 replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle)",
-    );
-
-    // Concurrency and idle shutdown are read-only server defaults in the create wizard
-    // (omega-deploy/1 submits scale: { min, max } only, so no dropped custom inputs).
+    const card = screen.getByTestId("scaling-controls-section");
+    expect(card).toHaveTextContent("Scales to zero");
+    expect(card).toHaveTextContent("The next call starts it again");
     expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
-    expect(screen.queryByTestId("scaling-concurrency-default")).toBeNull();
     expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
-    expect(screen.queryByTestId("scaling-idle-default")).toBeNull();
 
-    // Switch to Always-Warm
     await userEvent.click(screen.getByTestId("scaling-mode-warm"));
     expect(screen.getByTestId("scaling-mode-badge")).toHaveTextContent(
-      "Always-Warm · 1 min",
+      "Always on",
     );
-    expect(screen.getByTestId("scaling-warm-estimate")).toHaveTextContent(
-      "~$28/mo",
-    );
+    expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
 
-    // Update maxReplicas -> 10 => 100 concurrent calls at server default 10/replica
-    const maxInput = screen.getByTestId("scaling-max-replicas");
-    fireEvent.change(maxInput, { target: { value: "10" } });
-    expect(screen.getByTestId("scaling-capacity-strip")).toHaveTextContent(
-      "1–10 replicas",
-    );
+    expect(
+      screen.getByTestId("wizard-settings-under-test"),
+    ).not.toHaveTextContent(/\$|\/mo|LangSmith|Mastra|per replica|\d+ ?s\b/);
   });
 
-  it("keeps Observe Tracing OFF by default, toggles ON, supports inline + Create new project and OTLP preview", async () => {
+  it("offers tracing without a project or a rate: where traces go, and what they hold", async () => {
     renderDeployments(<SettingsStepHarness />);
 
-    expect(screen.getByTestId("tracing-status-badge")).toHaveTextContent(
-      "Off · $0 zero-retention",
-    );
-    expect(screen.queryByTestId("tracing-project-select")).toBeNull();
+    const field = screen.getByTestId("tracing-field");
+    expect(field).toHaveTextContent("deploy/support-triage");
+    expect(screen.getByTestId("tracing-enable-switch")).not.toBeChecked();
+    expect(screen.queryByTestId("tracing-content-checkbox")).toBeNull();
 
-    // Toggle Tracing ON
     await userEvent.click(screen.getByTestId("tracing-enable-switch"));
-    expect(screen.getByTestId("tracing-status-badge")).toHaveTextContent(
-      "Enabled · OTLP auto-injected",
-    );
+    const content = screen.getByTestId("tracing-content-checkbox");
+    expect(content).toBeChecked();
+    await userEvent.click(content);
+    expect(content).not.toBeChecked();
 
-    // Real Observe projects loaded and auto-selected
-    await waitFor(() =>
-      expect(screen.getByTestId("tracing-project-select")).toHaveValue(
-        "proj-prod",
-      ),
+    expect(screen.queryByTestId("tracing-project-select")).toBeNull();
+    expect(screen.queryByTestId("tracing-sample-10%")).toBeNull();
+    expect(axiosMocks.get).not.toHaveBeenCalledWith(
+      "/tracer/project/list_projects/",
+      expect.anything(),
     );
-    expect(
-      screen.getByTestId("tracing-cost-shield-caption"),
-    ).toHaveTextContent("~$10/mo");
-
-    // Click + Create new project -> prefilled with deploy-support-triage
-    await userEvent.click(screen.getByTestId("tracing-create-project-btn"));
-    const dialog = await screen.findByTestId("create-observe-project-dialog");
-    const nameInput = within(dialog).getByTestId("create-project-name-input");
-    expect(nameInput).toHaveValue("deploy-support-triage");
-
-    // Submit create project -> calls POST /tracer/project/ and auto-selects it
-    await userEvent.click(
-      within(dialog).getByTestId("create-project-submit-btn"),
-    );
-    await waitFor(() =>
-      expect(axiosMocks.post).toHaveBeenCalledWith(
-        "/tracer/project/",
-        expect.objectContaining({
-          name: "deploy-support-triage",
-          project_type: "observe",
-        }),
-      ),
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("tracing-project-select")).toHaveValue(
-        "proj-new-123",
-      ),
-    );
-
-    // Switch sampling rate to 1% and open Auto-Injected OTLP Preview
-    await userEvent.click(screen.getByTestId("tracing-sample-1%"));
-    await userEvent.click(screen.getByTestId("tracing-otlp-preview-toggle"));
-    const otlpPanel = screen.getByTestId("tracing-otlp-preview-panel");
-    expect(otlpPanel).toHaveTextContent("FI_TRACING_ENABLED");
-    expect(otlpPanel).toHaveTextContent("FI_PROJECT_NAME");
-    expect(otlpPanel).toHaveTextContent("deploy-support-triage");
-    expect(otlpPanel).toHaveTextContent("0.01");
   });
 
   it("summarizes scaling and tracing in DeployReview", () => {
@@ -297,9 +244,12 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
     );
     const review = screen.getByTestId("deploy-review");
     expect(review).toHaveTextContent("0–8 replicas");
-    expect(review).not.toHaveTextContent("concurrent");
-    expect(review).toHaveTextContent("Production Fleet");
-    expect(review).toHaveTextContent("Sample 10%");
+    expect(review).toHaveTextContent("scales to zero");
+    // The traces go to the deployment's own project, whatever was stored.
+    expect(review).toHaveTextContent(
+      "On → deploy/triage · with inputs and outputs",
+    );
+    expect(review).not.toHaveTextContent(/\$|Production Fleet|Sample/);
   });
 });
 

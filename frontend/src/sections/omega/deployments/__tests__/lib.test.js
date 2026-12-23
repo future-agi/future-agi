@@ -135,10 +135,9 @@ describe("deployments client", () => {
       enabled: true,
       captureContent: true,
     });
+    // EE wires the traces itself; the project gets only its own variables.
     expect(bodyWithTracing.env).toEqual({
       OMEGA_DOGFOOD_STAGE: "w18-canary-v1",
-      FI_TRACING_ENABLED: "true",
-      FI_SAMPLE_RATE: "0.1",
     });
   });
 
