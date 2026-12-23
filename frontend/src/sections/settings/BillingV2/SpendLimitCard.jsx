@@ -11,6 +11,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Section from "src/components/section";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { getBillingV2Endpoint } from "./retentionConstants";
@@ -24,6 +25,15 @@ function parseSuggestedHardCap() {
   if (!raw) return null;
   const num = Number(raw);
   return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+// Dollars with at most two decimals. Number() alone also reads 1e3 and 0x64.
+const AMOUNT = /^\d+(\.\d{1,2})?$/;
+
+// The warnings before the limit; the limit itself is stored as 100.
+function describeWarnings(thresholds) {
+  const early = (thresholds ?? []).filter((pct) => pct < 100);
+  return new Intl.ListFormat("en").format(early.map((pct) => `${pct}%`));
 }
 
 export default function SpendLimitCard() {
@@ -41,6 +51,9 @@ export default function SpendLimitCard() {
     suggestedHardCap != null ? String(suggestedHardCap) : "",
   );
   const [errorMessage, setErrorMessage] = useState("");
+  // The text is kept while the dialog closes, when the limit is already gone.
+  const [removal, setRemoval] = useState({ open: false, text: "" });
+  const closeRemoval = () => setRemoval((prev) => ({ ...prev, open: false }));
 
   useEffect(() => {
     if (suggestedHardCap != null) {
@@ -54,6 +67,7 @@ export default function SpendLimitCard() {
 
   const saveMutation = useMutation({
     mutationFn: (payload) => axios.put(SPEND_LIMIT_ENDPOINT(), payload),
+    onSettled: closeRemoval,
     onSuccess: (res, variables) => {
       setErrorMessage("");
       if (variables?.hard_cap_usd == null) {
@@ -71,6 +85,7 @@ export default function SpendLimitCard() {
     },
     onError: (err) => {
       const msg =
+        err?.result ||
         err?.response?.data?.result ||
         err?.response?.data?.message ||
         err?.message ||
@@ -91,26 +106,30 @@ export default function SpendLimitCard() {
   const trimmedInput = hardCapInput.trim();
   const canClearViaSave = trimmedInput === "" && currentHardCap != null;
 
-  const handleSave = () => {
+  const warnings = describeWarnings(data?.alert_thresholds);
+
+  const askToRemove = () => {
     setErrorMessage("");
+    setRemoval({
+      open: true,
+      text: `Usage is then no longer paused at ${fCurrency(currentHardCap)}.${
+        warnings ? ` The warnings at ${warnings} are removed too.` : ""
+      }`,
+    });
+  };
+
+  const handleSave = () => {
     if (trimmedInput === "") {
-      if (currentHardCap != null) {
-        saveMutation.mutate({ hard_cap_usd: null });
-      }
+      askToRemove();
       return;
     }
+    setErrorMessage("");
     const parsed = Number(trimmedInput);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setErrorMessage("Enter a valid positive spend limit in USD.");
+    if (!AMOUNT.test(trimmedInput) || parsed <= 0) {
+      setErrorMessage("Enter the limit in dollars, for example 150 or 150.50.");
       return;
     }
     saveMutation.mutate({ hard_cap_usd: parsed });
-  };
-
-  const handleRemove = () => {
-    if (currentHardCap == null || saveMutation.isPending) return;
-    setErrorMessage("");
-    saveMutation.mutate({ hard_cap_usd: null });
   };
 
   return (
@@ -173,7 +192,7 @@ export default function SpendLimitCard() {
               variant="outlined"
               color="inherit"
               size="small"
-              onClick={handleRemove}
+              onClick={askToRemove}
               disabled={saveMutation.isPending}
               sx={{ whiteSpace: "nowrap" }}
             >
@@ -181,7 +200,35 @@ export default function SpendLimitCard() {
             </Button>
           )}
         </Stack>
+
+        {currentHardCap != null && (
+          <Typography variant="body2" color="text.secondary">
+            {warnings
+              ? `Warnings are sent at ${warnings} of the limit.`
+              : "No warnings are set before the limit. You can add them under Usage budgets."}
+          </Typography>
+        )}
       </Stack>
+
+      <ConfirmDialog
+        open={removal.open}
+        onClose={closeRemoval}
+        closeDisabled={saveMutation.isPending}
+        focusCancel
+        title="Remove the monthly spend limit?"
+        content={removal.text}
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            disabled={saveMutation.isPending}
+            onClick={() => saveMutation.mutate({ hard_cap_usd: null })}
+          >
+            {saveMutation.isPending ? "Removing..." : "Remove limit"}
+          </Button>
+        }
+      />
     </Section>
   );
 }
