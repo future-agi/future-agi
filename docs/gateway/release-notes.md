@@ -517,10 +517,13 @@ a start or at a new budget period.
   the provider before it.
 - When no failover target has room, chat and Messages try the model fallback,
   also on a stream. A customer key's own failover does so too, with and without
-  streaming, unless the organization turned its fallbacks off, or its or the
-  request's list of status codes leaves out 429. If the fallback is called and
-  fails, the caller gets its error. When no provider was called, the caller gets
-  429 `budget_throttled`, also when another target was skipped for credits.
+  streaming. In these new cases, no fallback is tried when the organization
+  turned its fallbacks off, or when the list of status codes leaves out 429. If
+  the fallback is called and fails, the caller gets its error. When no provider was
+  called, the caller gets 429 `budget_throttled`, also when another target was
+  skipped for credits.
+- Without streaming, a key that uses the gateway's own failover tries the
+  fallback as before: only the request's own list and switch prevent it.
 - A target is refused like a new call, with 429 `org_budget_exceeded` and no
   `Retry-After`, when the limit is spent, and in strict mode also when it alone
   costs more than what is left. When another target only waits for room, the
