@@ -82,7 +82,7 @@ const ConfirmDowngrade = ({
                 {fCurrency(preview.estimated_charge_today_usd ?? 0)}
               </Typography>
             </Stack>
-            {effectiveDate && (
+            {preview.next_renewal_date && (
               <Stack
                 direction="row"
                 justifyContent="space-between"
@@ -92,7 +92,8 @@ const ConfirmDowngrade = ({
                   Next charge date
                 </Typography>
                 <Typography variant="caption" fontWeight={600}>
-                  {effectiveDate} ({fCurrency(preview.recurring_usd ?? 0)}/mo)
+                  {preview.next_renewal_date} (
+                  {fCurrency(preview.recurring_usd ?? 0)}/mo)
                 </Typography>
               </Stack>
             )}

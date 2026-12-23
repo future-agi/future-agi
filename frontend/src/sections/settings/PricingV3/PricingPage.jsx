@@ -168,7 +168,7 @@ function v2AddonBullets(addon, pricingV2) {
 
 function freeTierCopy(signupCreditEligible, pricingV2) {
   if (signupCreditEligible === false) {
-    return "Get started with core observability, evaluations, and dashboards. Additional organization — one-time sign-up credits apply to your first organization only.";
+    return "Get started with core observability, evaluations, and dashboards. Usage capped at free tier limits. One-time sign-up credits are for a new customer's first organization only.";
   }
   const terms = resolveOneTimeCreditTerms(pricingV2);
   return `Get started with $${terms.signupUsd} sign-up + $${terms.cardVerifiedUsd} card-verification credits across ${terms.productScopeLabel} in one credit wallet. ${terms.expiryLabel} Usage capped at free tier limits.`;
