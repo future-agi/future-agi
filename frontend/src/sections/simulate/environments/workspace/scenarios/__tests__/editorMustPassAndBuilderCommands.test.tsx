@@ -324,7 +324,7 @@ describe("ScenarioEditor Wave 1 — Must pass, Must not, and Edit through the bu
       within(section)
         .getAllByTestId("editor-mutation-chip")
         .map((el) => el.textContent),
-    ).toEqual(["diagonal_stamp: VOID", "torn_corner"]);
+    ).toEqual(["diagonal_stamp", "torn_corner"]);
     expect(
       within(section).getByText(
         "Held-out test split — ground-truth reference is hidden",
