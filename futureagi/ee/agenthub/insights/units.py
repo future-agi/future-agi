@@ -627,9 +627,11 @@ def _conversation(
     """A conversation's turns, oldest first: whole with roomy steps when that
     fits SESSION_CHARS, else with tight steps and its longest messages cut to
     one common length (never under MESSAGE_CHARS), and past that with turns
-    left out (``_turns_text``)."""
+    left out (``_turns_text``). Looking for values around each cut (``clear``)
+    is the slow part, so lengths are taken from plain cuts, and only a text
+    that may be sent is built clear of them."""
 
-    def turns(text_chars, step_chars, step_budget) -> list[_Turn]:
+    def turns(text_chars, step_chars, step_budget, clear=False) -> list[_Turn]:
         seen: dict[str, int] = {}
         return [
             _exchange(
@@ -645,14 +647,19 @@ def _conversation(
             for number, span in enumerate(spans, start=1)
         ]
 
-    whole = _joined(turns(None, STEP_CHARS, STEP_BUDGET))
+    roomy = (STEP_CHARS, STEP_BUDGET)
+    whole = _joined(turns(None, *roomy))
+    if clear and len(whole) <= SESSION_CHARS:
+        # A line made shorter can leave room for one more, so it is measured
+        # again.
+        whole = _joined(turns(None, *roomy, clear=True))
     if len(whole) <= SESSION_CHARS:
         return whole
     lengths = [len(" ".join(text.split())) for span in spans for text in _io(span)]
     tight = (TIGHT_STEP_CHARS, TIGHT_STEP_BUDGET)
     around = len(_joined(turns(None, *tight))) - sum(lengths)
     limit = _message_limit(lengths, SESSION_CHARS - around, MESSAGE_CHARS)
-    return _turns_text(turns(limit, *tight), SESSION_CHARS)
+    return _turns_text(turns(limit, *tight, clear=clear), SESSION_CHARS)
 
 
 def _turns_text(turns: list[_Turn], budget: int) -> str:

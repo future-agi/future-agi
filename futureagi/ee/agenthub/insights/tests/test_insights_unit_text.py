@@ -188,6 +188,32 @@ class TestUnitText:
             left = cut.replace(card, "")
             assert "4111" not in left and "1111" not in left, before
 
+    @pytest.mark.parametrize(
+        "answer", ["Done.", "All of it is done. " * 1500], ids=["whole", "cut"]
+    )
+    def test_values_are_looked_for_once_around_each_cut(self, monkeypatch, answer):
+        # A short conversation with a long tool result, and one over the
+        # budget, whose long answer is cut twice as well.
+        looked = []
+
+        def find_pii(texts):
+            looked.extend(texts)
+            return None
+
+        monkeypatch.setattr(pii_scrubber, "find_pii", find_pii)
+        rows = "Order row, 2 items. " * 45
+        tools = [("lookup", {}, {"rows": rows}, True)] * 2
+        roots, steps = seed.spans("s1", [("Where is it?", tools, answer, "")])
+        activity = {roots[0].trace_id: steps}
+
+        text = units._conversation(roots, activity, clear=True)
+        assert len(text) <= units.SESSION_CHARS
+        # No cut falls inside a value here, so it reads as one cut plainly.
+        assert text == units._conversation(roots, activity)
+        long = len(answer) > units.SESSION_CHARS
+        assert len(units.CUT_NOTE.findall(text)) == 2 + long
+        assert len(looked) == 2 + 2 * long
+
     def test_a_long_call_shares_the_budget_the_same_way(self):
         said = [
             {"speaker": "customer", "text": "My order is late. " * 2000},
