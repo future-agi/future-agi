@@ -155,19 +155,21 @@ class RlTrainerSessionUser(common.ScaleUserBase):
                     series_kind="relay_overhead_ms",
                 )
         finally:
-            self.request_and_record(
-                "POST",
-                f"{RL_PREFIX}/delete",
-                name="j7_rl_delete",
-                request_class="write",
-                headers=sess_headers,
-                json_body={},
-            )
-            self.request_and_record(
-                "POST",
-                f"{RL_PREFIX}/delete_session",
-                name="j7_rl_delete_session",
-                request_class="write",
-                headers=sess_headers,
-                json_body={},
-            )
+            try:
+                self.request_and_record(
+                    "POST",
+                    f"{RL_PREFIX}/delete",
+                    name="j7_rl_delete",
+                    request_class="write",
+                    headers=sess_headers,
+                    json_body={},
+                )
+            finally:
+                self.request_and_record(
+                    "POST",
+                    f"{RL_PREFIX}/delete_session",
+                    name="j7_rl_delete_session",
+                    request_class="write",
+                    headers=sess_headers,
+                    json_body={},
+                )

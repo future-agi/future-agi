@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import os
 import time
 import uuid
-from typing import Any
 
 try:
     from load.locustfiles import common
@@ -14,7 +12,10 @@ except ImportError:  # pragma: no cover - when invoked directly via locust -f
     import common  # type: ignore[no-redef]
 
 JOURNEY = "j1"
-TERMINAL_JOB_STATES = frozenset({"completed", "failed", "canceled"})
+TERMINAL_JOB_STATES = common.TERMINAL_JOB_STATES
+build_harness_job_payload = common.build_harness_job_payload
+extract_job_id = common.extract_job_id
+extract_job_state = common.extract_job_state
 
 runtime = common.JourneyRuntime(JOURNEY)
 runtime.install_locust_hooks()
@@ -22,59 +23,6 @@ runtime.install_locust_hooks()
 
 class Journey1Shape(common.ScaleLoadTestShape):
     journey = JOURNEY
-
-
-def build_harness_job_payload(
-    org: dict[str, Any], *, journey: str = JOURNEY
-) -> dict[str, Any]:
-    """Build a HostedHarnessJob create payload using a pre-seeded MinIO archive."""
-    return {
-        "schema_version": "futureagi.harness-job.v1",
-        "source": {
-            "kind": "archive",
-            "archive_artifact_id": str(org["harness_source_id"]),
-            "visibility": "public",
-        },
-        "agent": {
-            "connector": "auto",
-            "config": {},
-        },
-        "scenario_count": 1,
-        "artifacts": {
-            "level": "metadata-only",
-        },
-        "metadata": {
-            "scale_journey": journey,
-        },
-    }
-
-
-def extract_job_id(body: bytes) -> str | None:
-    try:
-        data = json.loads(body.decode("utf-8", errors="replace"))
-    except ValueError:
-        return None
-    if isinstance(data, dict):
-        job = data.get("job")
-        if isinstance(job, dict) and job.get("id"):
-            return str(job["id"])
-        if data.get("id"):
-            return str(data["id"])
-    return None
-
-
-def extract_job_state(body: bytes) -> str | None:
-    try:
-        data = json.loads(body.decode("utf-8", errors="replace"))
-    except ValueError:
-        return None
-    if isinstance(data, dict):
-        st = data.get("status")
-        if isinstance(st, dict) and isinstance(st.get("state"), str):
-            return st["state"]
-        if isinstance(data.get("state"), str):
-            return data["state"]
-    return None
 
 
 class SandboxQueuingUser(common.ScaleUserBase):

@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from load.locustfiles.common import JOURNEYS, validate_target_url
+from load.locustfiles.common import JOURNEYS, is_safe_target_host, validate_target_url
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 FINISHED_SETS_PATH = REPO_ROOT / "load" / "scale_check" / "finished_sets.json"
@@ -120,8 +120,9 @@ def _mock_daytona_sandboxes_script(daytona_url: str) -> str:
         "    body = json.loads(resp.read().decode('utf-8'))\n"
         "if isinstance(body, list):\n"
         "    print(len(body))\n"
-        "elif isinstance(body, dict) and isinstance(body.get('count'), int):\n"
-        "    print(max(0, body['count']))\n"
+        "elif isinstance(body, dict) and isinstance(body.get('count'), int) "
+        "and not isinstance(body.get('count'), bool) and body['count'] >= 0:\n"
+        "    print(body['count'])\n"
         "else:\n"
         "    raise SystemExit('unexpected sandbox response')\n"
     )
@@ -180,15 +181,29 @@ def _gateway_webhook_unflushed_script(gateway_url: str) -> str:
     )
 
 
-_SAFE_KAFKA_IDENT = re.compile(r"^[A-Za-z0-9._:-]+$")
+_SAFE_IDENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
+
+
+def _validate_ident(label: str, value: str) -> str:
+    if not isinstance(value, str) or not _SAFE_IDENT_RE.fullmatch(value):
+        raise ValueError(f"invalid {label}: {value!r}")
+    return value
+
+
+def _validate_host_port(label: str, address: str) -> str:
+    _validate_ident(label, address)
+    host = address.rsplit(":", 1)[0] if ":" in address else address
+    if not is_safe_target_host(host):
+        raise ValueError(f"unsafe {label} host: {host!r}")
+    return address
 
 
 def _kafka_lag_shell(bootstrap: str, group: str, topic: str) -> str:
-    for label, value in (("bootstrap", bootstrap), ("group", group), ("topic", topic)):
-        if not _SAFE_KAFKA_IDENT.fullmatch(value):
-            raise ValueError(f"invalid kafka {label}: {value!r}")
-    # Sums numeric LAG column (column 6) for the target topic, outputting exactly one integer.
-    # Prints 0 only when the group does not exist yet; genuine broker errors still exit 1.
+    _validate_host_port("kafka bootstrap", bootstrap)
+    _validate_ident("kafka group", group)
+    _validate_ident("kafka topic", topic)
+    # Sums numeric LAG column (column 6) for the target topic, outputting one integer.
+    # Prints 0 only when the group does not exist yet; uncommitted '-' lag or broker errors exit non-zero.
     return (
         "out=$(/opt/kafka/bin/kafka-consumer-groups.sh "
         f"--bootstrap-server '{bootstrap}' --describe --group '{group}' 2>&1); rc=$?; "
@@ -196,7 +211,8 @@ def _kafka_lag_shell(bootstrap: str, group: str, topic: str) -> str:
         "printf '%s\\n' \"$out\" | grep -qi 'does not exist' && { echo 0; exit 0; }; "
         'exit "$rc"; fi; '
         f"printf '%s\\n' \"$out\" | awk -v topic='{topic}' "
-        "'$2 == topic && $6 ~ /^[0-9]+$/ { s += $6 } END { print s + 0 }'"
+        "'$2 == topic { if ($6 ~ /^[0-9]+$/) { s += $6 } else { bad = 1 } } "
+        "END { if (bad) exit 1; print s + 0 }'"
     )
 
 
@@ -256,6 +272,14 @@ def build_drain_config(
     collector_admin_url = validate_target_url(collector_admin_url)
 
     sim_container = simulation_runner_container or backend_container
+    _validate_ident("pg_container", pg_container)
+    _validate_ident("backend_container", backend_container)
+    _validate_ident("kafka_container", kafka_container)
+    _validate_ident("simulation_runner_container", sim_container)
+    _validate_ident("pg_user", pg_user)
+    _validate_ident("pg_db", pg_db)
+    _validate_host_port("temporal_address", temporal_address)
+    _validate_host_port("kafka_bootstrap", kafka_bootstrap)
     required = required_infra_for_journey(journey, sets=sets)
 
     all_builders: dict[str, list[str]] = {

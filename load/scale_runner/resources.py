@@ -5,10 +5,12 @@ Emits ``scale-resources/1`` JSON validated by ``load/scale_check/scale_inputs.py
 
 from __future__ import annotations
 
+import datetime
 import json
 import pathlib
 import re
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -436,6 +438,9 @@ class ResourceSampler:
         )
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._run_start_utc = datetime.datetime.now(datetime.UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
 
     def set_in_hold(self, active: bool) -> None:
         self.tracker.set_in_hold(active)
@@ -457,7 +462,7 @@ class ResourceSampler:
         ids = [line.strip() for line in ids_out.splitlines() if line.strip()]
         if not ids:
             return []
-        rc, inspect_out = self._run(["docker", "inspect", *ids], 15.0)
+        rc, inspect_out = self._run(["docker", "inspect", "--", *ids], 15.0)
         if rc != 0 or not inspect_out.strip():
             return []
         try:
@@ -535,7 +540,7 @@ class ResourceSampler:
             saw_logs = False
             for container in log_targets:
                 rc, logs_out = self._run(
-                    ["docker", "logs", "--tail", "500", container],
+                    ["docker", "logs", "--since", self._run_start_utc, "--", container],
                     10.0,
                 )
                 if rc == 0:
@@ -559,11 +564,20 @@ class ResourceSampler:
     def start(self) -> None:
         if self._thread is not None:
             return
+        self._run_start_utc = datetime.datetime.now(datetime.UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
         self._stop_event.clear()
 
         def _loop() -> None:
             while not self._stop_event.is_set():
-                self.sample_once()
+                try:
+                    self.sample_once()
+                except Exception as exc:  # noqa: BLE001
+                    print(
+                        f"scale_resources warning: sample failed: {exc}",
+                        file=sys.stderr,
+                    )
                 self._stop_event.wait(self.interval_seconds)
 
         self._thread = threading.Thread(
@@ -571,10 +585,11 @@ class ResourceSampler:
         )
         self._thread.start()
 
-    def stop(self) -> dict[str, Any]:
+    def stop(self, *, final_sample: bool = True) -> dict[str, Any]:
         self._stop_event.set()
         if self._thread is not None:
-            self._thread.join(timeout=15.0)
+            self._thread.join(timeout=15.0 if final_sample else 2.0)
             self._thread = None
-        self.sample_once()
+        if final_sample:
+            self.sample_once()
         return self.tracker.to_resources_dict()

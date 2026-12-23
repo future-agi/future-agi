@@ -120,14 +120,15 @@ _RFC1918_NETWORKS = (
     ipaddress.ip_network("172.16.0.0/12"),
     ipaddress.ip_network("192.168.0.0/16"),
 )
-_IPV6_LOCAL_NETWORKS = (
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
-)
+_IPV6_LOCAL_NETWORKS = (ipaddress.ip_network("fc00::/7"),)
+_BLOCKED_IPS = frozenset({ipaddress.ip_address("fd00:ec2::254")})
 _SINGLE_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_NUMERIC_HOST_RE = re.compile(r"^(?:0x[0-9a-f]+|0[0-7]+|[0-9]+)$")
 _SAFE_SUFFIXES = (".local", ".internal", ".invalid", ".localhost")
-_BLOCKED_SINGLE_LABELS = frozenset({"prod", "production", "staging", "dev"})
+_BLOCKED_SINGLE_LABELS = frozenset(
+    {"prod", "production", "staging", "dev", "metadata", "instance-data"}
+)
 
 
 class UnsafeTargetError(ValueError):
@@ -139,6 +140,8 @@ def is_safe_target_host(host: str) -> bool:
     if not isinstance(host, str):
         return False
     cleaned = host.strip().lower().rstrip(".")
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
     if not cleaned:
         return False
     try:
@@ -146,8 +149,10 @@ def is_safe_target_host(host: str) -> bool:
     except ValueError:
         addr = None
     if addr is not None:
-        if addr.is_unspecified or addr.is_multicast:
+        if addr in _BLOCKED_IPS or addr.is_unspecified or addr.is_multicast:
             return False
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
         if addr.is_loopback:
             return True
         if isinstance(addr, ipaddress.IPv4Address):
@@ -156,9 +161,13 @@ def is_safe_target_host(host: str) -> bool:
 
     if "futureagi.com" in cleaned:
         return False
+    if cleaned == "metadata.google.internal" or cleaned.endswith(".google.internal"):
+        return False
     if cleaned == "localhost":
         return True
     if "." not in cleaned:
+        if _NUMERIC_HOST_RE.fullmatch(cleaned):
+            return False
         return bool(
             _SINGLE_LABEL_RE.fullmatch(cleaned)
             and cleaned not in _BLOCKED_SINGLE_LABELS
@@ -178,6 +187,10 @@ def validate_target_url(url: str) -> str:
         raise UnsafeTargetError(f"target URL scheme must be http or https: {url!r}")
     if parsed.username is not None or parsed.password is not None:
         raise UnsafeTargetError("target URL must not contain embedded credentials")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise UnsafeTargetError(f"target URL has an invalid port: {url!r}") from exc
     host = parsed.hostname
     if not host or not is_safe_target_host(host):
         raise UnsafeTargetError(
@@ -185,6 +198,62 @@ def validate_target_url(url: str) -> str:
             ".local/.internal/.invalid, or single-label compose service hosts are allowed"
         )
     return url.strip().rstrip("/")
+
+
+TERMINAL_JOB_STATES = frozenset({"completed", "failed", "canceled"})
+
+
+def build_harness_job_payload(
+    org: Mapping[str, Any], *, journey: str = "j1"
+) -> dict[str, Any]:
+    """Build a HostedHarnessJob create payload using a pre-seeded MinIO archive."""
+    return {
+        "schema_version": "futureagi.harness-job.v1",
+        "source": {
+            "kind": "archive",
+            "archive_artifact_id": str(org["harness_source_id"]),
+            "visibility": "public",
+        },
+        "agent": {
+            "connector": "auto",
+            "config": {},
+        },
+        "scenario_count": 1,
+        "artifacts": {
+            "level": "metadata-only",
+        },
+        "metadata": {
+            "scale_journey": journey,
+        },
+    }
+
+
+def extract_job_id(body: bytes) -> str | None:
+    try:
+        data = json.loads(body.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    if isinstance(data, dict):
+        job = data.get("job")
+        if isinstance(job, dict) and job.get("id"):
+            return str(job["id"])
+        if data.get("id"):
+            return str(data["id"])
+    return None
+
+
+def extract_job_state(body: bytes) -> str | None:
+    try:
+        data = json.loads(body.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    if isinstance(data, dict):
+        st = data.get("status")
+        if isinstance(st, dict) and isinstance(st.get("state"), str):
+            return st["state"]
+        if isinstance(data.get("state"), str):
+            return data["state"]
+    return None
 
 
 @dataclass(frozen=True)
@@ -953,6 +1022,8 @@ class ScaleUserBase(FastHttpUser):
     """Base HTTP user enforcing target safety and recording scale-load/1 metrics."""
 
     abstract = True
+    connection_timeout = 10.0
+    network_timeout = 60.0
     runtime: JourneyRuntime
 
     def on_start(self) -> None:
@@ -977,7 +1048,6 @@ class ScaleUserBase(FastHttpUser):
         base_url: str | None = None,
         headers: Mapping[str, str] | None = None,
         json_body: Any = None,
-        timeout: float = 60.0,
         intentional_backpressure_check: Callable[[int, bytes, Mapping[str, Any]], bool]
         | None = None,
         series_kind: str | None = None,
@@ -999,7 +1069,7 @@ class ScaleUserBase(FastHttpUser):
             "name": name,
             "headers": dict(headers or {}),
             "catch_response": True,
-            "timeout": timeout,
+            "allow_redirects": False,
         }
         if json_body is not None:
             req_kwargs["json"] = json_body

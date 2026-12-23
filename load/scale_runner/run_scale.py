@@ -20,9 +20,11 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -49,10 +51,9 @@ EXIT_RUNNER_ERROR = 3
 EXIT_DRAIN_ERROR = 5
 EXIT_INTERRUPTED = 75
 
-DEFAULT_PUT_LOCK_FILE = (
-    pathlib.Path.home() / "Desktop" / "agy-handoffs" / "E2E-PUT-IN-PROGRESS"
-)
+DEFAULT_PUT_LOCK_FILE: pathlib.Path | None = None
 DEFAULT_ENV_FILE = "e2e/stack/scale.env"
+_SAFE_PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 COMPOSE_FILES = (
     "docker-compose.distributed.yml",
     "e2e/stack/docker-compose.e2e.yml",
@@ -81,7 +82,6 @@ _ALLOWED_GATEWAY_SENSITIVE_ENV = frozenset(
         "AGENTCC_CONTROL_PLANE_TOKEN",
         "AGENTCC_MCP_DJANGO_SECRET",
         "AGENTCC_HARNESS_API_KEY",
-        "OPENAI_API_KEY",
     }
 )
 
@@ -155,13 +155,26 @@ def build_compose_base_argv(
     env_file: str = DEFAULT_ENV_FILE,
 ) -> list[str]:
     """Build ``docker compose`` base argv pinned strictly to ``scale.env``."""
+    if not _SAFE_PROJECT_RE.fullmatch(compose_project):
+        raise RunnerRefusedError(f"invalid compose project name: {compose_project!r}")
+    env_path = pathlib.Path(env_file)
+    if env_path.is_absolute() or ".." in env_path.parts:
+        raise RunnerRefusedError(
+            f"env_file must be a repo-relative path without '..': {env_file!r}"
+        )
+    resolved_root = repo_root.resolve()
+    resolved_env = (resolved_root / env_path).resolve()
+    try:
+        resolved_env.relative_to(resolved_root)
+    except ValueError as exc:
+        raise RunnerRefusedError(f"env_file escapes repo_root: {env_file!r}") from exc
     argv = [
         "docker",
         "compose",
         "-p",
         compose_project,
         "--env-file",
-        str(repo_root / env_file),
+        str(repo_root / env_path),
     ]
     for rel in COMPOSE_FILES:
         argv.extend(["-f", str(repo_root / rel)])
@@ -196,9 +209,12 @@ def build_run_json(
     }
 
 
-def _host_user_flags() -> list[str]:
+def _host_user_flags(*, allow_root: bool = True) -> list[str]:
     if hasattr(os, "getuid") and hasattr(os, "getgid"):
-        return ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
+        uid = os.getuid()
+        if uid == 0 and not allow_root:
+            return []
+        return ["--user", f"{uid}:{os.getgid()}", "-e", "HOME=/tmp"]
     return []
 
 
@@ -261,6 +277,10 @@ def build_locust_docker_argv(
             f"/opt/scale/{locustfile}",
             "--headless",
             "--only-summary",
+            "--exit-code-on-error",
+            "0",
+            "--stop-timeout",
+            "30",
             "--host",
             target_url,
         ]
@@ -285,7 +305,7 @@ def build_probe_docker_argv(
         "--rm",
         "--name",
         container_name,
-        *_host_user_flags(),
+        *_host_user_flags(allow_root=False),
         "--cpuset-cpus=7",
         "--cpus=1.0",
         "--memory=2g",
@@ -329,9 +349,17 @@ def _default_exec(
         )
         return CmdResult(proc.returncode, proc.stdout, proc.stderr)
     except subprocess.TimeoutExpired as exc:
-        return CmdResult(
-            124, str(exc.stdout or ""), str(exc.stderr or "command timed out")
+        out_s = (
+            exc.stdout.decode("utf-8", errors="replace")
+            if isinstance(exc.stdout, bytes)
+            else str(exc.stdout or "")
         )
+        err_s = (
+            exc.stderr.decode("utf-8", errors="replace")
+            if isinstance(exc.stderr, bytes)
+            else str(exc.stderr or "command timed out")
+        )
+        return CmdResult(124, out_s, err_s)
     except OSError as exc:
         return CmdResult(127, "", str(exc))
 
@@ -347,7 +375,7 @@ class RunnerConfig:
     run_id: str = ""
     compose_project: str = ""
     env_file: str = DEFAULT_ENV_FILE
-    put_lock_file: pathlib.Path = DEFAULT_PUT_LOCK_FILE
+    put_lock_file: pathlib.Path | None = DEFAULT_PUT_LOCK_FILE
     target_url: str = "http://backend:8000"
     frontend_url: str = "http://frontend:3000"
     gateway_url: str = "http://agentcc-gateway:8080"
@@ -457,13 +485,10 @@ class ScaleRunner:
         self.compose_project = (
             config.compose_project or f"futureagi-scale-{config.journey}"
         )
-        self.compose_base = build_compose_base_argv(
-            repo_root=config.repo_root,
-            compose_project=self.compose_project,
-            env_file=config.env_file,
-        )
+        self.compose_base: list[str] = []
         self.locust_container = f"{self.compose_project}-locust"
         self.probe_container = f"{self.compose_project}-probe"
+        self.preflight_container = f"{self.compose_project}-preflight"
 
     def _check_preempted(self) -> None:
         if self.preempted.is_set():
@@ -472,7 +497,12 @@ class ScaleRunner:
     def _validate_preconditions(self) -> None:
         if self.config.journey not in JOURNEYS:
             raise RunnerRefusedError(f"unknown journey: {self.config.journey!r}")
-        if self.config.put_lock_file.exists():
+        self.compose_base = build_compose_base_argv(
+            repo_root=self.config.repo_root,
+            compose_project=self.compose_project,
+            env_file=self.config.env_file,
+        )
+        if self.config.put_lock_file is not None and self.config.put_lock_file.exists():
             raise RunnerRefusedError(
                 f"refusing scale run while {self.config.put_lock_file} exists"
             )
@@ -495,6 +525,8 @@ class ScaleRunner:
             return previous
 
         def _handle(signum: int, _frame: Any) -> None:
+            if self.preempted.is_set():
+                return
             self.preempted.set()
             raise PreemptedError(f"interrupted by signal {signum}")
 
@@ -524,7 +556,11 @@ class ScaleRunner:
         )
 
     def _teardown_stack(self) -> None:
-        for name in (self.locust_container, self.probe_container):
+        for name in (
+            self.locust_container,
+            self.probe_container,
+            self.preflight_container,
+        ):
             self.exec_fn(["docker", "rm", "-f", name], timeout=15.0)
         self.exec_fn(
             [*self.compose_base, "down", "-v", "--remove-orphans"],
@@ -597,6 +633,8 @@ class ScaleRunner:
                     "docker",
                     "run",
                     "--rm",
+                    "--name",
+                    self.preflight_container,
                     "--network",
                     f"container:{container}",
                     "--entrypoint",
@@ -690,12 +728,23 @@ class ScaleRunner:
         schedule = PhaseSchedule.from_env(self.config.journey)
         out_dir = self.config.out_dir
         out_dir.mkdir(parents=True, exist_ok=True)
-        work_dir = out_dir / ".runner"
-        work_dir.mkdir(parents=True, exist_ok=True)
+        work_tmp = tempfile.TemporaryDirectory(prefix="scale-runner-")
+        work_dir = pathlib.Path(work_tmp.name)
+        is_root = hasattr(os, "getuid") and os.getuid() == 0
+        probe_needs_root_bridge = is_root and not self.config.skip_probes
+        os.chmod(work_dir, 0o755 if probe_needs_root_bridge else 0o700)
+        probe_out_dir = out_dir
+        if probe_needs_root_bridge:
+            probe_out_dir = work_dir / "probe-out"
+            probe_out_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(probe_out_dir, 0o1777)
 
         prev_signals = self._install_signal_handlers()
         stack_started = False
         sampler: Any = None
+        hold_timer_stop = threading.Event()
+        hold_end_timer: threading.Timer | None = None
+        probe_thread: threading.Thread | None = None
         exit_code = EXIT_OK
         diag_reason: str | None = None
 
@@ -746,6 +795,11 @@ class ScaleRunner:
             )
 
             org_ids = self._run_seed_adapter(backend_container, work_dir)
+            if probe_needs_root_bridge:
+                for fname in ("seed-manifest.json", "storage-state.json"):
+                    fpath = work_dir / fname
+                    if fpath.is_file():
+                        os.chmod(fpath, 0o644)
 
             sampler = self.sampler_factory(
                 compose_project=self.compose_project,
@@ -776,22 +830,26 @@ class ScaleRunner:
                 image=self.config.probe_image,
                 journey=self.config.journey,
                 frontend_url=self.config.frontend_url,
-                run_dir=out_dir,
+                run_dir=probe_out_dir,
                 work_dir=work_dir,
                 duration_seconds=max(10, schedule.hold_seconds - 10),
             )
 
             probe_errors: list[str] = []
-            probe_thread: threading.Thread | None = None
-            hold_timer_stop = threading.Event()
 
             def _hold_coordinator() -> None:
+                nonlocal hold_end_timer
                 if hold_timer_stop.wait(schedule.hold_start_seconds):
                     return
-                if self.preempted.is_set():
+                if self.preempted.is_set() or hold_timer_stop.is_set():
                     return
-                hold_started = time.monotonic()
                 sampler.set_in_hold(True)
+                timer = threading.Timer(
+                    float(schedule.hold_seconds), lambda: sampler.set_in_hold(False)
+                )
+                timer.daemon = True
+                hold_end_timer = timer
+                timer.start()
                 if not self.config.skip_probes:
                     probe_res = self.exec_fn(
                         probe_argv, timeout=float(schedule.hold_seconds + 30)
@@ -800,12 +858,6 @@ class ScaleRunner:
                         probe_errors.append(
                             f"probe exited {probe_res.returncode}: {probe_res.stderr.strip()}"
                         )
-                remaining = max(
-                    0.0, schedule.hold_seconds - (time.monotonic() - hold_started)
-                )
-                if remaining > 0:
-                    hold_timer_stop.wait(remaining)
-                sampler.set_in_hold(False)
 
             probe_thread = threading.Thread(
                 target=_hold_coordinator, name="scale-hold-coordinator", daemon=True
@@ -817,13 +869,19 @@ class ScaleRunner:
                 locust_argv, timeout=float(schedule.total_seconds + 180)
             )
             hold_timer_stop.set()
+            if hold_end_timer is not None:
+                hold_end_timer.cancel()
             if probe_thread is not None:
                 probe_thread.join(timeout=60.0)
+                probe_thread = None
             sampler.set_in_hold(False)
-
-            resources_payload = sampler.stop()
-            sampler = None
-            _write_json_atomic(out_dir / "resources.json", resources_payload)
+            if probe_needs_root_bridge:
+                staged_probes = probe_out_dir / "probes.json"
+                if staged_probes.is_file():
+                    _write_json_atomic(
+                        out_dir / "probes.json",
+                        json.loads(staged_probes.read_text(encoding="utf-8")),
+                    )
 
             if probe_errors:
                 diag_dir = out_dir / "diagnostics"
@@ -834,6 +892,11 @@ class ScaleRunner:
 
             if locust_res.returncode != 0:
                 diag_reason = f"locust exited {locust_res.returncode}"
+                print(f"scale_runner: {diag_reason}", file=sys.stderr)
+                return EXIT_RUNNER_ERROR
+
+            if not (out_dir / "load.json").is_file():
+                diag_reason = "locust exited 0 without writing load.json"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
                 return EXIT_RUNNER_ERROR
 
@@ -875,6 +938,11 @@ class ScaleRunner:
                 cwd=self.config.repo_root,
                 timeout=420.0,
             )
+
+            resources_payload = sampler.stop()
+            sampler = None
+            _write_json_atomic(out_dir / "resources.json", resources_payload)
+
             if drain_res.returncode == EXIT_DRAIN_ERROR:
                 diag_reason = f"drain adapter exited 5: {drain_res.stderr.strip()}"
                 print(
@@ -927,8 +995,13 @@ class ScaleRunner:
             exit_code = EXIT_RUNNER_ERROR
             return EXIT_RUNNER_ERROR
         finally:
+            hold_timer_stop.set()
+            if hold_end_timer is not None:
+                hold_end_timer.cancel()
             if sampler is not None:
                 try:
+                    sampler.stop(final_sample=not self.preempted.is_set())
+                except TypeError:
                     sampler.stop()
                 except Exception as exc:  # noqa: BLE001
                     print(
@@ -950,6 +1023,9 @@ class ScaleRunner:
                             file=sys.stderr,
                         )
                 self._teardown_stack()
+            if probe_thread is not None:
+                probe_thread.join(timeout=5.0)
+            work_tmp.cleanup()
             self._restore_signal_handlers(prev_signals)
 
 
@@ -968,7 +1044,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--env-file", default=DEFAULT_ENV_FILE)
     ap.add_argument(
         "--put-lock-file",
-        default=os.getenv("SCALE_E2E_PUT_LOCK_FILE", str(DEFAULT_PUT_LOCK_FILE)),
+        default=os.getenv("SCALE_E2E_PUT_LOCK_FILE", ""),
     )
     ap.add_argument("--target-url", default="http://backend:8000")
     ap.add_argument("--frontend-url", default="http://frontend:3000")
@@ -994,7 +1070,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_id=args.run_id,
         compose_project=args.compose_project,
         env_file=args.env_file,
-        put_lock_file=pathlib.Path(args.put_lock_file).expanduser(),
+        put_lock_file=(
+            pathlib.Path(args.put_lock_file).expanduser()
+            if str(args.put_lock_file).strip()
+            else None
+        ),
         target_url=args.target_url,
         frontend_url=args.frontend_url,
         gateway_url=args.gateway_url,

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   PROBES_SCHEMA,
@@ -22,6 +24,7 @@ test("target safety guard allows internal/local hosts and blocks public/dev/prod
     "http://localhost:3100",
     "http://127.0.0.1:3100",
     "http://[::1]:3100",
+    "http://[fd12:3456::1]:3000",
     "http://10.0.0.5:3000",
     "http://172.16.0.4:3000",
     "http://192.168.1.9:3000",
@@ -37,6 +40,20 @@ test("target safety guard allows internal/local hosts and blocks public/dev/prod
     "https://api.openai.com",
     "http://1.1.1.1",
     "http://169.254.169.254",
+    "http://metadata.google.internal",
+    "http://sub.google.internal:3000",
+    "http://metadata:3000",
+    "http://instance-data:3000",
+    "http://[fd00:ec2::254]:80",
+    "http://[fe80::1]:3000",
+    "http://[fc::1]:3000",
+    "http://[fd::1]:3000",
+    "http://[::ffff:169.254.169.254]:80",
+    "http://2852039166:80",
+    "http://0xa9fea9fe:80",
+    "http://@localhost:3000",
+    "http://localhost:3000?q=1",
+    "http://localhost:3000#frag",
     "http://0.0.0.0:3000",
     "http://prod:3000",
     "http://dev:3000",
@@ -149,5 +166,90 @@ test("runProbeLoop skips warmup, honors hold deadline, and emits valid scale-pro
     assert.equal(disk.probe_count, 3);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runProbeLoop counts warmup inside deadline, survives probe errors, and rejects invalid numeric options", async () => {
+  // Slow warmup consumes almost entire window, preventing spillover past deadline.
+  let now = 5000;
+  let measuredCalls = 0;
+  const slowWarmupDriver = {
+    async probeOnce({ warmup }) {
+      if (warmup) {
+        now += 95;
+        throw new Error("warmup navigation timeout");
+      }
+      measuredCalls += 1;
+      now += 10;
+      return { mainContentMs: 250, firstClickMs: 30, pageErrors: 0 };
+    },
+  };
+  const warmupBounded = await runProbeLoop(slowWarmupDriver, {
+    journey: "j1",
+    route: "/dashboard/simulate/environments",
+    durationSeconds: 100,
+    targetIterations: 25,
+    clock: () => now,
+  });
+  assert.equal(measuredCalls, 1);
+  assert.equal(warmupBounded.probe_count, 1);
+  assert.equal(warmupBounded.page_errors, 0);
+
+  // Mid-loop thrown error and null-timed error sample both increment page_errors without aborting.
+  let errNow = 6000;
+  let step = 0;
+  const flakyDriver = {
+    async probeOnce({ warmup }) {
+      if (warmup) return { mainContentMs: 0, firstClickMs: 0, pageErrors: 0 };
+      step += 1;
+      errNow += 5;
+      if (step === 1) {
+        throw new Error("navigation timeout");
+      }
+      if (step === 2) {
+        return { mainContentMs: null, firstClickMs: null, pageErrors: 1 };
+      }
+      return { mainContentMs: 120, firstClickMs: 15, pageErrors: 0 };
+    },
+  };
+  const flakyResult = await runProbeLoop(flakyDriver, {
+    journey: "smoke",
+    route: "/dashboard/simulate/environments",
+    durationSeconds: 60,
+    targetIterations: 2,
+    clock: () => errNow,
+  });
+  assert.equal(flakyResult.probe_count, 2);
+  assert.equal(flakyResult.page_errors, 2);
+
+  await assert.rejects(() =>
+    runProbeLoop(flakyDriver, {
+      journey: "j1",
+      route: "/dashboard",
+      durationSeconds: Number.NaN,
+      targetIterations: 5,
+    }),
+  );
+  await assert.rejects(() =>
+    runProbeLoop(flakyDriver, {
+      journey: "j1",
+      route: "/dashboard",
+      durationSeconds: 30,
+      targetIterations: 0,
+    }),
+  );
+
+  // CLI rejects NaN/non-positive numeric flags with exit code 3.
+  const probeScript = join(dirname(fileURLToPath(import.meta.url)), "probe.mjs");
+  for (const badArgs of [
+    ["--journey", "j1", "--out", "/tmp/x.json", "--duration-seconds", "NaN"],
+    ["--journey", "j1", "--out", "/tmp/x.json", "--duration-seconds", "0"],
+    ["--journey", "j1", "--out", "/tmp/x.json", "--target-iterations", "0"],
+    ["--journey", "j1", "--out", "/tmp/x.json", "--target-iterations", "1.5"],
+  ]) {
+    const res = spawnSync(process.execPath, [probeScript, ...badArgs], {
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 3, `expected exit 3 for ${badArgs.join(" ")}`);
   }
 });

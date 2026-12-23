@@ -9,20 +9,13 @@ import uuid
 
 try:
     from load.locustfiles import common
-    from load.locustfiles.j1_sandbox_queuing import (
-        TERMINAL_JOB_STATES,
-        build_harness_job_payload,
-        extract_job_id,
-        extract_job_state,
-    )
 except ImportError:  # pragma: no cover - when invoked directly via locust -f
     import common  # type: ignore[no-redef]
-    from j1_sandbox_queuing import (  # type: ignore[no-redef]
-        TERMINAL_JOB_STATES,
-        build_harness_job_payload,
-        extract_job_id,
-        extract_job_state,
-    )
+
+TERMINAL_JOB_STATES = common.TERMINAL_JOB_STATES
+build_harness_job_payload = common.build_harness_job_payload
+extract_job_id = common.extract_job_id
+extract_job_state = common.extract_job_state
 
 JOURNEY = "smoke"
 

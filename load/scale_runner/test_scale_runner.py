@@ -5,12 +5,15 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import os
 import pathlib
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
-from typing import Any
+from typing import Any, ClassVar
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCALE_CHECK_DIR = REPO_ROOT / "load" / "scale_check"
@@ -104,6 +107,76 @@ class TestDrainConfig(unittest.TestCase):
                 kafka_container="scale-kafka",
                 error_feed_kafka_group="bad;rm -rf /",
             )
+        for bad_kw in (
+            {"pg_container": "-evil"},
+            {"backend_container": "--privileged"},
+            {"kafka_container": "-bad"},
+            {"pg_user": "-U"},
+            {"pg_db": "-d"},
+            {"temporal_address": "1.1.1.1:7233"},
+            {"kafka_bootstrap": "metadata.google.internal:9092"},
+        ):
+            kwargs = {
+                "pg_container": "scale-pg",
+                "backend_container": "scale-backend",
+                "kafka_container": "scale-kafka",
+                **bad_kw,
+            }
+            with self.assertRaises(ValueError, msg=str(bad_kw)):
+                drain_config.build_drain_config("j4", [SAMPLE_ORG_ID], **kwargs)
+
+    def test_mock_daytona_script_rejects_bool_and_negative_and_kafka_lag_rejects_dash(
+        self,
+    ) -> None:
+        script = drain_config._mock_daytona_sandboxes_script("http://mock-daytona:8080")
+        self.assertIn("not isinstance(body.get('count'), bool)", script)
+        self.assertIn("body['count'] >= 0", script)
+        for bad_json in ('{"count": true}', '{"count": -1}'):
+            wrapper = (
+                "import io, urllib.request\n"
+                "class _R(io.BytesIO):\n"
+                "    def __enter__(self): return self\n"
+                "    def __exit__(self, *a): pass\n"
+                f"urllib.request.urlopen = lambda *_a, **_k: _R({bad_json.encode()!r})\n"
+                + script
+            )
+            proc = subprocess.run(
+                [sys.executable, "-c", wrapper],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0, bad_json)
+
+        kafka_sh = drain_config._kafka_lag_shell(
+            "property-catalog-kafka:9092",
+            "error-feed-omega-consumer",
+            "error-feed.trace-available.v1",
+        )
+        awk_part = kafka_sh.split("awk ", 1)[1]
+        proc_dash = subprocess.run(
+            [
+                "sh",
+                "-c",
+                f"printf 'g error-feed.trace-available.v1 0 - - -\\n' | awk {awk_part}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(proc_dash.returncode, 0)
+        proc_num = subprocess.run(
+            [
+                "sh",
+                "-c",
+                f"printf 'g error-feed.trace-available.v1 0 10 10 3\\n' | awk {awk_part}",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_num.returncode, 0)
+        self.assertEqual(proc_num.stdout.strip(), "3")
 
     def test_drain_config_accepted_by_scale_check_drain_for_all_journeys(self) -> None:
         for journey in common.JOURNEYS:
@@ -283,7 +356,10 @@ class TestResourceSamplerMath(unittest.TestCase):
                 ]
             )
 
+            seen_cmds: list[list[str]] = []
+
             def fake_cmd(argv: list[str], _timeout: float) -> tuple[int, str]:
+                seen_cmds.append(list(argv))
                 if argv[:2] == ["docker", "ps"]:
                     return 0, "cid1\ncid2\n"
                 if argv[:2] == ["docker", "inspect"]:
@@ -312,6 +388,43 @@ class TestResourceSamplerMath(unittest.TestCase):
             self.assertEqual(doc["postgres"]["active_plus_idle_in_tx_peak"], 7)
             self.assertEqual(doc["clickhouse"]["pool_wait_timeouts"], 1)
             self.assertEqual(doc["host"]["oom_kill_delta"], 0)
+            log_cmds = [c for c in seen_cmds if c[:2] == ["docker", "logs"]]
+            self.assertTrue(log_cmds)
+            for cmd in log_cmds:
+                self.assertIn("--since", cmd)
+                self.assertNotIn("--tail", cmd)
+                self.assertIn("--", cmd)
+            inspect_cmds = [c for c in seen_cmds if c[:2] == ["docker", "inspect"]]
+            self.assertTrue(all("--" in c for c in inspect_cmds))
+
+    def test_resource_sampler_loop_survives_sample_error_and_skip_final_sample(
+        self,
+    ) -> None:
+        calls = [0]
+
+        def flaky_cmd(argv: list[str], _timeout: float) -> tuple[int, str]:
+            calls[0] += 1
+            if calls[0] == 1:
+                raise RuntimeError("transient docker error")
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sampler = resources.ResourceSampler(
+                compose_project="proj",
+                pg_container="",
+                interval_seconds=0.2,
+                runner=flaky_cmd,
+                proc_root=pathlib.Path(tmp),
+                clock=lambda: 1.0,
+            )
+            sampler.start()
+            import time
+
+            time.sleep(0.35)
+            before_stop = calls[0]
+            doc = sampler.stop(final_sample=False)
+            self.assertEqual(calls[0], before_stop)
+            scale_inputs.validate_resources(doc)
 
 
 class TestSeedAdapterHelpers(unittest.TestCase):
@@ -345,10 +458,15 @@ class TestSeedAdapterHelpers(unittest.TestCase):
 
 
 class _StubSampler:
+    instances: ClassVar[list[_StubSampler]] = []
+
     def __init__(self, **_kwargs: Any) -> None:
         self.started = False
         self.stopped = False
+        self.stop_final_sample: bool | None = None
         self.hold_events: list[bool] = []
+        self.on_stop_cb: Any = None
+        _StubSampler.instances.append(self)
 
     def start(self) -> None:
         self.started = True
@@ -356,8 +474,11 @@ class _StubSampler:
     def set_in_hold(self, active: bool) -> None:
         self.hold_events.append(active)
 
-    def stop(self) -> dict[str, Any]:
+    def stop(self, *, final_sample: bool = True) -> dict[str, Any]:
         self.stopped = True
+        self.stop_final_sample = final_sample
+        if self.on_stop_cb is not None:
+            self.on_stop_cb()
         return {
             "schema": "scale-resources/1",
             "containers": [
@@ -472,12 +593,18 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                     "ANTHROPIC_API_KEY=",
                     "AWS_ACCESS_KEY_ID=",
                     "GOOGLE_APPLICATION_CREDENTIALS=",
+                    "OPENAI_API_KEY=sk-live-blocked",
                     "AWS_SECRET_ACCESS_KEY=x",
                     "E2B_API_KEY=x",
                     "GOOGLE_APPLICATION_CREDENTIALS=/app/Vertex_AI_Creds.json",
                 ]
             ),
-            ["AWS_SECRET_ACCESS_KEY", "E2B_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"],
+            [
+                "AWS_SECRET_ACCESS_KEY",
+                "E2B_API_KEY",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                "OPENAI_API_KEY",
+            ],
         )
 
     def _run_with_drain_behavior(
@@ -487,6 +614,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         drain_payload: dict[str, Any] | None = None,
         preempt_during_locust: bool = False,
         intentional_failures: int = 0,
+        omit_load_json: bool = False,
     ) -> tuple[int, list[list[str]], pathlib.Path, dict[str, Any]]:
         tmp_obj = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_obj.cleanup)
@@ -494,6 +622,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         repo = self._make_fake_repo(tmp_dir / "repo")
         out_dir = tmp_dir / "out"
         calls: list[list[str]] = []
+        _StubSampler.instances.clear()
 
         cfg = run_scale.RunnerConfig(
             journey="j1",
@@ -533,12 +662,24 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 if preempt_during_locust:
                     runner_box[0].preempted.set()
                     raise run_scale.PreemptedError("SIGTERM")
-                (out_dir / ".runner" / "load-handoff.json").write_text(
+                work_mount = next(
+                    cmd[i + 1]
+                    for i, tok in enumerate(cmd)
+                    if tok == "-v" and cmd[i + 1].endswith(":/work:rw")
+                )
+                work_host = pathlib.Path(work_mount.rsplit(":/work:rw", 1)[0])
+                (work_host / "load-handoff.json").write_text(
                     json.dumps({"intentional_failures": intentional_failures}),
                     encoding="utf-8",
                 )
+                if not omit_load_json:
+                    (out_dir / "load.json").write_text(
+                        json.dumps({"schema": "scale-load/1"}), encoding="utf-8"
+                    )
                 return run_scale.CmdResult(0)
             if len(cmd) >= 3 and cmd[2] == "drain":
+                # Sampler must remain active through drain and stop only after drain finishes.
+                self.assertFalse(_StubSampler.instances[-1].stopped)
                 if drain_rc == 0 and drain_payload is not None:
                     out_idx = cmd.index("--out") + 1
                     pathlib.Path(cmd[out_idx]).write_text(
@@ -607,6 +748,25 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         # Compose scale-fixture-init owns TLS certs; runner must invoke /srv/scale/preflight.py.
         self.assertFalse(any("generate_scale_certs.py" in " ".join(c) for c in calls))
         self.assertTrue(any("/srv/scale/preflight.py" in c for c in calls))
+        self.assertTrue(
+            any(
+                c[:3] == ["docker", "rm", "-f"] and c[-1].endswith("-preflight")
+                for c in calls
+            )
+        )
+        # Sensitive runner scratch artifacts must never persist under out_dir.
+        self.assertFalse((out_dir / ".runner").exists())
+        self.assertFalse(list(out_dir.rglob("seed-manifest.json")))
+        self.assertFalse(list(out_dir.rglob("storage-state.json")))
+        self.assertTrue((out_dir / "resources.json").is_file())
+        self.assertTrue(_StubSampler.instances[-1].stopped)
+
+    def test_missing_load_json_after_locust_zero_exits_3(self) -> None:
+        rc, calls, out_dir, run_doc = self._run_with_drain_behavior(omit_load_json=True)
+        self.assertEqual(rc, 3)
+        self.assertEqual(run_doc, {})
+        self.assertFalse(any(len(c) >= 3 and c[2] == "drain" for c in calls))
+        self.assertTrue((out_dir / "diagnostics" / "reason.txt").is_file())
 
     def test_preemption_writes_interrupted_75_skips_drain_and_tears_down(self) -> None:
         rc, calls, out_dir, run_doc = self._run_with_drain_behavior(
@@ -618,6 +778,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         self.assertEqual(run_doc["exit_code"], 75)
         self.assertFalse(any(len(c) >= 3 and c[2] == "drain" for c in calls))
         self.assertTrue(any("down" in c and "-v" in c for c in calls))
+        self.assertIs(_StubSampler.instances[-1].stop_final_sample, False)
         # Feeding interrupted run.json to scale_check check must exit 75.
         check_rc = scale_check.main(["check", str(out_dir)])
         self.assertEqual(check_rc, 75)
@@ -657,6 +818,12 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             self.assertIn("--cpuset-cpus=6", locust_argv)
             self.assertIn("--cpus=1.0", locust_argv)
             self.assertIn("--user", locust_argv)
+            self.assertIn("--exit-code-on-error", locust_argv)
+            self.assertEqual(
+                locust_argv[locust_argv.index("--exit-code-on-error") + 1], "0"
+            )
+            self.assertIn("--stop-timeout", locust_argv)
+            self.assertEqual(locust_argv[locust_argv.index("--stop-timeout") + 1], "30")
             self.assertIn("proj_default", locust_argv)
 
             probe_argv = run_scale.build_probe_docker_argv(
@@ -676,10 +843,70 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             self.assertIn("--shm-size=512m", probe_argv)
             self.assertIn("proj_default", probe_argv)
 
+            with (
+                mock.patch("os.getuid", return_value=0),
+                mock.patch("os.getgid", return_value=0),
+            ):
+                root_probe_argv = run_scale.build_probe_docker_argv(
+                    container_name="proj-probe",
+                    network="proj_default",
+                    image="futureagi-scale-probe:latest",
+                    journey="j1",
+                    frontend_url="http://frontend:3000",
+                    run_dir=tmp_dir,
+                    work_dir=tmp_dir,
+                    duration_seconds=110,
+                )
+            self.assertNotIn("--user", root_probe_argv)
+
+    def test_hardening_defaults_compose_validation_and_timeout_bytes(self) -> None:
+        self.assertIsNone(run_scale.DEFAULT_PUT_LOCK_FILE)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SCALE_E2E_PUT_LOCK_FILE", None)
+            parsed = run_scale.parse_args(
+                ["--journey", "j1", "--head", SAMPLE_HEAD, "--out", "/tmp/scale-out"]
+            )
+            self.assertEqual(parsed.put_lock_file, "")
+
+        for bad_proj in ("-evil", "--flag", "bad proj", ""):
+            with self.assertRaises(run_scale.RunnerRefusedError, msg=bad_proj):
+                run_scale.build_compose_base_argv(
+                    repo_root=REPO_ROOT, compose_project=bad_proj
+                )
+        for bad_env in ("/etc/passwd", "../outside.env", "a/../../outside.env"):
+            with self.assertRaises(run_scale.RunnerRefusedError, msg=bad_env):
+                run_scale.build_compose_base_argv(
+                    repo_root=REPO_ROOT,
+                    compose_project="futureagi-scale-j1",
+                    env_file=bad_env,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            cfg = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=tmp_dir / "out",
+                compose_project="-bad-project",
+                repo_root=self._make_fake_repo(tmp_dir / "repo"),
+            )
+            runner = run_scale.ScaleRunner(
+                cfg, sampler_factory=_StubSampler, install_signals=False
+            )
+            self.assertEqual(runner.run(), 3)
+
+        timeout_exc = subprocess.TimeoutExpired(
+            cmd=["fake"], timeout=1.0, output=b"partial-out", stderr=b"partial-err"
+        )
+        with mock.patch("subprocess.run", side_effect=timeout_exc):
+            res = run_scale._default_exec(["fake"], timeout=1.0)
+        self.assertEqual(res.returncode, 124)
+        self.assertEqual(res.stdout, "partial-out")
+        self.assertEqual(res.stderr, "partial-err")
+
     def test_real_sigterm_handler_writes_interrupted_75_and_restores_handler(
         self,
     ) -> None:
-        import os
         import signal
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -703,6 +930,9 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 calls.append(list(argv))
                 cmd = list(argv)
                 if "up" in cmd and "--wait" in cmd:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                elif cmd[:3] == ["docker", "rm", "-f"]:
+                    # A second SIGTERM during teardown must NOT abort compose down.
                     os.kill(os.getpid(), signal.SIGTERM)
                 return run_scale.CmdResult(0)
 

@@ -65,7 +65,25 @@ class _FakeClient:
         self.calls: list[dict[str, Any]] = []
 
     @contextmanager
-    def request(self, method: str, url: str, **kwargs: Any):
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        name: str | None = None,
+        headers: Any = None,
+        json: Any = None,
+        catch_response: bool = False,
+        allow_redirects: bool = True,
+    ):
+        kwargs: dict[str, Any] = {
+            "name": name,
+            "headers": headers,
+            "catch_response": catch_response,
+            "allow_redirects": allow_redirects,
+        }
+        if json is not None:
+            kwargs["json"] = json
         self.calls.append({"method": method, "url": url, **kwargs})
         resp = self.handler(method, url, kwargs)
         if isinstance(resp, BaseException):
@@ -138,6 +156,24 @@ class TestZeroDjangoImports(unittest.TestCase):
                         f"{path.name} imports from forbidden module {node.module!r}",
                     )
 
+    def test_smoke_does_not_import_j1_sandbox_queuing(self) -> None:
+        smoke_path = REPO_ROOT / "load" / "locustfiles" / "smoke.py"
+        tree = ast.parse(
+            smoke_path.read_text(encoding="utf-8"), filename=str(smoke_path)
+        )
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    self.assertNotIn("j1_sandbox_queuing", alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                self.assertNotIn("j1_sandbox_queuing", node.module or "")
+                for alias in node.names:
+                    self.assertNotEqual(alias.name, "j1_sandbox_queuing")
+
+    def test_scale_user_base_sets_fasthttp_timeouts(self) -> None:
+        self.assertEqual(common.ScaleUserBase.connection_timeout, 10.0)
+        self.assertEqual(common.ScaleUserBase.network_timeout, 60.0)
+
 
 class TestTargetSafetyGuard(unittest.TestCase):
     def test_allows_local_private_and_compose_hosts(self) -> None:
@@ -170,6 +206,17 @@ class TestTargetSafetyGuard(unittest.TestCase):
             "http://1.1.1.1",
             "http://8.8.8.8:80",
             "http://169.254.169.254/latest/meta-data",
+            "http://metadata.google.internal/computeMetadata/v1/",
+            "http://foo.google.internal:8000",
+            "http://metadata/latest/meta-data",
+            "http://instance-data/latest/meta-data",
+            "http://[fd00:ec2::254]/latest/meta-data",
+            "http://[fe80::1]:8000",
+            "http://[::ffff:169.254.169.254]/latest/meta-data",
+            "http://2852039166/latest/meta-data",
+            "http://0xa9fea9fe/latest/meta-data",
+            "http://025177524776/latest/meta-data",
+            "http://localhost:abc/",
             "http://0.0.0.0:8000",
             "http://dev:8000",
             "http://prod:8000",
@@ -411,6 +458,7 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
         ):
             user.launch_poll_and_cleanup()
         urls = [(c["method"], c["url"]) for c in user.client.calls]
+        self.assertTrue(all(c["allow_redirects"] is False for c in user.client.calls))
         self.assertEqual(
             urls,
             [
@@ -653,6 +701,42 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
         user.host = "http://backend:8000"
         user.on_start()
         with mock.patch.dict(os.environ, {"SCALE_J7_EPISODE_STEPS": "1"}):
+            user.run_ors_episode()
+        urls = [c["url"] for c in user.client.calls]
+        self.assertIn("/simulate/api/rl/v1/delete", urls)
+        self.assertIn("/simulate/api/rl/v1/delete_session", urls)
+
+    def test_j7_still_deletes_session_when_delete_raises_base_exception(self) -> None:
+        self._configure_hold(j7_rl_trainer_sessions.runtime, [_sample_org(0)])
+
+        class _SimulatedGreenletExit(BaseException):
+            pass
+
+        def handler(method: str, url: str, _kwargs: dict[str, Any]) -> _FakeResponse:
+            if url.endswith("/create_session"):
+                return _FakeResponse(200, "event: task_id\ndata: sess-gx\n\n")
+            if url.endswith("/tasks"):
+                return _FakeResponse(200, {"tasks": ["scale-train-1"]})
+            if url.endswith("/create"):
+                return _FakeResponse(200, {"sid": "sess-gx"})
+            if url.endswith("/prompt"):
+                return _FakeResponse(200, {"ok": True})
+            if url.endswith("/call"):
+                return _FakeResponse(200, {"ok": True})
+            if url.endswith("/delete"):
+                raise _SimulatedGreenletExit("locust stop")
+            if url.endswith("/delete_session"):
+                return _FakeResponse(200, {"sid": "sess-gx"})
+            raise AssertionError(f"unexpected {method} {url}")
+
+        user = j7_rl_trainer_sessions.RlTrainerSessionUser()
+        user.client = _FakeClient(handler)
+        user.host = "http://backend:8000"
+        user.on_start()
+        with (
+            mock.patch.dict(os.environ, {"SCALE_J7_EPISODE_STEPS": "1"}),
+            self.assertRaises(_SimulatedGreenletExit),
+        ):
             user.run_ors_episode()
         urls = [c["url"] for c in user.client.calls]
         self.assertIn("/simulate/api/rl/v1/delete", urls)

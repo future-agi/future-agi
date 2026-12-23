@@ -229,6 +229,10 @@ jobs:
         run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
       - name: Scale checker gates, baselines and drain adapter on constructed run bundles
         run: python3 -I -m unittest discover -s load/scale_check -p 'test_*.py' -v
+      - name: Setup Node.js for scale probe tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.18"
       - name: Scale Locust journeys, runner lifecycle, and browser probe unit tests
         run: |
           python3 -I -m unittest discover -s load/locustfiles -p 'test_*.py' -v

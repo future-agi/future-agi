@@ -21,8 +21,16 @@ export const KNOWN_JOURNEYS = new Set([
 
 const SINGLE_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const NUMERIC_HOST_RE = /^(?:0x[0-9a-f]+|0[0-7]+|[0-9]+)$/;
 const SAFE_SUFFIXES = [".local", ".internal", ".invalid", ".localhost"];
-const BLOCKED_SINGLE_LABELS = new Set(["prod", "production", "staging", "dev"]);
+const BLOCKED_SINGLE_LABELS = new Set([
+  "prod",
+  "production",
+  "staging",
+  "dev",
+  "metadata",
+  "instance-data",
+]);
 
 function isSafeIPv4(ip) {
   const parts = ip.split(".").map((part) => Number(part));
@@ -37,12 +45,59 @@ function isSafeIPv4(ip) {
   return false;
 }
 
+function parseIPv6Hextets(ip) {
+  const lower = ip.toLowerCase().split("%")[0];
+  let work = lower;
+  const lastColon = work.lastIndexOf(":");
+  if (lastColon !== -1 && work.slice(lastColon + 1).includes(".")) {
+    const v4Parts = work.slice(lastColon + 1).split(".").map((n) => Number(n));
+    if (v4Parts.length !== 4 || v4Parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return null;
+    }
+    const hi = ((v4Parts[0] << 8) | v4Parts[1]).toString(16);
+    const lo = ((v4Parts[2] << 8) | v4Parts[3]).toString(16);
+    work = `${work.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = work.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 0)) {
+    return null;
+  }
+  const full = [...left, ...Array(Math.max(0, missing)).fill("0"), ...right];
+  if (full.length !== 8) return null;
+  const hextets = full.map((h) => (/^[0-9a-f]{1,4}$/.test(h) ? parseInt(h, 16) : -1));
+  if (hextets.some((h) => h < 0 || h > 0xffff)) return null;
+  return hextets;
+}
+
 function isSafeIPv6(ip) {
-  const lower = ip.toLowerCase();
-  if (lower === "::1" || lower === "0:0:0:0:0:0:0:1") return true;
-  if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
-  if (/^fe[89ab]/.test(lower)) return true;
-  return false;
+  const h = parseIPv6Hextets(ip);
+  if (!h) return false;
+  // Block AWS IMDSv2 fd00:ec2::254 explicitly.
+  if (
+    h[0] === 0xfd00 &&
+    h[1] === 0x0ec2 &&
+    h[2] === 0 &&
+    h[3] === 0 &&
+    h[4] === 0 &&
+    h[5] === 0 &&
+    h[6] === 0 &&
+    h[7] === 0x0254
+  ) {
+    return false;
+  }
+  // Loopback ::1
+  if (h.slice(0, 7).every((x) => x === 0) && h[7] === 1) return true;
+  // IPv4-mapped ::ffff:a.b.c.d
+  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) {
+    const mapped = `${(h[6] >> 8) & 0xff}.${h[6] & 0xff}.${(h[7] >> 8) & 0xff}.${h[7] & 0xff}`;
+    return isSafeIPv4(mapped);
+  }
+  // Unique local fc00::/7 only (excludes link-local fe80::/10 and reserved fc::1).
+  return (h[0] & 0xfe00) === 0xfc00;
 }
 
 export function isSafeTargetHost(host) {
@@ -56,8 +111,12 @@ export function isSafeTargetHost(host) {
   if (ipKind === 4) return isSafeIPv4(cleaned);
   if (ipKind === 6) return isSafeIPv6(cleaned);
   if (cleaned.includes("futureagi.com")) return false;
+  if (cleaned === "metadata.google.internal" || cleaned.endsWith(".google.internal")) {
+    return false;
+  }
   if (cleaned === "localhost") return true;
   if (!cleaned.includes(".")) {
+    if (NUMERIC_HOST_RE.test(cleaned)) return false;
     return SINGLE_LABEL_RE.test(cleaned) && !BLOCKED_SINGLE_LABELS.has(cleaned);
   }
   if (!SAFE_SUFFIXES.some((suffix) => cleaned.endsWith(suffix))) return false;
@@ -68,22 +127,28 @@ export function validateTargetUrl(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) {
     throw new Error("target URL must be a non-empty http(s) URL");
   }
+  const trimmed = rawUrl.trim();
   let parsed;
   try {
-    parsed = new URL(rawUrl.trim());
+    parsed = new URL(trimmed);
   } catch {
     throw new Error(`invalid target URL: ${rawUrl}`);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`target URL must be http or https: ${rawUrl}`);
   }
-  if (parsed.username || parsed.password) {
+  const authority = trimmed.slice(`${parsed.protocol}//`.length).split(/[/?#]/, 1)[0];
+  if (parsed.username || parsed.password || authority.includes("@")) {
     throw new Error("target URL must not contain embedded credentials");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error("target URL must not contain query parameters or fragments");
   }
   if (!isSafeTargetHost(parsed.hostname)) {
     throw new Error(`refusing unsafe target host ${parsed.hostname}`);
   }
-  return rawUrl.trim().replace(/\/+$/, "");
+  const pathPart = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+  return `${parsed.origin}${pathPart}`;
 }
 
 export function percentile(values, pct) {
@@ -206,18 +271,38 @@ export async function runProbeLoop(driver, options) {
     warmup = true,
   } = options;
 
-  if (warmup) {
-    await driver.probeOnce({ warmup: true });
+  const parsedDuration = Number(durationSeconds);
+  if (!Number.isFinite(parsedDuration) || parsedDuration <= 0) {
+    throw new Error(`durationSeconds must be a positive number: ${durationSeconds}`);
+  }
+  const parsedTarget = Number(targetIterations);
+  if (!Number.isInteger(parsedTarget) || parsedTarget <= 0) {
+    throw new Error(`targetIterations must be a positive integer: ${targetIterations}`);
   }
 
   const startedAt = clock();
-  const deadline = startedAt + Math.max(1, Number(durationSeconds));
+  const deadline = startedAt + Math.max(1, parsedDuration);
+
+  if (warmup && clock() < deadline) {
+    try {
+      await driver.probeOnce({ warmup: true });
+    } catch {
+      // Warmup failures are non-fatal; record-only loop continues within deadline.
+    }
+  }
+
   const mainContentMs = [];
   const firstClickMs = [];
   let pageErrors = 0;
 
-  while (mainContentMs.length < targetIterations && clock() < deadline) {
-    const sample = await driver.probeOnce({ warmup: false });
+  while (mainContentMs.length < parsedTarget && clock() < deadline) {
+    let sample;
+    try {
+      sample = await driver.probeOnce({ warmup: false });
+    } catch {
+      pageErrors += 1;
+      continue;
+    }
     if (sample && Number.isFinite(sample.mainContentMs) && sample.mainContentMs >= 0) {
       mainContentMs.push(sample.mainContentMs);
     }
@@ -290,6 +375,24 @@ async function createPlaywrightDriver({
     contextOptions.storageState = storageStatePath;
   }
   const context = await browser.newContext(contextOptions);
+  await context.route("**/*", (route) => {
+    const reqUrl = route.request().url();
+    if (reqUrl === "about:blank" || reqUrl.startsWith("data:") || reqUrl.startsWith("blob:")) {
+      return route.continue();
+    }
+    try {
+      const parsed = new URL(reqUrl);
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        isSafeTargetHost(parsed.hostname)
+      ) {
+        return route.continue();
+      }
+    } catch {
+      // Unparseable request URL is aborted below.
+    }
+    return route.abort("blockedbyclient");
+  });
   await context.addInitScript(buildInitObserverScript(sessionSeed), sessionSeed);
   const page = await context.newPage();
 
@@ -367,6 +470,12 @@ async function createPlaywrightDriver({
           firstClickMs: warmup ? 0 : Number(firstClickMs) || 0,
           pageErrors: warmup ? 0 : errors,
         };
+      } catch {
+        return {
+          mainContentMs: null,
+          firstClickMs: null,
+          pageErrors: warmup ? 0 : errors + 1,
+        };
       } finally {
         page.off("pageerror", onPageError);
         page.off("console", onConsole);
@@ -426,6 +535,17 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.journey || !args.out) {
     console.error("usage: probe.mjs --journey <j1..j7|smoke> --out <probes.json> [options]");
+    process.exit(3);
+  }
+  if (!Number.isFinite(args.durationSeconds) || args.durationSeconds <= 0) {
+    console.error(`invalid --duration-seconds: ${args.durationSeconds}`);
+    process.exit(3);
+  }
+  if (
+    args.targetIterations !== null &&
+    (!Number.isInteger(args.targetIterations) || args.targetIterations <= 0)
+  ) {
+    console.error(`invalid --target-iterations: ${args.targetIterations}`);
     process.exit(3);
   }
   validateTargetUrl(args.baseUrl);
