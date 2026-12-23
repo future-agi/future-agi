@@ -43,13 +43,12 @@ vi.mock("../../models/hooks/useManagedModels", () => ({
 
 // R-LIT synthetic: a visibly fake public gateway URL (RFC 2606 .test host).
 const PUBLIC_URL = "https://gateway.example.test/v1";
-// The gateway serves Try it, so Try a model is offered as a link.
+// The gateway read says nothing about Try it, so Try a model is a link.
 const GATEWAY = {
   id: "default",
   name: "Gateway",
   baseUrl: PUBLIC_URL,
   status: "healthy",
-  delegatedPlaygroundAvailable: true,
 };
 
 vi.mock("../../context/useGatewayContext", () => ({

@@ -2,7 +2,7 @@ import React from "react";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,22 +62,21 @@ const ACCOUNTS = [
   },
 ];
 
+// The fields, and only those, that the server answers with
+// (futureagi/agentcc/views/account_pool_analytics.py, AccountPoolsAnalyticsView).
 const ANALYTICS_DATA = {
-  source: "live",
   range: "7d",
   scope: "all",
   summary: {
     total_requests: 120,
     total_tokens: 250000,
     cached_tokens: 100000,
-    cache_hit_rate: 40.0,
     total_cost_usd: 1.85,
     error_count: 3,
-    error_rate: 2.5,
+    error_rate_pct: 2.5,
     avg_latency_ms: 410,
     unique_users: 4,
     unique_api_keys: 2,
-    active_accounts: 1,
   },
   by_account: [
     {
@@ -86,68 +85,96 @@ const ANALYTICS_DATA = {
       provider: "openai",
       scope: "workspace_pool",
       requests: 120,
-      total_tokens: 250000,
-      cached_tokens: 100000,
-      cache_hit_rate: 40.0,
-      total_cost_usd: 1.85,
-      error_count: 3,
-      error_rate: 2.5,
+      tokens: 250000,
+      cost_usd: 1.85,
+      error_rate_pct: 2.5,
       top_model: "gpt-4o",
-      last_used_at: "2026-12-09T11:30:00Z",
     },
   ],
   by_user: [
     {
       user_id: "usr_1",
-      user_label: "Alice",
-      user_email: "alice@example.com",
-      requests: 80,
-      total_tokens: 160000,
-      cached_tokens: 64000,
-      cache_hit_rate: 40.0,
-      total_cost_usd: 1.2,
-      error_count: 1,
-      error_rate: 1.25,
-      top_account_pool_id: "acc_openai_1",
-      top_account_label: "Prod OpenAI",
-      top_model: "gpt-4o",
-      last_used_at: "2026-12-09T11:30:00Z",
+      email: "alice@example.com",
+      name: "Alice",
+      requests: 100,
+      tokens: 200000,
+      cost_usd: 1.5,
+      error_rate_pct: 1,
+      account_count: 1,
+    },
+    {
+      user_id: "unattributed",
+      email: "",
+      name: "Unattributed",
+      requests: 20,
+      tokens: 50000,
+      cost_usd: 0.35,
+      error_rate_pct: 10,
+      account_count: 1,
     },
   ],
   by_api_key: [
     {
       api_key_id: "key_prod_1",
-      api_key_name: "Backend Service Key",
+      name: "Backend Service Key",
       key_prefix: "fai_live_ab",
       requests: 120,
-      total_tokens: 250000,
-      cached_tokens: 100000,
-      cache_hit_rate: 40.0,
-      total_cost_usd: 1.85,
-      error_count: 3,
-      error_rate: 2.5,
-      top_account_pool_id: "acc_openai_1",
-      top_account_label: "Prod OpenAI",
-      top_model: "gpt-4o",
-      last_used_at: "2026-12-09T11:30:00Z",
+      tokens: 250000,
+      cost_usd: 1.85,
+      error_rate_pct: 2.5,
+      account_count: 1,
     },
   ],
   recent_logs: [
     {
       id: "log_77",
+      timestamp: "2026-12-09T11:30:00Z",
       account_pool_id: "acc_openai_1",
       account_label: "Prod OpenAI",
+      provider: "openai",
       model: "gpt-4o",
-      user_label: "Alice",
-      api_key_name: "Backend Service Key",
+      user_id: "usr_1",
+      api_key_id: "key_prod_1",
+      status_code: 200,
       total_tokens: 2400,
       cost_usd: 0.02,
       latency_ms: 350,
-      status_code: 200,
-      started_at: "2026-12-09T11:30:00Z",
+    },
+    {
+      id: "log_76",
+      timestamp: "2026-12-09T11:29:00Z",
+      account_pool_id: "acc_openai_1",
+      account_label: "Prod OpenAI",
+      provider: "openai",
+      model: "gpt-4o",
+      user_id: "",
+      api_key_id: "key_prod_1",
+      status_code: 502,
+      total_tokens: 0,
+      cost_usd: 0,
+      latency_ms: 90,
+    },
+    {
+      id: "log_75",
+      timestamp: "2026-12-09T11:28:00Z",
+      account_pool_id: "acc_openai_1",
+      account_label: "Prod OpenAI",
+      provider: "openai",
+      model: "gpt-4o",
+      user_id: "usr_1",
+      api_key_id: "",
+      status_code: 0,
+      total_tokens: 0,
+      cost_usd: 0,
+      latency_ms: 0,
     },
   ],
 };
+
+const columnsOf = (testId) =>
+  within(screen.getByTestId(testId))
+    .getAllByRole("columnheader")
+    .map((cell) => cell.textContent);
 
 function renderWithProviders(ui, initialEntry = "/dashboard/gateway/accounts") {
   const client = new QueryClient({
@@ -172,7 +199,9 @@ describe("ConnectedAccountsPage & AccountPoolsAnalyticsTab", () => {
         return Promise.resolve({ data: ANALYTICS_DATA });
       }
       if (url.endsWith("/models")) {
-        return Promise.resolve({ data: { models: [] } });
+        return Promise.resolve({
+          data: { object: "list", models: [], data: [] },
+        });
       }
       return Promise.resolve({
         data: {
@@ -299,26 +328,110 @@ describe("ConnectedAccountsPage & AccountPoolsAnalyticsTab", () => {
     );
   });
 
+  it("shows the error rates and names the server sends, and nothing it does not send", async () => {
+    renderWithProviders(<AccountPoolsAnalyticsTab />);
+
+    const requests = await screen.findByTestId(
+      "account-analytics-kpi-requests",
+    );
+    expect(requests).toHaveTextContent("3 errors (2.5%) · 410 ms avg");
+    expect(
+      screen.getByTestId("account-analytics-kpi-tokens"),
+    ).toHaveTextContent("100.0K cached");
+    const kpis = screen.getByTestId("account-analytics-kpi-strip");
+    expect(kpis).not.toHaveTextContent(/cache hit/i);
+    expect(kpis).not.toHaveTextContent(/active connected accounts/i);
+
+    expect(columnsOf("account-analytics-table-user")).toEqual([
+      "User",
+      "Requests",
+      "Tokens",
+      "Cost",
+      "Error Rate",
+      "Accounts Used",
+      "Logs",
+    ]);
+    const alice = screen.getByTestId("account-analytics-row-user-usr_1");
+    expect(alice).toHaveTextContent("Alice");
+    expect(alice).toHaveTextContent("alice@example.com");
+    expect(alice).toHaveTextContent("200.0K");
+    expect(alice).toHaveTextContent("$1.50");
+    expect(alice).toHaveTextContent("1.0%");
+    const unattributed = screen.getByTestId(
+      "account-analytics-row-user-unattributed",
+    );
+    expect(unattributed).toHaveTextContent("Unattributed");
+    expect(unattributed).toHaveTextContent("10.0%");
+
+    await userEvent.click(
+      screen.getByTestId("account-analytics-subtab-api_key"),
+    );
+    const key = screen.getByTestId("account-analytics-row-api_key-key_prod_1");
+    expect(within(key).getByText("Backend Service Key")).toBeInTheDocument();
+    expect(within(key).getByText("fai_live_ab")).toBeInTheDocument();
+    expect(key).toHaveTextContent("2.5%");
+
+    await userEvent.click(
+      screen.getByTestId("account-analytics-subtab-account"),
+    );
+    expect(columnsOf("account-analytics-table-account")).toEqual([
+      "Account",
+      "Requests",
+      "Tokens",
+      "Cost",
+      "Error Rate",
+      "Top Model",
+      "Logs",
+    ]);
+    const account = screen.getByTestId(
+      "account-analytics-row-account-acc_openai_1",
+    );
+    expect(account).toHaveTextContent("openai · Team Shared");
+    expect(account).toHaveTextContent("2.5%");
+    expect(account).toHaveTextContent("gpt-4o");
+  });
+
+  it("names a recent log's user and key, and calls no missing status a success", async () => {
+    renderWithProviders(<AccountPoolsAnalyticsTab />);
+
+    await userEvent.click(
+      await screen.findByTestId("account-analytics-subtab-recent"),
+    );
+    const ok = within(
+      screen.getByTestId("account-analytics-recent-row-log_77"),
+    );
+    expect(ok.getByText("Alice · Backend Service Key")).toBeInTheDocument();
+    expect(ok.getByText("200")).toBeInTheDocument();
+    const failed = within(
+      screen.getByTestId("account-analytics-recent-row-log_76"),
+    );
+    expect(failed.getByText("Backend Service Key")).toBeInTheDocument();
+    expect(failed.getByText("502")).toBeInTheDocument();
+    const noStatus = within(
+      screen.getByTestId("account-analytics-recent-row-log_75"),
+    );
+    expect(noStatus.getByText("Alice")).toBeInTheDocument();
+    expect(noStatus.getByText("No status")).toBeInTheDocument();
+    expect(noStatus.queryByText("OK")).toBeNull();
+  });
+
   it("shows honest empty state with zero fake numbers when no requests routed", async () => {
     api.get.mockImplementation((url) => {
       if (url.startsWith("/agentcc/account-pools/analytics")) {
         return Promise.resolve({
           data: {
-            source: "live",
             range: "7d",
             scope: "all",
             summary: {
               total_requests: 0,
               total_tokens: 0,
               cached_tokens: 0,
-              cache_hit_rate: 0,
               total_cost_usd: 0,
               error_count: 0,
-              error_rate: 0,
+              error_rate_pct: 0,
               avg_latency_ms: 0,
               unique_users: 0,
               unique_api_keys: 0,
-              active_accounts: 0,
             },
             by_account: [],
             by_user: [],

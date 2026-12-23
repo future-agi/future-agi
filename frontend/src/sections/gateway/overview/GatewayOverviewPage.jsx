@@ -531,11 +531,12 @@ export default function GatewayOverviewPage() {
     return model ? quickstartSnippets(quickstartUrl, model) : [];
   }, [quickstartUrl, model, recipe]);
   const tryModelHref = model ? modelPath(model, "try") : null;
-  // Try a model opens the model's Try it tab, so it is offered only where the
-  // gateway says it serves Try it. Elsewhere it is disabled beside what works
-  // instead, the model menus' sentence: a gateway API key on Future AGI
-  // credits when they are on, else the organization's own provider key.
-  const tryItAvailable = gateway?.delegatedPlaygroundAvailable === true;
+  // Try a model opens the model's Try it tab, so it follows that tab's rule
+  // (testsUnavailable): the gateway read may not say, and only false turns it
+  // off. It is then disabled beside what works instead, the model menus'
+  // sentence: a gateway API key on Future AGI credits when they are on, else
+  // the organization's own provider key.
+  const tryItAvailable = gateway?.delegatedPlaygroundAvailable !== false;
   const tryItUnavailableReason = noUsableModelSentence(
     creditsOnFromStatus(currentData(managedStatus))
       ? CREDITS_ROUTE.API_KEY

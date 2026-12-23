@@ -11,7 +11,7 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: (...args) => mockEnqueueSnackbar(...args),
 }));
 vi.mock("../../../providers/hooks/useAccountPools", () => ({
-  POOL_MODELS_ROUTES_AVAILABLE: false,
+  POOL_MODELS_ROUTES_AVAILABLE: true,
   extractPoolError: (err, fallback) => err?.message || fallback,
   useAccountPoolModels: (...args) => mockModelsQuery(...args),
   useRefreshPoolModels: () => ({
@@ -40,7 +40,6 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
       live_synced: 1,
       live_failed: 0,
       static_fallback_count: 0,
-      skipped_count: 0,
       live_model_count: 12,
       connected_provider_count: 1,
       last_refreshed_at: "2026-12-19T10:00:00Z",
@@ -62,7 +61,6 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
       live_synced: 0,
       live_failed: 0,
       static_fallback_count: 6,
-      skipped_count: 0,
       live_model_count: 0,
       connected_provider_count: 1,
     });
@@ -83,7 +81,6 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
       live_synced: 0,
       live_failed: 0,
       static_fallback_count: 0,
-      skipped_count: 0,
       live_model_count: 0,
       connected_provider_count: 0,
     });

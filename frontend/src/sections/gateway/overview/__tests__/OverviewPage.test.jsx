@@ -8,6 +8,7 @@ import { enqueueSnackbar } from "notistack";
 
 import GatewayOverviewPage from "../GatewayOverviewPage";
 import GatewayOverview from "src/pages/dashboard/gateway/GatewayOverview";
+import { normalizeGateway } from "../../context/GatewayContext";
 import { buildProviderRows } from "../../providers/provider-rows";
 import {
   ADMIN_LEVELS,
@@ -124,8 +125,7 @@ const GATEWAY = {
   status: "healthy",
   providerCount: 2,
   modelCount: 7,
-  // The gateway serves Try it (GET /agentcc/gateways/ delegated_playground_available).
-  delegatedPlaygroundAvailable: true,
+  // No delegatedPlaygroundAvailable: GET /agentcc/gateways/ does not send it.
 };
 
 // R-LIT classified (UI copy): the note shown beside a quickstart built on the
@@ -1140,31 +1140,50 @@ describe("AI Gateway overview: Try a model", () => {
     expect(start.queryByRole("link", { name: "Try a model" })).toBeNull();
   });
 
-  // The Try it tab runs only where the gateway says it serves Try it
-  // (delegated_playground_available true). Anywhere else Try a model stays
-  // in the step, disabled, with what works instead beside it.
-  it.each([
-    ["false", false],
-    ["not reported", undefined],
-  ])(
-    "shows Try a model disabled with what works instead when Try it is %s",
-    (_label, available) => {
-      state.providers = PROVIDERS;
-      state.gateway = { ...GATEWAY, delegatedPlaygroundAvailable: available };
-      renderPage();
-      const start = within(screen.getByTestId("overview-getting-started"));
-      expect(start.queryByRole("link", { name: "Try a model" })).toBeNull();
-      const tryModel = start.getByRole("button", { name: "Try a model" });
-      expect(tryModel).toBeDisabled();
-      expect(tryModel).toHaveAccessibleDescription(PROVIDER_KEY_SENTENCE);
-      expect(start.getByText(PROVIDER_KEY_SENTENCE)).toBeVisible();
-      // The step points at the snippet, not at a console run.
-      expect(start.queryByText(/try a model in the console/)).toBeNull();
-      expect(
-        start.getByText(/run it with your personal API key/),
-      ).toBeInTheDocument();
-    },
-  );
+  // The gateway as GET /agentcc/gateways/ sends it (views/gateway.py list): it
+  // says nothing about Try it, and the Try it tab runs, so the link does too.
+  it("offers Try a model on the gateway read the server sends", () => {
+    state.providers = PROVIDERS;
+    state.gateway = normalizeGateway({
+      id: "default",
+      name: "Agent Command Center Gateway",
+      base_url: PUBLIC_URL,
+      status: "healthy",
+      delegated_batch_available: false,
+      last_health_check: "2026-12-23T09:00:00+00:00",
+      provider_count: 2,
+      model_count: 7,
+    });
+    renderPage();
+    const start = within(screen.getByTestId("overview-getting-started"));
+    expect(start.getByRole("link", { name: "Try a model" })).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/models/openai/gpt-4o?tab=try",
+    );
+    expect(start.queryByRole("button", { name: "Try a model" })).toBeNull();
+    expect(start.queryByText(PROVIDER_KEY_SENTENCE)).toBeNull();
+    expect(start.getByText(/try a model in the console/)).toBeInTheDocument();
+  });
+
+  // Only an explicit false (delegated_playground_available) means Try it does
+  // not run. Try a model then stays in the step, disabled, with what works
+  // instead beside it.
+  it("shows Try a model disabled with what works instead when Try it is off", () => {
+    state.providers = PROVIDERS;
+    state.gateway = { ...GATEWAY, delegatedPlaygroundAvailable: false };
+    renderPage();
+    const start = within(screen.getByTestId("overview-getting-started"));
+    expect(start.queryByRole("link", { name: "Try a model" })).toBeNull();
+    const tryModel = start.getByRole("button", { name: "Try a model" });
+    expect(tryModel).toBeDisabled();
+    expect(tryModel).toHaveAccessibleDescription(PROVIDER_KEY_SENTENCE);
+    expect(start.getByText(PROVIDER_KEY_SENTENCE)).toBeVisible();
+    // The step points at the snippet, not at a console run.
+    expect(start.queryByText(/try a model in the console/)).toBeNull();
+    expect(
+      start.getByText(/run it with your personal API key/),
+    ).toBeInTheDocument();
+  });
 
   it("names a gateway API key on Future AGI credits when credits are on and Try it is off", () => {
     state.providers = PROVIDERS;

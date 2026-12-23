@@ -272,7 +272,7 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "errors": 1,
                         "sample_provider": "openai-codex",
                         "sample_label": "Team Codex",
-                        "sample_scope": "workspace",
+                        "sample_scope": "workspace_pool",
                     }
                 ]
             elif fields == ("_acc_id", "_eff_model"):
@@ -429,6 +429,8 @@ def test_analytics_sql_queries_compile_with_group_by_distinct_and_limits():
         base_sql = str(qs.query)
         assert "user_id" in base_sql
         assert "account_pool_id" in base_sql
+        # The gateway's recorded scope of a shared account is "workspace_pool".
+        assert ("workspace_pool" in base_sql) == (scope_key == "workspace")
 
         empty_text = Value("", output_field=TextField())
         acc_sql = str(

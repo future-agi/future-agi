@@ -56,53 +56,81 @@ const ACCOUNTS = [
   },
 ];
 
+// As futureagi/agentcc/views/account_pool_analytics.py answers: a user's or
+// key's row says how many accounts it used, not which.
+const USAGE = {
+  tokens: 100,
+  cost_usd: 0.01,
+  error_rate_pct: 0,
+};
 const ANALYTICS_DATA = {
-  source: "live",
   range: "7d",
   scope: "all",
   summary: {
     total_requests: 9,
     total_tokens: 900,
+    cached_tokens: 0,
     total_cost_usd: 0.09,
+    error_count: 0,
+    error_rate_pct: 0,
+    avg_latency_ms: 120,
     unique_users: 2,
     unique_api_keys: 1,
-    active_accounts: 2,
   },
   by_account: [
     {
-      account_pool_id: "acct-a",
-      label: "Account A",
-      provider: "openai",
-      requests: 3,
-    },
-    {
+      ...USAGE,
       account_pool_id: "acct-b",
       label: "Account B",
       provider: "openai",
+      scope: "workspace_pool",
       requests: 6,
+      top_model: "gpt-4o",
+    },
+    {
+      ...USAGE,
+      account_pool_id: "acct-a",
+      label: "Account A",
+      provider: "openai",
+      scope: "workspace_pool",
+      requests: 3,
+      top_model: "gpt-4o",
     },
   ],
   by_user: [
     {
+      ...USAGE,
       user_id: "user-1",
       email: "dev@example.com",
+      name: "Dev",
       requests: 5,
-      top_account_pool_id: "acct-b",
+      account_count: 2,
     },
     {
+      ...USAGE,
       user_id: "user-2",
       email: "ops@example.com",
+      name: "Ops",
       requests: 3,
-      account_pool_ids: ["acct-b"],
+      account_count: 1,
     },
-    { user_id: "unattributed", requests: 1 },
+    {
+      ...USAGE,
+      user_id: "unattributed",
+      email: "",
+      name: "Unattributed",
+      requests: 1,
+      account_count: 1,
+    },
   ],
   by_api_key: [
     {
+      ...USAGE,
       api_key_id: "key-1",
-      api_key_name: "Primary Key",
+      name: "Primary Key",
+      key_prefix: "fai_live_ab",
       requests: 9,
-      top_account_pool_id: "acct-b",
+      account_count: 2,
     },
   ],
   recent_logs: [],
@@ -139,7 +167,9 @@ describe("Connected Accounts balancing policy and aggregate View Logs", () => {
         return Promise.resolve({ data: ANALYTICS_DATA });
       }
       if (String(url).endsWith("/models")) {
-        return Promise.resolve({ data: { models: [] } });
+        return Promise.resolve({
+          data: { object: "list", models: [], data: [] },
+        });
       }
       return Promise.resolve({
         data: {
@@ -175,20 +205,15 @@ describe("Connected Accounts balancing policy and aggregate View Logs", () => {
     }
   });
 
-  it("gives All Accounts user and key View Logs every account in the window, not the top account", async () => {
+  it("gives All Accounts user and key View Logs every account in the window", async () => {
     renderWithProviders(<AccountPoolsAnalyticsTab />);
 
     await screen.findByTestId("account-analytics-view-logs-user-user-1");
-    const user1 = logsParams("account-analytics-view-logs-user-user-1");
-    expect(user1.get("account_pool_id")).toBe("acct-a,acct-b");
-    expect(user1.get("user_id")).toBe("user-1");
-
-    // A row that names its own accounts keeps to those.
-    expect(
-      logsParams("account-analytics-view-logs-user-user-2").get(
-        "account_pool_id",
-      ),
-    ).toBe("acct-b");
+    for (const userId of ["user-1", "user-2"]) {
+      const user = logsParams(`account-analytics-view-logs-user-${userId}`);
+      expect(user.get("account_pool_id")).toBe("acct-b,acct-a");
+      expect(user.get("user_id")).toBe(userId);
+    }
 
     // Unattributed requests have no user to filter logs by.
     expect(
@@ -202,7 +227,7 @@ describe("Connected Accounts balancing policy and aggregate View Logs", () => {
       screen.getByTestId("account-analytics-subtab-api_key"),
     );
     const key1 = logsParams("account-analytics-view-logs-api_key-key-1");
-    expect(key1.get("account_pool_id")).toBe("acct-a,acct-b");
+    expect(key1.get("account_pool_id")).toBe("acct-b,acct-a");
     expect(key1.get("api_key_id")).toBe("key-1");
   });
 

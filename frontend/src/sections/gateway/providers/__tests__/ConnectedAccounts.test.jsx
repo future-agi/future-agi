@@ -57,50 +57,57 @@ describe("ConnectedAccountsPage", () => {
     axios.get.mockImplementation((url) => {
       const normalized = String(url || "").replace(/\/+$/, "");
       if (normalized.endsWith("/agentcc/account-pools/analytics")) {
+        // As futureagi/agentcc/views/account_pool_analytics.py answers.
         return Promise.resolve({
           data: {
-            source: "live",
             range: "7d",
             scope: "all",
             summary: {
               total_requests: 12,
               total_tokens: 4500,
               cached_tokens: 1200,
-              cache_hit_rate: 26.7,
               total_cost_usd: 0.042,
               error_count: 0,
-              error_rate: 0,
+              error_rate_pct: 0,
               avg_latency_ms: 210,
-              unique_users: 2,
+              unique_users: 1,
               unique_api_keys: 1,
-              active_accounts: 1,
             },
             by_account: [
               {
                 account_pool_id: "acc_codex_1",
                 label: "Team Codex",
                 provider: "openai-codex",
+                scope: "workspace_pool",
                 requests: 12,
-                total_tokens: 4500,
+                tokens: 4500,
                 cost_usd: 0.042,
+                error_rate_pct: 0,
+                top_model: "gpt-5.3-codex",
               },
             ],
             by_user: [
               {
                 user_id: "u1",
-                user_email: "alice@example.com",
+                email: "alice@example.com",
+                name: "Alice",
                 requests: 12,
-                total_tokens: 4500,
+                tokens: 4500,
                 cost_usd: 0.042,
+                error_rate_pct: 0,
+                account_count: 1,
               },
             ],
             by_api_key: [
               {
                 api_key_id: "gw_key_1",
-                api_key_name: "Prod Key",
+                name: "Prod Key",
+                key_prefix: "fai_live_cd",
                 requests: 12,
-                total_tokens: 4500,
+                tokens: 4500,
                 cost_usd: 0.042,
+                error_rate_pct: 0,
+                account_count: 1,
               },
             ],
             recent_logs: [],
@@ -108,7 +115,9 @@ describe("ConnectedAccountsPage", () => {
         });
       }
       if (normalized.endsWith("/agentcc/account-pools/models")) {
-        return Promise.resolve({ data: { models: [] } });
+        return Promise.resolve({
+          data: { object: "list", models: [], data: [] },
+        });
       }
       if (normalized.endsWith("/agentcc/account-pools/policy")) {
         return Promise.resolve({
@@ -159,7 +168,7 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.getByText("alice@example.com")).toBeTruthy();
     });
     // All Accounts: a user's and a key's logs span every account in the
-    // window, not only their top account.
+    // window.
     expect(screen.getByTestId("account-analytics-view-logs-user-u1")).toHaveAttribute(
       "href",
       "/dashboard/gateway/logs?account_pool_id=acc_codex_1&user_id=u1",

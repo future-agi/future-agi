@@ -16,12 +16,12 @@ import {
 } from "../../providers/hooks/useAccountPools";
 import { refreshModelsToast } from "../../providers/refreshModelsToast";
 
-// Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
-// are not yet installed on dev.
-
 export default function ConnectedAccountModelsStrip() {
+  // Every member opens this page: silent keeps a gateway refusal of this list
+  // from signing them out.
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
+    silent: true,
   });
   const refreshModels = useRefreshPoolModels();
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -51,14 +51,17 @@ export default function ConnectedAccountModelsStrip() {
     }
   };
 
-  const effectiveSyncTime =
-    lastSyncedAt || modelsQuery.data?.last_refreshed_at || null;
-  const formattedSync = effectiveSyncTime
-    ? new Date(effectiveSyncTime).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "Not synced yet";
+  // The list leaves out paused accounts and accounts without models, so an
+  // empty one does not mean that no account is connected; a failed read says
+  // nothing about either.
+  let summary = null;
+  if (pooledModels.length > 0) {
+    summary = `${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`;
+  } else if (modelsQuery.isError) {
+    summary = "Model list unavailable";
+  } else if (!modelsQuery.isPending) {
+    summary = "No connected account models yet";
+  }
 
   return (
     <Box
@@ -88,23 +91,28 @@ export default function ConnectedAccountModelsStrip() {
             <Typography variant="m3" fontWeight={600}>
               Connected account models
             </Typography>
-            <Chip
-              size="small"
-              color={pooledModels.length > 0 ? "success" : "default"}
-              variant="outlined"
-              label={
-                pooledModels.length > 0
-                  ? `${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`
-                  : "No connected accounts yet"
-              }
-            />
-            <Typography
-              variant="s3"
-              color="text.secondary"
-              data-testid="models-last-synced"
-            >
-              Last synced: {formattedSync}
-            </Typography>
+            {summary && (
+              <Chip
+                size="small"
+                color={pooledModels.length > 0 ? "success" : "default"}
+                variant="outlined"
+                label={summary}
+              />
+            )}
+            {/* The list does not say when it was synced; a refresh does. */}
+            {lastSyncedAt && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                data-testid="models-last-synced"
+              >
+                Last synced:{" "}
+                {new Date(lastSyncedAt).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </Typography>
+            )}
           </Stack>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button

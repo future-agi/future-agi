@@ -336,7 +336,8 @@ def _build_filtered_queryset(
         if scope_key == "personal":
             qs = qs.filter(is_personal_q)
         else:
-            scope_q = Q(_meta_scope="workspace")
+            # The gateway records a shared account's requests as "workspace_pool".
+            scope_q = Q(_meta_scope__in=("workspace", "workspace_pool"))
             if personal_pool_ids:
                 scope_q |= Q(_meta_scope="") & ~Q(_acc_id__in=personal_pool_ids)
             else:

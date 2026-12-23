@@ -14,7 +14,6 @@ vi.mock("../hooks/useAccountPools", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    POOL_MODELS_ROUTES_AVAILABLE: false,
     extractPoolError: (err, fallback) => err?.message || fallback,
     useAccountPools: (...args) => mockPoolsQuery(...args),
     useAccountPoolModels: () => ({ data: { models: [] }, isLoading: false }),
@@ -83,7 +82,6 @@ describe("Connected Accounts > Refresh Models", () => {
       live_synced: 0,
       live_failed: 0,
       static_fallback_count: 6,
-      skipped_count: 0,
       live_model_count: 0,
       connected_provider_count: 1,
     });

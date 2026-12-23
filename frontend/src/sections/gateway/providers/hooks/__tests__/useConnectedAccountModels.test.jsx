@@ -41,18 +41,31 @@ const POOLS = {
   ],
   policy: { strategy: "least_utilized" },
 };
-const MODELS = {
-  models: [
-    {
-      id: "gpt-5",
-      provider: "openai",
-      account_count: 2,
-      active_accounts: 2,
-      headroom_pct: 70,
-    },
-    { id: "xai/grok-4", provider: "xai", account_count: 1, active_accounts: 1 },
-  ],
-};
+// The gateway's answer, which Django passes on (agentcc-gateway
+// internal/accountpool: ListModels in handlers.go, PoolModelSummary).
+const POOL_MODELS = [
+  {
+    id: "gpt-5",
+    provider: "openai",
+    account_count: 2,
+    active_accounts: 2,
+    cooling_accounts: 0,
+    headroom_pct: 70,
+    scopes: ["workspace_pool"],
+    auth_types: ["oauth"],
+  },
+  {
+    id: "xai/grok-4",
+    provider: "xai",
+    account_count: 1,
+    active_accounts: 1,
+    cooling_accounts: 0,
+    headroom_pct: 100,
+    scopes: ["personal"],
+    auth_types: ["oauth2"],
+  },
+];
+const MODELS = { object: "list", models: POOL_MODELS, data: POOL_MODELS };
 
 function wrapper({ children }) {
   const client = new QueryClient({
@@ -137,28 +150,42 @@ describe("normalizers never throw on foreign payloads", () => {
 describe("useConnectedAccountModels", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("loads connected accounts silently without calling gated /models route on dev", async () => {
+  it("loads connected accounts and their pooled models silently", async () => {
     api.get.mockImplementation((url) =>
       Promise.resolve({ data: url.endsWith("/models") ? MODELS : POOLS }),
     );
     const { result } = renderHook(() => useConnectedAccountModels(), {
       wrapper,
     });
-    await waitFor(() => expect(result.current.connectedModels).toHaveLength(2));
+    // Two models the accounts declare, and one only the pooled list has.
+    await waitFor(() =>
+      expect(result.current.connectedModels.map((m) => m.id)).toEqual([
+        "pool:openai/gpt-5",
+        "pool:openai/gpt-5-mini",
+        "pool:xai/grok-4",
+      ]),
+    );
     expect(result.current.hasConnectedAccounts).toBe(true);
     expect(result.current.strategy).toBe("least_utilized");
     expect(result.current.groupedByProvider[0].providerLabel).toBe("OpenAI");
     expect(typeof result.current.testConnectedModel).toBe("function");
-    expect(api.get.mock.calls.some(([url]) => url.endsWith("/models"))).toBe(
-      false,
-    );
+    expect(api.get.mock.calls.map(([url]) => url).sort()).toEqual([
+      "/agentcc/account-pools",
+      "/agentcc/account-pools/models",
+    ]);
     for (const [, config] of api.get.mock.calls)
       expect(config._retry).toBe(true);
   });
 
-  it("gates useAccountPoolModels behind POOL_MODELS_ROUTES_AVAILABLE even when enabled is true", () => {
-    renderHook(() => useAccountPoolModels({ enabled: true }), { wrapper });
+  it("reads the pooled models list only while enabled", async () => {
+    api.get.mockResolvedValue({ data: MODELS });
+    renderHook(() => useAccountPoolModels({ enabled: false }), { wrapper });
     expect(api.get).not.toHaveBeenCalled();
+    const { result } = renderHook(() => useAccountPoolModels(), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(MODELS));
+    expect(api.get.mock.calls.map(([url]) => url)).toEqual([
+      "/agentcc/account-pools/models",
+    ]);
   });
 
   it("is empty, not an error, when the gateway refuses or is missing", async () => {

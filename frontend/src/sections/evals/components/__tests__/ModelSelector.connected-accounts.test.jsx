@@ -72,7 +72,9 @@ function mockApis({ connected = true } = {}) {
       });
     }
     if (url === "/agentcc/account-pools/models")
-      return Promise.resolve({ data: { models: [] } });
+      return Promise.resolve({
+        data: { object: "list", models: [], data: [] },
+      });
     return Promise.resolve({ data: { results: [] } });
   });
 }

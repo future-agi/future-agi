@@ -56,6 +56,9 @@ vi.mock("src/utils/axios", async (original) => {
   const get = async (url) => {
     // The request-logs list answers DRF's page shape: no traffic.
     if (url === gw.requestLogs) return { data: { count: 0, results: [] } };
+    // The Connected Accounts strip's list: no connected account.
+    if (url === "/agentcc/account-pools/models")
+      return { data: { object: "list", models: [], data: [] } };
     const result = answers()[url];
     if (result === undefined) refuse();
     return { data: { status: true, result } };

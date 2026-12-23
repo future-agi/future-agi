@@ -84,21 +84,25 @@ const ACCOUNTS = [
   },
 ];
 
+// The gateway's list (ListModels in agentcc-gateway internal/accountpool).
+const POOL_MODELS = [
+  {
+    id: "claude-sonnet-4-5",
+    provider: "anthropic",
+    account_count: 2,
+    active_accounts: 1,
+    cooling_accounts: 0,
+    headroom_pct: 80,
+    scopes: ["workspace_pool"],
+    auth_types: ["oauth2"],
+  },
+];
+
 function mockApis() {
   api.get.mockImplementation((url) =>
     Promise.resolve({
       data: url.endsWith("/models")
-        ? {
-            models: [
-              {
-                id: "claude-sonnet-4-5",
-                provider: "anthropic",
-                account_count: 2,
-                active_accounts: 1,
-                headroom_pct: 80,
-              },
-            ],
-          }
+        ? { object: "list", models: POOL_MODELS, data: POOL_MODELS }
         : {
             accounts: ACCOUNTS,
             policy: {
@@ -247,12 +251,14 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
-  it("disables balancing selector and BYOK fallback until backend supports PUT, keeps Codex sharing enabled, hides Refresh Models, and toggles scope", async () => {
+  it("disables balancing selector and BYOK fallback until backend supports PUT, keeps Codex sharing enabled, offers Refresh Models, and toggles scope", async () => {
     setupPanel();
     await screen.findByText("Claude Max #1");
 
-    // Refresh Models stays hidden while /agentcc/account-pools/models* routes are not on dev
-    expect(screen.queryByTestId("refresh-pool-models-btn")).toBeNull();
+    // An admin manages the workspace accounts, so Refresh Models is offered.
+    expect(
+      screen.getByTestId("connected-accounts-refresh-models-btn"),
+    ).toBeInTheDocument();
 
     // Balancing selector and BYOK/Credits fallback switch are disabled until backend adds PUT /account-pools/policy
     const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
@@ -295,7 +301,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     api.get.mockImplementation((url) =>
       Promise.resolve({
         data: url.endsWith("/models")
-          ? { models: [] }
+          ? { object: "list", models: [], data: [] }
           : {
               accounts: [
                 {
@@ -412,7 +418,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     api.get.mockImplementation((url) =>
       Promise.resolve({
         data: url.endsWith("/models")
-          ? { models: [] }
+          ? { object: "list", models: [], data: [] }
           : {
               accounts: [
                 {
