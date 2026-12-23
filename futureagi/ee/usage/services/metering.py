@@ -539,7 +539,7 @@ def _included_on_cloud_plans() -> frozenset[str]:
         ):
             raise
         return frozenset()
-    return V2_INFORMATIONAL_DIMENSIONS
+    return frozenset(V2_INFORMATIONAL_DIMENSIONS)
 
 
 def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
