@@ -20,7 +20,7 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.v2 import query_service
 from tracer.services.clickhouse.v2.query_builders import why_series
-from tracer.services.why import change_points, events, series
+from tracer.services.why import change_points, events, lookup, series
 from tracer.views.why import WhyChangePointsView, WhySeriesView
 
 SERIES = "/tracer/why/series/"
@@ -196,6 +196,22 @@ def test_a_recovery_is_not_what_moved_the_number(levels, at, delta):
     result = change_points.detect(values, min_effect=2, largest=True)
     assert result["onset"]["t"] == T0 + timedelta(hours=at)
     assert result["onset"]["delta"] == pytest.approx(delta, abs=0.05)
+
+
+@pytest.mark.parametrize("levels", [(70, 74, 30), (10, 21, 9.5)])
+def test_a_row_offers_the_why_of_the_shift_its_explanation_starts_from(levels):
+    """The lookup behind a row and the explainer it opens read one series."""
+    points = hourly(steps(*levels))
+    asked = change_points.detect(points, largest=True)["onset"]
+    query = {
+        "metric": {"type": "system_metric", "id": "error_rate"},
+        "start": T0 + timedelta(hours=30) if levels[0] == 70 else T0,
+    }
+    plan = {"bucket": "hour", "end": T0 + timedelta(hours=72)}
+
+    found = lookup._onset(points, query, plan)
+
+    assert found == {"t": asked["t"], "direction": asked["direction"], "bucket": "hour"}
 
 
 def test_two_stretches_are_set_apart_by_their_own_levels():

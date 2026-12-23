@@ -602,7 +602,8 @@ def _onset(points, query: dict, plan: dict) -> dict | None:
     if query["metric"]["type"] == TOPIC_MEASURE:
         if _measure_unit(query["metric"]["id"]) == "pct":
             min_effect = MIN_RATE_EFFECT
-    found = change_points.detect(points, min_effect=min_effect)
+    # The shift the explanation this row starts will start from.
+    found = change_points.detect(points, min_effect=min_effect, largest=True)
     onset = found.get("onset") or {}
     if found.get("is_noise") or not onset.get("delta"):
         return None
