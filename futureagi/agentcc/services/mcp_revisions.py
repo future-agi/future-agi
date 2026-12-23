@@ -300,8 +300,9 @@ def _servers(mcp: Mapping[str, object]) -> dict:
 def pull(org: Organization, *, baseline: bool = True) -> PullResult:
     """Bring the org's rows in line with the gateway: one row per held
     revision the gateway reports (new rows ``pending``), each pending row it
-    no longer reports ``superseded``. With ``baseline``, a server with no pins
-    yet is pinned as the gateway first listed it (``auto_baseline``).
+    no longer reports ``superseded``, until it is reported again. With
+    ``baseline``, a server with no pins yet is pinned as the gateway first
+    listed it (``auto_baseline``).
 
     A failed inventory fetch or refused baseline rolls back the whole pull.
     An ordinary baseline push failure keeps both inventory and pins and returns
@@ -311,10 +312,11 @@ def pull(org: Organization, *, baseline: bool = True) -> PullResult:
         lock_org(org.pk)
         mcp = _active_mcp(org)
         records = gateway_revisions.list_revisions(str(org.pk)) if _servers(mcp) else []
+        pins = pins_of(mcp)
         reported = set()
         for record in records:
             reported.add((record["server_id"], record["tool"], record["revision"]))
-            _upsert(org, record)
+            _upsert(org, record, pins.get(f"{record['server_id']}/{record['tool']}"))
         stale = AgentccMCPToolRevision.objects.filter(
             organization=org, status=Status.PENDING
         )
@@ -339,11 +341,14 @@ def pull(org: Organization, *, baseline: bool = True) -> PullResult:
     }
 
 
-def _upsert(org: Organization, record: Mapping[str, object]) -> AgentccMCPToolRevision:
-    """One row per reported revision, created pending. A row an admin decided
-    keeps its decision. The accepted definition the gateway sends with it is
-    kept on the accepted revision's row, so its diff outlives the gateway's
-    memory."""
+def _upsert(
+    org: Organization, record: Mapping[str, object], pinned: str | None
+) -> AgentccMCPToolRevision:
+    """One row per reported revision, created pending. A rejected row stays
+    rejected. A superseded or accepted one that the gateway holds is pending
+    again, unless it is the ``pinned`` one: then the gateway has not applied
+    the pin yet. The accepted definition the gateway sends with it is kept on
+    the accepted revision's row, so its diff outlives the gateway's memory."""
     previous = record.get("previous_revision") or ""
     previous_definition = record.get("previous_definition")
     if previous and isinstance(previous_definition, dict):
@@ -389,7 +394,20 @@ def _upsert(org: Organization, record: Mapping[str, object]) -> AgentccMCPToolRe
             for key, value in changed.items():
                 setattr(row, key, value)
             row.save(update_fields=list(changed))
-    if created:
+    reopened = (
+        row.status in (Status.SUPERSEDED, Status.APPROVED) and row.revision != pinned
+    )
+    if reopened:
+        changed = {
+            **defaults,
+            "status": Status.PENDING,
+            "decided_by": None,
+            "decided_at": None,
+        }
+        for key, value in changed.items():
+            setattr(row, key, value)
+        row.save(update_fields=list(changed))
+    if created or reopened:
         logger.info(
             "mcp_tool_revision_held",
             org_id=str(org.pk),

@@ -552,8 +552,9 @@ Two background jobs of the backend now run every minute.
 The bootstrap step of the Helm chart and of the Compose files registers both
 jobs, as U18 says for the alert and webhook schedules.
 
-With Redis, the gateway serves the tools of MCP servers that use a shared token
-or API key.
+With Redis, the gateway serves the tools of MCP servers whose shared token or
+API key is kept in the credential vault. Without Redis, a removal holds on the
+gateway that got it.
 
 ### Provider type defaults before validation
 
@@ -723,12 +724,10 @@ EE-linked contract checking remain release gates.
 
 Shared bearer/API-key grants now carry a push-only `revision`. **Deploy the
 matching gateway and Django/backend-worker versions as one coordinated change,
-not independent rolling upgrades.** Complete the reviewed `prism` migration
-`0063_mcp_credential_grant_revision` (after `0062_mcp_cleanup_receipts`) before
-new Django writers run, after old shared-credential writers have drained.
-Do not overlap the backfill with old-version credential creation or rotation:
-those writers do not assign revisions. It numbers existing shared grants;
-zero is not a valid distributed grant revision. Verify no active shared-static
+not independent rolling upgrades.** Complete the `agentcc` migration
+`0042_agentcc_mcp_credential` before new Django writers run. It creates the
+credential table with the revision column, so there is no backfill; zero is not
+a valid distributed grant revision. Verify no active shared-static
 row still has revision zero before refreshing configs. This does not enable
 MCP or managed tools.
 
