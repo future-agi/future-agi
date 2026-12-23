@@ -360,15 +360,6 @@ def _trim_text(expr) -> Trim:
     return Trim(Coalesce(src, _txt_val(""), output_field=TextField()))
 
 
-def _is_held_for_approval(row: dict[str, Any]) -> bool:
-    """A denied call that waits for an approval, as the list of tool calls reads
-    it. An admin's Try a tool opens no approval, so it stays denied."""
-    if row["_outcome"] != "denied" or row["principal_kind"] == "admin":
-        return False
-    code: str = row["error_code"] or row["error_class"]
-    return code == "approval_required"
-
-
 def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
     """Annotate SQL expressions matching MCP analytics classification rules."""
     ev_scope_raw = Coalesce(
@@ -432,6 +423,7 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         _row_vs=_trim_text("virtual_server_id"),
         _outcome=Lower(_trim_text("outcome")),
         _error_code=Lower(_trim_text("error_code")),
+        _error_class=Lower(_trim_text("error_class")),
         _gr_action=Lower(_trim_text(KeyTextTransform("action", "guardrail"))),
         _gr_blocked_text=Lower(_trim_text(KeyTextTransform("blocked", "guardrail"))),
         _billing_mode=Lower(_trim_text("billing_mode")),
@@ -477,9 +469,22 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
     )
     is_block_q = Q(_error_code__in=GUARDRAIL_BLOCK_CODES) | guardrail_flagged_q
     is_success_q = Q(_outcome="success") & Q(is_error=False) & ~is_block_q
+    # A denied call that waits for an approval, as the list of tool calls reads
+    # it: in the total only. An admin's Try a tool opens no approval, so it is an
+    # error.
+    is_held_q = (
+        Q(_outcome="denied")
+        & ~Q(principal_kind="admin")
+        & (
+            Q(_error_code="approval_required")
+            | Q(_error_code="", _error_class="approval_required")
+        )
+        & ~is_block_q
+    )
     is_error_call_q = (
         ~is_success_q
         & ~is_block_q
+        & ~is_held_q
         & (Q(_outcome__in=_ERROR_OUTCOMES) | Q(is_error=True) | Q(_outcome="denied"))
     )
     is_managed_oauth_q = (
@@ -516,6 +521,11 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         ),
         is_success=Case(
             When(is_success_q, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        is_held=Case(
+            When(is_held_q, then=Value(True)),
             default=Value(False),
             output_field=BooleanField(),
         ),
@@ -930,8 +940,7 @@ class MCPAnalyticsView(APIView):
                     "_outcome",
                     "latency_ms",
                     "error_code",
-                    "error_class",
-                    "principal_kind",
+                    "is_held",
                 )[:_RECENT_CALLS_LIMIT]
             )
             recent_calls = []
@@ -942,7 +951,7 @@ class MCPAnalyticsView(APIView):
                     status_str = "ok"
                 elif row["is_block"]:
                     status_str = "blocked"
-                elif _is_held_for_approval(row):
+                elif row["is_held"]:
                     status_str = "held_for_approval"
                 elif row["_outcome"] == "denied":
                     status_str = "denied"

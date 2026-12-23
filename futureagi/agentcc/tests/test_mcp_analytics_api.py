@@ -913,6 +913,8 @@ class TestMCPAnalyticsSecurityAndIsolation:
             event_id="gr_lists",
             tool_call_id="gr_lists",
             started_at=timezone.now() - timedelta(minutes=5),
+            user_id="caller",
+            api_key_id="caller-key",
             server_id="docs",
             tool="read_page",
             outcome=row["outcome"],
@@ -935,7 +937,7 @@ class TestMCPAnalyticsSecurityAndIsolation:
             "denied": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
             "held_for_approval": {
                 "success_calls": 0,
-                "errors": 1,
+                "errors": 0,
                 "guardrail_blocks": 0,
             },
             "error": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
@@ -944,8 +946,13 @@ class TestMCPAnalyticsSecurityAndIsolation:
         assert data["summary"]["success_rate"] == 100.0 * counts["success_calls"]
         assert data["summary"]["guardrail_blocks"] == counts["guardrail_blocks"]
         assert data["summary"]["errors"] == counts["errors"]
-        for name, count in counts.items():
+        assert data["summary"]["total_calls"] == 1
+        for name, count in {"total_calls": 1, **counts}.items():
             assert sum(b[name] for b in data["buckets"]) == count
+        for table in ("apps", "by_user", "by_api_key"):
+            [line] = data[table]
+            assert line["errors"] == counts["errors"], table
+            assert line["guardrail_blocks"] == counts["guardrail_blocks"], table
 
     def test_credential_scope_fallback_classifies_end_user_and_user_as_personal(
         self, auth_client, organization, user

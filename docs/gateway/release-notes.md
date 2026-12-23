@@ -384,12 +384,12 @@ Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
 The analytics of Connectors & MCP counted every tool call as a guardrail block,
 because the gateway sends an empty list of blocking checks with each call. The
 success rate was 0%. Now a call is a block only when a guardrail blocked it. A
-call refused for another reason counts under errors: an access rule, a missing
-approval, a rate limit, a budget, missing credits, the run guard, a missing
-sign-in, or a tool that is quarantined or not listed. Recent calls shows such a
-call as "Denied", and a call that waits for an approval as "Held for approval",
-as the list of tool calls does. Each call counts once: as a success, an error or
-a block. Calls that are already stored are counted correctly too.
+call refused for another reason counts under errors: an access rule, a rate
+limit, a budget, missing credits, the run guard, a missing sign-in, or a tool
+that is quarantined or not listed. Recent calls shows such a call as "Denied". A
+call that waits for an approval reads "Held for approval", as in the list of tool
+calls, and is in the total only: it is not a success, an error or a block. Every
+other call counts once. Calls that are already stored are counted correctly too.
 
 Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 
