@@ -2212,6 +2212,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "from Project.no_workspace_objects"
             ),
         ),
+        "session_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "session ids, and nothing else, of deleted collector traces in the "
+                "one project the delete took from Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.project_live_spans": {
         "project_has_live_span": filed(
@@ -3423,6 +3430,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "lsh_bucket_sql": _GROUPING_STORE,
     },
     "tracer.services.instant_eval_rows": {
+        "_NEWEST_SPANS_SQL": filed(
+            BY_ID_ALONE,
+            why=(
+                "which version of each span _FACET_SQL reads: ids and versions "
+                "only, of the same trace, session or span ids in the run's project"
+            ),
+        ),
         "_FACET_SQL": filed(
             BY_ID_ALONE,
             why=(

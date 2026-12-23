@@ -14,6 +14,7 @@ person who deleted, whichever surface they used.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 import structlog
 from django.conf import settings
@@ -207,10 +208,20 @@ def _retire_ch_only_dependents(
     label of this project. A row with no project of its own is kept: it could
     belong to another project's trace that reuses the id.
 
-    ``cutoff`` (the deletion time) limits the cascade to rows created at or
-    before it, so a retry never retires what a re-sent trace wrote after the
-    deletion. ``span_ids`` are the spans of these traces: a score kept on a
-    span (its trace left empty) is retired with them.
+    ``cutoff`` (the deletion time, once the spans are gone) limits the cascade
+    to rows created at or before it, so a retry never retires what a re-sent
+    trace wrote after the deletion. ``span_ids`` are the spans of these
+    traces: a score kept on a span (its trace left empty) is retired with
+    them.
+
+    The ``traces`` rows, and what was read from the traces' sessions, which
+    goes as in the Postgres soft delete, are a step of their own
+    (``finish_ch_traces``) once everything found in Postgres by trace id has
+    been retired: it asks ClickHouse, which may not answer. It is then queued
+    alone, since everything above has committed, and running that again would
+    end the work begun in the project since. When it can't be queued either,
+    that raises, and the caller has the whole cascade run again rather than
+    lose it.
     """
     from model_hub.models.score import Score
     from tracer.models.eval_task import EvalTask
@@ -218,6 +229,7 @@ def _retire_ch_only_dependents(
     from tracer.models.trace_annotation import TraceAnnotation
     from tracer.services.analysis_retention import retire_analysis_sources
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
+    from tracer.tasks.trace_delete_cascade import retire_ch_only_session_copies_task
 
     now = timezone.now()
     until = {"created_at__lte": cutoff} if cutoff is not None else {}
@@ -250,12 +262,68 @@ def _retire_ch_only_dependents(
             deleted=False,
             **until,
         ).update(deleted=True, deleted_at=now)
-        retire_analysis_sources(project_id=project.id, trace_ids=ch_ids)
+        retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
         # In the cascade, so a failure here is retried with the rest.
         _retire_comments(project, ch_ids, span_ids=span_ids, cutoff=cutoff)
-    # Last, once the Postgres rows are committed: the traces' own rows in
-    # ClickHouse ``traces``, which the span tombstones do not touch.
-    collector_tombstones.tombstone_trace_rows(project.id, ch_ids, written_before=cutoff)
+    fenced_at = timezone.now()
+    cutoff = cutoff or fenced_at
+    try:
+        finish_ch_traces(project.id, ch_ids, cutoff=cutoff, fenced_at=fenced_at)
+    except Exception as exc:  # noqa: BLE001 - what is found by trace is gone; log and queue the rest
+        logger.error(
+            "trace_delete_clickhouse_step_failed",
+            project_id=str(project.id),
+            n_traces=len(ch_ids),
+            error_type=type(exc).__name__,
+        )
+        retire_ch_only_session_copies_task.delay(
+            str(project.id), list(ch_ids), cutoff.isoformat(), fenced_at.isoformat()
+        )
+
+
+def finish_ch_traces(
+    project_id, ch_ids: list[str], *, cutoff: datetime, fenced_at: datetime
+) -> None:
+    """The step of ``_retire_ch_only_dependents`` that needs ClickHouse: marks
+    the traces' own rows in ``traces``, which the span tombstones do not
+    touch, and retires what was read from their sessions.
+
+    Neither waits for the other to work: both are tried, and it raises when
+    one failed. Doing both again finds nothing left of the one that did."""
+    try:
+        collector_tombstones.tombstone_trace_rows(
+            project_id, ch_ids, written_before=cutoff
+        )
+    finally:
+        retire_sessions_of_ch_traces(
+            project_id, ch_ids, cutoff=cutoff, fenced_at=fenced_at
+        )
+
+
+def retire_sessions_of_ch_traces(
+    project_id, ch_ids: list[str], *, cutoff: datetime, fenced_at: datetime
+) -> None:
+    """Retire what was read from the sessions these deleted ClickHouse-only
+    traces were in (``retire_session_copies``, for ``cutoff`` and
+    ``fenced_at`` too), once ``_retire_ch_only_dependents`` has retired what
+    is found by trace id.
+
+    Which sessions those are, and the ids they were merged with, is asked of
+    ClickHouse: with no answer it raises and nothing is retired."""
+    from tracer.services.analysis_retention import (
+        equivalent_session_ids,
+        retire_session_copies,
+    )
+
+    # Both reads before the transaction: the project is never locked for them.
+    session_ids = collector_tombstones.session_ids_of_traces(project_id, ch_ids)
+    if session_ids:
+        retire_session_copies(
+            project_id=project_id,
+            session_ids=equivalent_session_ids(session_ids),
+            cutoff=cutoff,
+            fenced_at=fenced_at,
+        )
 
 
 def _retire_ch_only_dependents_logged(
@@ -297,6 +365,35 @@ def _queue_cascade_retry(
                 "public_trace_delete_ch_cascade_retry_not_queued",
                 project_id=str(project.id),
                 n_traces=len(ids),
+                error_type=type(exc).__name__,
+            )
+
+    transaction.on_commit(queue)
+
+
+def retire_merged_copies_later(project_id, session_ids, *, whole: bool = False) -> None:
+    """Queue, once the caller's delete commits, the removal of what was read
+    from these sessions under the ids they were merged with, which ClickHouse
+    could not name (``analysis_retention.merged_ids``). The delete itself has
+    removed what is stored under the ids it knows. ``whole`` says the sessions
+    were deleted whole, as for ``retire_session_copies``."""
+    from tracer.tasks.trace_delete_cascade import retire_merged_session_copies_task
+
+    ids = [str(session_id) for session_id in session_ids]
+    if not ids:
+        return
+
+    def queue() -> None:
+        try:
+            # The time of the commit: no read since sees the deleted source.
+            retire_merged_session_copies_task.delay(
+                str(project_id), ids, timezone.now().isoformat(), whole
+            )
+        except Exception as exc:  # noqa: BLE001 - the delete has committed; log what is left
+            logger.error(
+                "merged_session_copies_retry_not_queued",
+                project_id=str(project_id),
+                n_sessions=len(ids),
                 error_type=type(exc).__name__,
             )
 
@@ -426,10 +523,21 @@ def delete_traces(
 def _delete_traces(
     project, trace_ids: list[str], *, actor, source: str, api_key=None
 ) -> tuple[list[str], list[str]]:
+    from tracer.services.analysis_retention import read_session_aliases
     from tracer.views.trace import _soft_delete_trace_tree
 
     cap = max_delete_spans()
     ch_counts: dict[str, int] = {}
+    # A ClickHouse read, so before anything is locked. A trace that joins a
+    # session after it leaves that session to the queued retry.
+    session_ids = list(
+        Trace.no_workspace_objects.using("default")
+        .filter(project=project, id__in=trace_ids, session_id__isnull=False)
+        .order_by()
+        .values_list("session_id", flat=True)
+        .distinct()
+    )
+    session_aliases = read_session_aliases(session_ids)
     with transaction.atomic():
         traces = list(
             Trace.no_workspace_objects.select_for_update(of=("self",))
@@ -457,12 +565,12 @@ def _delete_traces(
             total += sum(ch_counts.values())
         if total > cap:
             raise DeleteTooLarge
-        deleted = [str(t) for t in _soft_delete_trace_tree(traces)]
+        tree = _soft_delete_trace_tree(traces, session_aliases=session_aliases)
+        deleted = [str(t) for t in tree]
         retire_trace_comments(project, deleted)
     ch_ids = [t for t in missing if t in ch_counts]
     failed: list[str] = []
     gone: list[str] = []
-    cutoff = timezone.now()
     spans_of: dict[str, set[str]] = {}
     if ch_ids:
         expected = sum(ch_counts[t] for t in ch_ids)
@@ -473,6 +581,8 @@ def _delete_traces(
             gone = [t for t in ch_ids if t not in live]
             failed = [t for t in ch_ids if t in live]
         deleted.extend(gone)
+    # After the tombstones: nothing begun from here on reads the deleted spans.
+    cutoff = timezone.now()
     if deleted:
         audit_deletion(project, deleted, actor=actor, source=source, api_key=api_key)
     if failed:

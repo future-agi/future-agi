@@ -191,8 +191,12 @@ def write_points(
 ) -> int:
     """Update-then-create, never ``bulk_create(update_conflicts=…)``: the
     unique constraint is partial (live rows only), so Postgres can't target
-    it. ``rows`` is ``[(fact_id, unit_id, (x, y, z))]``."""
+    it. ``rows`` is ``[(fact_id, unit_id, (x, y, z))]``. Returns how many
+    were written."""
+    from django.db import transaction
+
     from tracer.models.topics import TopicMapPoint
+    from tracer.services.topics import store
 
     rows = list(rows)
     existing = {}
@@ -231,9 +235,19 @@ def write_points(
             ["x", "y", "z", "placed", "layout_version", "updated_at"],
             batch_size=UPDATE_BATCH,
         )
-    if creates:
-        TopicMapPoint.no_workspace_objects.bulk_create(creates, batch_size=CREATE_BATCH)
-    return len(rows)
+    left_out = 0
+    for start in range(0, len(creates), CREATE_BATCH):
+        batch = creates[start : start + CREATE_BATCH]
+        with transaction.atomic():
+            # A removal takes the project before it deletes a unit's dots, so
+            # a unit removed since the run read it is seen here: no dot.
+            store.lock_project(project_id)
+            read = store.facts(project_id).filter(pk__in=[p.fact_id for p in batch])
+            live = set(read.values_list("pk", flat=True))
+            kept = [point for point in batch if point.fact_id in live]
+            TopicMapPoint.no_workspace_objects.bulk_create(kept)
+        left_out += len(batch) - len(kept)
+    return len(rows) - left_out
 
 
 def _place(

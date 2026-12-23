@@ -65,10 +65,11 @@ OLD = str(uuid.UUID(int=7002))
 W = datetime(2026, 10, 2, tzinfo=UTC)
 EPOCH = datetime(1970, 1, 1)
 
-# The facet reads as they were before the split by version, frozen here so a
-# change to them shows up as a failing test, not as a test that follows it.
+# The facet reads without the split by version, frozen here so a change to them
+# shows up as a failing test, not as a test that follows it.
 BASE_FACET_SQL = {
     "sessions": (
+        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
         "SELECT toString(trace_session_id) AS rid, min(start_time) AS t, min(created_at) AS source_created_at, "
         "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, "
         "uniqExactIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS turns, "
@@ -82,9 +83,19 @@ BASE_FACET_SQL = {
         "minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw_at "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND toString(trace_session_id) IN %(ids)s {window} GROUP BY trace_session_id"
+        "AND (observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
+        "toStartOfHour(start_time), trace_id, id, max(_version) "
+        "FROM spans WHERE project_id = %(pid)s "
+        "AND trace_id IN (SELECT trace_id FROM spans WHERE project_id = %(pid)s "
+        "AND toString(trace_session_id) IN (SELECT rid FROM asked) {hours}) {hours} "
+        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
+        "AND toString(trace_session_id) IN (SELECT rid FROM asked) {window} "
+        "GROUP BY trace_session_id"
     ),
     "traces": (
+        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
         "SELECT trace_id AS rid, minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS t, min(created_at) AS source_created_at, "
         "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, toUInt64(0) AS turns, "
         "maxIf(latency_ms, parent_span_id = '' OR parent_span_id IS NULL) AS dur, "
@@ -93,16 +104,31 @@ BASE_FACET_SQL = {
         "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND trace_id IN %(ids)s {window} GROUP BY trace_id"
+        "AND (observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
+        "toStartOfHour(start_time), trace_id, id, max(_version) "
+        "FROM spans WHERE project_id = %(pid)s "
+        "AND trace_id IN (SELECT rid FROM asked) {hours} "
+        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
+        "AND trace_id IN (SELECT rid FROM asked) {window} GROUP BY trace_id"
     ),
     "spans": (
+        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
         "SELECT id AS rid, any(start_time) AS t, min(created_at) AS source_created_at, any(end_user_id) AS uid, toUInt64(0) AS turns, "
         "any(latency_ms) AS dur, max(status = 'ERROR') AS err, any(model) AS m, "
         "any(substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s)) AS raw, "
         "any(trace_id) AS tid, any(observation_type) AS kind, any(name) AS name "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND id IN %(ids)s {window} GROUP BY id"
+        "AND (observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
+        "toStartOfHour(start_time), trace_id, id, max(_version) "
+        "FROM spans WHERE project_id = %(pid)s "
+        "AND id IN (SELECT rid FROM asked) {hours} "
+        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
+        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
+        "AND id IN (SELECT rid FROM asked) {window} GROUP BY id"
     ),
 }
 # The columns a run's rows were written with before the split by version.
@@ -334,7 +360,7 @@ def test_switched_off_read_facets_sends_only_the_base_read_and_gives_no_version(
     reads = _fake_ch(monkeypatch, _trace_rows)
     ids = [str(uuid.UUID(int=i + 1)) for i in range(4)]
     got = rows_service.read_facets("p", "traces", ids)
-    assert reads == [BASE_FACET_SQL["traces"].format(window="")]
+    assert reads == [BASE_FACET_SQL["traces"].format(window="", hours="")]
     assert len(got) == 4
     assert all("prompt_version" not in facets for facets in got.values())
 
@@ -346,7 +372,7 @@ def test_switched_on_read_facets_adds_a_version_read_after_the_base_one(
     ids = [str(uuid.UUID(int=i + 1)) for i in range(4)]
     got = rows_service.read_facets("p", "traces", ids, versions=True)
     assert reads == [
-        BASE_FACET_SQL["traces"].format(window=""),
+        BASE_FACET_SQL["traces"].format(window="", hours=""),
         rows_service._version_sql("traces"),
     ]
     assert {rid: f["prompt_version"] for rid, f in got.items()} == {

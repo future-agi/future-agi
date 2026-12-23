@@ -1796,7 +1796,10 @@ def test_a_trace_delete_that_cannot_mark_its_trace_rows_queues_the_retry(
     observe_project, django_capture_on_commit_callbacks, monkeypatch
 ):
     from tracer.services import trace_delete
-    from tracer.tasks.trace_delete_cascade import retire_ch_only_dependents_task
+    from tracer.tasks.trace_delete_cascade import (
+        retire_ch_only_dependents_task,
+        retire_ch_only_session_copies_task,
+    )
 
     asked: list[tuple] = []
     queued: list[tuple] = []
@@ -1805,21 +1808,24 @@ def test_a_trace_delete_that_cannot_mark_its_trace_rows_queues_the_retry(
         asked.append((project_id, trace_ids, written_before))
         raise RuntimeError("clickhouse unavailable")
 
+    def queue(task):
+        return lambda *args, **kwargs: queued.append((task, args, kwargs))
+
     monkeypatch.setattr(collector_tombstones, "tombstone_trace_rows", refuse)
-    monkeypatch.setattr(
-        retire_ch_only_dependents_task,
-        "delay",
-        lambda *args, **kwargs: queued.append((args, kwargs)),
-    )
+    monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *a: [])
+    for task in (retire_ch_only_dependents_task, retire_ch_only_session_copies_task):
+        monkeypatch.setattr(task, "delay", queue(task))
     with django_capture_on_commit_callbacks(execute=True):
         trace_delete._retire_ch_only_dependents_logged(
             observe_project, [TRACE], cutoff=START
         )
     assert asked == [(observe_project.id, [TRACE], START)]
-    # The retry keeps the deletion time, so it cannot touch a re-sent trace.
-    assert queued == [
-        ((str(observe_project.id), [TRACE]), {"cutoff": START.isoformat()})
-    ]
+    # Only what ClickHouse did not answer for is run again. The retry keeps
+    # the deletion time, so it cannot touch a re-sent trace.
+    ((task, args, kwargs),) = queued
+    assert task is retire_ch_only_session_copies_task
+    assert args[:3] == (str(observe_project.id), [TRACE], START.isoformat())
+    assert kwargs == {}
 
 
 def _ch_span(**overrides):

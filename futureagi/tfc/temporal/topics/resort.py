@@ -15,7 +15,7 @@ picked up by another pass:
    made from, or else its name, description and example phrases embedded the
    way the lens's sessions were.
 3. The last 30 days of the lens's sessions are assigned to their nearest
-   centroid again, 500 at a time. A person's own placements are never
+   centroid again, 50 at a time. A person's own placements are never
    replaced. Each sorting topic's progress counts up as it goes.
 
 Nothing here calls a model, so there is no model gate; Topics' licence and
@@ -44,7 +44,9 @@ logger = structlog.get_logger(__name__)
 
 WINDOW_DAYS = 30
 MAX_FACTS = 20000
-BATCH = 500
+# Sessions placed in one transaction, which holds the project: a drain, a
+# delete or an edit waits for it. As many as a drain takes.
+BATCH = 50
 MAX_PASSES = 3
 MAX_SEED_UNITS = 500
 DEFAULT_MIN_SIM = 0.55
@@ -355,6 +357,8 @@ def _set_progress(topic, progress: dict) -> None:
 def _one_pass(store, assign, embed, project, config, lens, requested, version, now):
     """One re-sort of the lens at ``version``; returns how many units moved
     to another topic."""
+    from django.db import transaction
+
     from tracer.models.topics import Topic, TopicCentroid
 
     unit = getattr(config, "unit", None) or "sessions"
@@ -476,45 +480,53 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         matrix = matrix / np.where(norms == 0, 1, norms)
         nearest = assign.nearest(matrix, rows, sim)
-        existing = {
-            str(row.unit_id): row
-            for row in store.assignments(
-                project, lens, unit_ids={str(fact.unit_id) for fact in batch}
-            )
-        }
-        for fact, (topic_id, distance) in zip(batch, nearest, strict=True):
-            topic_id = str(topic_id) if topic_id else None
-            current = existing.get(str(fact.unit_id))
-            held = getattr(current, "topic_id", None)
-            held = str(held) if held else None
-            # A person's own placement stays; the store refuses it anyway.
-            if getattr(current, "assigned_by", "") == "human":
-                members[held] += 1
-                continue
-            members[topic_id] += 1
-            unchanged = current is not None and held == topic_id
-            written = getattr(current, "taxonomy_version", 0) or 0
-            stale = current is None or written < version
-            if unchanged and not stale:
-                continue
-            store.assign(
-                project,
-                lens,
-                fact,
-                topic_id,
-                sub_topic_id=(
-                    str(current.sub_topic_id)
-                    if unchanged
-                    and current is not None
-                    and getattr(current, "sub_topic_id", None)
-                    else None
-                ),
-                distance=distance,
-                assigned_by="centroid",
-                taxonomy_version=version,
-            )
-            if not unchanged:
-                moved += 1
+        with transaction.atomic():
+            # The project before the units and their topics, as a person's
+            # change takes them: neither waits for what the other holds.
+            store.lock_project(project)
+            existing = {
+                str(row.unit_id): row
+                for row in store.assignments(
+                    project, lens, unit_ids={str(fact.unit_id) for fact in batch}
+                )
+            }
+            for fact, (topic_id, distance) in zip(batch, nearest, strict=True):
+                topic_id = str(topic_id) if topic_id else None
+                current = existing.get(str(fact.unit_id))
+                held = getattr(current, "topic_id", None)
+                held = str(held) if held else None
+                # A person's own placement stays; the store refuses it anyway.
+                if getattr(current, "assigned_by", "") == "human":
+                    members[held] += 1
+                    continue
+                members[topic_id] += 1
+                unchanged = current is not None and held == topic_id
+                written = getattr(current, "taxonomy_version", 0) or 0
+                stale = current is None or written < version
+                if unchanged and not stale:
+                    continue
+                placed = store.assign(
+                    project,
+                    lens,
+                    fact,
+                    topic_id,
+                    sub_topic_id=(
+                        str(current.sub_topic_id)
+                        if unchanged
+                        and current is not None
+                        and getattr(current, "sub_topic_id", None)
+                        else None
+                    ),
+                    distance=distance,
+                    assigned_by="centroid",
+                    taxonomy_version=version,
+                )
+                if placed is None:
+                    # Removed since the pass read it: no topic holds it.
+                    members[topic_id] -= 1
+                    continue
+                if not unchanged:
+                    moved += 1
         done += len(batch)
         for topic in sorting:
             _set_progress(topic, {**topic.sort_progress, "done": min(done, total)})

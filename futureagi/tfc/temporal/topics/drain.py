@@ -157,9 +157,21 @@ def _resume_paused(config) -> bool:
         return False
 
 
+def _send_unsent_charges() -> None:
+    try:
+        from ee.agenthub.topics import billing
+    except ImportError:
+        return
+    try:
+        billing.send_unsent()
+    except Exception:  # noqa: BLE001 - a charge not sent never stops the sweep
+        logger.exception("topics_unsent_charges_failed")
+
+
 def run_sweep_projects(input: dict | None = None) -> dict:
     """``{"projects": [{project_id, organization_id}]}``: the projects to
-    drain this pass."""
+    drain this pass. Its first page also sends the charges an interrupted
+    batch left behind (``billing.send_unsent``)."""
     from tracer.models.topics import TopicConfig
 
     after = (input or {}).get("after")
@@ -198,6 +210,8 @@ def run_sweep_projects(input: dict | None = None) -> dict:
     result: dict = {"projects": projects}
     if len(page) > PROJECT_PAGE:
         result["after"] = str(page[PROJECT_PAGE - 1].project_id)
+    if not after:
+        _send_unsent_charges()
     return result
 
 

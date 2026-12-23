@@ -15,6 +15,7 @@ from datetime import timedelta
 
 import numpy as np
 import pytest
+from django.db import connection
 from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError
@@ -29,7 +30,8 @@ from tracer.models.topics import (
     TopicConfigStatus,
     TopicSessionFact,
 )
-from tracer.services.topics import store
+from tracer.services.topics import erasure, store
+from tracer.tests._topics import project_is_free
 
 E1 = [1.0, 0.0, 0.0]
 TEXT = (
@@ -81,9 +83,12 @@ class Billing:
     def cap_reached(self, organization, project, *, n_units=50):
         return self.cap
 
-    def charge_units(self, organization, project, n_units, spend, source_id):
-        self.charged.append((n_units, source_id))
-        return 0.25 * n_units
+    def owe_units(self, organization, project, n_units, spend, source_id):
+        def send():
+            self.charged.append((n_units, source_id))
+            return 0.25 * n_units
+
+        return send
 
     def pause_for_credits(self, config):
         self.paused.append(str(config.pk))
@@ -259,6 +264,33 @@ def test_units_are_read_stored_sorted_and_billed(project, config, refund, world)
     assert units == 2 and source_id.startswith(f"topics:{project.id}:live:")
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_batch_is_metered_once_the_project_is_free_again(
+    project, config, refund, world, monkeypatch
+):
+    """The usage meter is on the network, and may be slow or down: a delete, an
+    edit or a trace's arrival must not wait for it. What is owed is recorded
+    with the batch."""
+    recorded, free = [], []
+
+    class Meter(Billing):
+        def owe_units(self, *args):
+            recorded.append(connection.in_atomic_block)
+            send = super().owe_units(*args)
+
+            def sending():
+                free.append(project_is_free(project))
+                return send()
+
+            return sending
+
+    world.billing = Meter()
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+
+    assert result["billed_credits"] == 0.25
+    assert (recorded, free) == ([True], [True])
+
+
 @pytest.mark.django_db
 def test_the_projects_embedding_model_is_kept(project, config, world):
     TopicConfig.objects.filter(pk=config.pk).update(embed_model="serving:minilm")
@@ -418,6 +450,51 @@ def test_a_new_grouping_merges_into_stored_readings(project, config, world):
     assert fact.embeddings == {"want": E1, "c1": E1}
     # A merge is not a read.
     assert fact.reads == 1
+
+
+# ─── A unit removed while it is read ─────────────────────────────────────────
+@pytest.mark.django_db
+@pytest.mark.parametrize("lenses", [None, ["c1"]], ids=["whole", "new-grouping"])
+@pytest.mark.parametrize(
+    "remove",
+    [store.tombstone_units, erasure.erase_for_request],
+    ids=["expired", "erased"],
+)
+def test_a_unit_removed_while_it_is_read_is_not_written_back(
+    project, config, refund, world, monkeypatch, remove, lenses
+):
+    """Retention and an erasure remove a reading without stopping the reads
+    under way: the batch leaves that unit out, neither charged nor sorted,
+    and keeps the rest."""
+    world.billing = Billing()
+    earlier = world.now - timedelta(hours=3)
+    for unit_id in ("s1", "s2"):
+        store.upsert_fact(
+            project,
+            "sessions",
+            unit_id,
+            last_seen_at=earlier,
+            lens_readings={"want": {"answer": "Private words", "label": ""}},
+        )
+
+    def embed_texts(texts, **kwargs):
+        # After the batch was read with the model, before any of it is stored.
+        remove(str(project.id), ["s1"])
+        return world.embed_texts(texts, **kwargs)
+
+    monkeypatch.setattr(drain.embed, "embed_texts", embed_texts)
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="live", lenses=lenses
+    )
+
+    assert world.read_calls == ["s1", "s2"]
+    assert result["read"] == result["summarised"] == 1
+    ((charged, _),) = world.billing.charged
+    assert charged == 1
+    assert _stored(project) == ["s2"]
+    placed = store.assignments(project, "want").values_list("unit_id", flat=True)
+    assert "s1" not in set(placed)
 
 
 # ─── Pieces ──────────────────────────────────────────────────────────────────

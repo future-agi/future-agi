@@ -16,6 +16,7 @@ import pytest
 from ee.agenthub.insights import llm
 from ee.agenthub.topics import root_cause
 from tracer.models.topics import Topic
+from tracer.services.topics import store
 
 SUMMARIES = [
     {
@@ -170,6 +171,75 @@ def test_empty_text_stores_nothing(monkeypatch, observe_project):
     assert not topic.root_cause
 
 
+def _read(project) -> list[dict]:
+    """SUMMARIES, of units the project has read."""
+    return [
+        {
+            **summary,
+            "fact_id": str(
+                store.upsert_fact(project, "sessions", summary["unit_id"]).pk
+            ),
+        }
+        for summary in SUMMARIES
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("read_again", [False, True])
+def test_a_unit_removed_during_the_model_call_is_no_evidence(
+    monkeypatch, observe_project, read_again
+):
+    """Its session is deleted while the model reads: its words are neither
+    saved nor answered, also when what is left of it has been read since."""
+    topic = Topic.objects.create(project=observe_project, lens="want", name="Refunds")
+    summaries = _read(observe_project)
+    reply = {
+        "text": "Refunds are marked done while the tool says pending.",
+        "evidence": [
+            {"quote": "Your refund is done", "unit_id": "u1"},
+            {"quote": "I want a person", "unit_id": "u2"},
+        ],
+        "fix": None,
+    }
+
+    def chat_json(*args, **kwargs):
+        store.tombstone_units(str(observe_project.id), ["u1"])
+        if read_again:
+            store.upsert_fact(observe_project, "sessions", "u1")
+        return reply
+
+    monkeypatch.setattr(llm, "chat_json", chat_json)
+
+    out = root_cause.write_root_cause(
+        observe_project, topic, summaries, spend=llm.Spend()
+    )
+
+    assert out["evidence"] == [{"quote": "I want a person", "unit_id": "u2"}]
+    topic.refresh_from_db()
+    assert topic.root_cause == out
+
+
+@pytest.mark.django_db
+def test_a_cause_read_only_from_removed_units_is_not_kept(monkeypatch, observe_project):
+    topic = Topic.objects.create(project=observe_project, lens="want", name="Refunds")
+    summaries = _read(observe_project)
+
+    def chat_json(*args, **kwargs):
+        store.tombstone_units(str(observe_project.id), ["u1", "u2"])
+        return {"text": "Refunds are late.", "evidence": [], "fix": None}
+
+    monkeypatch.setattr(llm, "chat_json", chat_json)
+
+    assert (
+        root_cause.write_root_cause(
+            observe_project, topic, summaries, spend=llm.Spend()
+        )
+        == {}
+    )
+    topic.refresh_from_db()
+    assert not topic.root_cause
+
+
 @pytest.mark.django_db
 def test_a_cause_is_kept_on_the_topic(monkeypatch, observe_project):
     Model(
@@ -180,6 +250,7 @@ def test_a_cause_is_kept_on_the_topic(monkeypatch, observe_project):
             "fix": "Check the tool reply before saying a refund is done.",
         },
     )
+    _read(observe_project)
     topic = Topic.objects.create(project=observe_project, lens="want", name="Refunds")
 
     out = root_cause.write_root_cause(

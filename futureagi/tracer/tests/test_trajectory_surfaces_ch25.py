@@ -1027,12 +1027,12 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
     seen = {}
     for project, state in _each(ch):
         with pinned_read_state(state):
-            sql = instant_eval_rows._facet_sql(row_type).format(window=window)
+            sql = instant_eval_rows._facet_sql(row_type).format(window=window, hours="")
             rows = ch.analytics.execute_ch_query(
                 sql,
                 {
                     "pid": project,
-                    "ids": _FACET_IDS[row_type],
+                    "ids": list(_FACET_IDS[row_type]),
                     "raw": limit,
                     **window_params,
                 },
@@ -1061,12 +1061,12 @@ def _instant_eval_excerpt_rows(ch, monkeypatch, project, row_type, state):
 
     monkeypatch.setattr(query_service, "V2AnalyticsQueryService", lambda: ch.analytics)
     window, window_params = instant_eval_rows._facet_window(None, None)
-    sql = instant_eval_rows._facet_sql(row_type, state).format(window=window)
+    sql = instant_eval_rows._facet_sql(row_type, state).format(window=window, hours="")
     return ch.analytics.execute_ch_query(
         sql,
         {
             "pid": project,
-            "ids": _FACET_IDS[row_type],
+            "ids": list(_FACET_IDS[row_type]),
             "raw": instant_eval_rows._RAW_INPUT_CHARS,
             **window_params,
         },
@@ -1306,8 +1306,8 @@ def test_flag_off_surfaces_execute_without_040(pre040, monkeypatch):
         window, window_params = instant_eval_rows._facet_window(None, None)
         for row_type in ("sessions", "traces", "spans"):
             run(
-                instant_eval_rows._facet_sql(row_type).format(window=window),
-                {"pid": INLINE, "ids": (T1,), "raw": 6000, **window_params},
+                instant_eval_rows._facet_sql(row_type).format(window=window, hours=""),
+                {"pid": INLINE, "ids": [T1], "raw": 6000, **window_params},
             )
         cluster_rca_spans.search_spans_in_traces(INLINE, [T1], "needle")
         cluster_rca_spans.search_trace_ids(INLINE, [T1], "needle")

@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 import structlog
 from django.conf import settings
 
+from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.v2 import trace_writer
 from tracer.services.clickhouse.v2.adapter import (
     CH_INSERT_COLUMNS,
@@ -100,6 +101,42 @@ def live_span_counts(
         .data
     )
     return {str(row["trace_id"]): int(row["n_spans"]) for row in rows}
+
+
+def session_ids_of_traces(project_id, trace_ids) -> list[str]:
+    """The sessions the project's spans of these traces ever carried, sorted.
+
+    Deleted spans count: a tombstone is a copy of its span, so the answer is
+    the same before and after a delete, and a retried cascade reads it again.
+    So does every version of a span: one that moved to another session was
+    read as part of both.
+    """
+    ids = _ids(trace_ids)
+    if not ids:
+        return []
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            """
+        SELECT DISTINCT toString(trace_session_id) AS session_id
+        FROM spans
+        PREWHERE project_id = %(project_id)s
+        WHERE trace_id IN %(trace_ids)s
+          AND trace_session_id IS NOT NULL
+          AND trace_session_id != toUUID(%(no_session)s)
+        """,
+            {
+                "project_id": str(project_id),
+                "trace_ids": ids,
+                "no_session": NIL_UUID,
+            },
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    return sorted(str(row["session_id"]) for row in rows)
 
 
 def deleted_trace_ids(

@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 
 import tracer.services.topics  # noqa: F401 - the store fixture patches it
@@ -32,6 +33,7 @@ from tracer.models.topics import (
 )
 from tracer.services import instant_eval_rows as rows
 from tracer.services.topics import session_source
+from tracer.tests._topics import project_is_free
 
 pytestmark = pytest.mark.django_db
 
@@ -73,6 +75,7 @@ class FakeStore:
 
     def upsert_fact(self, project, unit, unit_id, **fields):
         fact = self.rows.get(unit_id) or SimpleNamespace(
+            pk=unit_id,
             unit_id=unit_id,
             unit=unit,
             lens_readings={},
@@ -263,6 +266,123 @@ def test_a_lens_with_topics_already_is_skipped(
     assert result == {"topics": 0, "sampled": 0}
     assert found.calls == []
     assert not Topic.objects.filter(project=observe_project).exists()
+
+
+@needs_buildout
+@pytest.mark.parametrize("removal", ["tombstone_units", "erase_units"])
+@pytest.mark.parametrize("lenses", [None, ["want"]], ids=["turned-on", "grouping"])
+@pytest.mark.parametrize("read_again", [False, True], ids=["gone", "read-again"])
+def test_a_unit_removed_while_discovery_reads_it_is_not_written_back(
+    observe_project, config, monkeypatch, removal, lenses, read_again
+):
+    """Topics is turned on again with a grouping it had not sorted yet, or
+    gains one: two units already have a fact, and one is removed (retention,
+    an erasure) after discovery loaded its text. Neither a new fact nor one
+    read since from what is left of it takes the words discovery read."""
+    from tracer.services.topics import store as facts_store
+
+    for unit_id in ("u1", "u2"):
+        facts_store.upsert_fact(
+            observe_project, "sessions", unit_id, summary=f"Before {unit_id}"
+        )
+
+    class Removing(FakeDiscover):
+        def discover(self, project_id, **kwargs):
+            found = super().discover(project_id, **kwargs)
+            assert getattr(facts_store, removal)(project_id, ["u1"]) == 1
+            if read_again:
+                facts_store.upsert_fact(
+                    observe_project, "sessions", "u1", summary="What is left"
+                )
+            return found
+
+    monkeypatch.setattr(enable, "_discover", Removing)
+
+    enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": lenses}
+    )
+
+    live = facts_store.facts(observe_project).order_by("unit_id")
+    left = {fact.unit_id: fact for fact in live}
+    assert list(left) == (["u1", "u2"] if read_again else ["u2"])
+    assert left["u2"].lens_readings["want"]["answer"] == "cancel"
+    if read_again:
+        assert left["u1"].summary == "What is left"
+        assert left["u1"].lens_readings == {}
+    placed = facts_store.assignments(observe_project, "want")
+    assert list(placed.values_list("unit_id", flat=True)) == ["u2"]
+
+
+@needs_buildout
+@pytest.mark.parametrize("again", ["new", "whole", "set-up"])
+def test_a_setup_that_keeps_an_older_answer_does_not_make_a_reading_new(
+    observe_project, config, monkeypatch, again
+):
+    """A source delete finished late keeps what was read since it. Turned on
+    again with a grouping it had not sorted yet, Topics reads a stored unit
+    again and keeps its older answer to another grouping, which may quote what
+    was deleted: such a reading does not count, unless its row is new."""
+    from tracer.services.topics import store as facts_store
+
+    older = {"short": {"answer": "Asked for a refund", "label": ""}}
+
+    def read(**fields):
+        facts_store.upsert_fact(observe_project, "sessions", "u1", **fields)
+
+    read(lens_readings=older)
+    deleted_at = timezone.now()
+    if again == "new":
+        facts_store.tombstone_units(str(observe_project.id), ["u1"])
+        read(summary="What is left")
+    if again == "whole":
+        read(summary="What is left", lens_readings={})
+    else:
+        monkeypatch.setattr(enable, "_discover", FakeDiscover)
+        enable.run_enable_discover(
+            {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+        )
+        kept = facts_store.facts(observe_project, unit_ids={"u1"}).get()
+        assert kept.lens_readings["want"]["answer"] == "track"
+        assert ("short" in kept.lens_readings) is (again == "set-up")
+
+    counted = facts_store.read_since(observe_project, ["u1", "u2"], deleted_at)
+    first_read = set() if again == "whole" else {"u2"}
+    assert counted == (first_read if again == "set-up" else {"u1", *first_read})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_first_topics_are_metered_once_the_project_is_free_again(
+    observe_project, config, monkeypatch
+):
+    """The usage meter is on the network: what the setup read is recorded with
+    the topics, and sent after their transaction."""
+    recorded, free = [], []
+
+    class Read(FakeDiscover):
+        def discover(self, project_id, **kwargs):
+            readings = {
+                unit_id: {**reading, "reading_mode": "model"}
+                for unit_id, reading in FOUND["readings"].items()
+            }
+            return {**FOUND, "readings": readings}
+
+    def owe_units(organization, project, n_units, spend, source_id):
+        recorded.append((connection.in_atomic_block, n_units))
+        return lambda: free.append(project_is_free(observe_project))
+
+    billing = type(sys)("ee.agenthub.topics.billing")
+    billing.owe_units = owe_units
+    billing.cap_reached = lambda *args, **kwargs: False
+    monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", billing)
+    monkeypatch.setattr("ee.agenthub.topics.billing", billing, raising=False)
+    monkeypatch.setattr("ee.agenthub.topics.drain._gate_denied", lambda org_id: False)
+    monkeypatch.setattr(enable, "_discover", Read)
+
+    enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+    )
+
+    assert (recorded, free) == ([(True, 2)], [True])
 
 
 def test_a_preview_gives_the_sample(observe_project, organization):

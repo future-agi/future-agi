@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 
 import structlog
 
@@ -295,6 +297,7 @@ def charge(
     unpriced: bool = False,
     models: dict | None = None,
     properties: dict | None = None,
+    recorded: tuple[float, datetime] | None = None,
 ) -> float:
     """Emit the usage event for model calls that cost ``cost_usd``. Returns
     the credits charged (0 when nothing was spent). Never raises: the user's
@@ -303,8 +306,10 @@ def charge(
     models the step ran on, by tier: the agent's for a step on the agent
     (empty when it couldn't say), else (None) this deployment's.
     ``properties`` are extra event properties (a Topics project and its
-    units); the built-in keys always win over them."""
-    amount = credits(cost_usd)
+    units); the built-in keys always win over them. ``recorded`` is a charge
+    written down when it was made and sent only now, its cost no longer
+    known: its credits and its time, which are the event's."""
+    amount = credits(cost_usd) if recorded is None else recorded[0]
     if not org_id or amount <= 0:
         return 0.0
     if models is None:
@@ -318,7 +323,7 @@ def charge(
             **extra,
             "source": source,
             "source_id": str(source_id),
-            "raw_cost_usd": str(cost_usd),
+            **({"raw_cost_usd": str(cost_usd)} if recorded is None else {}),
             "fast_model": models.get(FAST) or "",
             "thinking_model": models.get(THINKING) or "",
         }
@@ -332,12 +337,17 @@ def charge(
             )
         if unpriced or getattr(spend, "unpriced", False):
             properties["unpriced"] = True
+        given: dict[str, Any] = {}
+        if event_id:
+            given["event_id"] = event_id
+        if recorded is not None:
+            given["timestamp"] = recorded[1]
         event = UsageEvent(
             org_id=str(org_id),
             event_type=EVENT,
             amount=amount,
             properties=properties,
-            **({"event_id": event_id} if event_id else {}),
+            **given,
         )
         emit(event)
     except Exception:

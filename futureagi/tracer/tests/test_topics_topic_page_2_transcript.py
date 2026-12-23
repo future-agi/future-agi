@@ -410,6 +410,26 @@ def test_e12_a_unit_with_no_text_is_not_found(
 
 
 @pytest.mark.django_db
+def test_e12_a_deleted_unit_shows_nothing_its_reading_recorded(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    """Between a delete and the removal of its reading (a cascade that is
+    retried) the reading is still stored: none of it is served."""
+    live(observe_project)
+    fact = _reading(observe_project, SID)
+    fact.quotes = [{"quote": "Where is my refund?", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    _loaded(monkeypatch, {})
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    body = response.content.decode()
+    assert "no longer available" in body
+    assert "refund" not in body
+
+
+@pytest.mark.django_db
 def test_e12_a_failed_read_is_a_retryable_error(
     topics_on, auth_client, observe_project, monkeypatch
 ):

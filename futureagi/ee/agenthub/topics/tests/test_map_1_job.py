@@ -272,6 +272,28 @@ def test_placing_adds_only_units_read_since_the_layout(project):
     assert map_job.place_lens(str(project.id), "want")["placed"] == 0
 
 
+def test_a_unit_removed_while_the_layout_is_worked_out_gets_no_dot(
+    project, monkeypatch
+):
+    from tracer.services.topics import store
+
+    rng = np.random.default_rng(9)
+    refunds = topic(project, "Refunds")
+    units = seed(project, "want", refunds, 15, prefix="a", days_ago=2, base=0, rng=rng)
+    worked_out = map_job.map_layout.layout
+
+    def removed_meanwhile(*args):
+        store.tombstone_units(str(project.id), [units[0].unit_id])
+        return worked_out(*args)
+
+    monkeypatch.setattr(map_job.map_layout, "layout", removed_meanwhile)
+
+    result = map_job.layout_lens(str(project.id), "want")
+
+    assert result["points"] == 14
+    assert {p.fact_id for p in points(project)} == {f.id for f in units[1:]}
+
+
 def test_points_older_than_30_days_are_retired(project):
     from tracer.models.topics import TopicMapPoint
 

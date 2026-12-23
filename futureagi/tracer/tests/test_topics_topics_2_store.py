@@ -395,6 +395,68 @@ def test_tombstone_units_soft_deletes_and_counts(observe_project):
     assert store.tombstone_units(str(observe_project.id), ["s1"]) == 0
 
 
+REMOVALS = {"tombstoned": store.tombstone_units, "erased": store.erase_units}
+
+
+@pytest.mark.parametrize("removed", REMOVALS)
+def test_a_fact_removed_since_it_was_loaded_is_placed_nowhere(observe_project, removed):
+    """A re-sort, a refit or a person's move holds facts it loaded earlier:
+    one removed meanwhile gets no assignment, and the others get theirs."""
+    refunds = topic(observe_project, "Refunds")
+    gone, kept = fact(observe_project, "s1"), fact(observe_project, "s2")
+    REMOVALS[removed](str(observe_project.id), ["s1"])
+
+    assert gone.deleted is False  # as loaded
+    placed = [
+        store.assign(
+            observe_project,
+            "want",
+            loaded,
+            str(refunds.id),
+            assigned_by="human",
+            taxonomy_version=2,
+        )
+        for loaded in (gone, kept)
+    ]
+
+    assert placed[0] is None
+    live = store.assignments(observe_project, "want")
+    assert list(live.values_list("unit_id", flat=True)) == ["s2"]
+
+
+@pytest.mark.parametrize("removed", REMOVALS)
+def test_a_reading_of_a_removed_fact_is_not_written_back(observe_project, removed):
+    loaded = fact(observe_project, "s1", summary="Private words")
+    REMOVALS[removed](str(observe_project.id), ["s1"])
+
+    written = store.upsert_fact(
+        observe_project,
+        "sessions",
+        "s1",
+        replaces=loaded,
+        lens_readings={"c1": {"answer": "Private words", "label": ""}},
+    )
+
+    assert written is None
+    assert not TopicSessionFact.objects.exists()
+    # Read again since: the newer reading is not given the older words either.
+    newer = fact(observe_project, "s1", summary="Newer words")
+    assert (
+        store.upsert_fact(
+            observe_project, "sessions", "s1", replaces=loaded, summary="Private words"
+        )
+        is None
+    )
+    newer.refresh_from_db()
+    assert newer.summary == "Newer words" and newer.reads == 1
+    # The fact it did load is updated as before.
+    assert store.upsert_fact(
+        observe_project, "sessions", "s1", replaces=newer, summary="Newest words"
+    )
+    newer.refresh_from_db()
+    assert newer.summary == "Newest words" and newer.reads == 2
+
+
 def test_erase_units_removes_rows_for_good_and_quotes_citing_them(observe_project):
     reading = fact(observe_project, "s1")
     store.assign(

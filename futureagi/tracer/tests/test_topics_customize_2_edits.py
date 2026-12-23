@@ -63,6 +63,13 @@ class Resorts:
         return f"topics-resort-{project_id}-{lens}"
 
 
+class Rows(list):
+    """Enough of a fact queryset for a change."""
+
+    def only(self, *names):
+        return self
+
+
 class Store:
     """Facts and the assignments written, in memory."""
 
@@ -84,7 +91,7 @@ class Store:
         rows = list(self.facts_by_id.values())
         if unit_ids is not None:
             rows = [fact for fact in rows if fact.unit_id in unit_ids]
-        return rows
+        return Rows(rows)
 
     def assign(
         self,

@@ -60,6 +60,7 @@ from tracer.serializers.topics_edit_tools import (
 )
 from tracer.services.topics import alerts as topic_alerts
 from tracer.services.topics.gate import topics_gated
+from tracer.services.topics.store import lock_project
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
@@ -291,10 +292,14 @@ class _Change:
         }
 
     def facts(self, unit_ids) -> list:
+        """The units' readings, with only what placing them needs: they are
+        read while the project is locked, and each holds its text and a
+        vector per lens."""
         from tracer.services.topics import store
 
         unit = getattr(self.config, "unit", None) or "sessions"
-        return list(store.facts(self.project, unit=unit, unit_ids=set(unit_ids)))
+        rows = store.facts(self.project, unit=unit, unit_ids=set(unit_ids))
+        return list(rows.only("project_id", "unit_id", "started_at", "deleted"))
 
     def place(self, facts, topic_id, version: int) -> None:
         """A person's placement of ``facts`` in a topic (None for Other)."""
@@ -881,6 +886,9 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         change = _Change(self._gm, request, project, config, data)
         try:
             with transaction.atomic():
+                # As a source delete takes it, before the topics and the units
+                # this change locks: neither waits on what the other holds.
+                lock_project(project)
                 done = getattr(change, op)()
                 if done.resort_ids and start_resort is None:
                     raise _Refused(self._needs_sorting())
