@@ -352,6 +352,10 @@ class TopicOverviewSerializer(serializers.Serializer):
     filters_note = serializers.CharField(allow_null=True, allow_blank=True)
     sorting = TopicSortingSerializer(allow_null=True)
     updated_at = serializers.DateTimeField(allow_null=True)
+    # Additive: this is the last build, answered while a newer one is being
+    # built: read again in a few seconds, the newer one answers. Left out of
+    # any other answer.
+    refreshing = serializers.BooleanField(required=False)
 
 
 class TopicOverviewResponseSerializer(serializers.Serializer):
@@ -429,6 +433,8 @@ class TopicChangeCardSerializer(serializers.Serializer):
 class TopicChangesSerializer(serializers.Serializer):
     hero_id = serializers.CharField(allow_null=True)
     cards = TopicChangeCardSerializer(many=True)
+    # Additive: as the overview's: the last build, a newer one on its way.
+    refreshing = serializers.BooleanField(required=False)
 
 
 class TopicChangesResponseSerializer(serializers.Serializer):

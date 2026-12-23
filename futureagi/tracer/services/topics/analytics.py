@@ -427,6 +427,7 @@ def serve_last(
     last: str | None,
     current: Callable[[], _T | None],
     build: Callable[[], tuple[_T, bool]],
+    behind: Callable[[_T], _T] | None = None,
 ) -> _T:
     """A page's copy (``current()``, None when there is none), else its last
     build (under ``last``, ``last_key``) while one read in the background
@@ -438,7 +439,8 @@ def serve_last(
     So a page someone read lately never waits for a cold build: a new batch
     of reads changes its copy's key, and the reads in the meantime get the
     build before it, at most STALE_MAX_S old, until the new one is kept
-    (``_rebuild_later``). One build of a page runs at a time: a read that
+    (``_rebuild_later``): marked by ``behind``, so that the page can say so
+    and be asked for again. One build of a page runs at a time: a read that
     finds a build under way and no last build waits for that build
     (``_await_build``). Inside a transaction (a test, a write), whose rows
     another connection could not see, or where no thread can read, the page
@@ -460,7 +462,8 @@ def serve_last(
     kept = None if fresh else _last_build(last)
     if kept is not None and _rebuild_later(lock, lambda: build_and_keep(last, build)):
         freshness.note_kept(kept, STALE_MAX_S)
-        return cast(_T, kept["value"])
+        value = cast(_T, kept["value"])
+        return value if behind is None else behind(value)
     # Every read of the page waits on one build, whatever each one's own
     # copy is keyed by: the newest read moves while a page builds, and reads
     # that waited for a copy of their own each built the page again.
@@ -486,6 +489,17 @@ def serve_last(
         # while the others wait for it.
     with _held(lock, token, REBUILD_LOCK_S) if mine else nullcontext():
         return build_and_keep(last, build)
+
+
+def refreshing(page: dict) -> dict:
+    """``page``, answered with its last build while the next is built
+    (``serve_last``'s ``behind``): it says so, and its reader asks again."""
+    return {**page, "refreshing": True}
+
+
+def refreshing_result(kept: dict) -> dict:
+    """``refreshing`` for a page kept as ``{"result": page, ...}``."""
+    return {**kept, "result": refreshing(kept["result"])}
 
 
 def _last_build(last: str) -> dict | None:
@@ -2720,7 +2734,10 @@ def overview(
     # it while the next is read; a topic, taxonomy or settings change does
     # not (its stamp is in the request), so it reads again at once.
     cached = serve_last(
-        last_key("overview", project.id, {"lens": lens, **request}), current, build
+        last_key("overview", project.id, {"lens": lens, **request}),
+        current,
+        build,
+        refreshing_result,
     )
     result = cast(dict, cached["result"])
     result["topics"] = sort_rows(

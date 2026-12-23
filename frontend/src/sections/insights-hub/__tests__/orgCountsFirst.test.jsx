@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 
 import axios from "src/utils/axios";
+import { REFRESH_POLL_MS } from "src/sections/topics/explore/api/refreshing";
 import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 import { heldPlaces, orgPage } from "../orgOverviewModel";
 import { useOrgPage } from "../useOrgPage";
@@ -92,6 +93,30 @@ beforeEach(() => {
       return Promise.resolve({ data: { result: UNFILTERED } });
     }
     return reads[config.params.part ?? "all"].promise;
+  });
+});
+
+describe("All projects served while a newer page is built", () => {
+  it("is asked for again until the newer one is in", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(axios.get)
+        .mockReset()
+        .mockResolvedValueOnce({
+          data: { result: { ...COUNTS, refreshing: true } },
+        })
+        .mockResolvedValue({ data: { result: UNFILTERED } });
+      const { result } = renderPage([]);
+      await waitFor(() =>
+        expect(result.current.data?.total).toEqual(COUNTS.total),
+      );
+      await vi.advanceTimersByTimeAsync(REFRESH_POLL_MS);
+      await waitFor(() => expect(result.current.data).toEqual(UNFILTERED));
+      await vi.advanceTimersByTimeAsync(3 * REFRESH_POLL_MS);
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

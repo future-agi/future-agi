@@ -158,6 +158,9 @@ class TopicsOrgOverviewResultSerializer(serializers.Serializer):
     total = OrgTotalSerializer()
     shared_topics = OrgSharedTopicSerializer(many=True)
     movers = OrgMoverSerializer(many=True)
+    # Additive: the last build, answered while a newer one is being built:
+    # read again in a few seconds, the newer one answers.
+    refreshing = serializers.BooleanField(required=False)
 
 
 class TopicsOrgOverviewResponseSerializer(serializers.Serializer):

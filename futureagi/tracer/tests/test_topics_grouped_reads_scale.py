@@ -166,17 +166,19 @@ def later(monkeypatch):
 
 @pytest.mark.django_db(transaction=True)
 def test_a_new_batch_serves_the_last_build_while_the_next_is_read(world, later):
-    first = by_name(_list(world))
-    assert first["Refunds"]["sessions"] == 6
+    first = _list(world)
+    assert by_name(first)["Refunds"]["sessions"] == 6
+    assert "refreshing" not in first
     _new_batch(world)
 
-    served = by_name(_list(world))
-    assert served["Refunds"]["sessions"] == 6
+    # Told that a newer list is on its way, so it is asked for again.
+    assert _list(world) == {**first, "refreshing": True}
     assert len(later) == 1
 
     later.pop()()
-    rebuilt = by_name(_list(world))
-    assert rebuilt["Refunds"]["sessions"] == 7
+    rebuilt = _list(world)
+    assert by_name(rebuilt)["Refunds"]["sessions"] == 7
+    assert "refreshing" not in rebuilt
     assert later == []
 
 
@@ -264,10 +266,11 @@ def test_the_change_cards_serve_their_last_build(world, later):
 
     first = read()
     _new_batch(world)
-    assert read() == first
+    assert read() == {**first, "refreshing": True}
     assert len(later) == 1
     later.pop()()
     assert later == []
+    assert "refreshing" not in read()
 
 
 def _page(world, **kwargs):
@@ -285,10 +288,12 @@ def _page(world, **kwargs):
 def test_a_topic_page_serves_its_last_build(world, later):
     assert _page(world)["topic"]["sessions"] == 6
     _new_batch(world)
-    assert _page(world)["topic"]["sessions"] == 6
+    served = _page(world)
+    assert (served["topic"]["sessions"], served["refreshing"]) == (6, True)
     assert len(later) == 1
     later.pop()()
-    assert _page(world)["topic"]["sessions"] == 7
+    rebuilt = _page(world)
+    assert rebuilt["topic"]["sessions"] == 7 and "refreshing" not in rebuilt
 
 
 @pytest.mark.django_db(transaction=True)
@@ -318,15 +323,18 @@ def test_all_projects_serves_its_last_build_once_its_copy_expires(world, later):
 
     first = read()
     cache.delete(org_overview._cache_key([project], WINDOW, "prev7", []))
-    assert read() == first
+    served = {**first, "refreshing": True}
+    assert read() == served
     assert len(later) == 1
     # A project's first sort, or a new grouping's, writes its progress to the
     # settings batch by batch: the page of all of them is not lost each time.
     config = TopicConfig.objects.get(project=project)
     config.backfill_progress = {"done": 50, "total": 900}
     config.save(update_fields=["backfill_progress", "updated_at"])
-    assert read() == first
+    assert read() == served
     assert len(later) == 2
+    later.pop()()
+    assert read() == first
 
 
 @pytest.mark.django_db(transaction=True)
@@ -723,7 +731,7 @@ def test_all_projects_card_agrees_with_its_row_after_a_rebuild(
     _many(world, 60, at(hours=4), "unresolved")
     _new_batch(world)
     cache.delete(key)
-    assert read() == first
+    assert read() == {**first, "refreshing": True}
     (rebuild,) = later
     del later[:]
     rebuild()

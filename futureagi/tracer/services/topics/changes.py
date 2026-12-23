@@ -669,7 +669,7 @@ def cards(
             "topics": topics,
         },
     )
-    cached = analytics.serve_last(last, current, build)
+    cached = analytics.serve_last(last, current, build, analytics.refreshing_result)
     result: dict = cached["result"]
     if built and cached is built[0]:
         # Built by this read: its drops' why links are looked up already.

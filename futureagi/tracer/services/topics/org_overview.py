@@ -1792,5 +1792,8 @@ def overview(
         return built
     # Once its copy has lived CACHE_SECONDS, the page's last build is served
     # while one read in the background builds the next.
-    page: dict = _modules().analytics.serve_last(last, lambda: _cache_get(key), build)
+    analytics = _modules().analytics
+    page: dict = analytics.serve_last(
+        last, lambda: _cache_get(key), build, analytics.refreshing
+    )
     return page
