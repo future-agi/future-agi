@@ -1060,7 +1060,7 @@ describe("TaskDetailPage deferred evaluator drafts", () => {
     fireEvent.click(screen.getByTestId("mock-draft-edit-eval"));
     expect(axiosPatchMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: /save|re-run/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
     await waitFor(() => {
       const latest = confirmDialogMock.mock.calls.at(-1)?.[0];
       expect(latest?.open).toBe(true);
@@ -1182,10 +1182,12 @@ describe("TaskDetailPage deferred evaluator drafts", () => {
     });
     fireEvent.click(createButton);
 
-    expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Save the task or discard the evaluator changes before duplicating it.",
-      { variant: "error" },
-    );
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Save the task or discard the evaluator changes before duplicating it.",
+        { variant: "error" },
+      );
+    });
     expect(axiosPostMock).not.toHaveBeenCalled();
   });
 });
