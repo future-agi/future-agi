@@ -6,6 +6,7 @@ import (
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -151,5 +152,72 @@ func TestOrgBudgetPeriods_CollectsDistinctConfiguredPeriods(t *testing.T) {
 		if !got[want] {
 			t.Errorf("OrgBudgetPeriods = %v, missing %q", periods, want)
 		}
+	}
+}
+
+// Without Redis, a budget changed to a longer period counts what the org spent
+// earlier in it, though the counter started in a shorter one.
+func TestReseedOrg_LongerPeriodCountsItsEarlierSpend(t *testing.T) {
+	t.Parallel()
+	const orgID = "org-longer-period"
+	for name, periods := range map[string][]string{
+		"daily to monthly":        {"daily", "monthly"},
+		"first budget over total": {"", "total"},
+		"monthly, daily and back": {"monthly", "daily", "monthly"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := tenant.NewStore()
+			p := New(nil, testPricing(), true, store)
+			call := func() *models.RequestContext {
+				return makeRC("test-model", "test-provider", map[string]string{tenant.MetadataKeyOrgID: orgID, "cost": "1"})
+			}
+			for i, period := range periods {
+				if i > 0 {
+					p.ProcessResponse(context.Background(), call())
+				}
+				store.Set(orgID, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: period != "", OrgLimit: 50, OrgPeriod: period, HardLimit: true}})
+			}
+			p.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
+				return &tenant.SpendSummary{
+					Period:      period,
+					PeriodStart: budgetpkg.PeriodStart(period, time.Now().UTC()).Format(time.RFC3339),
+					Orgs:        map[string]tenant.OrgSpendSummary{orgID: {TotalSpend: 94}},
+				}
+			})
+			if res := p.ProcessRequest(context.Background(), call()); res.Error == nil || res.Error.Code != "org_budget_exceeded" {
+				t.Fatalf("a call after 94 USD of a 50 USD budget: %+v, want org_budget_exceeded", res.Error)
+			}
+		})
+	}
+}
+
+func TestSeedCounter_ComparesPeriodsNotStarts(t *testing.T) {
+	t.Parallel()
+	// Wednesday 2 December 2026; its week starts on Monday 30 November.
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, counted, period string
+		at                    time.Time // of the seed; the counter is at now
+		want                  float64
+	}{
+		{"daily to monthly", "daily", "monthly", now, 94},
+		{"monthly to a week that began before it", "monthly", "weekly", now, 94},
+		{"daily to total", "daily", "total", now, 94},
+		{"the same period", "monthly", "monthly", now, 94},
+		{"a counter already in the next month", "monthly", "monthly", now.AddDate(0, 0, -3), 2},
+		{"a day already in the next month", "daily", "monthly", now.AddDate(0, 0, -3), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := budgetpkg.PeriodStart(tc.counted, now)
+			bc := &orgBudgetCounter{periodStart: before, totalSpend: 2}
+			seedCounter(bc, tc.period, tc.at, 94, nil)
+			wantStart := budgetpkg.PeriodStart(tc.period, tc.at)
+			if tc.want == 2 {
+				wantStart = before
+			}
+			if bc.totalSpend != tc.want || !bc.periodStart.Equal(wantStart) {
+				t.Fatalf("counter = %v from %v, want %v from %v", bc.totalSpend, bc.periodStart, tc.want, wantStart)
+			}
+		})
 	}
 }

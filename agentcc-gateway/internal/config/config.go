@@ -1257,6 +1257,13 @@ type CacheConfig struct {
 	AzureBlob  AzBlobCacheConfig   `yaml:"azure_blob" json:"azure_blob"`
 	GCS        GCSCacheConfig      `yaml:"gcs" json:"gcs"`
 	Redis      RedisCacheConfig    `yaml:"redis" json:"redis"`
+
+	// MaxSizeBytes caps the memory the replies in the memory backend hold,
+	// beside MaxEntries: the least recently used go first, and a reply larger
+	// than the cap is not stored. 0 = the default, a quarter of the Go memory
+	// limit (80% of the container's memory unless GOMEMLIMIT is set) and at
+	// least 64 MiB; negative = no cap. AGENTCC_CACHE_MAX_SIZE_BYTES.
+	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
 // SemanticCacheConfig controls semantic similarity caching.
@@ -1269,6 +1276,11 @@ type SemanticCacheConfig struct {
 	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
 	Weaviate   WeaviateConfig `yaml:"weaviate" json:"weaviate"`
 	Pinecone   PineconeConfig `yaml:"pinecone" json:"pinecone"`
+
+	// MaxSizeBytes is CacheConfig.MaxSizeBytes for the semantic memory
+	// backend, which has a cap of its own: the two add up.
+	// AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES.
+	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
 // DiskCacheConfig configures the local file-based cache backend.
@@ -2658,6 +2670,9 @@ func loadFromEnv(cfg *Config) {
 			cfg.Redis.RequireDurable = false
 		}
 	}
+
+	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
+	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
 
 	loadCatalogueFamiliesEnv(cfg)
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
