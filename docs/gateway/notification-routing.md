@@ -98,6 +98,9 @@ Each webhook delivery names whose request it was:
 }
 ```
 
+The payload also has the request's `cost`, as in its request log. It is `null`
+when no price is known for the model, and `0` only when the request cost nothing.
+
 `metadata` holds `application`, `service` and each other metadata key the
 webhook's filter names. Event emails list the key, application, service and
 status class of the request that fired them.
