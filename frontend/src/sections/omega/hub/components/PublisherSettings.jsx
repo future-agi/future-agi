@@ -24,7 +24,8 @@ import TierBadge from "./TierBadge";
 // got no answer (dropped, timed out or cancelled) has no HTTP status and no
 // server code, and a gateway error with no reason reads only "Request failed
 // (502)"; for both, the caller's own sentence says what failed instead.
-const NO_ANSWER = "The Hub registry did not answer; try again in a moment.";
+export const NO_ANSWER =
+  "The Hub registry did not answer; try again in a moment.";
 
 export const problemText = (error, fallback) => {
   const answered = Boolean(error?.status || error?.code);
@@ -237,6 +238,7 @@ export function PublisherProfile({ publisher }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const open = () => {
     update.reset();
+    avatar.reset();
     setSaved(false);
     setForm(formOf(publisher));
     setEditing(true);
@@ -405,6 +407,11 @@ export function PublisherProfile({ publisher }) {
           <Typography typography="s2" color="text.tertiary">
             PNG or JPEG, at most 256 KB. It is saved when you choose it.
           </Typography>
+          {avatar.isSuccess && (
+            <Typography role="status" typography="s1" color="text.secondary">
+              Picture saved.
+            </Typography>
+          )}
         </Box>
         {avatar.isError && (
           <Alert severity="error">
