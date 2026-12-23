@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"log/slog"
 	"math"
 	"reflect"
 	"runtime/debug"
@@ -16,7 +17,20 @@ const (
 	// minDefaultMaxBytes is the default limit when the process has no Go memory
 	// limit to take a share of, and the least that share may be.
 	minDefaultMaxBytes = 64 << 20
+
+	// suspectMaxBytes is where a configured limit is taken for a wrong unit: a
+	// number meant as MiB stays below it up to 1 TiB, one meant as KiB up to 1 GiB.
+	suspectMaxBytes = 1 << 20
 )
+
+// storeLimit is the byte limit of a memory store for its configured setting.
+func storeLimit(setting string, configured int) int64 {
+	if configured > 0 && configured < suspectMaxBytes {
+		slog.Warn("the cache limit is in bytes and very small: replies larger than it are not stored",
+			"setting", setting, "value", configured)
+	}
+	return resolveMaxBytes(configured, goMemoryLimit())
+}
 
 // resolveMaxBytes turns a max_size_bytes setting into a store's limit, where 0
 // is no limit. Unset (0) is a quarter of the Go memory limit, which the gateway

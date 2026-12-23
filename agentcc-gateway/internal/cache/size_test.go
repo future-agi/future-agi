@@ -1,11 +1,14 @@
 package cache
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +22,17 @@ const (
 	mib  = 1 << 20
 	unit = 100 << 10 // a large reply, for the store tests
 )
+
+// The tests of this package run in a zone with daylight saving time. A
+// time.Time refers to the zone's table, which is empty in UTC and must not be
+// counted as part of an entry.
+func init() {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	time.Local = loc
+}
 
 // textResp decodes a reply with n bytes of text, as a provider call does.
 func textResp(tb testing.TB, id, n int) *models.ChatCompletionResponse {
@@ -219,26 +233,51 @@ func TestResolveMaxBytes(t *testing.T) {
 }
 
 func TestFactoryAppliesMaxSizeBytes(t *testing.T) {
-	exact, err := NewBackend(config.CacheConfig{MaxSizeBytes: 5})
-	if err != nil {
-		t.Fatal(err)
+	t.Cleanup(func(limit int64) func() {
+		return func() { debug.SetMemoryLimit(limit) }
+	}(debug.SetMemoryLimit(800 * mib)))
+	for _, tc := range []struct {
+		name       string
+		configured int
+		want       int64
+	}{
+		{"a quarter of the Go memory limit", 0, 200 * mib},
+		{"configured", 5 * mib, 5 * mib},
+		{"off", -1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exact, err := NewBackend(config.CacheConfig{MaxSizeBytes: tc.configured})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := exact.(*MemoryBackend).store.maxBytes; got != tc.want {
+				t.Errorf("exact store limit %d, want %d", got, tc.want)
+			}
+			sem, err := NewSemanticBackend(config.SemanticCacheConfig{MaxSizeBytes: tc.configured})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sem.(*MemorySemanticBackend).store.maxBytes; got != tc.want {
+				t.Errorf("semantic store limit %d, want %d", got, tc.want)
+			}
+		})
 	}
-	if got := exact.(*MemoryBackend).store.maxBytes; got != 5 {
-		t.Errorf("exact store limit %d, want 5", got)
-	}
-	exact, err = NewBackend(config.CacheConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := exact.(*MemoryBackend).store.maxBytes; got < 64*mib {
-		t.Errorf("exact store default limit %d, want at least 64 MiB", got)
-	}
-	sem, err := NewSemanticBackend(config.SemanticCacheConfig{MaxSizeBytes: 7})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := sem.(*MemorySemanticBackend).store.maxBytes; got != 7 {
-		t.Errorf("semantic store limit %d, want 7", got)
+}
+
+// A limit in the wrong unit, 512 for 512 MiB, would store nothing in silence.
+func TestStoreLimitWarnsAboutAVerySmallValue(t *testing.T) {
+	var log bytes.Buffer
+	t.Cleanup(func(l *slog.Logger) func() { return func() { slog.SetDefault(l) } }(slog.Default()))
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	for _, tc := range []struct {
+		configured int
+		warn       bool
+	}{{512, true}, {512 << 10, true}, {mib, false}, {0, false}, {-1, false}} {
+		log.Reset()
+		storeLimit("cache.max_size_bytes", tc.configured)
+		if got := strings.Contains(log.String(), "cache.max_size_bytes"); got != tc.warn {
+			t.Errorf("limit %d warned %v, want %v", tc.configured, got, tc.warn)
+		}
 	}
 }
 
@@ -296,24 +335,42 @@ func TestResponseSizeCountsEveryField(t *testing.T) {
 
 // The size is checked against what the heap really grows by.
 func TestStoreSizeMatchesTheHeap(t *testing.T) {
-	for _, tc := range []struct{ count, text int }{{2000, 0}, {2000, 1000}, {500, 10_000}, {20, mib}} {
-		s := NewStoreWithMaxBytes(tc.count, 0)
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		for i := range tc.count {
-			s.Set(fmt.Sprintf("%032d", i), textResp(t, i, tc.text), time.Hour)
+	const dims = 256
+	exact := func(count int) (func(int, *models.ChatCompletionResponse), func() int64) {
+		s := NewStoreWithMaxBytes(count, 0)
+		return func(i int, resp *models.ChatCompletionResponse) {
+			s.Set(fmt.Sprintf("%032d", i), resp, time.Hour)
+		}, func() int64 { return s.bytes }
+	}
+	semantic := func(count int) (func(int, *models.ChatCompletionResponse), func() int64) {
+		s := NewSemanticStoreWithMaxBytes(0.9, dims, count, 0)
+		return func(i int, resp *models.ChatCompletionResponse) {
+			s.SetWithText(fmt.Sprintf("org-%032d", i), fmt.Sprintf("%032d", i), "hello", make([]float32, dims),
+				fmt.Sprintf("m|ctx=%032d", i), resp, time.Hour)
+		}, func() int64 { return s.bytes }
+	}
+	for _, store := range []struct {
+		name string
+		make func(int) (func(int, *models.ChatCompletionResponse), func() int64)
+	}{{"exact", exact}, {"semantic", semantic}} {
+		for _, tc := range []struct{ count, text int }{{2000, 0}, {2000, 1000}, {500, 10_000}, {20, mib}} {
+			set, counted := store.make(tc.count)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			for i := range tc.count {
+				set(i, textResp(t, i, tc.text))
+			}
+			runtime.GC()
+			runtime.ReadMemStats(&after)
+			heap := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+			ratio := float64(counted()) / float64(heap)
+			t.Logf("%-8s %7d bytes of text: counted %d, heap %d bytes a reply, ratio %.2f",
+				store.name, tc.text, counted()/int64(tc.count), heap/int64(tc.count), ratio)
+			if ratio < 0.85 || ratio > 1.25 {
+				t.Errorf("%s, %d bytes of text: counted %.2f of the heap", store.name, tc.text, ratio)
+			}
 		}
-		runtime.GC()
-		runtime.ReadMemStats(&after)
-		heap := int64(after.HeapAlloc) - int64(before.HeapAlloc)
-		ratio := float64(s.bytes) / float64(heap)
-		t.Logf("%7d bytes of text: counted %d, heap %d bytes a reply, ratio %.2f",
-			tc.text, s.bytes/int64(tc.count), heap/int64(tc.count), ratio)
-		if ratio < 0.85 || ratio > 1.25 {
-			t.Errorf("%d bytes of text: counted %.2f of the heap", tc.text, ratio)
-		}
-		runtime.KeepAlive(s)
 	}
 }
 

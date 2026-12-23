@@ -1,7 +1,6 @@
 package cache
 
 import (
-	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -146,7 +145,7 @@ func (s *SemanticStore) set(scope, key, entitySig string, vector []float32, mode
 		expiresAt: now.Add(ttl),
 		lastUsed:  now,
 	}
-	entry.size = entryOverhead + heapSize(reflect.ValueOf(entry))
+	entry.size = entryOverhead + int64(4*cap(vector)+len(scope)+len(model)+len(key)+len(entitySig)) + responseSize(resp)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

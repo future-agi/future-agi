@@ -240,8 +240,10 @@ fired; `fired_at` has the time. **What to do:** nothing.
   has a limit on their size too, `cache.max_size_bytes`
   (`AGENTCC_CACHE_MAX_SIZE_BYTES`), and removes the least recently used replies
   until both limits fit.
-- The default is a quarter of the Go memory limit and at least 64 MiB: 410 MiB
-  in a 2 GiB container. A negative value turns the limit off.
+- The default is a quarter of the Go memory limit (`GOMEMLIMIT`) and at least
+  64 MiB. It is 192 MiB with `docker-compose.yml` and the Helm chart, which set
+  that limit to 768 MiB. Without `GOMEMLIMIT` it is 410 MiB in a 2 GiB
+  container. A negative value turns the limit off.
 - A reply larger than the limit is served and not stored.
 - The semantic `memory` backend has a limit of its own with the same default,
   `cache.semantic.max_size_bytes` (`AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES`).
