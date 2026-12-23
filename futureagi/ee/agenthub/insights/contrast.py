@@ -39,7 +39,7 @@ from scipy.stats import fisher_exact
 
 from ee.agenthub.insights.llm import THINKING, InsightModelError, Spend, chat_json
 from ee.agenthub.insights.stats import Q_THRESHOLD, benjamini_hochberg
-from ee.agenthub.insights.summary import _NUMBER, verified
+from ee.agenthub.insights.summary import _NUMBER, _pct, verified
 
 logger = structlog.get_logger(__name__)
 
@@ -289,10 +289,6 @@ def measure(units: list[dict], categories: list[dict], compared: dict) -> dict:
     )[:MAX_DIFFERENCES]
     rows.sort(key=lambda r: (-abs(r["delta"]), r["name"]))
     return {"groups": groups, "rows": rows, "differences": differences}
-
-
-def _pct(value: float) -> str:
-    return f"{round(value * 100)}%"
 
 
 def _count(side: dict) -> str:

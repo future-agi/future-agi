@@ -3,7 +3,7 @@
 summary asks the thinking model for that shape, and such a headline passes
 the number check when n is a count in a category of N."""
 
-from ee.agenthub.insights import llm, summary
+from ee.agenthub.insights import llm, report, summary
 
 RESULT = {
     "totals": {"count": 70, "users": 60, "sessions": 70},
@@ -94,3 +94,30 @@ def test_a_number_first_headline_from_a_categorys_counts_is_kept(monkeypatch):
         "9 of 24 (38%) · claimed a refund it never made",
     ]
     assert out["dropped_points"] == 1
+
+
+# 13 of 104 read "12%" in a finding and "13%" in the table beside it.
+def test_a_half_is_rounded_up_in_the_words_as_it_is_on_the_page(monkeypatch):
+    assert summary.whole_pct(13 / 104) == 13
+    assert summary.as_shown("13 of 104 (12%) · cut off") == "13 of 104 (13%) · cut off"
+    assert summary.as_shown("1,300 of 10,400 (12%)") == "1,300 of 10,400 (13%)"
+    # A percent that isn't that share's stays, for the number check to refuse.
+    for text in ("13 of 104 (14%)", "13 of 24 (54%)", "0 of 0 (0%)", "13 of 104"):
+        assert summary.as_shown(text) == text
+
+    finding = {"detail": "", "category_ids": ["refund"], "severity": "high"}
+    # 9 of 24 is 37.5%: written down, it was refused as no number of the report.
+    written, _ = _write(
+        monkeypatch,
+        {"findings": [{**finding, "headline": "9 of 24 (37%) · agent failed"}]},
+    )
+    assert written["dropped_points"] == 0
+    assert written["findings"][0]["headline"] == "9 of 24 (38%) · agent failed"
+    # 3 of 24 is 12.5%, from the Insights agent.
+    out = report.from_agent(
+        {"findings": [{**finding, "headline": "3 of 24 (12%) · gave up"}]},
+        RESULT,
+        [],
+        {},
+    )
+    assert [f["headline"] for f in out["findings"]] == ["3 of 24 (13%) · gave up"]

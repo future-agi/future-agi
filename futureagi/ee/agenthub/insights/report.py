@@ -34,9 +34,11 @@ from ee.agenthub.insights.llm import Spend
 from ee.agenthub.insights.summary import (
     _NUMBER,
     allowed_numbers,
+    as_shown,
     model_list,
     short_title,
     verified,
+    whole_pct,
     write_summary,
 )
 
@@ -362,8 +364,8 @@ def _findings(
     """The findings that check out, and how many did not."""
     findings, dropped = [], 0
     for raw in _objects(raws):
-        headline = _clean(raw.get("headline"), 200)
-        detail = _clean(raw.get("detail"), 600)
+        headline = as_shown(_clean(raw.get("headline"), 200))
+        detail = as_shown(_clean(raw.get("detail"), 600))
         action = _clean(raw.get("action"), 200)
         keys = [str(k) for k in model_list(raw.get("unit_keys"))]
         keys += [str(e.get("unit_key", "")) for e in _objects(raw.get("evidence"))]
@@ -830,10 +832,10 @@ def answer(
         indent = "  " if c.get("level") == 2 else ""
         lines.append(
             f"{indent}[{c['id']}] {c['name']}: {st['count']}{' calls' if of_calls else ''} "
-            f"({round(st['share'] * 100)}%), "
+            f"({whole_pct(st['share'])}%), "
             f"{'' if of_calls else str(st.get('users', 0)) + ' users, '}"
-            f"failure {round((st.get('failure_rate') or 0) * 100)}%, "
-            f"unresolved {round((st.get('unresolved_rate') or 0) * 100)}%"
+            f"failure {whole_pct(st.get('failure_rate') or 0)}%, "
+            f"unresolved {whole_pct(st.get('unresolved_rate') or 0)}%"
         )
     examples = [
         f"[{u['key']}] ({u['sub_category_id'] or u['category_id']}) {u['summary']}"

@@ -12,6 +12,7 @@ here checks a finding's own words against them.
 
 from __future__ import annotations
 
+import math
 import re
 
 from ee.agenthub.insights.llm import THINKING, Spend, chat_json
@@ -49,8 +50,32 @@ _SYSTEM = (
 )
 
 
+def whole_pct(value: float) -> int:
+    """A share in whole percents, half a point up, as the page writes it
+    (``formatPercent``): Python's own rounding takes 12.5 down to 12."""
+    return math.floor(value * 100 + 0.5)
+
+
 def _pct(value: float) -> str:
-    return f"{round(value * 100)}%"
+    return f"{whole_pct(value)}%"
+
+
+_SHARE_OF = re.compile(r"(\d[\d,]*) of (\d[\d,]*) \((\d+)%\)")
+
+
+def as_shown(text: str) -> str:
+    """A claim's "13 of 104 (12%)" with the percent the page gives that share,
+    so a half is not one number in the words and the next in the table. Only a
+    share rounded the other way is rewritten: a percent that is not that
+    share's is the writer's, for the number check to judge."""
+
+    def shown(match: re.Match[str]) -> str:
+        part, whole, said = (int(g.replace(",", "")) for g in match.groups())
+        if not whole or abs(100 * part / whole - said) > 0.5 + 1e-9:
+            return match[0]
+        return f"{match[1]} of {match[2]} ({whole_pct(part / whole)}%)"
+
+    return _SHARE_OF.sub(shown, text)
 
 
 # The outcome counts a number-first headline can lead with: how many of a
@@ -112,7 +137,9 @@ def allowed_numbers(result: dict) -> set[str]:
         if isinstance(value, float):
             texts = [f"{value:.1f}", f"{value:.2f}", f"{round(value)}"]
             if rate:
+                # Half a point may be written up (as the page does) or down.
                 texts += [f"{value * 100:.0f}", f"{value * 100:.1f}"]
+                texts.append(str(whole_pct(value)))
             for text in texts:
                 numbers.add(text.rstrip("0").rstrip(".") if "." in text else text)
         else:
@@ -334,6 +361,7 @@ def write_summary(
         action = " ".join(str(point.get("action", "")).split())
         if not headline:  # older shape: one "text" field
             headline = " ".join(str(point.get("text", "")).split())
+        headline, detail = as_shown(headline), as_shown(detail)
         text = " ".join(p for p in (headline, detail) if p)
         if not text:
             continue
