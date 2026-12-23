@@ -70,7 +70,8 @@ services:
       HOST: "0.0.0.0"
       PORT: "8088"
       OMEGA_GATEWAY_BASE_PATH: /omega/api
-      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,backend,redis,omega-ee}
+      # Hosts plain http may go to: the services here, and any you add.
+      OMEGA_GATEWAY_LOCAL_HOSTS: host.docker.internal,backend,redis,omega-ee,${OMEGA_GATEWAY_LOCAL_HOSTS:-}
       OMEGA_REMOTE_BASE_URL: ${OMEGA_REMOTE_BASE_URL:-http://host.docker.internal:8787}
       OMEGA_SESSION_EXCHANGE_URL: ${OMEGA_SESSION_EXCHANGE_URL:-http://backend/accounts/omega/session-exchange/}
       OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}

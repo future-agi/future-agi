@@ -224,6 +224,22 @@ class OmegaServerConfigurationTests(unittest.TestCase):
                         f"{remote}/host/events",
                     )
 
+    def test_a_plain_http_host_you_list_is_added_to_the_services_here(self) -> None:
+        for files, app_services, _ in STACKS:
+            for settings, listed in (
+                ({}, set()),
+                ({"OMEGA_GATEWAY_LOCAL_HOSTS": "192.0.2.10"}, {"192.0.2.10"}),
+            ):
+                with self.subTest(files=files, settings=settings):
+                    env = _render(files, {**HOST_FILES, **settings})["omega-gateway"][
+                        "environment"
+                    ]
+                    hosts = set(env["OMEGA_GATEWAY_LOCAL_HOSTS"].split(",")) - {""}
+                    self.assertLessEqual(
+                        {app_services[0], "omega-ee", "host.docker.internal"} | listed,
+                        hosts,
+                    )
+
     def test_only_the_key_copy_service_mounts_the_private_key(self) -> None:
         for files, _, _ in STACKS:
             holders = [
