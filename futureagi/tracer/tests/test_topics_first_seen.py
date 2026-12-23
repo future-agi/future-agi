@@ -136,8 +136,14 @@ def test_a_kind_of_request_that_began_this_week_is_new(project):
     assert card["tooltip"].startswith("First seen Dec 14.")
 
 
-@pytest.mark.parametrize("days", [6, 10])
-def test_nothing_is_new_in_a_project_that_only_just_began(project, days):
+@pytest.mark.parametrize(
+    "days, said",
+    [
+        (6, "No earlier week to compare with"),
+        (10, "Too little of last week to compare with"),
+    ],
+)
+def test_nothing_is_new_in_a_project_that_only_just_began(project, days, said):
     """Its sessions begin in the window, or a few days before it: that a topic
     was not there earlier says nothing yet."""
     sessions(project, topic(project, "Refunds", first_seen_at=NOW), range(days))
@@ -152,10 +158,7 @@ def test_nothing_is_new_in_a_project_that_only_just_began(project, days):
     assert item["kind"] == "steady" and item["pct_change"] is None
     assert not item["is_new"] and not item["rising_bad"]
     assert out["extra"]["counts"]["growing"] == 0
-    assert out["answer"]["text"] == {
-        6: "No earlier week to compare with",
-        10: "Too little of last week to compare with",
-    }[days]
+    assert out["answer"]["text"] == said
 
 
 @pytest.mark.parametrize(
@@ -185,6 +188,23 @@ def test_a_topic_is_back_only_when_it_was_there_before(first_seen, kind, said):
     item = next(i for i in out["items"] if i["topic_id"] == "gift")
     assert item["kind"] == kind and item["rising_bad"] is (kind == "grow")
     assert out["answer"]["text"] == said
+
+
+def test_a_topic_as_busy_as_ever_does_not_grow_out_of_a_part_of_last_week(project):
+    """Ten days of sessions hold three of last week: the same number every day
+    is more than twice as many this week. One with fewer than in those three
+    days faded all the same."""
+    sessions(project, topic(project, "Refunds", first_seen_at=NOW), range(10), each=12)
+    parcel = topic(project, "Lost parcel", first_seen_at=NOW)
+    sessions(project, parcel, [8], each=40)
+    sessions(project, parcel, [1], each=5)
+    out, items = trends_of(project)
+    refunds, parcel_row = items["Refunds"], items["Lost parcel"]
+    assert (refunds["last_week"], refunds["this_week"]) == (36, 84)
+    assert refunds["kind"] == "steady" and refunds["pct_change"] is None
+    assert parcel_row["kind"] == "fade" and parcel_row["pct_change"] is None
+    assert out["extra"]["counts"]["growing"] == 0
+    assert out["answer"]["text"] == "Lost parcel fading"
 
 
 def test_two_weeks_of_whole_days_are_enough_to_call_something_new(project):
