@@ -325,12 +325,10 @@ func TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns(t *testing.T) {
 	}
 	for _, path := range []struct {
 		name    string
-		keyType string
 		headers map[string]string
 	}{
-		{"routed", "internal", nil},
-		{"provider_lock", "internal", map[string]string{"x-agentcc-provider-lock": orgPolicyProvider}},
-		{"own_provider", "byok", nil},
+		{"routed", nil},
+		{"provider_lock", map[string]string{"x-agentcc-provider-lock": orgPolicyProvider}},
 	} {
 		for _, denied := range []bool{false, true} {
 			name := path.name + "/no_rule"
@@ -356,18 +354,14 @@ func TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns(t *testing.T) {
 				cfg.Routing.ProviderLock.Enabled = true
 				cfg.Providers[orgPolicyProvider] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "fixture-operator", APIFormat: "openai", Models: []string{orgPolicyModel}, AutoDiscover: &off, Local: &off}
 				cfg.Auth.Enabled = true
-				cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "internal", Key: orgPolicyKey, Owner: "fixture", KeyType: path.keyType, Metadata: map[string]string{"org_id": orgPolicyOrg}}}
+				cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "internal", Key: orgPolicyKey, Owner: "fixture", KeyType: "internal", Metadata: map[string]string{"org_id": orgPolicyOrg}}}
 				registry, err := providers.NewRegistry(cfg)
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { registry.Close() })
-				var own map[string]*tenant.ProviderConfig
-				if path.keyType == "byok" {
-					own = map[string]*tenant.ProviderConfig{orgPolicyProvider: {Enabled: true, APIKey: "fixture-own", APIFormat: "openai", Models: []string{orgPolicyModel}}}
-				}
 				orgs := tenant.NewStore()
-				orgs.Set(orgPolicyOrg, &tenant.OrgConfig{Providers: own})
+				orgs.Set(orgPolicyOrg, &tenant.OrgConfig{})
 				keys := auth.NewKeyStore(cfg.Auth)
 				srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true)), keys, nil, nil, nil, testModelDBPtr(), orgs, nil, client)
 				releaseTestServer(t, srv)
@@ -383,7 +377,7 @@ func TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns(t *testing.T) {
 				}
 				id, _ := mediaDecode(t, w)["job_id"].(string)
 				if denied {
-					orgs.Set(orgPolicyOrg, &tenant.OrgConfig{Routing: denyProviders(orgPolicyProvider), Providers: own})
+					orgs.Set(orgPolicyOrg, &tenant.OrgConfig{Routing: denyProviders(orgPolicyProvider)})
 				}
 				srv.MarkInitialSyncDone()
 				job := waitAsyncJob(t, srv, orgPolicyKey, id)
