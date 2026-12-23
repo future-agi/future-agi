@@ -11,6 +11,7 @@ from agentcc.services.org_config_secrets import (
     OrgConfigSecretMissing,
     OrgConfigTextRefused,
 )
+from tfc.ee_gating import FeatureUnavailable
 
 SAVE_FAILED = "Could not save the gateway settings."
 READ_FAILED = "Could not read the gateway settings."
@@ -41,8 +42,11 @@ def failure_response(gm, logger, event, error, message, worded=WORDED_ERRORS):
     """The 400 answer to an action, logged as ``event``, that raised ``error``.
 
     A ``worded`` error's own message is the answer. Any other error is
-    answered with ``message``, and only its class is logged.
+    answered with ``message``, and only its class is logged. A missing plan or
+    licence is raised again: the API answers it with 402 and how to upgrade.
     """
+    if isinstance(error, FeatureUnavailable):
+        raise error
     if isinstance(error, worded):
         return gm.bad_request(str(error))
     logger.error(event, error_class=type(error).__name__)

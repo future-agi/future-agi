@@ -43,6 +43,14 @@ LANGS = {
     ".webp": "image",
 }
 CODE_EXTENSIONS = (".ts", ".mts", ".mjs", ".js", ".tsx")
+# The files served as pictures. Every other file, SVG included, is served as plain text.
+IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
 
 
 def lang_of(path: str) -> str:
@@ -50,6 +58,12 @@ def lang_of(path: str) -> str:
     if base in (".env.example", ".gitignore", "LICENSE"):
         return "text"
     return LANGS.get(posixpath.splitext(base)[1].lower(), "text")
+
+
+def content_type_of(path: str) -> str:
+    """The type a bundle file is served with: a picture's own type, or plain text."""
+    ext = posixpath.splitext(path)[1].lower()
+    return IMAGE_TYPES.get(ext, "text/plain; charset=utf-8")
 
 
 def read_canonical(data: bytes) -> dict[str, dict[str, bytes]]:

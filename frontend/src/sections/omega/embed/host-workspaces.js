@@ -33,6 +33,18 @@ const REQUEST_FIELDS = ["type", "version"];
 const SWITCH_FIELDS = ["type", "version", "workspaceId", "path"];
 const WORKSPACE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+// What every Console version accepts in one row. An older Console refuses the
+// whole list, and draws no menu, for a single row outside these numbers, so
+// this page never sends one: a long name is shortened, a missing name or role
+// gets a word, and a longer list keeps its start and the current workspace.
+export const WORKSPACE_LIMITS = Object.freeze({
+  items: 200,
+  name: 120,
+  role: 32,
+});
+const NAMELESS_WORKSPACE = "Unnamed workspace";
+const ROLE_NOT_KNOWN = "unknown";
+
 const isRecord = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -81,17 +93,48 @@ export function readWorkspaceSwitch(data) {
   };
 }
 
-/** The answer to a list request: items are {id, name, role, current}. */
-export const workspacesMessage = (items) => ({
-  type: WORKSPACE_MESSAGE.list,
-  version: WORKSPACE_VERSION,
-  items: items.map(({ id, name, role, current }) => ({
-    id,
-    name,
-    role,
-    current,
-  })),
-});
+// One line of plain text, cut by whole characters (never through an emoji).
+const oneLine = (value, max) => {
+  if (typeof value !== "string") return "";
+  const chars = Array.from(value, (char) =>
+    char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char,
+  );
+  const line = chars.join("").trim();
+  if (line.length <= max) return line;
+  let short = "";
+  for (const char of line) {
+    if (short.length + char.length > max - 1) break;
+    short += char;
+  }
+  return `${short.trimEnd()}…`;
+};
+
+/**
+ * The answer to a list request: items are {id, name, role, current}, one per
+ * workspace, each within WORKSPACE_LIMITS.
+ */
+export const workspacesMessage = (items) => {
+  const rows = new Map();
+  items.forEach(({ id, name, role, current }) => {
+    if (typeof id !== "string" || !WORKSPACE_ID.test(id) || rows.has(id))
+      return;
+    rows.set(id, {
+      id,
+      name: oneLine(name, WORKSPACE_LIMITS.name) || NAMELESS_WORKSPACE,
+      role: oneLine(role, WORKSPACE_LIMITS.role) || ROLE_NOT_KNOWN,
+      current: Boolean(current),
+    });
+  });
+  const all = [...rows.values()];
+  const sent = all.slice(0, WORKSPACE_LIMITS.items);
+  const current = all.find((row) => row.current);
+  if (current && !sent.includes(current)) sent[sent.length - 1] = current;
+  return {
+    type: WORKSPACE_MESSAGE.list,
+    version: WORKSPACE_VERSION,
+    items: sent,
+  };
+};
 
 /** The refusal of a switch (a switch that goes ahead reloads the page). */
 export const workspaceSwitchResultMessage = (reason) => ({
