@@ -100,6 +100,7 @@ function normalizeStageStatus(rawStatus) {
   return "pending";
 }
 
+/** @param {{ stages?: unknown, failedStage?: string | null, inspecting?: boolean, inspected?: boolean }} progress */
 export function normalizeInspectionStages({
   stages = null,
   failedStage = null,

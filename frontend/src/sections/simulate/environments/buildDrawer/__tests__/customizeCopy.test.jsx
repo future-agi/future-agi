@@ -217,6 +217,25 @@ describe("Customize a private copy", () => {
     ).toEqual(["first", "first", "second"]);
   });
 
+  it("takes a new request key when the first was used for another request", async () => {
+    nextKey.mockReturnValueOnce("first").mockReturnValueOnce("second");
+    createHarnessCustomization.mockRejectedValueOnce({
+      error: "idempotency_conflict",
+      message: "This key was used for another request.",
+    });
+    render();
+    fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
+    fireEvent.click(build());
+    await waitFor(() => expect(build()).toBeEnabled());
+    fireEvent.click(build());
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(
+      createHarnessCustomization.mock.calls.map(
+        ([body]) => body.idempotency_key,
+      ),
+    ).toEqual(["first", "second"]);
+  });
+
   it("says why a copy wasn't started and keeps the change", async () => {
     createHarnessCustomization.mockRejectedValue({
       error: "customization_unsupported",

@@ -342,7 +342,7 @@ describe("ContainerImageForm (World from your image)", () => {
     // Step 1: Inspect -> staged inspection progress appears while inspecting
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
     expect(
-      screen.getByText(
+      await screen.findByText(
         "Reading the image's files (the image is never started)…",
       ),
     ).toBeInTheDocument();
