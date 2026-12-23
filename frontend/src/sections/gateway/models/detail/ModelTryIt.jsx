@@ -16,6 +16,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Fade,
   FormControlLabel,
   MenuItem,
   Slider,
@@ -23,6 +24,7 @@ import {
   Tab,
   TextField,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 
 import { ClosableDialog } from "src/components/custom-dialog";
@@ -77,10 +79,12 @@ const STARTER_PROMPTS = [
   },
 ];
 
+const TEMPERATURE_RESTING_POSITION = 1;
+
 export const createTryState = () => ({
   prompt: "",
   system: "You are a concise, expert AI engineering assistant.",
-  temperature: 0.7,
+  temperature: null,
   maxTokens: 1024,
   toolsEnabled: false,
   compareEnabled: false,
@@ -967,6 +971,16 @@ export default function ModelTryIt({
     executePrompt(starter.prompt, { toolsEnabled: starter.tools });
   };
 
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const temperatureInputRef = useRef(null);
+  const resetTemperature = () => {
+    patch({ temperature: null });
+    temperatureInputRef.current?.focus();
+  };
+  const temperatureChosen = current.temperature != null;
+  const temperatureText = temperatureChosen
+    ? current.temperature.toFixed(2)
+    : "Default";
   const playgroundDisabled = testsUnavailable(delegatedPlaygroundAvailable);
   const primaryInM = resolveModelRatePerMillion(row, "input");
   const primaryOutM = resolveModelRatePerMillion(row, "output");
@@ -1125,16 +1139,43 @@ export default function ModelTryIt({
                 >
                   Temperature
                 </Typography>
-                <Typography typography="s3" sx={{ fontFamily: GATEWAY_MONO }}>
-                  {Number(current.temperature ?? 0.7).toFixed(2)}
-                </Typography>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                  <Fade
+                    in={temperatureChosen}
+                    timeout={reduceMotion ? 0 : undefined}
+                  >
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="inherit"
+                      aria-label="Reset temperature"
+                      onClick={resetTemperature}
+                      sx={{
+                        my: -1,
+                        minWidth: 0,
+                        px: 0.75,
+                        typography: "s3",
+                        zIndex: 1,
+                      }}
+                    >
+                      Reset
+                    </Button>
+                  </Fade>
+                  <Typography typography="s3" sx={{ fontFamily: GATEWAY_MONO }}>
+                    {temperatureText}
+                  </Typography>
+                </Box>
               </Box>
               <Slider
                 size="small"
                 min={0}
                 max={2}
                 step={0.05}
-                value={Number(current.temperature ?? 0.7)}
+                aria-label="Temperature"
+                aria-valuetext={temperatureText}
+                slotProps={{ input: { ref: temperatureInputRef } }}
+                track={temperatureChosen ? "normal" : false}
+                value={current.temperature ?? TEMPERATURE_RESTING_POSITION}
                 onChange={(_, v) => patch({ temperature: v })}
               />
             </Box>
