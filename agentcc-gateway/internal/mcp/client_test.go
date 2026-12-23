@@ -279,18 +279,21 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 	cfg := ClientConfig{ServerID: "crash-loop", TransportType: "stdio"}
 	cfg.Command, cfg.Args = stdioHelperCommand("--marker", marker, "--exit-after-handshake")
 	c := NewClient(cfg)
-	// Each gap also holds a child start, which under -race is long and uneven
-	// enough to swamp a 200 ms step; the delays scale with it.
-	c.reconnectBase = raceSlowdown * 200 * time.Millisecond
+	c.reconnectBase = 200 * time.Millisecond
 	t.Cleanup(func() { c.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := c.Connect(ctx); err != nil {
 		t.Fatalf("connect: %v", err)
 	}
+	// The first start is Connect's; each later one follows a delay the client
+	// chose. The delay is read from the client: the time between two starts
+	// also holds a child start, which a busy machine makes long and uneven.
 	var starts []int64
-	window := raceSlowdown * 15 * time.Second
-	for deadline := time.Now().Add(window); time.Now().Before(deadline) && len(starts) < 4; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); len(starts) < 4; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d child starts in a minute; the crash loop was not reconnected", len(starts))
+		}
 		starts = starts[:0]
 		for _, l := range readMarker(marker) {
 			if f := strings.Split(l, "_"); f[0] == "start" && len(f) == 3 {
@@ -299,15 +302,17 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 			}
 		}
 	}
-	if len(starts) < 4 {
-		t.Fatalf("%d child starts in %s; the crash loop was not reconnected", len(starts), window)
+	c.backoffMu.Lock()
+	next := c.backoff
+	c.backoffMu.Unlock()
+	// Three delays doubled the base three times. A backoff that restarts with
+	// each reconnect never gets past twice the base.
+	if want := 8 * c.reconnectBase; next < want {
+		t.Errorf("after three reconnects the next delay is %s, want at least %s: the backoff did not grow across reconnects", next, want)
 	}
-	// Delays 200, 400 and 800 ms (times raceSlowdown): the third gap is about
-	// 600 ms longer than the first. A backoff that restarts at 200 ms keeps
-	// the gaps equal.
-	first, third := starts[1]-starts[0], starts[3]-starts[2]
-	if third-first < raceSlowdown*400 {
-		t.Errorf("gaps between child starts %d ms then %d ms: the backoff did not grow across reconnects", first, third)
+	// The client also waited: a slow machine only makes this gap longer.
+	if gap, want := starts[3]-starts[2], (4 * c.reconnectBase).Milliseconds(); gap < want {
+		t.Errorf("%d ms between the last two child starts, want at least %d ms", gap, want)
 	}
 }
 

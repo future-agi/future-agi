@@ -13,7 +13,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from mcp_server import mcp_app
-from model_hub.models.develop_dataset import Dataset
+from model_hub.models.develop_dataset import Dataset, Row
 from simulate.held_back_metadata import FULL_SCOPE_READ_AT
 from simulate.models import (
     EvidenceImport,
@@ -206,7 +206,11 @@ class TestDatasetSourceLineage:
             user=user,
         )
         stamp = _stamp_and_read(environment)
-        shared_row_id = str(uuid.uuid4())
+        post_stamp_row = Row.no_workspace_objects.create(dataset=dataset, order=0)
+        Row._base_manager.filter(pk=post_stamp_row.pk).update(
+            created_at=stamp + timedelta(hours=1)
+        )
+        shared_row_id = str(post_stamp_row.id)
         shared_digest = "a" * 64
         scenario_key, _ = _register_late_case(
             environment,
@@ -246,7 +250,11 @@ class TestDatasetSourceLineage:
             user=user,
         )
         stamp = _stamp_and_read(environment)
-        shared_row_id = str(uuid.uuid4())
+        post_stamp_row = Row.no_workspace_objects.create(dataset=dataset_b, order=0)
+        Row._base_manager.filter(pk=post_stamp_row.pk).update(
+            created_at=stamp + timedelta(hours=1)
+        )
+        shared_row_id = str(post_stamp_row.id)
         scenario_key, _ = _register_late_case(
             environment,
             source_kind=EvidenceImport.SourceKind.DATASET,
