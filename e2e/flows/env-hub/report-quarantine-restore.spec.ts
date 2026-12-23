@@ -1,10 +1,14 @@
+import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { dirname } from 'node:path';
 import {
   request as pwRequest,
   type BrowserContext,
   type Locator,
   type Page,
   type TestInfo,
+  type Video,
 } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { E2E } from '../../lib/env';
@@ -20,6 +24,9 @@ const THEME_SETTLE_TIMEOUT = 15_000;
 
 const DESKTOP_VIEWPORT = { width: 1440, height: 900 } as const;
 const MOBILE_VIEWPORT = { width: 390, height: 844 } as const;
+const COMBINED_VIDEO_FILENAME = 'B15-report-quarantine-restore.webm';
+const REPORTER_VIDEO_DIR = 'video-reporter';
+const MAINTAINER_VIDEO_DIR = 'video-maintainer';
 const CAPTURE_COLOR_SCHEMES = ['light', 'dark'] as const;
 const CAPTURE_VIEWPORTS = [
   { label: '1440', size: DESKTOP_VIEWPORT },
@@ -127,6 +134,104 @@ interface PublicListPayload {
 
 function sha256Digest(label: string): string {
   return `sha256:${createHash('sha256').update(label).digest('hex')}`;
+}
+
+function isNonEmptyFile(filePath: string | null): filePath is string {
+  return Boolean(filePath && existsSync(filePath) && statSync(filePath).size > 0);
+}
+
+async function closeContextAndCaptureVideo(
+  context: BrowserContext,
+  video: Video | null,
+): Promise<string | null> {
+  await context.close();
+  return video ? await video.path() : null;
+}
+
+function finalizeRecordedVideos(
+  videoPaths: Array<string | null>,
+  combinedVideoPath: string,
+  tempVideoDirs: string[],
+): void {
+  const existingVideoPaths = videoPaths.filter(isNonEmptyFile);
+  const cleanupTempDirs = (): void => {
+    for (const directory of tempVideoDirs) {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+
+  if (existingVideoPaths.length === 0) {
+    cleanupTempDirs();
+    return;
+  }
+
+  mkdirSync(dirname(combinedVideoPath), { recursive: true });
+
+  if (existingVideoPaths.length === 1) {
+    copyFileSync(existingVideoPaths[0], combinedVideoPath);
+    cleanupTempDirs();
+    return;
+  }
+
+  const [reporterVideoPath, maintainerVideoPath] = existingVideoPaths;
+  const { width, height } = DESKTOP_VIEWPORT;
+  const normalizeStream =
+    `fps=25,scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+  const filterComplex =
+    `[0:v]${normalizeStream}[v0];` +
+    `[1:v]${normalizeStream}[v1];` +
+    `[v0][v1]concat=n=2:v=1:a=0[v]`;
+
+  const ffmpegResult = spawnSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-loglevel',
+      'error',
+      '-i',
+      reporterVideoPath,
+      '-i',
+      maintainerVideoPath,
+      '-filter_complex',
+      filterComplex,
+      '-map',
+      '[v]',
+      '-c:v',
+      'libvpx',
+      '-b:v',
+      '2M',
+      combinedVideoPath,
+    ],
+    { encoding: 'utf8' },
+  );
+
+  if (ffmpegResult.error) {
+    if ((ffmpegResult.error as NodeJS.ErrnoException).code === 'ENOENT') {
+      console.warn(
+        'ffmpeg is not available on PATH; keeping separate reporter and maintainer videos.',
+      );
+      return;
+    }
+    throw new Error(`ffmpeg failed to combine B15 videos: ${ffmpegResult.error.message}`);
+  }
+
+  if (ffmpegResult.status !== 0) {
+    rmSync(combinedVideoPath, { force: true });
+    const detail =
+      ffmpegResult.stderr?.trim() ||
+      (ffmpegResult.signal
+        ? `terminated by signal ${ffmpegResult.signal}`
+        : `exit status ${String(ffmpegResult.status)}`);
+    throw new Error(`ffmpeg failed to combine B15 videos: ${detail}`);
+  }
+
+  if (!isNonEmptyFile(combinedVideoPath)) {
+    rmSync(combinedVideoPath, { force: true });
+    throw new Error(`ffmpeg exited 0 but produced no video at ${combinedVideoPath}`);
+  }
+
+  cleanupTempDirs();
 }
 
 async function ensureNoMaintainerAccess(probe: StateProbe, userEmail: string): Promise<string> {
@@ -331,16 +436,21 @@ test(
       ],
     }),
   },
-  async ({ page, browser, actor, probe }, testInfo) => {
+  async ({ browser, actor, probe }, testInfo) => {
     test.setTimeout(600_000);
 
-    await page.setViewportSize(DESKTOP_VIEWPORT);
-    await page.emulateMedia({ colorScheme: 'light' });
-
+    const recordVideo = process.env.E2E_RECORD_VIDEO === '1';
+    const reporterVideoDir = recordVideo ? testInfo.outputPath(REPORTER_VIDEO_DIR) : null;
+    const maintainerVideoDir = recordVideo ? testInfo.outputPath(MAINTAINER_VIDEO_DIR) : null;
     const runSuffix = `w${testInfo.workerIndex}${Date.now().toString(36)}`.slice(0, 10);
     const auxApiContext = await pwRequest.newContext({ baseURL: E2E.apiUrl });
     const anonClient = await pwRequest.newContext({ baseURL: E2E.apiUrl });
+    let reporterContext: BrowserContext | null = null;
+    let reporterVideo: Video | null = null;
+    let reporterVideoPath: string | null = null;
     let maintainerContext: BrowserContext | null = null;
+    let maintainerVideo: Video | null = null;
+    let maintainerVideoPath: string | null = null;
 
     try {
       const reporterUserId = await ensureNoMaintainerAccess(probe, actor.email);
@@ -565,20 +675,32 @@ test(
       });
 
       // Phase 1: Signed-in non-maintainer user reports the community entry via ReportDialog.
+      reporterContext = await browser.newContext({
+        baseURL: E2E.appUrl,
+        viewport: DESKTOP_VIEWPORT,
+        ...(reporterVideoDir
+          ? { recordVideo: { dir: reporterVideoDir, size: DESKTOP_VIEWPORT } }
+          : {}),
+      });
+      const reporterPage = await reporterContext.newPage();
+      reporterVideo = reporterPage.video();
+      await reporterPage.setViewportSize(DESKTOP_VIEWPORT);
+      await reporterPage.emulateMedia({ colorScheme: 'light' });
+
       await test.step(
         'sign in through the sign-in page as a regular user and report the community entry',
         async () => {
-          await signInThroughPage(page, actor, { timeout: UI_READY });
-          await expect(page).toHaveURL(/\/dashboard\/get-started/, { timeout: UI_READY });
+          await signInThroughPage(reporterPage, actor, { timeout: UI_READY });
+          await expect(reporterPage).toHaveURL(/\/dashboard\/get-started/, { timeout: UI_READY });
 
-          const catalogueDrawer = await openCommunityCatalogueDrawer(page);
+          const catalogueDrawer = await openCommunityCatalogueDrawer(reporterPage);
           const communityCard = catalogueDrawer.locator(`li[data-entry-key="${expectedEntryKey}"]`);
           await expect(communityCard).toBeVisible({ timeout: UI_READY });
           await communityCard.getByRole('button', { name: `Open ${entryTitle}` }).click();
 
-          const entryDrawer = page
+          const entryDrawer = reporterPage
             .locator('.MuiDrawer-paper')
-            .filter({ has: page.locator('[data-catalogue-surface="entry-drawer"]') });
+            .filter({ has: reporterPage.locator('[data-catalogue-surface="entry-drawer"]') });
           await expect(entryDrawer).toBeVisible({ timeout: UI_READY });
           await expect(entryDrawer.getByTestId(TEST_ID.REPORT_OPEN_BUTTON)).toBeVisible({
             timeout: UI_READY,
@@ -586,21 +708,21 @@ test(
           await expect(entryDrawer.getByTestId(TEST_ID.MODERATE_OPEN_BUTTON)).toHaveCount(0);
 
           await entryDrawer.getByTestId(TEST_ID.REPORT_OPEN_BUTTON).click();
-          const reportDialog = page.getByTestId(TEST_ID.REPORT_DIALOG);
+          const reportDialog = reporterPage.getByTestId(TEST_ID.REPORT_DIALOG);
           await expect(reportDialog).toBeVisible({ timeout: UI_READY });
 
           await reportDialog.getByTestId(TEST_ID.REPORT_CATEGORY_SELECT).click();
-          await page
+          await reporterPage
             .getByRole('option', {
               name: MODERATION_CATEGORY_LABEL.BREAKS_HUB_RULES,
               exact: true,
             })
             .click();
           await reportDialog.getByTestId(TEST_ID.REPORT_NOTE_INPUT).fill(reportNoteCanary);
-          await captureResponsiveThemes(page, testInfo, 'B15-01-report-dialog');
+          await captureResponsiveThemes(reporterPage, testInfo, 'B15-01-report-dialog');
 
           const expectedModeratePath = `${HUB_ENVIRONMENTS_API_PREFIX}${publisherHandle}/${entryName}/moderate/`;
-          const reportResponsePromise = page.waitForResponse(
+          const reportResponsePromise = reporterPage.waitForResponse(
             (response) =>
               response.request().method() === 'POST' &&
               new URL(response.url()).pathname.endsWith(expectedModeratePath),
@@ -624,12 +746,19 @@ test(
             `Your report for ${expectedRef} has been recorded for Hub maintainers to review.`,
             { timeout: UI_READY },
           );
-          await captureResponsiveThemes(page, testInfo, 'B15-02-report-submitted');
+          await captureResponsiveThemes(reporterPage, testInfo, 'B15-02-report-submitted');
 
           await reportDialog.getByTestId(TEST_ID.REPORT_DONE_BUTTON).click();
           await expect(reportDialog).toHaveCount(0, { timeout: UI_READY });
         },
         { timeout: 2 * UI_READY },
+      );
+
+      const completedReporterContext = reporterContext;
+      reporterContext = null;
+      reporterVideoPath = await closeContextAndCaptureVideo(
+        completedReporterContext,
+        reporterVideo,
       );
 
       // Verify state after report: still listed, AuditEvent recorded, public API stays 200.
@@ -666,8 +795,15 @@ test(
       });
 
       // Phase 2: Maintainer signs in through a fresh clean browser context and quarantines the entry.
-      maintainerContext = await browser.newContext();
+      maintainerContext = await browser.newContext({
+        baseURL: E2E.appUrl,
+        viewport: DESKTOP_VIEWPORT,
+        ...(maintainerVideoDir
+          ? { recordVideo: { dir: maintainerVideoDir, size: DESKTOP_VIEWPORT } }
+          : {}),
+      });
       const maintainerPage = await maintainerContext.newPage();
+      maintainerVideo = maintainerPage.video();
       await maintainerPage.setViewportSize(DESKTOP_VIEWPORT);
       await maintainerPage.emulateMedia({ colorScheme: 'light' });
 
@@ -1015,11 +1151,37 @@ test(
         }),
       });
     } finally {
-      if (maintainerContext) {
-        await maintainerContext.close();
+      try {
+        if (reporterContext) {
+          const activeReporterContext = reporterContext;
+          reporterContext = null;
+          reporterVideoPath = await closeContextAndCaptureVideo(
+            activeReporterContext,
+            reporterVideo,
+          );
+        }
+      } finally {
+        try {
+          if (maintainerContext) {
+            const activeMaintainerContext = maintainerContext;
+            maintainerContext = null;
+            maintainerVideoPath = await closeContextAndCaptureVideo(
+              activeMaintainerContext,
+              maintainerVideo,
+            );
+          }
+        } finally {
+          await anonClient.dispose();
+          await auxApiContext.dispose();
+        }
       }
-      await anonClient.dispose();
-      await auxApiContext.dispose();
+      if (recordVideo && reporterVideoDir && maintainerVideoDir) {
+        finalizeRecordedVideos(
+          [reporterVideoPath, maintainerVideoPath],
+          testInfo.outputPath(COMBINED_VIDEO_FILENAME),
+          [reporterVideoDir, maintainerVideoDir],
+        );
+      }
     }
   },
 );

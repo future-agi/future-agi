@@ -1,0 +1,21 @@
+{
+  "ref": "@acme/parcel-desk",
+  "handle": "acme",
+  "name": "parcel-desk",
+  "version": "1.0.0",
+  "expires_in": 600,
+  "expires_at": "2026-12-23T12:10:00Z",
+  "yanked": false,
+  "yanked_reason": "",
+  "warning": null,
+  "urls": {
+    "environment": "https://storage.futureagi.example/harness-releases/acme/environment/1111111111111111111111111111111111111111111111111111111111111111.tar.gz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=600&X-Amz-Signature=sample-environment-signature",
+    "suite": "https://storage.futureagi.example/harness-releases/acme/suite/2222222222222222222222222222222222222222222222222222222222222222.tar.gz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=600&X-Amz-Signature=sample-suite-signature"
+  },
+  "digests": {
+    "environment_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "suite_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "package_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "archive_sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+  }
+}
