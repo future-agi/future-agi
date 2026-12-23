@@ -11,6 +11,7 @@ import {
   PROBES_SCHEMA,
   buildProbesResult,
   buildStorageState,
+  closeBrowserResources,
   isAllowedBrowserUrl,
   loadRoutes,
   parseArgs,
@@ -361,6 +362,7 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
   const { installBrowserGuards } = await import("./probe.mjs");
   const routeHandlers = [];
   const wsHandlers = [];
+  let hopFetchImpl = null;
   const fakeContext = {
     async route(pattern, handler) {
       routeHandlers.push({ pattern, handler });
@@ -368,34 +370,56 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
     async routeWebSocket(pattern, handler) {
       wsHandlers.push({ pattern, handler });
     },
+    request: {
+      async fetch(url, opts) {
+        return hopFetchImpl(url, opts);
+      },
+    },
   };
   await installBrowserGuards(fakeContext);
   assert.equal(routeHandlers.length, 1);
   assert.equal(wsHandlers.length, 1);
 
-  const runHttpRoute = async (url, hops, { method = "GET" } = {}) => {
+  const runHttpRoute = async (
+    url,
+    hops,
+    { method = "GET", headers = {}, postData = null } = {},
+  ) => {
     const responses = Array.isArray(hops) ? hops : [hops];
     const actions = [];
     let idx = 0;
     let disposedCount = 0;
     let lastResp = null;
+    const makeResp = () => {
+      const spec = responses[Math.min(idx++, responses.length - 1)];
+      if (spec.throwErr) {
+        throw new Error(spec.throwErr);
+      }
+      const fakeResp = {
+        status: () => spec.status ?? 200,
+        headers: () => (spec.location ? { location: spec.location } : {}),
+        async dispose() {
+          disposedCount += 1;
+        },
+      };
+      lastResp = fakeResp;
+      return fakeResp;
+    };
+    hopFetchImpl = async (hopUrl, opts) => {
+      actions.push(["context.request.fetch", hopUrl, opts]);
+      return makeResp();
+    };
     await routeHandlers[0].handler({
-      request: () => ({ url: () => url, method: () => method }),
+      request: () => ({
+        url: () => url,
+        method: () => method,
+        headers: () => headers,
+        postData: () => postData,
+        postDataBuffer: () => (postData ? Buffer.from(postData) : null),
+      }),
       async fetch(opts) {
         actions.push(["fetch", opts]);
-        const spec = responses[Math.min(idx++, responses.length - 1)];
-        if (spec.throwErr) {
-          throw new Error(spec.throwErr);
-        }
-        const fakeResp = {
-          status: () => spec.status ?? 200,
-          headers: () => (spec.location ? { location: spec.location } : {}),
-          async dispose() {
-            disposedCount += 1;
-          },
-        };
-        lastResp = fakeResp;
-        return fakeResp;
+        return makeResp();
       },
       async fulfill(opts) {
         actions.push(["fulfill", opts.response === lastResp]);
@@ -410,14 +434,14 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
     return { actions, disposedCount };
   };
 
-  // Safe HTTP URL -> fetched with maxRedirects:0 and fulfilled.
-  assert.deepEqual(
-    (await runHttpRoute("http://frontend:8080/dashboard", { status: 200 })).actions,
-    [
-      ["fetch", { maxRedirects: 0 }],
-      ["fulfill", true],
-    ],
-  );
+  // Safe HTTP URL -> fetched with maxRedirects:0, fulfilled, and disposed after fulfill.
+  const directOk = await runHttpRoute("http://frontend:8080/dashboard", { status: 200 });
+  assert.deepEqual(directOk.actions, [
+    ["fetch", { maxRedirects: 0 }],
+    ["fulfill", true],
+  ]);
+  assert.equal(directOk.disposedCount, 1);
+
   // Unsafe direct URL -> aborted before fetch.
   assert.deepEqual(
     (await runHttpRoute("https://app.futureagi.com/api", { status: 200 })).actions,
@@ -434,39 +458,121 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
   ]);
   assert.equal(singleBad.disposedCount, 1);
 
-  // 2-hop redirect chain local -> local -> external -> intermediate disposed and aborted.
+  // 302 redirecting to non-http(s) scheme -> disposed and aborted.
+  const badScheme = await runHttpRoute("http://frontend:8080/go", {
+    status: 302,
+    location: "data:text/html,<h1>nope</h1>",
+  });
+  assert.deepEqual(badScheme.actions, [
+    ["fetch", { maxRedirects: 0 }],
+    ["abort", "blockedbyclient"],
+  ]);
+  assert.equal(badScheme.disposedCount, 1);
+
+  // 2-hop redirect chain local -> local -> external -> uses context.request.fetch, both disposed and aborted.
   const multiHopBad = await runHttpRoute("http://frontend:8080/hop1", [
     { status: 302, location: "/hop2" },
     { status: 302, location: "https://app.futureagi.com/leak" },
   ]);
   assert.deepEqual(multiHopBad.actions, [
     ["fetch", { maxRedirects: 0 }],
-    ["fetch", { url: "http://frontend:8080/hop2", method: "GET", maxRedirects: 0 }],
+    [
+      "context.request.fetch",
+      "http://frontend:8080/hop2",
+      { method: "GET", headers: {}, maxRedirects: 0 },
+    ],
     ["abort", "blockedbyclient"],
   ]);
   assert.equal(multiHopBad.disposedCount, 2);
 
-  // 2-hop safe redirect local -> local -> 200 -> intermediate disposed, final 200 fulfilled.
-  const multiHopOk = await runHttpRoute("http://frontend:8080/hop1", [
-    { status: 302, location: "/dashboard" },
-    { status: 200 },
-  ]);
+  // 2-hop safe redirect local -> local -> 200 -> both intermediate and final 200 disposed.
+  const multiHopOk = await runHttpRoute(
+    "http://frontend:8080/hop1",
+    [
+      { status: 303, location: "/dashboard" },
+      { status: 200 },
+    ],
+    {
+      headers: {
+        host: "frontend:8080",
+        cookie: "sid=abc",
+        authorization: "Bearer same-origin-token",
+        accept: "application/json",
+      },
+    },
+  );
   assert.deepEqual(multiHopOk.actions, [
     ["fetch", { maxRedirects: 0 }],
-    ["fetch", { url: "http://frontend:8080/dashboard", method: "GET", maxRedirects: 0 }],
+    [
+      "context.request.fetch",
+      "http://frontend:8080/dashboard",
+      {
+        method: "GET",
+        headers: {
+          authorization: "Bearer same-origin-token",
+          accept: "application/json",
+        },
+        maxRedirects: 0,
+      },
+    ],
     ["fulfill", true],
   ]);
-  assert.equal(multiHopOk.disposedCount, 1);
+  assert.equal(multiHopOk.disposedCount, 2);
 
-  // Redirect loop exceeding hop limit -> disposed and aborted.
+  // POST with body downgraded by 302 across local origins strips body/entity/host/cookie/authorization headers.
+  const postDowngrade = await runHttpRoute(
+    "http://frontend:8080/submit",
+    [
+      { status: 302, location: "http://backend/done" },
+      { status: 200 },
+    ],
+    {
+      method: "POST",
+      postData: '{"hello":"world"}',
+      headers: {
+        ":authority": "frontend:8080",
+        host: "frontend:8080",
+        cookie: "sid=secret",
+        "content-type": "application/json",
+        "content-length": "17",
+        authorization: "Bearer secret",
+        accept: "application/json",
+      },
+    },
+  );
+  assert.deepEqual(postDowngrade.actions, [
+    ["fetch", { maxRedirects: 0 }],
+    [
+      "context.request.fetch",
+      "http://backend/done",
+      { method: "GET", headers: { accept: "application/json" }, maxRedirects: 0 },
+    ],
+    ["fulfill", true],
+  ]);
+  assert.equal(postDowngrade.disposedCount, 2);
+
+  // POST 307/308 redirect is refused rather than silently replaying a body.
+  const post307 = await runHttpRoute(
+    "http://frontend:8080/submit",
+    { status: 307, location: "/submit-v2" },
+    { method: "POST", postData: '{"a":1}' },
+  );
+  assert.deepEqual(post307.actions, [
+    ["fetch", { maxRedirects: 0 }],
+    ["abort", "blockedbyclient"],
+  ]);
+  assert.equal(post307.disposedCount, 1);
+
+  // Redirect loop exceeding hop limit -> 6 fetches (hop 0 + 5 hops), 6 disposals, and aborted.
   const hopOverflow = await runHttpRoute(
     "http://frontend:8080/loop",
     Array.from({ length: 8 }, (_, i) => ({ status: 302, location: `/loop?n=${i}` })),
   );
-  assert.equal(hopOverflow.actions.at(-1)[0], "abort");
-  assert.equal(hopOverflow.actions.at(-1)[1], "blockedbyclient");
+  assert.equal(hopOverflow.actions.length, 7);
+  assert.equal(hopOverflow.disposedCount, 6);
+  assert.deepEqual(hopOverflow.actions.at(-1), ["abort", "blockedbyclient"]);
 
-  // Closed-context / navigation-cancel rejections in fetch, abort, fulfill, and ws.close resolve cleanly.
+  // Closed-context / navigation-cancel rejections resolve cleanly on each individual path.
   await assert.doesNotReject(async () => {
     await routeHandlers[0].handler({
       request: () => ({ url: () => "http://frontend:8080/in-flight", method: () => "GET" }),
@@ -476,14 +582,83 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
       async abort() {
         throw new Error("Target page, context or browser has been closed");
       },
-      async fulfill() {
-        throw new Error("Target closed");
+    });
+  });
+
+  let fulfillRejectDisposed = 0;
+  await assert.doesNotReject(async () => {
+    await routeHandlers[0].handler({
+      request: () => ({ url: () => "http://frontend:8080/fulfill-race", method: () => "GET" }),
+      async fetch() {
+        return {
+          status: () => 200,
+          headers: () => ({}),
+          async dispose() {
+            fulfillRejectDisposed += 1;
+          },
+        };
       },
-      async continue() {
-        throw new Error("Target closed");
+      async fulfill() {
+        throw new Error("Target closed during fulfill");
       },
     });
   });
+  assert.equal(fulfillRejectDisposed, 1);
+
+  let continueCalled = false;
+  await assert.doesNotReject(async () => {
+    await routeHandlers[0].handler({
+      request: () => ({ url: () => "data:text/plain,ok", method: () => "GET" }),
+      async continue() {
+        continueCalled = true;
+        throw new Error("Target closed during continue");
+      },
+    });
+  });
+  assert.equal(continueCalled, true);
+
+  // Teardown closes open pages BEFORE unrouteAll so no unguarded egress window opens while unloading.
+  const closeOrder = [];
+  await closeBrowserResources({
+    page: {
+      async close() {
+        closeOrder.push("fallback-page.close");
+      },
+    },
+    context: {
+      pages: () => [
+        {
+          async close() {
+            closeOrder.push("page1.close");
+            throw new Error("already closed");
+          },
+        },
+        {
+          async close() {
+            closeOrder.push("page2.close");
+          },
+        },
+      ],
+      async unrouteAll(opts) {
+        closeOrder.push(["unrouteAll", opts?.behavior]);
+      },
+      async close() {
+        closeOrder.push("context.close");
+      },
+    },
+    browser: {
+      async close() {
+        closeOrder.push("browser.close");
+      },
+    },
+  });
+  assert.deepEqual(closeOrder, [
+    "page1.close",
+    "page2.close",
+    ["unrouteAll", "ignoreErrors"],
+    "context.close",
+    "browser.close",
+  ]);
 
   // Pre-connect WebSocket guard: safe connects, unsafe closes (even if close rejects) without closing page.
   const safeWsEvents = [];

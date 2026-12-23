@@ -411,6 +411,49 @@ export function buildInitObserverScript(sessionSeed) {
 
 const MAX_SAFE_REDIRECT_HOPS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const REDIRECT_STRIP_HEADERS = new Set([
+  "host",
+  "cookie",
+  "content-length",
+  "content-type",
+  "content-encoding",
+  "content-language",
+  "content-location",
+]);
+
+function buildRedirectHopHeaders(rawHeaders, fromUrl, toUrl) {
+  const out = {};
+  if (!rawHeaders || typeof rawHeaders !== "object") {
+    return out;
+  }
+  let sameOrigin = false;
+  try {
+    sameOrigin = new URL(fromUrl).origin === new URL(toUrl).origin;
+  } catch {
+    sameOrigin = false;
+  }
+  for (const [k, v] of Object.entries(rawHeaders)) {
+    const lower = k.toLowerCase();
+    if (lower.startsWith(":") || REDIRECT_STRIP_HEADERS.has(lower)) {
+      continue;
+    }
+    if (!sameOrigin && (lower === "authorization" || lower === "proxy-authorization")) {
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+export async function closeBrowserResources({ browser, context, page }) {
+  const pages = typeof context?.pages === "function" ? context.pages() : page ? [page] : [];
+  for (const p of pages) {
+    await Promise.resolve(p?.close?.()).catch(() => {});
+  }
+  await Promise.resolve(context?.unrouteAll?.({ behavior: "ignoreErrors" })).catch(() => {});
+  await Promise.resolve(context?.close?.()).catch(() => {});
+  await Promise.resolve(browser?.close?.()).catch(() => {});
+}
 
 export async function installBrowserGuards(context) {
   const safeDispose = (resp) => Promise.resolve(resp?.dispose?.()).catch(() => {});
@@ -421,6 +464,14 @@ export async function installBrowserGuards(context) {
       const req = route.request();
       let currentUrl = req.url();
       let currentMethod = typeof req.method === "function" ? req.method().toUpperCase() : "GET";
+      let currentHeaders = typeof req.headers === "function" ? req.headers() : {};
+      const hasRequestBody = Boolean(
+        typeof req.postDataBuffer === "function"
+          ? req.postDataBuffer()
+          : typeof req.postData === "function"
+            ? req.postData()
+            : null,
+      );
       if (!isAllowedBrowserUrl(currentUrl)) {
         return safeAbort(route, "blockedbyclient");
       }
@@ -431,11 +482,24 @@ export async function installBrowserGuards(context) {
       for (let hops = 0; ; hops++) {
         let response;
         try {
-          const fetchOpts =
-            hops === 0
-              ? { maxRedirects: 0 }
-              : { url: currentUrl, method: currentMethod, maxRedirects: 0 };
-          response = await route.fetch(fetchOpts);
+          if (hops === 0) {
+            response = await route.fetch({ maxRedirects: 0 });
+          } else if (typeof context?.request?.fetch === "function") {
+            response = await context.request.fetch(currentUrl, {
+              method: currentMethod,
+              headers: currentHeaders,
+              maxRedirects: 0,
+            });
+          } else if (!hasRequestBody) {
+            response = await route.fetch({
+              url: currentUrl,
+              method: currentMethod,
+              headers: currentHeaders,
+              maxRedirects: 0,
+            });
+          } else {
+            return safeAbort(route, "blockedbyclient");
+          }
         } catch {
           return safeAbort(route, "failed");
         }
@@ -443,9 +507,14 @@ export async function installBrowserGuards(context) {
         const headers = response.headers() || {};
         const location = headers.location || headers.Location;
         if (!REDIRECT_STATUSES.has(status) || !location) {
-          return Promise.resolve(route.fulfill({ response })).catch(async () => {
+          try {
+            await route.fulfill({ response });
+          } catch {
+            // Swallow closed-context/navigation-cancel races during fulfillment.
+          } finally {
             await safeDispose(response);
-          });
+          }
+          return;
         }
         if (hops >= MAX_SAFE_REDIRECT_HOPS) {
           await safeDispose(response);
@@ -478,6 +547,7 @@ export async function installBrowserGuards(context) {
                 : "GET"
               : currentMethod;
         await safeDispose(response);
+        currentHeaders = buildRedirectHopHeaders(currentHeaders, currentUrl, resolved);
         currentUrl = resolved;
         currentMethod = nextMethod;
       }
@@ -606,9 +676,7 @@ async function createPlaywrightDriver({
       }
     },
     async close() {
-      await context.unrouteAll?.({ behavior: "ignoreErrors" }).catch(() => {});
-      await context.close().catch(() => {});
-      await browser.close().catch(() => {});
+      await closeBrowserResources({ browser, context, page });
     },
   };
 }
