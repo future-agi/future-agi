@@ -214,8 +214,10 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 filters=filters,
                 raw_span_ids_for_bulk=bulk_sync,
             )
-            if bulk_sync and not span_id_list:
-                raise ValueError(SPANS_UNAVAILABLE)
+            if not span_id_list:
+                raise ValueError(
+                    SPANS_UNAVAILABLE if bulk_sync else "No rows match the selection."
+                )
 
             with transaction.atomic():
                 dataset = create_new_dataset(
@@ -374,8 +376,10 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 filters=filters,
                 raw_span_ids_for_bulk=bulk_sync,
             )
-            if bulk_sync and not span_id_list:
-                raise ValueError(SPANS_UNAVAILABLE)
+            if not span_id_list:
+                raise ValueError(
+                    SPANS_UNAVAILABLE if bulk_sync else "No rows match the selection."
+                )
 
             with transaction.atomic():
                 columns_to_span_fields = []
