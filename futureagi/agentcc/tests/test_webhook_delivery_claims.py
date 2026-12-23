@@ -26,6 +26,7 @@ from django.utils import timezone
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services import url_safety, webhook_delivery
 from agentcc.services.webhook_delivery import (
+    WEBHOOK_INACTIVE,
     WEBHOOK_REDIRECTED,
     deliver_webhook_events,
     shown_delivery_error,
@@ -235,6 +236,27 @@ def test_an_event_in_a_send_does_not_stop_the_housekeeping(make_event):
 
     waiting.refresh_from_db()
     assert waiting.status == AgentccWebhookEvent.DEAD_LETTER
+
+
+def test_a_webhook_turned_off_during_a_failed_post_gets_no_second_one(
+    receiver, make_event
+):
+    event = make_event()
+    receiver.status = 500
+    receiver.on_post = lambda: _cancel(event)
+
+    deliver_webhook_events()
+
+    event.refresh_from_db()
+    assert (event.status, event.attempts) == (AgentccWebhookEvent.PENDING, 1)
+
+    with _later(timedelta(minutes=2)):
+        deliver_webhook_events()
+
+    event.refresh_from_db()
+    assert event.status == AgentccWebhookEvent.DEAD_LETTER
+    assert event.last_error == WEBHOOK_INACTIVE
+    assert len(receiver.sent) == 1
 
 
 def _deliver(event):
