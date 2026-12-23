@@ -267,7 +267,8 @@ async function releaseHeldSandbox(sandboxId) {
     clearTimeout(held.timer);
     const list = sessions.get(held.sessionKey);
     const cmd = list?.find((one) => one.id === held.cmdId);
-    if (cmd && cmd.exitCode === undefined) cmd.exitCode = 0;
+    const versionHeld = isReadingHeld(sandboxes.get(sandboxId)?.labels?.['futureagi.agent_version']);
+    if (cmd && cmd.exitCode === undefined && !versionHeld) cmd.exitCode = 0;
   }
   if (READING_ROUTE_URL) {
     try {

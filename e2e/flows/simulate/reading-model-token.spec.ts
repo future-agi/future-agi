@@ -64,12 +64,15 @@ test(
 
     let scanId = '';
     await test.step('upload the agent folder and start a scan', async () => {
-      const source = await uploadAgentSource(request, actor);
+      const tag = `e2e-reading-106-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+      const source = await uploadAgentSource(request, actor, undefined, { contentTag: tag });
       const response = await request.post(`${E2E.apiUrl}${SCAN_PATH}`, {
         headers, data: { kind: 'archive', archive_artifact_id: source.source_id },
       });
       expect(response.status(), await response.text()).toBe(202);
-      scanId = (await response.json()).id;
+      const startedBody = (await response.json()) as { id: string; status: string };
+      expect(startedBody.status).toBe('pending');
+      scanId = startedBody.id;
       await testInfo.attach('seeded-scan', { contentType: 'application/json',
         body: JSON.stringify({ sourceId: source.source_id, scanId, organizationId: actor.organizationId }) });
     });
@@ -535,7 +538,7 @@ test(
         'case 3 fails over to backend on both immediate connection refusal and bounded stalled connect timeout while the shared gateway remains healthy and answering 200 on the real key',
         'case 4 returns 403 model_not_permitted from gateway and 403 reading_model_not_allowed from backend while keeping later gpt-4o calls direct to gateway with zero used-the-backend-route logs',
         'case 5 returns 402 agent_key_budget_exhausted without cannot be read and records zero backend model calls',
-        'case 6 records launch route=direct, at least one gateway connect during the burst, zero gateway connects on the post-burst call, six 200 backend calls, and exactly one reading_model_used_backend_route log line worded used the backend route',
+        'case 6 records launch route=direct, at least two gateway connects during the burst, zero gateway connects on the post-burst call, six 200 backend calls, and exactly one reading_model_used_backend_route log line worded used the backend route',
       ],
     }),
   },

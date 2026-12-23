@@ -593,3 +593,114 @@ test('Daytona /reading-hold keeps only the named version reading command in flig
   const doneStatus = await (await fetch(`${base}/toolbox/${heldBox.id}/process/session/agent-reading/command/${heldCmd.cmdId}`)).json();
   assert.equal(doneStatus.exitCode, 0);
 });
+
+test('Daytona /reading-hold and /reading-route/hold stay isolated across sandboxes and on one dual-held sandbox', async (t) => {
+  const http = await import('node:http');
+  const routeDeletes = [];
+  const readingRoute = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.method === 'POST' && req.url === '/sessions') {
+      const parsed = JSON.parse(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ sandboxId: parsed.sandboxId, ready: true, routeActive: true }));
+    }
+    if (req.method === 'DELETE' && req.url.startsWith('/sessions/')) {
+      routeDeletes.push(req.url.slice('/sessions/'.length));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ closed: true }));
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+  readingRoute.listen(0, '127.0.0.1');
+  await once(readingRoute, 'listening');
+  t.after(() => readingRoute.close());
+
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url),
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      PORT: String(port),
+      READING_ROUTE_URL: `http://127.0.0.1:${readingRoute.address().port}`,
+    },
+  });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch { assert.ok(attempt < 100); await delay(25); }
+  }
+  const post = async (path, data) => {
+    const response = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const pollCommand = async (sandboxId, cmdId) => (
+    await fetch(`${base}/toolbox/${sandboxId}/process/session/agent-reading/command/${cmdId}`)
+  ).json();
+
+  // 1. Separate sandboxes: releasing /reading-hold leaves /reading-route/hold pending, and vice versa.
+  await post('/reading-hold', { versionId: 'ver-iso' });
+  await post('/reading-route/hold', { name: 'job-iso' });
+  const verBox = await post('/api/sandbox', { labels: { 'futureagi.agent_version': 'ver-iso' } });
+  const routeBox = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-iso' } });
+  const routeForm = new FormData();
+  routeForm.append('files[0].path', '/work/job.json');
+  routeForm.append('files[0].file', new Blob([JSON.stringify({ metadata: { name: 'job-iso' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${routeBox.id}/files/bulk-upload`, { method: 'POST', body: routeForm });
+  for (const box of [verBox, routeBox]) {
+    await post(`/toolbox/${box.id}/process/session`, { sessionId: 'agent-reading' });
+  }
+  const verCmd = await post(`/toolbox/${verBox.id}/process/session/agent-reading/exec`, { command: 'read' });
+  const routeCmd = await post(`/toolbox/${routeBox.id}/process/session/agent-reading/exec`, { command: 'read' });
+
+  // Calling /reading-route/release on the /reading-hold-only sandbox leaves it pending.
+  assert.deepEqual(await post('/reading-route/release', { sandboxId: verBox.id }), { released: false, sandboxId: verBox.id });
+  assert.equal((await pollCommand(verBox.id, verCmd.cmdId)).exitCode, undefined);
+  assert.equal((await pollCommand(routeBox.id, routeCmd.cmdId)).exitCode, undefined);
+
+  // Releasing /reading-hold finishes verBox but leaves routeBox pending until /reading-route/release.
+  const relVer = await fetch(`${base}/reading-hold`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ versionId: 'ver-iso' }),
+  });
+  assert.equal(relVer.status, 200);
+  assert.equal((await pollCommand(verBox.id, verCmd.cmdId)).exitCode, 0);
+  assert.equal((await pollCommand(routeBox.id, routeCmd.cmdId)).exitCode, undefined);
+  await post('/reading-route/release', { sandboxId: routeBox.id });
+  assert.equal((await pollCommand(routeBox.id, routeCmd.cmdId)).exitCode, 0);
+
+  // 2. Single sandbox carrying BOTH holds stays pending until both are released (regardless of order).
+  await post('/reading-hold', { versionId: 'ver-both' });
+  await post('/reading-route/hold', { name: 'job-both' });
+  const bothBox = await post('/api/sandbox', { labels: { 'futureagi.agent_version': 'ver-both' } });
+  const bothForm = new FormData();
+  bothForm.append('files[0].path', '/work/job.json');
+  bothForm.append('files[0].file', new Blob([JSON.stringify({ metadata: { name: 'job-both' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${bothBox.id}/files/bulk-upload`, { method: 'POST', body: bothForm });
+  await post(`/toolbox/${bothBox.id}/process/session`, { sessionId: 'agent-reading' });
+  const bothCmd = await post(`/toolbox/${bothBox.id}/process/session/agent-reading/exec`, { command: 'read' });
+
+  assert.equal((await pollCommand(bothBox.id, bothCmd.cmdId)).exitCode, undefined);
+  await post('/reading-route/release', { sandboxId: bothBox.id });
+  assert.equal((await pollCommand(bothBox.id, bothCmd.cmdId)).exitCode, undefined);
+
+  const relBoth = await fetch(`${base}/reading-hold`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ versionId: 'ver-both' }),
+  });
+  assert.equal(relBoth.status, 200);
+  assert.equal((await pollCommand(bothBox.id, bothCmd.cmdId)).exitCode, 0);
+  assert.ok(routeDeletes.includes(routeBox.id));
+  assert.ok(routeDeletes.includes(bothBox.id));
+});
