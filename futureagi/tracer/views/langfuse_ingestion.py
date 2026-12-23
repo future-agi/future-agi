@@ -15,6 +15,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiDetailErrorResponseSerializer
 from tracer.models.project import Project
+from tracer.models.trace import Trace
 from tracer.serializers.langfuse_ingestion import (
     LangfuseIngestionRequestSerializer,
     LangfuseIngestionResponseSerializer,
@@ -303,6 +304,32 @@ class LangfuseIngestionView(APIView):
         return Response({"successes": successes, "errors": errors}, status=207)
 
 
+def _existing_trace_projects(
+    external_ids: list[str], org, workspace
+) -> dict[str, Project]:
+    """Map already-ingested Langfuse external trace ids to their existing
+    observe project within the same org/workspace so in-flight trace updates
+    stay with their original project even if a newer observe project is created.
+    """
+    if not workspace or not external_ids:
+        return {}
+    projects: dict[str, Project] = {}
+    existing_traces = (
+        Trace.no_workspace_objects.filter(
+            external_id__in=external_ids,
+            project__organization=org,
+            project__workspace=workspace,
+            project__trace_type="observe",
+            project__deleted=False,
+        )
+        .select_related("project")
+        .order_by("created_at")
+    )
+    for existing in existing_traces:
+        projects.setdefault(existing.external_id, existing.project)
+    return projects
+
+
 def _process_traces(
     trace_bodies,
     observation_bodies,
@@ -318,21 +345,23 @@ def _process_traces(
     refused collisions and 500 for persistence failures instead of silent 201s.
     """
     failed_trace_ids: set[str] = set()
-    project = _resolve_project(org, workspace, workspace_id, user)
-    if not project:
+    default_project = _resolve_project(org, workspace, workspace_id, user)
+    if not default_project:
         logger.error("langfuse_ingestion_no_project", org_id=str(org.id))
         return set(), set(trace_bodies.keys())
 
-    project_id = str(project.id)
+    existing_projects = _existing_trace_projects(
+        list(trace_bodies.keys()), org, workspace
+    )
 
     logger.info(
         "langfuse_ingestion_start",
-        project_id=project_id,
-        project_name=project.name,
+        project_id=str(default_project.id),
+        project_name=default_project.name,
         trace_count=len(trace_bodies),
     )
 
-    assembled_traces: list[dict] = []
+    assembled_by_project: dict[Any, tuple[Project, list[dict]]] = {}
     for langfuse_trace_id, trace_body in trace_bodies.items():
         try:
             # Merge create + update events for the same observation ID so
@@ -340,8 +369,10 @@ def _process_traces(
             merged_obs = _merge_observation_events(
                 observation_bodies.get(langfuse_trace_id, [])
             )
-
-            assembled_traces.append(
+            target_project = existing_projects.get(langfuse_trace_id) or default_project
+            if target_project.pk not in assembled_by_project:
+                assembled_by_project[target_project.pk] = (target_project, [])
+            assembled_by_project[target_project.pk][1].append(
                 {
                     "id": trace_body["id"],
                     "name": trace_body.get("name"),
@@ -365,23 +396,39 @@ def _process_traces(
     # Redact every trace before the first one is stored: a scrub failure raises
     # PIIScrubError and the request stores nothing.
     refused: set[str] = set()
-    assembled_traces = redact_langfuse_traces(
-        assembled_traces,
-        project.pk,
-        redact=langfuse_pii_redaction_enabled(project),
-        refused=refused,
-    )
+    redacted_pairs: list[tuple[Project, dict]] = []
+    for target_project, project_traces in assembled_by_project.values():
+        redacted = redact_langfuse_traces(
+            project_traces,
+            target_project.pk,
+            redact=langfuse_pii_redaction_enabled(target_project),
+            refused=refused,
+        )
+        for assembled in redacted:
+            redacted_pairs.append((target_project, assembled))
 
-    for assembled in assembled_traces:
+    for target_project, assembled in redacted_pairs:
         try:
-            upsert_langfuse_trace(
+            result = upsert_langfuse_trace(
                 assembled_trace=assembled,
                 transformer=_transformer,
-                project_id=project_id,
+                project_id=str(target_project.id),
                 org=org,
                 workspace=workspace,
                 org_id=org.id,
             )
+            if isinstance(result, tuple) and result[0] is None:
+                is_deleted_trace = (
+                    Trace.all_objects.using("default")
+                    .filter(
+                        project_id=target_project.id,
+                        external_id=assembled["id"],
+                        deleted=True,
+                    )
+                    .exists()
+                )
+                if not is_deleted_trace:
+                    failed_trace_ids.add(assembled["id"])
         except (OperationalError, InterfaceError):
             raise
         except Exception as exc:  # noqa: BLE001 - per-trace boundary, value-free log
