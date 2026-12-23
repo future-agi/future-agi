@@ -64,8 +64,8 @@ match the new ones.
   `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
   `credential_type` and `attempt_count` after the columns it had.
 - Each custom property your organization declared is a `metadata.<name>` column
-  at the end of the CSV file, and a field of the `metadata` object on each JSON
-  line. Metadata you did not declare as a custom property is not in the file.
+  at the end of the CSV file, and a field of the `metadata` object of each JSON
+  row. Metadata you did not declare as a custom property is not in the file.
 - `api_key_name` is the name the key had when the request was made. It is empty
   where the gateway recorded none, as for a refused tool call; `api_key_id` is
   still there.
@@ -725,6 +725,25 @@ one query. **What to do:** choose a shorter time range, or set
 `AGENTCC_READ_QUERY_TIMEOUT_SECONDS` on the backend. `0` switches the limit off.
 
 Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
+
+### Logs: Export > JSON is one JSON array, and a cut tool error shows that it is cut
+
+- `GET /agentcc/request-logs/export/?export_format=json` answers one JSON array,
+  as `application/json`. Before, `agentcc-logs.json` held one object on each
+  line, which a JSON reader refuses. This does not change the fields of a
+  row. The rows are still streamed. If the export stops before the end, the array stays open,
+  so a JSON reader refuses the file.
+- The export of MCP tool calls keeps one object on each line, and its file name
+  now says so: `mcp-tool-calls.ndjson`, before `mcp-tool-calls.json`.
+- A tool call's error message longer than 512 characters now ends with "…". It
+  still fits in 512 characters. Before, the cut had no sign. Calls that are
+  already stored keep their text.
+
+**Who notices:** a script that reads the JSON export line by line. **What to
+do:** parse the whole answer as one array. With `jq`, read `.[]`.
+
+Proof: `test_export_json`, `test_agentcc_export_json_streams_one_array`,
+`TestErrorMessageScrubbedAndCut`, `test_oversized_fields_clamp_or_drop_and_model_str`.
 
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
