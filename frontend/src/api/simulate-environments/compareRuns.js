@@ -287,7 +287,7 @@ export function useCompareRuns(envId, runIds, opts) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId) && runIds.length >= 2;
   const runIdSet = new Set(runIds.map(String));
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -302,14 +302,19 @@ export function useCompareRuns(envId, runIds, opts) {
 
   return useQuery({
     ...compareRunsQueryOptions(envId, runIds, opts),
-    refetchInterval: (queryState) =>
-      fallbackRefetchInterval(queryState, {
-        active:
-          queryState.state.status !== "error" &&
-          (queryState.state.data?.runs ?? []).some(
-            (run) => run?.summary?.scoring?.pending > 0,
-          ),
+    refetchInterval: (queryState) => {
+      const active =
+        queryState.state.status !== "error" &&
+        (queryState.state.data?.runs ?? []).some(
+          (run) => run?.summary?.scoring?.pending > 0,
+        );
+      // With the socket up too: scoring that the server's sweep closes on a
+      // finished run sends no event.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
-      }),
+      });
+    },
   });
 }

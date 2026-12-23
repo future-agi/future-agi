@@ -310,6 +310,7 @@ from simulate.services.hosted_harness import (
     VersionPicks,
     effective_max_executions_per_run,
 )
+from simulate.services.run_limit_unit import refuse_budget_from_outdated_page
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
@@ -2936,6 +2937,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None or identifier is None:
             return self._not_found()
         body = dict(request.validated_data)
+        refuse_budget_from_outdated_page(request, body["budget_credits"])
         case_ids = [str(one) for one in body.pop("case_ids")]
         if body.pop("notify_me", False):
             body["notify_user_ids"] = [str(request.user.id)]

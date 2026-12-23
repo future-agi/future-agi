@@ -1,7 +1,7 @@
 import { AxiosHeaders } from "axios";
 import { expect, it } from "vitest";
 
-import axiosInstance, { CREDIT_UNIT_HEADER } from "../axios";
+import axiosInstance, { CREDIT_UNIT_HEADER, endpoints } from "../axios";
 
 const send = (config) =>
   axiosInstance.interceptors.request.handlers.find(
@@ -31,6 +31,47 @@ it("names the credit unit with every run limit it sends", async () => {
   ).toBe("usd_1");
 });
 
+// The bodies the Epoch serializers take (futureagi/simulate/serializers/
+// agent_fix.py and evidence_import.py).
+const ID = "7c0f5a3e-1b2d-4e6f-8a9b-0c1d2e3f4a5b";
+const KEPT = { case_ids: [ID], surfaces: ["prompt"], budget_credits: 15 };
+
+it.each([
+  [
+    "a launch from a run",
+    endpoints.agentFixRuns.list(),
+    {
+      source_run_id: ID,
+      target_scenario_keys: ["refund"],
+      surfaces: ["prompt"],
+      budget_credits: 15,
+    },
+  ],
+  [
+    "an extension",
+    endpoints.agentFixRuns.continueRun(ID),
+    { budget_credits: 25 },
+  ],
+  ["a launch from an issue", endpoints.agentFixIssues.run(ID), KEPT],
+  [
+    "a launch from imported evidence",
+    `/simulate/api/harness-environments/${ID}/evidence-imports/${ID}/run-epoch/`,
+    KEPT,
+  ],
+])("names the credit unit with the budget of %s", async (_from, url, data) => {
+  expect(await unitOf({ url, method: "post", data })).toBe("usd_1");
+});
+
+it("names the credit unit with an agent's default budget", async () => {
+  expect(
+    await unitOf({
+      url: endpoints.agentDefinitions.edit(ID),
+      method: "put",
+      data: { epoch_constraints: { budget_credits: 25 } },
+    }),
+  ).toBe("usd_1");
+});
+
 it("adds no header to a request without a limit", async () => {
   expect(
     await unitOf({
@@ -40,4 +81,11 @@ it("adds no header to a request without a limit", async () => {
     }),
   ).toBeFalsy();
   expect(await unitOf({ url: POLICY, method: "get" })).toBeFalsy();
+  expect(
+    await unitOf({
+      url: endpoints.agentFixRuns.continueRun(ID),
+      method: "post",
+      data: { extra_minutes: 60 },
+    }),
+  ).toBeFalsy();
 });

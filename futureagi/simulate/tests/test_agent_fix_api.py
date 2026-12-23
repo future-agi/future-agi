@@ -1279,6 +1279,32 @@ class TestUserApi:
         assert body["request"]["protected_scenario_keys"] == []
         temporal.start.assert_called_once_with(body["id"])
 
+    def test_a_budget_from_a_page_that_counts_old_credits_starts_nothing(
+        self, auth_client, source_run, temporal
+    ):
+        """A browser sends Origin; the current page also names its credit unit."""
+        origin = {"HTTP_ORIGIN": "https://app.example.com"}
+
+        refused = auth_client.post(
+            f"{BASE}/", _launch_body(source_run), format="json", **origin
+        )
+
+        assert refused.status_code == 422, refused.content
+        assert refused.json()["error"] == "fix_budget_page_outdated"
+        assert "Reload the page" in refused.json()["message"]
+        assert not AgentFixRun.no_workspace_objects.exists()
+        temporal.start.assert_not_called()
+
+        started = auth_client.post(
+            f"{BASE}/",
+            _launch_body(source_run),
+            format="json",
+            HTTP_X_FI_CREDIT_UNIT="usd_1",
+            **origin,
+        )
+        assert started.status_code == 201, started.content
+        assert started.json()["request"]["budget_credits"] == 500
+
     def test_protected_cases_reach_the_engine(
         self, auth_client, api_client, source_run
     ):

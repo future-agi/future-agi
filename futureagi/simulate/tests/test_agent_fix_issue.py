@@ -3263,6 +3263,45 @@ class TestApi:
         assert boundaries.dispatch.call_count == 1
         assert boundaries.workflow.call_count == 1
 
+    def test_run_api_refuses_a_budget_from_a_page_that_counts_old_credits(
+        self,
+        auth_client,
+        environment,
+        issue,
+        user,
+        boundaries,
+        django_capture_on_commit_callbacks,
+    ):
+        """A browser sends Origin; the current page also names its credit unit."""
+        job, case = _in_review(environment, issue, user)
+
+        def run(budget_credits, **headers):
+            with _roots({}), django_capture_on_commit_callbacks(execute=True):
+                return auth_client.post(
+                    f"{ISSUES}/{job.id}/run/",
+                    {
+                        "case_ids": [str(case.id)],
+                        "surfaces": ["prompt"],
+                        "budget_credits": budget_credits,
+                    },
+                    format="json",
+                    HTTP_ORIGIN="https://app.example.com",
+                    **headers,
+                )
+
+        refused = run(500)
+        assert refused.status_code == 422, refused.content
+        assert refused.json()["error"] == "fix_budget_page_outdated"
+        assert "Reload the page" in refused.json()["message"]
+        job.refresh_from_db()
+        assert job.baseline_run_id is None
+        boundaries.dispatch.assert_not_called()
+
+        started = run(15, HTTP_X_FI_CREDIT_UNIT="usd_1")
+        assert started.status_code == 202, started.content
+        job.refresh_from_db()
+        assert job.launch["budget_credits"] == 15
+
 
 def test_the_pull_request_links_the_issue(environment, issue, source_run, settings):
     from simulate.services.agent_fix_github import _issue_link

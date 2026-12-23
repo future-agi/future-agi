@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
@@ -320,30 +321,45 @@ describe("useCompareRuns", () => {
     expect(axios.get).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps polling while a run still has calls being scored", async () => {
-    const scoring = (pending) => {
-      const response = compareRunsResponse();
-      response.runs[1].summary.scoring = {
-        ...response.runs[1].summary.scoring,
-        pending,
-      };
-      return response;
-    };
-    axios.get.mockResolvedValue({ data: scoring(1) });
-    const { result, unmount } = renderHook(
-      () => useCompareRuns("env-1", RUN_IDS),
-      { wrapper },
-    );
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    const [query] = client
-      .getQueryCache()
-      .findAll({ queryKey: compareRunsKeyPrefix });
+  // Scoring that the server's sweep closes on a finished run sends no update, so
+  // a connected live socket changes nothing here.
+  it.each([
+    ["down", false],
+    ["connected", true],
+  ])(
+    "keeps polling while a run still has calls being scored, with the live socket %s",
+    async (_, connected) => {
+      const socket = vi
+        .spyOn(epoch, "useEpochSocket")
+        .mockReturnValue({ connected, workspaceConnected: connected });
+      try {
+        const scoring = (pending) => {
+          const response = compareRunsResponse();
+          response.runs[1].summary.scoring = {
+            ...response.runs[1].summary.scoring,
+            pending,
+          };
+          return response;
+        };
+        axios.get.mockResolvedValue({ data: scoring(1) });
+        const { result, unmount } = renderHook(
+          () => useCompareRuns("env-1", RUN_IDS),
+          { wrapper },
+        );
+        await waitFor(() => expect(result.current.isSuccess).toBe(true));
+        const [query] = client
+          .getQueryCache()
+          .findAll({ queryKey: compareRunsKeyPrefix });
 
-    expect(query.options.refetchInterval(query)).toBe(5000);
-    client.setQueryData(query.queryKey, scoring(0));
-    expect(query.options.refetchInterval(query)).toBe(false);
-    unmount();
-  });
+        expect(query.options.refetchInterval(query)).toBe(5000);
+        client.setQueryData(query.queryKey, scoring(0));
+        expect(query.options.refetchInterval(query)).toBe(false);
+        unmount();
+      } finally {
+        socket.mockRestore();
+      }
+    },
+  );
 
   it("stops polling once a refetch fails, though the last data is pending", async () => {
     const response = compareRunsResponse();

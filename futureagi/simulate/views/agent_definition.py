@@ -109,6 +109,7 @@ from simulate.services.provider_profile import (
     profile_digest,
     reads_at_connect,
 )
+from simulate.services.run_limit_unit import refuse_budget_from_outdated_page
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
@@ -1322,6 +1323,11 @@ class EditAgentDefinitionView(APIView):
         """
         try:
             validated = dict(request.validated_data)
+            # A stored default prefills later launches, where nothing can tell its unit.
+            refuse_budget_from_outdated_page(
+                request,
+                (validated.get("epoch_constraints") or {}).get("budget_credits"),
+            )
             project_selection = extract_project_selection(validated, request.data)
             request_org = (
                 getattr(request, "organization", None) or request.user.organization

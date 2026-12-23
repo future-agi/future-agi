@@ -2240,7 +2240,7 @@ def _notify_ask_status(ask_id, status_value: str) -> None:
     if row is None:
         return
     selection = row["selection"] if isinstance(row["selection"], dict) else {}
-    run_ids = selection.get("run_ids") or []
+    run_ids = (selection.get("description") or {}).get("run_ids") or []
     from simulate.utils.websocket_notifications import (
         EnvironmentUpdateResource,
         schedule_environment_update,

@@ -336,7 +336,7 @@ def _simulate_ask_ws_notify(
     if raw or not _should_notify(created, update_fields, _ASK_NOTIFY_FIELDS):
         return
     selection = instance.selection if isinstance(instance.selection, dict) else {}
-    run_ids = selection.get("run_ids") or []
+    run_ids = (selection.get("description") or {}).get("run_ids") or []
     schedule_environment_update(
         organization_id=instance.organization_id,
         workspace_id=instance.workspace_id,

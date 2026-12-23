@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import axios from "src/utils/axios";
 import { MIN_FALLBACK_POLL_MS } from "src/hooks/useEnvironmentStatusSocket";
+import * as epoch from "src/hooks/useEpochSocket";
 import {
   ACTIVE_INDEX_POLL_MS,
   ACTIVE_RUN_POLL_MAX_MS,
@@ -450,6 +451,52 @@ describe("runs filter index incremental polling and backoff", () => {
 
     unmount();
   });
+
+  // One failed call and a move up the queue behind another environment's run send
+  // no update this list takes, so a connected live socket does not end the poll.
+  it.each([
+    ["page rows", useEnvironmentRuns, MIN_FALLBACK_POLL_MS],
+    ["filter index", useRunFilterIndex, ACTIVE_INDEX_POLL_MS],
+  ])(
+    "polls the %s of an active run on a steady beat while the live socket is connected",
+    async (_, useRead, everyMs) => {
+      vi.useFakeTimers();
+      const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+        connected: true,
+        workspaceConnected: true,
+      });
+      try {
+        const env = { id: "env-1", platform: { runTestId: "rt-1" } };
+        const page = (run) => ({
+          data: { count: 1, total_pages: 1, results: [run] },
+        });
+        axios.get
+          .mockReset()
+          .mockResolvedValueOnce(page(rawRun("r-1", "RUNNING")))
+          .mockResolvedValueOnce(page(rawRun("r-1", "RUNNING")))
+          .mockResolvedValue(page(rawRun("r-1", "COMPLETED")));
+        const { unmount } = renderHook(() => useRead(env, null), {
+          wrapper: createWrapper(),
+        });
+        const wait = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+        await wait(100);
+        expect(axios.get).toHaveBeenCalledTimes(1);
+
+        // An unchanged answer does not slow it down.
+        await wait(everyMs);
+        expect(axios.get).toHaveBeenCalledTimes(2);
+        await wait(everyMs);
+        expect(axios.get).toHaveBeenCalledTimes(3);
+
+        // The run ended, so nothing is left to wait for.
+        await wait(everyMs * 6);
+        expect(axios.get).toHaveBeenCalledTimes(3);
+        unmount();
+      } finally {
+        socket.mockRestore();
+      }
+    },
+  );
 
   it("backs off active poll intervals exponentially up to the configured ceiling", () => {
     expect(nextActivePollInterval(0)).toBe(ACTIVE_RUN_POLL_MIN_MS);

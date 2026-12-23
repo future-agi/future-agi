@@ -229,6 +229,44 @@ def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
     assert AgentFixIssueJob.no_workspace_objects.count() == 1
 
 
+def test_run_epoch_over_http_refuses_a_budget_from_a_page_that_counts_old_credits(
+    environment,
+    project,
+    auth_client,
+    boundaries,
+    django_capture_on_commit_callbacks,
+):
+    """A browser sends Origin; the current page also names its credit unit."""
+    made, case = _reviewed(environment, project)
+
+    def run(budget_credits, **headers):
+        with django_capture_on_commit_callbacks(execute=True):
+            return auth_client.post(
+                _route(environment, made, "run-epoch/"),
+                {
+                    "case_ids": [str(case.id)],
+                    "surfaces": ["prompt"],
+                    "budget_credits": budget_credits,
+                },
+                format="json",
+                HTTP_ORIGIN="https://app.example.com",
+                **headers,
+            )
+
+    refused = run(500)
+    assert refused.status_code == 422, refused.content
+    assert refused.json()["error"] == "fix_budget_page_outdated"
+    assert "Reload the page" in refused.json()["message"]
+    assert not AgentFixIssueJob.no_workspace_objects.exists()
+    assert EvidenceImportCase.objects.get(id=case.id).status == "drafted"
+    boundaries.dispatch.assert_not_called()
+
+    started = run(15, HTTP_X_FI_CREDIT_UNIT="usd_1")
+    assert started.status_code == 200, started.content
+    [only] = AgentFixIssueJob.no_workspace_objects.all()
+    assert only.launch["budget_credits"] == 15
+
+
 def test_run_epoch_over_http_without_the_plan_feature_starts_nothing(
     environment,
     project,

@@ -215,7 +215,7 @@ export const harnessJobQuery = (
 export const useHarnessJob = (envId, { enabled } = {}) => {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId) && (enabled ?? true);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) => {
       if (
@@ -239,6 +239,14 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
       refetchInterval: (query) => {
         if (isJobNotFound(query.state.error)) return false;
         const baseMs = jobRefetchInterval(query.state.data);
+        // A waiting build moves up the queue when other jobs leave it, and their
+        // updates never name this one, so it is polled with the socket up too.
+        if (
+          connected &&
+          query.state.data?.status?.capacity_queue?.state ===
+            "waiting_for_capacity"
+        )
+          return baseMs;
         return fallbackRefetchInterval(query, {
           active: baseMs !== false,
           baseMs: baseMs || MIN_FALLBACK_POLL_MS,

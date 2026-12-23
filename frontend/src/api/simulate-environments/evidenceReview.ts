@@ -164,7 +164,7 @@ export function useEvidenceReview(
   const queryClient = useQueryClient();
   const isEnabled = Boolean(enabled && envId && importId);
   const queryKey = evidenceReviewKey(envId, importId);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT &&
@@ -184,11 +184,12 @@ export function useEvidenceReview(
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
+    // Polled with the socket up too: a draft's verdict and an Epoch's launch are
+    // written by background ticks that send this screen no event.
     refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active: reviewMoving(query.state.data as EvidenceReview | undefined),
-        baseMs: REVIEW_POLL_MS,
-      }),
+      reviewMoving(query.state.data as EvidenceReview | undefined)
+        ? REVIEW_POLL_MS
+        : false,
     retry: false,
     meta: { errorHandled: true },
   });

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -11,6 +12,7 @@ const { default: axios } = await import("src/utils/axios");
 const {
   sourceSummaryKey,
   useAcceptSource,
+  useEnvironmentSourceReview,
   useEnvironmentSources,
   usePrepareKbSource,
   usePrepareUploadSource,
@@ -118,5 +120,59 @@ describe("Environment source API", () => {
     expect(client.getQueryState(sourceSummaryKey("env-1")).isInvalidated).toBe(
       true,
     );
+  });
+
+  it("shows an acceptance the server gives back only when it is read, with the live socket connected", async () => {
+    const REVIEW = "0d4c7a9e-1b2f-4c3d-8e5f-6a7b8c9d0e1f";
+    const digest = `sha256:${"ab".repeat(32)}`;
+    // simulate/services/harness_source_reviews.py public_review, for an
+    // environment's review.
+    const review = (state, acceptanceError) => ({
+      id: REVIEW,
+      state,
+      revision: 2,
+      scope: {
+        kind: "environment",
+        id: "1e5d8b0f-2c3a-4d4e-9f60-7b8c9d0e1f20",
+        environment_version_id: "2f6e9c1a-3d4b-4e5f-8a71-8c9d0e1f2a3b",
+        draft: null,
+        suite_version_id: "3a7f0d2b-4e5c-4f60-9b82-9d0e1f2a3b4c",
+        suite_draft: null,
+        target_table: "customers",
+        schema_digest: digest,
+      },
+      draft_digest: digest,
+      preview: { sources: [], diagnostics: [] },
+      receipt: null,
+      expires_at: "2026-12-21T10:00:00Z",
+      acceptance_error: acceptanceError,
+    });
+    vi.useFakeTimers();
+    const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+    try {
+      axios.get
+        .mockResolvedValueOnce({ data: review("accepting", null) })
+        .mockResolvedValue({
+          data: review("ready", "source_acceptance_timed_out"),
+        });
+      const { result, unmount } = renderHook(
+        () => useEnvironmentSourceReview(REVIEW),
+        { wrapper },
+      );
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(result.current.data.state).toBe("accepting");
+
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(result.current.data.state).toBe("ready");
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      socket.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

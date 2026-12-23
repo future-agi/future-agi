@@ -607,6 +607,64 @@ class TestBudgetPreservationAndContinue:
         with pytest.raises(HostedHarnessError):
             continue_fix_run(fix, budget_credits=BUDGET_CREDITS_MAX + 100, user=user)
 
+    @pytest.mark.parametrize(
+        ("state", "taken", "unit"),
+        [
+            (
+                AgentFixRun.State.OUT_OF_BUDGET,
+                {"budget_credits": 25},
+                {"HTTP_X_FI_CREDIT_UNIT": "usd_1"},
+            ),
+            (AgentFixRun.State.OUT_OF_TIME, {"extra_minutes": 60}, {}),
+        ],
+        ids=["current-page", "time-only-from-old-page"],
+    )
+    def test_continue_refuses_a_budget_from_a_page_that_counts_old_credits(
+        self,
+        browser_client,
+        entitled,
+        source_run,
+        user,
+        temporal,
+        any_suite_may_launch,
+        state,
+        taken,
+        unit,
+    ):
+        """A browser sends Origin; the current page also names its credit unit."""
+        fix = _fix_run(source_run, state=state, budget_usd=10.0, created_by=user)
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            spent_usd=Decimal("8.50"), finished_at=timezone.now()
+        )
+
+        def extend(body, **headers):
+            with (
+                patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
+                TestCase.captureOnCommitCallbacks(execute=True),
+            ):
+                return browser_client.post(
+                    f"{BASE}/{fix.id}/continue/",
+                    body,
+                    format="json",
+                    HTTP_ORIGIN="https://app.example.com",
+                    **headers,
+                )
+
+        refused = extend({"budget_credits": 500, "extra_minutes": 60})
+        assert refused.status_code == 422, refused.data
+        assert refused.data["error"] == "fix_budget_page_outdated"
+        assert "Reload the page" in refused.data["message"]
+        fix.refresh_from_db()
+        assert (fix.state, fix.request["budget_usd"]) == (state, 10.0)
+        temporal.start.assert_not_called()
+
+        extended = extend(taken, **unit)
+        assert extended.status_code == 201, extended.data
+        assert extended.data["state"] == AgentFixRun.State.QUEUED
+        assert extended.data["lineage_budget_credits"] == taken.get(
+            "budget_credits", 10
+        )
+
     def test_continue_counts_check_run_spend_and_sets_cumulative_budget(
         self,
         source_run,

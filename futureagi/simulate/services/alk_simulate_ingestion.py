@@ -2830,9 +2830,8 @@ def _reconcile_template_row_attribution(
         else incoming_meta.get("persona") or incoming_meta.get("persona_name")
     )
     # Do not treat a lone chat-engine ``call_metadata.scenario_name`` as
-    # submitted row identity: chat results emit the target scenario name
-    # without persona/situation/ideal_outcome, which must still be refused on
-    # template run tests rather than silently mis-attributed.
+    # submitted row identity: it names the target scenario, not the case, so an
+    # SDK result on a template row is stored below as an unknown case.
     submitted_scenario = (
         payload.get("scenario")
         or incoming_meta.get("scenario")
@@ -2917,7 +2916,9 @@ def _reconcile_template_row_attribution(
         return
 
     if sdk_caller and is_template_row:
-        if not allow_positional:
+        # The public SDK's chat results carry only the scenario name and have no
+        # way to opt in, so the name alone is enough to be stored as unknown.
+        if not (allow_positional or incoming_meta.get("scenario_name")):
             raise ALKSimulateIngestionError(
                 "Target run test uses template scenario rows whose persona, "
                 "scenario, and ideal outcome do not match external ALK results "

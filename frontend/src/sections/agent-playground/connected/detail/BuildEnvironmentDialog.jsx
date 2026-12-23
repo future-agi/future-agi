@@ -430,7 +430,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
   const isPhone = resolvedAgent.source === "phone";
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: Boolean(open && agent.id),
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
@@ -450,6 +450,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     refetchIntervalInBackground: false,
     refetchInterval: (queryState) => {
       const baseMs = pollWhileChecking(queryState);
+      // With the socket up too: when another environment ends its reading of a
+      // version, the update names that environment, not this agent.
+      if (connected && baseMs !== false) return baseMs;
       return fallbackRefetchInterval(queryState, {
         active: baseMs !== false,
         baseMs: baseMs || MIN_FALLBACK_POLL_MS,

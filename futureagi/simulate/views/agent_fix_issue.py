@@ -59,6 +59,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_verify import preview_required_held_back
 from simulate.services.hosted_harness_ingress import _public_base_url
+from simulate.services.run_limit_unit import refuse_budget_from_outdated_page
 from simulate.views.agent_fix import _error_response, _not_found
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import validated_request
@@ -346,6 +347,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         if job is None:
             return _not_found()
         data = request.validated_data
+        refuse_budget_from_outdated_page(request, data["budget_credits"])
         case_ids = [str(one) for one in data["case_ids"]]
         launch = IssueLaunch(
             surfaces=data["surfaces"],

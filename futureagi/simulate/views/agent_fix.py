@@ -118,6 +118,7 @@ from simulate.services.harness_provider import (
 )
 from simulate.services.harness_usage import usage_limit_error
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import refuse_budget_from_outdated_page
 from simulate.services.sandbox_logs import build_epoch_sandbox_logs
 from simulate.views.sandbox_logs import (
     filters_from_request,
@@ -647,6 +648,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         source_run = self._source_run(request, data["source_run_id"])
         if source_run is None:
             return _not_found()
+        refuse_budget_from_outdated_page(request, data["budget_credits"])
         # A coding-agent reader can launch only against scenarios it may read.
         readable = cases_readable(request, source_run.environment)
         target_scenario_keys = data["target_scenario_keys"]
@@ -744,6 +746,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         if fix_run is None:
             return _not_found()
         data = request.validated_data
+        refuse_budget_from_outdated_page(request, data.get("budget_credits"))
         continued = continue_fix_run(
             fix_run,
             budget_credits=data.get("budget_credits"),

@@ -204,7 +204,7 @@ export function useRunDetail(
 ) {
   const queryClient = useQueryClient();
   const summaryEnabled = !!executionId && !callsShown;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: summaryEnabled,
     matches: (event) => runUpdateMatches(event, queryClient, executionId),
     onInvalidate: () => {
@@ -225,14 +225,19 @@ export function useRunDetail(
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     // Like the calls table, a finished run is read again while calls are scoring.
-    refetchInterval: (queryState) =>
-      fallbackRefetchInterval(queryState, {
-        active:
-          ACTIVE_EXECUTION_STATUSES.has(
-            queryState.state.data?.execution?.status,
-          ) || queryState.state.data?.summary?.scoring?.pending > 0,
+    refetchInterval: (queryState) => {
+      const active =
+        ACTIVE_EXECUTION_STATUSES.has(
+          queryState.state.data?.execution?.status,
+        ) || queryState.state.data?.summary?.scoring?.pending > 0;
+      // With the socket up too, as the calls table: not every change to a run
+      // sends an event, and an Epoch's check run sends almost none.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
-      }),
+      });
+    },
     staleTime: 1000 * 60 * 5,
   });
   const execution = query.data?.execution;
@@ -997,7 +1002,7 @@ export function mapCallDetail(raw) {
 export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(enabled && callExecId);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) => {
       if (event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN) {
@@ -1049,13 +1054,17 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
       const liveCall = ["pending", "queued", "ongoing", "analyzing"].includes(
         data?.status?.toLowerCase(),
       );
+      const active =
+        liveCall ||
+        isScoring ||
+        isLocalizing ||
+        data?.csat_status === "pending" ||
+        data?.scoring_status === "pending";
+      // With the socket up too: a call's start, one of its several verdicts and
+      // a CSAT without a score send no event.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
       return fallbackRefetchInterval(queryState, {
-        active:
-          liveCall ||
-          isScoring ||
-          isLocalizing ||
-          data?.csat_status === "pending" ||
-          data?.scoring_status === "pending",
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
       });
     },
@@ -1139,7 +1148,7 @@ export function useCallWorkers(
   attempt = null,
 ) {
   const queryClient = useQueryClient();
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: Boolean(callExecutionId),
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -1198,6 +1207,8 @@ export function useCallWorkers(
     refetchInterval: (queryState) => {
       if (queryState.state.error) return false;
       const waitMs = readAgainDelay(queryState.state.data?.readAgainAt);
+      // With the socket up too: a read that finds no record sends no event.
+      if (connected && waitMs !== false) return waitMs;
       return fallbackRefetchInterval(queryState, {
         active: waitMs !== false,
         baseMs: waitMs || MIN_FALLBACK_POLL_MS,

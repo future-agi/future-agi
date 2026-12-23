@@ -697,7 +697,7 @@ export function useRunCalls(executionId, opts = {}) {
   const wholeRun = countsWholeRun(listOpts);
   const queryOptions = runCallsQueryOptions(executionId, listOpts);
   const isEnabled = !!executionId && enabled;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) => runUpdateMatches(event, queryClient, executionId),
     onInvalidate: () => {
@@ -719,15 +719,17 @@ export function useRunCalls(executionId, opts = {}) {
       const header = wholeRun
         ? queryClient.getQueryData(runSummaryKey(executionId))
         : undefined;
-      return fallbackRefetchInterval(q, {
-        active:
-          isActiveOrScoring(page) ||
-          (header?.requestedAt != null &&
-            page?.requestedAt != null &&
-            header.requestedAt > page.requestedAt &&
-            isActiveOrScoring(header)),
-        baseMs: runCallsPollBaseMs(page, header),
-      });
+      const active =
+        isActiveOrScoring(page) ||
+        (header?.requestedAt != null &&
+          page?.requestedAt != null &&
+          header.requestedAt > page.requestedAt &&
+          isActiveOrScoring(header));
+      const baseMs = runCallsPollBaseMs(page, header);
+      // Polled with the socket up too: a call's own start, scoring closed by
+      // the server's sweep, and an Epoch's check run send no event.
+      if (connected && active) return baseMs;
+      return fallbackRefetchInterval(q, { active, baseMs });
     },
   });
 

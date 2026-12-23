@@ -2,6 +2,8 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import type { RunCostDetailApi } from "src/generated/api-contracts/api.schemas";
+import * as epoch from "src/hooks/useEpochSocket";
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
@@ -22,7 +24,11 @@ vi.mock("src/utils/axios", async (orig) => {
 import { getRunPlan, runPlanKey } from "../versions";
 import { runHarnessEnvironment } from "../harnessEnvironments";
 import { useResumeRun } from "../rerunScenarios";
-import { formatCostQuantity, formatCostRate } from "../runCost";
+import {
+  formatCostQuantity,
+  formatCostRate,
+  useRunCostDetail,
+} from "../runCost";
 import {
   getSimulationRunPolicy,
   updateSimulationRunPolicy,
@@ -119,5 +125,88 @@ describe("run budgets API helpers", () => {
     expect(formatCostRate(0.0004, "tokens")).toBe("400 / 1M tokens");
     expect(formatCostRate(8, "minutes")).toBe("8 / min");
     expect(waitFor).toBeDefined();
+  });
+
+  it("reads a run's cost until it is final, with the live socket connected", async () => {
+    const JOB = "0d4c7a9e-1b2f-4c3d-8e5f-6a7b8c9d0e1f";
+    // RunCostDetailSerializer (simulate/serializers/harness_job.py). Usage
+    // reported during a run sends no update, nor does an Epoch's check run.
+    const cost = (
+      state: RunCostDetailApi["state"],
+      credits: number,
+    ): RunCostDetailApi => ({
+      credits,
+      basis: "list_rate",
+      state,
+      max_credits: null,
+      limit_reached_at: null,
+      stopped_by: null,
+      not_started: 0,
+      final_credits: state === "final" ? credits : null,
+      cost_final_at: state === "final" ? "2026-12-20T10:05:00Z" : null,
+      cost_adjusted_at: null,
+      late_usage_credits: null,
+      reason: null,
+      by_action: [
+        {
+          action: "simulation",
+          quantity: 1000,
+          unit: "tokens",
+          rate_credits: 0.0004,
+          credits,
+        },
+        {
+          action: "evaluations",
+          quantity: null,
+          unit: null,
+          rate_credits: null,
+          credits: 0,
+        },
+      ],
+      not_in_total: [
+        { item: "not_started", count: 0 },
+        { item: "platform_failure", count: 0 },
+      ],
+      uncounted: ["error_localizer", "eval_only_reruns"],
+    });
+    // The two parts of the job this read uses.
+    const job = (detail: RunCostDetailApi) => ({
+      data: { job: { job_id: JOB }, cost: detail },
+    });
+    vi.useFakeTimers();
+    const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+    try {
+      mockGet
+        .mockResolvedValueOnce(job(cost("running", 0.2)))
+        .mockResolvedValueOnce(job(cost("provisional", 0.4)))
+        .mockResolvedValue(job(cost("final", 0.4)));
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const { result, unmount } = renderHook(
+        () => useRunCostDetail("exec-1", { harnessJobId: JOB }),
+        {
+          wrapper: ({ children }: { children: React.ReactNode }) =>
+            React.createElement(QueryClientProvider, { client }, children),
+        },
+      );
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(result.current.data?.credits).toBe(0.2);
+
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(result.current.data?.state).toBe("provisional");
+
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(result.current.data?.state).toBe("final");
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(mockGet).toHaveBeenCalledTimes(3);
+      unmount();
+    } finally {
+      socket.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

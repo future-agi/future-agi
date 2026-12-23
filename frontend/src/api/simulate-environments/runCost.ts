@@ -221,7 +221,7 @@ export function useRunCostDetail(
 
   const queryClient = useQueryClient();
   const isEnabled = Boolean(executionId) && enabled;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -254,6 +254,9 @@ export function useRunCostDetail(
       const state = query.state.data?.state;
       const active =
         enabled && (live || state === "running" || state === "provisional");
+      // With the socket up too: usage reported during a run sends no event, nor
+      // does the final cost of an Epoch's check run.
+      if (connected && active) return COST_POLL_MS;
       return fallbackRefetchInterval(query, {
         active,
         baseMs: COST_POLL_MS,

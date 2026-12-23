@@ -51,7 +51,7 @@ export const versionNotReadyText = (version) => {
    page at a time, newest first, so pages are read until the active one is found. */
 export function useAdaptedVersion(agentId) {
   const queryClient = useContext(QueryClientContext);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: Boolean(agentId),
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
@@ -75,11 +75,16 @@ export function useAdaptedVersion(agentId) {
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (queryState) =>
-      fallbackRefetchInterval(queryState, {
-        active: anyVersionPending(queryState.state.data),
+    refetchInterval: (queryState) => {
+      const active = anyVersionPending(queryState.state.data);
+      // With the socket up too: when another environment ends its reading of the
+      // version, the update names that environment, not this agent.
+      if (connected && active) return VERSION_CHECK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
         baseMs: VERSION_CHECK_POLL_MS,
-      }),
+      });
+    },
   });
   const rows = useMemo(
     () => (data?.pages || []).flatMap((p) => p?.results || []),

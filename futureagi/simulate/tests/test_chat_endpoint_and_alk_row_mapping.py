@@ -172,12 +172,18 @@ class TestAlkTemplateRowAttribution:
             },
         )
 
-    def test_refuses_sdk_result_without_identity_on_template_run_test(self):
+    @pytest.mark.parametrize(
+        "call_metadata",
+        [{}, {"scenario_name": ""}, {"scenario_name": None}, {"engine": "livekit"}],
+    )
+    def test_refuses_sdk_result_without_identity_on_template_run_test(
+        self, call_metadata
+    ):
         call = self._make_template_call(origin="template")
         with pytest.raises(ALKSimulateIngestionError) as exc_info:
             _reconcile_template_row_attribution(
                 call,
-                {"status": "completed", "call_metadata": {}},
+                {"status": "completed", "call_metadata": call_metadata},
                 sdk_caller=True,
             )
         assert "provision" in str(exc_info.value).lower()
@@ -248,8 +254,10 @@ def test_call_read_serializers_expose_persona_attribution():
     assert ser.get_persona_attribution(call_empty) is None
 
 
-def test_chat_sink_lone_scenario_name_still_refused_on_template_run_test():
-    """Real chat sink emits call_metadata.scenario_name without persona/outcome; must still refuse with 400."""
+@pytest.mark.parametrize("sdk_caller", [True, False])
+def test_chat_sink_lone_scenario_name_is_stored_on_template_run_test(sdk_caller):
+    """Real chat sink emits call_metadata.scenario_name without persona/outcome: an
+    SDK result is stored as an unknown case, our own runner's keeps its row."""
     call = SimpleNamespace(
         row_id="row-template-1",
         test_execution=SimpleNamespace(execution_metadata={}),
@@ -265,15 +273,33 @@ def test_chat_sink_lone_scenario_name_still_refused_on_template_run_test():
             },
         },
     )
-    with pytest.raises(ALKSimulateIngestionError):
-        _reconcile_template_row_attribution(
-            call,
-            {
-                "status": "completed",
-                "call_metadata": {"scenario_name": "R37 Banking"},
+    template_row = dict(call.call_metadata["row_data"])
+    _reconcile_template_row_attribution(
+        call,
+        {
+            "status": "completed",
+            "call_metadata": {
+                "engine": "local_text",
+                "scenario_name": "R37 Banking",
+                "turn_count": 2,
+                "stop_reason": "max_turns",
             },
-            sdk_caller=True,
-        )
+        },
+        sdk_caller=sdk_caller,
+    )
+    meta = call.call_metadata
+    if not sdk_caller:
+        assert call.row_id == meta["row_id"] == "row-template-1"
+        assert meta["row_data"] == template_row
+        assert "persona_attribution" not in meta
+        return
+    assert meta["persona_attribution"] == "unknown"
+    assert meta["persona_name"] == "Unknown persona"
+    assert meta["row_data"] == {"persona": "Unknown persona"}
+    assert meta["template_row_data_replaced"] == template_row
+    assert meta["template_row_id_replaced"] == "row-template-1"
+    assert "row_id" not in meta
+    assert call.row_id is None
 
 
 def test_reconciled_call_detaches_template_row_id_and_blocks_serializer_leak():
@@ -438,7 +464,7 @@ def test_call_execution_key_falls_back_to_template_row_id_replaced():
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.django_db
-@pytest.mark.parametrize("mode", ["mapped", "unknown"])
+@pytest.mark.parametrize("mode", ["mapped", "unknown", "scenario_name"])
 def test_paged_batch_advances_after_template_reconcile(
     mode, user, organization, workspace
 ):
@@ -610,6 +636,12 @@ def test_paged_batch_advances_after_template_reconcile(
                         "ideal_outcome": f"Confirm hotel refund {case_num}",
                     }
                 )
+            elif mode == "scenario_name":
+                # All that the public SDK's chat result sink says about the case.
+                base["call_metadata"] = {
+                    "template_row_id_replaced": "spoofed-row-id",
+                    "scenario_name": "R37 Banking",
+                }
             else:
                 base["allow_positional_mapping"] = True
             return base
@@ -622,7 +654,9 @@ def test_paged_batch_advances_after_template_reconcile(
         assert res_1.status_code == 200, res_1.content
         call_1.refresh_from_db()
         assert call_1.row_id is None
-        assert call_1.call_metadata["persona_attribution"] == mode
+        assert call_1.call_metadata["persona_attribution"] == (
+            "mapped" if mode == "mapped" else "unknown"
+        )
         assert call_1.call_metadata["template_row_id_replaced"] == str(rows[0].id)
         assert "row_id" not in call_1.call_metadata
 

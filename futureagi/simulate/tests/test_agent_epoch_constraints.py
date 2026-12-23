@@ -238,6 +238,35 @@ class TestAgentConstraintsApi:
         )
         assert bad_path.status_code == 400
 
+    def test_a_budget_from_a_page_that_counts_old_credits_is_not_saved(
+        self, auth_client, environment
+    ):
+        """A browser sends Origin; the current page also names its credit unit."""
+        agent = _agent_of(environment)
+
+        def save(constraints, **headers):
+            return auth_client.put(
+                f"{AGENTS}/{agent.id}/edit/",
+                {"epoch_constraints": constraints},
+                format="json",
+                HTTP_ORIGIN="https://app.example.com",
+                **headers,
+            )
+
+        refused = save({"budget_credits": 500})
+        assert refused.status_code == 422, refused.content
+        assert refused.json()["code"] == "fix_budget_page_outdated"
+        assert "Reload the page" in refused.json()["message"]
+        agent.refresh_from_db()
+        assert stored_epoch_constraints(agent) is None
+
+        # Another setting, a reset, and the current page's budget still save.
+        assert save({"surfaces": ["prompt"]}).status_code == 200
+        assert save(None).status_code == 200
+        saved = save({"budget_credits": 25}, HTTP_X_FI_CREDIT_UNIT="usd_1")
+        assert saved.status_code == 200, saved.content
+        assert saved.json()["agent"]["epoch_constraints"]["budget_credits"] == 25
+
     def test_must_pass_summary_counts_suite_members(self, auth_client, environment):
         agent = _agent_of(environment)
         member = HarnessSuiteMember.no_workspace_objects.filter(

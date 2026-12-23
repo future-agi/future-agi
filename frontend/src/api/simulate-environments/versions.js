@@ -1204,7 +1204,7 @@ export const toNudges = (data) => {
 export function useNudges(envId, { enabled = true } = {}) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId) && enabled;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
@@ -1227,13 +1227,15 @@ export function useNudges(envId, { enabled = true } = {}) {
     retry: retryUnlessNotFound,
     refetchInterval: (query) => {
       if (errorStatus(query.state.error) === 404) return false;
-      const hasActive =
-        Array.isArray(query.state.data) &&
-        query.state.data.some((item) => NUDGE_ACTIVE_STATES.has(item?.state));
-      return fallbackRefetchInterval(query, {
-        active: true,
-        baseMs: hasActive ? NUDGE_ACTIVE_POLL_MS : NUDGE_POLL_MS,
-      });
+      const states = Array.isArray(query.state.data)
+        ? query.state.data.map((item) => item?.state)
+        : [];
+      const hasActive = states.some((state) => NUDGE_ACTIVE_STATES.has(state));
+      const baseMs = hasActive ? NUDGE_ACTIVE_POLL_MS : NUDGE_POLL_MS;
+      // An open card is polled with the socket up too: its facts change with no
+      // update, and a chat question that holds a queued rebuild sends none here.
+      if (connected && (hasActive || states.includes("pending"))) return baseMs;
+      return fallbackRefetchInterval(query, { active: true, baseMs });
     },
     meta: { errorHandled: true },
   });

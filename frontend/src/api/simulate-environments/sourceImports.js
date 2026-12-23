@@ -78,7 +78,7 @@ export function useActiveEnvironmentSourceReview(envId) {
 export function useEnvironmentSourceReview(reviewId) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(reviewId);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW &&
@@ -103,12 +103,17 @@ export function useEnvironmentSourceReview(reviewId) {
     refetchOnMount: (query) => (query.state.status === "error" ? false : "always"),
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active: ["reading", "accepting"].includes(query.state.data?.state),
+    refetchInterval: (query) => {
+      const active = ["reading", "accepting"].includes(query.state.data?.state);
+      // With the socket up too: the server gives back a review whose worker was
+      // lost only when it is read.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(query, {
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
         signature: `${query.state.data?.state ?? ""}|${query.state.data?.updated_at ?? ""}`,
-      }),
+      });
+    },
   });
 }
 
