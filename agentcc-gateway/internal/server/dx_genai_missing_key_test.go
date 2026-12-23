@@ -14,7 +14,7 @@ import (
 func TestDXGenAIMissingKeyNamesTheGoogleKeyForms(t *testing.T) {
 	g := newManagedTestGateway(t, managedOptIn())
 	const (
-		genaiMissing = `{"error":{"code":401,"message":"No API key was sent. Send your gateway API key as \"Authorization: Bearer sk-agentcc-...\", in the x-goog-api-key header or in the key query parameter; create one on the Gateway API Keys page.","status":"UNAUTHENTICATED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"agentcc-gateway","reason":"invalid_api_key"}]}}`
+		genaiMissing = `{"error":{"code":401,"message":"No API key was sent. Send your gateway API key as \"Authorization: Bearer sk-agentcc-...\", in the x-goog-api-key header or in the key query parameter; create one on the Gateway API Keys page.","status":"UNAUTHENTICATED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"agentcc-gateway","metadata":{"reason":"missing_api_key"},"reason":"invalid_api_key"}]}}`
 		v1Missing    = `{"error":{"message":"No API key was sent. Send your gateway API key as \"Authorization: Bearer sk-agentcc-...\" (or in the x-api-key header); create one on the Gateway API Keys page.","type":"authentication_error","param":null,"code":"invalid_api_key","metadata":{"reason":"missing_api_key"}}}`
 		genaiBody    = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 	)

@@ -1128,7 +1128,9 @@ def test_property_value_reader_refuses_evidence_keys_at_its_page_limit(key):
     limit = PROPERTY_CATALOG_VALUE_MAX_PAGE_SIZE
 
     def read(property_key, page_size, executor):
-        reader = PropertyCatalogValueReader(executor, catalog_database="test_index")
+        reader = PropertyCatalogValueReader(
+            executor, catalog_database="test_index", trace_execute=lambda *_: []
+        )
         query = {"property_id": "custom_attribute:" + property_key, "source": "traces"}
         return reader.read_page(scope=SCOPE, query=query, page_size=page_size)
 

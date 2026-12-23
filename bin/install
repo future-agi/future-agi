@@ -370,6 +370,16 @@ if [[ ! -f .env.example ]]; then
   die ".env.example missing — are you running this from the repo root?"
 fi
 
+if [[ -d .env && ! -L .env ]]; then
+  die ".env is a directory, not a file; remove or rename it and re-run ./bin/install"
+fi
+if [[ -L .env && ! -e .env ]]; then
+  die ".env is a broken symlink; remove or fix it and re-run ./bin/install"
+fi
+if [[ -L .env && -d .env ]]; then
+  die ".env points to a directory, not a file; remove or fix it and re-run ./bin/install"
+fi
+
 if [[ ! -f .env ]]; then
   (umask 077; cp .env.example .env)
   ok "Created .env from .env.example"
@@ -387,10 +397,23 @@ else
       || die "FUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env (the line above says why)."
   fi
   # Keep secrets private during merging and after atomic replacement. mktemp
-  # also avoids following a pre-existing .env.tmp symlink.
+  # also avoids following a pre-existing .env.tmp symlink, and the INT/TERM/HUP
+  # trap removes the temporary file if the merge is interrupted.
+  env_tmp=""
+  _cleanup_env_tmp() {
+    local sig="${1:-TERM}"
+    [[ -n "${env_tmp:-}" ]] && rm -f -- "$env_tmp"
+    trap - INT TERM HUP
+    kill -s "$sig" "$$"
+  }
+  trap '_cleanup_env_tmp INT' INT
+  trap '_cleanup_env_tmp TERM' TERM
+  trap '_cleanup_env_tmp HUP' HUP
   env_tmp=$(mktemp .env.tmp.XXXXXX)
   if ! env_with_example_keys > "$env_tmp"; then
     rm -f -- "$env_tmp"
+    env_tmp=""
+    trap - INT TERM HUP
     die "Could not merge .env.example; existing .env preserved"
   fi
   # cmp exits 1 when the files differ and 2 when it cannot read one of them,
@@ -400,15 +423,21 @@ else
   cmp -s -- "$env_tmp" .env || env_cmp=$?
   if (( env_cmp > 1 )); then
     rm -f -- "$env_tmp"
+    env_tmp=""
+    trap - INT TERM HUP
     die "Could not compare .env with the merged copy; existing .env preserved"
   elif (( env_cmp == 0 )); then
-    # Equal bytes, but the private copy still replaces .env (the rename never
-    # follows a symlink), so a .env that was readable by others is private
-    # again after any run.
+    # Equal bytes, but the private copy still replaces .env (mv never follows
+    # a symlink): a .env that was readable by others becomes mode 0600, and a
+    # symlinked .env is replaced with a private regular file.
     mv -- "$env_tmp" .env
+    env_tmp=""
+    trap - INT TERM HUP
     ok ".env already exists (existing values preserved)"
   else
     mv -- "$env_tmp" .env
+    env_tmp=""
+    trap - INT TERM HUP
     if (( ENV_EXAMPLE_ADDED > 0 )); then
       ok ".env exists — added ${ENV_EXAMPLE_ADDED} new key(s) from .env.example"
     else
@@ -1955,13 +1984,15 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
   fi
   ch_pass=$(env_value CH_PASSWORD "")
   ch_base_args=(clickhouse-client)
+  # Empty when CH_PASSWORD is, so expand it as ${a[@]+"${a[@]}"}: with `set -u`,
+  # bash before 4.4 (macOS has 3.2) fails on "${a[@]}" of an empty array.
   ch_env_args=()
   if [[ -n "$ch_pass" ]]; then
     ch_env_args=(-e "CLICKHOUSE_PASSWORD=${ch_pass}")
   fi
   ch_user_exists() {
     local count=""
-    count=$($DC exec -T "${ch_env_args[@]}" clickhouse "${ch_base_args[@]}" \
+    count=$($DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" \
       --param_u "$sql_wb_user" \
       --query "SELECT count() FROM system.users WHERE name = {u:String}" 2>/dev/null | tr -d '[:space:]' || true)
     [[ "$count" =~ ^[1-9][0-9]*$ ]]
@@ -1981,7 +2012,7 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
       emit && /;$/ { print }
     ')
     if (( sql_ddl_rc == 0 )) && [[ -n "$sql_ddl" ]]; then
-      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T "${ch_env_args[@]}" clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
+      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
         if ch_user_exists; then
           ok "Provisioned ClickHouse SQL Workbench principal ($sql_wb_user)"
         else

@@ -8761,6 +8761,8 @@ export interface OrgConfigBulkResponseApi {
   result: OrgConfigBulkResponseApiResult;
   /** Orgs with an active config that could not be built. The gateway keeps their last good config instead of dropping them. */
   unbuilt_org_ids: string[];
+  /** The after_id of the next page. Sent only with limit, while more orgs remain. */
+  next_after_id?: string;
 }
 
 export type AgentccProviderCredentialApiModelsList = { [key: string]: unknown };
@@ -9655,6 +9657,8 @@ export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
   orgs: SpendSummaryResultApiOrgs;
+  /** Sent when page_size is set. Empty on the last page. */
+  next_cursor?: string;
 }
 
 export interface SpendSummaryResponseApi {
@@ -22155,12 +22159,29 @@ export interface UserEvalUpdateRequestApi {
   pinned_version_id?: string;
 }
 
+export interface DatasetDetailsResultApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  tags: string[];
+}
+
+export interface DatasetDetailsResponseApi {
+  status: boolean;
+  result: DatasetDetailsResultApi;
+}
+
 export type DatasetBehaviorRequestApiColumnConfig = { [key: string]: unknown };
 
 export type DatasetBehaviorRequestApiDatasetConfig = { [key: string]: unknown };
 
 export interface DatasetBehaviorRequestApi {
   dataset_name?: string;
+  /** @maxLength 500 */
+  description?: string;
+  /** @maxItems 20 */
+  tags?: string[];
   column_order?: string[];
   column_config?: DatasetBehaviorRequestApiColumnConfig;
   dataset_config?: DatasetBehaviorRequestApiDatasetConfig;
@@ -49461,6 +49482,8 @@ export interface HarnessEnvironmentListResponseApi {
   current_page: number;
   results: HarnessEnvironmentApi[];
   status_counts: HarnessEnvironmentStatusCountsApi;
+  /** Every environment the list shows, before search and filters. */
+  listed_total: number;
 }
 
 export interface HarnessNamedSuiteMemberRevisionApi {
@@ -70594,6 +70617,7 @@ export const DeploymentRegistrationApiDeploymentType = {
   docker: "docker",
   kubernetes: "kubernetes",
   bare_metal: "bare_metal",
+  ci: "ci",
 } as const;
 
 export interface TelemetryUserApi {
@@ -97249,6 +97273,19 @@ export type AgentccOrgConfigsActive200 = {
   results: AgentccOrgConfigApi[];
 };
 
+export type AgentccOrgConfigsBulkListParams = {
+  /**
+   * Most orgs to return in one page. Without it, every org is returned in one answer.
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * Return the orgs after this org id: the next_after_id of the page before. Needs limit.
+   */
+  after_id?: string;
+};
+
 export type AgentccProviderCredentialsListParams = {
   /**
    * A page number within the paginated result set.
@@ -97668,6 +97705,20 @@ export const AgentccSiemDeliveriesListStatus = {
 
 export type AgentccSpendSummaryListParams = {
   period?: AgentccSpendSummaryListPeriod;
+  /**
+   * Answer for this organization only. orgs is empty when it has no spend.
+   */
+  org_id?: string;
+  /**
+   * The most organizations in one answer. Without it, one answer has all of them.
+   * @minimum 1
+   * @maximum 1000
+   */
+  page_size?: number;
+  /**
+   * next_cursor of the previous page. Needs page_size.
+   */
+  cursor?: string;
 };
 
 export type AgentccSpendSummaryListPeriod =
@@ -98223,6 +98274,32 @@ export type ModelHubDatasetOptimizationList200 = {
 };
 
 export type ModelHubDatasetAnnotationSummaryListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetEvalStatsListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetRunPromptStatsListParams = {
   /**
    * Comma-separated split ids. Only rows in these splits are summarized.
    * @minLength 1
@@ -102684,6 +102761,10 @@ export type SimulateAgentDefinitionsListParams = {
   observe?: SimulateAgentDefinitionsListObserveItem[];
   agent_definition_id?: string;
   /**
+   * options: only each agent's id and agent_name, for a picker.
+   */
+  view?: SimulateAgentDefinitionsListView;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -102729,6 +102810,13 @@ export type SimulateAgentDefinitionsListObserveItem =
 export const SimulateAgentDefinitionsListObserveItem = {
   linked: "linked",
   not_linked: "not_linked",
+} as const;
+
+export type SimulateAgentDefinitionsListView =
+  (typeof SimulateAgentDefinitionsListView)[keyof typeof SimulateAgentDefinitionsListView];
+
+export const SimulateAgentDefinitionsListView = {
+  options: "options",
 } as const;
 
 export type SimulateAgentDefinitionsBuildPreflightListParams = {
