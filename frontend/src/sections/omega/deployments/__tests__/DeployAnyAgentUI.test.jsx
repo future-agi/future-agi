@@ -209,4 +209,54 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     );
     expect(api.invokeEndpoint).toHaveBeenCalledTimes(1);
   });
+
+  it("renders a customer-safe notice and disables canary controls on HTTP 501 promote", async () => {
+    const err501 = Object.assign(
+      new Error("Canary promotion is not enabled on this runtime."),
+      { status: 501 },
+    );
+    const api = {
+      canaryPromote: vi.fn().mockRejectedValue(err501),
+      canaryRollback: vi.fn(),
+    };
+
+    render(
+      <DeploymentsApiProvider api={api}>
+        <CanaryDeckBar deployment={sampleDeployment} />
+      </DeploymentsApiProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("canary-promote-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("canary-unsupported").textContent).toContain(
+        "Canary promotion is not enabled on this runtime.",
+      ),
+    );
+    expect(screen.queryByTestId("canary-error")).toBeNull();
+    expect(screen.getByTestId("canary-promote-btn")).toBeDisabled();
+    expect(screen.getByTestId("canary-rollback-btn")).toBeDisabled();
+  });
+
+  it("falls back to a clear HTTP 501 notice and disables controls on HTTP 501 rollback", async () => {
+    const api = {
+      canaryPromote: vi.fn(),
+      canaryRollback: vi.fn().mockRejectedValue({ status: 501 }),
+    };
+
+    render(
+      <DeploymentsApiProvider api={api}>
+        <CanaryDeckBar deployment={sampleDeployment} />
+      </DeploymentsApiProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("canary-rollback-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("canary-unsupported").textContent).toContain(
+        "HTTP 501",
+      ),
+    );
+    expect(screen.queryByTestId("canary-error")).toBeNull();
+    expect(screen.getByTestId("canary-promote-btn")).toBeDisabled();
+    expect(screen.getByTestId("canary-rollback-btn")).toBeDisabled();
+  });
 });
