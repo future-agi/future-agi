@@ -443,6 +443,100 @@ that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
 
+### An organization's budget holds what each call in flight can cost
+
+Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
+call in flight could hold an organization's whole limit, so other calls were
+refused with a budget error although little was spent, most often right after
+a start or at a new budget period.
+
+- Every call counts against a blocking budget while it runs, at an estimate
+  of its cost, on every replica that shares Redis. The estimate uses the
+  price the call is recorded at: the organization's own, else the
+  catalogue's, else that of the second price list.
+- Messages, Responses, Gemini and text completions are now estimated like
+  chat. Before, each of them held the cost of the largest call so far, or the
+  whole limit, so parallel calls were refused with money left.
+- The estimate counts the request's output limit up to 4,096 tokens
+  (`managed.reserve_default_output_tokens`). Chat counted all of it before.
+- A call whose cost only its answer tells holds `budgets.default_hold_usd`, a
+  new setting of config.yaml, $0.10 by default: a transcription, a
+  translation, OCR, a body the gateway cannot read, and a text call to
+  OpenRouter, Perplexity or xAI for a model that has no price here. The last
+  one applies when the provider's type or name is `openrouter`, `perplexity`
+  or `xai`, the gateway calls the vendor's own address, and
+  `ignore_provider_cost` is not set.
+- With no room left beside the calls in flight, a call answers 429
+  `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
+  that runs alone is accepted while there is money left.
+- Any other call to a model with no price holds nothing, also when the
+  provider's answer states a cost, and also an embedding or image call to
+  OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
+  with none, the call adds $0 and is marked `unpriced`. Before, it was charged
+  up to the whole limit. A price of 0 is a price.
+- When a call had a price before it was sent and its answer is recorded with no
+  cost, the budget counts the estimate of the attempt that answered, and the
+  call is marked `unpriced`. An example is a text call to
+  `gemini-3.1-pro-preview` on Vertex. Before, it was charged what it held. The
+  default hold is never charged.
+- A chat model that is listed with a price for an image it makes, such as that
+  one, holds the price of its tokens.
+- Before a fallback or failover target is called, the hold is raised to what
+  that call can cost. With no room for it the target is skipped, with the
+  reason `skipped_budget` in the request log, and the caller gets the error of
+  the provider before it. When no provider was called, the caller gets 429
+  `budget_throttled`.
+- Levels with only per-model limits are enforced for parallel calls.
+- `budgets.admission_estimate` (strict mode, off by default) can now be saved.
+  It checks Messages, Responses, Gemini and text completions like chat, counts
+  the full output limit, and refuses a call it cannot price with 400
+  `budget_unenforceable`.
+
+Spend can pass a hard limit by one call that runs alone, plus, for each
+parallel call, what it costs above its hold: the error of the token estimate,
+output above 4,096 tokens, or a cost above the default hold. Without Redis
+this is so on each replica.
+
+The hold prices the whole prompt at the normal input rate. A call that writes
+to the provider's prompt cache costs more than that, so it can pass the limit
+by the difference: for Claude, a quarter of the input price, or the full input
+price for the one-hour cache. The real cost is booked when the call ends.
+
+Content that the request only names counts almost nothing in the hold: an
+earlier response, a conversation, a file id, a video link. The gateway cannot
+read its size before the call. A call that runs over the end of a period is
+held in the period it started in; other replicas do not count it in the new
+one. Other replicas count a live speech session for its first 40 seconds only.
+
+A Responses call with `background: true` on the organization's own provider
+key is recorded without a cost, so a budget does not count it.
+
+An estimate that is counted because the answer has no cost includes the
+request's output limit up to 4,096 tokens, so a short answer is counted too
+high, and a longer one too low. In strict mode it includes the full limit.
+
+When a provider other than OpenRouter, Perplexity or xAI states the cost of a
+model that has no price here, the call holds nothing, so calls at the same time
+can pass the limit by their cost. An organization that wants a hold sets its
+own price for the model.
+
+Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
+`TestUnpricedCallHoldsAndBooksNothing`, `TestUnpricedAnswer*`;
+`internal/plugins/cost` `TestAdmissionPrice*`; `cmd/agentcc`
+`TestABurstStopsAtTheLimit`, `TestAListedModelRecordedWithNoCostClosesTheBudget`,
+`TestParallelCallsWithAHighOutputLimitAreAdmitted`,
+`TestStrictAdmissionCountsTheWholeOutputLimit`,
+`TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`
+`TestModelFallbackWaitsForBudgetRoom`,
+`TestResponsesFailoverWaitsForBudgetRoom`,
+`TestNoBudgetRoomForAnyTargetIsTheAnswer`.
+
+**Who notices:** an organization with a hard budget: parallel calls stop near
+the limit and not before it, and calls to a model with no price no longer
+spend the budget. **What to do:** retry `budget_throttled` after its
+`Retry-After`. Set a price for each model that must count. To keep chat at its
+full output limit, turn on `budgets.admission_estimate`.
+
 ### Guardrail checks fail closed by default
 
 `guardrails.fail_open` now defaults to `false`: a guardrail check that errors

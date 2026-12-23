@@ -1047,7 +1047,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and canonicalResp is never served.
 	if err = pipelineErr(rc, err); err != nil {
-		err = providerFailure(rc, err)
+		err = providerFailure(rc, h.attemptLimitError(w, rc, err))
 		var apiErr *models.APIError
 		if !errors.As(err, &apiErr) {
 			apiErr = &models.APIError{
