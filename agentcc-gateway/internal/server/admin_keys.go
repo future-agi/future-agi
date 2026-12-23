@@ -553,6 +553,12 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key = h.keyStore.Snapshot(key)
+	if h.sharedCreatedKeys != nil && key.KeyHash != "" {
+		if err := h.sharedCreatedKeys.Save(r.Context(), key); err != nil {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), key.KeyHash)
+			slog.Warn("shared created key refresh failed", "key_id", key.ID, "error", err)
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

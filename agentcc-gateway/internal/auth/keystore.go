@@ -589,7 +589,7 @@ func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
 	if existing := ks.lookupLocked(hash); existing != nil {
 		return existing
 	}
-	if ks.blockedHashes[hash] {
+	if ks.blockedHashes[hash] || ks.retiredHashes[hash] != "" {
 		return nil
 	}
 	if existingByID := ks.byID[fetched.ID]; existingByID != nil {

@@ -74,7 +74,9 @@ func (s *SharedKeyStore) Save(ctx context.Context, key *auth.APIKey) error {
 		if remaining <= 0 {
 			return nil
 		}
-		ttl = remaining
+		if remaining < ttl {
+			ttl = remaining
+		}
 	}
 	rec := sharedKeyRecord{
 		ID:                  key.ID,
