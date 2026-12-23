@@ -382,6 +382,87 @@ describe("UsageSummaryV2", () => {
     expect(screen.getByText(/Hide pricing tiers/)).toBeInTheDocument();
   });
 
+  it("names the units of the price list on the cards and in the tiers", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "team",
+      dimensions: [
+        {
+          key: "sandbox_vcpu_hours",
+          display_name: "Sandbox Compute",
+          display_unit: "vcpu_hour",
+          current_usage: 15,
+          current_usage_raw: 15,
+          free_allowance: 10,
+          projected_usage: 20,
+          estimated_cost: 0.24,
+          tier_breakdown: [
+            {
+              range: "First 10 vcpu_hour (included)",
+              rate: "$0.00",
+              usage: 10,
+              cost: 0,
+            },
+            {
+              range: "Above 10 vcpu_hour",
+              rate: "$0.048",
+              usage: 5,
+              cost: 0.24,
+            },
+          ],
+        },
+        {
+          key: "retention_extended_gb_month",
+          display_name: "Extended Retention",
+          display_unit: "gb_month",
+          current_usage: 3,
+          current_usage_raw: 3,
+          free_allowance: 0,
+          projected_usage: 3,
+          estimated_cost: 0.45,
+          tier_breakdown: [
+            {
+              range: "Extended retention (gb_month)",
+              rate: "$0.15",
+              usage: 3,
+              cost: 0.45,
+            },
+          ],
+        },
+        {
+          key: "memory_storage_gb_month",
+          display_name: "Living Memory Storage",
+          display_unit: "gb_month",
+          current_usage: 0,
+          current_usage_raw: 0,
+          free_allowance: 1,
+          projected_usage: 0,
+          estimated_cost: 0,
+          tier_breakdown: [],
+        },
+      ],
+    });
+
+    const { container } = renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByText("15 vCPU hours")).toBeInTheDocument();
+    expect(screen.getByText("~20 vCPU hours projected")).toBeInTheDocument();
+    expect(screen.getByText("15 vCPU hours total")).toBeInTheDocument();
+    expect(screen.getByText("Range (vCPU hours)")).toBeInTheDocument();
+    expect(
+      screen.getByText("First 10 vCPU hours (included)"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Above 10 vCPU hours")).toBeInTheDocument();
+    expect(screen.getByText("5 vCPU hours")).toBeInTheDocument();
+    expect(screen.getByText("$0/vCPU hour")).toBeInTheDocument();
+    expect(
+      screen.getByText("Extended retention (GB-months)"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("of 1 GB-month free")).toBeInTheDocument();
+    expect(container).not.toHaveTextContent(/vcpu_hour|gb_month/);
+  });
+
   it("folds simulation dimensions by USD cost without summing heterogeneous units and preserves sub-dimension drill-down", async () => {
     const { fireEvent } = await import("@testing-library/react");
     const { default: UsageSummaryV2, foldSimulationDimensions } = await import(

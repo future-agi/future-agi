@@ -41,6 +41,7 @@ import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
+import { formatTierRange, formatUsageUnit } from "./usage-units";
 
 // ── Config ────────────────────────────────────────────────────────────────
 
@@ -203,12 +204,6 @@ const dimensionColor = (theme, config) =>
     ? undefined
     : seriesColor(theme, config.colorIndex);
 
-function getSingularUnit(unit) {
-  if (!unit) return "unit";
-  if (/^[A-Z]+$/.test(unit)) return unit;
-  return unit.endsWith("s") ? unit.slice(0, -1) : unit;
-}
-
 function formatTierRate(rateStr) {
   if (rateStr == null) return "$0";
   const num = parseFloat(String(rateStr).replace(/[^0-9.-]/g, ""));
@@ -247,7 +242,8 @@ function formatUsageNumber(value, unit, { exact = false } = {}) {
 }
 
 function formatUsage(value, unit, options) {
-  return `${formatUsageNumber(value, unit, options)} ${unit}`;
+  const unitName = formatUsageUnit(unit, normalizeUsageValue(value, unit));
+  return `${formatUsageNumber(value, unit, options)} ${unitName}`;
 }
 
 function parseTierRate(rate) {
@@ -595,7 +591,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                   }}
                 >
                   <Typography variant="overline" color="text.secondary">
-                    {`Range${dim.display_unit ? ` (${dim.display_unit})` : ""}`}
+                    {`Range${dim.display_unit ? ` (${formatUsageUnit(dim.display_unit)})` : ""}`}
                   </Typography>
                   <Typography
                     variant="overline"
@@ -635,14 +631,17 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                     }}
                   >
                     <Typography variant="caption" color="text.secondary">
-                      {tier.range}
+                      {formatTierRange(tier.range)}
                     </Typography>
                     <Typography
                       variant="caption"
                       color="text.secondary"
                       sx={{ textAlign: "right" }}
                     >
-                      {fUsage(tier.usage, dim.display_unit)}
+                      {fUsage(
+                        tier.usage,
+                        formatUsageUnit(dim.display_unit, tier.usage),
+                      )}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -650,7 +649,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                       sx={{ textAlign: "right" }}
                     >
                       {formatTierRate(tier.rate)}/
-                      {getSingularUnit(dim.display_unit)}
+                      {formatUsageUnit(dim.display_unit, 1) || "unit"}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -1445,7 +1444,13 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
           </Typography>
           <Stack direction="row" spacing={1} alignItems="center">
             <Typography variant="caption" color="text.disabled">
-              {fUsage(activeSource.current_usage, activeSource.display_unit)}{" "}
+              {fUsage(
+                activeSource.current_usage,
+                formatUsageUnit(
+                  activeSource.display_unit,
+                  activeSource.current_usage,
+                ),
+              )}{" "}
               total
             </Typography>
           </Stack>
