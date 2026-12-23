@@ -1839,6 +1839,7 @@ def serialize_job(
     from simulate.services.harness_versioning.read import versioning_flags
     from simulate.services.harness_versioning.upgrade_state import backfill_state
     from simulate.services.hosted_harness_read_scrub import (
+        JOB_METADATA_SAFE_KEYS,
         resolve_job_read_scrub_context,
         scrub_text_for_read,
         scrub_value_for_read,
@@ -2122,7 +2123,10 @@ def serialize_job(
             "run_id": str(job.run_id),
             "source": _source_for_read(job.payload["source"]),
             "metadata": scrub_value_for_read(
-                public_metadata, scrub_ctx, redact_sensitive_keys=False
+                public_metadata,
+                scrub_ctx,
+                safe_keys=JOB_METADATA_SAFE_KEYS,
+                redact_sensitive_keys=False,
             ),
             **(
                 {

@@ -118,6 +118,19 @@ SAFE_METADATA_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# Additional structural keys inside serialized job.metadata (such as draft basis
+# digests and saved piece labels) that are non-free-form identifiers and stay
+# readable even when historical held secrets are unavailable.
+JOB_METADATA_SAFE_KEYS: frozenset[str] = SAFE_METADATA_KEYS | frozenset(
+    {
+        "draft_basis",
+        "draft_saves",
+        "pieces",
+        "revision",
+        "token",
+    }
+)
+
 _DIAGNOSTICS_SAFE_KEYS: frozenset[str] = frozenset(
     {
         "schema_version",

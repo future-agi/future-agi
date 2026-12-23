@@ -235,6 +235,9 @@ def _seed_legacy_job_records(
         }
     ]
     payload["metadata"]["draft_basis"] = {"token": "a" * 32}
+    payload["metadata"]["draft_saves"] = {
+        "k1": {"pieces": ["suite"], "at": "2026-12-20T10:00:00Z"}
+    }
 
     job, _ = create_hosted_job(
         organization,
@@ -690,6 +693,12 @@ class TestHostedHarnessReadTimeScrub:
             assert HELD_SECRETS_WITHHELD_MARKER in dumped
             assert dto["job"]["job_id"] == str(seeded.job.id)
             assert dto["status"]["state"] == HostedHarnessJob.State.FAILED
+            assert dto["job"]["metadata"]["draft_basis"]["token"] == "a" * 32
+            assert dto["job"]["metadata"]["draft_saves"]["k1"]["pieces"] == ["suite"]
+            assert (
+                dto["job"]["metadata"]["adjustments"][0]["reason"]
+                == HELD_SECRETS_WITHHELD_MARKER
+            )
 
         # 2. Conversation & history.
         conv_dto = serialize_conversation(seeded.conversation, audience="staff")
