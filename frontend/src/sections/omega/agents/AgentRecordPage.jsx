@@ -657,6 +657,7 @@ export default function AgentRecordPage() {
       <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
         <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
           <Tabs
+            sx={{ boxShadow: "none" }}
             value={shownTab}
             onChange={(_, value) => setActiveTab(value)}
             variant="scrollable"
