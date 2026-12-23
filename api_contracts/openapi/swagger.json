@@ -24978,7 +24978,7 @@
         "/agentcc/spend-summary/": {
             "get": {
                 "operationId": "agentcc_spend-summary_list",
-                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly",
+                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.",
                 "parameters": [
                     {
                         "name": "period",
@@ -24991,6 +24991,31 @@
                             "monthly",
                             "total"
                         ]
+                    },
+                    {
+                        "name": "org_id",
+                        "in": "query",
+                        "description": "Answer for this organization only. orgs is empty when it has no spend.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "description": "The most organizations in one answer. Without it, one answer has all of them.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "next_cursor of the previous page. Needs page_size.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -199803,6 +199828,11 @@
                     "additionalProperties": {
                         "$ref": "#/definitions/SpendSummaryOrg"
                     }
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "description": "Sent when page_size is set. Empty on the last page.",
+                    "type": "string"
                 }
             }
         },

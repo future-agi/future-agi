@@ -17082,9 +17082,33 @@ export const AgentccSiemDestinationsRotateSecretCreateResponse = zod.object({
 on startup.  Authenticated by admin token (not user JWT).
 
 GET /agentcc/spend-summary/?period=monthly
+
+With page_size=N an answer has at most N organizations, and next_cursor:
+send it as cursor to get the next page, until it is empty. Every
+organization is on one page. With org_id=ID it has that organization only.
  */
+export const agentccSpendSummaryListQueryPageSizeMax = 1000;
+
 export const AgentccSpendSummaryListQueryParams = zod.object({
   period: zod.enum(["daily", "weekly", "monthly", "total"]).optional(),
+  org_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Answer for this organization only. orgs is empty when it has no spend.",
+    ),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(agentccSpendSummaryListQueryPageSizeMax)
+    .optional()
+    .describe(
+      "The most organizations in one answer. Without it, one answer has all of them.",
+    ),
+  cursor: zod
+    .guid()
+    .optional()
+    .describe("next_cursor of the previous page. Needs page_size."),
 });
 
 export const AgentccSpendSummaryListResponse = zod.object({
@@ -17101,6 +17125,10 @@ export const AgentccSpendSummaryListResponse = zod.object({
         per_model: zod.record(zod.string(), zod.number()),
       }),
     ),
+    next_cursor: zod
+      .string()
+      .optional()
+      .describe("Sent when page_size is set. Empty on the last page."),
   }),
 });
 
