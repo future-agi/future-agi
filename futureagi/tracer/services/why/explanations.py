@@ -118,8 +118,8 @@ NO_LEAD = "no_lead"
 # question asked inside scope filters leaves them out rather than set
 # whole-project numbers beside the scoped series.
 SCOPE_NOT_SUPPORTED = "scope_not_supported"
-# The truth check reads at most this long before now, and the metric has
-# recovered once this many closed buckets in a row are back past halfway.
+# The truth check reads at most this long before now, and a metric whose level
+# is back past halfway has recovered once it was so for this many buckets.
 TRUTH_WINDOW = timedelta(days=14)
 RECOVERED_RUN = 3
 # A saved explanation whose change is on record is rechecked once its truth is
@@ -2006,6 +2006,33 @@ def _back_rows(explanation: WhyExplanation) -> int:
     return 0
 
 
+def _back_since(closed: list[dict], halfway: float, delta: float) -> int | None:
+    """Where the metric came back: the index of the first reading back at the
+    level it now holds, or None while that level is not back.
+
+    The level is the mean since the series last shifted (``levels``), and the
+    ones before it for as long as they are back too. A quiet hour of a noisy
+    stretch is then no recovery, and a busy one does not undo it. With too few
+    readings to find a shift in, it is back once the last RECOVERED_RUN are."""
+
+    def is_back(value: float) -> bool:
+        return (value - halfway) * delta < 0
+
+    back = [is_back(float(point["value"])) for point in closed]
+    first = len(back)
+    if len(closed) < 2 * change_points.MIN_SEGMENT:
+        while first > 0 and back[first - 1]:
+            first -= 1
+    else:
+        for start, level in reversed(change_points.levels(closed)):
+            if not is_back(level):
+                break
+            first = start
+        while first < len(back) and not back[first]:
+            first += 1
+    return first if len(back) - first >= RECOVERED_RUN else None
+
+
 def judge(
     result: dict,
     bucket: str,
@@ -2019,11 +2046,11 @@ def judge(
 
     With no change in the snapshot there is nothing to recover from
     (``unknown``). Only points from the onset on count, and the bucket still
-    open at ``now`` is left out. A point is back when it sits on the before
+    open at ``now`` is left out. A value is back when it sits on the before
     side of halfway between the levels before and after the onset; the
-    metric has recovered once the last RECOVERED_RUN closed buckets are
-    back, and the run of back buckets holds at least ``min_rows`` rows
-    (each point's ``n``) together, from the first bucket of that run.
+    metric has recovered once the level it now holds is back
+    (``_back_since``), and the buckets since hold at least ``min_rows`` rows
+    (each point's ``n``) together, from the first bucket back.
     ``known`` is a recovery already on record: when every point read is
     back, the run may have begun before them, so the earlier time stands.
     ``cut`` says the points start after the onset: when every one is back
@@ -2037,12 +2064,9 @@ def judge(
     delta = float(onset["delta"])
     halfway = float(change["segments"][0]["mean"]) + delta / 2
     closed = _readings(_closed(points, onset["t"], now, bucket))
-    back = [(float(point["value"]) - halfway) * delta < 0 for point in closed]
-    if len(back) < RECOVERED_RUN or not all(back[-RECOVERED_RUN:]):
+    first = _back_since(closed, halfway, delta)
+    if first is None:
         return STILL_TRUE, None
-    first = len(back)
-    while first > 0 and back[first - 1]:
-        first -= 1
     if sum(int(point.get("n") or 0) for point in closed[first:]) < min_rows:
         return STILL_TRUE, None
     if first == 0 and known is not None:

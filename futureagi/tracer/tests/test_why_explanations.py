@@ -744,6 +744,33 @@ def test_the_truth_holds_until_the_metric_is_back_past_halfway():
     assert explanations.judge(noise, "hour", points, now) == (UNKNOWN, None)
 
 
+def test_a_quiet_hour_of_a_noisy_rise_is_no_recovery():
+    """A cost that rose from 10 to 60 swings far from hour to hour. The truth
+    follows the level it holds: three lower hours in a row that swing as the
+    others do are not the end of it, and a busy hour once it is back does not
+    start it again. It came back where the level did, not at the last run of
+    quiet hours."""
+    rise = {"change": _snapshot_change(before=10.0, after=60.0)}
+    noisy = [60.0, 95.0, 20.0, 88.0, 41.0, 72.0, 18.0, 90.0, 55.0, 66.0, 30.0, 84.0]
+    low = [9.0, 12.0, 8.0, 11.0, 10.0, 13.0, 7.0, 10.0, 12.0, 9.0, 11.0, 10.0]
+
+    def judge(values):
+        points = [
+            {"t": END + timedelta(hours=hour), "value": value, "n": 10}
+            for hour, value in enumerate(values)
+        ]
+        now = END + timedelta(hours=len(values))
+        return explanations.judge(rise, "hour", points, now)
+
+    assert judge([*noisy, *noisy, 31.0, 4.0, 33.0]) == (STILL_TRUE, None)
+    back = END + timedelta(hours=24)
+    assert judge([*noisy, *noisy, *low, *low]) == (RECOVERED, back)
+    spike = [*low[:8], 80.0, *low[9:]]
+    assert judge([*noisy, *noisy, *low, *spike]) == (RECOVERED, back)
+    # Up again and staying there: it stands.
+    assert judge([*noisy, *low, *noisy, *noisy]) == (STILL_TRUE, None)
+
+
 def test_hours_with_no_rows_are_no_evidence_that_a_rise_came_back():
     """A count or a cost that rose reads 0 (or $0) in an hour with no rows:
     such hours never make the number back, so three empty hours at the end

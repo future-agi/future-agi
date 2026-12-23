@@ -374,6 +374,15 @@ def _band(points, before, same_weekday=True, fewest=0) -> dict:
     return {"lo": mean - 2 * sd, "hi": mean + 2 * sd, "method": method}
 
 
+def levels(points, max_breaks=3) -> list[tuple[int, float]]:
+    """The levels a series has held, ``(index of the first point, mean)`` each
+    in time order, split where ``detect`` finds it shifted."""
+    values = np.array([float(p["value"]) for p in points])
+    breaks = _breaks(values, 0.0, max_breaks, [p["t"] for p in points])
+    bounds = [0, *breaks, len(values)]
+    return [(lo, float(values[lo:hi].mean())) for lo, hi in pairwise(bounds)]
+
+
 def _largest(values, breaks: list[int]) -> int:
     """Which break moved the number most, by the means of the segments on
     either side of it; the earliest of equals."""
