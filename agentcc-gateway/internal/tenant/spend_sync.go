@@ -118,7 +118,7 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 		return nil, nil
 	}
 	if _, unpaged := spendSummaryUnpaged.Load(baseURL); unpaged {
-		summary, err := fetchUnpagedSpendSummary(ctx, baseURL, adminToken, period)
+		summary, err := fetchUnpagedSpendSummary(ctx, baseURL, adminToken, period, "")
 		if err != nil {
 			return nil, err
 		}
@@ -130,9 +130,9 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 	seen := map[string]bool{}
 	cursor := ""
 	for pages := 1; ; pages++ {
-		page, next, err := fetchSpendSummaryPage(ctx, baseURL, adminToken, period, cursor, true)
-		if pages == 1 && refusesPaging(err) {
-			if page, err = fetchUnpagedSpendSummary(ctx, baseURL, adminToken, period); err != nil {
+		page, next, err := fetchSpendSummaryPage(ctx, baseURL, adminToken, period, "", cursor, true)
+		if pages == 1 && refusedQuery(err) {
+			if page, err = fetchUnpagedSpendSummary(ctx, baseURL, adminToken, period, ""); err != nil {
 				return nil, err
 			}
 			if _, known := spendSummaryUnpaged.LoadOrStore(baseURL, true); !known {
@@ -181,18 +181,46 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 // they are asked unpaged only.
 var spendSummaryUnpaged sync.Map
 
-// refusesPaging is a 400 answer: on the first request of a read, a control
-// plane that does not take page_size.
-func refusesPaging(err error) bool {
+// SyncOrgSpendFromControlPlane reads the current-period spend of one org: the
+// answer names that org, or no org when it has no spend. It is one request
+// under one page's bounds. A control plane that predates org_id refuses it
+// with 400; the summary of every org is then read instead, within
+// orgSpendFallbackTimeout, and a failure of that read is an
+// ErrOrgSpendUnsupported.
+func SyncOrgSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period, orgID string) (*SpendSummary, error) {
+	summary, err := fetchUnpagedSpendSummary(ctx, baseURL, adminToken, period, orgID)
+	if !refusedQuery(err) {
+		return summary, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, orgSpendFallbackTimeout)
+	defer cancel()
+	if summary, err = SyncSpendFromControlPlane(ctx, baseURL, adminToken, period); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrOrgSpendUnsupported, err)
+	}
+	return summary, nil
+}
+
+// ErrOrgSpendUnsupported is a failed read of one org's spend from a control
+// plane that can only be asked for every org. It is too costly to repeat for
+// each org.
+var ErrOrgSpendUnsupported = errors.New("spend sync: the control plane does not take org_id")
+
+// orgSpendFallbackTimeout bounds the read of every org's spend for one org.
+const orgSpendFallbackTimeout = 5 * time.Second
+
+// refusedQuery is a 400 answer: on the first request of a read, a control
+// plane that does not take page_size or org_id.
+func refusedQuery(err error) bool {
 	var statusErr *SpendSyncStatusError
 	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusBadRequest
 }
 
-// fetchUnpagedSpendSummary reads the whole spend summary in one request
-// without page_size or cursor, under one page's bounds. An answer that names
-// a next page is refused: a summary read in part is never seeded.
-func fetchUnpagedSpendSummary(ctx context.Context, baseURL, adminToken, period string) (*SpendSummary, error) {
-	summary, next, err := fetchSpendSummaryPage(ctx, baseURL, adminToken, period, "", false)
+// fetchUnpagedSpendSummary reads the whole spend summary, or with orgID that
+// org's, in one request without page_size or cursor, under one page's bounds.
+// An answer that names a next page is refused: a summary read in part is never
+// seeded.
+func fetchUnpagedSpendSummary(ctx context.Context, baseURL, adminToken, period, orgID string) (*SpendSummary, error) {
+	summary, next, err := fetchSpendSummaryPage(ctx, baseURL, adminToken, period, orgID, "", false)
 	if err != nil {
 		return nil, err
 	}
@@ -204,13 +232,17 @@ func fetchUnpagedSpendSummary(ctx context.Context, baseURL, adminToken, period s
 
 // fetchSpendSummaryPage reads one page of the spend summary under its own
 // timeout, and returns it with the cursor of the next page ("" when last).
-// Unless paged, it asks without page_size or cursor.
-func fetchSpendSummaryPage(ctx context.Context, baseURL, adminToken, period, cursor string, paged bool) (*SpendSummary, string, error) {
+// Unless paged, it asks without page_size or cursor; with orgID, for that org
+// only.
+func fetchSpendSummaryPage(ctx context.Context, baseURL, adminToken, period, orgID, cursor string, paged bool) (*SpendSummary, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, SpendSummaryPageTimeout)
 	defer cancel()
 
 	q := url.Values{}
 	q.Set("period", period)
+	if orgID != "" {
+		q.Set("org_id", orgID)
+	}
 	if paged {
 		q.Set("page_size", strconv.Itoa(SpendSummaryPageSize))
 	}
@@ -316,6 +348,9 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 	clock := periodicClock
 	ticks, stopTicker := clock.NewTicker(interval)
 	defer stopTicker()
+	var orgsLoading atomic.Bool
+	var orgLoads sync.WaitGroup
+	defer orgLoads.Wait()
 
 	slog.Info("periodic control plane sync started", "interval", interval.String())
 
@@ -353,14 +388,21 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 					}
 				}
 			}
-			syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			if err := SyncFromControlPlane(syncCtx, baseURL, adminToken, store); err != nil {
-				orgs.failed(ctx, "periodic sync failed", err)
-			} else {
-				orgs.succeeded()
-				slog.Debug("periodic sync completed", "orgs", store.Count())
+			// Beside the loop, not in it: a load of many orgs can outlast the
+			// interval, and the key sync must keep its pace
+			// (config.KeySyncContractMaxMS). A tick that finds the last load
+			// still running starts no other.
+			if orgsLoading.CompareAndSwap(false, true) {
+				orgLoads.Go(func() {
+					defer orgsLoading.Store(false)
+					if err := SyncFromControlPlane(ctx, baseURL, adminToken, store); err != nil {
+						orgs.failed(ctx, "periodic sync failed", err)
+					} else {
+						orgs.succeeded()
+						slog.Debug("periodic sync completed", "orgs", store.Count())
+					}
+				})
 			}
-			cancel()
 			clock.IterationDone()
 		}
 	}

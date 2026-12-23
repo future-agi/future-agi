@@ -54,7 +54,10 @@ func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float6
 			}
 		}
 	}
-	n := len(rc.ImageResponse.Data)
+	n := 0
+	if rc.ImageResponse != nil { // nil before the call (AdmissionPrice)
+		n = len(rc.ImageResponse.Data)
+	}
 	var size, quality string
 	if req := rc.ImageRequest; req != nil {
 		size, quality = req.Size, req.Quality
