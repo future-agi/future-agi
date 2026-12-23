@@ -1788,31 +1788,70 @@ def _soft_delete_trace_tree(traces):
             )
 
         now = timezone.now()
-        ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).update(
-            deleted=True, deleted_at=now
+        project_orgs = dict(
+            Project._base_manager.using("default")
+            .filter(pk__in=project_ids)
+            .values_list("pk", "organization_id")
         )
         # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
+        from tracer.models.eval_task import EvalTask
         from tracer.services.clickhouse.v2 import span_writer
 
         for project_id in project_ids:
-            span_writer.retire_trace_spans_on_commit(
-                project_id,
-                [trace.id for trace in traces if trace.project_id == project_id],
+            project_trace_ids = [
+                trace.id for trace in traces if trace.project_id == project_id
+            ]
+            project_org_id = project_orgs.get(project_id)
+            project_span_ids = list(
+                ObservationSpan.no_workspace_objects.filter(
+                    trace_id__in=project_trace_ids, project_id=project_id
+                ).values_list("id", flat=True)
             )
-        soft_delete_eval_results(
-            EvalLogger.no_workspace_objects.filter(trace_id__in=trace_ids)
-        )
-        try:
-            from tracer.models.trace_annotation import TraceAnnotation
+            ObservationSpan.no_workspace_objects.filter(
+                trace_id__in=project_trace_ids, project_id=project_id
+            ).update(deleted=True, deleted_at=now)
+            span_writer.retire_trace_spans_on_commit(project_id, project_trace_ids)
 
-            # Annotation cleanup is best effort, but a DB error must not poison
-            # the enclosing source-retirement transaction.
-            with transaction.atomic(using="default"):
-                TraceAnnotation.no_workspace_objects.filter(
-                    trace_id__in=trace_ids
-                ).update(deleted=True, deleted_at=now)
-        except Exception:
-            logger.warning("trace_annotation_soft_delete_failed", trace_ids=trace_ids)
+            task_ids = [
+                str(task_id)
+                for task_id in EvalTask.no_workspace_objects.filter(
+                    project_id=project_id
+                ).values_list("id", flat=True)
+            ]
+            eval_scope = Q(eval_task_id__in=task_ids) | Q(
+                custom_eval_config__project_id=project_id
+            )
+            if project_span_ids:
+                eval_scope |= Q(
+                    eval_task_id__isnull=True,
+                    custom_eval_config__isnull=True,
+                    observation_span_id__in=project_span_ids,
+                )
+            soft_delete_eval_results(
+                EvalLogger.no_workspace_objects.filter(
+                    trace_id__in=project_trace_ids
+                ).filter(eval_scope)
+            )
+            try:
+                from tracer.models.trace_annotation import TraceAnnotation
+
+                # Annotation cleanup is best effort, but a DB error must not poison
+                # the enclosing source-retirement transaction.
+                with transaction.atomic(using="default"):
+                    label_scope = Q(annotation_label__project_id=project_id)
+                    if project_org_id is not None:
+                        label_scope |= Q(
+                            annotation_label__project__isnull=True,
+                            annotation_label__organization_id=project_org_id,
+                        )
+                    TraceAnnotation.no_workspace_objects.filter(
+                        label_scope & Q(trace_id__in=project_trace_ids)
+                    ).update(deleted=True, deleted_at=now)
+            except Exception:
+                logger.warning(
+                    "trace_annotation_soft_delete_failed",
+                    trace_ids=project_trace_ids,
+                )
 
         Trace.no_workspace_objects.filter(id__in=trace_ids).update(
             deleted=True, deleted_at=now
