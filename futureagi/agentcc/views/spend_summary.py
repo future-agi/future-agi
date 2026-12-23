@@ -3,7 +3,15 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import structlog
-from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
+from django.db.models import (
+    DecimalField,
+    Exists,
+    OuterRef,
+    Subquery,
+    Sum,
+    TextField,
+    Value,
+)
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 from rest_framework.exceptions import AuthenticationFailed
@@ -12,6 +20,7 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
+from accounts.models.organization import Organization
 from agentcc.models import (
     AgentccAPIKey,
     AgentccRequestLog,
@@ -48,6 +57,22 @@ def _matching_request_log_key_ids(org_id, org_api_key) -> set[str]:
             if gw_id:
                 key_ids.add(str(gw_id))
     return key_ids
+
+
+def _page_of_organizations(logs, buckets, cursor, page_size):
+    """The ids of the next organizations with logs or buckets, and the next cursor.
+
+    The cursor is "" on the last page.
+    """
+    own = {"organization_id": OuterRef("pk")}
+    organizations = Organization.objects.filter(
+        Exists(logs.filter(**own)) | Exists(buckets.filter(**own))
+    ).order_by("pk")
+    if cursor is not None:
+        organizations = organizations.filter(pk__gt=cursor)
+    ids = list(organizations.values_list("pk", flat=True)[: page_size + 1])
+    page = ids[:page_size]
+    return page, str(page[-1]) if len(ids) > page_size else ""
 
 
 class _IsAdminTokenOrConsoleOrg(BasePermission):
@@ -131,6 +156,10 @@ class SpendSummaryView(APIView):
 
     GET /agentcc/spend-summary/?period=monthly
 
+    With page_size=N an answer has at most N organizations, and next_cursor:
+    send it as cursor to get the next page, until it is empty. Every
+    organization is on one page. With org_id=ID it has that organization only.
+
     Response:
     {
       "status": true,
@@ -176,6 +205,9 @@ class SpendSummaryView(APIView):
                 bucket_start__gte=start,
                 deleted=False,
             )
+            if only_org := request.validated_query_data.get("org_id"):
+                logs = logs.filter(organization_id=only_org)
+                buckets = buckets.filter(organization_id=only_org)
             scope_kind = None
             if not getattr(request, "_spend_summary_admin", False):
                 org_id = getattr(request, "_spend_summary_org_id", None)
@@ -207,6 +239,21 @@ class SpendSummaryView(APIView):
                     buckets = buckets.none()
                 elif scope_kind != "org_admin":
                     return self._gm.forbidden_response("Insufficient permissions")
+
+            paging = {}
+            page_size = request.validated_query_data.get("page_size")
+            if page_size is not None:
+                paging["next_cursor"] = ""
+                # Every other caller reads one organization.
+                if scope_kind is None:
+                    page, paging["next_cursor"] = _page_of_organizations(
+                        logs,
+                        buckets,
+                        request.validated_query_data.get("cursor"),
+                        page_size,
+                    )
+                    logs = logs.filter(organization_id__in=page)
+                    buckets = buckets.filter(organization_id__in=page)
 
             cost_sum = Coalesce(Sum("cost"), Value(0), output_field=DecimalField())
 
@@ -331,6 +378,7 @@ class SpendSummaryView(APIView):
                     "period": period,
                     "period_start": start.isoformat(),
                     "orgs": result,
+                    **paging,
                 }
             )
         except Exception as e:
