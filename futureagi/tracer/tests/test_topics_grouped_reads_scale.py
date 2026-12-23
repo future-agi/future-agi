@@ -255,6 +255,28 @@ def test_a_topic_change_reads_again_at_once(world, later):
     assert later == []
 
 
+def test_a_hidden_topics_page_read_first_leaves_the_list_its_counts(world):
+    """Hidden from its own page, which stays open and is read again at once,
+    before the list is: no topic asked for there is open, and what that read
+    kept was found as every topic's."""
+    refunds = world["refunds"]
+    before = by_name(_list(world))
+    refunds.status = TopicStatus.HIDDEN
+    refunds.save(update_fields=["status"])
+    page = _page(world)["topic"]
+    assert (page["hidden"], page["sessions"]) == (True, 6)
+
+    listed = _list(world)
+    rows = by_name(listed)
+    assert set(rows) == {"Billing", "New thing"}
+    for name, row in rows.items():
+        for part in ("sessions", "users", "measure", "outcomes"):
+            assert row[part] == before[name][part]
+    assert (rows["Billing"]["sessions"], rows["Billing"]["users"]) == (5, 3)
+    # Its sessions are Other's now, with the hidden and unsorted ones.
+    assert listed["other"]["sessions"] == 6 + 4
+
+
 def test_inside_a_transaction_a_page_is_built_at_once(world, later):
     _list(world)
     _new_batch(world)

@@ -65,8 +65,9 @@ OVERVIEW_CACHE_PREFIX = "topics-ov:v3"
 # The grouped reads a page's reads share (``shared_read``): the Topics list
 # and its change cards read the same lens over the same window, and a new
 # measure, compare or order reads only what it changes. The version moves with
-# the counts a kept row holds: one missing from an older copy would read as 0.
-SHARED_CACHE_PREFIX = "topics-shared:v2"
+# the counts a kept row holds (one missing from an older copy would read as 0)
+# and with what a copy is kept under.
+SHARED_CACHE_PREFIX = "topics-shared:v3"
 # A read that finds the same read already running waits for its copy this
 # long (polling every SHARED_POLL_S) before reading by itself.
 SHARED_WAIT_S = 30.0
@@ -1345,7 +1346,7 @@ def topic_users(
 
     if stamp is None:
         return users()
-    request = _aggregate_request(window, None, ids)
+    request = _aggregate_request(window, None, ids or None)
     return shared_read("users", project, lens, request, users, stamp=stamp)
 
 
@@ -1567,11 +1568,13 @@ def _facts_of(qs, unit_ids, *, joined: bool = True):
 
 
 def _aggregate_request(window, unit_ids, topic_ids) -> dict:
-    """What a grouped read's copy is kept under, besides its measure."""
+    """What a grouped read's copy is kept under, besides its measure. No
+    ``topic_ids`` (None) is every topic of the lens; an empty list is none of
+    them, and its copy, which holds nothing, is not the whole lens's."""
     return {
         "window": [_iso(window[0]), _iso(window[1])],
         "ids": ids_digest(unit_ids),
-        "topics": sorted(str(t) for t in topic_ids) if topic_ids else None,
+        "topics": None if topic_ids is None else sorted(str(t) for t in topic_ids),
     }
 
 
@@ -2035,6 +2038,9 @@ def topic_rows(
     else:
         query = _open_topics(project, lens)
     topics = list(query)
+    if topic_ids and not topics:
+        # None of those asked for is open (a hidden topic's page).
+        return []
     ids = [str(t.id) for t in topics]
     # A caller that keys its own copy on the lens's data stamp passes it, so
     # the grouped reads are shared with the other reads of the same lens.
