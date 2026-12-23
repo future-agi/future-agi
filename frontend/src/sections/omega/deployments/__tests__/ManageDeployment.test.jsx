@@ -704,7 +704,7 @@ describe("Access token", () => {
     expect(accepts("token-0")).toBe(true);
     expect(dialog).toHaveTextContent(CUT_OFF);
     expect(dialog).toHaveTextContent(
-      "If you make no other token now, it works",
+      "If you do not make another token now, that one works until",
     );
     expect(dialog).not.toHaveTextContent("24 hours");
     expect(within(dialog).queryByTestId("keep-old-token")).toBeNull();

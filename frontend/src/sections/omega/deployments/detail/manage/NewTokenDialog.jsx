@@ -186,7 +186,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
               >
                 Programs that still use the token from before stop at once.
                 {plan.earlier &&
-                  ` If you make no other token now, it works until ${absoluteTime(plan.earlier)}.`}
+                  ` If you do not make another token now, that one works until ${absoluteTime(plan.earlier)}.`}
               </Alert>
             )}
             {plan.canKeep && (
