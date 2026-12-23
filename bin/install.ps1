@@ -183,6 +183,16 @@ if (-not (Test-Path '.env.example')) {
 
 $envPath = Join-Path (Get-Location) '.env'
 $envItem = Get-Item -LiteralPath $envPath -Force -ErrorAction SilentlyContinue
+$envLinkTarget = $null
+if ($null -ne [System.IO.FileInfo].GetProperty('LinkTarget')) {
+  $envLinkTarget = ([System.IO.FileInfo]::new($envPath)).LinkTarget
+}
+if ($null -ne $envLinkTarget -and -not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
+  if (Test-Path -LiteralPath $envPath -PathType Container) {
+    Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
+  }
+  Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
+}
 if ($null -ne $envItem) {
   if ($envItem.PSIsContainer -and $null -eq $envItem.LinkType) {
     Die ".env is a directory, not a file; remove or rename it and re-run .\bin\install.ps1"

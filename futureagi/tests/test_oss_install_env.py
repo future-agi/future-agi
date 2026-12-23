@@ -242,7 +242,7 @@ def test_env_merge_removes_temp_file_on_sigterm(tmp_path):
     )[0]
     prelude = (
         f'env_with_example_keys() {{ printf "partial\n"; '
-        f'touch "{ready}"; sleep 30; }}; '
+        f'touch "{ready}"; sleep 5 >/dev/null 2>&1 & wait $!; }}; '
     )
     script = (
         'set -euo pipefail; umask 022; . "$1"; '
