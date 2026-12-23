@@ -4,43 +4,24 @@ import {
   Box,
   IconButton,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
-import {
-  CHECKS_STAY_ON_OUR_SIDE,
-  GRADING_SAMPLES,
-  gradingSampleOf,
-} from "../../_mock/rlGrading";
-import { CELL_SX, TABLE_SX } from "./rlFormat";
+import { GRADING_SAMPLES, gradingSampleOf } from "../../_mock/rlGrading";
 import { benchGraderOf } from "../../_mock/rlBenchmark";
+import { RL_HELP_COPY } from "./rlCopy";
 
-/* Why this grade, in a few words. */
-const gradeWhy = (sample, bench) => {
-  const n = sample.rules.length;
-  if (bench && sample.grade !== "Not scored")
-    return `${bench.name}'s grader ${sample.grade === "Pass" ? "passed" : "failed"} it`;
-  if (sample.grade === "Pass") return `all ${n} pass rules held`;
-  if (sample.grade === "Fail") {
-    const failed = sample.rules.filter((r) => r.state === "failed").length;
-    return `${failed} of ${n} pass rules failed`;
-  }
-  return "the grader couldn't finish, so no rule was checked";
-};
+const COPY = RL_HELP_COPY.grading;
+const MODE_COPY = { pass: COPY.pass, fail: COPY.fail, unscored: COPY.unscored };
 
-const STATE = {
-  held: { label: "held", color: "status.success.fg" },
-  failed: { label: "failed", color: "status.danger.fg" },
-  unchecked: { label: "not checked", color: "text.tertiary" },
-};
+/* Why this grade, in a few words: dev's, or the benchmark's own grader. */
+const gradeWhy = (sample, mode, bench) =>
+  bench && sample.grade !== "Not scored"
+    ? `${bench.name}'s grader ${sample.grade === "Pass" ? "passed" : "failed"} it`
+    : MODE_COPY[mode].why;
 
 /* A key-value row of the result summary. */
 const Line = ({ k, children, last }) => (
@@ -112,13 +93,6 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
       }
     : ours;
   const rewardText = sample?.reward == null ? "None" : String(sample.reward);
-  /* A failed rule reads first. */
-  const rulesInOrder = sample
-    ? [...sample.rules].sort(
-        (a, b) =>
-          (a.state === "failed" ? -1 : 0) - (b.state === "failed" ? -1 : 0),
-      )
-    : [];
   return (
     <SideDrawer open={open} onClose={onClose} width={640}>
       <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
@@ -136,19 +110,17 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
         >
           <Box flex={1} minWidth={0}>
             <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
-              How grading works
+              {COPY.title}
             </Typography>
             <Typography
               noWrap
               sx={{ typography: "s2", color: "text.secondary" }}
             >
-              {sample
-                ? `One attempt at "${sample.title}"`
-                : "One attempt from a train scenario"}
+              {COPY.subtitle}
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
 
@@ -170,7 +142,7 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
           {sample ? (
             <Stack spacing={2}>
               <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
-                <Line k="Grade">
+                <Line k={COPY.grade}>
                   <Box
                     component="span"
                     sx={{ color: GRADE_COLOR[sample.grade], fontWeight: 600 }}
@@ -178,58 +150,24 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
                     {sample.grade}
                   </Box>
                   <Box component="span" sx={{ color: "text.secondary" }}>
-                    {` · ${gradeWhy(sample, bench)}`}
+                    {` · ${gradeWhy(sample, mode, bench)}`}
                   </Box>
                 </Line>
-                <Line k="Reward to your trainer" last>
+                <Line k={COPY.reward} last>
                   <Box component="span" sx={{ fontWeight: 600 }}>
                     {rewardText}
                   </Box>
                   <Box component="span" sx={{ color: "text.secondary" }}>
-                    {sample.reward == null
-                      ? " · never sent as 0"
-                      : bench
-                        ? ` · from ${bench.name}'s grader`
-                        : ` · reward ${sample.rewardVersion} · plus each rule's name and result`}
+                    {bench && sample.reward != null
+                      ? ` · from ${bench.name}'s grader`
+                      : ` · ${MODE_COPY[mode].detail(sample.rewardVersion)}`}
                   </Box>
                 </Line>
               </Box>
-              <Table size="small" sx={TABLE_SX}>
-                <TableHead>
-                  <TableRow>
-                    <TableCell>{bench ? "Check" : "Pass rule"}</TableCell>
-                    <TableCell sx={{ width: 110 }}>Checked by</TableCell>
-                    <TableCell sx={{ width: 110 }}>Result</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {rulesInOrder.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell
-                        sx={{ ...CELL_SX, color: "text.primary", py: 0.75 }}
-                      >
-                        {r.text}
-                      </TableCell>
-                      <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
-                        {r.by}
-                      </TableCell>
-                      <TableCell
-                        sx={{
-                          ...CELL_SX,
-                          color: STATE[r.state].color,
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {STATE[r.state].label}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
             </Stack>
           ) : (
             <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-              Add a scenario with pass rules to see a sample.
+              {COPY.notLocked}
             </Typography>
           )}
         </Box>
@@ -246,7 +184,7 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
           <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
             {bench
               ? "The grader's expected answers stay on our side."
-              : CHECKS_STAY_ON_OUR_SIDE}
+              : COPY.footer}
           </Typography>
         </Box>
       </Box>

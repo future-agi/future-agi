@@ -22,9 +22,7 @@ describe("How grading works on a public benchmark", () => {
     fireEvent.click(screen.getByRole("button", { name: "A fail" }));
     expect(screen.getByText(/τ-bench's grader failed it/)).toBeInTheDocument();
     expect(screen.getByText(/from τ-bench's grader/)).toBeInTheDocument();
-    expect(screen.getByText("Check")).toBeInTheDocument();
     expect(screen.queryByText("Pass rule")).toBeNull();
-    expect(screen.getByText("τ-bench @ 14bf0ef")).toBeInTheDocument();
     expect(
       screen.getByText("The grader's expected answers stay on our side."),
     ).toBeInTheDocument();

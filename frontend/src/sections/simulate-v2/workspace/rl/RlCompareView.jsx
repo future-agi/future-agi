@@ -1,62 +1,36 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
 import { alpha } from "@mui/material/styles";
-import { useSnackbar } from "notistack";
 import {
   Box,
   Button,
   ButtonBase,
   Checkbox,
   IconButton,
+  InputAdornment,
   Menu,
   MenuItem,
   Stack,
+  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { EmptyState, neutralCheckboxSx } from "../../components/primitives";
+import { SAME_WITHIN_PTS, compareRuns, deltaPts } from "../../_mock/rlRuns";
+import { dateTimeText, pctText } from "./rlFormat";
+import { kindOf, rlCompareRowsOf } from "./rlCompare";
 import {
-  EmptyState,
-  SectionCard,
-  neutralCheckboxSx,
-} from "../../components/primitives";
-import CompareActions, {
-  CompareSearchBar,
-  SavedViews,
-} from "../../run/CompareControls";
-import CompareLetter from "../../run/CompareLetter";
-import CompareVerdictLabel from "../../run/CompareVerdictLabel";
-import {
-  ROW_HEIGHTS,
-  snapshotsEqual,
-  viewSnapshot,
-} from "../../_mock/compareView";
-import {
-  RL_WAYS,
-  SAME_WITHIN_PTS,
-  compareRuns,
-  deltaPts,
-} from "../../_mock/rlRuns";
-import { PassRateChart } from "./RlParts";
-import { dateTimeText, deltaColor, pctText, ptsText } from "./rlFormat";
-import {
-  RL_COMPARE_CHARTS,
-  RL_COMPARE_COLUMNS,
-  RL_COMPARE_SORTS,
-  kindOf,
-  newRlViewId,
-  readRlDefaultView,
-  readRlViews,
-  rlCompareRowsOf,
-  rlComparePayload,
-  rlDefaultView,
-  rlVerdictOf,
-  writeRlDefaultView,
-  writeRlViews,
-} from "./rlCompare";
+  RL_COMPARE_COPY,
+  RL_COMPARE_MAX,
+  RL_RUNS_COPY,
+  pct,
+  pts,
+} from "./rlCopy";
+
+const COPY = RL_COMPARE_COPY;
 
 const rateOf = (s) => (s && s.scored ? s.passed / s.scored : null);
-const arrow = (d) => (d > 0 ? "▲" : "▼");
 const RUN_W = 132;
 const GAP = 12;
 
@@ -71,67 +45,54 @@ export default function RlCompareView({
   runs,
   all,
   identity,
-  subtitle,
+  tests,
   onBack,
   onChange,
 }) {
-  const { enqueueSnackbar } = useSnackbar();
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(null);
-  const [chartOpen, setChartOpen] = useState(false);
   const [addAnchor, setAddAnchor] = useState(null);
   const [addStaging, setAddStaging] = useState([]);
-  const [savedViews, setSavedViews] = useState(readRlViews);
-  const [activeViewId, setActiveViewId] = useState(null);
-  const [defaultShape, setDefaultShape] = useState(readRlDefaultView);
-  const [viewOverride, setViewOverride] = useState(null);
-  const view = viewOverride || defaultShape;
 
   const base = runs[0];
   const last = runs.at(-1);
   /* Baseline against the latest run: the verdict and the order. */
   const cmp = useMemo(() => compareRuns(base, last), [base, last]);
-  const verdict = rlVerdictOf(cmp);
   const ids = runs.map((r) => r.id);
   const addable = all.filter((r) => r.way === base.way && !ids.includes(r.id));
+  const full = runs.length >= RL_COMPARE_MAX;
+  const heldOutOf = (run) =>
+    (tests || []).find((t) => t.run.id === run.id)?.result?.rate ?? null;
+  // Base against the latest run, on training and on held-out scenarios.
+  const scores = [
+    {
+      id: "training",
+      label: COPY.scores.training,
+      from: base.passRate,
+      to: last.passRate,
+    },
+    {
+      id: "heldOut",
+      label: COPY.scores.heldOut,
+      from: heldOutOf(base),
+      to: heldOutOf(last),
+    },
+  ].map((row) => {
+    const change = deltaPts(row.to, row.from);
+    const verdict =
+      change == null || Math.abs(change) < SAME_WITHIN_PTS
+        ? "not enough to tell"
+        : change > 0
+          ? "improved"
+          : "worse";
+    return { ...row, change, verdict };
+  });
+  // Held-out decides when it has a verdict; training otherwise.
+  const lead =
+    scores[1].verdict !== "not enough to tell" ? scores[1] : scores[0];
   const inOrder = (list) =>
     [...list].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   const setRuns = (list) => onChange(inOrder(list).map((r) => r.id));
-
-  /* ── saved views (this browser) ── */
-  const activeView = savedViews.find((v) => v.id === activeViewId) || null;
-  const snapshot = viewSnapshot([], view);
-  const dirty = !snapshotsEqual(
-    snapshot,
-    activeView ? activeView.config : viewSnapshot([], defaultShape),
-  );
-  const storeViews = (next) => {
-    setSavedViews(next);
-    writeRlViews(next);
-  };
-  const applyView = (id) => {
-    const v = savedViews.find((x) => x.id === id);
-    setViewOverride(v ? { ...v.config.view } : null);
-    setActiveViewId(id);
-  };
-  const saveView = (name) => {
-    const id = newRlViewId(name, savedViews);
-    storeViews([...savedViews, { id, name, config: snapshot }]);
-    setActiveViewId(id);
-    enqueueSnackbar(`View “${name}” saved`, { variant: "success" });
-  };
-  const updateView = (id) => {
-    storeViews(
-      savedViews.map((v) => (v.id === id ? { ...v, config: snapshot } : v)),
-    );
-    enqueueSnackbar("View updated", { variant: "success" });
-  };
-  const renameView = (id, name) =>
-    storeViews(savedViews.map((v) => (v.id === id ? { ...v, name } : v)));
-  const deleteView = (id) => {
-    storeViews(savedViews.filter((v) => v.id !== id));
-    if (id === activeViewId) setActiveViewId(null);
-  };
 
   /* ── Add run: pick several, add in one go ── */
   const openAddMenu = (el) => {
@@ -191,37 +152,17 @@ export default function RlCompareView({
   const rows = rlCompareRowsOf(allRows, {
     query,
     only,
-    sort: view.sort,
+    sort: "changed",
     lastId: last.id,
   });
   const changed = cmp.better + cmp.worse;
-  const rowPad = ROW_HEIGHTS.find((h) => h.id === view.rowHeight)?.py ?? 1.5;
+  const rowPad = 1.25;
   const rowGrid = {
     display: "grid",
     gridTemplateColumns: `minmax(180px, 1fr) repeat(${runs.length}, ${RUN_W}px)`,
     columnGap: `${GAP}px`,
     alignItems: "center",
     px: 2.5,
-  };
-
-  const exportComparison = () => {
-    const url = URL.createObjectURL(
-      new Blob(
-        [
-          JSON.stringify(
-            rlComparePayload({ runs, cmp, verdict, rows }),
-            null,
-            2,
-          ),
-        ],
-        { type: "application/json" },
-      ),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "training-runs-compare.json";
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   return (
@@ -249,19 +190,17 @@ export default function RlCompareView({
             }
             sx={{ flexShrink: 0, minWidth: 0 }}
           >
-            Back to training runs
+            {COPY.back}
           </Button>
           <Box
             sx={{ height: 20, width: "1px", bgcolor: "divider", flexShrink: 0 }}
           />
           <Box minWidth={0}>
-            <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
-              Compare training runs
+            <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
+              {COPY.title}
             </Typography>
-            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {[subtitle, RL_WAYS[base.way], `${cmp.rows.length} scenarios`]
-                .filter(Boolean)
-                .join(" · ")}
+            <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
+              {COPY.subtitle(RL_RUNS_COPY.kinds[base.way], cmp.rows.length)}
             </Typography>
           </Box>
           <Box flex={1} />
@@ -292,7 +231,6 @@ export default function RlCompareView({
                     alpha(id.color, t.palette.mode === "dark" ? 0.12 : 0.06),
                 }}
               >
-                <CompareLetter letter={id.letter} color={id.color} />
                 <Tooltip
                   arrow
                   title={`${r.name} · started ${dateTimeText(r.startedAt)} · ${r.passed}/${r.scored} passed`}
@@ -306,20 +244,20 @@ export default function RlCompareView({
                       component="span"
                       sx={{ color: "text.secondary", fontWeight: 500 }}
                     >
-                      {` · ${pctText(r.passRate)}`}
+                      {` · ${pct(r.passRate)}`}
                     </Box>
                   </Typography>
                 </Tooltip>
                 {i === 0 && (
                   <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                    baseline
+                    {COPY.baseline}
                   </Typography>
                 )}
                 {runs.length > 2 && (
-                  <Tooltip arrow title="Remove from this comparison">
+                  <Tooltip arrow title={COPY.remove}>
                     <IconButton
                       size="small"
-                      aria-label={`Remove ${r.name}`}
+                      aria-label={COPY.removeRun(r.name)}
                       onClick={() => setRuns(runs.filter((x) => x.id !== r.id))}
                     >
                       <Iconify
@@ -334,57 +272,27 @@ export default function RlCompareView({
             );
           })}
           {addable.length > 0 && (
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={(e) => openAddMenu(e.currentTarget)}
-              startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
-              sx={{ border: "1px dashed", borderColor: "divider" }}
-            >
-              Add run
-            </Button>
+            <Tooltip arrow title={full ? COPY.full : ""}>
+              <span>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={full}
+                  onClick={(e) => openAddMenu(e.currentTarget)}
+                  startIcon={
+                    <Iconify icon="solar:add-circle-linear" width={16} />
+                  }
+                  sx={{
+                    border: "1px dashed",
+                    borderColor: "divider",
+                    color: "text.primary",
+                  }}
+                >
+                  {COPY.addRun}
+                </Button>
+              </span>
+            </Tooltip>
           )}
-
-          <Box flex={1} />
-
-          <SavedViews
-            views={savedViews}
-            activeId={activeViewId}
-            dirty={dirty}
-            onApply={applyView}
-            onSave={saveView}
-            onUpdate={updateView}
-            onRename={renameView}
-            onDelete={deleteView}
-          />
-
-          <CompareActions
-            groupBy={false}
-            filter={false}
-            views={[]}
-            sorts={RL_COMPARE_SORTS}
-            columns={RL_COMPARE_COLUMNS}
-            charts={RL_COMPARE_CHARTS}
-            view={view}
-            onView={setViewOverride}
-            onSaveDefault={() => {
-              setDefaultShape(view);
-              writeRlDefaultView(view);
-              enqueueSnackbar("Saved as the default view for training runs", {
-                variant: "success",
-              });
-            }}
-            onResetView={() => {
-              setDefaultShape(rlDefaultView());
-              setViewOverride(null);
-              writeRlDefaultView(null);
-            }}
-            onExport={exportComparison}
-            onCopyLink={() => {
-              navigator.clipboard?.writeText(window.location.href);
-              enqueueSnackbar("Link copied", { variant: "success" });
-            }}
-          />
         </Stack>
       </Box>
 
@@ -403,6 +311,9 @@ export default function RlCompareView({
               sx={{ typography: "s2", gap: 0.5, py: 0.75 }}
               onClick={() => toggleAddStaging(r.id)}
               selected={picked}
+              disabled={
+                !picked && runs.length + addStaging.length >= RL_COMPARE_MAX
+              }
             >
               <Checkbox
                 size="small"
@@ -415,7 +326,18 @@ export default function RlCompareView({
                   ...neutralCheckboxSx,
                 }}
               />
-              {id && <CompareLetter letter={id.letter} color={id.color} />}
+              {id && (
+                <Box
+                  component="span"
+                  sx={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    bgcolor: id.color,
+                    flexShrink: 0,
+                  }}
+                />
+              )}
               <Box component="span" sx={{ flex: 1, minWidth: 0, ml: 1 }}>
                 {r.name}
               </Box>
@@ -474,60 +396,68 @@ export default function RlCompareView({
       </Menu>
 
       <Box sx={{ p: 2 }}>
-        {/* ── the verdict, in simulation Compare's line ── */}
+        {/* ── the verdict, then each score from base to latest ── */}
         <Box
           sx={{
             mb: 2,
             border: "1px solid",
             borderColor: "divider",
             borderRadius: "8px",
-            bgcolor: "background.paper",
-            overflow: "hidden",
+            px: 2,
+            py: 1.25,
           }}
         >
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1.25}
-            sx={{ px: 2, py: 1, flexWrap: "wrap", rowGap: 0.75 }}
-          >
-            <CompareVerdictLabel
-              label={verdict}
-              tip={`${verdict.note} ${last.name} against ${base.name}.`}
-            />
-            {ptsText(cmp.delta) && (
-              <Typography
-                sx={{
-                  typography: "s1",
-                  fontWeight: 600,
-                  fontVariantNumeric: "tabular-nums",
-                  color:
-                    verdict.id === "regressed"
-                      ? "status.danger.fg"
-                      : "text.primary",
-                }}
-              >
-                {ptsText(cmp.delta)}
-              </Typography>
-            )}
-            <Tooltip
-              arrow
-              title={`Within ±${SAME_WITHIN_PTS} pts counts as about the same.`}
+          <Typography sx={{ typography: "s1", fontWeight: 600, mb: 0.75 }}>
+            {COPY.verdicts[lead.id][lead.verdict]}
+          </Typography>
+          {scores.map((row) => (
+            <Stack
+              key={row.id}
+              direction="row"
+              alignItems="baseline"
+              spacing={1.5}
+              sx={{ py: 0.25 }}
             >
               <Typography
                 sx={{
                   typography: "s2",
-                  color: "text.secondary",
-                  fontVariantNumeric: "tabular-nums",
-                  cursor: "default",
-                  borderBottom: "1px dotted",
-                  borderColor: "text.disabled",
+                  color: "text.tertiary",
+                  width: 120,
+                  flexShrink: 0,
                 }}
               >
-                {`pass rate ${pctText(base.passRate)} → ${pctText(last.passRate)} · ${cmp.worse} worse · ${cmp.better} better · ${cmp.same} about the same`}
+                {row.label}
               </Typography>
-            </Tooltip>
-          </Stack>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  color: "text.primary",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {row.from == null && row.to == null
+                  ? COPY.notScored
+                  : `${pct(row.from)} → ${pct(row.to)}`}
+              </Typography>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  fontWeight: 500,
+                  fontVariantNumeric: "tabular-nums",
+                  color:
+                    row.verdict === "improved"
+                      ? "status.success.fg"
+                      : row.verdict === "worse"
+                        ? "status.danger.fg"
+                        : "text.tertiary",
+                }}
+              >
+                {row.verdict === "not enough to tell"
+                  ? COPY.notEnough
+                  : pts(row.change)}
+              </Typography>
+            </Stack>
+          ))}
         </Box>
 
         <Box
@@ -539,77 +469,30 @@ export default function RlCompareView({
             overflow: "clip",
           }}
         >
-          {view.showChart && (
-            <SectionCard
-              title="Pass rate over time"
-              sx={{
-                border: "none",
-                borderRadius: 0,
-                bgcolor: "transparent",
-                "& > :first-of-type": {
-                  py: 0.75,
-                  ...(!chartOpen && { borderBottom: "none" }),
-                },
-              }}
-              action={
-                <IconButton
-                  size="small"
-                  aria-label={
-                    chartOpen
-                      ? "Hide pass rate over time"
-                      : "Show pass rate over time"
-                  }
-                  aria-expanded={chartOpen}
-                  onClick={() => setChartOpen((o) => !o)}
-                >
-                  <Iconify
-                    icon={
-                      chartOpen
-                        ? "solar:alt-arrow-up-linear"
-                        : "solar:alt-arrow-down-linear"
-                    }
-                    width={16}
-                    sx={{ color: "text.tertiary" }}
-                  />
-                </IconButton>
-              }
-            >
-              {chartOpen && (
-                <Box sx={{ px: 1.5, pt: 0.5, pb: 1.5 }}>
-                  <PassRateChart
-                    lines={[...runs].reverse().map((r) => ({
-                      name: r.name,
-                      series: r.series,
-                      dashed: r !== last,
-                    }))}
-                    rounds={
-                      Math.max(
-                        ...runs.map((r) => r.rounds?.at(-1)?.round || 0),
-                      ) || undefined
-                    }
-                  />
-                </Box>
-              )}
-            </SectionCard>
-          )}
-
           <Stack
             direction="row"
             alignItems="center"
             spacing={2}
-            sx={{
-              px: 2.5,
-              py: 1.25,
-              borderTop: "1px solid",
-              borderColor: "divider",
-            }}
+            sx={{ px: 2.5, py: 1.25 }}
           >
-            <CompareSearchBar
-              query={query}
-              onQuery={setQuery}
-              view={view}
-              onView={setViewOverride}
-              showDiff={false}
+            <TextField
+              size="small"
+              placeholder={COPY.search}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              inputProps={{ "aria-label": COPY.search }}
+              sx={{ width: 280, flexShrink: 0 }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <Iconify
+                      icon="eva:search-fill"
+                      width={16}
+                      sx={{ color: "text.disabled" }}
+                    />
+                  </InputAdornment>
+                ),
+              }}
             />
             <Typography
               noWrap
@@ -621,8 +504,9 @@ export default function RlCompareView({
                 color: "text.secondary",
               }}
             >
-              {`${changed} changed vs ${base.name}`}
-              {rows.length !== allRows.length && ` · showing ${rows.length}`}
+              {COPY.changedVs(changed, base.name)}
+              {rows.length !== allRows.length &&
+                ` · ${COPY.showing(rows.length)}`}
             </Typography>
           </Stack>
 
@@ -636,7 +520,7 @@ export default function RlCompareView({
                 borderColor: "divider",
               }}
             >
-              <Head>Scenario</Head>
+              <Head>{COPY.scenario}</Head>
               {runs.map((r, i) => {
                 const id = identity.get(r.id);
                 const n = counts[r.id] || { better: 0, worse: 0 };
@@ -648,10 +532,19 @@ export default function RlCompareView({
                     spacing={0.75}
                     sx={{ minWidth: 0 }}
                   >
-                    <CompareLetter letter={id.letter} color={id.color} />
+                    <Box
+                      component="span"
+                      sx={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: "50%",
+                        bgcolor: id.color,
+                        flexShrink: 0,
+                      }}
+                    />
                     <Tooltip
                       arrow
-                      title={i === 0 ? `${r.name} · baseline` : r.name}
+                      title={i === 0 ? `${r.name} · ${COPY.baseline}` : r.name}
                     >
                       <Typography
                         noWrap
@@ -664,7 +557,8 @@ export default function RlCompareView({
                         {r.name}
                       </Typography>
                     </Tooltip>
-                    {i > 0 &&
+                    {r === last &&
+                      i > 0 &&
                       [
                         ["better", "▲", "status.success.fg"],
                         ["worse", "▼", "status.danger.fg"],
@@ -737,8 +631,8 @@ export default function RlCompareView({
             {rows.length === 0 ? (
               <EmptyState
                 icon="solar:filter-linear"
-                title="No scenarios match"
-                body="Clear the search or the ▲/▼ pick."
+                title={COPY.noMatch}
+                body={COPY.noMatchBody}
               />
             ) : (
               rows.map((row) => (
@@ -760,14 +654,6 @@ export default function RlCompareView({
                     >
                       {row.title}
                     </Typography>
-                    {row.variant && (
-                      <Typography
-                        noWrap
-                        sx={{ typography: "s3", color: "text.tertiary" }}
-                      >
-                        {row.variant}
-                      </Typography>
-                    )}
                   </Box>
                   {row.cells.map((c) => (
                     <Tooltip
@@ -790,32 +676,6 @@ export default function RlCompareView({
                         }}
                       >
                         {pctText(c.rate)}
-                        {view.columns?.delta &&
-                          c.delta != null &&
-                          c.delta !== 0 && (
-                            <Box
-                              component="span"
-                              sx={{
-                                ml: 0.75,
-                                typography: "s3",
-                                color: deltaColor(c.delta),
-                              }}
-                            >
-                              {`${arrow(c.delta)}${Math.abs(c.delta)}`}
-                            </Box>
-                          )}
-                        {view.columns?.attempts && c.s && (
-                          <Box
-                            component="span"
-                            sx={{
-                              ml: 0.75,
-                              typography: "s3",
-                              color: "text.disabled",
-                            }}
-                          >
-                            {`${c.s.passed}/${c.s.scored}`}
-                          </Box>
-                        )}
                       </Typography>
                     </Tooltip>
                   ))}
@@ -833,10 +693,10 @@ RlCompareView.propTypes = {
   runs: PropTypes.array.isRequired,
   /* Every training run here, for Add run (same way in only). */
   all: PropTypes.array.isRequired,
-  /* Each run's badge: Map id → { letter, color }. */
+  /* Each run's colour: Map id → { letter, color }. */
   identity: PropTypes.instanceOf(Map).isRequired,
-  /* What every run shares (the locked release), said once. */
-  subtitle: PropTypes.string,
+  /* testResultsOf rows: each run's held-out score. */
+  tests: PropTypes.array,
   onBack: PropTypes.func.isRequired,
   /* The new set of run ids, earliest first. */
   onChange: PropTypes.func.isRequired,

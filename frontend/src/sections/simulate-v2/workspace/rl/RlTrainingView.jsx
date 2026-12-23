@@ -27,7 +27,7 @@ import RlRunView from "./RlRunView";
 import RlRunsTable from "./RlRunsTable";
 import useRlRuns from "./useRlRuns";
 import { TextLink } from "./RlParts";
-import { dateText, earlierLocksText, rlRunIdentityOf } from "./rlFormat";
+import { earlierLocksText, rlRunIdentityOf } from "./rlFormat";
 import { RL_COMPARE_MAX, RL_HELP_COPY, RL_RUNS_COPY } from "./rlCopy";
 
 const OUTLINE = {
@@ -111,7 +111,6 @@ export default function RlTrainingView({ env, envState, onSetup }) {
     (untagged && id === untagged.id ? untagged : null) ||
     null;
   const back = () => setQuery({ rlRun: null, rlCompare: null });
-  const shownVersion = (label) => envLabelOf(env, envState, label);
   /* Runs picked in the list to compare, like simulation runs. */
   const [selected, setSelected] = useState([]);
   const toggle = (id) =>
@@ -146,7 +145,7 @@ export default function RlTrainingView({ env, envState, onSetup }) {
           runs={ordered}
           all={runs}
           identity={identity}
-          subtitle={`${shownVersion(locked.version)} locked ${dateText(locked.at)}`}
+          tests={testResultsOf(env, envState, runs, now)}
           onBack={back}
           onChange={(next) =>
             setQuery({ rlCompare: next.join(","), rlRun: null })
