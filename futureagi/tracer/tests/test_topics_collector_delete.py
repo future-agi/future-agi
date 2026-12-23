@@ -38,9 +38,15 @@ from tracer.models.trace_session import TraceSession
 from tracer.services import analysis_retention, trace_delete
 from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.v2 import collector_tombstones
+from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.eval_tasks import entries
 from tracer.services.topics import store, sweep, transcript
 from tracer.tasks import span_tombstones, trace_delete_cascade
-from tracer.tests._ch_seed import seed_ch_spans, seed_ch_trace_sessions
+from tracer.tests._ch_seed import (
+    seed_ch_spans,
+    seed_ch_trace_sessions,
+    seed_ch_traces,
+)
 from tracer.tests._topics import elsewhere, live, switch_on
 from tracer.tests.test_analysis_retention import instant, report
 from tracer.tests.test_instant_eval_insights_licensing import (
@@ -398,7 +404,7 @@ def _down(monkeypatch, module, step):
 @pytest.fixture
 def queued(monkeypatch, django_capture_on_commit_callbacks):
     """The retries queued so far, each a call that runs it once as the worker
-    does."""
+    does and is named after its task."""
     retries = []
 
     def queue(task):
@@ -407,6 +413,7 @@ def queued(monkeypatch, django_capture_on_commit_callbacks):
                 with django_capture_on_commit_callbacks(execute=True):
                     task._original_func(*args, **kwargs)
 
+            attempt.__name__ = task.__name__
             retries.append(attempt)
 
         return delay
@@ -706,6 +713,61 @@ def test_sessions_that_cannot_be_left_to_a_retry_of_their_own_are_not_forgotten(
 
     retry()
     _assert_gone(read)
+
+
+def _row_deleted(project, trace_id) -> bool:
+    """Whether the trace's own row in the ClickHouse ``traces`` table is
+    marked deleted."""
+    (row,) = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            "SELECT argMax(is_deleted, _version) AS gone FROM traces"
+            " WHERE project_id = %(project_id)s AND id = %(trace_id)s GROUP BY id",
+            {"project_id": str(project.id), "trace_id": trace_id},
+        )
+        .data
+    )
+    return bool(row["gone"])
+
+
+@pytest.mark.parametrize("sessions_too", [False, True], ids=["row", "row-and-sessions"])
+def test_a_trace_row_that_cannot_be_marked_holds_nothing_back_and_is_retried(
+    observe_project, delete_failing, monkeypatch, sessions_too
+):
+    """The trace's own ClickHouse row comes after everything Postgres holds of
+    it. While it can't be marked, what was read of the session still goes: at
+    once, or, when ClickHouse can't name the session either, with the long
+    retry, which marks the row too. No retry ends work begun since."""
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    row = {"id": trace_id, "project_id": observe_project.id, "name": "chat"}
+    seed_ch_traces([SimpleNamespace(**row)])
+    read = _read(observe_project, session_id)
+    of_trace = _read_by_trace(observe_project, trace_id, session_id)
+    was = _generation(observe_project)
+    mark = (collector_tombstones, "tombstone_trace_rows")
+
+    if sessions_too:
+        with _down(monkeypatch, collector_tombstones, "session_ids_of_traces"):
+            retry = delete_failing(trace_id, *mark)
+        _assert_kept(read)
+    else:
+        retry = delete_failing(trace_id, *mark)
+        _assert_gone(read)
+    assert retry.__name__ in {task.__name__ for task in WAITS_FOR_CLICKHOUSE}
+    assert _gone(of_trace) == {True}
+    assert _row_deleted(observe_project, trace_id) is False
+    since, _, _ = instant(observe_project, timezone.now())
+
+    with _down(monkeypatch, *mark), pytest.raises(ConnectionError):
+        retry()
+    _assert_gone(read)
+    assert _row_deleted(observe_project, trace_id) is False
+
+    retry()
+    assert _row_deleted(observe_project, trace_id) is True
+    assert _gone([since]) == {False}
+    assert _generation(observe_project) == was + 1
 
 
 @pytest.mark.parametrize("where", ["clickhouse", "postgres"])
