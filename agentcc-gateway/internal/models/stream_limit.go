@@ -16,7 +16,8 @@ import (
 // The context ends with context.DeadlineExceeded, as one of WithTimeout does,
 // so whoever reads its end sees the timeout it is and not a client that left.
 // Its Deadline is the parent's: the time by which the call is surely over, not
-// the time its limit would end it now (StreamStartDeadline).
+// the time its limit would end it now (StreamStartDeadline). When the parent ends
+// first, or at the same time, the end and its cause are the parent's.
 //
 // A stream whose reader reports no waits is ended timeout after its start.
 func WithStreamLimit(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
@@ -25,20 +26,14 @@ func WithStreamLimit(parent context.Context, timeout time.Duration) (context.Con
 		outer:   streamLimitOf(parent),
 		timeout: timeout,
 		done:    make(chan struct{}),
+		settled: make(chan struct{}),
 		until:   time.Now().Add(timeout),
 	}
 	l.mu.Lock()
 	l.timer = time.AfterFunc(timeout, l.expire)
 	l.mu.Unlock()
-	if err := parent.Err(); err != nil {
-		l.end(err)
-	}
 	stop := context.AfterFunc(parent, func() { l.end(parent.Err()) })
-	// The standard context below l ends as l does, and every context made from
-	// it ends with it.
-	ctx, cancel := context.WithCancel(l)
-	return ctx, func() {
-		cancel()
+	return l, func() {
 		stop()
 		l.end(context.Canceled)
 	}
@@ -51,9 +46,11 @@ type streamLimit struct {
 	outer           *streamLimit
 	timeout         time.Duration
 	done            chan struct{}
+	settled         chan struct{} // closed once the contexts made from it have ended too
 
 	mu      sync.Mutex
 	err     error
+	onEnd   map[*func()]struct{} // AfterFunc's
 	timer   *time.Timer
 	until   time.Time // when the limit ends the call, moved on by each wait
 	started bool
@@ -66,10 +63,57 @@ type streamLimit struct {
 
 func (l *streamLimit) Done() <-chan struct{} { return l.done }
 
+// Err ends l when its parent has ended and l has not been told yet (EndCause).
 func (l *streamLimit) Err() error {
+	if err := l.Context.Err(); err != nil {
+		l.end(err)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.err
+}
+
+// EndCause is context.Cause for a request's context, or one made from it. A
+// standard context that ends has ended all those made from it; a WithStreamLimit
+// between them hears of it a moment later, unless it is asked. A relay whose
+// write failed as the shutdown closed the connection asks within that moment.
+func EndCause(ctx context.Context) error {
+	streamLimitOf(ctx).settle()
+	return context.Cause(ctx)
+}
+
+// settle ends the limits whose parent has ended, the outermost first, and the
+// contexts made from them.
+func (l *streamLimit) settle() {
+	if l == nil {
+		return
+	}
+	l.outer.settle()
+	if l.Err() != nil {
+		<-l.settled
+	}
+}
+
+// AfterFunc is what the standard contexts made from l use to end with it: f runs
+// before end returns, so they never end later than l.
+func (l *streamLimit) AfterFunc(f func()) (stop func() bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.err != nil {
+		go f() // the caller holds a lock that f takes
+		return func() bool { return false }
+	}
+	if l.onEnd == nil {
+		l.onEnd = map[*func()]struct{}{}
+	}
+	l.onEnd[&f] = struct{}{}
+	return func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		_, waiting := l.onEnd[&f]
+		delete(l.onEnd, &f)
+		return waiting
+	}
 }
 
 func (l *streamLimit) Value(key any) any {
@@ -81,36 +125,47 @@ func (l *streamLimit) Value(key any) any {
 
 func (l *streamLimit) end(err error) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.endLocked(err)
-}
-
-func (l *streamLimit) endLocked(err error) {
 	if l.err != nil {
+		l.mu.Unlock()
 		return
 	}
 	l.err = err
 	l.timer.Stop()
 	close(l.done)
+	onEnd := l.onEnd
+	l.onEnd = nil
+	l.mu.Unlock()
+	for f := range onEnd {
+		(*f)()
+	}
+	close(l.settled)
 }
 
 // expire is the timer's: it ends the call when its time has passed, and else
 // goes on for what is left of it, since each wait moves that time on.
 func (l *streamLimit) expire() {
+	if l.timeIsUp() {
+		l.end(context.DeadlineExceeded)
+	}
+}
+
+func (l *streamLimit) timeIsUp() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.err != nil {
-		return
+		return false
 	}
 	if l.started && l.read && l.waits == 0 {
 		l.resting = true
-		return
+		return false
 	}
 	if left := time.Until(l.until); left > 0 {
 		l.timer.Reset(left)
-		return
+		return false
 	}
-	l.endLocked(context.DeadlineExceeded)
+	// The parent's time is up too: its end says whose limit it was.
+	deadline, ok := l.Context.Deadline()
+	return !ok || deadline.After(l.until)
 }
 
 // moveOnLocked gives the provider the whole timeout again.

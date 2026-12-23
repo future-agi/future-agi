@@ -39,16 +39,16 @@ func (p *callEndPlugin) ProcessResponse(ctx context.Context, rc *models.RequestC
 	return p.capturePlugin.ProcessResponse(ctx, rc)
 }
 
-// limitedGateway is streamingGateway with a request timeout and provider
-// timeouts of testStreamLimit and ceiling as the longest a request may run.
-func limitedGateway(t *testing.T, upstreamURL string, ceiling time.Duration, plugin pipeline.Plugin) (string, *Server) {
+// limitedGateway is streamingGateway with these timeouts for a request and for a
+// provider's answer, and ceiling as the longest a request may run.
+func limitedGateway(t *testing.T, upstreamURL string, request, provider, ceiling time.Duration, plugin pipeline.Plugin) (string, *Server) {
 	t.Helper()
 	cfg := config.DefaultConfig()
-	cfg.Server.DefaultRequestTimeout = testStreamLimit
+	cfg.Server.DefaultRequestTimeout = request
 	cfg.Server.MaxRequestTimeout = ceiling
 	for name, model := range map[string][]string{"anthropic": {"claude-sonnet-5-5"}, "openai": {"gpt-4o", "tts-1"}, "gemini": {"gemini-3.7-flash"}} {
 		cfg.Providers[name] = config.ProviderConfig{
-			BaseURL: upstreamURL, APIKey: "test-key", APIFormat: name, Models: model, DefaultTimeout: testStreamLimit,
+			BaseURL: upstreamURL, APIKey: "test-key", APIFormat: name, Models: model, DefaultTimeout: provider,
 		}
 	}
 	registry, err := providers.NewRegistry(cfg)
@@ -119,7 +119,7 @@ func TestAStreamThatStillArrivesOutlivesTheTimeout(t *testing.T) {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
 			plugin := &callEndPlugin{}
-			gateway, srv := limitedGateway(t, tricklingUpstream(t, 12, testStreamLimit/4).URL, time.Minute, plugin)
+			gateway, srv := limitedGateway(t, tricklingUpstream(t, 12, testStreamLimit/4).URL, testStreamLimit, testStreamLimit, time.Minute, plugin)
 			began := time.Now()
 			_, body := postStream(t, gateway, route, nil)
 			if took := time.Since(began); took < 2*testStreamLimit {
@@ -135,31 +135,39 @@ func TestAStreamThatStillArrivesOutlivesTheTimeout(t *testing.T) {
 	}
 }
 
-// A provider that goes silent mid-stream is still cut at the timeout, as the
-// gateway's timeout and not as a client that left.
+// A provider that goes silent mid-stream is still cut at the timeout, that of the
+// request or its own, as the gateway's timeout and not as a client that left.
 func TestASilentStreamStillEndsAtTheTimeout(t *testing.T) {
-	for _, route := range streamRoutes {
-		t.Run(route.name, func(t *testing.T) {
-			t.Parallel()
-			plugin := &callEndPlugin{}
-			upstream, _ := streamingUpstream(t, upstreamStalls)
-			gateway, srv := limitedGateway(t, upstream.URL, time.Minute, plugin)
-			began := time.Now()
-			_, body := postStream(t, gateway, route, nil)
-			if took := time.Since(began); took < testStreamLimit || took > 5*time.Second {
-				t.Errorf("ended after %s, want about %s", took, testStreamLimit)
-			}
-			if _, message := streamError(t, body); !strings.Contains(message, "timed out") {
-				t.Errorf("error %q, want a timeout", message)
-			}
-			assertNotFinished(t, body)
-			if plugin.status.Load() != http.StatusGatewayTimeout || plugin.runs.Load() != 1 || plugin.callEnd == callEndClientCancelled {
-				t.Errorf("recorded as %d, call_end %q, settled %d times; want one 504 of the gateway", plugin.status.Load(), plugin.callEnd, plugin.runs.Load())
-			}
-			if route.name == chatRoute.name && errorsOf(srv) != 1 {
-				t.Errorf("%d provider errors, want the silence counted", errorsOf(srv))
-			}
-		})
+	for _, tt := range []struct {
+		name              string
+		request, provider time.Duration
+	}{
+		{"the request's timeout", testStreamLimit, time.Minute},
+		{"the provider's timeout", time.Minute, testStreamLimit},
+	} {
+		for _, route := range streamRoutes {
+			t.Run(tt.name+"/"+route.name, func(t *testing.T) {
+				t.Parallel()
+				plugin := &callEndPlugin{}
+				upstream, _ := streamingUpstream(t, upstreamStalls)
+				gateway, srv := limitedGateway(t, upstream.URL, tt.request, tt.provider, time.Minute, plugin)
+				began := time.Now()
+				_, body := postStream(t, gateway, route, nil)
+				if took := time.Since(began); took < testStreamLimit || took > 5*time.Second {
+					t.Errorf("ended after %s, want about %s", took, testStreamLimit)
+				}
+				if _, message := streamError(t, body); !strings.Contains(message, "timed out") {
+					t.Errorf("error %q, want a timeout", message)
+				}
+				assertNotFinished(t, body)
+				if plugin.status.Load() != http.StatusGatewayTimeout || plugin.runs.Load() != 1 || plugin.callEnd == callEndClientCancelled {
+					t.Errorf("recorded as %d, call_end %q, settled %d times; want one 504 of the gateway", plugin.status.Load(), plugin.callEnd, plugin.runs.Load())
+				}
+				if route.name == chatRoute.name && errorsOf(srv) != 1 {
+					t.Errorf("%d provider errors, want the silence counted", errorsOf(srv))
+				}
+			})
+		}
 	}
 }
 
@@ -180,7 +188,7 @@ func TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer(t *testing.T) {
 			t.Run(tt.name+"/"+route.name, func(t *testing.T) {
 				t.Parallel()
 				plugin := &callEndPlugin{}
-				gateway, srv := limitedGateway(t, tricklingUpstream(t, 1000, testStreamLimit/8).URL, tt.ceiling, plugin)
+				gateway, srv := limitedGateway(t, tricklingUpstream(t, 1000, testStreamLimit/8).URL, testStreamLimit, testStreamLimit, tt.ceiling, plugin)
 				began := time.Now()
 				_, body := postStream(t, gateway, route, tt.headers)
 				if took := time.Since(began); took < 2*testStreamLimit || took > 6*testStreamLimit {
@@ -214,7 +222,7 @@ func TestAStreamHasTheTimeoutForItsFirstWords(t *testing.T) {
 		}
 	}))
 	t.Cleanup(upstream.Close)
-	gateway, _ := limitedGateway(t, upstream.URL, time.Minute, &callEndPlugin{})
+	gateway, _ := limitedGateway(t, upstream.URL, testStreamLimit, testStreamLimit, time.Minute, &callEndPlugin{})
 	began := time.Now()
 	resp, body := postStream(t, gateway, chatRoute, nil)
 	if took := time.Since(began); resp.StatusCode != http.StatusGatewayTimeout || took > 4*testStreamLimit {

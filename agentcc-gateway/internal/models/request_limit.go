@@ -75,11 +75,12 @@ func EndedByCallerWithin(ctx context.Context, gateway time.Duration) bool {
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		<-ctx.Done()
 	}
+	cause := EndCause(ctx)
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return true
 	}
 	var own requestTimeLimit
-	return errors.As(context.Cause(ctx), &own) && (gateway <= 0 || own.limit < gateway)
+	return errors.As(cause, &own) && (gateway <= 0 || own.limit < gateway)
 }
 
 // CallEndedByCaller is EndedByCaller for a call that returned err, and says the
@@ -118,7 +119,7 @@ var ErrServerShutdown = errors.New("server shutdown")
 // when the provider had already answered with a failure of its own (a wait
 // before a retry).
 func ShutdownError(ctx context.Context, err error) *APIError {
-	if !errors.Is(context.Cause(ctx), ErrServerShutdown) || ProviderFailureAnswer(err) {
+	if !errors.Is(EndCause(ctx), ErrServerShutdown) || ProviderFailureAnswer(err) {
 		return nil
 	}
 	return &APIError{

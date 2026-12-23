@@ -129,18 +129,80 @@ func TestStreamLimitKeepsTheLimitsOnTheWholeCall(t *testing.T) {
 	})
 }
 
+// EndCause finds the parent's end at once, also on a context made from the
+// limit's: a relay whose client's connection the shutdown closed asks right away
+// why its write failed.
 func TestStreamLimitEndsWithItsParent(t *testing.T) {
-	parent, cancel := context.WithCancelCause(t.Context())
-	ctx, stop := WithStreamLimit(parent, time.Hour)
-	defer stop()
-	cancel(ErrServerShutdown)
-	<-ctx.Done()
-	if ctx.Err() != context.Canceled || context.Cause(ctx) != ErrServerShutdown {
-		t.Errorf("err %v, cause %v; want the parent's", ctx.Err(), context.Cause(ctx))
+	for range 100 {
+		parent, cancel := context.WithCancelCause(t.Context())
+		ctx, stop := WithStreamLimit(parent, time.Hour)
+		call, stopCall := context.WithCancel(ctx)
+		read, stopRead := WithStreamLimit(call, time.Hour)
+		child, stopChild := context.WithCancel(read)
+		cancel(ErrServerShutdown)
+		if cause := EndCause(child); cause != ErrServerShutdown {
+			t.Fatalf("cause %v; want the parent's", cause)
+		}
+		for _, c := range []context.Context{child, read, call, ctx} {
+			if c.Err() != context.Canceled || context.Cause(c) != ErrServerShutdown {
+				t.Fatalf("err %v, cause %v; want the parent's", c.Err(), context.Cause(c))
+			}
+			<-c.Done()
+		}
+		late, stopLate := WithStreamLimit(parent, time.Hour)
+		if late.Err() != context.Canceled || context.Cause(late) != ErrServerShutdown {
+			t.Fatalf("a limit under an ended context: err %v", late.Err())
+		}
+		stopLate()
+		stopChild()
+		stopRead()
+		stopCall()
+		stop()
 	}
-	late, stopLate := WithStreamLimit(parent, time.Hour)
-	defer stopLate()
-	if late.Err() != context.Canceled {
-		t.Errorf("a limit under an ended context: err %v", late.Err())
-	}
+}
+
+// A limit that ends with the caller's own leaves the end to it, so that the
+// provider is not blamed for the caller's limit.
+func TestStreamLimitLeavesTheEndToTheCallersLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for range 100 {
+			parent, cancel := context.WithTimeoutCause(t.Context(), limit, RequestTimeLimit(limit))
+			ctx, stop := WithStreamLimit(parent, limit)
+			<-ctx.Done()
+			if ctx.Err() != context.DeadlineExceeded || !EndedByCaller(ctx) {
+				t.Fatalf("err %v, cause %v; want the caller's limit", ctx.Err(), context.Cause(ctx))
+			}
+			stop()
+			cancel()
+		}
+	})
+}
+
+// A context made from the limit's ends with it, and one that was released is not
+// kept.
+func TestContextsOfAStreamLimitEndWithIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := WithStreamLimit(t.Context(), limit)
+		defer stop()
+		child, stopChild := context.WithCancel(ctx)
+		defer stopChild()
+		_, release := context.WithCancel(ctx)
+		release()
+		l := ctx.(*streamLimit)
+		l.mu.Lock()
+		kept := len(l.onEnd)
+		l.mu.Unlock()
+		if kept != 1 {
+			t.Errorf("%d contexts are waiting for the end, want the one that is not released", kept)
+		}
+		<-child.Done()
+		if child.Err() != context.DeadlineExceeded {
+			t.Errorf("child err %v, want the deadline", child.Err())
+		}
+		after, stopAfter := context.WithCancel(ctx)
+		defer stopAfter()
+		if after.Err() != context.DeadlineExceeded {
+			t.Errorf("a context made after the end: err %v", after.Err())
+		}
+	})
 }
