@@ -144,12 +144,10 @@ describe("what a budget can watch", () => {
     expect(
       screen.getByText("This kind of usage can't be paused."),
     ).toBeInTheDocument();
-    expect(choices(await openMenu(1)).join()).not.toMatch(/Pause/);
     expect(
-      within(screen.getByRole("dialog")).getAllByRole("combobox", {
-        hidden: true,
-      })[1],
+      within(screen.getByRole("dialog")).getAllByRole("combobox")[1],
     ).toHaveTextContent(/^Notify/);
+    expect(choices(await openMenu(1)).join()).not.toMatch(/Pause/);
   });
 
   it("keeps the old list for a billing package that sends none", async () => {

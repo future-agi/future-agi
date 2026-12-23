@@ -800,9 +800,7 @@ export default function BudgetManager() {
                 </MenuItem>
                 <MenuItem value="warn">Warn — alert + in-app banner</MenuItem>
                 {(canPause(scope) || newBudget.action === "pause") && (
-                  <MenuItem value="pause">
-                    Pause — block further usage
-                  </MenuItem>
+                  <MenuItem value="pause">Pause — block further usage</MenuItem>
                 )}
               </Select>
               {!canPause(scope) && (
