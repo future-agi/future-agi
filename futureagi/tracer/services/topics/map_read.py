@@ -1575,7 +1575,7 @@ def _hour_build(
         fresh, storing = _freshness(key, result)
         if fresh:
             return result
-        if result.get(BUILT_TO) == end.isoformat():
+        if result.get(BUILT_TO) == end.isoformat() and (storing or _may_rebuild()):
             # Lapsed. The same key holds the same hour, topics and
             # suggestions, so only units read or removed since are wrong in
             # it: served as it is while one rebuild runs, or while the build
@@ -1583,8 +1583,9 @@ def _hour_build(
             if not storing:
                 _revalidate(project, config, lens, unit, layout, end, key)
             return {**result, "meta": {**result["meta"], "refreshing": True}}
-        # Lapsed, and of a window that ended earlier or later in the hour:
-        # this read's own is built here, as once the build was gone.
+        # Lapsed, and of a window that ended earlier or later in the hour, or
+        # with no thread allowed to build the next: this read's own is built
+        # here, as once the build was gone.
         result = None
     if result is None:
         result = _build(
@@ -1748,13 +1749,29 @@ def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
         release_single_flight_slot(slot, token)
 
 
+def _may_rebuild() -> bool:
+    """Whether this process may read on a thread of its own at all
+    (``analytics.reader_limit``, TOPICS_READER_CONNECTIONS)."""
+    from tracer.services.topics import analytics
+
+    return bool(analytics.reader_limit() > 0)
+
+
 def _start_rebuild(work: Callable[[], None]) -> bool:
-    """Runs ``work`` on a thread of its own, with its own database
-    connections, at most REBUILD_THREADS at once in this process; False
-    when none is free or no thread could be started (the caller serves the
-    kept build, and its next read asks again)."""
+    """Runs ``work`` on a thread of its own, with one of the process's reader
+    connections (``analytics.reader_limit``), at most REBUILD_THREADS at once
+    in this process; False when none of either is free or no thread could be
+    started (the caller serves the kept build, and its next read asks
+    again)."""
+    from tracer.services.topics import analytics
+
     if not _rebuilds.acquire(blocking=False):
-        logger.info("topics_map_rebuild_deferred")
+        logger.info("topics_map_rebuild_deferred", short_of="rebuilds")
+        return False
+    readers = analytics._readers()
+    if not readers.take(1):
+        _rebuilds.release()
+        logger.info("topics_map_rebuild_deferred", short_of="readers")
         return False
 
     def run(context) -> None:
@@ -1766,6 +1783,7 @@ def _start_rebuild(work: Callable[[], None]) -> bool:
             try:
                 connections.close_all()
             finally:
+                readers.give(1)
                 _rebuilds.release()
 
     thread = threading.Thread(
@@ -1778,6 +1796,7 @@ def _start_rebuild(work: Callable[[], None]) -> bool:
         thread.start()
     except RuntimeError:  # no thread to be had: the next read asks again
         logger.warning("topics_map_rebuild_thread_unstarted", exc_info=True)
+        readers.give(1)
         _rebuilds.release()
         return False
     return True

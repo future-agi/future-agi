@@ -854,6 +854,64 @@ def test_rebuilds_at_once_are_capped_per_process(monkeypatch):
     assert ran == [1, 1, 2]
 
 
+def test_a_rebuild_takes_one_of_the_process_reader_connections(monkeypatch):
+    """The operator counts TOPICS_READER_CONNECTIONS for a process in
+    ``max_connections``: a map's rebuild is within it, not on top of it."""
+    from tracer.services.topics import analytics
+
+    readers = analytics._Slots(1)
+    monkeypatch.setattr(analytics, "_readers", lambda: readers)
+    go, ran = threading.Event(), []
+
+    def work():
+        ran.append(readers.free)
+        go.wait(10)
+
+    assert map_read._start_rebuild(work)
+    # Its other place for a rebuild is free, no connection is.
+    assert not map_read._start_rebuild(work)
+    go.set()
+    for thread in _rebuild_threads():
+        thread.join(10)
+    assert ran == [0] and readers.free == 1
+    # Neither the reader nor the place is lost when no thread can be had.
+    with monkeypatch.context() as patched:
+
+        def no_thread(*args, **kwargs):
+            raise RuntimeError("can't start new thread")
+
+        patched.setattr(threading.Thread, "start", no_thread)
+        for _ in range(map_read.REBUILD_THREADS + 1):
+            assert not map_read._start_rebuild(work)
+    assert readers.free == 1
+    assert map_read._start_rebuild(lambda: ran.append("again"))
+    for thread in _rebuild_threads():
+        thread.join(10)
+    assert ran == [0, "again"]
+
+
+def test_with_no_reader_connection_allowed_the_read_builds_the_map(
+    live_project, no_map_lobes, monkeypatch, settings
+):
+    """TOPICS_READER_CONNECTIONS=0 never opens one: a lapsed map is built in
+    the request, not served as it was until its hour is over."""
+    settings.TOPICS_READER_CONNECTIONS = 0
+    started: list = []
+    monkeypatch.setattr(map_read, "_start_rebuild", _noting(started))
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    maps.model_for(live_project)
+    _lapse(live_project)
+    maps.group(live_project, "want", refunds, 1, prefix="new", days_ago=2)
+
+    result = maps.model_for(live_project)
+
+    cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+    assert cluster["size"] == 7 and result["meta"]["refreshing"] is False
+    assert started == []
+
+
 def test_a_lapsed_read_past_the_cap_is_served_and_asks_again(
     live_project, no_map_lobes, monkeypatch
 ):
