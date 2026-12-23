@@ -358,7 +358,7 @@ answered an error and the new secret was lost.
 The platform's other calls to the gateway treat such a break as a gateway that
 does not answer. The calls that do something new each time keep their old
 answer, because the gateway may have done the work: creating a key, submitting
-a batch, calling an MCP tool and testing an alert channel.
+a batch, running an MCP tool and sending a test alert.
 
 Proof: `agentcc/tests/test_gateway_client_broken_connection.py`.
 

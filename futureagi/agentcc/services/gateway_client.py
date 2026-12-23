@@ -127,10 +127,10 @@ class GatewayClient:
         repeatable=True,
     ):
         """``repeatable`` is False for a call that does something new each time
-        it is sent. When the connection breaks during the answer, the gateway
-        may have done the work, and the callers of such a call read
-        GatewayClientError as "nothing was made": it raises the transport
-        error instead."""
+        it is sent. When the connection breaks during the answer, the call may
+        have made, run or sent something, and a caller may read
+        GatewayClientError as "nothing happened" and tell the user so. Such a
+        call raises the transport error instead."""
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
