@@ -64,11 +64,26 @@ const TOOL = {
   ],
 };
 
-function mount() {
+// Ten of the topic's 21 countries, and the rest as Other.
+const COUNTRY = {
+  kind: "measure",
+  property: { key: "country", label: "Country" },
+  answer: "Russia 29% vs 60%",
+  worst: { label: "Russia", value: 0.29, rest: 0.6, sessions: 31 },
+  note: "Top 10 of 21 values · rest in Other",
+  folded: true,
+  values: [
+    { v: "Russia", label: "Russia", sessions: 31, value: 0.29, worse: true },
+    { v: "China", label: "China", sessions: 12, value: 0.62, worse: false },
+    { v: "__other__", label: "Other", sessions: 9, value: 0.5, is_other: true },
+  ],
+};
+
+function mount(concentration = [PROMPT]) {
   render(
     <ThemeProvider theme={theme}>
       <Breakdown
-        data={{ concentration: [PROMPT], unit_label: { many: "sessions" } }}
+        data={{ concentration, unit_label: { many: "sessions" } }}
         lens="want"
         unit="pct"
         measureLabel="Resolution rate"
@@ -99,6 +114,23 @@ describe("Which groups", () => {
     expect(other).toHaveAttribute("data-bar", "muted");
     // No value opens anything until the list can carry its filter.
     expect(within(card).queryByRole("button", { name: /^v2\.4/ })).toBeNull();
+  });
+
+  it("draws the topic's own top values of an attribute with many", () => {
+    mount([COUNTRY]);
+    const card = screen.getByRole("group", { name: "Country" });
+    expect(within(card).getByText("Russia")).toBeVisible();
+    expect(within(card).getByText("China")).toBeVisible();
+    expect(
+      within(card).getByText("Top 10 of 21 values · rest in Other"),
+    ).toBeVisible();
+    expect(within(card).queryByText(/Differs per topic/)).toBeNull();
+  });
+
+  it("says to use Split by where the server draws no values", () => {
+    const user = { key: "user_id", label: "User" };
+    mount([{ kind: "measure", property: user, values: [], folded: true }]);
+    expect(screen.getByText("Differs per topic · use Split by")).toBeVisible();
   });
 
   it("swaps a card to the attribute picked, read from the server", async () => {

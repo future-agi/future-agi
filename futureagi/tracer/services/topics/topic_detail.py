@@ -2557,7 +2557,8 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
             if worst
             else None
         ),
-        folded=(res.get("property") or {}).get("kind") == "topN",
+        # Of many values the split keeps the top ones, by the units of this
+        # topic alone: they are its own, whatever other topics hold.
         note=res.get("note"),
     )
 
@@ -2673,28 +2674,33 @@ def _value_label(prop: dict, value: str) -> str:
     return value
 
 
-def _incidence_card(ctx, prop: dict) -> dict:
+def _incidence_card(ctx, prop: dict, *, most: int | None = None) -> dict:
     """How often this topic happens per value: the share of each value's
-    units (all units in scope, not the topic's) that are in the topic. A
-    property stored under a key whose values are never read back
+    units (all units in scope, not the topic's) that are in the topic. Of many
+    values the topic's own top ones are kept, by its units; the rest are Other.
+    With more than ``most`` values (a card the page picks itself) there are
+    none. A property stored under a key whose values are never read back
     (``reserved_value_key``) has no values."""
     attrs_key = _attrs_key(prop)
     if attrs_key is not None and reserved_value_key(attrs_key):
         return _card("incidence", prop, note=RESERVED_KEY_MESSAGE)
     expr = _value_expr(prop)
     unit = ctx.unit_label["many"]
+    note = None
     if prop.get("value_type") == "number":
         groups, n_scope, n_topic = _number_groups(ctx, expr)
     else:
         scope_counts = _counts(ctx.scope_now, expr, attrs_key)
         topic_counts = _counts(ctx.facts_now, expr, attrs_key)
         named = {k: v for k, v in scope_counts.items() if k is not None}
-        if len(named) > HIGH_CARDINALITY:
-            return _card("incidence", prop, answer="Differs per topic", folded=True)
+        if most is not None and len(named) > most:
+            return _card("incidence", prop)
         present = [k for k in named if topic_counts.get(k, 0) > 0]
         present.sort(key=lambda k: (-topic_counts.get(k, 0), -named[k], k))
         kept = present[:TOP_VALUES]
         folded_keys = [k for k in named if k not in kept]
+        if len(present) > TOP_VALUES:
+            note = f"Top {TOP_VALUES} of {len(named):,} values · rest in Other"
         groups = [
             (
                 k,
@@ -2782,7 +2788,7 @@ def _incidence_card(ctx, prop: dict) -> dict:
             if worst
             else None
         ),
-        note=None if values else f"No values on these {unit}",
+        note=note if values else f"No values on these {unit}",
     )
     card["_ratio"] = ratio
     return card
@@ -2941,7 +2947,14 @@ def _auto_concentration(ctx) -> list[dict]:
             found = [
                 card
                 for card in (
-                    _safe("concentration_incidence", None, _incidence_card, ctx, prop)
+                    _safe(
+                        "concentration_incidence",
+                        None,
+                        _incidence_card,
+                        ctx,
+                        prop,
+                        most=HIGH_CARDINALITY,
+                    )
                     for prop in props
                 )
                 if card and card["values"]
