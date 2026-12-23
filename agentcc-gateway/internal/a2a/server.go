@@ -930,6 +930,13 @@ func writeA2AError(w http.ResponseWriter, id json.RawMessage, code int, message 
 }
 
 func writeA2AStoreUnavailable(w http.ResponseWriter, id json.RawMessage, err error) {
+	if errors.Is(err, ErrPayloadTooLarge) {
+		resp := mcp.NewErrorResponse(id, mcp.ErrCodeInvalidParams, ErrPayloadTooLarge.Error())
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		json.NewEncoder(w).Encode(resp)
+		return
+	}
 	slog.Warn("a2a task store unavailable", "error", err)
 	resp := mcp.NewErrorResponse(id, mcp.ErrCodeInternal, "task store unavailable, try again")
 	w.Header().Set("Content-Type", "application/json")

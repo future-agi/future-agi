@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { rlTrainingKeys } from "./keys";
-import { lockRefFromApi } from "./trainingRuns";
+import { lockRefFromApi, rlTrainingUrl } from "./trainingRuns";
 
 const wayFromApi = (way = {}) => ({
   supported: Boolean(way.supported),
@@ -42,7 +42,7 @@ const useEnvRead = (queryKey, path, select, envId, enabled) =>
 export const useRlSupport = (envId, { enabled = true } = {}) =>
   useEnvRead(
     rlTrainingKeys.support(envId),
-    envId && endpoints.rlTraining.support(envId),
+    envId && rlTrainingUrl("support", envId),
     supportFromApi,
     envId,
     enabled,

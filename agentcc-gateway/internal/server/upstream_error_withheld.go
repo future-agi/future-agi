@@ -48,7 +48,23 @@ func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byt
 	if !rc.ContainsSecret(body) {
 		return false
 	}
-	slog.Warn("upstream error body withheld", "request_id", rc.RequestID, "route", rc.EndpointType, "upstream_status", statusCode)
+	logUpstreamErrorWithheld(rc, statusCode)
+	return true
+}
+
+func withholdRemovedProviderSecrets(rc *models.RequestContext, statusCode int, apiErr *models.APIError) bool {
+	if !rc.MatchesRemovedSecrets(apiErr) {
+		return false
+	}
+	logUpstreamErrorWithheld(rc, statusCode)
+	return true
+}
+
+func withholdRemovedRequestSecrets(rc *models.RequestContext, statusCode int) bool {
+	if !rc.MatchesRemovedErrorSecrets() {
+		return false
+	}
+	logUpstreamErrorWithheld(rc, statusCode)
 	return true
 }
 
@@ -87,7 +103,8 @@ func withheldProviderError(rc *models.RequestContext, statusCode int, err error)
 		logUpstreamErrorWithheld(rc, statusCode)
 	} else if !withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) &&
 		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Type)) &&
-		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Code)) {
+		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Code)) &&
+		!withholdRemovedProviderSecrets(rc, statusCode, apiErr) {
 		return err
 	}
 	mappedStatus := statusCode

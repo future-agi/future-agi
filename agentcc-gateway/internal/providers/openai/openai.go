@@ -1460,6 +1460,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			UpstreamStatus:  status,
 			ProviderStatus:  status,
 		}
+		e.RecordRemovedSecrets(errResp.Error.Message, secrets...)
+		e.RecordRemovedSecrets(errResp.Error.Type, secrets...)
+		e.RecordRemovedSecrets(codeStr, secrets...)
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)
 		return e
@@ -1471,7 +1474,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// and answer with the fixed error while keeping the fallback 502 status
 	// and upstream status metadata.
 	if nonJSONBodyContainsSecret(body, secrets...) {
-		return &models.APIError{
+		e := &models.APIError{
 			Status:          http.StatusBadGateway,
 			Type:            models.ErrTypeUpstream,
 			Code:            fmt.Sprintf("provider_%d", status),
@@ -1481,6 +1484,8 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			UpstreamStatus:  status,
 			ProviderStatus:  status,
 		}
+		e.RecordRemovedSecrets(string(body), secrets...)
+		return e
 	}
 	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	fallbackMsg := fmt.Sprintf("provider error (HTTP %d): %s", status, msg)
@@ -1490,6 +1495,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
+	e.RecordRemovedSecrets(string(body), secrets...)
 	return e
 }
 
