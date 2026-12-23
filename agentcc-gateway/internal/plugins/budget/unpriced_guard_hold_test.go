@@ -72,10 +72,9 @@ func TestUnpricedMultiLevelSettlesEachLevelFromOwnNonGuardHold(t *testing.T) {
 		Action:        tenant.BudgetActionBlock,
 		Keys: map[string]*tenant.BudgetLevelConfig{
 			"key-a": {
-				Limit:     5.0,
-				Period:    "monthly",
-				HardLimit: true,
-				Action:    tenant.BudgetActionBlock,
+				Limit:  5.0,
+				Period: "monthly",
+				Action: tenant.BudgetActionBlock,
 			},
 		},
 	})
