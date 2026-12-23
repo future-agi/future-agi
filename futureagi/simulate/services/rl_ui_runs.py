@@ -1014,6 +1014,7 @@ def _ready_workspace_rows(
     for s in rl_sessions.ready_suites(include_withheld=True):
         if s.id in cands:
             (withheld if rl_sessions.is_ready_withheld(s) else visible)[s.id] = s
+    # Match rl_ready.ready_access_release: withheld stays visible with any live session.
     if withheld:
         live_qs = RlSession.no_workspace_objects.filter(
             suite_release_id__in=withheld,
@@ -1045,23 +1046,34 @@ def _ready_workspace_rows(
     rows: list[tuple[datetime, dict[str, Any], dict[str, Any] | None]] = []
     for sid, suite in visible.items():
         name, key = names.get(sid) or suite.name, f"release:{sid}"
-        target = UiTarget(org, workspace, None, None, suite, name, key, key, {})
+        target = UiTarget(
+            organization=org,
+            workspace=workspace,
+            environment=None,
+            lock=None,
+            suite_release=suite,
+            env_name=name,
+            target_key=key,
+            run_target_key=key,
+            roster={},
+        )
         shown = {
             "environment_id": None,
             "suite_release_id": str(sid),
             "environment_name": name,
             "active_lock": None,
         }
-        inputs = _RunInputs(
-            sessions_by_suite[sid],
-            [],
-            runs_by_suite[sid],
-            evals_by_suite[sid],
-            credits,
-            {},
+        ready_inputs = _RunInputs(
+            sessions=sessions_by_suite[sid],
+            jobs=[],
+            training_runs=runs_by_suite[sid],
+            evals=evals_by_suite[sid],
+            session_credits=credits,
+            execution_credits={},
         )
         rows.extend(
-            (e["started_at"], shown, e) for e in _entries_from(target, inputs, None)
+            (e["started_at"], shown, e)
+            for e in _entries_from(target, ready_inputs, None)
         )
     return rows
 
