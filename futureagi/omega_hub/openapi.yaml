@@ -1281,7 +1281,7 @@ paths:
               - dismissed
   /omega-hub/v1/review/reports/{reportId}/resolve:
     post:
-      summary: Resolve a report
+      summary: Resolve a report (ask_publisher keeps it open and records when the publisher was asked)
       tags: *id003
       security:
         - bearerJwt: []

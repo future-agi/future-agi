@@ -246,10 +246,12 @@ func TestSecondListDoesNotReplaceAnEntryOfTheFirst(t *testing.T) {
 		"acme/image-line": {Provider: "acme", Mode: "chat", Pricing: &modeldb.PricingOverride{InputPerToken: &rate, OutputPerToken: &rate, OutputPerImage: &rate}},
 		"acme/new-rerank": {Provider: "acme", Mode: "rerank", Pricing: &modeldb.PricingOverride{InputPerQuery: &zero}},
 	}
+	drawn := answeredRC(t, "acme", "image-line", `{"prompt_tokens":1000,"completion_tokens":100}`)
+	drawn.Response.Choices[0].Message.Images = json.RawMessage(`[{"type":"image_url","image_url":{"url":"https://img.test/1.png"}}]`)
 	rerank := modalityRC("rerank", "new-rerank")
 	rerank.Provider, rerank.RerankResponse = "acme", &models.RerankResponse{}
 	for name, rc := range map[string]*models.RequestContext{
-		"image price":     answeredRC(t, "acme", "image-line", `{"prompt_tokens":1000,"completion_tokens":100}`),
+		"image price":     drawn,
 		"zero unit price": rerank,
 	} {
 		t.Run(name, func(t *testing.T) {

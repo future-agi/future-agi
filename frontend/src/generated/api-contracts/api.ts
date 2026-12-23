@@ -279,7 +279,6 @@ import type {
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
   AgentccOrgConfigsBulkListParams,
-  AgentccOrgConfigsList200,
   AgentccOrgConfigsListParams,
   AgentccProviderCredentialApi,
   AgentccProviderCredentialCreateApi,
@@ -1161,6 +1160,9 @@ import type {
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
   HarnessEventBatchResponseApi,
+  HarnessHandEditRefusalApi,
+  HarnessHandEditRequestApi,
+  HarnessHandEditUndoApi,
   HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
@@ -1828,6 +1830,7 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgConfigListResponseApi,
   OrgPackAttachApi,
   OrgPackAttachResponseApi,
   OrgPackDetachRequestApi,
@@ -28283,23 +28286,30 @@ export const agentccMcpVendorConnectionsConnectCreate = async (
 };
 
 export type agentccOrgConfigsListResponse200 = {
-  data: AgentccOrgConfigsList200;
+  data: OrgConfigListResponseApi;
   status: 200;
+};
+
+export type agentccOrgConfigsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
 };
 
 export type agentccOrgConfigsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
 };
 
 export type agentccOrgConfigsListResponseSuccess =
   agentccOrgConfigsListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type agentccOrgConfigsListResponseError =
-  agentccOrgConfigsListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type agentccOrgConfigsListResponseError = (
+  | agentccOrgConfigsListResponse400
+  | agentccOrgConfigsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type agentccOrgConfigsListResponse =
   | agentccOrgConfigsListResponseSuccess
@@ -28328,7 +28338,9 @@ export const getAgentccOrgConfigsListUrl = (
 };
 
 /**
- * Per-org gateway configuration management. Configs are versioned and immutable.
+ * With ``limit`` the versions come in pages. While older versions remain,
+``next_before_version`` is the ``before_version`` of the next page.
+ * @summary List the organization's config versions, newest first.
  */
 export const agentccOrgConfigsList = async (
   params?: AgentccOrgConfigsListParams,
@@ -123426,6 +123438,165 @@ export const simulateApiHarnessEnvironmentsDrafts = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse200 = {
+  data: HarnessDraftsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse422 = {
+  data: HarnessHandEditRefusalApi;
+  status: 422;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 422>;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponseSuccess =
+  simulateApiHarnessEnvironmentsHandEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsHandEditResponseError = (
+  | simulateApiHarnessEnvironmentsHandEditResponse400
+  | simulateApiHarnessEnvironmentsHandEditResponse403
+  | simulateApiHarnessEnvironmentsHandEditResponse404
+  | simulateApiHarnessEnvironmentsHandEditResponse409
+  | simulateApiHarnessEnvironmentsHandEditResponse422
+  | simulateApiHarnessEnvironmentsHandEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse =
+  | simulateApiHarnessEnvironmentsHandEditResponseSuccess
+  | simulateApiHarnessEnvironmentsHandEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsHandEditUrl = (id: string) => {
+  return `/simulate/api/harness-environments/${id}/drafts/hand-edits/`;
+};
+
+/**
+ * Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the
+drafts. Makes no model call and no usage.
+ */
+export const simulateApiHarnessEnvironmentsHandEdit = async (
+  id: string,
+  harnessHandEditRequestApi: HarnessHandEditRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsHandEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsHandEditResponse>(
+    getSimulateApiHarnessEnvironmentsHandEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessHandEditRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse200 = {
+  data: HarnessDraftsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse422 = {
+  data: HarnessHandEditRefusalApi;
+  status: 422;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 422>;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseSuccess =
+  simulateApiHarnessEnvironmentsUndoHandEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseError = (
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse400
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse403
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse404
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse409
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse422
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse =
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseSuccess
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsUndoHandEditUrl = (
+  id: string,
+  editId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/drafts/hand-edits/${editId}/undo/`;
+};
+
+/**
+ * Undo one hand edit: what it replaced comes back where it was; returns the drafts.
+ */
+export const simulateApiHarnessEnvironmentsUndoHandEdit = async (
+  id: string,
+  editId: string,
+  harnessHandEditUndoApi: HarnessHandEditUndoApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsUndoHandEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsUndoHandEditResponse>(
+    getSimulateApiHarnessEnvironmentsUndoHandEditUrl(id, editId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessHandEditUndoApi),
     },
   );
 };

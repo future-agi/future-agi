@@ -8,18 +8,18 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
-	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
 
 // Translation bypasses models.WriteError, so notify the same narrow release
-// boundary before serializing a gateway error. Raw upstream bodies never call it.
-func inspectionErrorFromCanonical(w http.ResponseWriter, translator translation.InboundTranslator, err *models.APIError) (int, []byte, string) {
+// boundary before serializing a gateway error, and serialize the error it
+// returns. Raw upstream bodies never call it.
+func inspectionError(w http.ResponseWriter, err *models.APIError) *models.APIError {
 	if guarded, ok := w.(interface {
 		GuardrailError(*models.APIError) *models.APIError
 	}); ok {
-		err = guarded.GuardrailError(err)
+		return guarded.GuardrailError(err)
 	}
-	return translator.ErrorFromCanonical(err)
+	return err
 }
 
 // processTextInspection is called only by the named, supported handlers. A
