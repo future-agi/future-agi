@@ -298,8 +298,8 @@ export function createDeploymentsApi({
     /**
      * Shut the agent down and keep everything else: EE stops and removes every
      * container (`suspended` {at}) and wakes none until `start`. This is what
-     * the page's Pause does. EE's `/stop` is another thing, a hold that only
-     * the public address enforces: the containers keep running behind it.
+     * the page's Pause does. EE's `/stop` is a hold on calls and does not shut
+     * the agent down.
      */
     pause: (id, { expectedRevision }, { idempotencyKey }) =>
       omegaJson(deploymentRoutes.suspend(id), {

@@ -10,7 +10,7 @@ import { isBusy } from "./format";
  *   carries it out the mark is already set, so the running change tells
  *   `pausing` and `starting` apart. The list has no running change and says
  *   `paused` until the agent is live again.
- * - `stopped` (`stopped`): refused at the public address, by the API.
+ * - `stopped` (`stopped`): a hold on calls, set through the API.
  * - `deleting`: on its way out; the list hides it.
  */
 export function holdOf(deployment) {
