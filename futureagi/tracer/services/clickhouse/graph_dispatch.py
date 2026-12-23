@@ -58,6 +58,9 @@ from tracer.services.clickhouse.query_builders.agent_graph import (
     AGENT_GRAPH_PATH_ORDERING_BASIS,
 )
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
+    hours_to_replay,
+)
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
     graph_cost_flags_sql,
@@ -127,6 +130,10 @@ _TRACE_ROLLUP_RESULT_COLUMNS = frozenset(
         "error_rate",
     }
 )
+_DELETED_HOURS_RESULT_COLUMNS = frozenset({"deleted_hour", "stored_spans"})
+# The most an unfiltered graph spends looking for hours that hold deleted spans.
+# A window without any is answered by index analysis.
+_DELETED_HOURS_QUERY_MS = 2_000
 # Optional raw trace-ID pruning is worthwhile only for genuinely selective
 # positive scalar witnesses. EXPLAIN ESTIMATE is metadata-only and bounded so
 # a missing/old ClickHouse capability simply retains the ordinary one-pass
@@ -1520,6 +1527,77 @@ def _fetch_trace_system_metric_graph(
     return enforce_exact_graph_data_contract(response)
 
 
+def _hours_holding_deleted_spans(
+    *,
+    analytics: Any,
+    builder: TimeSeriesQueryBuilder,
+    timeout_ms: int,
+) -> tuple[datetime, ...]:
+    """The hours of an unfiltered graph to read from the latest live spans.
+
+    The hourly states count a deleted span, and a moved one at both its old and
+    its new hour (``hourly_aggregate_states``). A look that fails or runs out of
+    time leaves the graph on the states alone, as approximate as its payload
+    says, instead of failing it.
+    """
+
+    query, params = builder.build_deleted_hours_query()
+    cap_ms = max(1, min(int(timeout_ms), _DELETED_HOURS_QUERY_MS))
+    try:
+        # The server holds this one to its cap: ``timeout_ms`` alone does not
+        # stop an application read.
+        result = analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=cap_ms,
+            settings=GRAPH_READ_SETTINGS,
+            server_execution_cap_ms=cap_ms,
+        )
+    except _GRAPH_SEED_PROBE_ERRORS as exc:
+        logger.warning(
+            "graph_deleted_hours_unavailable",
+            error_type=type(exc).__name__,
+        )
+        return ()
+    if not _DELETED_HOURS_RESULT_COLUMNS.issubset(result.columns or ()):
+        logger.warning("graph_deleted_hours_unavailable", error_type="result_shape")
+        return ()
+    return hours_to_replay(result.data or ())
+
+
+def _rollup_with_hours_replayed(
+    *,
+    analytics: Any,
+    builder: TimeSeriesQueryBuilder,
+    exact_hours: tuple[datetime, ...],
+    timeout_ms: int,
+) -> Any | None:
+    """The unfiltered graph with ``exact_hours`` read from the latest live spans.
+
+    Unlike the hourly states, those hours cost what they hold, so the server is
+    held to ``timeout_ms``. ``None`` where the read fails or runs out of it: the
+    caller then reads the states alone.
+    """
+
+    builder.exact_hours = exact_hours
+    query, params = builder.build()
+    try:
+        return analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=timeout_ms,
+            settings=GRAPH_READ_SETTINGS,
+            server_execution_cap_ms=timeout_ms,
+        )
+    except _GRAPH_SEED_PROBE_ERRORS as exc:
+        logger.warning(
+            "graph_deleted_hours_replay_unavailable",
+            hours=len(exact_hours),
+            error_type=type(exc).__name__,
+        )
+        return None
+
+
 def _fetch_rollup_system_metric_graph(
     *,
     analytics: Any,
@@ -1570,16 +1648,38 @@ def _fetch_rollup_system_metric_graph(
         columns: list[str] = []
         query_count = 0
     else:
-        result = analytics.execute_ch_query(
-            query,
-            params,
-            timeout_ms=_remaining_timeout_ms(
-                started,
-                interactive_deadline_ms,
-                wall_deadline_ms=interactive_deadline_ms,
-            ),
-            settings=GRAPH_READ_SETTINGS,
+        exact_hours = _hours_holding_deleted_spans(
+            analytics=analytics,
+            builder=builder,
+            timeout_ms=interactive_deadline_ms // 4,
         )
+        query_count = 1
+        result = None
+        if exact_hours:
+            # At most half the wall, so the states alone can still be read.
+            result = _rollup_with_hours_replayed(
+                analytics=analytics,
+                builder=builder,
+                exact_hours=exact_hours,
+                timeout_ms=_remaining_timeout_ms(
+                    started,
+                    max(1, interactive_deadline_ms // 2),
+                    wall_deadline_ms=interactive_deadline_ms,
+                ),
+            )
+            query_count += 1
+        if result is None:
+            result = analytics.execute_ch_query(
+                query,
+                params,
+                timeout_ms=_remaining_timeout_ms(
+                    started,
+                    interactive_deadline_ms,
+                    wall_deadline_ms=interactive_deadline_ms,
+                ),
+                settings=GRAPH_READ_SETTINGS,
+            )
+            query_count += 1
         rows = list(result.data or [])
         columns = list(result.columns or [])
         _require_rollup_result_shape(
@@ -1587,7 +1687,6 @@ def _fetch_rollup_system_metric_graph(
             columns,
             expected_columns=_TRACE_ROLLUP_RESULT_COLUMNS,
         )
-        query_count = 1
     response = format_system_metric_graph(
         builder.format_result(rows, columns),
         metric_id,
@@ -1602,10 +1701,10 @@ def _fetch_rollup_system_metric_graph(
     response.update(
         {
             # ``spans``'s aggregate projections are built per physical part,
-            # with no latest-version reduction and no ``is_deleted``
-            # predicate: unmerged versions and retained tombstones are both
-            # counted. No series on this route is the latest-live answer, so
-            # none is published as exact.
+            # with no latest-version reduction: unmerged versions are counted,
+            # and so are deleted spans in hours the replay could not take. No
+            # series on this route is proven latest-live, so none is
+            # published as exact.
             "query_provenance": "materialized_rollup",
             "query_exact": False,
         }
@@ -2133,7 +2232,8 @@ def fetch_system_metric_graph_ch(
     Cost also takes the bounded path: hourly states do not carry monetary
     coverage or latest winners. Trace Traffic also uses the bounded path:
     hourly states count spans, not roots. Span Traffic and other metrics keep
-    the rollup, with its known over-count of re-versioned rows.
+    the rollup, with its known over-count of re-versioned rows; the hours that
+    hold a deleted span are read from the latest live spans instead.
     """
 
     project_id = _validated_project_id(project_id)

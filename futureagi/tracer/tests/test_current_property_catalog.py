@@ -75,6 +75,11 @@ class Executor:
         return SimpleNamespace(data=next(self.results))
 
 
+def no_rows(sql, params, settings, timeout_ms):
+    """A trace store holding no span of the values read."""
+    return []
+
+
 def value_row(value, attribute_type=None):
     encoded = encode_catalog_scalar(value)
     return {
@@ -220,7 +225,7 @@ def test_exact_custom_key_identity_reader_and_cursor_boundaries(key):
     )
     values_executor = Executor([{"attribute_type": "string"}], [value_row("ok")])
     PropertyCatalogValueReader(
-        values_executor, catalog_database="test_index"
+        values_executor, catalog_database="test_index", trace_execute=no_rows
     ).read_page(
         scope=SCOPE,
         query={"property_id": property_id, "source": "traces"},
@@ -252,7 +257,9 @@ def test_observed_values_of_skill_file_evidence_keys_are_refused(key):
     assert str(refused.value) == RESERVED_KEY_MESSAGE
     assert executor.calls == []
     # A neighbouring name is an ordinary key.
-    PropertyCatalogValueReader(executor, catalog_database="test_index").read_page(
+    PropertyCatalogValueReader(
+        executor, catalog_database="test_index", trace_execute=no_rows
+    ).read_page(
         scope=SCOPE,
         query={
             "property_id": "custom_attribute:fi.skill.files_reader",
@@ -461,7 +468,7 @@ def test_empty_project_scope_counts_native_definitions_without_clickhouse():
 def test_observed_values_derive_scalar_type_and_group_exact_json(value, kind):
     executor = Executor([{"attribute_type": kind}], [value_row(value, kind)])
     page = PropertyCatalogValueReader(
-        executor, catalog_database="test_index"
+        executor, catalog_database="test_index", trace_execute=no_rows
     ).read_page(scope=SCOPE, query=VALUE_QUERY, page_size=1)
     assert page.values[0].value == value
     assert page.values[0].attribute_type == kind
@@ -1476,7 +1483,7 @@ def test_real_clickhouse_grouped_observed_index_and_scoped_keysets():
                 patch(
                     "tracer.views.dashboard.PropertyCatalogValueReader",
                     side_effect=lambda **kw: PropertyCatalogValueReader(
-                        HTTPExecutor(), **kw
+                        HTTPExecutor(), trace_execute=no_rows, **kw
                     ),
                 ),
                 patch(
@@ -1593,7 +1600,9 @@ def test_real_clickhouse_grouped_observed_index_and_scoped_keysets():
         value_page = api_page("filter_values")
         assert value_page["values"] == [{"value": "a", "type": "string", "label": "a"}]
         assert value_page["has_more"] and value_page["next_cursor"]
-        reader = PropertyCatalogValueReader(HTTPExecutor(), catalog_database=database)
+        reader = PropertyCatalogValueReader(
+            HTTPExecutor(), catalog_database=database, trace_execute=no_rows
+        )
         all_values = reader.read_page(scope=SCOPE, query=VALUE_QUERY, page_size=10)
         visible_values = {item.value for item in all_values.values}
         assert len(all_values.values) == 2 and not all_values.has_more
@@ -1749,7 +1758,7 @@ def test_real_clickhouse_grouped_observed_index_and_scoped_keysets():
                     application_read_context(True),
                 ):
                     native_page = PropertyCatalogValueReader(
-                        catalog_database=database
+                        catalog_database=database, trace_execute=no_rows
                     ).read_page(scope=SCOPE, query=VALUE_QUERY, page_size=10)
                 assert not native_page.has_more
                 assert {item.value for item in native_page.values} == set(found)
@@ -2978,3 +2987,236 @@ def test_catalog_source_statement_reaches_the_store_with_its_own_settings(
     # The guarded read's own protections still reach the server.
     assert sent_settings["readonly"] == 2
     assert 0 < sent_settings["max_execution_time"] <= 60
+
+
+# --- Values that only deleted spans hold ------------------------------------------
+
+_LIVE_KEY = "user.contact"
+_LIVE_QUERY = {"property_id": f"custom_attribute:{_LIVE_KEY}", "source": "traces"}
+# Attribute type: the page's query, and a value only the deleted trace holds, one
+# an older live trace holds too, and one of a live trace.
+_LIVE_CASES = {
+    "text": (_LIVE_QUERY, ("Gone@example.test", "shared@example.test", "kept")),
+    "number": (_LIVE_QUERY, (15550001.5, 7.0, 0.25)),
+    "model": (_MODEL_QUERY, ("model-gone", "model-shared", "model-kept")),
+}
+_COPIED_COLUMNS = (
+    "project_id, observation_type, start_time, trace_id, id, name, model, "
+    "attrs_string, attrs_number, attributes_extra, metadata, resource_attrs"
+)
+
+
+def _hold(store, kind, project, trace, at, value):
+    """One span of a trace holding ``value`` as an attribute type of the case."""
+    if kind == "text":
+        store.span(project, trace, at=at, value=value, key=_LIVE_KEY)
+    elif kind == "model":
+        store.span(project, trace, at=at, model=value)
+    else:
+        store.spans.execute(
+            "INSERT INTO spans (project_id, observation_type, start_time, trace_id,"
+            " id, name, attrs_number, attributes_extra, metadata, resource_attrs)"
+            " SELECT toUUID(%(project)s), 'span', toDateTime64(%(start)s, 6, 'UTC'),"
+            " %(trace)s, %(span)s, 'span', map(%(key)s, toFloat64(%(value)s)),"
+            " '{}', CAST('{}', 'JSON'), CAST('{}', 'JSON')",
+            {
+                "project": project,
+                "start": at.strftime("%Y-%m-%d %H:%M:%S.%f"),
+                "trace": trace,
+                "span": uuid4().hex,
+                "key": _LIVE_KEY,
+                "value": value,
+            },
+        )
+
+
+def _index_case(store, kind, scope, seen):
+    if kind == "text":
+        store.index(scope, seen, key=_LIVE_KEY)
+        return
+    if kind == "model":
+        store.index(scope, seen, key="model", source_kind="system_attribute")
+        return
+    tenant = [
+        scope["organization_id"],
+        scope["workspace_id"],
+        scope["project_ids"][0],
+        "custom_attribute",
+        _LIVE_KEY,
+        "number",
+    ]
+    first = min(first_seen for first_seen, _ in seen.values())
+    last = max(last_seen for _, last_seen in seen.values())
+    store.catalog.insert(
+        "observed_attribute_keys",
+        [[*tenant, _LIVE_KEY, first, last]],
+        column_names=_OBSERVED_KEY_COLUMNS,
+    )
+    fields = ("value_fingerprint", "value_json", "value_search_text_folded")
+    store.catalog.insert(
+        "observed_attribute_values",
+        [
+            [*tenant, *(value_row(value)[field] for field in fields), *bounds]
+            for value, bounds in seen.items()
+        ],
+        column_names=_OBSERVED_VALUE_COLUMNS,
+    )
+
+
+def _store_again(store, project, trace, *, deleted):
+    """Store a newer copy of a trace's spans: marked deleted, as the application
+    deletes a span, or live again."""
+    store.spans.execute(
+        f"INSERT INTO spans ({_COPIED_COLUMNS}, is_deleted, _version)"
+        f" SELECT {_COPIED_COLUMNS}, toUInt8(%(deleted)s), _version + 1 FROM spans"
+        " WHERE project_id = toUUID(%(project)s) AND trace_id = %(trace)s"
+        " AND is_deleted != %(deleted)s",
+        {"deleted": int(deleted), "project": project, "trace": trace},
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", sorted(_LIVE_CASES))
+def test_catalog_leaves_out_values_only_deleted_spans_hold(catalog_sources, kind):
+    query, (gone, shared, kept) = _LIVE_CASES[kind]
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    trace = uuid4().hex
+    earlier = _AT - timedelta(days=2)
+    _hold(catalog_sources, kind, project, trace, _AT, gone)
+    _hold(catalog_sources, kind, project, trace, _AT, shared)
+    _hold(catalog_sources, kind, project, uuid4().hex, earlier, shared)
+    _hold(catalog_sources, kind, project, uuid4().hex, _AT, kept)
+    _index_case(
+        catalog_sources,
+        kind,
+        scope,
+        {gone: (_AT, _AT), shared: (earlier, _AT), kept: (_AT, _AT)},
+    )
+
+    def read():
+        catalog_sources.sent.clear()
+        (page,) = _read_all(catalog_sources.reader(), scope, query=query)
+        assert page.complete
+        return set(_served([page])), [sql for sql, _, _ in catalog_sources.sent]
+
+    served, statements = read()
+    assert served == {gone, shared, kept}
+    # With no deleted span, one look at the deleted rows and nothing more.
+    assert len(statements) == 1 and "is_deleted = 1" in statements[0]
+
+    # The older live rows of the deleted trace are still stored (merges are off).
+    _store_again(catalog_sources, project, trace, deleted=True)
+    served, _statements = read()
+    assert served == {shared, kept}
+
+    # Its spans written again, newer than their deletion, hold the value again.
+    _store_again(catalog_sources, project, trace, deleted=False)
+    served, _statements = read()
+    assert served == {gone, shared, kept}
+
+
+class _HeldValues:
+    """The trace store as the live-value reads reach it: ``deleted`` and ``live``
+    are the values such spans hold, and ``fail(live_read, asked)`` may raise."""
+
+    def __init__(self, *, deleted=(), live=(), fail=None):
+        self.deleted = set(deleted)
+        self.live = set(live)
+        self.fail = fail
+        self.sent = []
+
+    def __call__(self, sql, params, settings, timeout_ms):
+        live_read = "is_deleted = 0" in sql
+        asked = params["dv_values"]
+        self.sent.append((live_read, set(asked), params))
+        # Bounded by the page's projects and a window, whatever is asked.
+        assert sql.count("project_id IN %(dv_projects)s") == (3 if live_read else 1)
+        assert sql.count("start_time >= ") == (3 if live_read else 1)
+        assert params["dv_projects"] == (PROJECT,)
+        assert params["dv_lowered"] == [value.lower() for value in asked]
+        assert settings["max_result_rows"] == len(asked)
+        if self.fail:
+            self.fail(live_read, asked)
+        held = self.live if live_read else self.deleted
+        return [{"dv_value": value} for value in asked if value in held]
+
+
+def _live_page(store, *values, page_size=10):
+    rows = sorted(map(value_row, values), key=lambda row: row["value_fingerprint"])
+    return PropertyCatalogValueReader(
+        Executor([{"attribute_type": "string"}], rows),
+        catalog_database="test_index",
+        trace_execute=store,
+    ).read_page(scope=SCOPE, query=VALUE_QUERY, page_size=page_size)
+
+
+def test_catalog_asks_about_live_spans_only_for_values_deleted_spans_hold():
+    store = _HeldValues(deleted={"Gone", "both"}, live={"both"})
+
+    page = _live_page(store, "Gone", "both", "kept")
+
+    assert set(_served([page])) == {"both", "kept"} and page.complete
+    looks = [(live_read, asked) for live_read, asked, _params in store.sent]
+    assert looks == [
+        (False, {"Gone", "both", "kept"}),
+        (True, {"Gone", "both"}),
+        (True, {"Gone"}),
+    ]
+    # First at the instant each was last seen, then over the whole seen range.
+    row = value_row("Gone")
+    first = value_reader._micros(row["first_seen"])
+    last = value_reader._micros(row["last_seen"])
+    _look, instant, whole = (params for _live_read, _asked, params in store.sent)
+    assert (instant["dv_from_0"], instant["dv_to_0"]) == (last, last)
+    assert whole["dv_from_0"] < first and whole["dv_to_0"] > last
+
+
+def test_catalog_serves_its_values_where_deleted_spans_cannot_be_read():
+    def fail(live_read, asked):
+        raise _failure("store_error")
+
+    store = _HeldValues(deleted={"gone"}, fail=fail)
+
+    page = _live_page(store, "gone", "kept")
+
+    assert set(_served([page])) == {"gone", "kept"} and page.complete
+    assert len(store.sent) == 1
+
+
+@pytest.mark.parametrize("kind", ["store_error", "deadline"])
+def test_catalog_page_is_incomplete_where_live_spans_cannot_be_read(kind):
+    def fail(live_read, asked):
+        if live_read:
+            raise _failure(kind)
+
+    store = _HeldValues(deleted={"gone"}, live={"gone"}, fail=fail)
+
+    page = _live_page(store, "gone", "kept")
+
+    # A deleted span holds it and no live one was found: left out, unproven.
+    assert _served([page]) == ["kept"] and page.complete is False
+
+
+def test_catalog_asks_again_in_halves_where_a_statement_is_over_its_cap():
+    def fail(live_read, asked):
+        if len(asked) > 1:
+            raise ServerException("too many bytes", code=ErrorCodes.TOO_MANY_BYTES)
+
+    store = _HeldValues(deleted={"a", "b", "c"}, live={"b"}, fail=fail)
+
+    page = _live_page(store, "a", "b", "c", "d")
+
+    assert set(_served([page])) == {"b", "d"} and page.complete
+
+
+def test_catalog_cursor_past_a_deleted_value_carries_none_of_its_text():
+    first, second = _ordered("gone-{}", "kept-{}")
+    store = _HeldValues(deleted={first})
+
+    page = _live_page(store, first, second, page_size=1)
+
+    assert page.values == () and page.has_more and page.complete
+    payload = signing.loads(page.next_cursor, salt=PROPERTY_CATALOG_VALUE_CURSOR_SALT)
+    assert payload["order"] == [1, _fingerprint(first), "~"]
+    assert first not in json.dumps(payload)
