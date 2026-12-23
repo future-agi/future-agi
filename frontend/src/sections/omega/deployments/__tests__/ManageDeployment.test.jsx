@@ -172,7 +172,11 @@ describe("Pause and start again", () => {
 
   it("resumes an agent somebody stopped through the API", async () => {
     const { api, state } = engine(
-      detailView({ stopped: { at: minutesAgo(3), reason: "Wrong answers" } }),
+      detailView({
+        url: "https://greeter.example.com",
+        urlReach: "network",
+        stopped: { at: minutesAgo(3), reason: "Wrong answers" },
+      }),
       {
         resume: (s) => {
           s.detail = detailView();
@@ -183,6 +187,7 @@ describe("Pause and start again", () => {
     openDetail(api);
     const notice = await screen.findByTestId("hold-notice");
     expect(notice).toHaveTextContent("greeter is stopped");
+    expect(notice).toHaveTextContent("answers no calls");
     expect(notice).toHaveTextContent("Reason: Wrong answers");
     await userEvent.click(within(notice).getByTestId("notice-resume"));
     await userEvent.click(await screen.findByTestId("confirm-resume"));
@@ -190,6 +195,40 @@ describe("Pause and start again", () => {
     expect(state.writes).toEqual([
       expect.objectContaining({ verb: "resume", body: {} }),
     ]);
+  });
+
+  it("says that a stopped agent without a public address can still be called", async () => {
+    const stopped = { at: minutesAgo(3), reason: null };
+    const local = {
+      url: "http://127.0.0.1:4111",
+      urlReach: "deployment-host",
+      stopped,
+    };
+    const { api } = engine(detailView(local));
+    openDetail(api);
+    const notice = await screen.findByTestId("hold-notice");
+    expect(notice).toHaveTextContent("can still call it");
+    expect(notice).toHaveTextContent("resume it and then pause it");
+    expect(notice).not.toHaveTextContent("answers no calls");
+    await userEvent.click(within(notice).getByTestId("notice-resume"));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("it can be changed");
+    expect(dialog).not.toHaveTextContent("answers calls again");
+  });
+
+  it("says that a stopped agent that is also paused answers no calls", async () => {
+    const { api } = engine(
+      detailView({
+        url: "http://127.0.0.1:4111",
+        urlReach: "deployment-host",
+        stopped: { at: minutesAgo(3), reason: null },
+        suspended: { at: minutesAgo(5) },
+      }),
+    );
+    openDetail(api);
+    expect(await screen.findByTestId("hold-notice")).toHaveTextContent(
+      "answers no calls",
+    );
   });
 
   it("does not offer a redeploy of a paused agent, and says what to do first", async () => {

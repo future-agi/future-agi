@@ -8,12 +8,14 @@ import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 
 import { relativeTime } from "../../lib/format";
 import { deleteFailureOf, holdOf } from "../../lib/holdState";
+import { isHostOnly } from "../../lib/reach";
 import { manageAction } from "./manageActions";
 import ManageDialog from "./ManageDialog";
 
 const KEPT = "Its settings, revisions and stored runs are kept.";
 
-function wordsOf(hold, name) {
+function wordsOf(hold, deployment) {
+  const { name } = deployment;
   const since = hold.since ? ` ${relativeTime(hold.since)}` : "";
   switch (hold.kind) {
     case "paused":
@@ -35,7 +37,12 @@ function wordsOf(hold, name) {
     case "stopped":
       return {
         title: `${name} is stopped`,
-        text: `It was stopped${since} through the API, and its public address refuses every call. ${KEPT}`,
+        // A stop holds calls at the public address. An agent without one keeps
+        // running, and its own address still answers.
+        text:
+          isHostOnly(deployment) && !deployment.suspended
+            ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, resume it and then pause it.`
+            : `It was stopped${since} through the API: it answers no calls and its schedules do not run. ${KEPT}`,
         reason: hold.reason,
         action: "resume",
       };
@@ -57,7 +64,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
   const [kind, setKind] = useState(null);
   const hold = holdOf(deployment);
   const failure = deleteFailureOf(deployment);
-  const words = hold ? wordsOf(hold, deployment.name) : null;
+  const words = hold ? wordsOf(hold, deployment) : null;
 
   const button = (name) => {
     const action = manageAction(deployment, name);

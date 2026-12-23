@@ -12,6 +12,8 @@ import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { switchoverSentence } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
+import { isHostOnly } from "../../lib/reach";
+
 import ActionError from "./ActionError";
 import { useDeploymentAction } from "./useDeploymentAction";
 
@@ -37,17 +39,21 @@ function describe(kind, deployment) {
         done: `${name} is starting again`,
         color: "primary",
       };
-    case "resume":
+    case "resume": {
+      const lifted = isHostOnly(deployment)
+        ? `The stop is lifted: the schedules of ${name} run again and it can be changed.`
+        : `The stop is lifted and ${name} answers calls again.`;
       return {
         title: `Resume ${name}?`,
         body: deployment.suspended
           ? `The stop is lifted. ${name} stays paused until you start it again.`
-          : `The stop is lifted and ${name} answers calls again.`,
+          : lifted,
         label: "Resume",
         pending: "Resuming…",
         done: `${name} is resumed`,
         color: "primary",
       };
+    }
     case "restart":
       return {
         title: `Restart revision ${n}?`,
