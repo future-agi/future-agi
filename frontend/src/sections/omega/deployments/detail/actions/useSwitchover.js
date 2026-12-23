@@ -1,0 +1,47 @@
+import { useRef, useState } from "react";
+
+import { OMEGA_PART } from "src/sections/omega/shell/rollout";
+import { switchoverSentence } from "src/sections/omega/shell/switches";
+import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
+
+import { SWITCHOVER, switchoverOf } from "../../lib/switchover";
+
+/**
+ * The switch-over part of a Roll back or Redeploy question: what callers will
+ * notice, and the choice to keep answering them. The choice starts switched on
+ * where the server offers it.
+ *
+ * `body` is what the request adds for it: nothing unless the choice is shown
+ * and on. `pending`: a request is out. The server starts the second copy then
+ * and stops offering one, so the question keeps what it said when it was sent.
+ */
+export function useSwitchover(deployment, revision, pending) {
+  const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
+  const [wanted, setWanted] = useState(true);
+  const shown = useRef(null);
+  if (!pending || !shown.current) shown.current = switchoverOf(deployment);
+  const mode = shown.current;
+  const offered = mode === SWITCHOVER.CHOICE;
+  const keep = offered && wanted;
+
+  let sentence;
+  if (mode === SWITCHOVER.CONTINUOUS)
+    sentence =
+      "New calls keep getting answers: more than one copy is running, and they are replaced one at a time.";
+  else if (keep)
+    sentence =
+      revision === deployment.liveRevision
+        ? "New calls keep getting answers while it starts."
+        : `Revision ${deployment.liveRevision} keeps answering new calls until revision ${revision} is ready.`;
+  else sentence = switchoverSentence(noDowntime && !offered, revision);
+
+  return {
+    offered,
+    keep,
+    sentence,
+    setWanted,
+    body: keep ? { keepTraffic: true } : {},
+  };
+}
+
+export default useSwitchover;

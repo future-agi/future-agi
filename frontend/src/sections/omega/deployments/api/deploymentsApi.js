@@ -283,13 +283,17 @@ export function createDeploymentsApi({
     rollback: (
       id,
       revision,
-      { expectedRevision, reason } = {},
+      { expectedRevision, reason, keepTraffic } = {},
       { idempotencyKey } = {},
     ) => {
       const text = typeof reason === "string" ? reason.trim() : "";
       return omegaJson(deploymentRoutes.rollback(id, revision), {
         method: "POST",
-        json: text ? { expectedRevision, reason: text } : { expectedRevision },
+        json: {
+          expectedRevision,
+          ...(text ? { reason: text } : {}),
+          ...(typeof keepTraffic === "boolean" ? { keepTraffic } : {}),
+        },
         headers: keyed(idempotencyKey),
       });
     },

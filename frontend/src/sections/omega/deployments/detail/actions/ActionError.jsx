@@ -3,10 +3,35 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 
+import { secondCopyProblem } from "../../lib/switchover";
 import { CONFLICT_COPY, isConflict, isRetryable } from "./actionCopy";
 
-export default function ActionError({ error, kind, onRetry, onRefresh }) {
+export default function ActionError({
+  error,
+  kind,
+  withSecondCopy,
+  onRetry,
+  onRefresh,
+}) {
   if (!error) return null;
+  const problem = withSecondCopy ? secondCopyProblem(error) : null;
+  if (problem)
+    return (
+      <Alert
+        severity="error"
+        variant="outlined"
+        data-testid="action-error"
+        action={
+          problem.refresh ? (
+            <Button color="inherit" size="small" onClick={onRefresh}>
+              Refresh
+            </Button>
+          ) : null
+        }
+      >
+        {problem.message}
+      </Alert>
+    );
   const conflict = isConflict(error, kind);
   return (
     <Alert
@@ -41,6 +66,8 @@ export default function ActionError({ error, kind, onRetry, onRefresh }) {
 ActionError.propTypes = {
   error: PropTypes.object,
   kind: PropTypes.string,
+  /** The request asked for a second copy during the switch. */
+  withSecondCopy: PropTypes.bool,
   onRetry: PropTypes.func,
   onRefresh: PropTypes.func,
 };
