@@ -96,6 +96,7 @@ def no_cache(monkeypatch):
         "cache",
         SimpleNamespace(get=lambda key: None, set=lambda key, value, timeout: None),
     )
+    monkeypatch.setattr(moved, "data_stamp", lambda project, lens: "stamp")
 
 
 @pytest.fixture

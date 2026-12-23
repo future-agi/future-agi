@@ -48,6 +48,7 @@ from tracer.services.topics import (
     scope,
     store,
 )
+from tracer.services.topics.explore import data_stamp
 from tracer.services.topics.measures import one_votes_measure
 
 logger = structlog.get_logger(__name__)
@@ -960,6 +961,7 @@ def compute(
         topic_id=topic_id,
         filters=params.get("filters") or [],
         source=source,
+        stamp=data_stamp(project, lens),
     )
     # Explore's own copy of the card is as old as this one, and as short.
     kept = cache.get(key)

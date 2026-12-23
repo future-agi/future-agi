@@ -295,6 +295,22 @@ def _iso(value) -> str:
     return str(value)
 
 
+def data_stamp(project, lens: str) -> str:
+    """What a live answer about ``lens`` rests on besides its request: the
+    newest read, the grouping's taxonomy version and its rows' topics
+    (``analytics.data_stamp``). A view's own copy of what it read is keyed on
+    it as the answer is (``result_key``): one kept from before a batch or an
+    edit would be kept again, under the new stamp, for as long as an answer
+    lives."""
+    from tracer.services.topics import analytics
+
+    return analytics.data_stamp(
+        analytics._latest_read(project),
+        analytics._taxonomy_version(project, lens),
+        analytics.topics_stamp(project, rows_lens(lens)),
+    )
+
+
 def result_key(
     view: str,
     project,
@@ -310,14 +326,8 @@ def result_key(
     filters as asked, not the units they match, so a kept answer is found
     before they are resolved) and the data stamp. None when the stamp can't
     be read: the read then runs as before and is not kept."""
-    from tracer.services.topics import analytics
-
     try:
-        stamp = analytics.data_stamp(
-            analytics._latest_read(project),
-            analytics._taxonomy_version(project, lens),
-            analytics.topics_stamp(project, rows_lens(lens)),
-        )
+        stamp = data_stamp(project, lens)
     except Exception:  # noqa: BLE001 - an unreadable stamp only costs a read
         logger.warning(
             "topics_explore_stamp_unreadable",

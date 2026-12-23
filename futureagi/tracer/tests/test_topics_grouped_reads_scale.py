@@ -41,11 +41,18 @@ from django.db import connection, connections, transaction
 from django.db.backends.signals import connection_created
 from django.test import override_settings
 
-from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
+from tracer.models.topics import (
+    Topic,
+    TopicAssignment,
+    TopicConfig,
+    TopicSessionFact,
+    TopicStatus,
+)
 from tracer.services.topics import (
     analytics,
     changes,
     detail_warm,
+    explore,
     freshness,
     hour_counts,
     measures,
@@ -56,7 +63,7 @@ from tracer.services.topics import (
     store,
     topic_detail,
 )
-from tracer.services.topics.explore import ahead
+from tracer.services.topics.explore import ahead, hurt
 from tracer.tests import test_topics_overview_2_reads as reads
 from tracer.tests.test_topics_overview_2_reads import (
     EVAL_ID,
@@ -1493,6 +1500,72 @@ def test_an_eval_measure_still_reads_the_units(world):
     """A measure the hour counts do not hold reads every unit, as before."""
     rows = by_name(_list(world, measure_id=f"eval:{EVAL_ID}"))
     assert rows["Refunds"]["measure"]["value"] == pytest.approx(0.5)
+
+
+# ── Explore ─────────────────────────────────────────────────────────────────
+def _explore(world, view: str) -> dict:
+    """One view as its page asks for it: the answer kept under the request
+    and the data stamp, else drawn and kept."""
+    request = {
+        "lens": "want",
+        "window": WINDOW,
+        "compare": "prev7",
+        "measure_id": "resolution_rate",
+        "topic_id": None,
+        "params": {"filters": [], "unit": "sessions"},
+    }
+    key = explore.result_key(view, world["project"], **request)
+    return explore.kept(key) or explore.run(
+        view,
+        world["project"],
+        **request,
+        unit_ids=None,
+        source=explore.SOURCE_LIVE,
+        keep_as=key,
+    )
+
+
+def test_explore_shows_an_edit_and_a_batch_at_once(world):
+    """Each card also keeps what it read, for two minutes. That copy was found
+    again after an edit or a new batch, and kept as the new answer for as long
+    as an answer lives."""
+
+    def moved():
+        """The topics named, and the rate the week ends on."""
+        items = _explore(world, "moved")["items"]
+        return {item["name"] for item in items}, items[-1]["value"]
+
+    def silent():
+        items = _explore(world, "silent")["items"]
+        return {item["name"]: item["sessions"] for item in items}["Refunds"]
+
+    names, end = moved()
+    assert {"Refunds", "Billing"} <= names and end == pytest.approx(9 / 16, abs=0.001)
+    assert silent() == 6
+    billing = Topic.objects.filter(pk=world["billing"].pk)
+    billing.update(status=TopicStatus.MERGED, merged_into=world["refunds"])
+    names, _ = moved()
+    assert "Refunds" in names and "Billing" not in names
+    _new_batch(world)
+    _, end = moved()
+    assert end == pytest.approx(10 / 17, abs=0.001)
+    assert silent() == 6 + 5 + 1
+
+
+def test_who_is_hit_hardest_is_read_again_after_a_batch(world, monkeypatch):
+    read: list = []
+
+    def compute(project, **kwargs):
+        read.append(1)
+        return hurt.envelope(
+            title=hurt.TITLE, state="ok", items=[{"name": "Refunds", "n": len(read)}]
+        )
+
+    monkeypatch.setattr(hurt, "_compute", compute)
+    assert _explore(world, "hurt")["items"][0]["n"] == 1
+    assert _explore(world, "hurt")["items"][0]["n"] == 1
+    _new_batch(world)
+    assert _explore(world, "hurt")["items"][0]["n"] == 2
 
 
 # ── Which groups ────────────────────────────────────────────────────────────

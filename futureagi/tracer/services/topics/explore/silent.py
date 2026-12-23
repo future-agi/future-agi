@@ -15,6 +15,7 @@ import structlog
 from django.core.cache import cache
 
 from tracer.services.topics import freshness, measures
+from tracer.services.topics.explore import data_stamp
 from tracer.services.topics.explore.moved import cache_key
 from tracer.services.topics.explore.trends import (
     BRIDGE,
@@ -304,9 +305,11 @@ def _grouped(store, project, lens, window, unit_ids) -> list[dict]:
 def read_counts(store, project, config, window, before, unit_ids) -> dict:
     """The counts the card draws from, for both groupings, this window and
     the one before, and the project averages. They hold every signal, so a
-    Signal switch reads them again from a copy kept CACHE_S seconds. Rows
-    stay per raw topic id: merges, hand-offs and hidden topics apply on
-    every read (``fold`` with a fresh topic index)."""
+    Signal switch reads them again from a copy kept CACHE_S seconds, until a
+    batch is read or a topic or session of either grouping is edited
+    (``explore.data_stamp``). Rows stay per raw topic id: merges, hand-offs
+    and hidden topics apply on every read (``fold`` with a fresh topic
+    index)."""
     key = cache_key(
         "topics-explore-silent",
         project,
@@ -314,6 +317,7 @@ def read_counts(store, project, config, window, before, unit_ids) -> dict:
         before=[w.isoformat() for w in before],
         unit=unit_of(config),
         unit_ids=unit_ids,
+        stamp=[data_stamp(project, lens_id) for lens_id in (WANT, SHORT)],
     )
     try:
         hit = cache.get(key)
