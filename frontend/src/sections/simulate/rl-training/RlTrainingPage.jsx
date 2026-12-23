@@ -1,11 +1,20 @@
-import { useSearchParams } from "react-router-dom";
-import { Box, Button } from "@mui/material";
+import PropTypes from "prop-types";
+import { useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { Box, Button, Link, Stack, Typography } from "@mui/material";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import ErrorState from "src/components/error-state/ErrorState";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
-import { useWorkspaceRuns } from "src/api/rl-training/trainingRuns";
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
+import {
+  READY_RL_PREFIX,
+  useTrainingRuns,
+  useWorkspaceRuns,
+} from "src/api/rl-training/trainingRuns";
 import EmptyState from "src/sections/simulate/environments/components/EmptyState";
+import RlTrainingView from "src/sections/simulate/environments/workspace/rl/RlTrainingView";
 import RlTrainingTable, { RlTrainingTableSkeleton } from "./RlTrainingTable";
 import {
   RL_TRAINING_COPY,
@@ -17,19 +26,75 @@ const FRAME_MIN_HEIGHT = 340;
 // The pager's rows-per-page options; any other ?pageSize= falls back to the default.
 const PAGE_SIZES = [10, 25, 50];
 
+function ReadyTrainingView({ readyId, stateName }) {
+  const [rlActions, setRlActions] = useState(null);
+  const envId = `${READY_RL_PREFIX}${readyId}`;
+  // Shares the page-1 cache entry with RlTrainingView for direct loads.
+  const readyRuns = useTrainingRuns(envId, { enabled: !stateName });
+  const envName =
+    stateName ||
+    readyRuns.data?.environmentName ||
+    RL_TRAINING_COPY.readyEnvironment;
+  return (
+    <Box
+      data-testid="rl-training-ready-page"
+      sx={{ height: "100%", overflow: "auto", px: 3, pt: 2, pb: 3 }}
+    >
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+        <Link
+          component={RouterLink}
+          href={paths.dashboard.simulate.rlTraining}
+          underline="hover"
+          color="text.secondary"
+          sx={{ typography: "s2", flexShrink: 0 }}
+        >
+          {RL_TRAINING_COPY.title}
+        </Link>
+        <Box sx={{ typography: "s2", color: "text.tertiary" }}>/</Box>
+        <Typography noWrap sx={{ typography: "m2", fontWeight: 600, flex: 1 }}>
+          {envName}
+        </Typography>
+        <Box ref={setRlActions} sx={{ display: "flex" }} />
+      </Stack>
+      <RlTrainingView
+        key={envId}
+        env={{ id: envId, name: envName }}
+        actionsSlot={rlActions}
+      />
+    </Box>
+  );
+}
+ReadyTrainingView.propTypes = {
+  readyId: PropTypes.string.isRequired,
+  stateName: PropTypes.string,
+};
+
 // Simulate › RL training: every training run, grouped by environment like Epochs. The
 // page and its size live in the URL, so coming back from an environment returns to it.
 // shortcut: workspace/runs/ pages by run, so one environment's runs can span pages and
 // each page groups only its own rows; group by environment in the backend if that misleads.
 export default function RlTrainingPage() {
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const readyId = params.get("ready");
   const page = Math.max(1, Number(params.get("page")) || 1);
   const sizeParam = Number(params.get("pageSize"));
   const pageSize = PAGE_SIZES.includes(sizeParam)
     ? sizeParam
     : RL_TRAINING_PAGE_SIZE;
-  const runs = useWorkspaceRuns({ page, pageSize });
+  const runs = useWorkspaceRuns(
+    readyId ? { page, pageSize, enabled: false } : { page, pageSize },
+  );
   const { data } = runs;
+
+  if (readyId) {
+    return (
+      <ReadyTrainingView
+        readyId={readyId}
+        stateName={location.state?.environmentName}
+      />
+    );
+  }
 
   // One write for both, since a second setParams in the same handler reads stale params.
   const setPage = (next, size = pageSize) =>

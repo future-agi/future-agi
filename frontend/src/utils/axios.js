@@ -684,6 +684,12 @@ const withQuery = (path, params) => {
   return queryString ? `${path}?${queryString}` : path;
 };
 
+export const READY_RL_PREFIX = "ready:";
+export const isReadyEnvId = (id) =>
+  typeof id === "string" && id.startsWith(READY_RL_PREFIX);
+export const readyReleaseId = (id) =>
+  isReadyEnvId(id) ? id.slice(READY_RL_PREFIX.length) : null;
+
 export const endpoints = {
   getStarted: {
     getTabs: apiPath("/accounts/first-checks/"),
@@ -749,6 +755,52 @@ export const endpoints = {
         environment_id: environmentId,
       }),
     workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
+  },
+  rlTrainingReady: {
+    support: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/support/", {
+        suite_release_id,
+      }),
+    runs: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/runs/", {
+        suite_release_id,
+      }),
+    run: (suite_release_id, run_ref) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/", {
+        suite_release_id,
+        run_ref,
+      }),
+    runLogs: (suite_release_id, run_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/logs/",
+        { suite_release_id, run_ref },
+      ),
+    scenarios: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/scenarios/", {
+        suite_release_id,
+      }),
+    passRules: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/pass-rules/", {
+        suite_release_id,
+      }),
+    attempts: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/attempts/", {
+        suite_release_id,
+      }),
+    attempt: (suite_release_id, attempt_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/",
+        { suite_release_id, attempt_ref },
+      ),
+    attemptLog: (suite_release_id, attempt_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/log/",
+        { suite_release_id, attempt_ref },
+      ),
+    compare: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/compare/", {
+        suite_release_id,
+      }),
   },
   accounts: {
     clients: apiPath("/accounts/clients/"),
@@ -3707,6 +3759,14 @@ export const endpoints = {
     poll: apiPath("/tracer/imagine-analysis/"),
   },
 };
+
+Object.entries(endpoints.rlTrainingReady).forEach(([key, readyFn]) => {
+  const envFn = endpoints.rlTraining[key];
+  endpoints.rlTraining[key] = (id, ...rest) =>
+    isReadyEnvId(id)
+      ? readyFn(readyReleaseId(id), ...rest)
+      : envFn(id, ...rest);
+});
 
 // One shared, contracted projection for page, detail and cohort evidence.
 export function traceSkillsEndpoint() {

@@ -9,14 +9,22 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 }));
 
 const { default: axios } = await import("src/utils/axios");
-const { compareFromApi, runDetailFromApi, runsFromApi, useTrainingRuns } =
-  await import("../trainingRuns");
+const {
+  compareFromApi,
+  runDetailFromApi,
+  runsFromApi,
+  useCompare,
+  useTrainingRun,
+  useTrainingRuns,
+  workspaceRunsFromApi,
+} = await import("../trainingRuns");
 
 describe("training runs adapters", () => {
   it("keeps the untagged bucket as a row, and unpriced credits and a missing held-out null", () => {
     const runs = runsFromApi({
       count: 2,
       named_count: 1,
+      environment_name: "Retail",
       page: 1,
       page_size: 10,
       results: [
@@ -51,7 +59,11 @@ describe("training runs adapters", () => {
       ],
     });
     // Run counts read named_count, which leaves the bucket out.
-    expect(runs).toMatchObject({ count: 2, namedCount: 1 });
+    expect(runs).toMatchObject({
+      count: 2,
+      namedCount: 1,
+      environmentName: "Retail",
+    });
     expect(runs.results[0]).toMatchObject({
       id: "untagged",
       kind: "untagged",
@@ -160,5 +172,61 @@ describe("training runs adapters", () => {
     expect(result.current.isPlaceholderData).toBe(true);
     rerender({ lockId: "lock-2", page: 2 });
     expect(result.current.data).toBeUndefined();
+  });
+
+  it("groups ready rows under ready:<id> and routes ready hooks to rl-ui/ready/", async () => {
+    const suiteId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const readyId = `ready:${suiteId}`;
+    const grouped = workspaceRunsFromApi({
+      count: 1,
+      results: [
+        {
+          environment_id: null,
+          suite_release_id: suiteId,
+          environment_name: "Retail",
+          active_lock: null,
+          run: {
+            run_ref: "tr_r1",
+            kind: "labelled",
+            trains: "model",
+            name: "retail-ppo-1",
+            state: "finished",
+          },
+        },
+      ],
+    });
+    expect(grouped.groups[0]).toMatchObject({
+      environmentId: readyId,
+      suiteReleaseId: suiteId,
+      isReady: true,
+      environmentName: "Retail",
+    });
+
+    axios.get.mockReset().mockResolvedValue({
+      data: { count: 0, named_count: 0, results: [] },
+    });
+    const client = new QueryClient();
+    const wrapper = ({ children }) =>
+      createElement(QueryClientProvider, { client }, children);
+    renderHook(() => useTrainingRuns(readyId), { wrapper });
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        `/simulate/api/rl-ui/ready/${suiteId}/runs/`,
+        { params: { page: 1, page_size: 10 } },
+      ),
+    );
+    renderHook(() => useTrainingRun(readyId, "tr_r1"), { wrapper });
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        `/simulate/api/rl-ui/ready/${suiteId}/runs/tr_r1/`,
+      ),
+    );
+    renderHook(() => useCompare(readyId, ["tr_r1", "tr_r2"]), { wrapper });
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        `/simulate/api/rl-ui/ready/${suiteId}/compare/`,
+        { params: { runs: "tr_r1,tr_r2" } },
+      ),
+    );
   });
 });
