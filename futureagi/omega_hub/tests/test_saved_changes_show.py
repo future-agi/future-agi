@@ -4,10 +4,11 @@ shows on both at once, also when somebody read them while it was being saved."""
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from django.core.cache import cache
 from django.db import connection, transaction
 
 from omega_hub.models import Entry
-from omega_hub.services import blocklist, export, moderation
+from omega_hub.services import blocklist, cache_keys, export, moderation
 from omega_hub.tests.flows import publish
 
 # The list, the service that makes it and its function, and whether a removed entry is on it.
@@ -72,3 +73,41 @@ def test_an_unchanged_list_is_built_once(
     assert _on(world.c, name) is not removed_is_on
     monkeypatch.setattr(service, function, lambda: pytest.fail("built again"))
     assert _on(world.c, name) is not removed_is_on
+
+
+@pytest.mark.django_db
+def test_a_new_copy_takes_the_place_of_the_old_one(world, monkeypatch):
+    publish(world, "first-agent")
+    keys, keep = set(), cache.set
+    monkeypatch.setattr(
+        cache, "set", lambda key, *args, **kw: (keys.add(key), keep(key, *args, **kw))
+    )
+    for _ in range(3):
+        cache_keys.invalidate_listing()
+        assert _on(world.c, "export")
+    ours = {key for key in keys if key.startswith(cache_keys.EXPORT)}
+    assert ours == {f"{cache_keys.EXPORT}:mark", f"{cache_keys.EXPORT}:copy"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_cache_that_fails_after_the_save_does_not_fail_the_change(world, monkeypatch):
+    publish(world, "first-agent")
+    with transaction.atomic():
+        _remove(world)
+
+        def away(*args, **kwargs):
+            raise ConnectionError("the cache is away")
+
+        monkeypatch.setattr(cache, "set_many", away)
+    assert Entry.objects.get(name="first-agent").status == "removed"
+
+
+@pytest.mark.django_db
+def test_a_new_publisher_name_shows_on_the_export_at_once(world):
+    publish(world, "first-agent", token=world.token_c, publisher="c-test")
+    assert "New name" not in world.a.get("/omega-hub/v1/export").content.decode()
+    answer = world.c.patch(
+        "/omega-hub/v1/publishers/c-test", {"displayName": "New name"}, format="json"
+    )
+    assert answer.status_code == 200, answer.content
+    assert "New name" in world.a.get("/omega-hub/v1/export").content.decode()

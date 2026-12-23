@@ -11,7 +11,7 @@ from omega_hub import reserved
 from omega_hub.errors import HubError
 from omega_hub.models import Publisher
 from omega_hub.permissions import can_act_for_publisher, org_level
-from omega_hub.services import audit, email_verification, storage
+from omega_hub.services import audit, cache_keys, email_verification, storage
 from omega_hub.services.refs import handle_used
 from tfc.constants.levels import Level
 
@@ -137,6 +137,7 @@ def update_profile(
         setattr(locked, field, value)
     if clean:
         locked.save(update_fields=[*clean.keys(), "updated_at"])
+        cache_keys.invalidate_listing()  # the export names the publisher
     audit.record(
         "publisher.updated",
         target_type="publisher",
