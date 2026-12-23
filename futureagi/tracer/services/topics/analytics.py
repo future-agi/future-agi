@@ -1877,7 +1877,9 @@ def _change(measure_id, now_group, prev_group, q):
         else:
             n1 = int(now_group.get("n") or 0)
             n0 = int(prev_group.get("n") or 0)
-            rel = abs(delta) / abs(previous) if previous else (1.0 if delta else 0.0)
+            # From nothing there is no telling how much, as on the topic's page
+            # and its cards: a cost of 0 is often one that was not recorded.
+            rel = abs(delta) / abs(previous) if previous else 0.0
             significant = n1 >= MIN_N and n0 >= MIN_N and rel >= REL_CHANGE
     return {
         "value": value,

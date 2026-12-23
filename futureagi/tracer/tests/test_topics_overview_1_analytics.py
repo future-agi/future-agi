@@ -372,6 +372,31 @@ def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):
     assert steady["measure"]["q"] >= row["measure"]["q"]
 
 
+def test_a_cost_that_was_nothing_before_did_not_get_worse(observe_project):
+    """Of a change from 0 nobody can say how much it is, on the list as on the
+    topic's page; one between two costs is told by its size."""
+    live(observe_project)
+    costs = {"Refunds": (0.0, 0.02), "Login": (0.01, 0.02)}
+    for name, (before, now) in costs.items():
+        owner = topic(observe_project, name)
+        cost = {"cost_usd": before}
+        many(observe_project, owner, 40, 40, started_at=LAST_WEEK, metrics=cost)
+        many(observe_project, owner, 40, 40, metrics={"cost_usd": now})
+    rows = analytics.topic_rows(
+        observe_project,
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="cost_per_session",
+        unit_ids=None,
+    )
+    found = {row["name"]: row for row in rows}
+    refunds, login = found["Refunds"]["measure"], found["Login"]["measure"]
+    assert (refunds["previous"], refunds["value"]) == pytest.approx((0, 0.02))
+    assert refunds["significant"] is False
+    assert login["significant"] is True
+
+
 def test_merged_topics_fold_into_their_target(observe_project):
     live(observe_project)
     target = topic(observe_project, "Refund status")
