@@ -49,7 +49,23 @@ export const noEdits = (name = "") => ({
   rows: [],
   secrets: {},
   variables: { of: null, choices: {} },
+  // Only the fields the person changed, and the deployment (its id, null for a
+  // new one) they were changed for.
+  tracing: { of: null, fields: {} },
+  // The Observe project the page picked by itself; never the person's choice.
+  pageProject: null,
 });
+
+/**
+ * What a person can change about tracing on this page; the fields of one group
+ * are changed together. Whether calls are recorded with their content is not
+ * among them: it stays as the deployment has it.
+ */
+const TRACING_FIELDS = [
+  ["enabled"],
+  ["projectId", "projectName"],
+  ["sampleRate"],
+];
 
 /**
  * The tracing a new revision starts from. EE's observe view reports the
@@ -119,11 +135,32 @@ function variablesOf(base, edits) {
 }
 
 /**
+ * The person's tracing choices over what the deployment has. Choices made for
+ * another deployment do not count here; `leftOut` says that they would have
+ * changed something, so the page can tell.
+ */
+function tracingOf(edits, start, id) {
+  const { of, fields } = edits.tracing;
+  const chosen = { ...start.tracing, ...fields };
+  const leftOut =
+    of !== id &&
+    !same(observeSettingOf(chosen), observeSettingOf(start.tracing));
+  const tracing = of === id ? chosen : { ...start.tracing };
+  if (tracing.enabled && !tracing.projectId) {
+    if (edits.pageProject) Object.assign(tracing, edits.pageProject);
+    else if (!tracing.projectName && edits.name)
+      tracing.projectName = `deploy-${edits.name}`;
+  }
+  return { tracing, tracingLeftOut: leftOut };
+}
+
+/**
  * The form's values: the person's edits over the deployment `base` (or over an
  * empty form when the name is new). A field nobody touched always shows, and
- * sends, what the deployment has.
+ * sends, what the deployment has. `id` is the deployment the name belongs to,
+ * known before its settings are read.
  */
-export function formSettings(edits, base, plan) {
+export function formSettings(edits, base, plan, id = base?.id ?? null) {
   const start = startOf(base, plan);
   const picked = new Set(base?.secretRefs);
   for (const [name, on] of Object.entries(edits.secrets)) {
@@ -131,6 +168,7 @@ export function formSettings(edits, base, plan) {
     else picked.delete(name);
   }
   return {
+    id,
     base,
     start,
     name: edits.name,
@@ -139,16 +177,39 @@ export function formSettings(edits, base, plan) {
     secretRefs: [...picked].sort(),
     studio: edits.studio ?? start.studio,
     scaling: edits.scaling ?? start.scaling,
-    tracing: edits.tracing ?? start.tracing,
+    ...tracingOf(edits, start, id),
   };
 }
 
-/** `next` is `settings` with the fields one control changed; -> new edits. */
-export function recordEdits(edits, settings, next) {
+/** The tracing fields that differ, over those already changed for `of`. */
+function tracingEdits(previous, of, before, after) {
+  const fields = previous.of === of ? { ...previous.fields } : {};
+  for (const group of TRACING_FIELDS)
+    if (group.some((field) => after[field] !== before[field]))
+      for (const field of group) fields[field] = after[field];
+  return { of, fields };
+}
+
+/**
+ * `next` is `settings` with the fields one control changed; -> new edits.
+ * `byPage` marks an Observe project the page picked without being asked.
+ */
+export function recordEdits(edits, settings, next, { byPage = false } = {}) {
+  if (byPage) {
+    const { projectId, projectName } = next.tracing;
+    return { ...edits, pageProject: { projectId, projectName } };
+  }
   const out = { ...edits, name: next.name, rows: next.rows };
-  for (const field of ["studio", "scaling", "tracing"]) {
+  for (const field of ["studio", "scaling"]) {
     if (next[field] !== settings[field]) out[field] = next[field];
   }
+  if (next.tracing !== settings.tracing)
+    out.tracing = tracingEdits(
+      edits.tracing,
+      settings.id,
+      settings.tracing,
+      next.tracing,
+    );
   if (next.secretRefs !== settings.secretRefs) {
     out.secrets = { ...edits.secrets };
     for (const name of settings.secretRefs)
@@ -242,6 +303,7 @@ export function redeployChanges(settings, checks) {
       known:
         typeof (base.tracing?.enabled ?? base.observe?.enabled) === "boolean",
       changed: tracingChanged(settings),
+      before: observeSettingOf(start.tracing),
     },
     studio: { changed: settings.studio !== start.studio },
   };

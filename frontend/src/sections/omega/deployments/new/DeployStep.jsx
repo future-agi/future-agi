@@ -7,6 +7,7 @@ import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
 import { useCanManageDeployments } from "../../code/manageRole";
+import { observeSettingOf } from "../api/deploymentsApi";
 import { useDeployment } from "../api/queries";
 import AccessTokenNotice from "../components/AccessTokenNotice";
 import CopyField from "../components/CopyField";
@@ -59,12 +60,16 @@ const mono = { fontFamily: "monospace", fontSize: 12 };
 const unreported = (change) =>
   Boolean(change) && !change.known && !change.changed;
 
+const contentWords = ({ captureContent }) =>
+  captureContent ? "with inputs and outputs" : "without inputs and outputs";
+
 /** What will be sent, before it is sent. */
 export function DeployReview({ bundle, settings, checks }) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
   const tracing = normalizeTracing(settings.tracing);
+  const tracedBefore = changes?.tracing.known ? changes.tracing.before : null;
   // A deployment's traces keep going to its own project, whatever is picked.
   const project = changes
     ? settings.base.observe?.projectName
@@ -143,13 +148,22 @@ export function DeployReview({ bundle, settings, checks }) {
                 </Box>
               </>
             )}
+            {` · ${contentWords(observeSettingOf(settings.tracing))}`}
             {!changes && ` · Sample ${formatSampleRate(tracing.sampleRate)}`}
           </Box>
         ) : (
           "Off ($0 zero-retention)"
         )}
         {!unreported(changes?.tracing) && (
-          <ReviewChange change={changes?.tracing} />
+          <ReviewChange
+            change={changes?.tracing}
+            before={
+              tracedBefore &&
+              (tracedBefore.enabled
+                ? `on ${contentWords(tracedBefore)}`
+                : "off")
+            }
+          />
         )}
       </Row>
       <Row label="Studio page">

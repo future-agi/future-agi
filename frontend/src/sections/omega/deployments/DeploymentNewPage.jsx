@@ -43,7 +43,6 @@ import {
   recordEdits,
   redeployBase,
 } from "./lib/redeploy";
-import { normalizeTracing } from "./lib/scalingTracing";
 import { settingsProblems } from "./lib/settingsForm";
 import { useDeploymentPlan } from "./lib/useDeploymentPlan";
 import {
@@ -125,9 +124,10 @@ function Wizard({ linked = null, initialBundle = null }) {
   const [reviewed, setReviewed] = useHubDraftState("wizard.reviewed", null);
   const reviewing = step === 2 && reviewed !== null;
   const base = reviewing ? reviewed.base : current;
+  const id = (reviewing ? base?.id : existing?.id) ?? null;
   const settings = useMemo(
-    () => formSettings(edits, base, workspacePlan),
-    [edits, base, workspacePlan],
+    () => formSettings(edits, base, workspacePlan, id),
+    [edits, base, workspacePlan, id],
   );
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
@@ -162,54 +162,37 @@ function Wizard({ linked = null, initialBundle = null }) {
     },
   );
 
-  const change = (next) => {
-    setEdits((previous) => recordEdits(previous, settings, next));
+  const change = (next, how) => {
+    setEdits((previous) => recordEdits(previous, settings, next, how));
     create.reset();
   };
 
-  const togglePreflightTracing = (enabled) => {
-    const tracing = normalizeTracing(settings.tracing);
-    const fallbackName = settings.name
-      ? `deploy-${settings.name}`
-      : tracing.projectName;
+  const togglePreflightTracing = (enabled) =>
     change({
       ...settings,
-      tracing: {
-        ...tracing,
-        enabled: Boolean(enabled),
-        projectName: enabled
-          ? tracing.projectName || fallbackName
-          : tracing.projectName,
-      },
+      tracing: { ...settings.tracing, enabled: Boolean(enabled) },
     });
-  };
 
   const chooseBundle = (next) => {
     setBundle(next);
     create.reset();
-    if (next && !settings.name) {
-      const name = deploymentNameFrom(next.manifest.name);
+    if (next && !settings.name)
       setEdits((previous) => ({
         ...previous,
-        name,
-        ...(previous.tracing?.enabled && !previous.tracing.projectName && name
-          ? {
-              tracing: { ...previous.tracing, projectName: `deploy-${name}` },
-            }
-          : {}),
+        name: deploymentNameFrom(next.manifest.name),
       }));
-    }
   };
 
-  // What the review was read from is no longer what runs: another deploy or a
-  // roll back. Not after a send whose answer was lost: that request may be the
-  // new version itself, and sending it again under its key is safe.
+  // What the review was read from is no longer what runs: another deploy, a
+  // roll back, or a deployment that took this name meanwhile. Not after a send
+  // whose answer was lost: that request may be the new version itself, and
+  // sending it again under its key is safe.
   const outdated =
     reviewing &&
     !create.isPending &&
     !isTransient(create.error) &&
-    lookup.state === "ready" &&
-    (current?.id !== base?.id || current?.revision !== base?.revision);
+    ((existing?.id ?? null) !== id ||
+      (lookup.state === "ready" && current?.revision !== base?.revision));
   const ready = checks.ok && (reviewing ? !outdated : lookup.state === "ready");
   const canContinue = step === 0 ? Boolean(bundle) : step === 1 ? ready : false;
   // What Deploy would send, built only while "Show as code" is open; nothing
