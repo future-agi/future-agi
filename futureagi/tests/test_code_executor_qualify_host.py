@@ -178,7 +178,7 @@ def _write_fake_apparmor(
     enabled_path = tmpdir / "apparmor-enabled"
     profiles_path = tmpdir / "apparmor-profiles"
     policy_dir = tmpdir / "policy-profiles"
-    policy_dir.mkdir()
+    policy_dir.mkdir(exist_ok=True)
     enabled_path.write_text(enabled, encoding="utf-8")
     profiles_path.write_text(profiles_text, encoding="utf-8")
     return enabled_path, profiles_path, policy_dir
