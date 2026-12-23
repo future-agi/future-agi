@@ -62,11 +62,13 @@ type StoredFile struct {
 	Content []byte
 }
 
-// Store is a thread-safe file store backed by either process memory or Redis.
+// Store is a thread-safe file store backed by process memory, a folder on disk
+// or Redis.
 type Store struct {
 	mu     sync.RWMutex
 	files  map[string]*StoredFile
 	redis  *redisBackend
+	dir    *dirBackend
 	limits SharedLimits
 }
 
@@ -105,12 +107,9 @@ func (s *Store) Shared() bool {
 	return s.redis != nil
 }
 
-// Limits returns the size limits a shared store enforces; an in-memory store
-// has none (zero values).
+// Limits returns the size limits the store enforces; an in-memory store has
+// none (zero values).
 func (s *Store) Limits() SharedLimits {
-	if s.redis == nil {
-		return SharedLimits{}
-	}
 	return s.limits
 }
 
@@ -121,8 +120,8 @@ func (s *Store) Upload(orgID, filename, purpose string, content []byte) *models.
 }
 
 // UploadErr stores a file and returns its metadata or a *StoreError on backend
-// failure. A shared store returns ErrFileTooLarge or ErrOrgStorageFull, and
-// stores nothing, when the file is over its limits.
+// failure. A store with limits returns ErrFileTooLarge, ErrOrgStorageFull or
+// ErrStorageFull, and stores nothing, when the file is over them.
 func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*models.FileObject, error) {
 	if s.redis != nil {
 		if s.limits.MaxFileBytes > 0 && int64(len(content)) > s.limits.MaxFileBytes {
@@ -162,6 +161,12 @@ func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*mod
 		}
 		return &meta, nil
 	}
+	if s.dir != nil {
+		if err := s.uploadToDir(stored); err != nil {
+			return nil, err
+		}
+		return &meta, nil
+	}
 
 	s.mu.Lock()
 	s.files[id] = stored
@@ -196,14 +201,16 @@ func (s *Store) GetErr(id, orgID string) (*StoredFile, error) {
 	}
 
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	f := s.files[id]
+	s.mu.RUnlock()
 	if f == nil {
 		return nil, nil
 	}
 	if f.OrgID != orgID {
 		return nil, nil
+	}
+	if s.dir != nil {
+		return s.getFromDir(f)
 	}
 	return f, nil
 }
@@ -260,6 +267,11 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	}
 	if f.OrgID != orgID {
 		return false, nil
+	}
+	if s.dir != nil {
+		if err := s.deleteFromDir(f); err != nil {
+			return false, err
+		}
 	}
 	delete(s.files, id)
 	return true, nil

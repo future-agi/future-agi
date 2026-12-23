@@ -213,7 +213,7 @@ class StartHelpers(unittest.TestCase):
                 'source "$1"; hand_over_data "$2" 10001 10001', str(data), path=path
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            for sub in ("temporal", "objects", "collector", "telemetry"):
+            for sub in ("temporal", "objects", "collector", "telemetry", "gateway"):
                 self.assertTrue((data / sub).is_dir(), sub)
             changed = set(result.stdout.splitlines())
             self.assertIn("10001:10001", changed)

@@ -2,6 +2,8 @@ package responses
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -29,6 +31,8 @@ func (e *StoreError) Error() string {
 type StoredResponse struct {
 	// deleted marks a payload-free tombstone retained for a full TTL after DELETE.
 	deleted bool
+	// bodyOnDisk is set when Body is empty here and in the store's folder.
+	bodyOnDisk bool
 	// ContinuationBinding is an opaque upstream namespace, never sent to callers.
 	// An empty binding permits retrieval only, not native continuation.
 	ContinuationBinding string
@@ -42,8 +46,8 @@ type StoredResponse struct {
 	Refresh func(context.Context) ([]byte, error)
 }
 
-// Store is a thread-safe response store for the Responses API backed by either
-// process memory or Redis.
+// Store is a thread-safe response store for the Responses API backed by
+// process memory, a folder on disk or Redis.
 // Each org has its own response ids: the same id stores and reads separately
 // per org, so no org can hold, read, replace or delete another org's
 // response, whatever id its upstream answers with.
@@ -52,7 +56,13 @@ type Store struct {
 	responses map[storeKey]*StoredResponse
 	ttl       time.Duration
 	redis     *redisBackend
+	dir       *dirBackend
+	// cleanAt is when the next write removes what has expired.
+	cleanAt time.Time
 }
+
+// cleanEvery is how often expired responses are removed.
+const cleanEvery = time.Minute
 
 // storeKey is a response's id within the org that stored it ("" is the
 // no-org tenant, not a wildcard).
@@ -157,11 +167,22 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refres
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if current := s.responses[key]; current != nil && current.deleted && !time.Now().After(current.ExpiresAt) {
+		s.mu.Unlock()
 		return false, nil
 	}
 	s.responses[key] = rec
+	clean := now.After(s.cleanAt)
+	if clean {
+		s.cleanAt = now.Add(cleanEvery)
+	}
+	s.mu.Unlock()
+	if s.dir != nil {
+		s.saveOrKeepInMemory(key)
+	}
+	if clean {
+		s.CleanExpired()
+	}
 	return true, nil
 }
 
@@ -178,13 +199,16 @@ func (s *Store) GetErr(id, orgID string) (*StoredResponse, error) {
 		return s.redis.get(id, orgID)
 	}
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	r := s.responses[storeKey{orgID: orgID, id: id}]
-	if r == nil || r.deleted || len(r.Body) == 0 {
+	s.mu.RUnlock()
+	if r == nil || r.deleted || (len(r.Body) == 0 && !r.bodyOnDisk) {
 		return nil, nil
 	}
 	if time.Now().After(r.ExpiresAt) {
 		return nil, nil
+	}
+	if r.bodyOnDisk {
+		return s.readFromDir(r)
 	}
 	return r, nil
 }
@@ -207,9 +231,24 @@ func (s *Store) CanContinue(id, orgID, binding string) bool {
 // Refreshing preserves the original TTL and continuation binding. Terminal
 // responses release the provider reference and need no more upstream calls.
 func (s *Store) Update(previous *StoredResponse, body []byte, pending bool) *StoredResponse {
+	key := storeKey{orgID: previous.OrgID, id: previous.ID}
+	updated := s.update(key, previous, body, pending)
+	if s.dir == nil || updated == nil {
+		return updated
+	}
+	if updated.bodyOnDisk {
+		updated, _ = s.readFromDir(updated)
+		return updated
+	}
+	if !pending {
+		s.saveOrKeepInMemory(key)
+	}
+	return updated
+}
+
+func (s *Store) update(key storeKey, previous *StoredResponse, body []byte, pending bool) *StoredResponse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := storeKey{orgID: previous.OrgID, id: previous.ID}
 	current := s.responses[key]
 	if current == nil || current.deleted || time.Now().After(current.ExpiresAt) {
 		return nil
@@ -240,18 +279,32 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 		return s.redis.delete(id, orgID)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	k := storeKey{orgID: orgID, id: id}
-	if current := s.responses[k]; current == nil || current.deleted {
+	current := s.responses[k]
+	if current == nil || current.deleted {
+		s.mu.Unlock()
 		return false, nil
 	}
 	now := time.Now()
-	s.responses[k] = &StoredResponse{
+	tombstone := &StoredResponse{
 		deleted:   true,
 		ID:        id,
 		OrgID:     orgID,
 		CreatedAt: now,
 		ExpiresAt: now.Add(s.ttl),
+	}
+	s.responses[k] = tombstone
+	s.mu.Unlock()
+	if s.dir != nil {
+		if err := s.save(k); err != nil {
+			// Still on the disk, so not deleted: the caller can try again.
+			s.mu.Lock()
+			if s.responses[k] == tombstone {
+				s.responses[k] = current
+			}
+			s.mu.Unlock()
+			return false, fmt.Errorf("responses store delete: %w", err)
+		}
 	}
 	return true, nil
 }
@@ -263,14 +316,20 @@ func (s *Store) CleanExpired() int {
 	}
 	now := time.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	removed := 0
+	var removed []storeKey
 	for k, r := range s.responses {
 		if now.After(r.ExpiresAt) {
 			delete(s.responses, k)
-			removed++
+			removed = append(removed, k)
 		}
 	}
-	return removed
+	s.mu.Unlock()
+	if s.dir != nil {
+		for _, k := range removed {
+			if err := s.save(k); err != nil {
+				slog.Warn("an expired response cannot be removed from the disk", "error", err)
+			}
+		}
+	}
+	return len(removed)
 }

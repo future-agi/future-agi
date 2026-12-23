@@ -102,6 +102,15 @@ func megabytes(n int64) string {
 	return strconv.FormatInt(n>>20, 10) + "MB"
 }
 
+// orWaitForExpiry ends the advice on full file storage. Only files in a shared
+// store expire; the others stay until they are deleted.
+func orWaitForExpiry(store *files.Store) string {
+	if store.Shared() {
+		return " or wait for them to expire"
+	}
+	return ""
+}
+
 // Upload form bounds: the form around the file (its other fields and part
 // headers) may add at most uploadFormOverhead bytes to the body, and the
 // purpose and filename kept with the file are at most maxUploadPurposeBytes
@@ -166,7 +175,14 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 				Status:  http.StatusRequestEntityTooLarge,
 				Type:    models.ErrTypeInvalidRequest,
 				Code:    "file_storage_full",
-				Message: "Your organization's stored files would exceed " + megabytes(h.fileStore.Limits().MaxOrgBytes) + "; delete files or wait for them to expire",
+				Message: "Your organization's stored files would exceed " + megabytes(h.fileStore.Limits().MaxOrgBytes) + "; delete files" + orWaitForExpiry(h.fileStore),
+			}
+		case errors.Is(err, files.ErrStorageFull):
+			return nil, &models.APIError{
+				Status:  http.StatusInsufficientStorage,
+				Type:    models.ErrTypeServer,
+				Code:    "file_storage_full",
+				Message: "This gateway has no room for another file; delete files, or ask its operator to raise the limit",
 			}
 		case err != nil:
 			return nil, storeUnavailableAPIError("file", err)
