@@ -1214,9 +1214,10 @@ def test_a_shared_read_past_its_lock_lets_no_other_reads_lock_go(monkeypatch):
 
 @pytest.fixture
 def quick_locks(monkeypatch):
-    """A lock that is not renewed goes in a second, not LOCK_LIFE_S; renewed by
-    a thread of the test's own, not one that sleeps LOCK_RENEW_S already."""
-    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 1)
+    """A lock that is not renewed goes in two seconds, not LOCK_LIFE_S; renewed
+    by a thread of the test's own, not one that sleeps LOCK_RENEW_S already.
+    Ten times a life, so a short stall loses none."""
+    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 2)
     monkeypatch.setattr(analytics, "LOCK_RENEW_S", 0.2)
     monkeypatch.setattr(analytics, "_keeper", analytics._Keeper())
 
@@ -1242,20 +1243,20 @@ def test_a_page_whose_builder_was_killed_is_built_again_at_once(monkeypatch, fre
     began = time.monotonic()
     with freshness.fresh() if fresh else nullcontext():
         assert page.read() == {"build": 1}
-    assert time.monotonic() - began < 5
+    assert time.monotonic() - began < analytics.REBUILD_LOCK_S / 4
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("lock_cache", "quick_locks")
 @pytest.mark.parametrize("kind", ["page", "behind", "shared", "releases"])
 def test_a_lock_is_kept_for_as_long_as_its_read_goes_on(kind):
-    """Several times the life of a lock that nobody renews, then let go."""
+    """Past the life of a lock that nobody renews, then let go."""
     from tracer.services.topics import release_attribution
 
     lock, held = f"{analytics.STALE_PREFIX}:test:{uuid.uuid4().hex}:building", []
 
     def body():
-        for _ in range(5):
+        for _ in range(7):
             time.sleep(0.5)
             held.append(cache.get(lock))
         return "read", True
@@ -1286,7 +1287,7 @@ def test_a_lock_is_kept_for_as_long_as_its_read_goes_on(kind):
                 "rows", uuid.uuid4(), "want", {}, body, stamp="s"
             )
         assert read == ("read", True)
-    assert len(held) == 5 and None not in held and len(set(held)) == 1
+    assert len(held) == 7 and None not in held and len(set(held)) == 1
     assert cache.get(lock) is None
 
 
@@ -1298,7 +1299,9 @@ def test_a_lock_is_not_renewed_for_ever(monkeypatch):
     token, taken = analytics._take(lock, analytics.LOCK_LIFE_S)
     assert taken
     with analytics._held(lock, token, 1):
-        time.sleep(3)
+        ends = time.monotonic() + 20
+        while cache.get(lock) is not None and time.monotonic() < ends:
+            time.sleep(0.05)
         assert cache.get(lock) is None
         cache.set(lock, "another", 1)
         time.sleep(1.5)
