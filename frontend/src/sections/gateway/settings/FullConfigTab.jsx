@@ -122,7 +122,7 @@ export default function FullConfigTab({ config }) {
           overflowWrap: "anywhere",
           maxHeight: 600,
           overflow: "auto",
-          "& > span::highlight(trace-search-active)": { color: "#1a1a1a" },
+          "& > span::highlight(trace-search-active)": { color: "common.black" },
         }}
       >
         <span>{json}</span>
