@@ -199,7 +199,8 @@ connection, and it had no log, cost or credit settlement. Now:
 - A request with no answer yet gets 503 with the code `server_shutdown`, on
   chat, completions, Messages, Responses and generateContent. The log says the
   same. That is so too when the gateway was still checking the request.
-- A stream whose client stopped reading is logged too, with status 503.
+- A stream whose client stopped reading is logged too, with status 503, on
+  chat, completions, Messages, Responses and generateContent.
 - On FutureAGI credits, a stream that the shutdown cuts before its first chunk
   costs what a client's cancel at that point costs: nothing while the provider
   has not answered. A call that is not a stream is still charged, as when

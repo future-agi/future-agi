@@ -38,8 +38,10 @@ func (c *blockedClient) Write(b []byte) (int, error) {
 	return c.ResponseRecorder.Write(b)
 }
 
-// blockedStreamRoutes is every route that relays a stream. end is what the
-// write that carries the stream's end holds.
+// blockedStreamRoutes are the streams of chat, completions, Responses, Messages
+// and generateContent. Assistants runs and speech streams are not among them:
+// they do not record the shutdown's cut. end is what the write that carries the
+// stream's end holds.
 var blockedStreamRoutes = []struct{ name, path, body, end string }{
 	{"chat", "/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`, "[DONE]"},
 	{"completions", "/v1/completions", `{"model":"gpt-4o","stream":true,"prompt":"hi"}`, "[DONE]"},
@@ -146,7 +148,7 @@ func logOfBlockedStream(t *testing.T, path, body, at string, whole bool, cause e
 }
 
 // A stream cut by the shutdown while its client was blocked is logged as the
-// shutdown's 503 on every route, and costs what it costs when the client
+// shutdown's 503 on each of these routes, and costs what it costs when the client
 // leaves. A stream whose end the gateway had read stays a finished one.
 func TestStreamCutByShutdownWhileItsClientIsBlocked(t *testing.T) {
 	for _, tc := range blockedStreamRoutes {
