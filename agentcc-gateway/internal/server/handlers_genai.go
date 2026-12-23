@@ -199,6 +199,10 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, upstreamModel, provider); apiErr != nil {
+		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
 		if authErr := h.routeRefused(ctx, rc, refusal); authErr != nil {
 			writeGenAIErrorFromError(w, authErr)
