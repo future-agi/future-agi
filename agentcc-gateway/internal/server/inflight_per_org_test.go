@@ -69,8 +69,8 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 
 			cfg := config.DefaultConfig()
 			cfg.Auth.Enabled = true
-			// Global gate of 4 -> default per-org cap is 1 (4/4).
-			cfg.Server.MaxInFlight = 4
+			// Global gate of 2 -> default per-org cap is 1 (2/2), leaving 1 slot for org-b.
+			cfg.Server.MaxInFlight = 2
 			cfg.Providers = map[string]config.ProviderConfig{
 				"bad":  {BaseURL: badProvider.URL, APIKey: "operator-bad", APIFormat: "openai", Models: []string{"bad-model"}},
 				"good": {BaseURL: goodProvider.URL, APIKey: "operator-good", APIFormat: "openai", Models: []string{"good-model"}},
@@ -104,7 +104,6 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 				Providers: map[string]*tenant.ProviderConfig{
 					"bad": {
 						Enabled:   true,
-						BaseURL:   badProvider.URL,
 						APIFormat: "openai",
 						APIKey:    "org-a-bad-key",
 						Models:    []string{"bad-model"},
@@ -128,7 +127,6 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 				Providers: map[string]*tenant.ProviderConfig{
 					"good": {
 						Enabled:   true,
-						BaseURL:   goodProvider.URL,
 						APIFormat: "openai",
 						APIKey:    "org-b-good-key",
 						Models:    []string{"good-model"},

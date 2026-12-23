@@ -1981,7 +1981,7 @@ func DefaultMaxInFlightPerOrg(globalLimit int) int {
 	if globalLimit <= 1 {
 		return 0
 	}
-	perOrg := globalLimit / 4
+	perOrg := globalLimit / 2
 	if perOrg < 1 {
 		return 1
 	}
