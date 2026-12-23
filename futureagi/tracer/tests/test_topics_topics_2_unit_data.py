@@ -199,6 +199,10 @@ def test_no_unit_is_read_from_a_deleted_trace_clickhouse_still_holds(
     of_traces = (project_id, "traces", [of.left, of.gone, of.last], WINDOW)
     assert set(unit_data.metrics_for_units(*of_traces)) == {of.left}
     assert set(unit_data.attrs_for_units(*of_traces)) == {of.left}
+    asked.clear()
+    unit_data.evals_for_units(*of_traces)
+    assert of.left in asked
+    assert of.gone not in asked
 
 
 @pytest.mark.django_db
