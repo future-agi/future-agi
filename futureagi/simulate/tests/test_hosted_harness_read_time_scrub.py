@@ -421,14 +421,16 @@ def _seed_legacy_job_records(
         },
     )
 
-    conv = HostedHarnessConversation.no_workspace_objects.create(
+    conv, _ = HostedHarnessConversation.no_workspace_objects.update_or_create(
         job=job,
-        organization=organization,
-        workspace=workspace,
-        state=HostedHarnessConversation.State.WARM_IDLE,
-        current_stage="build",
-        next_message_sequence=2,
-        next_event_sequence=2,
+        defaults={
+            "organization": organization,
+            "workspace": workspace,
+            "state": HostedHarnessConversation.State.WARM_IDLE,
+            "current_stage": "build",
+            "next_message_sequence": 2,
+            "next_event_sequence": 2,
+        },
     )
     HostedHarnessConversationMessage.no_workspace_objects.create(
         conversation=conv,
