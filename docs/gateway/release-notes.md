@@ -366,12 +366,16 @@ for those other reasons. **What to do:** nothing.
 
 ### Alert rules count the requests that the gateway refuses before routing
 
-- A request for an unknown model, or for a model or provider that the key may
-  not use, was in the request log but in no alert rule. It now counts in Error
-  Count and Request Count, and the `4xx` status filter matches it. A budget or
-  a rate limit refusal counted before.
-- These refusals end in a few milliseconds and count in Average Latency too, as
-  budget refusals do. A key that is not valid still counts for no organization.
+- A request that the gateway refused while it chose the provider was in the
+  request log but in no alert rule. Examples are an unknown model, a provider
+  that the provider lock excludes, and the cost limit of a single request. These
+  requests now count in Error Count and Request Count, and the `4xx` status
+  filter matches them. The refusals of a budget and of a rate limit counted
+  before.
+- Most of these refusals end in a few milliseconds. They count in Average Latency
+  too, as budget refusals do. A key that is not valid still counts for no
+  organization.
+- The operator's own rules in the gateway config count these requests as well.
 
 Proof: `TestRouteRefusalCountsInAlertRules`,
 `TestRouteRefusalOfAnUnknownKeyCountsInNoAlertRule`.

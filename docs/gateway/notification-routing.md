@@ -141,10 +141,10 @@ The org config push carries the filter on the rule:
 }
 ```
 
-A request that the gateway refuses itself counts too, once its key is
-accepted: an unknown model (`4xx`), a model or provider that the key may not
-use, a budget or a rate limit. A request with a key that is not valid counts
-for no organization.
+A request that the gateway refuses itself counts too when it has a row in the
+request log: for example an unknown model (`4xx`), a provider that the
+organization's provider lock excludes, a budget or a rate limit. A request with
+a key that is not valid counts for no organization.
 
 A rule with a status-class filter counts only requests that failed with that
 class, whatever its metric. The alert's webhook payload carries the rule's
