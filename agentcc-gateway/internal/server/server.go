@@ -71,6 +71,12 @@ type Server struct {
 	listenAddrs          map[string]string
 	stopCertReload       context.CancelFunc
 	shuttingDown         bool
+	reqBaseCtx           context.Context
+	cancelRequests       context.CancelCauseFunc
+	inFlightMu           sync.Mutex
+	inFlight             int
+	inFlightZero         chan struct{}
+	shutdownCancelGrace  time.Duration
 	internalServer       *http.Server
 	internalInitErr      error
 	router               *Router
@@ -1294,8 +1300,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handler = serviceAuth.Observe(handler)
 	}
 	handler = router.preserveEscapedRoutePath(handler)
+	s.reqBaseCtx, s.cancelRequests = context.WithCancelCause(context.Background())
+
 	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)
 	handler = middleware.Recovery(handler)
+	handler = s.trackInFlight(handler)
 
 	s.httpServer = &http.Server{
 		Addr:              cfg.Addr(),
@@ -1331,6 +1340,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminHandler = middleware.RequestID(adminHandler)
 		adminHandler = middleware.Recovery(adminHandler)
 		adminHandler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(adminHandler)
+		adminHandler = s.trackInFlight(adminHandler)
 		s.adminServer = &http.Server{
 			Addr:              adminAddr,
 			Handler:           adminHandler,
