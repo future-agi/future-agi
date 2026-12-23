@@ -1125,6 +1125,31 @@ class TestExtract:
         assert (len(asked), spend.calls) == (1, 1)
         assert asked == [facets.REPLY_TOKENS + llm.THINKING_TOKENS]
 
+    @pytest.mark.parametrize(
+        ("raw", "score"),
+        [
+            # The reading is asked for null where the user's words show none.
+            ({"sentiment": None}, 3),
+            ({"sentiment": "null"}, 3),
+            ({"sentiment": 1}, 1),
+            ({}, None),
+        ],
+    )
+    def test_a_report_averages_the_sentiment_of_every_unit(
+        self, monkeypatch, raw, score
+    ):
+        monkeypatch.setattr(facets, "chat_json", lambda *_args, **_kwargs: raw)
+        found = facets.extract(
+            "sessions",
+            "User: hi\nAssistant: hello",
+            lens_key="usage",
+            question="",
+            agent_description="",
+            instructions="",
+            attributes=[],
+        )
+        assert found["sentiment"] == score
+
     def test_a_units_prompt_stays_within_the_read_estimate(self, load):
         """``billing.READ_TOKENS`` holds what reading any of these sessions
         sends, with the prompt around it; one that fills the whole budget

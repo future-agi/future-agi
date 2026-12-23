@@ -356,9 +356,10 @@ def _settled(reading: dict, lenses: list[dict]) -> dict:
     nothing to say is blank, and so is its label; Where AI falls short is
     blank exactly when no failure stands, which is what "No problem" counts
     (``tracer.services.topics.measures.no_problem_q``, which also counts the
-    'none' readings stored before this held); and what shaped the user's
-    experience, and their sentiment, are kept only beside a feeling their
-    words show. A list lens keeps the label it was given."""
+    'none' readings stored before this held); what shaped the user's
+    experience is kept only beside a feeling their words show; and their
+    sentiment is in the middle of its scale beside none, so an average is of
+    every user who wrote. A list lens keeps the label it was given."""
     for lens in lenses:
         said = reading["lenses"][lens["id"]]
         if lens["id"] == "short":
@@ -375,7 +376,7 @@ def _settled(reading: dict, lenses: list[dict]) -> dict:
         ):
             said.update(answer="", label="")
     if reading["feeling"] in ("", NEUTRAL):
-        reading["sentiment"] = None
+        reading["sentiment"] = facets.NO_FEELING if reading["feeling"] else None
     if not reading["failure_present"]:
         reading["broke_turn"] = None
     return reading

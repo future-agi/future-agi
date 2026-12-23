@@ -222,11 +222,12 @@ class TestFeelingAndBrokeTurn:
         reading = summarise.summarise(content, ["want", "feel"], key="s1")
 
         assert reading["feeling"] == expected
-        # What shaped the experience, and the score, only beside a feeling.
+        # What shaped the experience only beside a feeling. The score is the
+        # middle of its scale beside none, and nothing without the user's words.
         felt = expected not in ("", "neutral")
         assert bool(reading["lenses"]["feel"]["answer"]) is felt
         assert bool(reading["lenses"]["feel"]["label"]) is felt
-        assert reading["sentiment"] == (1 if felt else None)
+        assert reading["sentiment"] == (1 if felt else 3 if expected else None)
 
     def test_the_shares_of_a_voice_project_are_of_all_its_calls(self, monkeypatch):
         """A call comes in as one trace, its transcript in the input: the
@@ -277,10 +278,12 @@ class TestFeelingAndBrokeTurn:
                 reply["feeling_quote"] = caller if quote is None else quote
                 _stub(monkeypatch, reply)
                 read = summarise.summarise(provider(caller), ["want"], key="c1")
-                rows.append({"feeling": read["feeling"]})
+                rows.append({k: read[k] for k in ("feeling", "sentiment")})
             for share in ("frustrated_share", "satisfied_share"):
                 assert measures.rate_counts_python(share, rows) == (1, 10)
                 assert measures.reduce_python(share, rows) == 0.1
+            # Two with the reply's score of 2 and eight in the middle.
+            assert measures.reduce_python("sentiment_avg", rows) == 2.8
 
     def test_a_feeling_whose_cause_is_none_has_no_cause(self, monkeypatch):
         reply = copy.deepcopy(REPLY)

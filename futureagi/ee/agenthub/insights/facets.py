@@ -27,6 +27,8 @@ OUTCOMES = (
     "escalated",
     "unclear",
 )
+# The sentiment of a user whose words show none: the middle of its scale.
+NO_FEELING = 3
 ATTRIBUTE_TYPES = ("boolean", "number", "string")
 MAX_ATTRIBUTES = 8
 # What one reading's answer takes at most.
@@ -627,6 +629,9 @@ def extract(
     )
     raw = raw if isinstance(raw, dict) else {}
     facets = backed(normalise(raw, attributes), raw, content, key)
+    # The reading was asked for null here: averages are of every unit read.
+    if facets["sentiment"] is None and "sentiment" in raw:
+        facets["sentiment"] = NO_FEELING
     # A claim left out keeps its words, which the report's preview shows with
     # why (``included`` leaves it out of the categories).
     if lens_key == "failures" and facets["failure_present"]:
