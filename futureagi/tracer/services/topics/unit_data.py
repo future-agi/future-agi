@@ -120,7 +120,10 @@ def _in_window(span, window) -> bool:
 
 
 def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list]:
-    """{unit id: root spans, oldest first} for one batch of ids."""
+    """{unit id: root spans, oldest first} for one batch of ids, without those
+    of a trace or session deleted in Postgres, which ClickHouse can hold for
+    a while longer. Raises ``AnalysisSourceExpired`` when it can't tell."""
+    from tracer.services.analysis_retention import retained_spans
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -128,12 +131,14 @@ def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list
             spans = reader.roots_by_trace_ids(ids, project_id=str(project_id))
         else:
             spans = reader.roots_by_session_ids(ids, project_id=str(project_id))
+    wanted = [
+        span
+        for span in spans or []
+        if str(getattr(span, "project_id", project_id)) == str(project_id)
+        and _in_window(span, window)
+    ]
     grouped: dict[str, list] = defaultdict(list)
-    for span in spans or []:
-        if str(getattr(span, "project_id", project_id)) != str(project_id):
-            continue
-        if not _in_window(span, window):
-            continue
+    for span in retained_spans(project_id, wanted):
         key = span.trace_id if unit == TRACES else span.trace_session_id
         if key:
             grouped[_canonical(key)].append(span)

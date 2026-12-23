@@ -84,6 +84,8 @@ def stored_attrs(
             found[original] = attrs if isinstance(attrs, dict) else {}
     missing = [u for u in ids if u not in found]
     if missing:
+        from tracer.services.analysis_retention import AnalysisSourceExpired
+
         try:
             from tracer.services.topics import unit_data
 
@@ -93,6 +95,10 @@ def stored_attrs(
                 now = timezone.now()
                 window = (now - timedelta(days=ATTRS_DAYS), now + timedelta(minutes=5))
             read = unit_data.attrs_for_units(str(project_id), unit, missing, window)
+        except AnalysisSourceExpired:
+            # What was deleted can't be told apart now: tried again, never
+            # stored as units that have no value.
+            raise
         except Exception:  # noqa: BLE001 - such a unit goes to Other
             logger.warning("topics_attribute_lens_attrs_unread", exc_info=True)
             read = {}

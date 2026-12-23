@@ -40,6 +40,8 @@ TEXT = (
     "[Turn 2] User: Thanks, that helps."
 )
 WANT_ANSWER = "Know where their refund is"
+# As it is: ``World`` puts a fake in its place.
+UNIT_DATA = drain._unit_data
 
 
 def model_reading(lenses) -> dict:
@@ -414,6 +416,32 @@ def test_a_batch_with_only_unreadable_units_reads_nothing(project, config, world
     assert result["skipped_reasons"] == {"content_unavailable": 2}
     assert world.read_calls == [] and world.embedded == []
     assert _stored(project) == []
+
+
+@pytest.mark.django_db
+def test_a_batch_waits_while_what_was_deleted_cannot_be_told(
+    project, config, world, monkeypatch
+):
+    """The units' numbers can't be read without knowing which of their traces
+    were deleted. The batch fails and is tried again: no unit is stored with
+    its numbers missing, and no model is asked before that."""
+    from tracer.services.analysis_retention import AnalysisSourceExpired
+    from tracer.services.topics import unit_data
+
+    def unknown(*args):
+        raise AnalysisSourceExpired("Please retry.")
+
+    world.billing = Billing()
+    monkeypatch.setattr(drain, "_unit_data", UNIT_DATA)
+    monkeypatch.setattr(unit_data, "metrics_for_units", unknown)
+    with pytest.raises(AnalysisSourceExpired):
+        drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert _stored(project) == []
+    assert world.read_calls == [] and world.billing.charged == []
+
+    monkeypatch.setattr(drain, "_unit_data", world.unit_data)
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert _fact(project, "s1").metrics["tokens"] == 1200
 
 
 # ─── When a live unit is read ────────────────────────────────────────────────
