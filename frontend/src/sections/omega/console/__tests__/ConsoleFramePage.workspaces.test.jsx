@@ -197,6 +197,10 @@ describe("Console frame: workspace list", () => {
 
   it("gives an organization owner or admin that role in every workspace", async () => {
     h.orgRole = "Owner";
+    // The server's list says "Workspace Admin" for them, in every workspace.
+    h.fetchAll = vi.fn(async () =>
+      LIST.map((row) => ({ ...row, user_ws_role: "Workspace Admin" })),
+    );
     renderPage();
     const posted = await connect();
 
@@ -204,7 +208,48 @@ describe("Console frame: workspace list", () => {
 
     expect(
       workspaceReplies(posted)[0].message.items.map((item) => item.role),
-    ).toEqual(["workspace_admin", "Owner", "Owner"]);
+    ).toEqual(["Owner", "Owner", "Owner"]);
+  });
+
+  it.each([
+    ["a workspace admin", null, "workspace_admin"],
+    ["an organization admin", "Admin", "Admin"],
+  ])(
+    "shows the new role of %s who became a member since the page loaded",
+    async (_who, orgRole, wsRole) => {
+      h.orgRole = orgRole;
+      h.wsRole = wsRole;
+      h.fetchAll = vi.fn(async () =>
+        LIST.map((row) => ({ ...row, user_ws_role: "Workspace Member" })),
+      );
+      renderPage();
+      const posted = await connect();
+
+      await post(REQUEST);
+
+      expect(
+        workspaceReplies(posted)[0].message.items.map((item) => item.role),
+      ).toEqual(["workspace_member", "workspace_member", "workspace_member"]);
+    },
+  );
+
+  it("sends the list when the current workspace came twice in it", async () => {
+    h.fetchAll = vi.fn(async () => [...LIST, LIST[0]]);
+    renderPage();
+    const posted = await connect();
+
+    await post(REQUEST);
+
+    expect(
+      workspaceReplies(posted)[0].message.items.map((item) => [
+        item.id,
+        item.current,
+      ]),
+    ).toEqual([
+      ["ws-a", true],
+      ["ws-b", false],
+      ["ws-c", false],
+    ]);
   });
 
   // The Console refused the whole list, and so drew no workspace menu, for one
