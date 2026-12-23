@@ -20,7 +20,10 @@ import {
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
-import { InfoHint } from "../../components/frame";
+import {
+  InfoHint,
+  transparentBackdropModalProps,
+} from "../../components/frame";
 import { catalogBrowseState } from "../catalog/queryState";
 import { copyText } from "../copyText";
 import { modelPath } from "../modelLinks";
@@ -65,6 +68,7 @@ export default function ModelCompareDrawer({ data }) {
     <SideDrawer
       anchor="right"
       size="lg"
+      ModalProps={transparentBackdropModalProps}
       open={open}
       onClose={close}
       PaperProps={{

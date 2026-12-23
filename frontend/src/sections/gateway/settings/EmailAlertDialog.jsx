@@ -36,6 +36,7 @@ import {
   useTestEmailAlert,
 } from "./hooks/useEmailAlerts";
 import { EVENT_OPTIONS } from "./emailAlertEvents";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 // Full timing detail behind the info tip under the event checkboxes.
 const EVENT_TIMING_DETAIL =
@@ -425,7 +426,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       open={open}
       onClose={onClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>
