@@ -153721,7 +153721,7 @@ export const TelemetryRegisterCreateBody = zod.object({
     .min(1)
     .max(telemetryRegisterCreateBodyVersionMax)
     .regex(telemetryRegisterCreateBodyVersionRegExp),
-  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal"]),
+  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal", "ci"]),
   timestamp: zod.iso.datetime({ offset: true }),
   telemetry_disabled: zod.boolean(),
   users: zod

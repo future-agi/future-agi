@@ -68254,6 +68254,7 @@ export const DeploymentRegistrationApiDeploymentType = {
   docker: "docker",
   kubernetes: "kubernetes",
   bare_metal: "bare_metal",
+  ci: "ci",
 } as const;
 
 export interface TelemetryUserApi {

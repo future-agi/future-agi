@@ -352570,7 +352570,8 @@
                     "enum": [
                         "docker",
                         "kubernetes",
-                        "bare_metal"
+                        "bare_metal",
+                        "ci"
                     ]
                 },
                 "timestamp": {
