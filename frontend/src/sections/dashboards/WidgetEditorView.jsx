@@ -47,6 +47,9 @@ import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetGroupByControl, {
+  buildWidgetGroupBy,
+} from "./WidgetGroupByControl";
 import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DashboardSkillValuePicker, {
   FilterValuePickerFrame,
@@ -2747,6 +2750,16 @@ function WidgetEditorBody() {
   // The widget's saved project bounds (query_config.project_ids).
   const [widgetProjectIds, setWidgetProjectIds] = useState([]);
   const [breakdowns, setBreakdowns] = useState([]);
+  const [groupByLimit, setGroupByLimit] = useState(null);
+  // A null limit can be an explicit opt-out, including after removing a breakdown.
+  const hasSelectedBreakdownRef = useRef(false);
+  const supportsTopValues =
+    chartType !== DISTRIBUTION_CHART_TYPE &&
+    metrics.every(
+      (metric) =>
+        ["system", "system_metric", "custom_attribute"].includes(metric.type) &&
+        (!metric.source || metric.source === "traces"),
+    );
   const [rightTab, setRightTab] = useState(0);
   // Shared picker state: used for metric, filter, and breakdown pickers
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -3364,10 +3377,26 @@ function WidgetEditorBody() {
         setFilters(restoreSavedFilters(qc.filters));
         // Restore breakdowns — saved format uses "name" as the key,
         // but the frontend picker/filter logic expects "id".
-        const savedBreakdowns = (qc.breakdowns || []).map((b) =>
+        const rawBreakdowns = qc.breakdowns?.length
+          ? qc.breakdowns
+          : qc.group_by
+            ? [
+                {
+                  name: qc.group_by.key,
+                  type:
+                    qc.group_by.type === "attribute"
+                      ? "custom_attribute"
+                      : "system_metric",
+                  source: "traces",
+                },
+              ]
+            : [];
+        const savedBreakdowns = rawBreakdowns.map((b) =>
           restoreWidgetQueryItem(b, fallbackSource, "string"),
         );
         setBreakdowns(savedBreakdowns);
+        hasSelectedBreakdownRef.current = savedBreakdowns.length > 0;
+        setGroupByLimit(qc.group_by ? (qc.group_by.limit ?? 5) : null);
         setInitialized(true);
       }
     }
@@ -3584,7 +3613,11 @@ function WidgetEditorBody() {
 
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
+    const groupBy = supportsTopValues
+      ? buildWidgetGroupBy(breakdowns, groupByLimit)
+      : undefined;
     const queryConfig = {
+      ...(groupBy && { group_by: groupBy }),
       project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
@@ -3608,6 +3641,8 @@ function WidgetEditorBody() {
     metrics,
     filters,
     breakdowns,
+    groupByLimit,
+    supportsTopValues,
     isDistributionChart,
   ]);
 
@@ -3989,6 +4024,17 @@ function WidgetEditorBody() {
       } else {
         setBreakdowns([...breakdowns, entry]);
       }
+      if (
+        !hasSelectedBreakdownRef.current &&
+        pickerTargetIndex == null &&
+        breakdowns.length === 0 &&
+        groupByLimit === null &&
+        supportsTopValues &&
+        buildWidgetGroupBy([entry], 5)
+      ) {
+        setGroupByLimit(5);
+      }
+      hasSelectedBreakdownRef.current = true;
     } else if (pickerMode === "metric_filter" && pickerMetricIndex != null) {
       // Add or replace a per-metric filter
       const mfEvalOt = (option.outputType || "").toUpperCase();
@@ -8367,40 +8413,16 @@ function WidgetEditorBody() {
                       </Box>
                     }
                   >
-                    <Stack
-                      direction="row"
-                      justifyContent="space-between"
-                      alignItems="center"
-                      onClick={(e) => openPicker(e, "breakdown")}
-                      sx={{
-                        cursor: "pointer",
-                        borderRadius: 1,
-                        px: 1,
-                        py: 0.5,
-                        mx: -1,
-                        transition: "background-color 0.15s",
-                        "&:hover": {
-                          bgcolor: "action.hover",
-                          "& .breakdown-section-title": {
-                            color: "primary.main",
-                          },
-                        },
-                      }}
-                    >
-                      <Typography
-                        className="breakdown-section-title"
-                        variant="body2"
-                        fontWeight="fontWeightSemiBold"
-                        sx={{ transition: "color 0.15s" }}
-                      >
-                        Breakdown
-                      </Typography>
-                      <Iconify
-                        icon="solar:add-linear"
-                        width={18}
-                        sx={{ color: "text.secondary" }}
+                    <Box>
+                      <WidgetGroupByControl
+                        breakdowns={breakdowns}
+                        limit={groupByLimit}
+                        supported={supportsTopValues}
+                        selectAriaLabel="Add breakdown"
+                        onSelect={(event) => openPicker(event, "breakdown")}
+                        onChange={setGroupByLimit}
                       />
-                    </Stack>
+                    </Box>
                   </Tooltip>
                   {breakdowns.map((b, i) => (
                     <Box

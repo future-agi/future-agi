@@ -896,6 +896,7 @@ class DashboardQueryBuilder:
         self.metrics = query_config.get("metrics", [])
         self.global_filters = query_config.get("filters", [])
         self.breakdowns = query_config.get("breakdowns", [])
+        self.group_by = query_config.get("group_by")
         self._legacy_annotation_aggregations = {}
         raw_annotation_labels = query_config.get("annotation_label_ids_by_project")
         self.annotation_label_ids_by_project = (
@@ -1970,6 +1971,67 @@ class DashboardQueryBuilder:
             return self._DIRECT_USER_BREAKDOWN_EXPRESSIONS[filter_name]
         return self._STRING_FILTER_COL.get(filter_name)
 
+    def _group_by_row_bound(self):
+        start, end = self.parse_time_range()
+        if end <= start or end - start > timedelta(days=366):
+            raise InvalidMetricCombinationError(
+                "Group by requires a time window of at most 366 days."
+            )
+        seconds = {
+            "minute": 60,
+            "hour": 3600,
+            "day": 86400,
+            "week": 604800,
+            "month": 2419200,
+        }
+        # A conservative upper bound includes both partial endpoint buckets.
+        buckets = (
+            math.ceil((end - start).total_seconds() / seconds[self.granularity]) + 2
+        )
+        include_period_aggregate = bool(
+            getattr(self, "include_period_aggregate", False)
+        )
+        row_bound = (buckets + int(include_period_aggregate)) * (
+            self.group_by["limit"] + 1
+        )
+        if row_bound > min(10000, settings.DASHBOARD_TRACE_READ_MAX_RESULT_ROWS):
+            raise InvalidMetricCombinationError(
+                "Choose a shorter time window or a coarser interval for Group by."
+            )
+        return row_bound
+
+    def _build_group_by_query(
+        self,
+        *,
+        source,
+        bucket_fn,
+        dimension,
+        metric_value,
+        aggregate,
+        predicates,
+        params,
+    ):
+        from tracer.services.dashboard_group_by import grouped_span_sql
+
+        if not self.organization_id or not self.workspace_id:
+            raise InvalidMetricCombinationError(
+                "Group by requires an authorized workspace scope."
+            )
+        return grouped_span_sql(
+            source=source,
+            bucket=f"{bucket_fn}(start_time)",
+            dimension=dimension,
+            metric_value=metric_value,
+            aggregate=aggregate,
+            predicates=predicates,
+            params=params,
+            limit=self.group_by["limit"],
+            max_rows=self._group_by_row_bound(),
+            include_period_aggregate=bool(
+                getattr(self, "include_period_aggregate", False)
+            ),
+        )
+
     # ------------------------------------------------------------------
     # System metric
     # ------------------------------------------------------------------
@@ -2067,6 +2129,33 @@ class DashboardQueryBuilder:
         )
         params.update(subquery_params)
         all_where = [*where_clauses, *subquery_clauses]
+
+        if self.group_by:
+            if len(bd_infos) != 1 or has_annotation_bd:
+                raise InvalidMetricCombinationError(
+                    "Group by requires one scalar attribute or tag."
+                )
+            grouped_aggregate = AGGREGATIONS.get(aggregation, "avg({col})").format(
+                col="group_metric_value"
+            )
+            if metric_name in _RATE_INDICATOR_METRICS:
+                grouped_aggregate = rescale_rate_to_percent(
+                    grouped_aggregate, aggregation
+                )
+            dimension = bd_infos[0]["expr"]
+            if self.group_by["type"] == "tag":
+                dimension = (
+                    "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
+                )
+            return self._build_group_by_query(
+                source=spans_flat,
+                bucket_fn=bucket_fn,
+                dimension=dimension,
+                metric_value=col_expr,
+                aggregate=grouped_aggregate,
+                predicates=[*all_where, *flat_presence_predicates],
+                params=params,
+            )
 
         if bd_infos:
             bd_exprs = []
@@ -3477,6 +3566,28 @@ class DashboardQueryBuilder:
             params=params,
         )
 
+        if self.group_by:
+            if len(breakdown_infos) != 1:
+                raise InvalidMetricCombinationError(
+                    "Group by requires one scalar attribute or tag."
+                )
+            dimension = breakdown_expr
+            if self.group_by["type"] == "tag":
+                dimension = (
+                    "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
+                )
+            return self._build_group_by_query(
+                source=spans_flat,
+                bucket_fn=bucket_fn,
+                dimension=dimension,
+                metric_value=col_expr,
+                aggregate=AGGREGATIONS.get(aggregation, "avg({col})").format(
+                    col="group_metric_value"
+                ),
+                predicates=all_where,
+                params=params,
+            )
+
         query = (
             f"SELECT {', '.join(select_parts)}\n"
             f"FROM {spans_flat}\n"
@@ -3896,7 +4007,18 @@ class DashboardQueryBuilder:
             if not series_data:
                 series_data["total"] = {}
 
-            series_data, series_total = rank_and_cap_series(series_data)
+            if self.group_by:
+                from tracer.services.dashboard_group_by import group_by_series_label
+
+                # SQL already bounded and reaggregated Other. A second cap
+                # would silently discard that bucket (or one of the top values).
+                series_data = {
+                    group_by_series_label(name): data
+                    for name, data in series_data.items()
+                }
+                series_total = len(series_data)
+            else:
+                series_data, series_total = rank_and_cap_series(series_data)
 
             # Preserve the ranked order from ``series_data``.
             series = []
