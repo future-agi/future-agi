@@ -16,11 +16,10 @@ import (
 // ---------------------------------------------------------------------------
 
 func (h *Handlers) resolveVectorStoresProvider(ctx context.Context, rc *models.RequestContext) (providers.VectorStoresProvider, error) {
-	provider, err := h.resolveOpenAIProvider(ctx, rc)
+	provider, orgCfg, err := h.resolveOpenAIProvider(ctx, rc)
 	if err != nil {
 		return nil, err
 	}
-	_, orgCfg := h.resolveOrgConfig(rc)
 	if apiErr := h.admitRoute(rc, orgCfg, rc.Model, provider); apiErr != nil {
 		return nil, apiErr
 	}

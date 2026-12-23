@@ -35,8 +35,10 @@ const (
 	orgPolicyOtherProviderKey = "fixture-policy-other-provider-key"
 )
 
+// orgPolicyKeys are platform keys of the org, so each of them may bring a
+// provider key in the header.
 func orgPolicyKeys() []config.AuthKeyConfig {
-	org := map[string]string{"org_id": orgPolicyOrg}
+	org := map[string]string{"org_id": orgPolicyOrg, "auth_platform_byok": "true"}
 	return []config.AuthKeyConfig{
 		{Name: "policy", Key: orgPolicyKey, Owner: "fixture", KeyType: "byok", Metadata: org},
 		{Name: "other-provider", Key: orgPolicyOtherProviderKey, Owner: "fixture", KeyType: "byok", Providers: []string{"another"}, Metadata: org},
@@ -95,6 +97,8 @@ type orgPolicyEndpoint struct {
 	// provider is the one provider the endpoint can call, for an endpoint
 	// that names it itself; "" is orgPolicyProvider.
 	provider string
+	// headerKey sends the call with a provider key in the header.
+	headerKey bool
 	// unserved is the status of an allowed call that calls no provider before
 	// it is answered.
 	unserved int
@@ -121,6 +125,7 @@ func orgPolicyEndpoints() []orgPolicyEndpoint {
 	)
 	endpoints := []orgPolicyEndpoint{
 		{name: "chat", route: "POST /v1/chat/completions", body: m + `"messages":[{"role":"user","content":"hello"}]}`},
+		{name: "chat_header_key", route: "POST /v1/chat/completions", body: m + `"messages":[{"role":"user","content":"hello"}]}`, headerKey: true},
 		{name: "messages", route: "POST /v1/messages", body: m + `"max_tokens":5,"messages":[{"role":"user","content":"hello"}]}`, errors: "anthropic"},
 		{name: "messages_count_tokens", route: "POST /v1/messages/count_tokens", body: m + `"messages":[{"role":"user","content":"hello"}]}`, format: "anthropic", errors: "anthropic"},
 		{name: "responses", route: "POST /v1/responses", body: m + `"input":"hello"}`},
@@ -348,6 +353,10 @@ func (e orgPolicyEndpoint) callWith(srv *Server, key string) *httptest.ResponseR
 	r.Header.Set("Authorization", "Bearer "+key)
 	r.Header.Set("Content-Type", contentType)
 	r.Header.Set("Idempotency-Key", "fixture-idempotency-key") // a video job needs one
+	if e.headerKey {
+		r.Header.Set(models.ProviderKeyHeader, "fixture-header-key")
+		r.Header.Set(platformProviderHintHeader, e.providerID())
+	}
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, r)
 	return w

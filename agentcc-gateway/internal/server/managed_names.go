@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,10 +24,10 @@ import (
 //     is that name ("foo-7b" for "vendor/foo-7b").
 //
 // A bare name more than one catalogue id ends in is ambiguous: the request
-// is refused with a 400 that names every candidate, never routed to one of
-// them by guess. A name with a variant suffix (":free", ":online") is served
-// only as the exact catalogue id it is; it is never read as the model it
-// decorates.
+// is refused with a 400 that names the candidates the key may call, never
+// routed to one of them by guess. A name with a variant suffix (":free",
+// ":online") is served only as the exact catalogue id it is; it is never read
+// as the model it decorates.
 
 // managedCatalogID is the managed catalogue id model stands for, "" when it
 // stands for none. candidates lists, sorted, every id a bare name matched
@@ -83,7 +84,8 @@ func (h *Handlers) managedCatalogID(model string) (id string, candidates []strin
 
 // ambiguousManagedModel is the 400 for a bare model name that more than one
 // managed catalogue id ends in, for a request a managed model could serve;
-// nil otherwise.
+// nil otherwise. It names only the ids the key may call and the org's policy
+// allows, as modelSuggestions does.
 func (h *Handlers) ambiguousManagedModel(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) *models.APIError {
 	if !orgCfg.ManagedModelsEnabled() || !managedEndpoint(rc) {
 		return nil
@@ -92,7 +94,30 @@ func (h *Handlers) ambiguousManagedModel(rc *models.RequestContext, orgCfg *tena
 	if len(candidates) < 2 {
 		return nil
 	}
+	callable := slices.DeleteFunc(candidates, func(id string) bool { return !h.managedCallable(rc, orgCfg, id) })
+	if len(callable) == 0 {
+		return models.ErrBadRequest("model_ambiguous", fmt.Sprintf(
+			"model %q matches more than one Future AGI model, and this API key cannot call any of them by its id", model))
+	}
 	return models.ErrBadRequest("model_ambiguous", fmt.Sprintf(
-		"model %q matches more than one Future AGI model: %s. Send one of these ids as the model",
-		model, strings.Join(candidates, ", ")))
+		"model %q matches more than one Future AGI model. Send an id that this API key can call: %s",
+		model, strings.Join(callable, ", ")))
+}
+
+// managedCallable reports whether the org is offered id on the managed provider
+// that would serve it (ResolveManaged), and rc's key may call it there.
+func (h *Handlers) managedCallable(rc *models.RequestContext, orgCfg *tenant.OrgConfig, id string) bool {
+	p, _, ok := h.registry.ResolveManaged(id, h.catalogHas)
+	if !ok || !h.keyMayCall(rc, p.ID(), id) {
+		return false
+	}
+	cat := h.catalog.Load()
+	for _, snap := range cat.Snapshots() {
+		if snap.ProviderID == p.ID() && cat.Has(snap.ProviderID, id) {
+			offer := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: snap.Models[id]}
+			_, offered := managedOffer(offer, orgCfg, h.catalog.Now(), false, h)
+			return offered
+		}
+	}
+	return false
 }
