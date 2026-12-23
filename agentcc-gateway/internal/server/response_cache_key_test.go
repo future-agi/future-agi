@@ -561,10 +561,12 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 // call fits under changes nothing.
 func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 	noLimit := strings.Replace(r7BudgetBody, `"max_tokens":2000,`, "", 1)
-	for _, tc := range []struct{ name, body, maxCost, clamped, second, answer string }{
-		{"lowered", r7BudgetBody, "300", "300", "miss", "max_tokens=2000"},
-		{"not lowered", r7BudgetBody, "4000", "", "hit_exact", "max_tokens=2000"},
-		{"set on a call without one", noLimit, "8000", "", "miss", "max_tokens=0"},
+	for _, tc := range []struct{ name, body, finish, maxCost, clamped, second, answer string }{
+		{"lowered, cut", r7BudgetBody, "length", "300", "300", "miss", "max_tokens=2000"},
+		{"lowered, complete", r7BudgetBody, "stop", "300", "300", "hit_exact", "max_tokens=300"},
+		{"not lowered, cut", r7BudgetBody, "length", "4000", "", "hit_exact", "max_tokens=2000"},
+		{"set on a call without one, cut", noLimit, "length", "8000", "", "miss", "max_tokens=0"},
+		{"set on a call without one, complete", noLimit, "stop", "8000", "", "hit_exact", "max_tokens=4096"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -573,7 +575,7 @@ func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 				}
 				_ = json.NewDecoder(r.Body).Decode(&sent)
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"max_tokens=%d"},"finish_reason":"length"}]}`, sent.MaxTokens)
+				fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"max_tokens=%d"},"finish_reason":%q}]}`, sent.MaxTokens, tc.finish)
 			}))
 			defer up.Close()
 			ht := r7BudgetGateway(t, up.URL, nil)

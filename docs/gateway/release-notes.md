@@ -895,8 +895,9 @@ rolling back to such a release, set it and run
   OpenAI-compatible provider. It could share an entry with the one prompt that
   the joined list spells.
 - The answer to a call whose output limit a cost cap or a run budget lowered
-  (`x-agentcc-max-tokens-clamped`), or set because the call had none, is not
-  stored. The same request without the cap could get the short answer.
+  (`x-agentcc-max-tokens-clamped`), or set because the call had none, is stored
+  only when every choice ended with `stop`. The same request without the cap
+  could get an answer that the limit cut.
 - `/v1/completions` and `/v1/chat/completions` still share an entry when the
   prompt is the only message and the settings are equal. Each gets the answer in
   the shape of its own endpoint, also through an OpenAI-compatible provider.

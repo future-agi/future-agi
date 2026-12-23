@@ -172,13 +172,20 @@ func TestTextWithoutWordsIsNotTextMatched(t *testing.T) {
 
 // An answer to a call whose output limit the gateway lowered is stored by
 // neither match, nor under the caller's own key.
-func TestAnswerWithALoweredLimitIsNotStored(t *testing.T) {
+func TestCutAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 	for _, tc := range []struct {
 		lowered             bool
 		ownKey              string
+		finish              []string // of each choice
 		wantExact, wantText int
 	}{
-		{true, "", 0, 0}, {false, "", 1, 1}, {true, "mine", 0, 0}, {false, "mine", 1, 0},
+		{true, "", []string{"length"}, 0, 0}, {false, "", []string{"length"}, 1, 1},
+		{true, "mine", []string{"length"}, 0, 0}, {false, "mine", []string{"length"}, 1, 0},
+		{true, "", []string{"stop"}, 1, 1}, {true, "mine", []string{"stop"}, 1, 0},
+		{true, "", []string{"stop", "length"}, 0, 0}, {true, "", []string{"stop", "stop"}, 1, 1},
+		// Some adapters report tool_calls for a cut answer too.
+		{true, "", []string{"tool_calls"}, 0, 0}, {false, "", []string{"tool_calls"}, 1, 1},
+		{true, "", []string{""}, 0, 0}, {true, "", nil, 0, 0},
 	} {
 		p, store, sem := newTestSemanticPlugin()
 		rc := models.AcquireRequestContext()
@@ -193,6 +200,11 @@ func TestAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 			rc.Request.MaxTokens = ptr(300)
 		}
 		rc.Response = makeResp("r")
+		choice := rc.Response.Choices[0]
+		rc.Response.Choices = nil
+		for _, choice.FinishReason = range tc.finish {
+			rc.Response.Choices = append(rc.Response.Choices, choice)
+		}
 		p.ProcessResponse(t.Context(), rc)
 		if store.Len() != tc.wantExact || sem.Len() != tc.wantText {
 			t.Errorf("%+v: stored %d exact and %d text entries", tc, store.Len(), sem.Len())

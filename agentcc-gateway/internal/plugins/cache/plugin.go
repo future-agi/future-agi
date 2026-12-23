@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -321,8 +322,8 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	// A cost cap sets or lowers the call's output limit after the key was made.
 	// The key is that of the request as sent, so a call without the cap would
-	// get the short answer.
-	if outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata] {
+	// get an answer that the cap cut.
+	if outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata] && !endedOnItsOwn(rc.Response) {
 		return pipeline.ResultContinue()
 	}
 
@@ -364,6 +365,14 @@ func outputLimits(req *models.ChatCompletionRequest) string {
 	}
 	limits, _ := json.Marshal([]*int{req.MaxTokens, req.MaxCompletionTokens})
 	return string(limits)
+}
+
+// endedOnItsOwn reports whether no output limit cut resp. Only "stop" says so:
+// some adapters report "tool_calls" for a cut answer that has a tool call.
+func endedOnItsOwn(resp *models.ChatCompletionResponse) bool {
+	return len(resp.Choices) > 0 && !slices.ContainsFunc(resp.Choices, func(c models.Choice) bool {
+		return c.FinishReason != "stop"
+	})
 }
 
 // orgScope returns the cache partition for the request's org (and workspace
