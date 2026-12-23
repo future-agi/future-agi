@@ -350,6 +350,44 @@ test('Daytona serves environment_sources prepare and accept operations over proc
   assert.match(missingHead.result, /futureagi-path-absent/);
 });
 
+test('Daytona /reading-hold keeps only the named version reading command in flight until released', async (t) => {
+  const { base } = await startMockDaytona(t);
+  const post = async (path, data) => {
+    const response = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+
+  assert.deepEqual(await post('/reading-hold', { versionId: 'ver-held' }), { held: true, versionId: 'ver-held' });
+
+  const heldBox = await post('/api/sandbox', { labels: { 'futureagi.agent_version': 'ver-held' } });
+  const freeBox = await post('/api/sandbox', { labels: { 'futureagi.agent_version': 'ver-free' } });
+  for (const box of [heldBox, freeBox]) {
+    await post(`/toolbox/${box.id}/process/session`, { sessionId: 'agent-reading' });
+  }
+  const heldCmd = await post(`/toolbox/${heldBox.id}/process/session/agent-reading/exec`, { command: 'read' });
+  const freeCmd = await post(`/toolbox/${freeBox.id}/process/session/agent-reading/exec`, { command: 'read' });
+
+  const freeStatus = await (await fetch(`${base}/toolbox/${freeBox.id}/process/session/agent-reading/command/${freeCmd.cmdId}`)).json();
+  assert.equal(freeStatus.exitCode, 0);
+
+  const stillHeld = await (await fetch(`${base}/toolbox/${heldBox.id}/process/session/agent-reading/command/${heldCmd.cmdId}`)).json();
+  assert.equal(stillHeld.exitCode, undefined);
+
+  const released = await fetch(`${base}/reading-hold`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ versionId: 'ver-held' }),
+  });
+  assert.equal(released.status, 200);
+  assert.deepEqual(await released.json(), { held: false, versionId: 'ver-held' });
+
+  const doneStatus = await (await fetch(`${base}/toolbox/${heldBox.id}/process/session/agent-reading/command/${heldCmd.cmdId}`)).json();
+  assert.equal(doneStatus.exitCode, 0);
+});
+
 async function freePort() {
   const listener = net.createServer();
   listener.listen(0, '127.0.0.1');

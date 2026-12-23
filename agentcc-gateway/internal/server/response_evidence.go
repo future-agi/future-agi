@@ -170,9 +170,6 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 	if tier, ok := rc.Metadata["complexity_tier"]; ok {
 		w.Header().Set("x-agentcc-complexity-tier", tier)
 	}
-	if winner, ok := rc.Metadata["race_winner"]; ok {
-		w.Header().Set("x-agentcc-race-winner", winner)
-	}
 
 	// Managed models and auto routing.
 	if v := rc.Metadata["billing_mode"]; v != "" {

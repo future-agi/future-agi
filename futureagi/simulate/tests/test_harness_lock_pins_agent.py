@@ -343,7 +343,7 @@ def test_serve_secrets_uses_locked_agent_version_after_default_changes(
 
     monkeypatch.setattr(
         "simulate.services.harness_agent_versions._version_values",
-        lambda _org_id, version_id: {
+        lambda _org_id, version_id, **_kwargs: {
             "OPENAI_API_KEY": f"secret-for-{version_id}",
         },
     )
@@ -405,7 +405,7 @@ def test_serve_secrets_uses_pinned_agent_aliases_when_alias_sets_disjoint(
     env.agent_version = agent_b
     env.save(update_fields=["payload", "agent_version", "updated_at"])
 
-    def _fake_version_values(_org_id, version_id):
+    def _fake_version_values(_org_id, version_id, **_kwargs):
         if version_id == agent_a.id:
             return {
                 "PINNED_ONLY_KEY": "pinned-only-val",

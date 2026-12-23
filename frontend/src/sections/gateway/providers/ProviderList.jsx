@@ -607,7 +607,7 @@ export default function ProviderList({
         showClose
         message={
           removeTarget
-            ? "Its stored key is deleted and its models stop routing once the gateway reloads; this cannot be undone."
+            ? "This disables and hides the provider so its models stop routing once the gateway reloads."
             : ""
         }
         typeToConfirm={removeTarget?.displayName || ""}

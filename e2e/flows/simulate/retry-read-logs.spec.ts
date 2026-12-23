@@ -1,8 +1,12 @@
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedFailedReadingVersion } from './retry-read-logs.seed';
 
 const UI_READY = 60_000;
+// Distributed runs worker-reading against mock-daytona, which finishes a reading in ~200ms.
+// Hold this version's reading command in flight while we inspect the live Logs drawer, then release it.
+const DISTRIBUTED = process.env.E2E_STACK !== 'standalone';
 // simulate/urls.py: agent-definitions/<agent_id>/versions/<version_id>/logs/ and .../retry/.
 const versionLogsPath = (agentId: string, versionId: string) =>
   `/simulate/agent-definitions/${agentId}/versions/${versionId}/logs/`;
@@ -58,7 +62,7 @@ test('SIM-E2E-125: Retry read on a failed reading shows only the running attempt
     ],
     backendChecks: [
       'GET /simulate/agent-definitions/{id}/versions/{version}/logs/ before the retry is not live, names the old sandbox, has a finished_at and draws "Model calls: 6 / 60"',
-      'POST /simulate/agent-definitions/{id}/versions/{version}/retry/ answers 200',
+      'POST /simulate/agent-definitions/{id}/versions/{version}/retry/ answers 202',
       'PG simulate_harness_agent_version_runtime keeps source_scan and preflighted_at after the retry, and no longer holds the failed reading or the old sandbox meta',
       'the same logs GET after the retry is live with finished_at null, not the old sandbox, no error entries, and no entry with "Model calls" or "504"',
     ],
@@ -132,39 +136,54 @@ test('SIM-E2E-125: Retry read on a failed reading shows only the running attempt
     await expect(drawer).toBeHidden({ timeout: UI_READY });
   });
 
-  await test.step('ui: Retry read', async () => {
-    const retried = page.waitForResponse(
-      (res) => res.request().method() === 'POST'
-        && new URL(res.url()).pathname.endsWith(retryPath(seed.agentDefinitionId, seed.agentVersionId)),
-      { timeout: UI_READY },
-    );
-    await banner.getByRole('button', { name: 'Retry read', exact: true }).click();
-    expect((await retried).status()).toBe(200);
-    await expect(banner).toHaveText(/^(Checking|Reading|Storing the code of) v\d+/, { timeout: UI_READY });
-  });
+  const setReadingHold = async (method: 'POST' | 'DELETE') => {
+    if (!DISTRIBUTED) return;
+    const response = await fetch(`${E2E.daytonaMockUrl}/reading-hold`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ versionId: seed.agentVersionId }),
+    });
+    if (method === 'POST') expect(response.status).toBe(200);
+  };
 
-  await test.step('storage: the retry kept source_scan and preflighted_at and dropped the attempt keys', async () => {
-    const stored = await readRuntime();
-    expect(stored.report.source_scan).toEqual(seededRuntime.report.source_scan);
-    expect(stored.report.reading?.message).not.toBe(OLD_READING);
-    expect(stored.report._diagnostics?.sandbox_id).not.toBe(seed.oldSandboxId);
-    expect(stored.preflighted_at).toBe(seededRuntime.preflighted_at);
-  });
+  await setReadingHold('POST');
+  try {
+    await test.step('ui: Retry read', async () => {
+      const retried = page.waitForResponse(
+        (res) => res.request().method() === 'POST'
+          && new URL(res.url()).pathname.endsWith(retryPath(seed.agentDefinitionId, seed.agentVersionId)),
+        { timeout: UI_READY },
+      );
+      await banner.getByRole('button', { name: 'Retry read', exact: true }).click();
+      expect((await retried).status()).toBe(202);
+      await expect(banner).toHaveText(/^(Checking|Reading|Storing the code of) v\d+/, { timeout: UI_READY });
+    });
 
-  await test.step('ui and api: the reopened log shows only the running attempt', async () => {
-    const after = await openLogs();
-    expect(after.live).toBe(true);
-    expect(after.finished_at).toBeNull();
-    expect(after.sandbox_id).not.toBe(seed.oldSandboxId);
-    expect(after.error_count).toBe(0);
-    expect(entryTexts(after).filter((text) => text.includes('Model calls') || text.includes('504'))).toEqual([]);
+    await test.step('storage: the retry kept source_scan and preflighted_at and dropped the attempt keys', async () => {
+      const stored = await readRuntime();
+      expect(stored.report.source_scan).toEqual(seededRuntime.report.source_scan);
+      expect(stored.report.reading?.message).not.toBe(OLD_READING);
+      expect(stored.report._diagnostics?.sandbox_id).not.toBe(seed.oldSandboxId);
+      expect(stored.preflighted_at).toBe(seededRuntime.preflighted_at);
+    });
 
-    await expect(drawer.getByText(LIVE_SUBTITLE, { exact: true })).toBeVisible({ timeout: UI_READY });
-    await expect(drawer.getByText('Running', { exact: true }).first()).toBeVisible({ timeout: UI_READY });
-    await expect(header).toHaveText(/→ now/, { timeout: UI_READY });
-    await expect(drawer.getByText(/→ \d/)).toHaveCount(0);
-    await expect(drawer.getByText(/Model calls/)).toHaveCount(0);
-    await expect(drawer.getByText(/504/)).toHaveCount(0);
-    await expect(drawer.getByRole('button', { name: 'First error' })).toBeDisabled();
-  });
+    await test.step('ui and api: the reopened log shows only the running attempt', async () => {
+      const after = await openLogs();
+      expect(after.live).toBe(true);
+      expect(after.finished_at).toBeNull();
+      expect(after.sandbox_id).not.toBe(seed.oldSandboxId);
+      expect(after.error_count).toBe(0);
+      expect(entryTexts(after).filter((text) => text.includes('Model calls') || text.includes('504'))).toEqual([]);
+
+      await expect(drawer.getByText(LIVE_SUBTITLE, { exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(drawer.getByText('Running', { exact: true }).first()).toBeVisible({ timeout: UI_READY });
+      await expect(header).toHaveText(/→ now/, { timeout: UI_READY });
+      await expect(drawer.getByText(/→ \d/)).toHaveCount(0);
+      await expect(drawer.getByText(/Model calls/)).toHaveCount(0);
+      await expect(drawer.getByText(/504/)).toHaveCount(0);
+      await expect(drawer.getByRole('button', { name: 'First error' })).toBeDisabled();
+    });
+  } finally {
+    await setReadingHold('DELETE').catch(() => {});
+  }
 });

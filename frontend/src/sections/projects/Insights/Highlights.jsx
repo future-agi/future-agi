@@ -11,7 +11,11 @@ import {
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { CitationChip, EvidenceQuote } from "./Citation";
-import { highlightTitle } from "./insightsFindings";
+import {
+  distinctHighlights,
+  highlightTitle,
+  shortTitle,
+} from "./insightsFindings";
 import { useReport } from "./reportContext";
 import { Swatch } from "./parts";
 
@@ -131,13 +135,13 @@ function HubHighlightCard({ highlight }) {
   const category = report.categoriesById.get(highlight.category_id);
   const quote =
     highlight.quote || report.previews.get(highlight.unit_id)?.quote || "";
-  const title = highlightTitle(highlight);
-  const own = String(highlight.title || "").trim();
-  const tip = [
-    own && own !== title ? own : null,
-    highlight.reason,
-    category?.name,
-  ]
+  // Six words at most, as the design writes a highlight's title: the short
+  // title written for it when there is one, else the full one cut. The full
+  // one leads its tooltip.
+  const full = highlightTitle(highlight, Infinity);
+  const own = String(highlight.short_title || "").trim();
+  const title = shortTitle(own || full);
+  const tip = [full !== title ? full : null, highlight.reason, category?.name]
     .filter(Boolean)
     .join(" · ");
   const open = () => report.openExample(highlight.unit_id);
@@ -220,8 +224,15 @@ function HubHighlightCard({ highlight }) {
 
 HubHighlightCard.propTypes = { highlight: PropTypes.object.isRequired };
 
-function HubHighlights({ highlights }) {
-  const runId = useReport()?.runId;
+function HubHighlights({ highlights: given }) {
+  const report = useReport();
+  const runId = report?.runId;
+  // A highlight repeating another's quote word for word shows once.
+  const highlights = distinctHighlights(
+    given,
+    (highlight) =>
+      highlight.quote || report?.previews?.get(highlight.unit_id)?.quote,
+  );
   // "Show all" holds for the run it was chosen on: {runId} or null.
   const [allOf, setAllOf] = useState(null);
   const all = allOf !== null && allOf.runId === runId;

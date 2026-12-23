@@ -20,6 +20,9 @@ scan cannot stand in for it.
 
 The concrete numbers are pinned too, so the documented approximation is a
 measured fact rather than a comment.
+
+The Observe graph reads the hours that hold a deleted span from the latest live
+spans instead, so deleted and moved spans leave its numbers, merged or not.
 """
 
 from __future__ import annotations
@@ -88,13 +91,16 @@ SETTINGS deduplicate_merge_projection_mode = 'rebuild'
 """
 
 # One insert per tuple list, so each lands in its own part. Row shape:
-# (trace/span id, cost, is_deleted, _version).
+# (trace/span id, cost, is_deleted, _version). ``product`` is the states alone,
+# which the dashboard reader sends; ``graph_count`` is the Observe graph's
+# traffic, whose hours holding a deleted span are read latest-live.
 _SCENARIOS = {
     # A is corrected from 10 to 20 and never merged.
     "versions_before_merge": {
         "inserts": [[("a", 10.0, 0, 1)], [("a", 20.0, 0, 2)]],
         "optimize_final": False,
         "product": (2, 30.0),
+        "graph_count": 2,
         "latest_live": (1, 20.0),
     },
     # Control: once merged, the superseded version is gone and the route
@@ -103,6 +109,7 @@ _SCENARIOS = {
         "inserts": [[("a", 10.0, 0, 1)], [("a", 20.0, 0, 2)]],
         "optimize_final": True,
         "product": (1, 20.0),
+        "graph_count": 1,
         "latest_live": (1, 20.0),
     },
     # B is inserted live at 99 and then deleted. Merging keeps the tombstone.
@@ -113,6 +120,7 @@ _SCENARIOS = {
         ],
         "optimize_final": True,
         "product": (2, 119.0),
+        "graph_count": 1,
         "latest_live": (1, 20.0),
     },
     # Both at once, unmerged: the review's counterexample.
@@ -123,6 +131,7 @@ _SCENARIOS = {
         ],
         "optimize_final": False,
         "product": (4, 228.0),
+        "graph_count": 1,
         "latest_live": (1, 20.0),
     },
 }
@@ -157,6 +166,9 @@ class _LiveAnalytics:
 
     A nonmonetary statement that stops using its projection still raises;
     cost's separately asserted raw source must retain versions/tombstones.
+    Neither the look for deleted spans nor a statement replaying the hours it
+    found is forced: where those hours are the whole fixture, no projection is
+    left to read. ``test_hourly_aggregate_state_route_live_ch`` plans the latter.
     """
 
     supports_per_query_read_settings = True
@@ -166,12 +178,15 @@ class _LiveAnalytics:
         self.queries: list[str] = []
 
     def _forces_projection(self, query):
-        return "graph_monetary_spans" not in query and not query.lstrip().startswith(
-            "EXPLAIN"
-        )
+        return not any(
+            mark in query
+            for mark in ("graph_monetary_spans", "is_deleted = 1", "spans FINAL")
+        ) and not query.lstrip().startswith("EXPLAIN")
 
-    def execute_ch_query(self, query, params, *, timeout_ms, settings):
-        del timeout_ms
+    def execute_ch_query(
+        self, query, params, *, timeout_ms, settings, server_execution_cap_ms=None
+    ):
+        del timeout_ms, server_execution_cap_ms
         self.queries.append(query)
         bound = {
             key: tuple(value) if isinstance(value, list) else value
@@ -274,9 +289,8 @@ def test_unfiltered_graph_claims_exact_only_on_latest_live_numbers(
     # monetary facts before taking the per-span mean, independently of traffic.
     count = int(_graph_total(responses["traffic"]))
     average_cost = _graph_total(responses["cost"])
-    expected_count, _expected_physical_cost = scenario["product"]
     oracle_count, oracle_cost = oracle
-    assert count == expected_count
+    assert count == scenario["graph_count"]
     assert average_cost == pytest.approx(oracle_cost / oracle_count)
     assert any("countMerge(n)" in query for query in analytics.queries)
     assert "AS graph_monetary_spans" in analytics.queries[-1]
@@ -456,6 +470,112 @@ def test_hourly_source_floors_sub_second_bounds_to_the_second(ch_client):
         {"project_id": PROJECT_ID, "start_date": start, "end_date": end},
     )
     assert {_utc(hour): int(count) for hour, count in merged} == floored
+
+
+# One span through its life, a step per insert: (step, rows), each row
+# (start time, cost, is_deleted, _version). A move retires the old key with a
+# deleted copy and writes the span under its new hour, as the span writer does.
+_LIFE = (
+    ("created", [(_at(1, 5), 10.0, 0, 1)]),
+    ("updated", [(_at(1, 5), 20.0, 0, 2)]),
+    ("moved", [(_at(1, 5), 20.0, 1, 3), (_at(2, 5), 20.0, 0, 4)]),
+    ("deleted", [(_at(2, 5), 20.0, 1, 5)]),
+    ("written_again", [(_at(2, 5), 30.0, 0, 6)]),
+)
+# The hours holding a deleted copy after each step, before and after a merge.
+_DELETED_HOURS = {
+    ("created", False): (),
+    ("created", True): (),
+    ("updated", False): (),
+    ("updated", True): (),
+    ("moved", False): (_at(1),),
+    ("moved", True): (_at(1),),
+    ("deleted", False): (_at(2), _at(1)),
+    ("deleted", True): (_at(2), _at(1)),
+    # The newer live version replaces the deleted copy only once merged.
+    ("written_again", False): (_at(2), _at(1)),
+    ("written_again", True): (_at(1),),
+}
+
+
+@pytest.mark.parametrize("merged", [False, True], ids=["unmerged", "merged"])
+@pytest.mark.parametrize("last_step", [step for step, _rows in _LIFE])
+@pytest.mark.parametrize(
+    "window",
+    [(_at(0), _at(4)), (_at(1, 2), _at(3, 30))],
+    ids=["whole_hours", "partial_first_and_last_hour"],
+)
+def test_hours_with_deleted_spans_count_the_latest_live_spans(
+    ch_client, window, last_step, merged
+):
+    """Counts and sums per hour equal ``FINAL ... is_deleted = 0`` at each step.
+
+    The span is updated, moved to another hour, deleted and written again, next
+    to one unchanged span per hour. The hours holding no deleted copy come from
+    the hourly states, the others from the spans. A superseded version with no
+    deleted copy in its hour is still counted until a merge, as documented.
+    """
+
+    from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
+        deleted_hours_query,
+        hourly_aggregate_state_source,
+        hours_to_replay,
+    )
+
+    def insert(project, rows):
+        ch_client.execute(
+            "INSERT INTO spans (project_id, start_time, trace_id, id, cost,"
+            " total_tokens, is_deleted, _version) VALUES",
+            [
+                (uuid.UUID(project), at, name, name, cost, int(cost) * 3, dead, version)
+                for name, at, cost, dead, version in rows
+            ],
+        )
+
+    ch_client.execute("SYSTEM STOP MERGES spans")
+    insert(PROJECT_ID, [(f"k{h}", _at(h, 20), 1.0, 0, 1) for h in range(4)])
+    # Another project's deleted span marks no hour of this one.
+    other = str(uuid.UUID(int=9))
+    insert(other, [("x", _at(0, 6), 7.0, 1, 1), ("y", _at(3, 6), 7.0, 1, 1)])
+    for step, rows in _LIFE:
+        insert(PROJECT_ID, [("s", *row) for row in rows])
+        if step == last_step:
+            break
+    if merged:
+        ch_client.execute("SYSTEM START MERGES spans")
+        ch_client.execute("OPTIMIZE TABLE spans FINAL")
+
+    start, end = window
+    scope = "project_id = %(project_id)s"
+    params = {"project_id": PROJECT_ID, "start_date": start, "end_date": end}
+    listed = ch_client.execute(deleted_hours_query(scope), params)
+    hours = hours_to_replay(
+        {"deleted_hour": hour, "stored_spans": stored} for hour, stored in listed
+    )
+    assert hours == tuple(
+        hour.replace(tzinfo=None) for hour in _DELETED_HOURS[last_step, merged]
+    )
+
+    source = hourly_aggregate_state_source(
+        scope, exact_hours_param="exact_hours" if hours else ""
+    )
+    read = ch_client.execute(
+        "SELECT hour, countMerge(n), sumMerge(cost_sum), sumMerge(total_tokens_sum)"
+        f" FROM {source} GROUP BY hour",
+        {**params, "exact_hours": hours},
+    )
+    live = ch_client.execute(
+        "SELECT toStartOfHour(start_time) AS hour, count(), sum(cost),"
+        f" sum(total_tokens) FROM spans FINAL WHERE {scope} AND is_deleted = 0"
+        " AND start_time >= %(start_date)s AND start_time < %(end_date)s"
+        " GROUP BY hour",
+        params,
+    )
+    expected = {_utc(hour): tuple(values) for hour, *values in live}
+    if last_step == "updated" and not merged:
+        count, cost, tokens = expected[_at(1)]
+        expected[_at(1)] = (count + 1, cost + 10.0, tokens + 30)
+    assert {_utc(hour): tuple(values) for hour, *values in read} == expected
 
 
 # The trace-count rollup and its view body as schema 012 creates them, without

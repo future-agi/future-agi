@@ -155,7 +155,8 @@ function actionChip(row) {
 }
 
 function throttleText(row) {
-  return `${row.throttleRpm ?? 1} requests a minute per gateway replica past the limit`;
+  const rpm = row.throttleRpm ?? 1;
+  return `${rpm} ${rpm === 1 ? "request" : "requests"} a minute per gateway replica past the limit`;
 }
 
 // Of the Organization and Hard Limit budgets, the gateway enforces the one
@@ -300,7 +301,9 @@ function UsedCell({ data, context }) {
     return (
       <Cell>
         <Typography typography="s2" color="text.secondary">
-          {`Counted by the gateway · limit ${limitText}`}
+          {data.limit > 0
+            ? `Counted by the gateway · limit ${limitText}`
+            : "Counted by the gateway · No limit"}
         </Typography>
       </Cell>
     );

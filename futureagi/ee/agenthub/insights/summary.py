@@ -21,6 +21,17 @@ MAX_HIGHLIGHTS = 6
 EXAMPLES_PER_CATEGORY = 2
 MAX_FINDING_QUOTES = 3
 EXAMPLE_QUOTE_CHARS = 200
+# A highlight card's title, as the design writes one: six words at most
+# ("Offer repeated, cancel ignored"), the full title in its tooltip.
+SHORT_TITLE_WORDS = 6
+
+# A finding's headline, as the design writes it: the number first, then what
+# happened, short enough to scan ("13 of 24 (54%) · ignored the request").
+HEADLINE_RULE = (
+    "number first, at most 10 words: '<n> of <N> (<p>%) · <what happened>', "
+    "where n of N are the units of one category and p is n over N, e.g. "
+    "'13 of 24 (54%) · ignored the request'"
+)
 
 UNIT_WORDS = {
     "traces": "requests",
@@ -42,9 +53,41 @@ def _pct(value: float) -> str:
     return f"{round(value * 100)}%"
 
 
+# The outcome counts a number-first headline can lead with: how many of a
+# category's units ended unresolved (or abandoned), or had an agent failure.
+_OUTCOME_COUNTS = (
+    ("unresolved_rate", "unresolved or abandoned"),
+    ("failure_rate", "with an agent failure"),
+)
+
+
+def _rate_counts(stats: dict) -> list[tuple[int, str]]:
+    count = stats.get("count") or 0
+    return [
+        (round(float(stats[key]) * count), words)
+        for key, words in _OUTCOME_COUNTS
+        if count and stats.get(key)
+    ]
+
+
+def _outcome_counts(stats: dict) -> str:
+    """The category line's outcome counts ("Of them: 13 unresolved or
+    abandoned, 9 with an agent failure."), or nothing when it has neither."""
+    parts = [f"{n} {words}" for n, words in _rate_counts(stats)]
+    return f" Of them: {', '.join(parts)}." if parts else ""
+
+
 def model_list(value) -> list:
     """A list the model wrote, or nothing when it wrote something else."""
     return value if isinstance(value, list) else []
+
+
+def short_title(value) -> str:
+    """A highlight's card title as the model wrote it, or "" when it wrote
+    none or one longer than SHORT_TITLE_WORDS words (the card then cuts the
+    full title itself)."""
+    words = str(value or "").split()
+    return " ".join(words) if 0 < len(words) <= SHORT_TITLE_WORDS else ""
 
 
 def _notable_text(note: dict) -> str:
@@ -87,6 +130,9 @@ def allowed_numbers(result: dict) -> set[str]:
         ):
             if stats.get(key) is not None:
                 add(float(stats[key]), rate=True)
+        # The counts behind the outcome rates, as the category lines give them.
+        for n, _ in _rate_counts(stats):
+            add(n)
         for key in ("sentiment", "cost"):
             if stats.get(key) is not None:
                 add(float(stats[key]))
@@ -219,7 +265,8 @@ def write_summary(
         stats = top["stats"]
         line = (
             f"[{top['id']}] {top['name']}: {stats['count']} {noun} ({_pct(stats['share'])})"
-            f"{_by_users(stats['users'], by_users)}. {top['description']}"
+            f"{_by_users(stats['users'], by_users)}.{_outcome_counts(stats)} "
+            f"{top['description']}"
         )
         for note in top.get("notable", [])[:3]:
             line += f" Notable: {_notable_text(note)}."
@@ -232,6 +279,7 @@ def write_summary(
             sline = (
                 f"    [{sub['id']}] {sub['name']}: {sstats['count']} {noun} "
                 f"({_pct(sstats['share'])}){_by_users(sstats['users'], by_users)}."
+                f"{_outcome_counts(sstats)}"
             )
             for note in sub.get("notable", [])[:2]:
                 sline += f" Notable: {_notable_text(note)}."
@@ -255,12 +303,14 @@ def write_summary(
         + "\n\nExamples:\n"
         + "\n".join(example_lines)
         + '\n\nReturn {"title": "the report question, phrased crisply", '
-        f'"findings": [up to {MAX_POINTS} {{"headline": "at most 140 characters, leads '
-        'with the number, names the mechanism", "detail": "one or two sentences on how it '
+        f'"findings": [up to {MAX_POINTS} {{"headline": "{HEADLINE_RULE}", '
+        '"detail": "one or two sentences on how it '
         'happens, citing examples as #n", "action": "imperative fix, at most 120 '
         'characters", "severity": "high|medium|low", "category_ids": ["..."]}}], '
         f'"highlights": [up to {MAX_HIGHLIGHTS} {{"ref": n, "title": "at most 90 '
-        'characters, what happened", "reason": "why this example matters, one line"}}]}}. '
+        'characters, what happened", "short_title": "the same in at most '
+        f'{SHORT_TITLE_WORDS} words, e.g. Offer repeated, cancel ignored", '
+        '"reason": "why this example matters, one line"}}]}}. '
         "Lead with the biggest or most actionable finding. Be specific: name the task, tool, "
         "policy or behaviour, never 'some users had issues'. The quotes are copied from the "
         "conversations: claim only what the examples show."
@@ -340,6 +390,7 @@ def write_summary(
                 "summary": example["unit"]["summary"],
                 "title": " ".join(str(entry.get("title", "")).split())[:120]
                 or example["unit"]["summary"][:90],
+                "short_title": short_title(entry.get("short_title")),
                 "reason": " ".join(str(entry.get("reason", "")).split())[:240],
                 "quote": quote["quote"] if quote else "",
             }

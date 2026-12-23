@@ -20,7 +20,14 @@ const HOUR_MS = 60 * 60 * 1000;
  * hours left out read as a gap, and an hour with no neighbour is a dot. The
  * height spans at least `range`, so a small shift is drawn small.
  */
-function Sparkline({ points, at, width, label, range = null }) {
+function Sparkline({
+  points,
+  at,
+  width,
+  label,
+  range = null,
+  joinGaps = false,
+}) {
   const theme = useTheme();
   const first = points[0].x;
   const last = points[points.length - 1].x;
@@ -34,7 +41,9 @@ function Sparkline({ points, at, width, label, range = null }) {
   const x = (t) => PAD + ((t - first) / (last - first)) * (width - 2 * PAD);
   const y = (v) => PAD + (1 - (v - lo) / (hi - lo)) * (H - 2 * PAD);
   // Whether point `i` joins the one before it: no more than an hour apart.
-  const joined = (i) => i > 0 && points[i].x - points[i - 1].x <= HOUR_MS;
+  // With `joinGaps`, every point joins the one before it.
+  const joined = (i) =>
+    i > 0 && (joinGaps || points[i].x - points[i - 1].x <= HOUR_MS);
   const path = points
     .map(
       (p, i) =>
@@ -89,6 +98,8 @@ Sparkline.propTypes = {
   label: PropTypes.string.isRequired,
   /** The least span of values the height covers. */
   range: PropTypes.number,
+  /** Join points however far apart, into one line. */
+  joinGaps: PropTypes.bool,
 };
 
 export default function ToolSpeedProof({ proof, width = 180 }) {
@@ -132,9 +143,11 @@ export default function ToolSpeedProof({ proof, width = 180 }) {
       {held && (
         <Stack gap={0.5} sx={{ width }} data-testid="why-tool-held">
           <Typography variant="s3" sx={{ color: "text.tertiary" }}>
-            {held.label}
+            {held.caption ?? held.label}
           </Typography>
-          {/* Only hours they were observed in: no line is made up. */}
+          {/* Only hours they were observed in, joined into the flat line
+              the design draws: a group too small to be seen every hour
+              would otherwise read as scattered dots. */}
           {heldPoints.length > 1 && (
             <Sparkline
               points={heldPoints}
@@ -142,6 +155,7 @@ export default function ToolSpeedProof({ proof, width = 180 }) {
               width={width}
               range={held.range}
               label={`${held.label}, holding`}
+              joinGaps
             />
           )}
           <Typography variant="s3" sx={{ fontVariantNumeric: "tabular-nums" }}>
@@ -163,6 +177,8 @@ ToolSpeedProof.propTypes = {
     change: PropTypes.string,
     held: PropTypes.shape({
       label: PropTypes.string.isRequired,
+      /** The group and the measure: "Earlier versions, resolution rate". */
+      caption: PropTypes.string,
       text: PropTypes.string.isRequired,
       points: PropTypes.array,
       range: PropTypes.number,

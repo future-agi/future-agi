@@ -1,15 +1,18 @@
 import { request } from '@playwright/test';
 import type { Request, Route } from '@playwright/test';
-import { test, expect } from '../../lib/licensed-customer';
+import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// The licensed customer's org may use Insights (lib/licensed-customer.ts,
-// e2e/stack/backend/settings_e2e.py). A run's prepare stage needs a managed
-// model token the stack doesn't have, so every run ends failed there: this flow
-// proves the report is started on Sessions, not what the report says.
+// The licensed customer signs in through the page (lib/licensed-page-sign-in.ts), and its org may
+// use Insights (e2e/stack/backend/settings_e2e.py). This install can't run a report at all:
+// Insights reads with Future AGI's managed models by default (ee/agenthub/insights/llm.py
+// model_for) and the stack sets no EE_LICENSE_KEY, so the run-start preflight (llm.py
+// setup_refusal) keeps Run report off and runs/ refuses before saving. This flow proves Sessions is
+// counted when picked before the page has finished checking that the project has sessions, and
+// that the report is refused with its reason, not started.
 
 // Insights/insightsApi.js useHasSessions → observePopulation.js collectPopulation:
 // the New report form asks the Sessions list for one row of the whole project to
@@ -18,19 +21,36 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // {"project_id":…,"page_number":0,"page_size":1,"filters":"[]"}.
 const SESSION_LIST = '/tracer/trace-session/list_sessions/';
 // insightsApi.js fetchScopeCount (axios.js insightsEstimate) and startRun
-// (axios.js insightsRuns); tracer/views/insights.py answers runs/ with
-// {run_id, config_id}. The page also posts {project_id, action} to the estimate
-// for its action credits (useActionCredits); only bodies with a unit are
-// population counts (captured with page.on('request') from the running app).
+// (axios.js insightsRuns). The page also posts {project_id, action} to the
+// estimate for its action credits (useActionCredits); only bodies with a unit
+// are population counts (captured with page.on('request') from the running app).
 const ESTIMATE = '/tracer/insights/estimate/';
 const RUNS = '/tracer/insights/runs/';
+// layouts/dashboard/config-navigation.jsx: the OBSERVE section's "Tracing" item, a link in the
+// sidebar's nav landmark (as OBS-E2E-064 opens it).
+const TRACING = 'Tracing';
 // InstantEval/EvaluateMenu.jsx action title on the Traces view.
 const FIND_PATTERNS = /Find patterns/;
-// NewReport.jsx: the unit toggle group, its buttons (observePopulation.js
-// UNITS[*].title) and the primary action; ReportRail.jsx: the rail's New report.
-const UNIT_GROUP = 'What each item is';
+// NewReport.jsx: the hub's unit group ("Analyse each"), its buttons
+// (observePopulation.js UNITS[*].title) and the primary action; ReportRail.jsx:
+// the rail's New report.
+const UNIT_GROUP = 'Analyse each';
 const RUN_REPORT = 'Run report';
 const NEW_REPORT = 'New report';
+// The preflight's refusal: ee/agenthub/insights/llm.py LICENSE and
+// _MANAGED_REFUSALS["NO_ENTERPRISE_LICENSE"]; the estimate carries it as
+// setup_problem, NewReport.jsx shows it as the footer's reason, and runs/
+// answers 503 with it (tracer/views/insights.py InsightRunCreateView).
+const SETUP_CODE = 'license';
+const SETUP_REFUSAL = 'Insights couldn\'t use Future AGI\'s managed models: they need an Enterprise '
+  + 'license. Add one in Settings → License, or set INSIGHTS_FAST_MODEL and INSIGHTS_THINKING_MODEL '
+  + 'to models your own gateway serves.';
+// NewReport.jsx blockedEstimate: what the run would take stays in the footer beside the reason
+// (its own line, data-testid report-blocked-estimate), as the design's footer keeps its time line.
+// Two sessions take insightsFormat.js estimateMinutes' least, 2 minutes; this stack bills nothing.
+const BLOCKED_ESTIMATE = 'about 2 minutes · it keeps running if you leave';
+// The question the fresh form starts with on the Usage lens (insightsLenses.js).
+const QUESTION = 'What are people asking for?';
 // The seed: session A has two traces, session B one, so the Sessions count is 2.
 const TRACES_PER_SESSION = [2, 1];
 // README's browser first-paint ceiling, not the default 10-second expect budget.
@@ -39,34 +59,42 @@ const ui = expect.configure({ timeout: UI_READY });
 
 type Envelope<T> = { status: boolean; result: T };
 type SpanSession = { id: string; project_id: string; session_id: string | null };
-type ConfigRow = { id: string; unit: string; lens: string; name: string };
-type RunRow = { id: string; config_id: string; unit: string; status: string };
+type CountResult = { population: number; setup_problem?: { code: string; message: string } | null };
+type Refusal = { status: boolean; code: string; message: string };
 
 test.use({ viewport: { width: 1600, height: 1100 } }); // the reports rail fits beside the form at ≥ 1440 (InsightsView.jsx RAIL_FITS_WIDTH)
 
-test('OBS-E2E-063: choose Sessions for a new Insights report while the session check is still loading', {
+test('OBS-E2E-063: choose Sessions for a new Insights report while the session check is still loading, and see the report refused on an install that cannot run one', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'OBS-E2E-063', area: 'observe',
-    userGoal: 'Start a new Insights report on Sessions, even when I pick Sessions before the page has finished checking that the project has sessions (the report is started, its contents are not claimed: a run cannot finish in the E2E stack)',
+    userGoal: 'Have a new Insights report count Sessions even when I pick Sessions before the page has finished checking that the project has sessions, and, on an install whose Insights models need a license it does not have, see Run report kept off with the reason instead of starting a report that would fail',
     steps: [
       'seed three traces with session.id in two sessions in a minted project',
-      'open the project\'s Traces view and choose Find patterns (a New report on Traces), then the rail\'s New report (a fresh form)',
+      'sign in through the sign-in page',
+      'open Tracing from the sidebar and click the project\'s row, which opens its Traces view',
+      'choose Find patterns in the Traces view\'s Evaluate menu (a New report on Traces, in the Insights hub\'s Reports), then the rail\'s New report (a fresh form)',
       'hold the form\'s sessions check (the real request is delayed, then continued; nothing is stubbed)',
       'click the already-selected Sessions unit',
-      'see the estimate go out for sessions and Run report become enabled while the check is still held',
-      'release the check and click Run report',
+      'see the estimate go out for sessions while the check is still held, and Run report kept off with the license reason',
+      'release the check: Run report stays off with the same reason',
     ],
     backendChecks: [
       'ClickHouse spans FINAL holds every seeded span with its trace_session_id: one session per label, two in all',
-      'POST /tracer/insights/estimate/ was sent with unit sessions before the held sessions check was released, and counted the two sessions',
-      'POST /tracer/insights/runs/ returns a run_id and config_id, and PG holds exactly one insights config (unit sessions) and one run for the actor org and project',
+      'POST /tracer/insights/estimate/ was sent with unit sessions before the held sessions check was released, counted the two sessions and carries setup_problem {code license, message the license refusal}',
+      'POST /tracer/insights/runs/ with a sessions run body answers 503 with code license and the same message, and the page itself sends none',
+      'PG holds no insights config and no run for the project under the actor org',
+    ],
+    browserChecks: [
+      'Find patterns opens /dashboard/insights/:id/reports?new=1 on Traces, says it came from Traces and links back to the Traces view',
+      'while the check is held and after it is answered, Run report is disabled and the footer reads the license refusal, with the run\'s time on the line under it',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // SPAN_VISIBLE 15 + five UI_READY browser waits (menu, form, estimate,
-  // Run enabled, run start) 300 + navigation and PG headroom 45.
-  test.setTimeout(360_000);
+  // SPAN_VISIBLE 15 + sign-in 2 UI_READY 120 + Tracing and the row 2 UI_READY 120 + seven UI_READY
+  // browser waits (menu, form, held check, estimate, reason, check answered, reason) 420 + API, PG
+  // and headroom 45.
+  test.setTimeout(720_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-obs63-${suffix}`;
@@ -124,10 +152,13 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     return { projectId: projectIds[0], sessionIds: ids };
   });
 
-  // Ordered log of the sessions check and the estimates, as the browser saw them.
+  // Ordered log of the sessions check and the estimates, as the browser saw them,
+  // and every run start the page sends.
   const events: string[] = [];
+  const starts: string[] = [];
   const held: Route[] = [];
   let recording = false; // from the New report click: the Insights page counts traces on its own before it
+  let sessionsCounted: ReturnType<typeof page.waitForResponse> | undefined;
   const isCheck = (req: Request) => {
     if (req.method() !== 'POST' || new URL(req.url()).pathname !== SESSION_LIST) return false;
     const body = req.postDataJSON() as { project_id?: string; page_size?: number; filters?: string };
@@ -137,6 +168,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     && typeof (req.postDataJSON() as { unit?: string }).unit === 'string';
   page.on('request', req => {
     if (recording && isCount(req)) events.push(`estimate:${(req.postDataJSON() as { unit: string }).unit}`);
+    if (req.method() === 'POST' && new URL(req.url()).pathname === RUNS) starts.push(req.url());
   });
   page.on('response', res => { if (isCheck(res.request())) events.push('check-answered'); });
   const release = async () => {
@@ -147,9 +179,23 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
   };
 
   try {
-    await test.step('UI: Find patterns opens Insights on Traces, and the rail\'s New report opens a fresh form', async () => {
-      await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=trace`,
-        { waitUntil: 'domcontentloaded' });
+    await test.step('UI: sign in through the sign-in page', async () => {
+      await signInThroughPage(page, actor);
+      // Where sign-in lands (config-global.js PATH_AFTER_LOGIN, under /dashboard/).
+      await ui(page).toHaveURL(/\/dashboard\//);
+    }, { timeout: 2 * UI_READY });
+
+    await test.step('UI: the sidebar\'s Tracing and the project\'s row open its Traces view', async () => {
+      await page.getByRole('navigation').getByRole('link', { name: TRACING, exact: true }).click();
+      await ui(page).toHaveURL(/\/dashboard\/observe\/?(\?|$)/);
+      // sections/project/ObserveListView.jsx: the row's name cell; a row click opens its llm-tracing
+      // page, on the Traces view. The tags cell names the project only in an aria-label.
+      await page.getByRole('row').filter({ hasText: projectName })
+        .getByText(projectName, { exact: true }).click();
+      await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/llm-tracing`));
+    }, { timeout: 2 * UI_READY });
+
+    await test.step('UI: Find patterns opens the hub\'s Reports on Traces, and the rail\'s New report opens a fresh form', async () => {
       await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
       // From the Traces view, Find patterns hands the view over: a New report
       // on Traces, already chosen (LLMTracingView.jsx openInsights), which
@@ -157,83 +203,105 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       const tracesCounted = page.waitForResponse(res => isCount(res.request())
         && (res.request().postDataJSON() as { unit: string }).unit === 'traces', { timeout: UI_READY });
       await page.getByRole('menu').getByRole('menuitem').filter({ hasText: FIND_PATTERNS }).click();
-      await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/insights\\?(.*&)?new=1`));
+      // With the Insights hub on (the E2E frontend's build), the hub is the
+      // only home of Reports: observeHandoff.js insightsReportLink.
+      await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/reports\\?(.*&)?new=1`));
       await ui(page.getByRole('group', { name: UNIT_GROUP }).getByRole('button', { name: 'Traces', exact: true }))
         .toHaveAttribute('aria-pressed', 'true');
+      // The hand-off says where it came from, with a link back to that view.
+      await ui(page.getByText('From Traces', { exact: true })).toBeVisible();
+      await ui(page.getByRole('link', { name: 'Back to Traces', exact: true }))
+        .toHaveAttribute('href', new RegExp(`^/dashboard/observe/${projectId}/llm-tracing\\?`));
       await tracesCounted;
       // Hold the check from here on; only the one-row whole-project check is held.
+      // journey: delays the app's own sessions check and then continues it unchanged (no answer is faked), so the click can land while it is still loading
       await page.route(`**${SESSION_LIST}**`, route => {
         if (!isCheck(route.request())) return route.continue();
         events.push('check-held');
         held.push(route);
       });
       recording = true;
+      // NewReport.jsx unitSettling: Sessions, the default, is counted at once, beside the
+      // check rather than after it, so the count is awaited from the click on.
+      sessionsCounted = page.waitForResponse(res => isCount(res.request())
+        && (res.request().postDataJSON() as { unit: string }).unit === 'sessions', { timeout: UI_READY });
       // The rail's New report starts a fresh form whose unit nobody has chosen.
       await page.getByRole('navigation', { name: 'Reports' }).getByRole('button', { name: NEW_REPORT, exact: true }).click();
       // InsightsView.jsx: ?new=1 with no seed is a form with nothing handed over.
-      await ui(page).toHaveURL(new RegExp(`^(?!.*[?&]seed=).*/dashboard/observe/${projectId}/insights\\?(.*&)?new=1(&|$)`));
+      await ui(page).toHaveURL(new RegExp(`^(?!.*[?&]seed=).*/dashboard/insights/${projectId}/reports\\?(.*&)?new=1(&|$)`));
       await ui(page.getByRole('heading', { name: NEW_REPORT, exact: true })).toBeVisible();
     });
 
     const group = page.getByRole('group', { name: UNIT_GROUP });
     const sessions = group.getByRole('button', { name: 'Sessions', exact: true });
     const run = page.getByRole('button', { name: RUN_REPORT, exact: true });
+    // NewReport.jsx: the setup refusal is the first blocker, shown whole as the footer's reason,
+    // with the run's time on the line under it.
+    const reason = page.getByRole('paragraph').filter({ hasText: SETUP_REFUSAL });
+    const reasonText = `${SETUP_REFUSAL}${BLOCKED_ESTIMATE}`;
+    const estimateLine = reason.getByTestId('report-blocked-estimate');
 
-    const estimate = await test.step('UI: clicking the shown Sessions unit counts sessions while the check is held', async () => {
-      await ui.poll(() => events).toEqual(['check-held']);
-      await ui(sessions).toHaveAttribute('aria-pressed', 'true');
-      await ui(run).toBeDisabled();
-      const counted = page.waitForResponse(res => isCount(res.request()), { timeout: UI_READY });
-      await sessions.click();
-      const response = await counted;
+    const estimate = await test.step('UI: the fresh form counts its default Sessions unit at once, while the check is held', async () => {
+      if (!sessionsCounted) throw new Error('the sessions count was not awaited from the New report click');
+      const response = await sessionsCounted;
       expect(response.ok()).toBe(true);
-      await ui(run).toBeEnabled();
+      // Both went out with the form and the check is still held: nothing answered or released.
+      expect([...events].sort()).toEqual(['check-held', 'estimate:sessions']);
       await ui(sessions).toHaveAttribute('aria-pressed', 'true');
+      await ui(reason).toHaveText(reasonText);
+      await ui(estimateLine).toHaveText(BLOCKED_ESTIMATE);
+      await ui(run).toBeDisabled();
       await testInfo.attach('form-while-held', { contentType: 'image/png', body: await page.screenshot() });
       return response;
     });
 
-    await test.step('backend check 2: the estimate went out for sessions before the check was released', async () => {
-      expect(events).toEqual(['check-held', 'estimate:sessions']);
+    await test.step('backend check 2: the estimate went out for sessions before the check was released, with the setup refusal', async () => {
+      expect([...events].sort()).toEqual(['check-held', 'estimate:sessions']);
       expect(held).toHaveLength(1);
       expect(estimate.request().postDataJSON()).toMatchObject({ project_id: projectId, unit: 'sessions' });
-      const body = await estimate.json() as Envelope<{ population: number }>;
+      const body = await estimate.json() as Envelope<CountResult>;
       await testInfo.attach('estimate', { contentType: 'application/json', body: JSON.stringify(body) });
       expect(body.result.population).toBe(sessionIds.length);
+      expect(body.result.setup_problem).toEqual({ code: SETUP_CODE, message: SETUP_REFUSAL });
     });
 
-    const started = await test.step('UI: release the check and run the report', async () => {
+    await test.step('UI: once the check is answered, Run report stays off with the same reason', async () => {
       await release();
       await ui.poll(() => events.includes('check-answered')).toBe(true);
-      await ui(run).toBeEnabled();
-      const response = page.waitForResponse(res => res.request().method() === 'POST'
-        && new URL(res.url()).pathname === RUNS, { timeout: UI_READY });
-      await run.click();
-      const runs = await response;
-      const body = await runs.json() as Envelope<{ run_id: string; config_id: string }>;
-      await testInfo.attach('run', { contentType: 'application/json',
-        body: JSON.stringify({ status: runs.status(), body }) });
-      expect(runs.status()).toBe(200);
-      expect(runs.request().postDataJSON()).toMatchObject({ project_id: projectId, config: { unit: 'sessions' } });
-      expect(body.result.run_id).toMatch(/^[0-9a-f-]{36}$/);
-      expect(body.result.config_id).toMatch(/^[0-9a-f-]{36}$/);
-      await ui(page).toHaveURL(new RegExp(`[?&]report=${body.result.config_id}&run=${body.result.run_id}`));
-      return body.result;
+      await ui(reason).toHaveText(reasonText);
+      await ui(estimateLine).toHaveText(BLOCKED_ESTIMATE);
+      await ui(run).toBeDisabled();
     });
 
-    await test.step('backend check 3: PG holds one sessions report and its run for the actor org', async () => {
-      const configs = await probe.pg<ConfigRow>(
-        `SELECT id::text AS id, unit, lens, name FROM tracer_insight_config
-         WHERE project_id = $1 AND organization_id = $2 AND deleted = false`,
+    await test.step('backend check 3: runs/ refuses a sessions run with 503 and the license code, and the page sent none', async () => {
+      // insightsScope.js buildRunPayload for this form: the Usage lens's
+      // question on sessions, at the default sample, over the default window.
+      const sent = {
+        project_id: projectId,
+        config: { name: QUESTION, unit: 'sessions', lens: 'usage', question: QUESTION, sample_size: 300 },
+        scope: { preset: '7D', filters: [] },
+        sample_size: 300,
+      };
+      const refused = await actor.api.request<Refusal>('post', RUNS, { data: sent });
+      await testInfo.attach('run-refused', { contentType: 'application/json',
+        body: JSON.stringify({ sent, status: refused.status, body: refused.body }) });
+      expect(refused.status).toBe(503);
+      expect(refused.body).toMatchObject({ status: false, code: SETUP_CODE, message: SETUP_REFUSAL });
+      expect(starts).toEqual([]);
+    });
+
+    await test.step('backend check 4: PG holds no report and no run for the project', async () => {
+      const configs = await probe.pg<{ id: string }>(
+        `SELECT id::text AS id FROM tracer_insight_config
+         WHERE project_id = $1 AND organization_id = $2`,
         [projectId, actor.organizationId]);
-      expect(configs.map(row => ({ id: row.id, unit: row.unit }))).toEqual([{ id: started.config_id, unit: 'sessions' }]);
-      const runs = await probe.pg<RunRow>(
-        `SELECT id::text AS id, config_id::text AS config_id, unit, status FROM tracer_insight_run
-         WHERE project_id = $1 AND organization_id = $2 AND deleted = false`,
+      const runs = await probe.pg<{ id: string }>(
+        `SELECT id::text AS id FROM tracer_insight_run
+         WHERE project_id = $1 AND organization_id = $2`,
         [projectId, actor.organizationId]);
       await testInfo.attach('pg', { contentType: 'application/json', body: JSON.stringify({ configs, runs }) });
-      expect(runs.map(row => ({ id: row.id, config_id: row.config_id, unit: row.unit })))
-        .toEqual([{ id: started.run_id, config_id: started.config_id, unit: 'sessions' }]);
+      expect(configs).toEqual([]);
+      expect(runs).toEqual([]);
     });
   } finally {
     await release(); // nothing is left held, whichever step failed

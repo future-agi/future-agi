@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import {
+  CONNECT_WORD,
   GROUP_LABEL,
   LANE_WORD,
   STATE,
@@ -21,11 +22,10 @@ import {
 
 // The "Checked" strip: every place the change could come from, one chip per
 // lane, grouped by state with the state's word once in front of its group
-// ("Cause Prompt  Not it Model  Connect KB Gateway …"). Lanes with no data
-// source sit in the "Connect" group with a dashed border: they were not
-// checked, so they never read as "no change". The words at rest stay within
-// 18: eight lane words plus at most one or two words per group. Each chip
-// opens its popover.
+// ("Cause Prompt  Not it Model  KB Connect  Gateway Connect …"). Lanes with
+// no data source come last, each a dashed chip that ends with "Connect":
+// they were not checked, so they never read as "no change", and the chip
+// opens the way to connect it. Each chip opens its popover.
 
 const MARK = 10;
 const dot = { width: MARK, height: MARK, borderRadius: "50%", flexShrink: 0 };
@@ -143,11 +143,36 @@ function Legend({ worse }) {
 
 Legend.propTypes = { worse: PropTypes.bool };
 
+// A chip's words: its lane, then "Connect" in the link colour when the lane
+// has no data source.
+function ChipLabel({ lane, unconnected }) {
+  if (!unconnected) return LANE_WORD[lane];
+  return (
+    <>
+      {LANE_WORD[lane]}
+      <Box
+        component="span"
+        data-testid="why-connect-word"
+        sx={{ ml: 0.5, color: "text.link" }}
+      >
+        {CONNECT_WORD}
+      </Box>
+    </>
+  );
+}
+
+ChipLabel.propTypes = {
+  lane: PropTypes.string.isRequired,
+  unconnected: PropTypes.bool,
+};
+
 export default function CheckedStrip({
   sources,
   worse = null,
   openLane = null,
   onOpen,
+  onFocusLead,
+  voice = false,
 }) {
   const groups = groupSources(sources);
   return (
@@ -197,12 +222,21 @@ export default function CheckedStrip({
                     variant={unconnected ? "outlined" : "filled"}
                     data-lane={source.lane}
                     data-state={source.state}
-                    aria-label={chipName(source.lane, source.state)}
+                    aria-label={chipName(source.lane, source.state, voice)}
                     aria-haspopup="dialog"
                     aria-expanded={openLane === source.lane}
                     icon={<StateGlyph state={source.state} worse={worse} />}
-                    label={LANE_WORD[source.lane]}
+                    label={
+                      <ChipLabel lane={source.lane} unconnected={unconnected} />
+                    }
                     onClick={(event) => onOpen?.(source, event.currentTarget)}
+                    // A double click jumps to the change's row under the
+                    // waterfall.
+                    onDoubleClick={
+                      source.eventId && onFocusLead
+                        ? () => onFocusLead(source)
+                        : undefined
+                    }
                     sx={{
                       bgcolor: unconnected ? "transparent" : "background.muted",
                       borderStyle: unconnected ? "dashed" : undefined,
@@ -247,4 +281,8 @@ CheckedStrip.propTypes = {
   openLane: PropTypes.string,
   /** (source, anchorElement) when a chip is clicked. */
   onOpen: PropTypes.func,
+  /** (source) when a chip with a change is double-clicked. */
+  onFocusLead: PropTypes.func,
+  /** A voice project: its model lane is named for its speech models too. */
+  voice: PropTypes.bool,
 };
