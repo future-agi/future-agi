@@ -560,9 +560,11 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 // the same request without the cap would get the short answer. A cap that the
 // call fits under changes nothing.
 func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
-	for _, tc := range []struct{ name, maxCost, clamped, second, answer string }{
-		{"lowered", "300", "300", "miss", "max_tokens=2000"},
-		{"not lowered", "4000", "", "hit_exact", "max_tokens=2000"},
+	noLimit := strings.Replace(r7BudgetBody, `"max_tokens":2000,`, "", 1)
+	for _, tc := range []struct{ name, body, maxCost, clamped, second, answer string }{
+		{"lowered", r7BudgetBody, "300", "300", "miss", "max_tokens=2000"},
+		{"not lowered", r7BudgetBody, "4000", "", "hit_exact", "max_tokens=2000"},
+		{"set on a call without one", noLimit, "8000", "", "miss", "max_tokens=0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -581,11 +583,11 @@ func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 			h.engine = pipeline.NewEngine(h.engine.Plugin("auth"), h.engine.Plugin("agentbudget"), plugin)
 
 			limit, _ := strconv.Atoi(tc.maxCost)
-			w := r7BudgetChat(t, ht, r7BudgetKey, r7BudgetBody, "x-agentcc-max-cost-usd", r7USD(r7Worst(t, ht, limit)))
+			w := r7BudgetChat(t, ht, r7BudgetKey, tc.body, "x-agentcc-max-cost-usd", r7USD(r7Worst(t, ht, limit)))
 			if got := w.Header().Get(agentbudget.HeaderMaxTokensClamped); w.Code != http.StatusOK || got != tc.clamped || w.Header().Get("x-agentcc-cache") != "miss" {
 				t.Fatalf("with the cap: %d, limit lowered to %q, cache %q: %s", w.Code, got, w.Header().Get("x-agentcc-cache"), w.Body)
 			}
-			w = r7BudgetChat(t, ht, r7BudgetKey, r7BudgetBody)
+			w = r7BudgetChat(t, ht, r7BudgetKey, tc.body)
 			if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != tc.second || !strings.Contains(w.Body.String(), tc.answer) {
 				t.Errorf("without the cap: %d %q %s, want %s and %s", w.Code, got, w.Body, tc.second, tc.answer)
 			}

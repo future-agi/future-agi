@@ -8,14 +8,12 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
-	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -173,6 +171,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	key = qualifyLogprobsKey(key, rc)
 	rc.Metadata["cache_key"] = key
 	rc.Metadata[cacheInitializedMetadata] = "true"
+	rc.Metadata[outputLimitsMetadata] = outputLimits(rc.Request)
 	if p.semanticStore != nil && fp == "" && orgSemanticEnabled(rc) {
 		// Fixed now so ProcessResponse stores under it even on force-refresh or
 		// after later plugins rewrite rc.Request.
@@ -320,7 +319,10 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	if outputLimitLowered(rc) {
+	// A cost cap sets or lowers the call's output limit after the key was made.
+	// The key is that of the request as sent, so a call without the cap would
+	// get the short answer.
+	if outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata] {
 		return pipeline.ResultContinue()
 	}
 
@@ -355,13 +357,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	return pipeline.ResultContinue()
 }
 
-// outputLimitLowered reports whether the gateway lowered this call's output
-// limit to fit a cost cap, which happens after the key was made. The key is that
-// of the request as sent, so a call without the cap would get the short answer.
-func outputLimitLowered(rc *models.RequestContext) bool {
-	return slices.ContainsFunc(rc.ResponseHeaders(), func(h models.ResponseHeader) bool {
-		return strings.EqualFold(h.Name, agentbudget.HeaderMaxTokensClamped)
-	})
+// outputLimits spells the output limits of req, "" when it has none.
+func outputLimits(req *models.ChatCompletionRequest) string {
+	if req == nil || req.MaxTokens == nil && req.MaxCompletionTokens == nil {
+		return ""
+	}
+	limits, _ := json.Marshal([]*int{req.MaxTokens, req.MaxCompletionTokens})
+	return string(limits)
 }
 
 // orgScope returns the cache partition for the request's org (and workspace
@@ -474,6 +476,10 @@ const cacheInitializedMetadata = "cache_request_initialized"
 // for, so a response served by another one is not stored under that key.
 const cacheFallbackMetadata = "cache_fallback_model"
 
+// outputLimitsMetadata holds the output limits the request had when its key was
+// built.
+const outputLimitsMetadata = "cache_output_limits"
+
 func clearEdgeCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
@@ -485,7 +491,7 @@ func clearEdgeCacheMetadata(rc *models.RequestContext) {
 func clearCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
 		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
-		"cache_semantic_partition", "cache_similarity", "cache_status",
+		"cache_semantic_partition", "cache_similarity", "cache_status", outputLimitsMetadata,
 	} {
 		delete(rc.Metadata, key)
 	}

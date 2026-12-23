@@ -9,7 +9,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -51,6 +50,9 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		"StreamOptions": leftOut(&models.StreamOptions{IncludeUsage: true}),
 		// Names the caller's end user.
 		"User": leftOut("user-1"),
+		// The names of such fields are not sent on: the provider gets the same
+		// request.
+		"HasUnknownMessageFields": leftOut(true),
 		// The route the request came in on; the provider gets the same request.
 		"TranslatedFrom": leftOut("anthropic"),
 	}
@@ -188,7 +190,7 @@ func TestAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 		}
 		p.ProcessRequest(t.Context(), rc)
 		if tc.lowered {
-			rc.SetResponseHeader(agentbudget.HeaderMaxTokensClamped, "300")
+			rc.Request.MaxTokens = ptr(300)
 		}
 		rc.Response = makeResp("r")
 		p.ProcessResponse(t.Context(), rc)
