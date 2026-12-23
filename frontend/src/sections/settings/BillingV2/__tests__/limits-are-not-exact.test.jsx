@@ -32,6 +32,12 @@ const SCOPES = [
     actions: ["notify", "warn"],
   },
   {
+    value: "sandbox_vcpu_hours",
+    label: "Sandbox Compute",
+    unit: "vCPU hours",
+    actions: ANY_ACTION,
+  },
+  {
     value: "total_spend",
     label: "Total Spend",
     unit: "USD",
@@ -156,6 +162,21 @@ describe("a pause is not an exact ceiling", () => {
 
     await choose(dialog, "Scope", /^Total Spend/);
     expect(within(dialog).queryByText(NOT_EXACT)).not.toBeInTheDocument();
+  });
+
+  it("says which sandboxes a pause refuses", async () => {
+    const words =
+      /only refuses new sandboxes in Omega Console\. Running sandboxes and simulations go on/;
+    const dialog = await openDialog();
+    await choose(dialog, "Scope", /^Sandbox Compute/);
+    expect(within(dialog).queryByText(words)).not.toBeInTheDocument();
+
+    await choose(dialog, "Action", /^Pause/);
+    expect(field(dialog, "Action")).toHaveAccessibleDescription(words);
+    expect(within(dialog).queryByText(NOT_EXACT)).not.toBeInTheDocument();
+
+    await choose(dialog, "Scope", /^LLM-as-Judge/);
+    expect(within(dialog).queryByText(words)).not.toBeInTheDocument();
   });
 
   it("is said about a saved pause budget the plan counts", async () => {

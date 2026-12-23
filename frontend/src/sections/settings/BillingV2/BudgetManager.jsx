@@ -210,6 +210,9 @@ const TOTAL_SPEND_PAUSED =
 // the pause cannot stop it at the exact threshold.
 const PAUSE_IS_NOT_EXACT =
   "A pause starts shortly after the threshold is reached, and running work still finishes, so usage can end above it.";
+// Only the Console asks before it starts a sandbox.
+const SANDBOX_PAUSE =
+  "A pause only refuses new sandboxes in Omega Console. Running sandboxes and simulations go on, so usage can end above the threshold.";
 // What a total-spend budget counts, said under Threshold in the budget dialog
 // whatever the probe answers, and read out as the Threshold input's
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
@@ -461,7 +464,9 @@ export default function BudgetManager() {
     !(isTotalSpend && totalSpendNotEnforced);
   let actionNote;
   if (!canPause(scope)) actionNote = PAUSE_NOT_OFFERED;
-  else if (pauseWillCome) actionNote = PAUSE_IS_NOT_EXACT;
+  else if (pauseWillCome)
+    actionNote =
+      scope.value === "sandbox_vcpu_hours" ? SANDBOX_PAUSE : PAUSE_IS_NOT_EXACT;
   const thresholdDescribedBy =
     [thresholdIsInvalid && thresholdErrorId, isTotalSpend && totalSpendCountsId]
       .filter(Boolean)
