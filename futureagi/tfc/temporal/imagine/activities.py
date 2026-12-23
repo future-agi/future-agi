@@ -123,9 +123,7 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
 
     project_name = trace.project.name if trace.project else "?"
     listed_only = (
-        f" (the first {len(chspans)} are listed)"
-        if total_spans > len(chspans)
-        else ""
+        f" (the first {len(chspans)} are listed)" if total_spans > len(chspans) else ""
     )
 
     lines = [
