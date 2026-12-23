@@ -2083,10 +2083,18 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		var refused *models.APIError
 		refusedProviders := make(map[string]bool)
 		for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
-			fbResult, fbErr := h.resolveRegistryModel(fbModel)
-			if fbErr == nil {
-				if refusedProviders[fbResult.Provider.ID()] {
-					continue
+			modelExcluded := make(map[string]bool, len(refusedProviders))
+			for id := range refusedProviders {
+				modelExcluded[id] = true
+			}
+			for ctx.Err() == nil {
+				fbResult, fbErr := h.resolveRegistryModelExcluding(fbModel, modelExcluded)
+				if fbErr != nil {
+					break
+				}
+				fbProviderID := fbResult.Provider.ID()
+				if modelExcluded[fbProviderID] {
+					break
 				}
 				upstreamModel, routed := fbModel, ""
 				if fbResult.ModelOverride != "" {
@@ -2096,26 +2104,31 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					}
 				}
 				var apiErr *models.APIError
+				providerRefused := false
 				h.withKeyIdentity(rc, func() {
-					if !h.keyProviderAllowed(rc, fbResult.Provider.ID()) {
-						apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbResult.Provider.ID()))
-						refusedProviders[fbResult.Provider.ID()] = true
+					if !h.keyProviderAllowed(rc, fbProviderID) {
+						apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
+						providerRefused = true
 						return
 					}
-					if err := h.engine.AdmitProvider(ctx, rc, fbResult.Provider.ID()); err != nil {
+					if err := h.engine.AdmitProvider(ctx, rc, fbProviderID); err != nil {
 						apiErr = err
-						refusedProviders[fbResult.Provider.ID()] = true
+						providerRefused = true
 						if rc.RefusedFallbackProvider == "" {
-							rc.RefusedFallbackProvider = fbResult.Provider.ID()
+							rc.RefusedFallbackProvider = fbProviderID
 						}
 						return
 					}
-					apiErr = h.hopPolicyRefusal(rc, fbResult.Provider.ID(), fbModel, routed)
+					apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
 				})
 				if apiErr != nil {
+					modelExcluded[fbProviderID] = true
+					if providerRefused {
+						refusedProviders[fbProviderID] = true
+					}
 					slog.Warn("fallback candidate refused",
 						"fallback_model", fbModel,
-						"provider", fbResult.Provider.ID(),
+						"provider", fbProviderID,
 						"error", rc.RedactForLog(apiErr.Message),
 						"request_id", rc.RequestID,
 					)
@@ -2124,7 +2137,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					}
 					continue
 				}
-				rc.Provider = fbResult.Provider.ID()
+				rc.Provider = fbProviderID
 				noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
 				if rc.Request != nil {
 					rc.Request.Model = upstreamModel
@@ -2138,17 +2151,22 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				return fbResult.Provider, upstreamModel, nil
 			}
 			if orgCfg != nil && !h.orgProvidersOnly(ctx, rc) {
-				if orgProv, orgProvID, upstreamModel, _, _ := h.orgRouteForExcluding(rc.Metadata["org_id"], orgCfg, fbModel, refusedProviders); orgProv != nil {
+				for ctx.Err() == nil {
+					orgProv, orgProvID, upstreamModel, _, _ := h.orgRouteForExcluding(rc.Metadata["org_id"], orgCfg, fbModel, modelExcluded)
+					if orgProv == nil || modelExcluded[orgProvID] {
+						break
+					}
 					var apiErr *models.APIError
+					providerRefused := false
 					h.withKeyIdentity(rc, func() {
 						if !h.keyProviderAllowed(rc, orgProvID) {
 							apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", orgProvID))
-							refusedProviders[orgProvID] = true
+							providerRefused = true
 							return
 						}
 						if err := h.engine.AdmitProvider(ctx, rc, orgProvID); err != nil {
 							apiErr = err
-							refusedProviders[orgProvID] = true
+							providerRefused = true
 							if rc.RefusedFallbackProvider == "" {
 								rc.RefusedFallbackProvider = orgProvID
 							}
@@ -2157,6 +2175,10 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						apiErr = h.hopPolicyRefusal(rc, orgProvID, fbModel, "")
 					})
 					if apiErr != nil {
+						modelExcluded[orgProvID] = true
+						if providerRefused {
+							refusedProviders[orgProvID] = true
+						}
 						slog.Warn("fallback candidate refused",
 							"fallback_model", fbModel,
 							"provider", orgProvID,

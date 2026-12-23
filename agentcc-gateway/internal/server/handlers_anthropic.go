@@ -844,6 +844,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
+	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
 		usage.Write(ev.Raw)
@@ -877,7 +878,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
 			return
 		}
-		if ev.Name == "message_stop" && (readErr == nil || json.Valid(ev.Data())) {
+		if anthropicTerminalEvent(ev.Name, ev.Data()) && (readErr == nil || json.Valid(ev.Data())) {
 			nativeReason = capbudget.NativeCompleted
 			ev = redactAnthropicRelayedEvent(ev, providerSecrets...)
 			answer.Write(ev.Raw)
@@ -896,11 +897,13 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if ev.Name == "error" {
 			// Relayed as the upstream sent it, its credentials removed, and
 			// recorded, so the request is logged as the failure it was.
+			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			rc.AddError(anthropicUpstreamStreamError(ev.Data()))
 		} else if anthropicUnnamedErrorFrame(ev) {
 			// An error frame with no event: line is relayed as sent too,
 			// its credentials removed.
+			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 		} else {
 			// Bytes that are not SSE framing (a raw JSON error body, plain
@@ -920,18 +923,28 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			flusher.Flush()
 		}
 		if readErr == io.EOF {
-			nativeReason = capbudget.NativeCompleted
-			// A stream the request's deadline cut ends with the gateway
-			// timeout's error event, never as a stream that finished.
+			// A stream the request's deadline cut, or that closed cleanly
+			// without message_stop or an error event, ends with an error event
+			// and is recorded as failed rather than completed.
 			cut := streamCutError(streamCallCtx, rc)
-			if cut != nil {
-				rc.AddError(cut)
+			if cut == nil && !sawTerminal {
+				cut = anthropicStreamEndError(ctx, incompleteStreamError())
 			}
-			finalize(false)
-			if cut != nil {
-				endCutAnthropicStream(w, flusher, held, rc, cut)
+			if cut != nil || !sawTerminal {
+				nativeReason = capbudget.NativeProviderDisconnected
+				if cut != nil {
+					rc.AddError(cut)
+				}
+				finalize(false)
+				if cut != nil {
+					endCutAnthropicStream(w, flusher, held, rc, cut)
+					return
+				}
+				settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
 				return
 			}
+			nativeReason = capbudget.NativeCompleted
+			finalize(false)
 			endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
 			return
 		}
