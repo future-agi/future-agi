@@ -1175,7 +1175,10 @@ const PrimaryGraph = ({
         x: { format: "dd MMM yyyy HH:mm" },
         y: {
           title: {
-            formatter: (name) => (name ? `${escapeHtml(String(name))}: ` : ""),
+            formatter: (name) =>
+              name != null && String(name) !== ""
+                ? `${escapeHtml(String(name))}: `
+                : "",
           },
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;

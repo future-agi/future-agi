@@ -674,15 +674,17 @@ describe("PrimaryGraph", () => {
     const titleFormatter =
       apexChart.props?.options?.tooltip?.y?.title?.formatter;
     expect(typeof titleFormatter).toBe("function");
-    expect(titleFormatter("Helpfulness<img src=x onerror=alert(1)>")).toBe(
-      "Helpfulness&lt;img src=x onerror=alert(1)&gt;: ",
+    expect(titleFormatter(`<tag attr="v" data='1 & 2'>label</tag>`)).toBe(
+      "&lt;tag attr=&quot;v&quot; data=&#039;1 &amp; 2&#039;&gt;label&lt;/tag&gt;: ",
     );
     expect(titleFormatter("Latency (ms)")).toBe("Latency (ms): ");
+    expect(titleFormatter(0)).toBe("0: ");
     expect(titleFormatter("")).toBe("");
+    expect(titleFormatter(null)).toBe("");
   });
 
   it("keeps raw annotation display names for axis binding while formatting tooltip titles as plain text", async () => {
-    const rawLabel = "Helpfulness<img src=x onerror=alert(1)>";
+    const rawLabel = `<tag attr="v" data='1 & 2'>label</tag>`;
     axios.get.mockResolvedValue({
       data: {
         result: {
@@ -727,7 +729,7 @@ describe("PrimaryGraph", () => {
     const formattedTitle =
       apexChart.props?.options?.tooltip?.y?.title?.formatter(rawLabel);
     expect(formattedTitle).toBe(
-      "Helpfulness&lt;img src=x onerror=alert(1)&gt;: ",
+      "&lt;tag attr=&quot;v&quot; data=&#039;1 &amp; 2&#039;&gt;label&lt;/tag&gt;: ",
     );
     expect(formattedTitle).not.toContain("<");
   });
