@@ -22,6 +22,74 @@ import { attemptFilesOf } from "../../_mock/rlBrowser";
 import RlReplay from "./RlReplay";
 import { CELL_SX, NUM_SX, TABLE_SX } from "./rlFormat";
 import { TextLink } from "./RlParts";
+import { RL_ATTEMPT_COPY, RL_RESULT_COLOR, RL_RUN_VIEW_COPY } from "./rlCopy";
+
+const resultOf = (a) =>
+  a.status === "Cancelled"
+    ? "cancelled"
+    : a.reward === 1
+      ? "passed"
+      : a.reward === 0
+        ? "failed"
+        : "not_scored";
+
+// What the attempt scored and why, above the replay, as dev's drawer.
+function AttemptResult({ attempt }) {
+  const result = resultOf(attempt);
+  const rule = attempt.failedRule;
+  const state =
+    result === "failed"
+      ? {
+          icon: "solar:close-circle-linear",
+          label: RL_ATTEMPT_COPY.notMet,
+          color: "status.danger.fg",
+        }
+      : result === "passed"
+        ? {
+            icon: "solar:check-circle-linear",
+            label: RL_ATTEMPT_COPY.met,
+            color: "text.secondary",
+          }
+        : {
+            icon: "solar:minus-circle-linear",
+            label: RL_ATTEMPT_COPY.notChecked,
+            color: "text.tertiary",
+          };
+  return (
+    <Stack spacing={0.75} sx={{ mb: 2 }}>
+      <Typography
+        sx={{
+          typography: "s1",
+          fontWeight: 600,
+          color: RL_RESULT_COLOR[result],
+        }}
+      >
+        {RL_RUN_VIEW_COPY.attempts.results[result]}
+      </Typography>
+      <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+        {attempt.failure || RL_ATTEMPT_COPY.noReason}
+      </Typography>
+      {rule && (
+        <Stack direction="row" alignItems="center" spacing={0.75}>
+          <Iconify
+            icon={state.icon}
+            width={14}
+            sx={{ color: state.color, flexShrink: 0 }}
+          />
+          <Typography noWrap sx={{ typography: "s2", minWidth: 0, flex: 1 }}>
+            {rule}
+          </Typography>
+          <Typography
+            sx={{ typography: "s3", color: state.color, flexShrink: 0 }}
+          >
+            {state.label}
+          </Typography>
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+AttemptResult.propTypes = { attempt: PropTypes.object.isRequired };
 
 const MONO = { fontFamily: "monospace", typography: "s3" };
 
@@ -77,18 +145,22 @@ export default function RlAttemptDrawer({
             }}
           >
             <Box flex={1} minWidth={0}>
-              <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
-                {`${attempt.kind === "try" ? "Try" : `Attempt ${attempt.n}`} · ${attempt.title}`}
+              <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
+                {attempt.title}
               </Typography>
               <Typography
                 noWrap
-                sx={{ typography: "s2", color: "text.secondary" }}
+                sx={{ typography: "s1", color: "text.tertiary" }}
               >
-                {`${attempt.kind === "try" ? "try" : "train"} · ${attempt.reward == null ? "not scored" : `reward ${attempt.reward}`} · ${replay.steps.length - 1} steps`}
+                {RL_ATTEMPT_COPY.subtitle({
+                  round: attempt.round,
+                  checkpoint: run.untagged ? null : run.name,
+                  number: attempt.n,
+                })}
               </Typography>
             </Box>
             <IconButton size="small" onClick={onClose} aria-label="Close">
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Stack>
           <CustomTabs
@@ -103,6 +175,7 @@ export default function RlAttemptDrawer({
             )}
           </CustomTabs>
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
+            {tab === "replay" && <AttemptResult attempt={attempt} />}
             {tab === "replay" && (
               <RlReplay
                 env={env}

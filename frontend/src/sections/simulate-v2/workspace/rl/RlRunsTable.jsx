@@ -78,7 +78,10 @@ RlRunName.propTypes = {
 export function RlScore({ rate, passed, scored }) {
   if (rate == null) return DASH;
   return (
-    <Box component="span" sx={{ display: "inline-flex", alignItems: "baseline" }}>
+    <Box
+      component="span"
+      sx={{ display: "inline-flex", alignItems: "baseline" }}
+    >
       <Box component="span" sx={{ color: "text.primary" }}>
         {pct(rate)}
       </Box>
@@ -132,7 +135,8 @@ export default function RlRunsTable({
     if (!run) return <TableCell padding="checkbox" />;
     const isPicked = picked.includes(run.id);
     let why = "";
-    if (!isPicked && picked.length >= RL_COMPARE_MAX) why = RL_RUNS_COPY.compareMax;
+    if (!isPicked && picked.length >= RL_COMPARE_MAX)
+      why = RL_RUNS_COPY.compareMax;
     else if (!isPicked && pickedWay && run.way !== pickedWay)
       why = RL_RUNS_COPY.otherKind;
     return (
@@ -185,9 +189,15 @@ export default function RlRunsTable({
             DASH
           )}
         </TableCell>
-        <TableCell sx={RL_NUM_SX}>{run.attemptCount.toLocaleString()}</TableCell>
         <TableCell sx={RL_NUM_SX}>
-          <RlScore rate={run.passRate} passed={run.passed} scored={run.scored} />
+          {run.attemptCount.toLocaleString()}
+        </TableCell>
+        <TableCell sx={RL_NUM_SX}>
+          <RlScore
+            rate={run.passRate}
+            passed={run.passed}
+            scored={run.scored}
+          />
         </TableCell>
         <TableCell>
           <RlHeldOutCell run={run} test={isUntagged ? null : testOf(run.id)} />
@@ -212,7 +222,10 @@ export default function RlRunsTable({
     <Box>
       {/* Its own scroll frame, so a narrow pane never scrolls the page sideways. */}
       <Box sx={{ overflowX: "auto" }}>
-        <Table size="small" sx={{ ...RL_TABLE_SX, ...(paged && LAST_ROW_OPEN) }}>
+        <Table
+          size="small"
+          sx={{ ...RL_TABLE_SX, ...(paged && LAST_ROW_OPEN) }}
+        >
           <TableHead>
             <TableRow>
               {picking && <TableCell padding="checkbox" sx={{ width: 36 }} />}
