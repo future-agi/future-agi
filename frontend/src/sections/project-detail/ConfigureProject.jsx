@@ -171,7 +171,6 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   }, [module, projectDetail, reset]);
 
   const handleDeleteClick = () => {
-    handleClose();
     setDeleteDialogOpen(true);
   };
 
@@ -185,7 +184,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   return (
     <>
       <ClosableDialog
-        open={open}
+        open={open && !deleteDialogOpen}
         onClose={handleClose}
         fullWidth
         aria-labelledby="configure-dialog-title"
@@ -537,7 +536,10 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       {canDelete && (
         <DeleteProject
           open={deleteDialogOpen}
-          onClose={() => setDeleteDialogOpen(false)}
+          onClose={() => {
+            setDeleteDialogOpen(false);
+            handleClose();
+          }}
           projectId={projectDetail?.id}
           projectName={projectDetail?.name}
           projectType={module === "observe" ? "observe" : "experiment"}
