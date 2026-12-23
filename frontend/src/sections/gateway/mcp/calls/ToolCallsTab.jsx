@@ -525,7 +525,7 @@ function EnabledToolCallsTab({ gatewayId, download }) {
         description={
           readsAllCalls
             ? "Every call an agent or MCP client makes through the gateway's MCP endpoint is recorded here, allowed or denied."
-            : `The calls you make through the gateway's MCP endpoint are listed here. ${OWN_CALLS_ONLY}`
+            : `No tool call is recorded for you. A call with a gateway key counts for the person who created the key. ${OWN_CALLS_ONLY}`
         }
       />
     );

@@ -114,10 +114,12 @@ describe("ServerDrawer recent calls by role", () => {
     />
   );
 
-  it("tells a Member they made no call on the server", async () => {
+  it("tells a Member that no call on the server is recorded for them", async () => {
     renderMcp(drawer());
     expect(
-      await screen.findByText(/You made no tool call on this server\./),
+      await screen.findByText(
+        /No tool call on this server is recorded for you\./,
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText(OWN_CALLS_ONLY)).toBeInTheDocument();
   });

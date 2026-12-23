@@ -110,6 +110,24 @@ describe("OverviewTab recovery and setup", () => {
     ).toBeNull();
   });
 
+  it("opens the Call log, not Analytics, from the recent tool calls", async () => {
+    const Address = () => {
+      const { pathname, search } = useLocation();
+      return <output aria-label="Address">{pathname + search}</output>;
+    };
+    renderMcp(
+      <>
+        <OverviewTab gatewayId="gw-1" />
+        <Address />
+      </>,
+    );
+    await screen.findByText("delete_customer_data");
+    fireEvent.click(screen.getByText("View all"));
+    expect(screen.getByLabelText("Address")).toHaveTextContent(
+      "/dashboard/gateway/mcp?tab=calls&sub=log",
+    );
+  });
+
   it("retries calls independently and never reports a failed read as zero history", async () => {
     api.state.errors = [MCP_API.toolCalls];
     renderMcp(<OverviewTab gatewayId="gw-1" />);

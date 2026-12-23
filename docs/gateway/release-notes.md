@@ -4425,7 +4425,7 @@ session id. Every result a call returns carries
   reads only the calls made as that user. The same rule covers one call
   (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
   and the arguments and result shown on an approval
-  (`GET /agentcc/mcp/approvals/`). The Integrations page shows them under
+  (`GET /agentcc/mcp/approvals/`). Connectors & MCP shows them under
   Analytics & tool calls, Call log. Before, that page said that the log is
   switched off, on every deployment, because the console was never told that
   it is on.

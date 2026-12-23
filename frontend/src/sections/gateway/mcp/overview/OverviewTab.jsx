@@ -425,7 +425,9 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <PageLink onClick={() => goTab("calls")}>View all</PageLink>
+                  <PageLink onClick={() => goTab("calls", "&sub=log")}>
+                    View all
+                  </PageLink>
                 }
               />
               {callsError && (
@@ -454,7 +456,7 @@ export default function OverviewTab({ gatewayId }) {
                   <Typography typography="s2" color="text.secondary">
                     {canEdit
                       ? "No tool call in the last 24 hours."
-                      : `You made no tool call in the last 24 hours. ${OWN_CALLS_ONLY}`}
+                      : `No tool call is recorded for you in the last 24 hours. ${OWN_CALLS_ONLY}`}
                   </Typography>
                 )
               ) : (

@@ -198,14 +198,43 @@ describe("mcpAnalyticsData helpers", () => {
   });
 });
 
+// The status read tells the page if the deployment has the Call log on.
+const answerWith = (callLog) => (url) =>
+  Promise.resolve({
+    data: {
+      result: url.includes("mcp-status")
+        ? { enabled: true, features: { tool_call_explorer: callLog } }
+        : LIVE_PAYLOAD,
+    },
+  });
+
 describe("McpAnalyticsDashboard", () => {
   beforeEach(() => {
     api.get.mockReset();
   });
 
+  it("shows no way to the Call log when the deployment has it off", async () => {
+    api.get.mockImplementation(answerWith(false));
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+    await screen.findByTestId("mcp-analytics-app-row-slack");
+    const noCallLog = () => {
+      expect(screen.queryByText("Open call log")).toBeNull();
+      expect(screen.queryByText("View call logs")).toBeNull();
+      expect(
+        screen.queryByRole("columnheader", { name: "Call logs" }),
+      ).toBeNull();
+    };
+    noCallLog();
+    for (const breakdown of ["user", "api_key", "recent"]) {
+      fireEvent.click(screen.getByTestId(`mcp-analytics-subtab-${breakdown}`));
+      expect(await screen.findByRole("table")).toBeInTheDocument();
+      noCallLog();
+    }
+  });
+
   it("renders live analytics KPIs, attribution sub-tabs, and View Call Logs drilldowns", async () => {
     const onViewCallLogs = vi.fn();
-    api.get.mockResolvedValue({ data: { result: LIVE_PAYLOAD } });
+    api.get.mockImplementation(answerWith(true));
 
     renderMcp(
       <McpAnalyticsDashboard
@@ -227,6 +256,9 @@ describe("McpAnalyticsDashboard", () => {
       "3 users · 2 keys",
     );
     expect(screen.getByTestId("mcp-analytics-trend-chart")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("mcp-analytics-open-call-log-btn"),
+    ).toBeInTheDocument();
     expect(
       screen.getByTestId("mcp-analytics-app-row-slack"),
     ).toBeInTheDocument();

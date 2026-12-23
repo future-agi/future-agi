@@ -2867,6 +2867,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Secret the LLM gateway and the app share for MCP connectors: at least 32 bytes, and never the same value as an admin token. With it and the gateway's `mcp.django.base_url` (or `AGENTCC_MCP_DJANGO_BASE_URL`) set, a call on a per-user MCP server runs with the caller's own upstream token, which the gateway fetches from the app as the call is sent, and connect links are sealed with a key derived from it. The gateway also sends it as `X-Agentcc-MCP-Internal` when it loads managed MCP tool prices from the app. Empty: per-user MCP servers refuse their calls and shared OAuth MCP servers do not connect. Set without a base URL, or shorter than 32 bytes, the gateway does not start. Helm: the key of that name in the chart's app Secret, or in `secrets.existingSecret` when that is set (optional there)."
 
     [[part.section.row]]
+    keys = ["AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"]
+    default = "empty (on)"
+    setups = ["S", "D", "H"]
+    text = "`false` switches off the gateway's Call log, the page that lists each recorded MCP tool call: the page says so, and `/agentcc/mcp/tool-calls/` answers `404`. Calls are still recorded, and MCP analytics still shows its totals and its recent calls. The backend reads it; restart the backend after a change. Helm: `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED"]
+    default = "empty (on)"
+    setups = ["S", "D", "H"]
+    text = "`false` keeps the Call log and removes its CSV and JSON export. The backend reads it; restart the backend after a change. Helm: `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
     default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
     setups = ["S", "D", "H"]

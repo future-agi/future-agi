@@ -438,7 +438,7 @@ export default function ServerDrawer({
                 <Typography typography="s2" color="text.secondary">
                   {readsAllCalls
                     ? "No tool calls recorded for this server."
-                    : `You made no tool call on this server. ${OWN_CALLS_ONLY}`}
+                    : `No tool call on this server is recorded for you. ${OWN_CALLS_ONLY}`}
                 </Typography>
               ) : (
                 <Rows>
