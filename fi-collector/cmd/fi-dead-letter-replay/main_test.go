@@ -220,6 +220,7 @@ func TestApplySkipsPresentRoutesAndKeepsRemainder(t *testing.T) {
 		spanLine(t, "inline", time.Hour, nil), // duplicate in the snapshot
 	}, "\n") + "\n"
 	path := writeSnapshot(t, content)
+	started := time.Now().UnixNano()
 	out, err := runTool(t, srv, "--file", path, "--apply")
 	if err != nil {
 		t.Fatal(err)
@@ -238,8 +239,16 @@ func TestApplySkipsPresentRoutesAndKeepsRemainder(t *testing.T) {
 		if strings.Contains(c.rawRow, "_dead_letter_reason") || strings.Contains(c.rawRow, "_dead_letter_table") {
 			t.Error("collector dead-letter keys were sent to ClickHouse")
 		}
-		if !strings.Contains(c.rawRow, "1765800000123456789") && c.query == "INSERT INTO spans FORMAT JSONEachRow" {
-			t.Error("_version was not sent exactly")
+		// A replayed span arrives now: continuous evaluation finds new spans
+		// by _version. A curated row keeps its own, or it could beat a newer one.
+		for _, row := range c.rows {
+			version, _ := row["_version"].(float64)
+			if c.query == "INSERT INTO spans FORMAT JSONEachRow" && version < float64(started) {
+				t.Errorf("span _version %v is before the replay", version)
+			}
+			if c.query == "INSERT INTO traces FORMAT JSONEachRow" && version != 7 {
+				t.Errorf("traces _version %v, want its own", version)
+			}
 		}
 		pointer := strings.Contains(c.rawRow, "input_item_hashes")
 		if (pointer && c.skip != "0") || (!pointer && c.skip != "1") || c.nulls != "1" {

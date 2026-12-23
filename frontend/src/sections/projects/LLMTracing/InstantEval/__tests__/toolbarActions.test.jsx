@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup } from "@testing-library/react";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 import ObserveToolbar from "../../ObserveToolbar";
 
 // Features the deployment's license or plan denies.
@@ -7,6 +10,12 @@ const capabilities = vi.hoisted(() => ({ denied: new Set() }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: (feature) => capabilities.denied.has(feature),
+}));
+// The page's route: a project's Observe page names its project.
+const route = vi.hoisted(() => ({ params: {} }));
+vi.mock("react-router", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useParams: () => route.params,
 }));
 
 vi.mock("src/components/custom-datepicker/DatePicker", () => ({
@@ -160,5 +169,89 @@ describe("ObserveToolbar Evaluate menu", () => {
   it("renders nothing without a project's handlers", () => {
     renderToolbar({ mode: "users" });
     expect(screen.queryByRole("button", { name: "Evaluate" })).toBeNull();
+  });
+});
+
+// With the Insights hub on, the menu points its actions at the hub: one
+// short line each, with the rest and where the result lands in its tooltip,
+// and Sort into topics leads to the project's Topics.
+describe("the Evaluate menu with the Insights hub on", () => {
+  beforeEach(() => {
+    capabilities.denied = new Set();
+    route.params = { observeId: "p1" };
+    setInsightsHubOverride(true);
+  });
+
+  afterEach(() => {
+    cleanup();
+    route.params = {};
+    setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
+  });
+
+  const item = (name) => screen.getByRole("menuitem", { name });
+
+  it("says each action in one short line and where its result lands", () => {
+    renderToolbar({ mode: "sessions", ...handlers() });
+    openMenu();
+    expect(menuTitles()).toEqual([
+      "Ask a question",
+      "Find patterns",
+      "Add evaluators",
+    ]);
+    expect(item(/Ask a question/)).toHaveTextContent("AI judge answers it");
+    expect(item(/Ask a question/)).toHaveTextContent("Result: Insights › Ask");
+    expect(item(/Find patterns/)).toHaveTextContent("New report");
+    expect(item(/Find patterns/)).toHaveTextContent(
+      "A report on these sessions. Result: Insights › Reports",
+    );
+    expect(item(/Add evaluators/)).toHaveTextContent("Saved evaluators");
+    expect(
+      screen.queryByText("Start an Insights report on these sessions."),
+    ).toBeNull();
+  });
+
+  it("leads to the project's Topics, after a divider, with Topics on", () => {
+    setTopicsTabOverride(true);
+    renderToolbar({ mode: "traces", ...handlers() });
+    openMenu();
+    expect(menuTitles()).toEqual([
+      "Ask a question",
+      "Find patterns",
+      "Add evaluators",
+      "Sort into topics",
+    ]);
+    const topics = item(/Sort into topics/);
+    expect(topics).toHaveTextContent("Always on");
+    expect(topics).toHaveTextContent(
+      "Groups every trace by itself. Result: Insights › Topics",
+    );
+    expect(topics).toHaveAttribute("href", "/dashboard/insights/p1/topics");
+    expect(topics.previousElementSibling).toHaveClass("MuiDivider-root");
+  });
+
+  // The tooltip is the whole row's, padding included, not only its words.
+  it("shows each item's tooltip from anywhere on its row", async () => {
+    setTopicsTabOverride(true);
+    renderToolbar({ mode: "sessions", ...handlers() });
+    openMenu();
+    const patterns = item(/Find patterns/);
+    const body = within(patterns).getByTestId("evaluate-item-patterns");
+    // The body is the row itself: the item keeps no padding of its own.
+    expect(patterns.firstElementChild).toBe(body);
+    fireEvent.mouseOver(body);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "A report on these sessions. Result: Insights › Reports",
+    );
+    // Not the words alone: the row's padding is part of the same body.
+    expect(body.textContent).toContain("Find patterns");
+  });
+
+  it("has no Sort into topics with Topics off", () => {
+    renderToolbar({ mode: "sessions", ...handlers() });
+    openMenu();
+    expect(
+      screen.queryByRole("menuitem", { name: /Sort into topics/ }),
+    ).toBeNull();
   });
 });

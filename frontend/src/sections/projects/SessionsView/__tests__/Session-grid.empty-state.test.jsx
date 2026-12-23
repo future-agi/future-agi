@@ -92,6 +92,7 @@ vi.mock("../ReplaySessions/store", () => ({
 }));
 
 import SessionGrid from "../Session-grid";
+import { setTopicFilterMeta } from "src/sections/topics/explore/topicFilterStore";
 
 const renderGrid = () =>
   render(
@@ -134,5 +135,22 @@ describe("SessionGrid empty state", () => {
     );
     expect(docsLink).toHaveAttribute("target", "_blank");
     expect(docsLink).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  // QA: under "Sorting into <topic>…" the grid still said no sessions
+  // exist and how to add session.id, contradicting the pending block.
+  it("says nothing under a topic filter that is still sorting", async () => {
+    setTopicFilterMeta("sessions", {
+      topic_filter: { topic_id: "t1", name: "Price match", sorting: true },
+    });
+    try {
+      renderGrid();
+      await waitFor(() => expect(gridState.props).not.toBeNull());
+      expect(
+        screen.queryByText("No sessions in this time range"),
+      ).not.toBeInTheDocument();
+    } finally {
+      setTopicFilterMeta("sessions", null);
+    }
   });
 });

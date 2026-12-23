@@ -11,6 +11,7 @@ from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
+    ChartWindowTooLarge,
     get_cost_breakdown,
     get_error_breakdown,
     get_guardrail_overview,
@@ -20,8 +21,10 @@ from agentcc.services.analytics import (
     get_model_comparison,
     get_overview_kpis,
     get_usage_timeseries,
+    latency_percentiles,
     parse_time_range,
 )
+from agentcc.services.read_time_limit import limit_read_time
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -76,6 +79,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
 
     @validated_request(query_serializer=GatewayOverviewQuerySerializer)
     @action(detail=False, methods=["get"], pagination_class=None)
+    @limit_read_time
     def overview(self, request):
         """KPI cards with trend comparison."""
         try:
@@ -92,6 +96,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="usage-timeseries")
+    @limit_read_time
     def usage_timeseries(self, request):
         """Time-bucketed usage data for charts."""
         try:
@@ -108,19 +113,28 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_usage_error", error=str(e))
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="cost-breakdown")
+    @limit_read_time
     def cost_breakdown(self, request):
         """Cost breakdown by dimension."""
         try:
             period_start, period_end, _ = parse_time_range(request.query_params)
             group_by = request.query_params.get("group_by", "model")
             top_n = _parse_int(request.query_params.get("top_n"), 10)
+            org_id = getattr(getattr(request, "organization", None), "id", None)
             result = get_cost_breakdown(
-                self.get_queryset(), period_start, period_end, group_by, top_n
+                self.get_queryset(),
+                period_start,
+                period_end,
+                group_by,
+                top_n,
+                organization_id=org_id,
             )
             return self._gm.success_response(result)
         except Exception as e:
@@ -128,6 +142,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="latency-stats")
+    @limit_read_time
     def latency_stats(self, request):
         """Latency percentiles and timeseries."""
         try:
@@ -139,11 +154,14 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 self.get_queryset(), period_start, period_end, granularity, group_by
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_latency_error", error=str(e))
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="error-breakdown")
+    @limit_read_time
     def error_breakdown(self, request):
         """Error analysis with breakdown and timeseries."""
         try:
@@ -161,11 +179,14 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 top_n,
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_error_error", error=str(e))
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="model-comparison")
+    @limit_read_time
     def model_comparison(self, request):
         """Side-by-side model performance comparison."""
         try:
@@ -184,6 +205,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="guardrail-overview")
+    @limit_read_time
     def guardrail_overview(self, request):
         """Guardrail aggregate KPIs."""
         try:
@@ -197,6 +219,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="guardrail-rules")
+    @limit_read_time
     def guardrail_rules(self, request):
         """Per-rule guardrail trigger breakdown."""
         try:
@@ -208,6 +231,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="guardrail-trends")
+    @limit_read_time
     def guardrail_trends(self, request):
         """Time-bucketed guardrail trigger trends."""
         try:
@@ -218,21 +242,20 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 self.get_queryset(), period_start, period_end, granularity
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_guardrail_trends_error", error=str(e))
             return self._gm.bad_request(str(e))
 
     @action(detail=False, methods=["get"], url_path="attribution")
+    @limit_read_time
     def attribution(self, request):
         """Per-user and per-API-key usage attribution with org-scoped enrichment."""
         from django.db.models import Avg, Count, Max, Q, Sum  # noqa: PLC0415
         from django.db.models.functions import TruncDay, TruncHour  # noqa: PLC0415
         from django.utils import timezone  # noqa: PLC0415
 
-        from agentcc.services.analytics import (  # noqa: PLC0415
-            MAX_PERCENTILE_SAMPLE,
-            _compute_percentiles,
-        )
         from agentcc.services.attribution_enrichment import (  # noqa: PLC0415
             api_key_info_for,
             format_iso_utc,
@@ -275,14 +298,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         total_requests = totals["total_requests"] or 0
         error_count = totals["error_count"] or 0
 
-        latency_samples = list(
-            qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-                :MAX_PERCENTILE_SAMPLE
-            ]
-        )
-        p95_latency_ms = round(
-            float(_compute_percentiles(latency_samples, (0.95,))[0.95]), 2
-        )
+        p95_latency_ms = latency_percentiles(qs, (0.95,))[0.95] or 0.0
 
         trunc_expr = (
             TruncHour("started_at") if range_key == "24h" else TruncDay("started_at")

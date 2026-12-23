@@ -20,6 +20,7 @@ from rest_framework.viewsets import ModelViewSet
 from accounts.authentication import viewer_denied
 from common.utils.page_limits import enforce_page_size
 from model_hub.utils.workspace_scope import request_organization
+from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
@@ -42,6 +43,7 @@ from simulate.serializers.response.agent_definition import (
     AgentDefinitionEditResponseSerializer,
     AgentDefinitionListPaginatedResponseSerializer,
     AgentDefinitionListResponseSerializer,
+    AgentDefinitionOptionResponseSerializer,
     AgentDefinitionResponseSerializer,
     AgentRunsResponseSerializer,
     FetchAssistantResponseSerializer,
@@ -75,6 +77,7 @@ from simulate.services.agent_overview import (
 )
 from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
+    connect_kind,
     connected_payload,
     document_prompt,
     endpoint_version,
@@ -263,13 +266,7 @@ def _endpoint_of(agent) -> tuple[str, str, str]:
 
 
 def _connected_kind(validated) -> str | None:
-    provider = _text(validated.get("provider"))
-    voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
-    if reads_at_connect(
-        provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
-    ):
-        return "retell_chat" if provider == "retell" and not voice else provider
-    connector = configured_connector(validated)
+    connector = connect_kind(validated)
     if connector:
         return connector
     if is_chat_endpoint(
@@ -483,6 +480,7 @@ class AgentDefinitionView(APIView):
             required_agent_id = validated.get("agent_definition_id", None)
 
             workspace = request_workspace(request)
+            options_only = validated.get("view") == AGENT_OPTIONS_VIEW
             agents = filter_agent_queryset(
                 limit_without_workspace(
                     AgentDefinition.objects.filter(
@@ -492,7 +490,14 @@ class AgentDefinitionView(APIView):
                 ),
                 validated,
                 workspace=workspace,
-            ).select_related("observability_provider__project", "production_project")
+            )
+            agents = (
+                agents.only("id", "agent_name")
+                if options_only
+                else agents.select_related(
+                    "observability_provider__project", "production_project"
+                )
+            )
             placeholder_ids = public_benchmark_placeholder_ids(
                 user_organization, workspace=workspace
             )
@@ -536,6 +541,10 @@ class AgentDefinitionView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(agents, request)
 
+            if options_only:
+                return paginator.get_paginated_response(
+                    AgentDefinitionOptionResponseSerializer(result_page, many=True).data
+                )
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
                 result_page,

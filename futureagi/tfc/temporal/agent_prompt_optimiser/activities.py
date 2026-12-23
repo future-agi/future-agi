@@ -391,6 +391,7 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                 agent_optimiser_run_steps=steps,
                 organization=organization,
                 workspace=workspace,
+                actor_user_id=(str(run.started_by_id) if run.started_by_id else None),
                 resume_state=resume_state,
                 max_new_trials=remaining,
                 scenario_manifest=scenario_manifest,

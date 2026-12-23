@@ -403,6 +403,19 @@ def _check_shared_link_access(request, token):
             code="service_unavailable",
         )
 
+    # A dedicated MCP key counts reads in its own organization only. A link
+    # resolves in the link's organization, so a key of another organization
+    # would read cases whose reads are never counted, public link or not.
+    org_api_key = getattr(request, "org_api_key", None)
+    if (
+        org_api_key is not None
+        and getattr(org_api_key, "type", None) == "mcp"
+        and link.organization_id != org_api_key.organization_id
+    ):
+        return None, _gm.forbidden_response(
+            "You don't have access to this shared resource"
+        )
+
     if link.resource_type == ResourceType.DATASET.value:
         # Dataset resolution reads the live workspace policy and owns its
         # 404/403/410 answers.
@@ -587,7 +600,7 @@ class SharedIssueSidebarView(APIView):
             scope = _shared_issue_scope(link, trace_id)
             if scope is None:
                 return None
-            cluster_id, project_ids, _ = scope
+            cluster_id, project_ids, group = scope
             result = feed_service.get_sidebar(
                 cluster_id,
                 project_ids,
@@ -595,7 +608,14 @@ class SharedIssueSidebarView(APIView):
                 organization=link.organization,
                 memo=request_recording_memo(request),
             )
-            return FeedSidebarSerializer(result).data if result is not None else None
+            if result is None:
+                return None
+            from tracer.utils.shared_trace_projection import project_shared_feed_payload
+
+            sidebar = FeedSidebarSerializer(result).data
+            return project_shared_feed_payload({"sidebar": sidebar}, group.project_id)[
+                "sidebar"
+            ]
 
         try:
             data = _in_link_workspace(link, _build)
@@ -721,7 +741,9 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         # No call the trace names can be checked in an organization that is
         # unknown, so the trace is served with no URL at all.
         withhold_every_url(cast(dict, detail))
-    return detail
+    from tracer.utils.shared_trace_projection import project_shared_trace_detail
+
+    return project_shared_trace_detail(detail, str(group.project_id))
 
 
 def _resolve_resource(link):
@@ -850,13 +872,20 @@ def _resolve_resource(link):
                 )
                 withhold_every_url(header)
 
-            return {
-                "trace": header,
-                "observation_spans": roots,
-                "summary": {
-                    "total_spans": len(spans_data),
+            from tracer.utils.shared_trace_projection import (
+                project_shared_trace_detail,
+            )
+
+            return project_shared_trace_detail(
+                {
+                    "trace": header,
+                    "observation_spans": roots,
+                    "summary": {
+                        "total_spans": len(spans_data),
+                    },
                 },
-            }
+                project_id,
+            )
 
         elif link.resource_type == "dashboard":
             dashboard = _get_shared_dashboard(
@@ -898,6 +927,7 @@ def _resolve_resource(link):
 
 
 def _resolve_shared_call_execution(link):
+    from simulate.utils.ended_reason import ended_reason_for_shared_link
     from simulate.views.run_results_v3 import build_call_execution_detail
 
     call = _get_shared_call_execution(
@@ -910,9 +940,18 @@ def _resolve_shared_call_execution(link):
     # The call is looked up in the link's organization, so its run decides
     # whether its recordings are served. Where that organization is unknown
     # the call cannot be checked there: it is served with no URL at all.
-    return build_call_execution_detail(
+    data = build_call_execution_detail(
         call, workspace=link.workspace, every_url=link.organization is None
     )
+    # A shared link shows a call's stored end reason only when the recorded
+    # source is safe to expose publicly or matches a fixed sentence; otherwise
+    # it falls back to a generic sentence. Strip raw provider payloads and
+    # prior rerun snapshots that shared screens do not display.
+    data["ended_reason"] = ended_reason_for_shared_link(call)
+    data.pop("provider_call_data", None)
+    if "rerun_snapshots" in data:
+        data["rerun_snapshots"] = []
+    return data
 
 
 def _in_link_workspace(link, build, *args):
@@ -1042,7 +1081,7 @@ def _resolve_shared_error_issue(link):
     scope = _shared_issue_scope(link)
     if scope is None:
         return None
-    cluster_id, project_ids, _ = scope
+    cluster_id, project_ids, group = scope
 
     # The issue's traces are served under their recording gate in the link's
     # organization, whoever opens the link, and with no URL at all where it
@@ -1083,35 +1122,43 @@ def _resolve_shared_error_issue(link):
                 rca_trace, many=True
             ).data
 
-    return {
-        "issue": issue_data,
-        "overview": _tab(
-            "overview",
-            OverviewResponseSerializer,
-            feed_service.get_overview_tab,
-            rep_limit=20,
-            organization=link.organization,
-        ),
-        "traces": _tab(
-            "traces",
-            TracesTabResponseSerializer,
-            feed_service.get_traces_tab,
-            # Same page size the issue page's Traces tab asks for.
-            limit=200,
-            offset=0,
-            organization=link.organization,
-        ),
-        "trends": _tab(
-            "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14
-        ),
-        "sidebar": _tab(
-            "sidebar",
-            FeedSidebarSerializer,
-            feed_service.get_sidebar,
-            organization=link.organization,
-            memo={},
-        ),
-    }
+    from tracer.utils.shared_trace_projection import project_shared_feed_payload
+
+    return project_shared_feed_payload(
+        {
+            "issue": issue_data,
+            "overview": _tab(
+                "overview",
+                OverviewResponseSerializer,
+                feed_service.get_overview_tab,
+                rep_limit=20,
+                organization=link.organization,
+            ),
+            "traces": _tab(
+                "traces",
+                TracesTabResponseSerializer,
+                feed_service.get_traces_tab,
+                # Same page size the issue page's Traces tab asks for.
+                limit=200,
+                offset=0,
+                organization=link.organization,
+            ),
+            "trends": _tab(
+                "trends",
+                TrendsTabResponseSerializer,
+                feed_service.get_trends_tab,
+                days=14,
+            ),
+            "sidebar": _tab(
+                "sidebar",
+                FeedSidebarSerializer,
+                feed_service.get_sidebar,
+                organization=link.organization,
+                memo={},
+            ),
+        },
+        group.project_id,
+    )
 
 
 def _shared_resource_exists(resource_type, resource_id, organization, workspace):

@@ -868,6 +868,19 @@ type ModelDatabaseConfig struct {
 	Overrides             map[string]ModelOverrideConfig `yaml:"overrides" json:"overrides"`
 	CatalogueURL          string                         `yaml:"catalogue_url" json:"catalogue_url"`
 	CatalogueSyncInterval time.Duration                  `yaml:"catalogue_sync_interval" json:"catalogue_sync_interval"`
+	// FallbackCatalogueURL is a second price list, fetched on the same
+	// interval and read only for a BYOK call the first has no price for.
+	// Empty (the default) is off. Read it through FallbackURL.
+	FallbackCatalogueURL string `yaml:"fallback_catalogue_url" json:"fallback_catalogue_url"`
+}
+
+// FallbackURL is the fallback catalogue to fetch, or "" for none: a URL equal
+// to catalogue_url would fetch the same prices twice.
+func (c *ModelDatabaseConfig) FallbackURL() string {
+	if c.FallbackCatalogueURL == c.CatalogueURL {
+		return ""
+	}
+	return c.FallbackCatalogueURL
 }
 
 // IsValidationEnabled returns whether model validation is enabled (default true).
@@ -1244,6 +1257,13 @@ type CacheConfig struct {
 	AzureBlob  AzBlobCacheConfig   `yaml:"azure_blob" json:"azure_blob"`
 	GCS        GCSCacheConfig      `yaml:"gcs" json:"gcs"`
 	Redis      RedisCacheConfig    `yaml:"redis" json:"redis"`
+
+	// MaxSizeBytes caps the memory the replies in the memory backend hold,
+	// beside MaxEntries: the least recently used go first, and a reply larger
+	// than the cap is not stored. 0 = the default, a quarter of the Go memory
+	// limit (80% of the container's memory unless GOMEMLIMIT is set) and at
+	// least 64 MiB; negative = no cap. AGENTCC_CACHE_MAX_SIZE_BYTES.
+	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
 // SemanticCacheConfig controls semantic similarity caching.
@@ -1256,6 +1276,11 @@ type SemanticCacheConfig struct {
 	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
 	Weaviate   WeaviateConfig `yaml:"weaviate" json:"weaviate"`
 	Pinecone   PineconeConfig `yaml:"pinecone" json:"pinecone"`
+
+	// MaxSizeBytes is CacheConfig.MaxSizeBytes for the semantic memory
+	// backend, which has a cap of its own: the two add up.
+	// AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES.
+	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
 // DiskCacheConfig configures the local file-based cache backend.
@@ -1408,7 +1433,8 @@ type ComplexityTierConfig struct {
 	Provider string `yaml:"provider" json:"provider"`
 }
 
-// FastestConfig controls fastest-response (race) mode.
+// FastestConfig is the settings of fastest-response (race) mode, which is
+// accepted and does not run.
 type FastestConfig struct {
 	MaxConcurrent     int           `yaml:"max_concurrent" json:"max_concurrent"`
 	CancelDelay       time.Duration `yaml:"cancel_delay" json:"cancel_delay"`
@@ -1586,7 +1612,21 @@ type BudgetsConfig struct {
 	Keys          map[string]BudgetLevelConfig `yaml:"keys" json:"keys,omitempty"`
 	Tags          map[string]BudgetLevelConfig `yaml:"tags" json:"tags,omitempty"`
 	Hold          BudgetHoldConfig             `yaml:"hold" json:"hold"`
+	// DefaultHoldUSD is what a call holds of an org's blocking budgets while
+	// it is in flight when it has a price but its cost cannot be estimated
+	// before it is sent (a transcription, a page count). A call to a trusted
+	// vendor (OpenRouter, Perplexity, xAI) for a model with no price holds it
+	// too, as the answer states the cost. A model with no price at any other
+	// provider holds nothing, also when the answer states a cost.
+	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
+
+// DefaultReserveOutputTokens is managed.reserve_default_output_tokens when it
+// is not set.
+const DefaultReserveOutputTokens = 4096
+
+// DefaultBudgetHoldUSD is budgets.default_hold_usd when it is not set.
+const DefaultBudgetHoldUSD = 0.10
 
 // Budget hold policies for an unpriced call (BudgetHoldConfig.Unpriced).
 const (
@@ -2002,7 +2042,7 @@ func loadDefaults() *Config {
 			CatalogRefresh:             6 * time.Hour,
 			RequireRedis:               true,
 			HoldTTL:                    15 * time.Minute,
-			ReserveDefaultOutputTokens: 4096,
+			ReserveDefaultOutputTokens: DefaultReserveOutputTokens,
 			UnpricedReserveUSD:         0.10,
 			UpstreamKeyMode:            UpstreamKeyModeShared,
 			AccountMissingRetryAfter:   30 * time.Second,
@@ -2089,7 +2129,8 @@ func loadDefaults() *Config {
 			},
 		},
 		Budgets: BudgetsConfig{
-			Hold: BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			Hold:           BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			DefaultHoldUSD: DefaultBudgetHoldUSD,
 		},
 		Tools: ToolsConfig{ReserveDefaultUSD: 0.10},
 		Runs: RunsConfig{
@@ -2629,6 +2670,9 @@ func loadFromEnv(cfg *Config) {
 			cfg.Redis.RequireDurable = false
 		}
 	}
+
+	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
+	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
 
 	loadCatalogueFamiliesEnv(cfg)
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
@@ -3355,6 +3399,9 @@ func checkPrivateAllowEntry(entry string) error {
 // validateRunAndToolKeys checks the global run, identity, security, response,
 // telemetry and tool keys the splice added.
 func (c *Config) validateRunAndToolKeys() error {
+	if d := c.Budgets.DefaultHoldUSD; !(d >= 0) || math.IsInf(d, 1) {
+		return fmt.Errorf("budgets.default_hold_usd must be a number that is not negative; got %v", d)
+	}
 	h := c.Budgets.Hold
 	switch h.Unpriced {
 	case "", BudgetUnpricedReserveDefault, BudgetUnpricedRefuse:
@@ -3409,11 +3456,28 @@ func (c *Config) validateShippedShellRefusals() error {
 		return fmt.Errorf("routing.scheduled.enabled must be false: scheduled jobs are not org-scoped, not billed and not attributed in this build")
 	}
 	for i, rule := range c.Guardrails.Rules {
+		if math.IsNaN(rule.Threshold) || math.IsInf(rule.Threshold, 0) || rule.Threshold < 0 || rule.Threshold > 1 {
+			return fmt.Errorf("guardrails.rules[%d] %q: threshold must be finite and in [0, 1]", i, rule.Name)
+		}
 		if err := validateFutureAGIAuth(rule.Config); err != nil {
 			return fmt.Errorf("guardrails.rules[%d] %q: %w", i, rule.Name, err)
 		}
 		if field := missingFutureAGIField(rule.Config); field != "" {
 			return fmt.Errorf("guardrails.rules[%d] %q (provider futureagi) is missing %s; a ${VAR} that is not set counts as missing", i, rule.Name, field)
+		}
+	}
+	for i, k := range c.Auth.Keys {
+		if k.Guardrails == nil {
+			continue
+		}
+		for j, ov := range k.Guardrails.Overrides {
+			if ov.Threshold == nil {
+				continue
+			}
+			t := *ov.Threshold
+			if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 1 {
+				return fmt.Errorf("auth.keys[%d].guardrails.overrides[%d] %q: threshold must be finite and in [0, 1]", i, j, ov.Name)
+			}
 		}
 	}
 	return nil

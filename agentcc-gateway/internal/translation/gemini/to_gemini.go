@@ -54,11 +54,6 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 			})
 		}
 
-		if len(parts) == 0 {
-			// Ensure at least one part so the response is well-formed.
-			parts = append(parts, geminiPart{Text: ""})
-		}
-
 		candidate := geminiCandidate{
 			Content: geminiContent{
 				Role:  "model",

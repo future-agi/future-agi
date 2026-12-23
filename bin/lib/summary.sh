@@ -41,8 +41,16 @@ print_summary() { # frontend port, backend port
   [[ -n "$api_url" ]] || api_url="http://localhost:${backend_port}"
   api_url="${api_url%/}"
   gateway_port=$(env_value AGENTCC_GATEWAY_PORT 8090)
-  ui_bind=$(env_value FI_UI_BIND 127.0.0.1)
-  gateway_bind=$(env_value FI_GATEWAY_BIND 127.0.0.1)
+  if _env_raw FI_UI_BIND; then
+    ui_bind=$(env_value FI_UI_BIND "")
+  else
+    ui_bind="127.0.0.1"
+  fi
+  if _env_raw FI_GATEWAY_BIND; then
+    gateway_bind=$(env_value FI_GATEWAY_BIND "")
+  else
+    gateway_bind="127.0.0.1"
+  fi
   ui_url="http://localhost:${frontend_port}"
   upgrade_cmd="git pull && ./bin/install"
   if (( FROM_SOURCE == 1 )) || [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]]; then

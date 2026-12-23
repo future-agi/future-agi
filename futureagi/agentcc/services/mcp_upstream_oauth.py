@@ -1526,9 +1526,14 @@ def _redirect_for(client: connect_clients.Client, *, hosted: bool) -> str:
 def _sign_in_client(
     org, server_id, entry, server_url, *, shared: bool, hosted: bool = False
 ):
-    """Discover authorization server and choose client for ``server_url``."""
+    """Discover authorization server and choose client for ``server_url``.
+    Every sign-in starts here, so an app that is held back is refused here."""
     from agentcc.services import microsoft_connect_gate as microsoft
 
+    if connector_k2.held_back(entry):
+        raise ConnectRefused(
+            connector_k2.SIGN_IN_NOT_SERVED, "catalogue sign-in is not served", 409
+        )
     try:
         connect_clients.preflight_identity(org, server_id, entry)
     except ConnectorOAuthClientError as refused:

@@ -1,0 +1,897 @@
+"""The Topics list's and a topic page's numbers on one fixed week, pinned.
+
+The reads behind GET /tracer/topics/overview/ and GET /tracer/topics/<id>/
+were made faster (fewer passes over the facts, a copy per window). These
+tests pin what they answer on a small world that has every case the reads
+fold: a merged topic, a hidden one, Other, a sub-topic, empty and repeated
+user ids, a fact on the window's first instant and one on its end, a
+window that does not end on a UTC day, and measures of each kind (a rate, a
+mean, a percentile and an eval). They also pin how often the reads touch
+the facts table, and that a second read is served from the copy.
+
+The week ends at NOW, 2026-12-16 13:37:11 UTC; the week before is the
+compare window and the 14 days to NOW the trend.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from tracer.models.topics import Topic, TopicStatus
+from tracer.services.topics import (
+    analytics,
+    changes,
+    measures,
+    store,
+    topic_detail,
+)
+from tracer.tests._topics import live, topic
+
+pytestmark = pytest.mark.django_db
+
+NOW = datetime(2026, 12, 16, 13, 37, 11, tzinfo=UTC)
+WINDOW = (NOW - timedelta(days=7), NOW)
+EVAL_ID = "8f9c2a4e-1b3d-4c5e-9f6a-7b8c9d0e1f2a"
+DAYS = [f"2026-12-{day:02d}" for day in range(3, 17)]
+
+
+def at(days=0, hours=0, minutes=0):
+    return NOW - timedelta(days=days, hours=hours, minutes=minutes)
+
+
+def fact(project, owner, started_at, outcome="resolved", user="", **fields):
+    """One reading sorted into ``owner`` (None: Other) on What users want,
+    and into ``short`` on Where it falls short when given."""
+    short = fields.pop("short", None)
+    sub = fields.pop("sub", None)
+    row = {
+        "user_id": user,
+        "started_at": started_at,
+        "last_seen_at": started_at,
+        "summary": "A session",
+        "lens_readings": fields.pop("lens_readings", {}),
+        "outcome": outcome,
+        "sentiment": None,
+        "feeling": "",
+        "failure_present": False,
+        "failure_mode": "",
+        "signals": fields.pop("signals", {}),
+        "no_tool": fields.pop("no_tool", False),
+        "silent_failure": False,
+        "language": "",
+        "quotes": [],
+        "broke_turn": None,
+        "metrics": fields.pop("metrics", {}),
+        "attrs": {},
+        "evals": fields.pop("evals", {}),
+        "embeddings": {},
+        "embed_model": "hash-v1",
+        "reading_mode": "model",
+        "read_at": started_at,
+    }
+    assert not fields, fields
+    made = store.upsert_fact(project, "sessions", str(uuid.uuid4()), **row)
+    store.assign(
+        project,
+        "want",
+        made,
+        str(owner.id) if owner is not None else None,
+        sub_topic_id=str(sub.id) if sub is not None else None,
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    if short is not None:
+        store.assign(
+            project,
+            "short",
+            made,
+            str(short.id),
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    return made
+
+
+@pytest.fixture
+def world(observe_project):
+    """Topics on What users want: Refunds (with the sub-topic Partial
+    refunds), Billing (Old billing merged into it), New thing (first seen
+    yesterday), a hidden topic, and Other; Tool failed on Where it falls
+    short."""
+    cache.clear()
+    project = observe_project
+    live(project)
+    old = at(days=30)
+    refunds = topic(project, "Refunds", first_seen_at=old)
+    partial = topic(project, "Partial refunds", parent=refunds, first_seen_at=old)
+    billing = topic(project, "Billing", first_seen_at=old)
+    topic(
+        project,
+        "Old billing",
+        status=TopicStatus.MERGED,
+        merged_into=billing,
+        first_seen_at=old,
+    )
+    old_billing = Topic.objects.get(project=project, name="Old billing")
+    hidden = topic(project, "Hidden", status=TopicStatus.HIDDEN, first_seen_at=old)
+    new = topic(project, "New thing", first_seen_at=at(days=1))
+    tool = topic(project, "Tool failed", lens="short", first_seen_at=old)
+
+    def cost(usd, latency):
+        return {"cost_usd": usd, "latency_ms": latency}
+
+    # This week. Refunds: 3 of 6 resolved, users u1 u1 u2 - u3 -.
+    fact(
+        project,
+        refunds,
+        at(hours=1),
+        user="u1",
+        metrics=cost(0.10, 100),
+        evals={EVAL_ID: {"passed": True, "score": 0.9}},
+    )
+    fact(
+        project,
+        refunds,
+        at(days=1, hours=2),
+        user="u1",
+        metrics=cost(0.20, 200),
+        evals={EVAL_ID: {"passed": False, "score": 0.2}},
+    )
+    fact(project, refunds, at(days=2), user="u2", metrics=cost(0.30, 300), sub=partial)
+    fact(
+        project,
+        refunds,
+        at(days=3),
+        outcome="unresolved",
+        metrics={"latency_ms": 400},
+        signals={"reasked": 1},
+        sub=partial,
+        short=tool,
+        lens_readings={"short": {"answer": "tool failed", "label": "Tool failed"}},
+    )
+    fact(
+        project,
+        refunds,
+        at(days=6),
+        outcome="escalated",
+        user="u3",
+        metrics={"cost_usd": 0.40, "latency_ms": 500, "error_count": 2},
+        short=tool,
+        lens_readings={"short": {"answer": "tool failed", "label": "Tool failed"}},
+    )
+    fact(
+        project,
+        refunds,
+        WINDOW[0],
+        outcome="abandoned",
+        metrics=cost(0.50, 600),
+        no_tool=True,
+    )
+    # On the window's end: not in it.
+    fact(project, refunds, NOW, user="u1")
+    # Billing 2 of 3, Old billing 1 of 2 (folded in).
+    fact(
+        project,
+        billing,
+        at(hours=5),
+        user="u1",
+        lens_readings={"short": {"answer": "", "label": ""}},
+    )
+    fact(project, billing, at(days=2, hours=3), outcome="unresolved", user="u4")
+    fact(project, billing, at(days=4), user="u4")
+    fact(project, old_billing, at(days=1), user="u5")
+    fact(project, old_billing, at(days=3, hours=1), outcome="escalated")
+    # Hidden and Other: 2 each, all in Other.
+    fact(project, hidden, at(hours=2), user="u6")
+    fact(project, hidden, at(days=2), outcome="unresolved", user="u6")
+    fact(
+        project,
+        None,
+        at(hours=3),
+        outcome="unresolved",
+        short=tool,
+        lens_readings={"short": {"answer": "tool failed", "label": "Tool failed"}},
+    )
+    fact(project, None, at(days=1), user="u7")
+    fact(
+        project,
+        new,
+        at(minutes=30),
+        user="u8",
+        lens_readings={"short": {"answer": "", "label": ""}},
+    )
+    # The week before. Refunds 3 of 4, Billing 1 of 2, Old billing 1 of 1.
+    fact(project, refunds, at(days=8), user="u1")
+    fact(project, refunds, at(days=9), user="u2")
+    fact(project, refunds, at(days=10))
+    fact(project, refunds, at(days=13), outcome="unresolved", user="u9")
+    fact(project, billing, at(days=8, hours=1), user="u1")
+    fact(project, billing, at(days=12), outcome="unresolved", user="u4")
+    fact(project, old_billing, at(days=9))
+    # Older than both windows and the trend.
+    fact(project, refunds, at(days=20))
+    return {
+        "project": project,
+        "refunds": refunds,
+        "partial": partial,
+        "billing": billing,
+        "new": new,
+        "tool": tool,
+    }
+
+
+def overview(world, lens="want", measure="resolution_rate", **kwargs):
+    kwargs.setdefault("compare", "prev7")
+    kwargs.setdefault("unit_ids", None)
+    kwargs.setdefault("sort", None)
+    kwargs.setdefault("with_why", False)
+    return analytics.overview(
+        world["project"], lens, window=WINDOW, measure_id=measure, **kwargs
+    )
+
+
+def by_name(result):
+    return {row["name"]: row for row in result["topics"]}
+
+
+def sessions(row):
+    return [point["value"] for point in row["sparkline"]]
+
+
+# ── The Topics list ─────────────────────────────────────────────────────────
+def test_the_list_counts_each_topic_and_folds_merged_and_hidden(world):
+    result = overview(world)
+    rows = by_name(result)
+
+    assert set(rows) == {"Refunds", "Billing", "New thing"}
+    refunds, billing, new = rows["Refunds"], rows["Billing"], rows["New thing"]
+    assert refunds["sessions"] == 6
+    assert refunds["users"] == 3
+    assert refunds["outcomes"] == {
+        "resolved": 3,
+        "partial": 0,
+        "escalated": 1,
+        "unresolved": 2,
+        "unclear": 0,
+    }
+    assert refunds["share"] == pytest.approx(6 / 16)
+    assert refunds["measure"]["value"] == pytest.approx(0.5)
+    assert refunds["measure"]["previous"] == pytest.approx(0.75)
+    assert refunds["measure"]["delta"] == pytest.approx(-0.25)
+    assert refunds["measure"]["significant"] is False
+    assert refunds["cost"]["total_usd"] == pytest.approx(1.5)
+    assert refunds["cost"]["per_session_usd"] == pytest.approx(0.3)
+    assert refunds["has_children"] is True
+    assert refunds["chips"] == ["costs_most"]
+
+    # Old billing's units count under Billing; its users are added.
+    assert billing["sessions"] == 5
+    assert billing["users"] == 3
+    assert billing["outcomes"]["resolved"] == 3
+    assert billing["outcomes"]["escalated"] == 1
+    assert billing["outcomes"]["unresolved"] == 1
+    assert billing["measure"]["value"] == pytest.approx(0.6)
+    assert billing["measure"]["previous"] == pytest.approx(2 / 3)
+    assert billing["cost"] is None
+    assert billing["chips"] == []
+
+    assert new["sessions"] == 1
+    assert new["users"] == 1
+    assert new["measure"]["value"] == pytest.approx(1.0)
+    assert new["measure"]["previous"] is None
+    assert new["chips"] == ["new"]
+
+
+def test_the_list_counts_other_and_totals(world):
+    result = overview(world)
+
+    # The hidden topic's 2 units and Other's own 2.
+    assert result["other"] == {"sessions": 4, "label": "Other"}
+    assert result["totals"]["sessions"] == 16
+    assert result["totals"]["matched_sessions"] == 16
+    assert result["totals"]["measure"]["value"] == pytest.approx(9 / 16)
+    assert result["totals"]["measure"]["previous"] == pytest.approx(5 / 7)
+    assert result["totals"]["measure"]["delta"] == pytest.approx(9 / 16 - 5 / 7)
+    assert result["no_problem"] is None and result["feelings"] is None
+
+
+def test_the_trend_counts_each_day_to_the_window_end(world):
+    rows = by_name(overview(world))
+
+    assert [point["date"] for point in rows["Refunds"]["sparkline"]] == DAYS
+    assert sessions(rows["Refunds"]) == [1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1]
+    assert sessions(rows["Billing"]) == [0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1]
+    assert sessions(rows["New thing"]) == [0] * 13 + [1]
+
+
+def test_a_window_ending_at_midnight_ends_its_trend_on_the_day_before():
+    """The window is [start, end): an end at midnight holds nothing of the
+    new day, so the trend's 14 days end the day before, not on an empty
+    day drawn as 0."""
+    midnight = datetime(2026, 12, 16, tzinfo=UTC)
+    days = [day.isoformat() for day in analytics._days(midnight)]
+    assert days == [f"2026-12-{day:02d}" for day in range(2, 16)]
+    # An end inside a day still closes on that day.
+    assert [day.isoformat() for day in analytics._days(NOW)] == DAYS
+
+
+def test_the_list_narrowed_to_some_units(world):
+    project = world["project"]
+    kept = {
+        f.unit_id
+        for f in store.facts(project, window=WINDOW)
+        if f.user_id in ("u1", "u2")
+    }
+    result = overview(world, unit_ids=kept)
+    rows = by_name(result)
+
+    assert result["totals"]["sessions"] == 16
+    # r1 r2 r3 and b1 this week.
+    assert result["totals"]["matched_sessions"] == 4
+    assert rows["Refunds"]["sessions"] == 3
+    assert rows["Refunds"]["share"] == pytest.approx(3 / 4)
+
+
+def test_a_filter_that_keeps_no_unit_reads_an_empty_list(world):
+    # Hub filters nothing matches (an attribute no session carries) narrow
+    # to no unit: the list reads empty instead of failing.
+    result = overview(world, unit_ids=set())
+
+    assert result["totals"]["sessions"] == 16
+    assert result["totals"]["matched_sessions"] == 0
+    assert all(not row.get("sessions") for row in result["topics"])
+
+
+def test_the_users_read_of_no_units_is_empty(world):
+    from tracer.services.topics import store
+
+    project = world["project"]
+    qs = store.assignments(project, "want", window=WINDOW, unit_ids=set())
+    assert analytics._users_by_topic(qs, project, WINDOW) == {}
+
+
+@pytest.mark.parametrize(
+    ("measure", "refunds", "billing"),
+    [
+        ("cost_per_session", 0.3, None),
+        # Continuous: 500 + 0.75 x 100.
+        ("latency_p95", 575.0, None),
+        (f"eval:{EVAL_ID}", 0.5, None),
+        ("escalation_rate", 1 / 6, 1 / 5),
+    ],
+)
+def test_each_kind_of_measure(world, measure, refunds, billing):
+    rows = by_name(overview(world, measure=measure))
+
+    assert rows["Refunds"]["measure"]["value"] == pytest.approx(refunds)
+    if billing is None:
+        assert rows["Billing"]["measure"]["value"] is None
+    else:
+        assert rows["Billing"]["measure"]["value"] == pytest.approx(billing)
+
+
+def test_the_falls_short_list_and_its_no_problem_share(world):
+    result = overview(world, lens="short", measure="ended_badly")
+
+    assert by_name(result)["Tool failed"]["sessions"] == 3
+    assert result["no_problem"] == {"sessions": 2, "share": pytest.approx(2 / 16)}
+
+
+def test_most_unresolved_sorts_by_the_count_left_unresolved(world):
+    # Refunds left 2 unresolved, Billing 1, New thing none.
+    result = overview(world, sort="unresolved")
+
+    assert [row["name"] for row in result["topics"]] == [
+        "Refunds",
+        "Billing",
+        "New thing",
+    ]
+    rows = [
+        {"name": "Other", "sessions": 9, "outcomes": {"unresolved": 9}},
+        {"name": "Small", "sessions": 2, "outcomes": {"unresolved": 2}},
+        {"name": "Big", "sessions": 8, "outcomes": {"unresolved": 1}},
+        {"name": "Tied", "sessions": 5, "outcomes": {"unresolved": 1}},
+    ]
+    ordered = analytics.sort_rows(rows, "unresolved", hib=True)
+    assert [row["name"] for row in ordered] == ["Small", "Big", "Tied", "Other"]
+
+
+# ── A topic page ────────────────────────────────────────────────────────────
+def detail(world, name="refunds", **kwargs):
+    kwargs.setdefault("compare", "prev7")
+    kwargs.setdefault("measure_id", "resolution_rate")
+    kwargs.setdefault("unit_ids", None)
+    return topic_detail.detail(world["project"], world[name], window=WINDOW, **kwargs)
+
+
+def cell(result, cell_id):
+    return next(item for item in result["metrics"] if item["id"] == cell_id)
+
+
+def test_a_topic_page_reads_its_numbers(world):
+    result = detail(world)
+
+    row = result["topic"]
+    assert row["sessions"] == 6
+    assert row["users"] == 3
+    assert row["share"] == pytest.approx(6 / 16)
+    assert cell(result, "sessions")["value"] == 6
+    assert cell(result, "sessions")["previous"] == 4
+    assert cell(result, "sessions")["delta"] == pytest.approx(0.5)
+    assert cell(result, "measure")["value"] == pytest.approx(0.5)
+    assert cell(result, "measure")["previous"] == pytest.approx(0.75)
+    assert cell(result, "users")["value"] == 3
+    assert cell(result, "users")["previous"] == 3
+    assert cell(result, "escalated")["value"] == 1
+    assert cell(result, "escalated")["previous"] == 0
+    assert cell(result, "escalated")["delta"] == pytest.approx(1 / 6, abs=1e-4)
+    assert cell(result, "cost_per_session")["value"] == pytest.approx(0.3)
+    assert cell(result, "cost_per_session")["previous"] is None
+    assert result["measure_average"] == pytest.approx(9 / 16, abs=1e-4)
+    assert result["goal"] == pytest.approx(0.75)
+
+
+def test_a_topic_page_reads_its_signals_and_trend(world):
+    result = detail(world)
+
+    assert result["signals"]["reasked"] == {
+        "rate": pytest.approx(1 / 6, abs=1e-4),
+        "project_rate": pytest.approx(1 / 16, abs=1e-4),
+    }
+    assert result["signals"]["corrected"] == {"rate": 0.0, "project_rate": 0.0}
+    assert result["topic"]["silent_failure"] is False
+    assert [p["date"] for p in result["series"]] == DAYS
+    assert [p["sessions"] for p in result["series"]] == [
+        1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1,
+    ]  # fmt: skip
+    assert [p["measure"] for p in result["series"]] == [
+        0.0, None, None, 1.0, 1.0, 1.0, 0.0, 0.0, None, None, 0.0, 1.0, 1.0, 1.0,
+    ]  # fmt: skip
+
+
+def test_a_topic_page_reads_its_parts_and_the_other_lens(world):
+    result = detail(world)
+
+    (part,) = result["subtopics"]
+    assert part["name"] == "Partial refunds"
+    assert part["sessions"] == 2
+    assert part["outcomes"] == {
+        "resolved": 1,
+        "partial": 0,
+        "escalated": 0,
+        "unresolved": 1,
+        "unclear": 0,
+    }
+    assert part["measure"] == {"value": pytest.approx(0.5), "delta": None}
+    assert part["worse"] is False
+    (other,) = result["cross_lens"]
+    assert other["name"] == "Tool failed"
+    assert other["sessions"] == 2
+    assert other["share"] == pytest.approx(2 / 6, abs=1e-4)
+    assert other["usual_share"] == pytest.approx(3 / 16, abs=1e-4)
+    assert other["high"] is False
+
+
+def test_a_topic_page_with_a_mean_measure(world):
+    result = detail(world, measure_id="cost_per_session")
+
+    assert cell(result, "measure")["value"] == pytest.approx(0.3)
+    assert cell(result, "measure")["previous"] is None
+    (part,) = result["subtopics"]
+    assert part["measure"]["value"] == pytest.approx(0.3)
+
+
+# ── How often the facts are read, and the copies ────────────────────────────
+def fact_reads(queries) -> int:
+    return sum(
+        1
+        for query in queries.captured_queries
+        if "tracer_topic_session_fact" in query["sql"]
+    )
+
+
+def test_the_list_reads_the_facts_four_times_then_from_its_copy(world):
+    with CaptureQueriesContext(connection) as cold:
+        first = overview(world)
+    with CaptureQueriesContext(connection) as warm:
+        second = overview(world)
+
+    # The totals, this week's topics, this week's users, last week's topics
+    # and last week's total; the trend reads the assignments alone. Plus the
+    # newest read, which names the copy, and the measures' sample (kept 5
+    # minutes). It was 8: the count, the trend and this week's total each
+    # read them too. The users are a read of their own since a distinct
+    # count inside the topics' read sorted every joined row to disk.
+    assert fact_reads(cold) <= 7
+    assert fact_reads(warm) == 1
+    assert second == first
+
+
+def distinct_reads(queries) -> int:
+    """Reads of distinct users: a distinct count, or the users' read of its
+    own (each topic's distinct users, then counted)."""
+    return sum(
+        1
+        for query in queries.captured_queries
+        if "COUNT(DISTINCT" in query["sql"] or "SELECT DISTINCT" in query["sql"]
+    )
+
+
+def test_the_users_read_counts_each_topics_users_once(world):
+    from tracer.services.topics import store
+
+    project = world["project"]
+    qs = store.assignments(project, "want", window=WINDOW)
+    with CaptureQueriesContext(connection) as read:
+        users = analytics._users_by_topic(qs, project, WINDOW)
+
+    assert distinct_reads(read) == 1
+    refunds = Topic.objects.get(project=project, name="Refunds")
+    # u1 twice, u2, u3 and two without a user: three users.
+    assert users[refunds.id] == 3
+
+
+def test_a_new_order_is_read_from_the_copy(world):
+    overview(world)
+    with CaptureQueriesContext(connection) as warm:
+        result = overview(world, sort="name")
+
+    assert fact_reads(warm) == 1
+    assert [row["name"] for row in result["topics"]] == [
+        "Billing",
+        "New thing",
+        "Refunds",
+    ]
+    assert [row["name"] for row in overview(world, sort="sessions")["topics"]] == [
+        "Refunds",
+        "Billing",
+        "New thing",
+    ]
+
+
+def test_a_switch_between_outcome_rates_reads_nothing_new(world):
+    first = by_name(overview(world))
+    with CaptureQueriesContext(connection) as switched:
+        result = overview(world, measure="escalation_rate")
+    rows = by_name(result)
+
+    # Only the newest read (which names the copy) and the measures' sample:
+    # the counts every outcome rate is read off are already kept.
+    assert fact_reads(switched) <= 2
+    assert distinct_reads(switched) == 0
+    assert {name: row["users"] for name, row in rows.items()} == {
+        name: row["users"] for name, row in first.items()
+    }
+    # Refunds: 1 of 6 escalated this week, 0 of 4 the week before.
+    assert rows["Refunds"]["measure"]["value"] == pytest.approx(1 / 6)
+    assert rows["Refunds"]["measure"]["previous"] == pytest.approx(0.0)
+    # The totals: 2 escalated of 16 (Refunds, Old billing), 0 of 7 before.
+    assert result["totals"]["measure"]["value"] == pytest.approx(2 / 16)
+    assert result["totals"]["measure"]["previous"] == pytest.approx(0.0)
+
+
+def test_a_derived_rate_reads_as_the_measures_own_aggregates_do(world):
+    # The same numbers as a read of the measure's own aggregates, for a
+    # topic and for the window's units.
+    project, refunds = world["project"], world["refunds"]
+    asg = store.assignments(project, "want", window=WINDOW).filter(topic_id=refunds.id)
+    facts = store.facts(project, unit="sessions", window=WINDOW)
+    for measure in ("resolution_rate", "ended_badly", "signal_reasked"):
+        groups = analytics.topic_aggregates(
+            project, "want", window=WINDOW, unit_ids=None, measure_id=measure
+        )
+        own = asg.order_by().aggregate(**measures.aggregates(measure, "fact__"))
+        assert groups[str(refunds.id)]["value"] == pytest.approx(
+            measures.from_aggregates(measure, own)
+        )
+        assert analytics.measure_over(facts, measure) == pytest.approx(
+            measures.value(measure, facts)
+        )
+
+
+def test_a_prefetch_runs_every_read_and_survives_a_failed_one(world):
+    ran = []
+
+    def boom():
+        ran.append("boom")
+        raise RuntimeError("down")
+
+    # In a transaction (as here) the reads run one after another; a failed
+    # one is only logged, and the caller reads it again by itself.
+    analytics.prefetch([lambda: ran.append("a"), boom, lambda: ran.append("b")])
+    assert ran == ["a", "boom", "b"]
+
+
+def test_the_first_read_is_the_same_after_a_prefetch(world):
+    # The prefetch fills the copies the overview then reads: the numbers are
+    # the ones a read with nothing kept gives.
+    first = overview(world)
+    cache.clear()
+    project = world["project"]
+    analytics.prefetch(
+        [
+            lambda: analytics.shared_users(
+                project,
+                "want",
+                window=WINDOW,
+                unit_ids=None,
+                stamp=analytics.data_stamp(
+                    analytics._latest_read(project),
+                    analytics._taxonomy_version(project, "want"),
+                    analytics.topics_stamp(project, "want"),
+                ),
+            )
+        ]
+    )
+    assert overview(world) == first
+
+
+def test_which_rates_are_read_off_the_shared_counts():
+    assert analytics.derived_parts("resolution_rate") == ("o_resolved",)
+    assert analytics.derived_parts("ended_badly") == ("o_escalated", "o_unresolved")
+    assert analytics.derived_parts("signal_reasked") == ("s_reasked",)
+    for measure in ("cost_per_session", "latency_p95", "error_share", None):
+        assert analytics.derived_parts(measure) is None
+
+
+def test_the_change_cards_reuse_the_lists_grouped_reads(world):
+    overview(world)
+    with CaptureQueriesContext(connection) as cards:
+        changes.cards(
+            world["project"],
+            "want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            filters=[],
+        )
+
+    # The cards read their own extras, but not this week's users again.
+    assert distinct_reads(cards) == 0
+
+
+def test_falls_shorts_peaks_read_what_users_want_from_its_copy(world, monkeypatch):
+    project = world["project"]
+    # A falls-short unit in a want topic, so the peaks read both groupings.
+    fact(
+        project,
+        world["refunds"],
+        at(hours=4),
+        outcome="unresolved",
+        short=world["tool"],
+        lens_readings={"short": {"answer": "tool failed", "label": "Tool failed"}},
+    )
+    overview(world)
+    computed = []
+    real = analytics.shared_read
+
+    def spy(kind, project, lens, payload, compute, *, stamp):
+        def counted():
+            computed.append((kind, lens))
+            return compute()
+
+        return real(kind, project, lens, payload, counted, stamp=stamp)
+
+    monkeypatch.setattr(analytics, "shared_read", spy)
+    crosses = []
+    real_cross = changes._cross
+    monkeypatch.setattr(
+        changes, "_cross", lambda *a: crosses.append(a) or real_cross(*a)
+    )
+    changes.cards(
+        project,
+        "short",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="ended_badly",
+        unit_ids=None,
+        filters=[],
+    )
+
+    # The want topics' counts are the want list's own read, from its copy.
+    assert ("rows", "want") not in computed
+    assert len(crosses) <= 1
+
+
+def test_a_read_already_running_is_waited_for(world, monkeypatch):
+    project = world["project"]
+    stamp = "stamp"
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return {"n": 1}
+
+    # Another request holds the read; its copy lands while this one waits.
+    raw = analytics.json.dumps(
+        {"payload": {"a": 1}, "stamp": stamp}, sort_keys=True, default=str
+    )
+    digest = analytics.hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    key = f"{analytics.SHARED_CACHE_PREFIX}:rows:{project.pk}:want:{digest}"
+    cache.add(f"{key}:running", 1, 60)
+
+    def land(_seconds):
+        cache.set(key, {"value": {"n": 2}}, 60)
+
+    monkeypatch.setattr(analytics.time, "sleep", land)
+    found = analytics.shared_read(
+        "rows", project, "want", {"a": 1}, compute, stamp=stamp
+    )
+
+    assert found == {"n": 2}
+    assert calls == []
+
+
+def test_a_read_whose_runner_never_lands_is_read_here(world, monkeypatch):
+    project = world["project"]
+    monkeypatch.setattr(analytics, "SHARED_WAIT_S", 0.01)
+    raw = analytics.json.dumps(
+        {"payload": {"b": 1}, "stamp": "s"}, sort_keys=True, default=str
+    )
+    digest = analytics.hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    cache.add(
+        f"{analytics.SHARED_CACHE_PREFIX}:rows:{project.pk}:want:{digest}:running",
+        1,
+        60,
+    )
+
+    found = analytics.shared_read(
+        "rows", project, "want", {"b": 1}, lambda: {"n": 3}, stamp="s"
+    )
+
+    assert found == {"n": 3}
+    # And it is kept for the next read.
+    assert analytics.shared_read(
+        "rows", project, "want", {"b": 1}, lambda: {"n": 4}, stamp="s"
+    ) == {"n": 3}
+
+
+def test_a_new_name_is_read_again_at_once(world):
+    overview(world)
+    Topic.objects.filter(pk=world["refunds"].pk).update(name="Refund requests")
+
+    assert "Refund requests" in by_name(overview(world))
+
+
+def test_what_changed_is_read_from_its_copy(world):
+    def read():
+        return changes.cards(
+            world["project"],
+            "want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            filters=[],
+        )
+
+    first = read()
+    with CaptureQueriesContext(connection) as warm:
+        second = read()
+
+    assert fact_reads(warm) == 1
+    assert second == first
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_topic_page_read_at_once_is_the_page_read_in_turn(world, monkeypatch):
+    # Outside a transaction the page's parts are read at once, each in its
+    # own thread and connection; one after another, they give the same page.
+    at_once = detail(world)
+    falls_short = detail(world, name="tool", measure_id="ended_badly")
+    cache.clear()
+    monkeypatch.setattr(
+        analytics, "prefetch", lambda calls, **kwargs: [c() for c in calls]
+    )
+    assert detail(world) == at_once
+    assert detail(world, name="tool", measure_id="ended_badly") == falls_short
+
+
+def test_two_pages_read_the_same_part_without_waiting_for_each_other():
+    """Python 3.11's cached_property locks a part for every page at once,
+    so a second person's page waited for the first's read. Each page now
+    locks its own: both pages are inside the same part at the same time."""
+    import threading
+
+    both_inside = threading.Barrier(2, timeout=5)
+    errors: list = []
+
+    class Page:
+        @topic_detail._read_once
+        def part(self):
+            both_inside.wait()
+            return id(self)
+
+    pages = [Page(), Page()]
+
+    def read(page):
+        try:
+            assert page.part == id(page)
+        except Exception as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=read, args=(page,)) for page in pages]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert errors == []
+
+
+def test_a_part_one_page_asks_for_twice_at_once_is_read_once():
+    import threading
+    import time
+
+    reads: list = []
+
+    class Page:
+        @topic_detail._read_once
+        def part(self):
+            reads.append(1)
+            time.sleep(0.1)
+            return 42
+
+    page = Page()
+    seen: list = []
+    threads = [
+        threading.Thread(target=lambda: seen.append(page.part)) for _ in range(4)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert reads == [1]
+    assert seen == [42, 42, 42, 42]
+
+
+def test_a_page_missing_a_part_is_not_kept(world, monkeypatch):
+    """A part that fails reads as empty so the page still shows, but the
+    page is not kept without it: the next read tries the part again."""
+    calls: list = []
+
+    def cross_lens(ctx):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("down")
+        return [{"read": "again"}]
+
+    monkeypatch.setattr(topic_detail, "_cross_lens", cross_lens)
+    first = detail(world)
+    second = detail(world)
+
+    assert first["cross_lens"] == []
+    assert second["cross_lens"] == [{"read": "again"}]
+    assert len(calls) == 2
+    # Every other part is read as before.
+    assert first["topic"]["sessions"] == second["topic"]["sessions"] == 6
+    # A whole page is kept: the next read comes from its copy.
+    third = detail(world)
+    assert third["cross_lens"] == [{"read": "again"}]
+    assert len(calls) == 2
+
+
+def test_a_topics_read_starts_the_scipy_import_beside_it(world, monkeypatch):
+    from tracer.services.topics import stats
+
+    started: list = []
+    monkeypatch.setattr(stats, "warm", lambda: started.append(True))
+    overview(world)
+    assert started == [True]
+    detail(world)
+    assert started == [True, True]
+
+
+def test_a_topic_page_is_read_from_its_copy(world):
+    first = detail(world)
+    with CaptureQueriesContext(connection) as warm:
+        second = detail(world)
+
+    assert fact_reads(warm) <= 1
+    assert second == first

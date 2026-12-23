@@ -34,6 +34,7 @@ func TestFastJSONBundleAndTruthParityWithStdlib(t *testing.T) {
 		} `json:"apps"`
 		Providers []struct {
 			App       string `json:"app"`
+			ID        string `json:"id"`
 			Kind      string `json:"kind"`
 			Lifecycle struct {
 				Status string `json:"status"`
@@ -96,7 +97,7 @@ func TestFastJSONBundleAndTruthParityWithStdlib(t *testing.T) {
 		if p.Kind == "rest" && p.Lifecycle.Status != "sunset" {
 			authServed := p.Auth.Kind == "api_key" || p.Auth.Kind == "oauth2" || p.Auth.Kind == "managed_vendor" || p.Auth.Kind == "none"
 			originClean := true
-			hasBadSpec := manifest.IsLikelyHTMLDocsURL(p.Upstream.Spec.URL)
+			hasBadSpec := manifest.HasDisallowedHTMLDocsSpecURL(p.App, p.ID, p.Upstream.Spec.URL)
 			hasDoubled := false
 			for _, item := range p.Tools.Items {
 				if item.InputSchema.Origin != "" && !provHasHostSelector && isDemoOrPlaceholderHost(item.InputSchema.Origin) {

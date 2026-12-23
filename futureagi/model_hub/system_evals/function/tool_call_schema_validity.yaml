@@ -1,0 +1,95 @@
+eval_id: 304
+name: tool_call_schema_validity
+display_name: "Tool Call Schema Validity"
+description: Validates tool call argument payloads against their declared JSON Schemas.
+criteria: Measures the fraction of tool calls whose arguments satisfy the corresponding JSON Schema.
+eval_tags:
+- Agent
+- Tool Use
+- Format
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 1.0
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config:
+    schemas: {}
+  config_params_desc:
+    output: JSON list of tool calls ({name, arguments}) or single tool call dict.
+    schemas: Mapping of tool_name -> JSON Schema object (or passed via expected).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import jsonschema
+
+        def _parse_json(raw, label):
+            if isinstance(raw, str):
+                text = raw.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse {label} JSON: {exc}") from exc
+            return raw
+
+        calls = _parse_json(kwargs.get("tool_calls", output), "tool_calls")
+        if isinstance(calls, dict):
+            calls = [calls]
+        if not isinstance(calls, list) or not calls:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no tool calls provided",
+            }
+
+        schemas = _parse_json(kwargs.get("schemas") or expected, "schemas")
+        if not isinstance(schemas, dict) or not schemas:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no tool schemas provided",
+            }
+
+        valid = 0
+        checked = 0
+        errors = []
+        for idx, call in enumerate(calls):
+            if not isinstance(call, dict):
+                continue
+            name = call.get("name")
+            if not isinstance(name, str) or name not in schemas:
+                continue
+            checked += 1
+            args = call.get("arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    errors.append(f"#{idx}({name}): invalid JSON args ({exc})")
+                    continue
+            try:
+                jsonschema.validate(instance=args, schema=schemas[name])
+                valid += 1
+            except jsonschema.ValidationError as exc:
+                errors.append(f"#{idx}({name}): {exc.message}")
+
+        if checked == 0:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no tool calls matched declared schemas",
+            }
+
+        rate = valid / checked
+        detail = f"; errors: {'; '.join(errors[:3])}" if errors else ""
+        return {
+            "score": round(rate, 4),
+            "reason": f"Tool schema validity: {valid}/{checked} ({rate:.1%}){detail}",
+        }

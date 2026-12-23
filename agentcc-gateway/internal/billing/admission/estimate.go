@@ -26,8 +26,14 @@ type Estimate struct {
 // Token-only endpoint selection, arithmetic and rounding remain billing's
 // existing HighestCard/EstimateWorstCaseMicros path.
 func WorstCase(rc *models.RequestContext, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
+	return WorstCaseOf(rc, rc.Request, providerID, model, prices, markupBps, defaultMaxOut)
+}
+
+// WorstCaseOf is WorstCase for req in place of rc.Request: the chat shape of a
+// request that reaches its provider in another format, whose rc.Request is nil.
+func WorstCaseOf(rc *models.RequestContext, req *models.ChatCompletionRequest, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
 	if card := rc.Billing.ReservePrice; card != nil && card.Inclusive != nil {
-		return inclusiveEstimate(rc, model, card)
+		return inclusiveEstimate(rc, req, model, card)
 	}
 	if set := rc.Billing.EndpointSet; len(set) > 0 {
 		hasInclusive := false
@@ -35,7 +41,7 @@ func WorstCase(rc *models.RequestContext, providerID, model string, prices model
 			hasInclusive = hasInclusive || ref.Price.Inclusive != nil
 		}
 		if !hasInclusive {
-			card, micros, ok := billing.HighestCard(set, rc.Request, markupBps, defaultMaxOut)
+			card, micros, ok := billing.HighestCard(set, req, markupBps, defaultMaxOut)
 			if !ok {
 				return Estimate{}
 			}
@@ -43,7 +49,7 @@ func WorstCase(rc *models.RequestContext, providerID, model string, prices model
 		}
 		var best Estimate
 		for i, ref := range set {
-			e := cardEstimate(rc, model, &ref.Price, markupBps, defaultMaxOut)
+			e := cardEstimate(rc, req, model, &ref.Price, markupBps, defaultMaxOut)
 			if !e.Priced {
 				return Estimate{}
 			}
@@ -54,11 +60,11 @@ func WorstCase(rc *models.RequestContext, providerID, model string, prices model
 		return best
 	}
 	if card := rc.Billing.ReservePrice; card != nil {
-		return cardEstimate(rc, model, card, markupBps, defaultMaxOut)
+		return cardEstimate(rc, req, model, card, markupBps, defaultMaxOut)
 	}
 	if prices != nil {
 		if card, ok := prices(providerID, model, rc.Billing.EndpointID); ok && card.Billable() {
-			e := cardEstimate(rc, model, &card, markupBps, defaultMaxOut)
+			e := cardEstimate(rc, req, model, &card, markupBps, defaultMaxOut)
 			if card.Inclusive == nil {
 				// The old model-lookup token path did not pin a reserve card.
 				e.Card = nil
@@ -69,22 +75,22 @@ func WorstCase(rc *models.RequestContext, providerID, model string, prices model
 	return Estimate{Unpriced: true}
 }
 
-func cardEstimate(rc *models.RequestContext, model string, card *models.PriceCard, markupBps, defaultMaxOut int) Estimate {
+func cardEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, model string, card *models.PriceCard, markupBps, defaultMaxOut int) Estimate {
 	if card.Inclusive != nil {
-		return inclusiveEstimate(rc, model, card)
+		return inclusiveEstimate(rc, req, model, card)
 	}
-	return Estimate{Micros: billing.EstimateWorstCaseMicros(rc.Request, *card, markupBps, defaultMaxOut), Priced: card.Billable(), Card: card}
+	return Estimate{Micros: billing.EstimateWorstCaseMicros(req, *card, markupBps, defaultMaxOut), Priced: card.Billable(), Card: card}
 }
 
-func inclusiveEstimate(rc *models.RequestContext, model string, card *models.PriceCard) Estimate {
+func inclusiveEstimate(rc *models.RequestContext, req *models.ChatCompletionRequest, model string, card *models.PriceCard) Estimate {
 	e := Estimate{Card: card, Inclusive: true}
-	if rc.Request == nil {
+	if req == nil {
 		return e
 	}
-	hop := *rc.Request
+	hop := *req
 	hop.Model = model
 	hop.Extra = map[string]json.RawMessage{}
-	for k, v := range rc.Request.Extra {
+	for k, v := range req.Extra {
 		hop.Extra[k] = append(json.RawMessage(nil), v...)
 	}
 	if injected := rc.Metadata["upstream_provider_object"]; injected != "" && rc.Billing.UpstreamUser != "" {
@@ -100,7 +106,7 @@ func inclusiveEstimate(rc *models.RequestContext, model string, card *models.Pri
 	// even when a token hop stripped or overwrote those caller extensions.
 	original := rc.Billing.AdmissionExtra
 	if !rc.Billing.AdmissionCaptured {
-		original = rc.Request.Extra
+		original = req.Extra
 	}
 	for k, v := range original {
 		hop.Extra[k] = append(json.RawMessage(nil), v...)

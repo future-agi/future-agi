@@ -1,0 +1,142 @@
+eval_id: 255
+name: mean_opinion_score
+display_name: "Mean Opinion Score"
+description: Computes normalized Mean Opinion Score (MOS) in [0, 1] from raw 1-5 MOS ratings or a predictive MOS audio model.
+criteria: Measures perceived TTS speech naturalness normalized from the 1-5 MOS scale to [0, 1].
+eval_tags:
+- Voice
+- Audio
+- Hybrid
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.6
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Audio path, JSON dict with mos/mos_scores (1-5 scale), or precomputed normalized mos_score.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _finite(val):
+            if isinstance(val, bool) or val is None:
+                return None
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                return None
+            return num if math.isfinite(num) else None
+
+        def _clamp01(val):
+            num = _finite(val)
+            if num is None:
+                return None
+            return max(0.0, min(1.0, num))
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if text.startswith("{") or text.startswith("["):
+                    try:
+                        return json.loads(text)
+                    except (json.JSONDecodeError, ValueError):
+                        return val
+            return val
+
+        def _normalize_mos(raw_mos):
+            # Map standard 1.0..5.0 MOS scale linearly into [0.0, 1.0].
+            num = _finite(raw_mos)
+            if num is None:
+                return None
+            clamped = max(1.0, min(5.0, num))
+            return (clamped - 1.0) / 4.0
+
+        payload = _load_json(output)
+        raw_mos = _finite(kwargs.get("mos"))
+        if raw_mos is None and isinstance(payload, dict):
+            raw_mos = _finite(
+                payload.get("mos")
+                if payload.get("mos") is not None
+                else payload.get("mean_opinion_score")
+            )
+        if raw_mos is not None:
+            norm = _normalize_mos(raw_mos)
+            score = round(norm, 4)
+            return {
+                "score": score,
+                "reason": f"MOS: {raw_mos:.2f}/5.0 (normalized {score:.4f})",
+            }
+
+        ratings = kwargs.get("mos_scores")
+        if ratings is None and isinstance(payload, dict):
+            ratings = payload.get("mos_scores") or payload.get("ratings")
+        if ratings is None and isinstance(payload, list):
+            ratings = payload
+        if isinstance(ratings, list) and ratings:
+            nums = [n for n in (_finite(r) for r in ratings) if n is not None]
+            if nums:
+                mean_mos = sum(nums) / len(nums)
+                score = round(_normalize_mos(mean_mos), 4)
+                return {
+                    "score": score,
+                    "reason": (
+                        f"MOS: {mean_mos:.2f}/5.0 across {len(nums)} ratings "
+                        f"(normalized {score:.4f})"
+                    ),
+                }
+
+        audio_path = kwargs.get("audio_path")
+        if not audio_path and isinstance(payload, dict):
+            audio_path = payload.get("audio_path")
+        if not audio_path and isinstance(output, str) and output.strip():
+            audio_path = output.strip()
+
+        if not audio_path:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): audio_path or MOS rating data is required",
+            }
+
+        try:
+            from fi.evals.local.voice.mos import compute_mos
+        except ImportError:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": (
+                    "Skipped (N/A): local voice MOS model package is not installed "
+                    "and no MOS ratings were provided"
+                ),
+            }
+
+        res = compute_mos(audio_path=str(audio_path))
+        norm = None
+        display_mos = None
+        if hasattr(res, "normalized_score"):
+            norm = _clamp01(res.normalized_score)
+            display_mos = _finite(getattr(res, "mos", None))
+        if norm is None:
+            raw_val = res.mos if hasattr(res, "mos") else res
+            display_mos = _finite(raw_val)
+            norm = _normalize_mos(raw_val)
+        if norm is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): MOS model returned a non-finite score",
+            }
+        score = round(norm, 4)
+        mos_label = f"{display_mos:.2f}/5.0" if display_mos is not None else "n/a"
+        return {
+            "score": score,
+            "reason": f"MOS: {mos_label} (normalized {score:.4f})",
+        }

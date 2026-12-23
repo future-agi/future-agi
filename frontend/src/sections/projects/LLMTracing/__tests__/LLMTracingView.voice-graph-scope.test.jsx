@@ -3,7 +3,10 @@ import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import axios from "src/utils/axios";
+import { useTopicFilterMeta } from "src/sections/topics/explore/topicFilterStore";
 import LLMTracingView from "../LLMTracingView";
+
+const TOPIC_ID = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
 
 // The Voice screen's chart and grid must count one population. The grid reads
 // list_voice_calls (voice calls only); the chart reads the trace graph, which
@@ -144,6 +147,12 @@ vi.mock("../SpanGrid", async () => {
   return { default: ReactModule.forwardRef((_props, _ref) => null) };
 });
 
+// The bar over a list opened from a topic reads the router, which this
+// harness does not mount.
+vi.mock("src/sections/topics/explore/TopicFilterBar", () => ({
+  default: () => null,
+}));
+
 vi.mock("src/sections/agents/CallLogs/CallLogsGrid", async () => {
   const ReactModule = await import("react");
   return {
@@ -275,6 +284,11 @@ const renderView = (viewProps = {}) => {
   );
 };
 
+// The Voice list's primary call grid (the compare grid beside it has no
+// selection), as last rendered.
+const primaryCallGrid = () =>
+  harness.callLogsGridProps.filter((props) => props.onSelectionMeta).at(-1);
+
 const lastPrimaryGraphProps = async () => {
   await waitFor(() =>
     expect(harness.primaryGraphProps.length).toBeGreaterThan(0),
@@ -342,6 +356,54 @@ describe("LLMTracingView graph population", () => {
     const props = await lastPrimaryGraphProps();
     expect(props.observeType).toBe("voice");
     expect(props.removeSimulationCalls).toBe(false);
+  });
+
+  // "Open all 324 in Trace" on a voice topic: the call list holds the
+  // topic's calls, and the server's count of them heads the list.
+  it("narrows the Voice list to the topic it was opened from", async () => {
+    harness.projectDetail = { source: "simulator" };
+    const topic = `want:${TOPIC_ID}`;
+    window.history.replaceState({}, "", `/?topic=${topic}`);
+    try {
+      renderView();
+      await waitFor(() => expect(primaryCallGrid()?.params?.topic).toBe(topic));
+      // The compare grid lists the same topic's calls.
+      expect(harness.callLogsGridProps.at(-1).params.topic).toBe(topic);
+      const grid = primaryCallGrid();
+      act(() =>
+        grid.onPageLoaded({
+          count: 324,
+          count_is_lower_bound: false,
+          results: [],
+          metadata: {
+            topic_filter: {
+              topic_id: TOPIC_ID,
+              lens: "want",
+              name: "Reschedule",
+              matched: 324,
+            },
+          },
+        }),
+      );
+      expect(useTopicFilterMeta.getState().traces).toMatchObject({
+        name: "Reschedule",
+        matched: 324,
+        listed: 324,
+      });
+    } finally {
+      window.history.replaceState({}, "", "/");
+      useTopicFilterMeta.setState({ traces: null });
+    }
+  });
+
+  it("lists every call when not opened from a topic", async () => {
+    harness.projectDetail = { source: "simulator" };
+    renderView();
+
+    await waitFor(() => expect(primaryCallGrid()).toBeDefined());
+    const grid = primaryCallGrid();
+    expect(grid.params).not.toHaveProperty("topic");
+    expect(grid.onPageLoaded).toBeUndefined();
   });
 });
 

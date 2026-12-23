@@ -128,29 +128,45 @@ def test_compare_previous_30_days_on_30_days(observe_project):
     assert result["end"] == month[0]
 
 
-# The compare is always as long as the window, so a count is never set
-# against a span of another length (one day against seven read as -84%).
-@pytest.mark.parametrize(
-    "compare,days,label",
-    [("prev7", 7, "Same day last week"), ("prev30", 30, "Same day, 30 days before")],
-)
-def test_compare_on_a_day_is_the_same_day_earlier(
-    observe_project, compare, days, label
-):
+# On prev7 a day is set against one day, so a count is never set against a
+# span of another length (one day against seven read as -84%).
+def test_compare_on_a_day_is_the_same_day_last_week(observe_project):
     day = (NOW - timedelta(hours=24), NOW)
-    result = analytics.compare_window(observe_project, day, compare)
-    assert result["mode"] == compare
-    assert result["label"] == label
-    assert result["start"] == day[0] - timedelta(days=days)
-    assert result["end"] == day[1] - timedelta(days=days)
-    assert result["end"] - result["start"] == day[1] - day[0]
+    result = analytics.compare_window(observe_project, day, "prev7")
+    assert result["mode"] == "prev7"
+    assert result["label"] == "Same day last week"
+    assert result["start"] == day[0] - timedelta(days=7)
+    assert result["end"] == day[1] - timedelta(days=7)
+    assert result["scale"] == 1.0
 
 
-def test_compare_previous_30_days_on_a_week_is_a_week(observe_project):
-    result = analytics.compare_window(observe_project, WINDOW, "prev30")
-    assert result["label"] == "Same week, 30 days before"
-    assert result["start"] == WINDOW[0] - timedelta(days=30)
-    assert result["end"] == WINDOW[1] - timedelta(days=30)
+# Previous 30 days is the 30 days before the window (the design's Compare);
+# its counts are set against the window's through ``scale``.
+@pytest.mark.parametrize("window_days", [1, 7])
+def test_compare_previous_30_days_is_the_30_days_before(observe_project, window_days):
+    window = (NOW - timedelta(days=window_days), NOW)
+    result = analytics.compare_window(observe_project, window, "prev30")
+    assert result["label"] == "Previous 30 days"
+    assert result["start"] == window[0] - timedelta(days=30)
+    assert result["end"] == window[0]
+    assert result["scale"] == pytest.approx(window_days / 30)
+    assert analytics.count_scale(result) == pytest.approx(window_days / 30)
+    assert analytics.count_scale(None) == 1.0
+
+
+def test_grew_is_read_per_day_against_a_longer_compare(observe_project):
+    live(observe_project)
+    owner = topic(observe_project, "Refunds", first_seen_at=NOW - timedelta(days=60))
+    # 40 this week; 121 over the 30 days before: 28 a week, so +42%: grew.
+    many(observe_project, owner, 40, 40)
+    many(observe_project, owner, 120, 120, started_at=NOW - timedelta(days=20))
+    # The 30 days hold data from their first day: a full baseline, scaled by
+    # its 30 days (one that held fewer days is scaled by those instead).
+    fact(observe_project, owner, started_at=NOW - timedelta(days=36, hours=12))
+    rows = rows_by_id(observe_project, compare="prev30")
+    assert "grew" in rows[str(owner.id)]["chips"]
+    # Set against the 30 days' raw count it would have read as fewer.
+    assert "fewer" not in rows[str(owner.id)]["chips"]
 
 
 def test_compare_previous_7_days_on_30_days_never_overlaps(observe_project):
@@ -199,6 +215,122 @@ def test_compare_a_release_older_than_30_days(observe_project):
 
 
 # ── TopicRows ───────────────────────────────────────────────────────────────
+def test_rows_carry_the_description_and_when_first_seen(observe_project):
+    live(observe_project)
+    seen = NOW - timedelta(days=3)
+    refunds = topic(
+        observe_project,
+        "Refunds",
+        description="Where a refund is",
+        first_seen_at=seen,
+    )
+    login = topic(observe_project, "Login")
+    many(observe_project, refunds, 4, 2)
+    many(observe_project, login, 4, 2)
+
+    rows = rows_by_id(observe_project)
+
+    assert rows[str(refunds.id)]["description"] == "Where a refund is"
+    assert rows[str(refunds.id)]["first_seen_at"].startswith(seen.date().isoformat())
+    assert rows[str(login.id)]["description"] == ""
+    # The list's trend counts sessions a day alone: no measure a day.
+    assert rows[str(refunds.id)]["measure_daily"] == []
+
+    # Over time asks for the measure a day beside the sparkline's sessions,
+    # on the same days.
+    rows = rows_by_id(observe_project, _context={"daily_measure": True})
+    daily = rows[str(refunds.id)]["measure_daily"]
+    spark = rows[str(refunds.id)]["sparkline"]
+    assert [p["date"] for p in daily] == [p["date"] for p in spark]
+    read = [p["value"] for p in daily if p["value"] is not None]
+    assert read and read[-1] == pytest.approx(0.5)
+
+
+def test_over_time_rows_name_only_the_release_each_topic_is_worse_on(
+    observe_project, monkeypatch
+):
+    from tracer.services.topics import release_attribution
+
+    shipped = NOW - timedelta(days=8)
+    asked = {}
+
+    def attribute_many(project, lens, topic_ids, *, window, measure_id):
+        asked.update(ids=list(topic_ids), window=window, measure=measure_id)
+        release = {"id": "m1", "name": "Prompt v2.4", "at": shipped}
+        return {
+            "refunds": [{**release, "attributed": True, "rule": "rate_gap"}],
+            "track": [{**release, "attributed": False, "rule": None}],
+        }
+
+    monkeypatch.setattr(release_attribution, "attribute_many", attribute_many)
+    rows = [
+        {"id": "track", "measure": {"delta": 0.01}},
+        {"id": "new", "measure": {"delta": None}},
+        {"id": "refunds", "measure": {"delta": -0.31}},
+    ]
+    analytics._row_releases(
+        observe_project, "want", rows, end=NOW, measure_id="resolution_rate"
+    )
+    # The rule is read worst-moving first, over the 14 days the cards draw.
+    assert asked["ids"] == ["refunds", "track", "new"]
+    assert asked["window"] == (NOW - timedelta(days=14), NOW)
+    assert asked["measure"] == "resolution_rate"
+    by_id = {row["id"]: row["release"] for row in rows}
+    assert by_id["refunds"] == {
+        "id": "m1",
+        "name": "Prompt v2.4",
+        "at": shipped.isoformat(),
+    }
+    # A steady topic, and one the rule was not read for, name none.
+    assert by_id["track"] is None and by_id["new"] is None
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("read failed")
+
+    monkeypatch.setattr(release_attribution, "attribute_many", broken)
+    rows = [{"id": "refunds", "measure": {"delta": -0.31}}]
+    analytics._row_releases(
+        observe_project, "want", rows, end=NOW, measure_id="resolution_rate"
+    )
+    assert rows[0]["release"] is None
+
+
+def test_over_time_rows_with_nothing_before_are_read_by_their_drawn_change(
+    observe_project, monkeypatch
+):
+    # Past 14D on two weeks of data: no row has a change against the period
+    # before, so the topic whose drawn line fell is read first (it named no
+    # release at 14D before, the rule's read stopping at the first rows).
+    from tracer.services.topics import release_attribution
+
+    asked = {}
+
+    def attribute_many(project, lens, topic_ids, *, window, measure_id):
+        asked.update(ids=list(topic_ids))
+        return {}
+
+    monkeypatch.setattr(release_attribution, "attribute_many", attribute_many)
+
+    def drawn(first, last):
+        return [{"date": f"d{i}", "value": first} for i in range(7)] + [
+            {"date": f"d{7 + i}", "value": last} for i in range(7)
+        ]
+
+    rows = [
+        {"id": "track", "measure": {"delta": None}, "measure_daily": drawn(0.9, 0.9)},
+        {"id": "blank", "measure": {"delta": None}, "measure_daily": []},
+        {
+            "id": "refunds",
+            "measure": {"delta": None},
+            "measure_daily": drawn(0.92, 0.6),
+        },
+    ]
+    analytics._row_releases(
+        observe_project, "want", rows, end=NOW, measure_id="resolution_rate"
+    )
+    assert asked["ids"] == ["refunds", "track", "blank"]
+
+
 def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refunds")
@@ -274,6 +406,57 @@ def test_a_sorting_topic_shows_sorting_first(observe_project):
     assert row["sorting"] == {"done": 10, "total": 40, "pct": 0.25}
 
 
+def test_a_split_topic_keeps_its_count_until_its_parts_finish(observe_project):
+    """topic.js:854-874: "the original stays until they finish". Its units
+    sort into the parts at once; meanwhile it reads the count it had, not 0
+    beside them. Once it is no longer sorting, it reads its own again."""
+    live(observe_project)
+    started = {"done": 0, "total": 40, "started_at": NOW.isoformat()}
+    late = topic(observe_project, "Refund late", sort_progress=started)
+    lost = topic(observe_project, "Refund lost", sort_progress=started)
+    source = topic(
+        observe_project,
+        "Refund status",
+        sort_progress=started,
+        origin_ref={"split_into": [str(late.id), str(lost.id)]},
+    )
+    many(observe_project, late, 6, 3)
+    many(observe_project, lost, 4, 4)
+    many(observe_project, source, 1, 1)
+
+    rows = rows_by_id(observe_project, compare="none")
+
+    assert rows[str(source.id)]["sessions"] == 11
+    assert rows[str(late.id)]["sessions"] == 6
+    source.sort_progress = {**started, "finished_at": NOW.isoformat()}
+    source.save(update_fields=["sort_progress"])
+    assert rows_by_id(observe_project, compare="none")[str(source.id)]["sessions"] == 1
+
+
+def test_a_topic_nothing_could_seed_says_so(observe_project):
+    """Add topic by name alone on a deployment whose sessions can't be
+    compared with words: the re-sort finishes it with no_seed, and its row
+    says it couldn't sort rather than reading as an empty topic."""
+    live(observe_project)
+    done = {
+        "done": 0,
+        "total": 40,
+        "started_at": NOW.isoformat(),
+        "finished_at": NOW.isoformat(),
+        "error": "no_seed",
+    }
+    added = topic(
+        observe_project, "Flaky test retry", origin="user", sort_progress=done
+    )
+    found = topic(observe_project, "Orders", sort_progress=done)
+    many(observe_project, found, 5, 5)
+    rows = rows_by_id(observe_project, compare="none")
+    assert rows[str(added.id)]["chips"][0] == "unsorted"
+    assert rows[str(added.id)]["sorting"] is None
+    # A topic the pipeline found holds its sessions: no such chip.
+    assert "unsorted" not in rows[str(found.id)]["chips"]
+
+
 def test_a_silent_failure_chip(observe_project):
     live(observe_project)
     quiet = topic(observe_project, "Order status")
@@ -297,6 +480,12 @@ def test_a_silent_failure_chip(observe_project):
     rows = rows_by_id(observe_project, compare="none")
     assert "silent_failure" in rows[str(quiet.id)]["chips"]
     assert "silent_failure" not in rows[str(loud.id)]["chips"]
+    # The chip's signal and its rates, so its tooltip can name them.
+    silent = rows[str(quiet.id)]["silent"]
+    assert silent["signal"] == "reasked"
+    assert silent["rate"] == pytest.approx(1.0)
+    assert silent["project_rate"] < 0.5
+    assert rows[str(loud.id)]["silent"] is None
 
 
 def test_a_day_is_not_fewer_against_a_whole_week(observe_project):
@@ -374,6 +563,45 @@ def test_overview_counts_other_and_totals(observe_project):
     assert result["outcome_labels"]["escalated"] == "Escalated"
 
 
+def test_a_hidden_topic_counts_under_the_lens_own_other_topic(observe_project):
+    """Hide says "Its N sessions now show under Other": with an Other topic
+    on the list, a hidden topic's sessions and the unsorted ones count in
+    its row (outcomes and daily bars too), not in a figure nobody sees."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    catch_all = topic(observe_project, "Other")
+    stopped = topic(observe_project, "Stopped halfway", status=TopicStatus.HIDDEN)
+    many(observe_project, refunds, 4, 2)
+    many(observe_project, catch_all, 3, 1)
+    many(observe_project, stopped, 5, 0)
+    fact(observe_project, None)
+
+    result = overview(observe_project, compare="none")
+
+    rows = {row["id"]: row for row in result["topics"]}
+    other = rows[str(catch_all.id)]
+    assert other["sessions"] == 9
+    assert other["outcomes"]["unresolved"] == 7
+    assert sum(point["value"] for point in other["sparkline"]) == 9
+    assert rows[str(refunds.id)]["sessions"] == 4
+    assert str(stopped.id) not in rows
+    assert result["other"]["sessions"] == 0
+    assert result["totals"]["sessions"] == 13
+    # Its own page reads it the same way, count and daily bars.
+    (own,) = analytics.topic_rows(
+        observe_project,
+        "want",
+        window=WINDOW,
+        compare="none",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_ids=[str(catch_all.id)],
+    )
+    assert own["sessions"] == 9
+    assert sum(point["value"] for point in own["sparkline"]) == 9
+    assert own["outcomes"]["unresolved"] == 7
+
+
 def test_overview_narrows_to_the_filtered_units(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refunds")
@@ -398,6 +626,87 @@ def test_no_problem_share_on_short(observe_project):
     result = overview(observe_project, lens="short", measure_id="ended_badly")
     assert result["no_problem"] == {"sessions": 3, "share": pytest.approx(0.75)}
     assert result["measure"]["higher_is_better"] is False
+
+
+def test_a_30_day_baseline_holding_one_week_is_no_growth(observe_project):
+    """Previous 30 days set against a week, on a project whose data starts
+    a week before the window: the baseline's counts are scaled by the days
+    it holds, so the same volume reads as no change, not as Grew."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    many(observe_project, refunds, 42, 30)
+    for day in range(8, 15):
+        many(
+            observe_project,
+            refunds,
+            6,
+            4,
+            started_at=NOW - timedelta(days=day, hours=1),
+        )
+    row = rows_by_id(observe_project, compare="prev30")[str(refunds.id)]
+    assert "grew" not in row["chips"]
+    assert "fewer" not in row["chips"]
+    # The overview says how many of the 30 days hold data (7 days and an
+    # hour: 8 days).
+    result = overview(observe_project, compare="prev30")
+    assert result["compare"]["days_with_data"] == 8
+    # A full baseline says nothing more.
+    full = overview(observe_project, compare="prev7")
+    assert "days_with_data" not in full["compare"]
+
+
+def test_a_silent_failure_on_short_is_read_against_every_session(observe_project):
+    """Falls short's topics hold only sessions that fell short, so a topic
+    users keep re-asking on with no errors logged is flagged against the
+    rate over every session of the window, not the lens's own."""
+    live(observe_project)
+    quiet = topic(observe_project, "Repeated the same answer", lens="short")
+    loud = topic(observe_project, "Said done, tool failed", lens="short")
+    reading = {"short": {"answer": "broke", "label": "broke"}}
+    many(
+        observe_project,
+        quiet,
+        40,
+        10,
+        lens="short",
+        lens_readings=reading,
+        signals={"reasked": 1},
+        metrics={"error_count": 0},
+    )
+    many(
+        observe_project,
+        loud,
+        40,
+        10,
+        lens="short",
+        lens_readings=reading,
+        signals={"reasked": 1},
+        metrics={"error_count": 1},
+    )
+    # The sessions that went fine: on the window, not in the lens.
+    many(
+        observe_project,
+        None,
+        320,
+        320,
+        lens_readings={"short": {"answer": "", "label": ""}},
+        signals={"reasked": 0},
+    )
+    result = overview(
+        observe_project, lens="short", measure_id="ended_badly", compare="none"
+    )
+    rows = {row["id"]: row for row in result["topics"]}
+    assert "silent_failure" in rows[str(quiet.id)]["chips"]
+    silent = rows[str(quiet.id)]["silent"]
+    assert silent["signal"] == "reasked"
+    assert silent["project_rate"] == pytest.approx(80 / 400)
+    # Errors were logged on the other: no chip.
+    assert rows[str(loud.id)]["silent"] is None
+    # The lens's own rate (every topic re-asked) would have flagged none.
+    lens_only = rows_by_id(
+        observe_project, lens="short", measure_id="ended_badly", compare="none"
+    )
+    assert lens_only[str(quiet.id)]["silent"] is None
 
 
 def test_feelings_on_feel(observe_project):

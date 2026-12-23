@@ -971,9 +971,33 @@ function GaugeLegend() {
 
 // ── CSV Export helper ─────────────────────────────────────────────────────
 
-function exportUsageCSV(dimensions, period) {
-  if (!dimensions?.length) return;
+export function buildUsageCSVFilename(period, periodEnd) {
+  const start = period || "current";
+  if (periodEnd && periodEnd !== period) {
+    return `usage-${start}-to-${periodEnd}.csv`;
+  }
+  return `usage-${start}.csv`;
+}
+
+export function buildUsageCSV(
+  dimensions,
+  {
+    period,
+    periodEnd,
+    periodMonthCount = 1,
+    billingPeriodStart,
+    billingPeriodEnd,
+  } = {},
+) {
+  if (!dimensions?.length) return "";
+  let periodLabel = period || "current";
+  if (billingPeriodStart && billingPeriodEnd) {
+    periodLabel = `${billingPeriodStart} to ${billingPeriodEnd}`;
+  } else if (period && periodEnd && periodEnd !== period) {
+    periodLabel = `${period} to ${periodEnd}`;
+  }
   const headers = [
+    "Period",
     "Dimension",
     "Current Usage",
     "Unit",
@@ -982,23 +1006,31 @@ function exportUsageCSV(dimensions, period) {
     "Estimated Cost",
   ];
   const rows = dimensions.map((d) => [
+    periodLabel,
     d.display_name,
     d.current_usage,
     d.display_unit,
-    d.free_allowance,
+    d.free_allowance == null
+      ? ""
+      : getPeriodAllowance(d.free_allowance, periodMonthCount),
     d.projected_usage,
     d.estimated_cost,
   ]);
-  const csv = [headers, ...rows]
+  return [headers, ...rows]
     .map((r) =>
       r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","),
     )
     .join("\n");
+}
+
+function exportUsageCSV(dimensions, options = {}) {
+  const csv = buildUsageCSV(dimensions, options);
+  if (!csv) return;
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `usage-${period || "current"}.csv`;
+  link.download = buildUsageCSVFilename(options.period, options.periodEnd);
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -1038,6 +1070,28 @@ function parseIsoDateParts(dateStr) {
   const day = Number(match[3]);
   if (monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31) return null;
   return { year, month: SHORT_MONTHS[monthIndex], day };
+}
+
+export function resolveEffectiveBillingPeriodEnd(apiEndStr, periodEndYYYYMM) {
+  if (!periodEndYYYYMM) return apiEndStr;
+  const endMonthMatch = String(periodEndYYYYMM)
+    .trim()
+    .match(/^(\d{4})-(\d{2})$/);
+  if (!endMonthMatch) return apiEndStr;
+  const year = Number(endMonthMatch[1]);
+  const month = Number(endMonthMatch[2]);
+  if (month < 1 || month > 12) return apiEndStr;
+  const lastDay = new Date(year, month, 0).getDate();
+  const endOfMonthIso = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+  const apiDateMatch = apiEndStr
+    ? String(apiEndStr)
+        .trim()
+        .match(/^(\d{4}-\d{2}-\d{2})/)
+    : null;
+  if (!apiDateMatch || apiDateMatch[1] < endOfMonthIso) {
+    return endOfMonthIso;
+  }
+  return apiEndStr;
 }
 
 export function formatBillingPeriodRange(startStr, endStr) {
@@ -1154,9 +1208,23 @@ export default function UsageSummaryV2() {
     select: (res) => res.data?.result?.banners || [],
   });
 
+  const effectiveBillingPeriodEnd = useMemo(() => {
+    if (!overview) return null;
+    return resolveEffectiveBillingPeriodEnd(
+      overview.billing_period_end,
+      periodParams.period_end,
+    );
+  }, [overview, periodParams.period_end]);
+
   const handleExportCSV = useCallback(() => {
-    exportUsageCSV(overview?.dimensions, overview?.period);
-  }, [overview]);
+    exportUsageCSV(overview?.dimensions, {
+      period: overview?.period || periodParams.period,
+      periodEnd: periodParams.period_end,
+      periodMonthCount,
+      billingPeriodStart: overview?.billing_period_start,
+      billingPeriodEnd: effectiveBillingPeriodEnd,
+    });
+  }, [overview, periodParams, periodMonthCount, effectiveBillingPeriodEnd]);
 
   // Derived values
   const planLabel = useMemo(() => {
@@ -1177,12 +1245,12 @@ export default function UsageSummaryV2() {
   }, [overview]);
 
   const daysRemaining = useMemo(() => {
-    if (overview?.plan === "free") return null;
-    if (!overview?.billing_period_end) return null;
-    const end = new Date(overview.billing_period_end);
+    if (!overview || overview.plan === "free") return null;
+    if (!effectiveBillingPeriodEnd) return null;
+    const end = new Date(effectiveBillingPeriodEnd);
     const now = new Date();
     return Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
-  }, [overview]);
+  }, [overview, effectiveBillingPeriodEnd]);
 
   const displayDimensions = useMemo(
     () => foldSimulationDimensions(overview?.dimensions),
@@ -1308,7 +1376,7 @@ export default function UsageSummaryV2() {
                 <LoadingValue loading={loading}>
                   {formatBillingPeriodRange(
                     overview.billing_period_start,
-                    overview.billing_period_end,
+                    effectiveBillingPeriodEnd,
                   )}
                 </LoadingValue>
               </Typography>

@@ -44,7 +44,8 @@ var censusDirs = []string{".", "../routing", "../middleware", "../pipeline"}
 var cancelCensus = map[string]int{
 	// The request's own time limits. Each cancel runs when its handler
 	// returns, after the handler's records; the limit itself ends the context
-	// as DeadlineExceeded, which the record sites still count.
+	// as DeadlineExceeded, which the record sites count unless the client set
+	// that limit (models.EndedByCaller).
 	"middleware/timeout.go TimeoutSkipping time limit":                              1,
 	"server/handlers.go Handlers.ChatCompletion time limit":                         1,
 	"server/handlers_completion.go Handlers.TextCompletion time limit":              1,
@@ -108,10 +109,8 @@ var cancelCensus = map[string]int{
 	"server/attempt_budget.go withRequestDeadline time limit":  1,
 	"server/attempt_budget.go streamAttemptContext time limit": 1,
 	"server/attempt_budget.go streamAttemptContext cancel":     1,
-	// Stream and race contexts: children made after the routing run that
-	// records, or around calls that record nothing (a race keeps its winner
-	// and records no loser).
-	"routing/race.go RaceExecutor.Execute cancel":                                    1,
+	// Stream contexts: children made after the routing run that records, or
+	// around calls that record nothing.
 	"server/chat_stream.go Handlers.handleStream cancel":                             1,
 	"server/handlers_completion.go Handlers.handleCompletionStream cancel":           1,
 	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel": 1,
@@ -137,6 +136,13 @@ var cancelCensus = map[string]int{
 	// Video start-up: the kill switch and the Redis policy read, bounded once
 	// before the gateway serves; no request runs under it.
 	"server/video_setup.go Server.configureVideo time limit": 1,
+	// Graceful-shutdown cancellation: reqBaseCtx is cancelled only once the
+	// server's shutdown drain deadline has elapsed (process exit), and
+	// trackInFlight's defer cancel runs only after next.ServeHTTP returns.
+	// Neither cancels a live request during normal serving, and aborting an
+	// in-flight call at process shutdown must not be recorded as a provider failure.
+	"server/internal_listener.go Server.trackInFlight cancel": 1,
+	"server/server.go NewWithStartupContext cancel":           1,
 }
 
 var cancelCtors = map[string]string{
