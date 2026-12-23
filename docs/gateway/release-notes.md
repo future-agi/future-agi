@@ -151,6 +151,23 @@ Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 **Who notices:** a caller that sends background requests to Groq. **What to
 do:** send them without `background`.
 
+### The config history loads in pages
+
+- **Config history** in the console shows the newest 20 versions, and **Load
+  older versions** adds the next ones.
+- `GET /agentcc/org-configs/` takes `limit` (1 to 100) and `before_version`,
+  and returns the versions newest first. While older versions remain, the
+  answer has `next_before_version`: send it as `before_version` to get the
+  next page. Without `limit` the answer holds every version, as before.
+
+Proof: `agentcc/tests/test_org_config_list_pages.py`,
+`ConfigHistoryDrawer.pages.test.tsx`.
+
+**Who notices:** an organization with many config versions: its history opens
+faster. A script that sent `limit` to this endpoint now gets that many
+versions, or a 400 above 100; it was ignored before. **What to do:** such a
+script must follow `next_before_version`, or leave `limit` out.
+
 ### A config rollback reaches the gateway
 
 - The gateway keeps the org config that was saved or activated last. It kept
@@ -167,6 +184,35 @@ Proof: `TestStoreSetKeepsTheLastSavedOrActivatedConfig`,
 
 **Who notices:** an admin who activates an older config version. **What to
 do:** nothing.
+
+### A gateway loads the org configs in pages, and is ready after the first load
+
+- The gateway asks the control plane for 100 organizations at a time. Before,
+  one answer held all of them: with about 1,000 organizations it took longer
+  than the gateway waits, and above 10 MiB the gateway could not read it. Until
+  a load succeeded, the gateway refused every organization's key.
+- The pages are applied together. If one fails, the last good configs stay and
+  the gateway tries again.
+- `/readyz` answers 503 until the first load is applied. The reason it gives is
+  `waiting for the first org config load from the control plane`. An
+  organization whose config cannot be built does not hold it back. A new
+  install whose database has no tables yet still reports ready, and so does a
+  gateway without a control plane.
+- Each load logs its number of organizations and pages, its size and its time.
+  A load above 100 MiB logs one warning.
+- The key sync no longer waits for the org configs: a long load does not delay
+  the refusal of a revoked key.
+
+Proof: `internal/tenant` `TestOrgSync_*`,
+`TestPeriodicSync_ALongOrgLoadDoesNotDelayTheKeySync`, `internal/server`
+`TestReadyz_WaitsForTheFirstOrgConfigLoad`, `cmd/agentcc`
+`TestReadiness_WaitsForTheOrgConfigsOfManyOrgs`.
+
+**Who notices:** whoever runs a gateway with a control plane: a gateway that
+starts can report ready later, by the time its organizations take to load, and
+stays not ready while the control plane cannot answer
+`/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
+backend can be updated in either order; the pages need both.
 
 ### Settings that cannot work are refused when you save them
 
@@ -372,6 +418,21 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
+### Analytics and log pages: a query ends after 60 seconds
+
+Each database query of the gateway's Analytics, Logs and Sessions pages, and of
+MCP analytics, now ends after 60 seconds. Before, a query without an end kept
+running after the user had left the page. The answer is a 400 with the code
+`query_timeout`: "This took too long. Choose a shorter time range." The details
+of one request, exports, log ingestion and the gateway's own sync have no such
+limit.
+
+**Who notices:** a self-hosted install whose pages need more than 60 seconds for
+one query. **What to do:** choose a shorter time range, or set
+`AGENTCC_READ_QUERY_TIMEOUT_SECONDS` on the backend. `0` switches the limit off.
+
+Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
+
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,
@@ -387,6 +448,29 @@ Proof: `internal/server`
 **Who notices:** a caller that sends a longer name, or a whole document as a
 metadata value. **What to do:** shorten the name, and send long content in the
 request itself.
+
+### Evaluations and prompt runs stop when the gateway refuses them for an organization rule
+
+**Who notices:** an organization with a provider lock or a data policy. An
+evaluation or a prompt run with a provider or a model that the rule refuses
+worked before, and now fails. **What to do:** choose a model that the rule
+allows, or change the rule. For `zdr` and `data_collection: deny` on your own
+keys, mark the provider as `zdr_attested`. For `allowed_regions`, set its
+`data_region`. Both are settings of a provider in the gateway, so add the
+provider there first if its key is saved only under **Settings > AI
+Providers**.
+
+- This is about the model calls that prompt runs, dataset columns,
+  experiments and evaluations send through the gateway. When the gateway
+  refuses such a call because of the organization's `routing.provider_lock` or
+  `routing.data_policy`, the call now ends there. It is not sent to the
+  provider in another way, and no other model answers.
+- The run or the row ends with an error. A saved provider key is not marked
+  as rejected by such a refusal.
+- A 403 for another reason, such as a limit of the platform's own key, is
+  handled as before.
+
+Proof: `futureagi/agentic_eval/tests/test_org_rule_refusals.py`.
 
 ### Org rate limits: embeddings counted, the user header everywhere, token limits admit by estimate
 
@@ -432,6 +516,31 @@ organization that sets "Output tokens assumed per request"
 output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
+
+### A budget switched on in the middle of a period counts the earlier spend on large installs
+
+- When an organization's config changes, the gateway reads the spend of that
+  organization only. It read the summary of every organization, and on a large
+  install this took longer than its 5 seconds, so the budget did not count
+  what was spent before.
+- A slow answer is used, and a read that fails is tried again, with longer
+  waits, while the organization has a budget. Until one succeeds, calls are
+  not refused for spend that the gateway did not record itself. A control
+  plane that is older than this release is asked only once per change.
+- Without Redis, a budget that is changed to a longer period also counts the
+  earlier spend of that period.
+- Budgets for teams and tags still start from zero, and so does a key budget
+  that names the key by its ID or prefix instead of its name.
+
+Proof: `TestOrgReseedAsksForTheChangedOrgOnly`, `TestOrgReseedUsesASlowAnswer`,
+`TestOrgReseedRetriesOnlyThePeriodThatFailed`,
+`TestOrgReseedRetriesSlowlyAndLogsAFailureOnce`,
+`TestReseedOrg_LongerPeriodCountsItsEarlierSpend`,
+`TestOrgReseedFallsBackOnceForAControlPlaneWithoutOrgID`.
+
+**Who notices:** an organization that sets a budget below what it already spent
+this period: its calls are now refused once the spend is read, normally within
+seconds. **What to do:** nothing.
 
 ### Model Hub provider and BYOK keys are encrypted at rest by default
 
