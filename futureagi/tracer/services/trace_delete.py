@@ -209,9 +209,9 @@ def _retire_ch_only_dependents(
 
     ``cutoff`` (the deletion time, once the spans are gone) limits the cascade
     to rows created at or before it, so a retry never retires what a re-sent
-    trace wrote after the deletion. ``span_ids`` are the spans of these
-    traces: a score kept on a span (its trace left empty) is retired with
-    them.
+    trace wrote after the deletion; the results of an Ask run ended here go
+    whenever they were stored. ``span_ids`` are the spans of these traces: a
+    score kept on a span (its trace left empty) is retired with them.
 
     What was read from the traces' sessions goes too, as in the Postgres soft
     delete, in a step of its own (``retire_sessions_of_ch_traces``) once
@@ -253,11 +253,17 @@ def _retire_ch_only_dependents(
         # delete: a result being stored is waited for and swept with the rest,
         # and none is stored after it.
         retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
-        soft_delete_eval_results(
-            EvalLogger.no_workspace_objects.filter(
-                trace_id__in=ch_ids, eval_task_id__in=task_ids, **until
-            )
+        results = EvalLogger.no_workspace_objects.filter(
+            trace_id__in=ch_ids, eval_task_id__in=task_ids
         )
+        if cutoff is not None:
+            # However new, what a run ended here stored is of the old spans.
+            ended = EvalTask._base_manager.filter(id__in=task_ids, deleted=True)
+            ended_ids = [str(pk) for pk in ended.values_list("id", flat=True)]
+            results = results.filter(
+                Q(created_at__lte=cutoff) | Q(eval_task_id__in=ended_ids)
+            )
+        soft_delete_eval_results(results)
         # updated_at moves too, so the public scores listing by update time
         # sees the delete.
         Score.no_workspace_objects.filter(

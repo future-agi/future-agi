@@ -331,8 +331,8 @@ def delete_collector_trace(source, monkeypatch):
     from tracer.services.clickhouse.v2 import collector_tombstones
 
     monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *args: [])
-    return lambda: trace_delete._retire_ch_only_dependents(
-        source.project, [str(source.trace.id)]
+    return lambda **deleted: trace_delete._retire_ch_only_dependents(
+        source.project, [str(source.trace.id)], **deleted
     )
 
 
@@ -383,17 +383,24 @@ def test_a_collector_delete_takes_the_results_of_the_ask_run_it_ends(
     assert source.task.deleted and entry.deleted
 
 
+@pytest.mark.parametrize("timed", [False, True])
 def test_a_result_stored_during_a_collector_delete_is_swept_with_the_rest(
-    source, delete_collector_trace
+    source, delete_collector_trace, timed
 ):
     """A reconcile that holds the Ask run's task stores the result it has
-    read. The delete waits for it, so its sweep must come after that wait."""
+    read. The delete waits for it, so its sweep must come after that wait,
+    and take it though it is newer than the deletion."""
     ready, pid, pending = Event(), [], []
     root_response = source.reader.list_root_spans_by_trace_ids.return_value
     with ThreadPoolExecutor(max_workers=1) as pool:
 
         def roots(*args, **kwargs):
-            pending.append(pool.submit(worker, delete_collector_trace, ready, pid))
+            deleted = {"cutoff": timezone.now()} if timed else {}
+            pending.append(
+                pool.submit(
+                    worker, lambda: delete_collector_trace(**deleted), ready, pid
+                )
+            )
             assert ready.wait(5)
             assert EvalTask._meta.db_table in blocked_query(pid[0])
             return root_response
@@ -404,6 +411,34 @@ def test_a_result_stored_during_a_collector_delete_is_swept_with_the_rest(
 
     assert _results(source, deleted=True).count() == 1
     assert not _results(source, deleted=False).exists()
+
+
+def test_a_collector_delete_keeps_what_a_task_that_goes_on_stored_since(
+    source, delete_collector_trace
+):
+    """The trace can be sent again: an eval task that is no Ask run reads it
+    then, and only what was stored before the deletion goes."""
+
+    def stored():
+        task = EvalTask.objects.create(
+            project=source.project,
+            name="Answers",
+            filters={},
+            sampling_rate=100,
+            run_type=source.task.run_type,
+            row_type="traces",
+        )
+        return _failing_eval(source.config, source.span, str(task.id))
+
+    before = stored()
+    cutoff = timezone.now()
+    since = stored()
+
+    delete_collector_trace(cutoff=cutoff)
+
+    before.refresh_from_db()
+    since.refresh_from_db()
+    assert (before.deleted, since.deleted) == (True, False)
 
 
 @pytest.mark.parametrize("edge", ["trace", "version"])
