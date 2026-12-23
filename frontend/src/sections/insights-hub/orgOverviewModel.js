@@ -47,6 +47,24 @@ export function orgPage(filtered, full, counts) {
 }
 
 /**
+ * The Filter panel's count over every project: what the filters keep of the
+ * week's sessions, runs and calls, once the counts (or the full read) are in
+ * (`page`, from `orgPage`). It is pending only until then: a page asked for
+ * again, for a newer build of it, keeps its count, which a screen reader
+ * would else hear go and come back every few seconds.
+ */
+export function orgMatchCount(filters, org, page) {
+  if (!filters.length || org.isError) return null;
+  if (page.counting) return { pending: true };
+  const total = page.data?.total;
+  return {
+    matched: total?.matched_sessions,
+    total: total?.sessions,
+    many: "sessions",
+  };
+}
+
+/**
  * The places a read's shared topics and movers take, held while the next
  * read is out: `shared`, each group's parts (true where a part names its
  * own topic under its project, a second line), and `movers`, how many.
