@@ -1,14 +1,30 @@
 import React from "react";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
 import DeploymentsListPage from "../DeploymentsListPage";
+import AccessTokenNotice from "../components/AccessTokenNotice";
 import { headerOf } from "../detail/actions/__tests__/actionFixtures";
+import {
+  forgetAllAccessTokens,
+  heldAccessToken,
+  keepAccessToken,
+  markAccessTokenSaved,
+  resetAccessTokensForTests,
+} from "../lib/accessTokens";
+import { DeployTracker } from "../new/DeployStep";
 import {
   ID,
   detailView,
+  fakeApi,
   realApi,
   renderDeployments,
   summaryOf,
@@ -28,6 +44,11 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 }));
 
 const DETAIL = `/dashboard/deployments/${ID}`;
+const PUBLIC = {
+  url: "https://greeter.agents.example.com",
+  urlReach: "network",
+  urlNote: null,
+};
 const minutesAgo = (n) => new Date(Date.now() - n * 60_000).toISOString();
 const paused = (overrides = {}) =>
   detailView({ suspended: { at: minutesAgo(5) }, ...overrides });
@@ -88,18 +109,25 @@ async function choose(kind) {
   return screen.findByRole("dialog");
 }
 
+const leaving = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
 beforeEach(() => {
   auth.role = "Owner";
   Object.assign(session, { state: "ready", code: null, message: null });
 });
 
 afterEach(() => {
+  resetAccessTokensForTests();
   vi.unstubAllGlobals();
 });
 
 describe("Pause and start again", () => {
   it.each(["", "logs", "revisions", "runs", "settings"])(
-    "offers pause, restart and delete on the tab '%s'",
+    "offers pause, restart, a new token and delete on the tab '%s'",
     async (tab) => {
       const { api } = engine(detailView());
       openDetail(api, tab);
@@ -109,7 +137,7 @@ describe("Pause and start again", () => {
         within(menu)
           .getAllByRole("menuitem")
           .map((item) => item.textContent),
-      ).toEqual(["Pause", "Restart", "Delete"]);
+      ).toEqual(["Pause", "Restart", "New access token", "Delete"]);
       expect(within(menu).getByTestId("manage-pause")).not.toHaveAttribute(
         "aria-disabled",
       );
@@ -224,7 +252,7 @@ describe("Pause and start again", () => {
       detailView({ status: "building", liveRevision: null, url: null }),
     );
     openDetail(api, "settings");
-    for (const kind of ["pause", "restart", "delete"]) {
+    for (const kind of ["pause", "restart", "token", "delete"]) {
       const button = await screen.findByTestId(`action-${kind}`);
       expect(button).toBeDisabled();
       expect(button).toHaveAccessibleDescription(
@@ -371,5 +399,123 @@ describe("Delete", () => {
     await userEvent.click(within(dialog).getByTestId("confirm-delete"));
     await waitFor(() => expect(state.writes).toHaveLength(2));
     expect(state.writes[1].key).not.toBe(state.writes[0].key);
+  });
+});
+
+describe("Access token", () => {
+  const minted = (s) => [202, { ...s.detail, accessToken: "new-token" }];
+
+  it("makes a new one, says the old one stops at once, and shows it", async () => {
+    keepAccessToken({ id: ID, accessToken: "old-token" });
+    const { api, state } = engine(detailView(), { "access-token": minted });
+    openDetail(api);
+    const dialog = await choose("token");
+    expect(dialog).toHaveTextContent("The current token stops working at once");
+    expect(within(dialog).queryByTestId("keep-old-token")).toBeNull();
+    await userEvent.click(within(dialog).getByTestId("confirm-token"));
+    const field = await within(dialog).findByTestId("access-token");
+    await userEvent.click(within(field).getByRole("button", { name: "Show" }));
+    expect(field).toHaveTextContent("new-token");
+    expect(state.writes[0]).toMatchObject({
+      verb: "access-token",
+      body: { overlapSeconds: 0 },
+    });
+    // Not copied yet, so it stays on the page when the dialog closes.
+    await userEvent.click(within(dialog).getByTestId("token-done"));
+    expect(await screen.findByTestId("access-token-notice")).toBeVisible();
+  });
+
+  it("does not ask again for a token that was copied in the dialog", async () => {
+    const { api } = engine(detailView(), { "access-token": minted });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(within(dialog).getByTestId("confirm-token"));
+    await within(dialog).findByTestId("access-token");
+    markAccessTokenSaved(ID);
+    await userEvent.click(within(dialog).getByTestId("token-done"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("access-token-notice")).toBeNull();
+    expect(heldAccessToken(ID)).toBe("new-token");
+  });
+
+  it("can keep the old one for a day at a public address", async () => {
+    const { api, state } = engine(detailView(PUBLIC), {
+      "access-token": minted,
+    });
+    openDetail(api);
+    const dialog = await choose("token");
+    expect(dialog).toHaveTextContent("keeps working for 24 hours");
+    await userEvent.click(within(dialog).getByTestId("keep-old-token"));
+    expect(dialog).toHaveTextContent("The current token stops working at once");
+    await userEvent.click(within(dialog).getByTestId("keep-old-token"));
+    await userEvent.click(within(dialog).getByTestId("confirm-token"));
+    await within(dialog).findByTestId("access-token");
+    expect(state.writes[0].body).toEqual({ overlapSeconds: 86400 });
+  });
+
+  it("never shows the replaced token when the new one got lost on the way", async () => {
+    keepAccessToken({ id: ID, accessToken: "old-token" });
+    const { api } = engine(detailView(), {
+      "access-token": (s) => [200, s.detail],
+    });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(within(dialog).getByTestId("confirm-token"));
+    expect(await within(dialog).findByTestId("token-lost")).toHaveTextContent(
+      "Make another one",
+    );
+    expect(heldAccessToken(ID)).toBeNull();
+  });
+
+  it("is on every tab of the deployment until the person has put it away", async () => {
+    keepAccessToken({ id: ID, accessToken: "first-token" });
+    const { api } = engine(detailView());
+    openDetail(api, "logs");
+    await screen.findByTestId("access-token-notice");
+    await userEvent.click(screen.getByTestId("access-token-hide"));
+    expect(screen.queryByTestId("access-token-notice")).toBeNull();
+  });
+
+  it("is on screen while the first revision still builds", async () => {
+    keepAccessToken({ id: ID, accessToken: "first-token" });
+    const building = detailView({
+      status: "building",
+      revision: 1,
+      liveRevision: null,
+      url: null,
+      operation: { action: "deploy", status: "building", revision: 1 },
+      revisions: [],
+    });
+    renderDeployments(
+      <DeployTracker id={ID} revision={1} onEdit={() => {}} />,
+      { api: fakeApi({ get: vi.fn(async () => building) }) },
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("deploy-tracker")).toHaveAttribute(
+        "data-status",
+        "building",
+      ),
+    );
+    expect(screen.getByTestId("access-token-notice")).toBeInTheDocument();
+  });
+
+  it("asks before the page goes away until the token is copied", async () => {
+    expect(leaving()).toBe(false);
+    keepAccessToken({ id: ID, accessToken: "first-token" });
+    expect(leaving()).toBe(true);
+
+    vi.stubGlobal("isSecureContext", true);
+    const user = userEvent.setup();
+    renderDeployments(<AccessTokenNotice id={ID} />);
+    await user.click(screen.getByRole("button", { name: "Copy access token" }));
+    await waitFor(() => expect(leaving()).toBe(false));
+    expect(screen.getByTestId("access-token-notice")).toBeInTheDocument();
+
+    act(() => {
+      keepAccessToken({ id: ID, accessToken: "second-token" });
+    });
+    expect(leaving()).toBe(true);
+    act(() => forgetAllAccessTokens());
+    expect(leaving()).toBe(false);
   });
 });

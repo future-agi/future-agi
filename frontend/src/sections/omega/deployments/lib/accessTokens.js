@@ -2,7 +2,8 @@
 // first deploy or a rotation). This page keeps it in a module closure, keyed
 // by deployment id, so it can be copied and handed to Studio while this tab is
 // open. It is never written to storage, a query cache, a URL path or a log;
-// a reload forgets it.
+// a reload forgets it, so until it has been copied the browser asks before the
+// page goes away.
 
 const held = new Map();
 const listeners = new Set();
@@ -10,7 +11,26 @@ const listeners = new Set();
 // belongs to the previous session: its token is dropped, never held.
 let sessionEpoch = 0;
 
-const notify = () => listeners.forEach((listener) => listener());
+const askBeforeLeaving = (event) => {
+  event.preventDefault();
+  // Chromium shows its question only for a set returnValue.
+  event.returnValue = "";
+};
+let asking = false;
+
+function guardUnsaved() {
+  if (typeof window === "undefined") return;
+  const unsaved = [...held.values()].some((entry) => !entry.saved);
+  if (unsaved === asking) return;
+  asking = unsaved;
+  if (unsaved) window.addEventListener("beforeunload", askBeforeLeaving);
+  else window.removeEventListener("beforeunload", askBeforeLeaving);
+}
+
+const notify = () => {
+  guardUnsaved();
+  listeners.forEach((listener) => listener());
+};
 const known = (value) =>
   value === undefined || value === null || value === "" ? null : String(value);
 
@@ -39,6 +59,8 @@ export function keepAccessToken(detail, identity = {}, session = sessionEpoch) {
       token: accessToken,
       userId: known(identity.userId ?? rest.userId),
       organizationId: known(identity.organizationId ?? rest.organizationId),
+      saved: false,
+      hidden: false,
     });
     notify();
   }
@@ -56,6 +78,33 @@ export function heldAccessToken(id, identity) {
       return null;
   }
   return entry.token;
+}
+
+/** The token was copied: leaving the page no longer loses it. */
+export function markAccessTokenSaved(id) {
+  const entry = held.get(id);
+  if (!entry || entry.saved) return;
+  entry.saved = true;
+  notify();
+}
+
+/** The person says they have it: stop showing it. Studio can still use it. */
+export function hideAccessToken(id) {
+  const entry = held.get(id);
+  if (!entry) return;
+  entry.saved = true;
+  entry.hidden = true;
+  notify();
+}
+
+/** Done with the dialog that showed it: keep it on the page only if not copied. */
+export function hideSavedAccessToken(id) {
+  if (held.get(id)?.saved) hideAccessToken(id);
+}
+
+/** The token to show, or null once the person has put it away. */
+export function shownAccessToken(id) {
+  return held.get(id)?.hidden ? null : heldAccessToken(id);
 }
 
 export function forgetAccessToken(id) {

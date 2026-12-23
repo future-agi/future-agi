@@ -32,6 +32,7 @@ export default function CopyField({
   testId,
   wrap = false,
   failureMessage = null,
+  onCopied,
 }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -53,6 +54,7 @@ export default function CopyField({
       await navigator.clipboard.writeText(value);
       setFailed(false);
       setCopied(true);
+      onCopied?.();
     } catch {
       setCopied(false);
       setFailed(Boolean(failureMessage));
@@ -159,4 +161,6 @@ CopyField.propTypes = {
   testId: PropTypes.string,
   wrap: PropTypes.bool,
   failureMessage: PropTypes.string,
+  /** Called once the value is in the clipboard, never when copying failed. */
+  onCopied: PropTypes.func,
 };

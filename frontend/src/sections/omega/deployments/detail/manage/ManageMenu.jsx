@@ -16,9 +16,10 @@ import ManageDialog from "./ManageDialog";
 const quiet = (event) => event.stopPropagation();
 
 /**
- * Pause, restart and delete for one deployment: "More" on its page, three dots
- * on its row in the list. Nothing for a member, whom EE refuses all of them. An
- * action that cannot be used now stays listed with the reason under it.
+ * Pause, restart, new access token and delete for one deployment: "More" on
+ * its page, three dots on its row in the list. Nothing for a member, whom EE
+ * refuses all of them. An action that cannot be used now stays listed with the
+ * reason under it.
  */
 export default function ManageMenu({ deployment, compact = false, onDeleted }) {
   const canManage = useCanManageDeployments();
