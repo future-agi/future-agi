@@ -32,7 +32,14 @@ import {
 // Type config — icon path + color
 // ---------------------------------------------------------------------------
 import { getTypeConfig } from "./spanTypeConfig";
-import { getOwnEvalScores } from "./evalScores";
+import {
+  collectSubtreeEvals,
+  countEvalStatuses,
+  evalPassOf,
+  evalStatusWord,
+  getOwnEvalScores,
+} from "./evalScores";
+import { passedOfTotal } from "./evalPassWording";
 import { timingSpanIds, withoutTimingSpans } from "./timingSpans";
 import {
   getSummaryRootSpanId,
@@ -50,30 +57,6 @@ function countErrors(entry) {
     for (const child of entry.children) count += countErrors(child);
   }
   return count;
-}
-
-/** Collect all eval scores from a subtree (recursive) */
-function collectSubtreeEvals(entry) {
-  const evals = getOwnEvalScores(entry);
-  let pass = 0;
-  let fail = 0;
-  let total = evals.length;
-  for (const e of evals) {
-    const score =
-      e?.score ?? (e?.result === true ? 100 : e?.result === false ? 0 : null);
-    if (score === null || score === undefined) continue;
-    if (score >= 50 || score === true || score === 100) pass++;
-    else fail++;
-  }
-  if (entry.children?.length) {
-    for (const child of entry.children) {
-      const childEvals = collectSubtreeEvals(child);
-      pass += childEvals.pass;
-      fail += childEvals.fail;
-      total += childEvals.total;
-    }
-  }
-  return { pass, fail, total };
 }
 
 function getRootLatency(spans) {
@@ -351,16 +334,10 @@ const TreeNodeRow = ({
   // Eval scores — roll up from entire subtree (includes self + all children)
   const subtreeEvals = useMemo(() => collectSubtreeEvals(entry), [entry]);
   const evalPassCount = subtreeEvals.pass;
-  const evalFailCount = subtreeEvals.fail;
+  const evalFailCount = subtreeEvals.fail + subtreeEvals.error;
   const evalTotal = subtreeEvals.total;
 
-  // This span's own evals — check if THIS span has failed evals (for red dot indicator)
   const ownEvals = getOwnEvalScores(entry);
-  const hasOwnFailedEval = ownEvals.some((e) => {
-    const score =
-      e?.score ?? (e?.result === true ? 100 : e?.result === false ? 0 : null);
-    return score != null && score < 50;
-  });
 
   // Search filtering
   const matchesSearch =
@@ -592,17 +569,9 @@ const TreeNodeRow = ({
               {!isRoot &&
                 ownEvals.length > 0 &&
                 (() => {
-                  const ownPass = ownEvals.filter((e) => {
-                    const s =
-                      e?.score ??
-                      (e?.result === true
-                        ? 100
-                        : e?.result === false
-                          ? 0
-                          : null);
-                    return s != null && s >= 50;
-                  }).length;
-                  const ownFail = ownEvals.length - ownPass;
+                  const ownCounts = countEvalStatuses(ownEvals);
+                  const ownPass = ownCounts.pass;
+                  const ownFail = ownCounts.fail + ownCounts.error;
                   return (
                     <CustomTooltip
                       card
@@ -619,7 +588,10 @@ const TreeNodeRow = ({
                               mb: 0.25,
                             }}
                           >
-                            {ownPass}/{ownEvals.length} passed
+                            {passedOfTotal(
+                              ownPass,
+                              ownCounts.total || ownEvals.length,
+                            )}
                           </Typography>
                           {ownEvals.map((e, i) => {
                             const s =
@@ -629,7 +601,14 @@ const TreeNodeRow = ({
                                 : e?.result === false
                                   ? 0
                                   : null);
-                            const pass = s != null && s >= 50;
+                            const verdict = evalPassOf(e);
+                            const pass = verdict === true;
+                            const tone =
+                              verdict === null
+                                ? "text.secondary"
+                                : pass
+                                  ? "status.success.solid"
+                                  : "status.danger.solid";
                             return (
                               <Box
                                 key={i}
@@ -642,16 +621,14 @@ const TreeNodeRow = ({
                               >
                                 <Iconify
                                   icon={
-                                    pass
-                                      ? "solar:check-circle-linear"
-                                      : "solar:danger-circle-linear"
+                                    verdict === null
+                                      ? "solar:minus-circle-linear"
+                                      : pass
+                                        ? "solar:check-circle-linear"
+                                        : "solar:danger-circle-linear"
                                   }
                                   width={11}
-                                  sx={{
-                                    color: pass
-                                      ? "status.success.solid"
-                                      : "status.danger.solid",
-                                  }}
+                                  sx={{ color: tone }}
                                 />
                                 <Typography
                                   sx={{
@@ -665,13 +642,15 @@ const TreeNodeRow = ({
                                 <Typography
                                   sx={{
                                     fontSize: 11,
-                                    color: pass
-                                      ? "status.success.solid"
-                                      : "status.danger.solid",
+                                    color: tone,
                                     fontWeight: 600,
                                   }}
                                 >
-                                  {s != null ? `${s}%` : "—"}
+                                  {verdict === null
+                                    ? evalStatusWord(e)
+                                    : s != null
+                                      ? `${s}%`
+                                      : "—"}
                                 </Typography>
                               </Box>
                             );
@@ -684,7 +663,12 @@ const TreeNodeRow = ({
                         sx={{
                           fontSize: 11,
                           fontWeight: 600,
-                          color: ownFail > 0 ? "accent.fail" : "accent.pass",
+                          color:
+                            ownFail > 0
+                              ? "accent.fail"
+                              : ownPass > 0
+                                ? "accent.pass"
+                                : "text.disabled",
                           display: "inline-flex",
                           alignItems: "center",
                           gap: "2px",
@@ -695,7 +679,9 @@ const TreeNodeRow = ({
                           icon={
                             ownFail > 0
                               ? "solar:shield-warning-linear"
-                              : "solar:shield-check-linear"
+                              : ownPass > 0
+                                ? "solar:shield-check-linear"
+                                : "solar:shield-linear"
                           }
                           width={12}
                         />

@@ -14,6 +14,7 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { sandboxKeys } from "../api/queries";
+import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import SandboxIcon from "../components/SandboxIcon";
 import { openSandboxPtySession } from "../lib/channelClient";
 import {
@@ -22,6 +23,22 @@ import {
   isSandboxRouteEnabled,
   UNSUPPORTED_CAPABILITY_COPY,
 } from "../lib/routeCapabilities";
+import {
+  folderLookup,
+  folderMissing,
+  formatSeconds,
+  timeLimits,
+  timeoutChoices,
+  WORKSPACE_ROOT,
+} from "../lib/runOptions";
+import {
+  addLine,
+  addOutput,
+  endLines,
+  folderAfter,
+  newBlock,
+} from "../lib/terminalText";
+import useLeaveWarning from "./useLeaveWarning";
 
 const monoFont =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
@@ -46,25 +63,11 @@ const QUICK_COMMANDS = [
   },
 ];
 
-/** Strip ANSI escape sequences so PTY output reads cleanly in the browser terminal. */
-function stripAnsi(raw) {
-  // eslint-disable-next-line no-control-regex
-  return String(raw || "").replace(/\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07/g, "");
-}
-
-function makeLine(kind, text) {
-  return {
-    id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    kind,
-    text,
-  };
-}
-
 /**
- * Live interactive browser terminal wired to `omega-ee`:
- * - Primary transport: binary WebSocket PTY (`omega.channel.v1`) with `0x06` TIOCSWINSZ resize.
- * - Automatic fallback: live SSE streaming `POST /workspace/sandboxes/:id/exec` shell with
- *   command history, working directory tracking, and streaming stdout/stderr.
+ * The terminal of a sandbox. Where the deployment offers live sessions it can
+ * open one (a WebSocket with a real terminal). Otherwise each line runs as one
+ * command of its own, with its output as it comes: the page follows the folder,
+ * and says what else a new shell for each line means.
  */
 export default function InteractiveTerminal({ sandbox, caps = null }) {
   const api = useSandboxesApi();
@@ -77,19 +80,22 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   const [transport, setTransport] = useState("sse");
   const [ptyStatus, setPtyStatus] = useState("idle");
   const [geometry, setGeometry] = useState(GEOMETRY_PRESETS[1]);
-  const [cwd, setCwd] = useState("/workspace");
+  const [cwd, setCwd] = useState(WORKSPACE_ROOT);
+  const limits = timeLimits(caps);
+  // Only a time that was picked is kept; otherwise the deployment's default.
+  const [picked, setPicked] = useState(null);
+  const limit = limits ? picked ?? limits.default : null;
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [lines, setLines] = useState(() => [
-    makeLine(
+    newBlock("system", `${sandbox.name} (${sandbox.id})`),
+    // Caps may still be loading here, so this names no live session.
+    newBlock(
       "system",
-      `Connected to ${sandbox.name} (${sandbox.id}) · /workspace`,
+      "Each line runs in a new shell, in the folder shown. cd is remembered. Variables and activated environments are not: join those steps with &&, for example: source venv/bin/activate && python app.py",
     ),
-    // Caps may still be loading here (PTY is opt-in), so the greeting
-    // names no PTY state; the header shows Connect Live PTY or why it is absent.
-    makeLine("system", "Single-command SSE shell ready. Type any shell command below."),
   ]);
 
   const ptyRef = useRef(null);
@@ -99,19 +105,30 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   const inputRef = useRef(null);
 
   const appendOutput = useCallback((kind, text) => {
-    if (!text) return;
-    const cleaned = stripAnsi(text).replace(/\r\n/g, "\n").replace(/\r/g, "");
-    if (!cleaned) return;
-    setLines((prev) => {
-      const next = [...prev, makeLine(kind, cleaned)];
-      return next.length > 400 ? next.slice(next.length - 400) : next;
-    });
+    setLines((blocks) => addOutput(blocks, kind, text));
+  }, []);
+  const appendLine = useCallback((kind, text) => {
+    if (text) setLines((blocks) => addLine(blocks, kind, text));
   }, []);
 
   useEffect(() => {
     const el = outputRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [lines]);
+  // Output that came while another tab was open is below: show its end.
+  useEffect(() => {
+    const el = outputRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    let shown = el.offsetHeight > 0;
+    const observer = new ResizeObserver(() => {
+      const now = el.offsetHeight > 0;
+      if (now && !shown) el.scrollTop = el.scrollHeight;
+      shown = now;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useLeaveWarning(running);
 
   useEffect(
     () => () => {
@@ -136,7 +153,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
       ptyRef.current = null;
     }
     setPtyStatus("connecting");
-    appendOutput(
+    appendLine(
       "system",
       `Opening WebSocket PTY (omega.channel.v1 · ${geometry.cols}×${geometry.rows})...`,
     );
@@ -156,19 +173,19 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           }
         },
         onStarted: ({ execId }) => {
-          appendOutput(
+          appendLine(
             "system",
             `Live PTY ready (${execId || "omega.channel.v1"} · ${geometry.cols}×${geometry.rows}).`,
           );
         },
         onExit: ({ exitCode }) => {
-          appendOutput(
+          appendLine(
             "system",
-            `PTY session exited (code ${exitCode ?? 0}). Switched back to SSE streaming shell.`,
+            `PTY session exited (code ${exitCode ?? 0}). Each line runs as a command of its own again.`,
           );
         },
         onError: (msg) => {
-          appendOutput("stderr", msg);
+          appendLine("stderr", msg);
         },
       });
       ptyRef.current = controller;
@@ -180,24 +197,32 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
       setTransport("sse");
       if (isRouteRefusedByGateway(error)) {
         setPtyRefused(true);
-        appendOutput(
+        appendLine(
           "system",
-          `${gatewayRefusalCopy("Interactive PTY")} Using single-command SSE shell.`,
+          `${gatewayRefusalCopy("Interactive PTY")} Each line still runs as a command of its own.`,
         );
       } else {
-        appendOutput(
+        appendLine(
           "system",
-          `Live PTY unavailable (${error?.message || "using SSE exec"}). Streaming SSE shell ready.`,
+          `The live terminal could not be opened${error?.message ? ` (${error.message})` : ""}. Each line still runs as a command of its own.`,
         );
       }
     }
-  }, [api, sandbox.id, geometry.cols, geometry.rows, appendOutput, ptyAllowedByCaps]);
+  }, [
+    api,
+    sandbox.id,
+    geometry.cols,
+    geometry.rows,
+    appendLine,
+    appendOutput,
+    ptyAllowedByCaps,
+  ]);
 
   const handleResize = (nextPreset) => {
     setGeometry(nextPreset);
     if (ptyRef.current && transport === "pty") {
       ptyRef.current.sendResize(nextPreset.cols, nextPreset.rows);
-      appendOutput(
+      appendLine(
         "system",
         `Resized PTY to ${nextPreset.cols}×${nextPreset.rows} (TIOCSWINSZ 0x06).`,
       );
@@ -214,20 +239,18 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         return;
       }
 
-      appendOutput("prompt", `${cwd} $ ${trimmed}`);
+      appendLine("prompt", `${cwd} $ ${trimmed}`);
 
-      const relCwd =
-        cwd === "/workspace"
-          ? undefined
-          : cwd.replace(/^\/workspace\/?/, "") || undefined;
-
+      const folder = cwd.slice(WORKSPACE_ROOT.length + 1);
+      let exit = null;
       setRunning(true);
       activeExecIdRef.current = null;
       const handle = api.exec(
         sandbox.id,
         {
           command: trimmed,
-          ...(relCwd ? { cwd: relCwd } : {}),
+          ...(folder ? { cwd: folder } : {}),
+          ...(limit ? { timeoutSeconds: limit } : {}),
         },
         {
           onEvent: (event) => {
@@ -240,43 +263,54 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
               appendOutput("stdout", text);
             } else if (event.event === "stderr" && typeof text === "string") {
               appendOutput("stderr", text);
+            } else if (event.event === "error") {
+              appendLine("stderr", payload.message ?? "The command failed.");
             } else if (event.event === "exit") {
-              const code = payload.exitCode;
-              const ms = payload.durationMs;
-              if (typeof code === "number" && code !== 0) {
-                appendOutput(
-                  "stderr",
-                  `[exit ${code}${Number.isFinite(ms) ? ` · ${ms} ms` : ""}]`,
-                );
-              }
+              exit = payload;
+              endLines(payload, { limit, caps }).forEach((line) =>
+                appendLine(line.kind, line.text),
+              );
             }
           },
         },
       );
       sseStreamRef.current = handle;
       handle.done
-        .then((result) => {
-          if (result && result.ok === false && result.message) {
-            appendOutput("stderr", result.message);
+        .then(async (result) => {
+          if (result && result.ok === false) {
+            appendLine("stderr", result.message);
+            return;
           }
-          // Update local cwd tracker for simple `cd <subdir>` commands.
-          const cdMatch = /^cd\s+([^\s;&|]+)$/.exec(trimmed);
-          if (cdMatch) {
-            const target = cdMatch[1];
-            if (target === "/" || target === "/workspace" || target === "~") {
-              setCwd("/workspace");
-            } else if (target === "..") {
-              const parent = cwd.split("/").slice(0, -1).join("/");
-              setCwd(parent.startsWith("/workspace") ? parent : "/workspace");
-            } else if (!target.startsWith("/")) {
-              setCwd(`${cwd.replace(/\/$/, "")}/${target}`);
-            } else if (target.startsWith("/workspace")) {
-              setCwd(target);
+          if (!exit) {
+            // The connection ended first: never let it look like a good end.
+            appendLine("stderr", INCOMPLETE_RUN_MESSAGE);
+            return;
+          }
+          if (exit.exitCode === 0) {
+            const next = folderAfter(cwd, trimmed);
+            if (next?.folder) setCwd(next.folder);
+            else if (next?.outside)
+              appendLine(
+                "system",
+                `The folder stays ${cwd}: every line starts inside ${WORKSPACE_ROOT}. To work elsewhere, write it in one line, for example: ${trimmed.replace(/\s*;$/, "")} && ls`,
+              );
+          } else if (exit.exitCode === 126 && folder) {
+            // Nothing can start in a folder that was deleted meanwhile.
+            const gone = await api
+              .listFiles(sandbox.id, folderLookup(folder).parent)
+              .then((listing) => folderMissing(folder, listing))
+              .catch((error) => error?.status === 404);
+            if (gone) {
+              appendLine(
+                "system",
+                `${cwd} is not there any more. Back in ${WORKSPACE_ROOT}.`,
+              );
+              setCwd(WORKSPACE_ROOT);
             }
           }
         })
         .catch((err) => {
-          appendOutput("stderr", err?.message || "Command stream interrupted.");
+          appendLine("stderr", err?.message || "Command stream interrupted.");
         })
         .finally(() => {
           if (sseStreamRef.current === handle) sseStreamRef.current = null;
@@ -285,39 +319,50 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
         });
     },
-    [api, sandbox.id, cwd, running, appendOutput, queryClient, scope],
+    [
+      api,
+      sandbox.id,
+      caps,
+      cwd,
+      limit,
+      running,
+      appendLine,
+      appendOutput,
+      queryClient,
+      scope,
+    ],
   );
 
   const sendCommand = useCallback(
     (rawCmd) => {
       const cmd = rawCmd.trim();
-      if (!cmd) return;
+      if (!cmd || (running && transport !== "pty")) return;
       setHistory((prev) => [cmd, ...prev.filter((item) => item !== cmd)].slice(0, 50));
       setHistoryIndex(-1);
       setInput("");
 
       if (transport === "pty" && ptyRef.current) {
-        appendOutput("prompt", `$ ${cmd}`);
+        appendLine("prompt", `$ ${cmd}`);
         ptyRef.current.sendInput(`${cmd}\n`);
       } else {
         runSseCommand(cmd);
       }
     },
-    [transport, appendOutput, runSseCommand],
+    [running, transport, appendLine, runSseCommand],
   );
 
   const handleInterrupt = async () => {
     if (transport === "pty" && ptyRef.current) {
       ptyRef.current.sendInput("\x03");
-      appendOutput("system", "^C sent to PTY");
+      appendLine("system", "^C sent to PTY");
       return;
     }
     if (activeExecIdRef.current && typeof api.cancelExec === "function") {
+      appendLine("system", "^C");
       try {
         await api.cancelExec(sandbox.id, activeExecIdRef.current);
-        appendOutput("system", "^C cancel requested");
       } catch (err) {
-        appendOutput("stderr", err?.message || "Cancel failed.");
+        appendLine("stderr", err?.message || "Cancel failed.");
       }
     }
   };
@@ -342,9 +387,15 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         setHistoryIndex(next);
         setInput(history[next] ?? "");
       }
-    } else if (event.key === "c" && event.ctrlKey && !input) {
+    } else if (
+      event.key === "c" &&
+      event.ctrlKey &&
+      // With text marked, the same keys copy it.
+      !String(window.getSelection?.() ?? "")
+    ) {
       event.preventDefault();
-      handleInterrupt();
+      if (running || transport === "pty") handleInterrupt();
+      else setInput("");
     } else if (event.key === "l" && event.ctrlKey) {
       event.preventDefault();
       setLines([]);
@@ -383,7 +434,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
           <SandboxIcon name="terminal" size={16} />
           <Typography typography="s1" fontWeight="fontWeightSemiBold" color="text.primary">
-            Interactive Browser Terminal
+            Terminal
           </Typography>
           <Chip
             size="small"
@@ -393,7 +444,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
             label={
               transport === "pty"
                 ? `Live PTY · omega.channel.v1 · ${geometry.cols}×${geometry.rows}`
-                : "Live Stream Shell · SSE Exec"
+                : "One command at a time"
             }
             sx={{ fontFamily: monoFont }}
           />
@@ -456,7 +507,24 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
                 {ptyStatus === "connecting" ? "Connecting PTY..." : "Connect Live PTY"}
               </Button>
             ))}
-          <Tooltip title="Send Ctrl+C">
+          {limits && transport !== "pty" && (
+            <TextField
+              select
+              size="small"
+              label="Stop after"
+              value={limit}
+              onChange={(event) => setPicked(Number(event.target.value))}
+              sx={{ minWidth: 100 }}
+              inputProps={{ "data-testid": "terminal-limit" }}
+            >
+              {timeoutChoices(caps).map((seconds) => (
+                <MenuItem key={seconds} value={seconds}>
+                  {formatSeconds(seconds)}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+          <Tooltip title="Stop the running command">
             <span>
               <Button
                 size="small"
@@ -598,8 +666,10 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
-          disabled={running && transport !== "pty"}
-          placeholder="Type a bash or python command and press Enter..."
+          // Not disabled while a command runs: Ctrl+C has to reach it, and the
+          // next command is typed without a click.
+          readOnly={running && transport !== "pty"}
+          placeholder="Type a command and press Enter"
           aria-label="Interactive terminal command"
           data-testid="terminal-input"
           sx={{

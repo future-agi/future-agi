@@ -347,6 +347,8 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 		if usage.CacheCreation != nil {
 			opts.HourWriteTokens = usage.CacheCreation.OneHourTokens
+		} else {
+			opts.HourWriteTokens = usage.HalfDayWriteTokens
 		}
 	}
 	table := p.priceTableName(rc, a.Provider)

@@ -412,9 +412,10 @@ func TestAStatedCostIsBookedAndNotHeld(t *testing.T) {
 	}
 }
 
-// The price list has a price for an image this model makes, so a call for text
-// has a token price before it is sent and none after it. A budget counts it at
-// the estimate, and closes.
+// The answer holds no content that the gateway can read, so the model's price
+// per output image stays open and the call, which had a token price before it
+// was sent, is recorded with no cost. A budget counts it at the estimate, and
+// closes.
 func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	getDB := func() *modeldb.ModelDB { return db }
