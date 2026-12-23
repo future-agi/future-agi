@@ -248,6 +248,20 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
+### MCP server usage: P50 and P95 latency count every call
+
+`GET /mcp/analytics/summary/` calculated both values from the 10,000 fastest
+calls of the period, so with more calls than that both were too low. They now
+count every call that ran. With 10,000 calls or fewer the values do not change,
+except that a value halfway between two tenths of a millisecond can round to
+the other one.
+
+Proof: `test_summary_percentiles_count_every_call`,
+`test_summary_percentiles_interpolate_and_skip_rate_limited_calls`.
+
+**Who notices:** a reader of an organization with more than 10,000 MCP server
+calls in the period; both values go up. **What to do:** nothing.
+
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,
