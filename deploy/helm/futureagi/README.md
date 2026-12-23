@@ -1237,6 +1237,9 @@ qualification.
   Establish that old writers tolerate the target schema; otherwise use a planned
   maintenance outage. The chart cannot infer expand/contract safety for arbitrary
   Django or ClickHouse migrations.
+- **Gateway stop time.** The gateway's default stop time is now 85 s, not 45 s.
+  Your own value stays: keep it at least the preStop wait, if there is one, plus
+  `shutdown_timeout` plus 45 s.
 - **Renamed values** keep working for two minors with a `DEPRECATED` line in
   the install notes; a removed one fails the render and names its
   replacement. A change that alters a StatefulSet or a PersistentVolumeClaim
@@ -1360,7 +1363,7 @@ From an install made with a git checkout of this chart:
   of your own now runs that tag (the default tag's digest used to win over
   it).
 - Longer grace periods: backend 90 s, workers 15 s more for their preStop,
-  collector 45 s, gateway 85 s.
+  collector and gateway 45 s.
 - Components with more than one replica are spread over zones and nodes
   (`topologySpread.preset: soft`).
 - The LLM gateway uses Redis database 4 when it runs more than one replica:
