@@ -823,16 +823,21 @@ def _chart_breaks(project, config_id, points, since, until, found, settings_sinc
 
 
 def collect_events(explanation_id: str) -> None:
-    """The changes from the fit window before the onset (or before the last
-    point when nothing moved) to the window's end, and every lane's state."""
+    """The changes from the fit window before the onset to the window's end,
+    or of the whole window when nothing moved, and every lane's state."""
     explanation = _begin(explanation_id, EVENTS)
     start, end, _ = _window(explanation)
-    anchor = _anchor(_change_back(explanation.result.get("change") or {})) or end
-    since = max(start, anchor - explain.FIT_BEFORE)
+    change = _change_back(explanation.result.get("change") or {})
+    since = max(start, (_anchor(change) or end) - explain.FIT_BEFORE)
     if _compared_stretch(explanation) is not None:
         # Both stretches of days, or as much of each as one read covers.
         split = _at(explanation.request["split_at"])
         since = max(start, split - EVENTS_SPAN / 2)
+    elif _onset(change) is None:
+        # Nothing moved, so there is no day to look just before: a change
+        # anywhere in the days read is named, never "No change", as far back
+        # as one read covers.
+        since = max(start, end - EVENTS_SPAN)
     until = min(end, since + EVENTS_SPAN)
     metric = explanation.request.get("metric") or {}
     chart = {}

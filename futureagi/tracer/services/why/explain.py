@@ -1269,10 +1269,15 @@ def explain(
     users: dict | None = None
     if at is not None:
         early, late = stretch or (at - FIT_BEFORE, bucket_end(at, bucket))
-        fits = [e for e in events if early <= shipped_at(e) < late]
+        fits = [
+            e
+            for e in events
+            if (noise or early <= shipped_at(e)) and shipped_at(e) < late
+        ]
         if noise:
-            # Nothing moved: a compared change is not it, the rest fit only
-            # by timing, and nothing came after.
+            # Nothing moved, so no day is the one to look near: each change
+            # of the days read is named. A compared one is not it, the rest
+            # fit only by timing, and nothing came after.
             roles = {e["id"]: _read(comparisons.get(e["id"]), 0.0) for e in fits}
         else:
             delta = float(onset["delta"])

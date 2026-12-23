@@ -839,12 +839,14 @@ def test_normal_ups_and_downs_name_no_cause():
     found = states(result)
     assert explain.CAUSE not in found.values()
     assert explain.PARTLY not in found.values()
-    # A change near the last point fits only by timing unless it was compared;
-    # an old one does not fit, and nothing came after a change that never
-    # started.
-    assert found == strip(model=explain.NOT_TESTED, prompt=explain.NOT_IT)
+    # Each change of the days read is named, however long before the last point
+    # it landed: its lane never reads as unchanged. None was the cause, and
+    # nothing came after a change that never started.
+    assert found == strip(
+        model=explain.NOT_TESTED, prompt=explain.NOT_IT, tool=explain.NOT_TESTED
+    )
     tool = next(row for row in result["sources"] if row["source"] == "tool")
-    assert tool["word"] == "Nothing near Nov 25 · last change Nov 20"
+    assert tool["word"] == "Search v2, Nov 20, not checked"
     assert result["family"] == explain.NOISE
     assert result["confidence"] is None
     assert result["cause_event_id"] is None

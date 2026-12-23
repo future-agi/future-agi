@@ -386,6 +386,35 @@ def test_a_gap_that_can_be_chance_is_no_change(
     assert result["family"] == "noise"
 
 
+def test_a_steady_topic_still_names_a_change_inside_its_days(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Nothing moved, so there is no day to look just before: the changes of
+    the whole window are read, and a lane with one never reads unchanged."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    start = now - timedelta(days=14)
+    _seeded(observe_project, subject, now, [(ago, 20, 10) for ago in range(14, 0, -1)])
+    body = _request(observe_project, subject.pk)
+    body.update(start=start.isoformat(), end=now.isoformat(), bucket="day")
+    switch = lanes.event(
+        "model",
+        "new",
+        now - timedelta(days=8),
+        "old → new",
+        "from span attribute model",
+        "new",
+        ramp=[{"t": now - timedelta(days=8), "share": 1.0}],
+    )
+
+    result, seen = _explained(_row(_start(auth_client, body)), monkeypatch, [switch])
+
+    assert result["change"]["is_noise"] is True
+    assert seen == [(start, now)]
+    model = next(row for row in result["sources"] if row["source"] == "model")
+    assert model["event_id"] == switch["id"]
+    assert model["word"].startswith("old → new, ")
+
+
 def test_a_topics_month_is_set_against_the_month_before(
     auth_client, observe_project, subject
 ):
