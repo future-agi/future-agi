@@ -4,7 +4,7 @@
 # Omega to run. Sourced with the repository root as the working directory;
 # needs env.sh, images.sh, secrets.sh, bin/install's output helpers,
 # preflight_fail, install_retry_command and compose_service_snapshot, and the
-# settings DC, NO_UP and WITH_OMEGA.
+# settings DC, NO_UP, FROM_SOURCE, DISTRIBUTED and WITH_OMEGA.
 
 # The Omega EE server the overlays start (profile omega-ee).
 OMEGA_BUNDLED_URL=http://omega-ee:8787
@@ -84,6 +84,54 @@ omega_check_image() { # VAR DEFAULT WHAT BUILD_COMMAND
   fi
 }
 
+# The image Future AGI itself runs from, as the compose file names it.
+omega_app_image() {
+  local file=docker-compose.yml line
+  local named='image: (futureagi/[a-z-]+):[$][{]FUTURE_AGI_VERSION:-([^}]+)[}]'
+  if (( DISTRIBUTED == 1 )) || [[ "$(compose_env_value COMPOSE_FILE "")" == *docker-compose.distributed.yml* ]]; then
+    file=docker-compose.distributed.yml
+  fi
+  while IFS= read -r line; do
+    if [[ "$line" =~ $named ]]; then
+      printf '%s:%s' "${BASH_REMATCH[1]}" "$(compose_env_value FUTURE_AGI_VERSION "${BASH_REMATCH[2]}")"
+      return 0
+    fi
+  done <"$file"
+}
+
+# People get into Omega through Future AGI. A release from before that runs
+# fine, and nobody could ever open the Console.
+omega_check_app() {
+  local image item code=0
+  # Built from this checkout, which has it.
+  if (( FROM_SOURCE == 1 )); then return 0; fi
+  # An image of your own: only the wait at the end can tell.
+  if [[ -f docker-compose.override.yml ]] && grep -q 'image:' docker-compose.override.yml; then return 0; fi
+  image=$(omega_app_image)
+  if [[ -z "$image" ]]; then return 0; fi
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    if [[ "$image" == *:local ]]; then
+      omega_lacks "Future AGI: image $image is not on this machine. Add --from-source to build it from this checkout"
+      return 0
+    elif (( NO_UP == 1 )); then
+      warn "  Future AGI: $image is not on this machine yet, so the installer cannot see whether that release works with Omega"
+      return 0
+    fi
+    say "  Pulling $image"
+    # The installer's own pull step says why it cannot.
+    if ! docker pull --quiet "$image" >/dev/null 2>&1; then return 0; fi
+  fi
+  docker run --rm --network none --entrypoint sh "$image" -c \
+    'test -f /app/backend/accounts/views/omega_session.py' >/dev/null 2>&1 </dev/null || code=$?
+  if (( code != 1 )); then
+    ok "  Future AGI: $image"
+    return 0
+  fi
+  item="Future AGI: $image is from a release that has no sign-in for Omega. Add --from-source to build Future AGI from this checkout, or set FUTURE_AGI_VERSION in .env to a newer release"
+  # An install that ran like this may go on: Future AGI works without it.
+  if (( WITH_OMEGA == 1 )); then omega_lacks "$item"; else warn "  $item"; fi
+}
+
 # A setting that names a file has to name one. An empty setting is fine: the
 # installer makes that file.
 omega_check_file() { # VAR
@@ -150,6 +198,7 @@ omega_check() {
     fi
   fi
 
+  omega_check_app
   for var in "${OMEGA_FILE_SETTINGS[@]}"; do omega_check_file "$var"; done
   # Half a pair of your own: nobody could open Omega.
   public=$(compose_env_value OMEGA_ASSERTION_JWKS_FILE "")
@@ -248,17 +297,32 @@ omega_look() {
     OMEGA_PROBLEM=""
   else
     OMEGA_PROBLEM="omega-gateway does not reach everything it needs: ${answer:-no answer}"
+    if [[ "$answer" == *'"exchange":"fail"'* ]]; then
+      OMEGA_PROBLEM+=" (exchange is Future AGI's sign-in for Omega; a release older than this checkout may not have it)"
+    fi
   fi
+}
+
+# Whether the UI has no Console where people open it: an older UI image passes
+# the page's address on in a way the gateway does not know.
+omega_console_is_missing() { # URL
+  if [[ -n "$(compose_env_value VITE_OMEGA_CONSOLE_URL "")" ]]; then return 1; fi
+  if ! omega_runs_console_bundle && [[ -z "$(compose_env_value OMEGA_CONSOLE_STATIC_DIR "")" ]]; then return 1; fi
+  [[ "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true)" == 404 ]]
 }
 
 # Future AGI is up; now the same for Omega. Never stops the install: the
 # summary says what is wrong and the installer then exits 1.
-omega_wait_ready() { # TIMEOUT_SECONDS
-  local deadline
+omega_wait_ready() { # TIMEOUT_SECONDS UI_URL
+  local deadline console="$2/omega/console/"
   step "Waiting for Omega to become ready"
   deadline=$(( $(date +%s) + $1 ))
   while :; do
     omega_look
+    if [[ "$OMEGA_STATE" == ready ]] && omega_console_is_missing "$console"; then
+      OMEGA_STATE=down
+      OMEGA_PROBLEM="$console answers 404: Future AGI's UI image has to be of the same release as this checkout (FUTURE_AGI_VERSION, and on Distributed FRONTEND_VERSION, in .env)"
+    fi
     if [[ "$OMEGA_STATE" == ready ]]; then
       ok "Omega is ready"
       return 0

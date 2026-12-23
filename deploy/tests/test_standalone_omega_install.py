@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -54,6 +55,9 @@ elif args[:2] == ["compose", "version"]:
     print("2.40.0")
 elif args[:2] == ["image", "inspect"]:
     sys.exit(0 if args[-1] in images else 1)
+elif args[:1] == ["run"]:
+    # `run ... IMAGE -c 'test -f <file of the sign-in>'`
+    sys.exit(1 if args[-3] in os.environ.get("FAKE_OLD_RELEASES", "").split() else 0)
 elif args[:1] == ["pull"]:
     if args[-1] not in os.environ.get("FAKE_REGISTRY", "").split():
         sys.stderr.write("pull access denied\\n")
@@ -104,18 +108,15 @@ class WithOmegaTests(unittest.TestCase):
         docker.chmod(0o700)
         self.calls_file = base / "calls.jsonl"
 
-    def install(self, *args: str, images: tuple[str, ...] = (), registry: str = ""):
-        return self.run_script(
-            "./bin/install",
-            "--with-omega",
-            "-y",
-            *args,
-            images=images,
-            registry=registry,
-        )
+    def install(self, *args: str, **docker):
+        return self.run_script("./bin/install", "--with-omega", "-y", *args, **docker)
 
     def run_script(
-        self, *command: str, images: tuple[str, ...] = (), registry: str = ""
+        self,
+        *command: str,
+        images: tuple[str, ...] = (),
+        registry: str = "",
+        old: str = "",
     ):
         self.calls_file.write_text("")
         env = {
@@ -128,6 +129,7 @@ class WithOmegaTests(unittest.TestCase):
             CI="1",
             FAKE_IMAGES=" ".join(images),
             FAKE_REGISTRY=registry,
+            FAKE_OLD_RELEASES=old,
             FAKE_DOCKER_CALLS=str(self.calls_file),
         )
         result = subprocess.run(
@@ -222,6 +224,64 @@ class WithOmegaTests(unittest.TestCase):
                 result = self.install("--no-up", images=images)
                 self.assertEqual(result.returncode != 0, bool(said), self.output)
                 self.assertIn(said, self.output)
+
+    def test_a_release_without_the_sign_in_is_named_before_anything_changes(
+        self,
+    ) -> None:
+        omega = (EE_IMAGE, CONSOLE_IMAGE)
+        old = "futureagi/standalone:v0.1.0 futureagi/future-agi:v0.1.0"
+        self.env_file.write_text("FUTURE_AGI_VERSION=v0.1.0\n")
+        before = self.env_file.read_bytes()
+        for flags, image, here in (
+            ((), "futureagi/standalone:v0.1.0", True),
+            (("--distributed",), "futureagi/future-agi:v0.1.0", True),
+            # Not on this machine yet: pulled first, then looked at.
+            ((), "futureagi/standalone:v0.1.0", False),
+        ):
+            with self.subTest(flags=flags, here=here):
+                result = self.install(
+                    *flags,
+                    images=(*omega, image) if here else omega,
+                    registry="" if here else image,
+                    old=old,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                said = self.last_line_with(image)
+                self.assertIn("no sign-in for Omega", said)
+                self.assertIn("--from-source", said)
+                self.assertIn("FUTURE_AGI_VERSION", said)
+                self.assertEqual(self.env_file.read_bytes(), before)
+        # Built from this checkout, the version in .env does not count.
+        self.install("--from-source", images=omega, old=old)
+        self.assertIn("Omega can be added", self.output)
+
+    def test_an_install_with_omega_goes_on_with_an_older_release(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE, "futureagi/standalone:v0.1.0")
+        self.env_file.write_text("FUTURE_AGI_VERSION=v0.1.0\n")
+        self.assertEqual(self.install("--no-up", images=images).returncode, 0)
+        result = self.run_script(
+            "./bin/install", "-y", "--no-up", images=images, old=images[-1]
+        )
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertIn("no sign-in for Omega", self.output)
+
+    def test_the_release_looked_at_is_the_one_compose_would_run(self) -> None:
+        for flags, file, name in (
+            ((), "docker-compose.yml", "standalone"),
+            (("--distributed",), "docker-compose.distributed.yml", "future-agi"),
+        ):
+            with self.subTest(flags=flags):
+                text = (self.checkout / file).read_text()
+                default = re.search(
+                    rf"futureagi/{name}:\$\{{FUTURE_AGI_VERSION:-([^}}]+)\}}", text
+                )[1]
+                image = f"futureagi/{name}:{default}"
+                self.install(
+                    *flags, images=(EE_IMAGE, CONSOLE_IMAGE), registry=image, old=image
+                )
+                self.assertIn(["pull", "--quiet", image], self.docker_calls())
+                self.assertIn(f"{image} is from a release", self.output)
+                self.assertFalse(self.env_file.exists())
 
     def test_half_a_key_pair_is_refused(self) -> None:
         key = self.checkout / "own.json"
@@ -379,7 +439,8 @@ compose_service_snapshot() {
     omega-gateway) printf '%s' "$GATEWAY" ;;
   esac
 }
-omega_wait_ready 1
+curl() { printf '%s' "$CONSOLE"; }
+omega_wait_ready 1 http://localhost:3000
 omega_summary http://localhost:3000
 echo "STATE $OMEGA_STATE"
 """
@@ -389,7 +450,7 @@ class OmegaReadinessTests(unittest.TestCase):
     def wait(self, settings: str = "", **states: str) -> str:
         with tempfile.TemporaryDirectory(prefix="omega-wait-") as tmp:
             (Path(tmp) / ".env").write_text(
-                f"COMPOSE_PROFILES=omega,omega-ee\n{settings}"
+                "COMPOSE_PROFILES=omega,omega-console-bundle,omega-ee\n" + settings
             )
             result = subprocess.run(
                 ["/bin/bash", "-c", WAIT_SCRIPT, "-", tmp, str(ROOT)],
@@ -399,6 +460,7 @@ class OmegaReadinessTests(unittest.TestCase):
                     "SERVER": HEALTHY,
                     "GATEWAY": HEALTHY,
                     "READYZ": '{"ready":true}',
+                    "CONSOLE": "200",
                     **states,
                 },
                 capture_output=True,
@@ -433,6 +495,16 @@ class OmegaReadinessTests(unittest.TestCase):
         output = self.wait(READYZ=answer)
         self.assertIn("STATE down", output)
         self.assertIn(answer, output)
+        self.assertIn("a release older than this checkout", output)
+
+    def test_a_ui_without_the_console_is_not_called_ready(self) -> None:
+        output = self.wait(CONSOLE="404")
+        self.assertIn("STATE down", output)
+        self.assertIn("http://localhost:3000/omega/console/ answers 404", output)
+        self.assertIn("FRONTEND_VERSION", output)
+        # A Console that this install does not serve is not looked for.
+        elsewhere = "VITE_OMEGA_CONSOLE_URL=https://console.example.com\n"
+        self.assertIn("STATE ready", self.wait(settings=elsewhere, CONSOLE="404"))
 
     def test_the_summary_says_when_chats_have_no_model(self) -> None:
         self.assertIn("OMEGA_EE_ARGS", self.wait())
