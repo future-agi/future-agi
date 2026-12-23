@@ -4059,6 +4059,12 @@ always wins. A virtual server that names no key, agent or user is open to
 every key of its organization. The MCP tools page's Virtual servers tab
 edits them.
 
+An MCP client can sign in to a virtual server for a person, who approves it
+on the console's consent page (`/gateway/mcp/authorize`).
+Approving gives the client new access, so the page needs the person's own
+password or OAuth sign-in: an API key, a SAML session and a session that
+support started get 403. The platform's own MCP server has the same rule.
+
 **N16. One record for every tool call.** Every `tools/call` through
 `/mcp` or a virtual server is recorded once, whatever its outcome:
 `success`, `is_error`, `denied` (with its code, such as `tool_denied` or
