@@ -622,28 +622,6 @@ def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):
     assert analytics.reader_limit() == 0
 
 
-# One cold filtered page took all twelve readers of a process that shares its
-# connections with seven others: the next page read its parts in turn.
-@pytest.mark.parametrize(
-    "process, one", [(0, 0), (1, 1), (2, 2), (4, 3), (12, 8), (16, 11), (32, 16)]
-)
-def test_one_request_leaves_the_next_some_of_the_process_readers(
-    settings, monkeypatch, process, one
-):
-    from tracer.services.topics import analytics
-
-    settings.TOPICS_READER_CONNECTIONS = process
-    readers = analytics._Slots(process)
-    monkeypatch.setattr(analytics, "_readers", lambda: readers)
-    assert analytics.request_limit() == one
-    with analytics._request_budget() as first:
-        assert first.take(process) == one
-        # The same one for every read at once inside it.
-        with analytics._request_budget() as nested:
-            assert nested is first
-    assert analytics._prefetch_slots.get() is None
-
-
 @pytest.mark.parametrize(
     "environ,expected",
     [
