@@ -36,9 +36,9 @@ logger = structlog.get_logger(__name__)
 MAX_DELETE_SPANS_SETTING = "PUBLIC_TRACE_DELETE_MAX_SPANS"
 DEFAULT_MAX_DELETE_SPANS = 50_000
 
-# The server cap of the live span count, which runs while the request's
-# Postgres trace rows are locked: the cap the public tag route gives the same
-# read (``trace_tags._TAG_READ_TIMEOUT_MS``). A count the server stops is
+# The server cap of the live span count, which the request waits for: the cap
+# the public tag route gives the same read
+# (``trace_tags._TAG_READ_TIMEOUT_MS``). A count the server stops is
 # DeleteUnavailable (503), or, on the recount after a give-up, every id failed.
 LIVE_SPAN_READ_CAP_MS = 5_000
 
@@ -210,9 +210,10 @@ def _retire_ch_only_dependents(
 
     ``cutoff`` (the deletion time, once the spans are gone) limits the cascade
     to rows created at or before it, so a retry never retires what a re-sent
-    trace wrote after the deletion. ``span_ids`` are the spans of these
-    traces: a score kept on a span (its trace left empty) is retired with
-    them.
+    trace wrote after the deletion; the results of an Ask run made before it
+    that has ended, here or earlier, go whenever they were stored.
+    ``span_ids`` are the spans of these traces: a score kept on a span (its
+    trace left empty) is retired with them.
 
     The ``traces`` rows, and what was read from the traces' sessions, which
     goes as in the Postgres soft delete, are a step of their own
@@ -226,6 +227,7 @@ def _retire_ch_only_dependents(
     from model_hub.models.score import Score
     from tracer.models.eval_task import EvalTask
     from tracer.models.observation_span import EvalLogger
+    from tracer.models.project import Project
     from tracer.models.trace_annotation import TraceAnnotation
     from tracer.services.analysis_retention import retire_analysis_sources
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
@@ -235,17 +237,34 @@ def _retire_ch_only_dependents(
     until = {"created_at__lte": cutoff} if cutoff is not None else {}
     span_ids = list(span_ids)
     with transaction.atomic():
-        task_ids = [
-            str(task_id)
-            for task_id in EvalTask.no_workspace_objects.filter(
-                project_id=project.id
-            ).values_list("id", flat=True)
-        ]
-        soft_delete_eval_results(
-            EvalLogger.no_workspace_objects.filter(
-                trace_id__in=ch_ids, eval_task_id__in=task_ids, **until
-            )
+        # The project first, as every removal takes it.
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk=project.id)
+            .values_list("pk", flat=True)
         )
+        # The Ask runs end before their results are swept, as in the Postgres
+        # delete: a result being stored is waited for and swept with the rest,
+        # and none is stored after it.
+        retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
+        # Deleted tasks too: ending a run marks its task deleted, here or when
+        # another trace it read was deleted, in this request or before it. That
+        # sweeps only the other trace's results.
+        tasks = EvalTask._base_manager.using("default").filter(project_id=project.id)
+        task_ids = [str(pk) for pk in tasks.values_list("id", flat=True)]
+        results = EvalLogger.no_workspace_objects.filter(
+            trace_id__in=ch_ids, eval_task_id__in=task_ids
+        )
+        if cutoff is not None:
+            # However new, what an ended run stored is of the old spans, but
+            # for a run made since the deletion.
+            ended = tasks.filter(deleted=True, created_at__lte=cutoff)
+            ended_ids = [str(pk) for pk in ended.values_list("id", flat=True)]
+            results = results.filter(
+                Q(created_at__lte=cutoff) | Q(eval_task_id__in=ended_ids)
+            )
+        soft_delete_eval_results(results)
         # updated_at moves too, so the public scores listing by update time
         # sees the delete.
         Score.no_workspace_objects.filter(
@@ -262,7 +281,6 @@ def _retire_ch_only_dependents(
             deleted=False,
             **until,
         ).update(deleted=True, deleted_at=now)
-        retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
         # In the cascade, so a failure here is retried with the rest.
         _retire_comments(project, ch_ids, span_ids=span_ids, cutoff=cutoff)
     fenced_at = timezone.now()
@@ -498,9 +516,9 @@ def delete_traces(
             project, trace_ids, actor=actor, source=source, api_key=api_key
         )
     except DeleteUnavailable:
-        # Refused before anything was attempted (the transaction rolled back):
-        # record the requested ids, outside it, so the request leaves a trail.
-        # The ids are the caller's (validated, not necessarily existing).
+        # Refused before anything was changed: record the requested ids, so the
+        # request leaves a trail. The ids are the caller's (validated, not
+        # necessarily existing).
         try:
             audit_deletion(
                 project,
@@ -520,14 +538,33 @@ def delete_traces(
         raise
 
 
+def _ch_only_counts(project, trace_ids: list[str]) -> dict[str, int]:
+    """The live ClickHouse spans of these traces, which have no Postgres row:
+    a trace with none is absent. Raises ``DeleteUnavailable`` when ClickHouse
+    can't say."""
+    if not trace_ids or not collector_tombstones.clickhouse_reads_enabled():
+        return {}
+    try:
+        return collector_tombstones.live_span_counts(
+            project.id, trace_ids, server_execution_cap_ms=LIVE_SPAN_READ_CAP_MS
+        )
+    except Exception as exc:
+        logger.warning(
+            "public_trace_delete_ch_lookup_failed",
+            project_id=str(project.id),
+            error_type=type(exc).__name__,
+        )
+        raise DeleteUnavailable from exc
+
+
 def _delete_traces(
     project, trace_ids: list[str], *, actor, source: str, api_key=None
 ) -> tuple[list[str], list[str]]:
+    from tracer.models.project import Project
     from tracer.services.analysis_retention import read_session_aliases
     from tracer.views.trace import _soft_delete_trace_tree
 
     cap = max_delete_spans()
-    ch_counts: dict[str, int] = {}
     # A ClickHouse read, so before anything is locked. A trace that joins a
     # session after it leaves that session to the queued retry.
     session_ids = list(
@@ -538,36 +575,48 @@ def _delete_traces(
         .distinct()
     )
     session_aliases = read_session_aliases(session_ids)
-    with transaction.atomic():
-        traces = list(
-            Trace.no_workspace_objects.select_for_update(of=("self",))
-            .filter(project=project, id__in=trace_ids, deleted=False)
-            .order_by("pk")
-            .only("id", "project_id", "session_id")
+    rows = Trace.no_workspace_objects.filter(
+        project=project, id__in=trace_ids, deleted=False
+    )
+    found = {str(pk) for pk in rows.using("default").values_list("pk", flat=True)}
+    missing = [t for t in trace_ids if t not in found]
+    asked: set[str] = set()
+    ch_counts: dict[str, int] = {}
+    while True:
+        # ClickHouse is asked before anything is locked, too.
+        ch_counts.update(
+            _ch_only_counts(project, [t for t in missing if t not in asked])
         )
-        found = {str(trace.id) for trace in traces}
-        total = ObservationSpan.no_workspace_objects.filter(
-            trace_id__in=[trace.id for trace in traces], deleted=False
-        ).count()
-        missing = [t for t in trace_ids if t not in found]
-        if missing and collector_tombstones.clickhouse_reads_enabled():
-            try:
-                ch_counts = collector_tombstones.live_span_counts(
-                    project.id, missing, server_execution_cap_ms=LIVE_SPAN_READ_CAP_MS
-                )
-            except Exception as exc:
-                logger.warning(
-                    "public_trace_delete_ch_lookup_failed",
-                    project_id=str(project.id),
-                    error_type=type(exc).__name__,
-                )
-                raise DeleteUnavailable from exc
-            total += sum(ch_counts.values())
-        if total > cap:
-            raise DeleteTooLarge
-        tree = _soft_delete_trace_tree(traces, session_aliases=session_aliases)
-        deleted = [str(t) for t in tree]
-        retire_trace_comments(project, deleted)
+        asked.update(missing)
+        with transaction.atomic():
+            # The project before its traces, as every other removal takes them.
+            list(
+                Project._base_manager.using("default")
+                .select_for_update(no_key=True)
+                .filter(pk=project.id)
+                .values_list("pk", flat=True)
+            )
+            traces = list(
+                rows.select_for_update(of=("self",))
+                .order_by("pk")
+                .only("id", "project_id", "session_id")
+            )
+            found = {str(trace.id) for trace in traces}
+            missing = [t for t in trace_ids if t not in found]
+            if asked.issuperset(missing):
+                total = ObservationSpan.no_workspace_objects.filter(
+                    trace_id__in=[trace.id for trace in traces], deleted=False
+                ).count() + sum(ch_counts.get(t, 0) for t in missing)
+                if total > cap:
+                    raise DeleteTooLarge
+                tree = _soft_delete_trace_tree(traces, session_aliases=session_aliases)
+                deleted = [str(t) for t in tree]
+                retire_trace_comments(project, deleted)
+                break
+        # A trace lost its Postgres row since ClickHouse was asked, and may
+        # still be live there. Nothing has changed yet: that one is asked
+        # about as well (each only once, so this ends), and the delete starts
+        # over with what it knows now.
     ch_ids = [t for t in missing if t in ch_counts]
     failed: list[str] = []
     gone: list[str] = []

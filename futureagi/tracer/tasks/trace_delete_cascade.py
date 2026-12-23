@@ -20,8 +20,9 @@ def retire_ch_only_dependents_task(
     (ISO 8601): eval results, scores, annotations and comments created after
     it belong to a trace that was sent again, and an Ask run or report made
     after it, finished or not, never read the deleted spans, so none of these
-    are retired. ``span_ids`` are the deleted traces' spans, for the scores
-    kept on a span.
+    are retired; the results of an Ask run made before it that has ended are,
+    whenever they were stored. ``span_ids`` are the deleted traces' spans, for
+    the scores kept on a span.
 
     Removing what is found by trace id also fences the project's reads, which
     ends the reports and Topics batches being read just then. Once that has

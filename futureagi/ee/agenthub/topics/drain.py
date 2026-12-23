@@ -394,12 +394,18 @@ def _unit_data(project_id, unit, unit_ids, window):
         from tracer.services.topics import unit_data
     except ImportError:
         return {}, {}, {}
+    from tracer.services.analysis_retention import AnalysisSourceExpired
+
     found = []
     for name in ("metrics_for_units", "attrs_for_units", "evals_for_units"):
         try:
             found.append(
                 getattr(unit_data, name)(str(project_id), unit, unit_ids, window) or {}
             )
+        except AnalysisSourceExpired:
+            # What was deleted can't be told apart now: the batch is read
+            # again, as when its texts can't be loaded for the same reason.
+            raise
         except Exception:  # noqa: BLE001 - a fact is still written without them
             logger.warning("topics_drain_unit_data_unread", part=name)
             found.append({})

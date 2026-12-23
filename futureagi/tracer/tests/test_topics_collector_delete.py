@@ -311,6 +311,37 @@ def test_a_session_deleted_whole_takes_what_was_read_of_every_trace(
     assert [_gone(rows) for rows in read] == [{True}, {True}, {False}]
 
 
+@pytest.mark.parametrize("together", [True, False], ids=["one-delete", "one-by-one"])
+def test_the_results_of_an_ask_run_go_with_each_trace_it_read(
+    observe_project, custom_eval_config, delete, together
+):
+    """The trace with a Postgres row goes first and ends the run, whose eval
+    task is deleted by the time the collector's trace goes: what the run found
+    there goes all the same."""
+    session = TraceSession.objects.create(project=observe_project)
+    traces = [
+        _stored(observe_project, session, where) for where in ("postgres", "clickhouse")
+    ]
+    task = _asked(observe_project, "traces", traces[0], str(session.id))
+    task.instant_rows.create(row_id=traces[1], unit="traces")
+    results = [
+        EvalLogger.objects.create(
+            trace_id=trace_id,
+            observation_span_id=uuid.uuid4().hex[:16],
+            custom_eval_config=custom_eval_config,
+            target_type=EvalTargetType.TRACE,
+            output_float=0.2,
+            eval_task_id=str(task.id),
+        )
+        for trace_id in traces
+    ]
+
+    for deleted in [traces] if together else [traces[:1], traces[1:]]:
+        delete("public-traces", str(session.id), deleted)
+
+    assert _gone([task, *results]) == {True}
+
+
 @pytest.mark.parametrize("where", ["clickhouse", "postgres"])
 def test_a_deleted_trace_keeps_older_ask_runs_that_name_other_units(
     observe_project, delete, where

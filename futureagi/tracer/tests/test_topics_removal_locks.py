@@ -16,6 +16,7 @@ import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import timedelta
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -26,6 +27,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
+from accounts.models.audit_log import AuditLog
 from mcp_server.api_executor import load_urlconf_outside_workspace
 from tfc.temporal.topics import resort
 from tracer.models.project import Project
@@ -36,6 +38,8 @@ from tracer.models.topics import (
     TopicCentroid,
     TopicConfig,
     TopicEdit,
+    TopicMapLayout,
+    TopicMapPoint,
     TopicReviewItem,
     TopicSessionFact,
     TopicTaxonomyVersion,
@@ -237,6 +241,36 @@ def test_a_session_removed_during_a_re_sort_is_not_sorted_again(
     assert TopicCentroid.objects.get(topic=added).member_count == 1
 
 
+@pytest.mark.parametrize("drawn_before", [True, False], ids=["moved", "new"])
+def test_a_unit_being_removed_gets_no_point_on_the_map(observe_project, drawn_before):
+    """A layout reads its units' vectors, works out where they go, and only
+    then writes: a unit removed by that time is left out."""
+    map_job = pytest.importorskip("ee.agenthub.topics.map_job")
+    facts = [_read(observe_project, unit_id) for unit_id in ("s1", "s2")]
+    rows = [(fact.pk, fact.unit_id, (1.0, 1.0, 1.0)) for fact in facts]
+
+    def write(version):
+        return map_job.write_points(
+            observe_project.pk,
+            LENS,
+            rows,
+            placed=False,
+            version=version,
+            now=timezone.now(),
+        )
+
+    if drawn_before:
+        assert write("v1") == 2
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: store.tombstone_units(str(observe_project.id), ["s1"])):
+            written, pid = second(pool, lambda: write("v2"))
+            assert _table(Project) in blocked_query(pid)
+        assert written.result(timeout=10) == 1
+
+    points = TopicMapPoint.objects.filter(project=observe_project)
+    assert list(points.values_list("unit_id", "layout_version")) == [("s2", "v2")]
+
+
 # ─── Locks taken in the same order ───────────────────────────────────────────
 def test_a_review_decision_waits_for_a_removal_that_needs_its_item(
     auth_client, observe_project
@@ -270,6 +304,27 @@ def test_a_review_decision_waits_for_a_removal_that_needs_its_item(
     assert response.status_code == status.HTTP_200_OK, response.content
     made = Topic.objects.get(id=response.json()["result"]["topic_id"])
     assert made.examples == ["It never arrived"]
+
+
+def _public_delete(project, trace_ids):
+    return trace_delete.delete_traces(
+        project, trace_ids, actor=None, source=trace_delete.SOURCE_PUBLIC_API
+    )
+
+
+def test_a_public_delete_holds_no_trace_while_it_waits_for_the_project(
+    observe_project,
+):
+    """Every other removal takes the project and then its traces."""
+    trace = Trace.objects.create(project=observe_project)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            answer, pid = second(
+                pool, lambda: _public_delete(observe_project, [str(trace.pk)])
+            )
+            assert _table(Project) in blocked_query(pid)
+            assert Trace.objects.filter(pk=trace.pk).update(name="Read again") == 1
+        assert answer.result(timeout=10) == ([str(trace.pk)], [])
 
 
 def _rename(client, project, row):
@@ -318,6 +373,30 @@ def test_a_change_to_topics_waits_for_a_removal_that_needs_them(
     assert _placed(observe_project) == ["s2"]
     refunds.refresh_from_db()
     assert refunds.root_cause["evidence"] == []
+
+
+def test_a_refit_takes_the_next_version_after_a_change_that_holds_the_project(
+    observe_project, monkeypatch
+):
+    """A person's change holds the project and then takes the lens's next
+    version: the nightly refit must not have taken that number meanwhile."""
+    from tracer.views.topics._common import next_version
+
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    refunds = _sortable(observe_project, monkeypatch)
+    # Another embedding model than the lens's: every centroid is rebuilt.
+    monkeypatch.setattr(
+        refit.embed, "embed_texts", lambda texts, **_: ([VECTOR for _ in texts], "m2")
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            refitted, pid = second(pool, lambda: refit.refit(observe_project.pk, LENS))
+            assert _table(Project) in blocked_query(pid)
+            assert next_version(observe_project, LENS) == 2
+        assert refitted.result(timeout=10)["version"] == 3
+
+    [centroid] = TopicCentroid.objects.filter(taxonomy_version__gt=1)
+    assert (centroid.taxonomy_version, centroid.topic_id) == (3, refunds.pk)
 
 
 def _absorb(project, refunds):
@@ -508,6 +587,93 @@ def test_a_delete_asks_clickhouse_about_its_sessions_before_it_takes_the_project
     assert TopicSessionFact._base_manager.get(pk=fact.pk).deleted
 
 
+@pytest.fixture
+def spans_of(observe_project, monkeypatch):
+    """ClickHouse's live spans, ``{trace id: how many}``, and in ``asked``
+    each count of them: of which traces, and whether anything was held."""
+    live_spans: dict[str, int] = {}
+    asked: list[tuple] = []
+
+    def count(project_id, trace_ids, **_):
+        held = connection.in_atomic_block or not project_is_free(observe_project)
+        asked.append((list(trace_ids), held))
+        return {t: live_spans[t] for t in trace_ids if t in live_spans}
+
+    def tombstone(project_id, trace_ids, **_):
+        return sum(live_spans.pop(trace_id, 0) for trace_id in trace_ids)
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(collector_tombstones, "live_span_counts", count)
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", tombstone)
+    monkeypatch.setattr(collector_tombstones, "tombstone_trace_rows", Mock())
+    monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *_: [])
+    return SimpleNamespace(live=live_spans, asked=asked)
+
+
+def test_a_public_delete_counts_clickhouse_spans_with_nothing_held(
+    observe_project, spans_of
+):
+    in_both, collected, unknown = (str(uuid.uuid4()) for _ in range(3))
+    Trace.objects.create(id=in_both, project=observe_project)
+    spans_of.live.update({in_both: 2, collected: 3})
+
+    answer = _public_delete(observe_project, [in_both, collected, unknown])
+
+    assert answer == ([in_both, collected], [])
+    assert spans_of.asked == [([collected, unknown], False)]
+
+
+@pytest.mark.parametrize("still_live", [True, False], ids=["live", "gone"])
+def test_a_trace_that_loses_its_row_meanwhile_is_deleted_if_clickhouse_has_it(
+    observe_project, spans_of, still_live
+):
+    """Another removal takes the row of a trace this delete has not counted,
+    since it had one. Its spans can outlive the row: then they go here, and
+    only a trace with none left is not found."""
+    lost, kept = (Trace.objects.create(project=observe_project) for _ in range(2))
+    if still_live:
+        spans_of.live[str(lost.pk)] = 3
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            answer, pid = second(
+                pool,
+                lambda: _public_delete(observe_project, [str(lost.pk), str(kept.pk)]),
+            )
+            assert _table(Project) in blocked_query(pid)
+            Trace.objects.filter(pk=lost.pk).update(deleted=True)
+        deleted, failed = answer.result(timeout=10)
+
+    assert deleted == [str(kept.pk), *([str(lost.pk)] if still_live else [])]
+    assert failed == [] and spans_of.live == {}
+    assert spans_of.asked == [([str(lost.pk)], False)]
+
+
+@pytest.mark.parametrize(
+    "refusal", [trace_delete.DeleteTooLarge, trace_delete.DeleteUnavailable]
+)
+def test_a_refused_public_delete_changes_nothing(
+    observe_project, settings, monkeypatch, spans_of, refusal
+):
+    """Too many spans in both stores together, or no count from ClickHouse."""
+    trace = Trace.objects.create(project=observe_project)
+    trace_ids = [str(trace.pk), str(uuid.uuid4())]
+    spans_of.live[trace_ids[1]] = 3
+    settings.PUBLIC_TRACE_DELETE_MAX_SPANS = 2
+    if refusal is trace_delete.DeleteUnavailable:
+        down = Mock(side_effect=TimeoutError)
+        monkeypatch.setattr(collector_tombstones, "live_span_counts", down)
+
+    with pytest.raises(refusal):
+        _public_delete(observe_project, trace_ids)
+
+    trace.refresh_from_db()
+    assert not trace.deleted and spans_of.live
+    recorded = AuditLog.objects.filter(target_id=observe_project.pk)
+    failed = [entry.metadata["trace_ids"] for entry in recorded]
+    unavailable = refusal is trace_delete.DeleteUnavailable
+    assert failed == ([trace_ids] if unavailable else [])
+
+
 @pytest.mark.parametrize("stored", ["none", "live", "off"])
 @pytest.mark.parametrize("change", ["enable", "settings"])
 def test_setting_topics_up_counts_and_checks_credits_before_it_takes_the_project(
@@ -581,6 +747,52 @@ def test_a_re_sort_lets_others_have_the_project_between_small_batches(
     assert sum(batches) == 120
     # As many as a drain stores in one transaction.
     assert max(batches) <= 50
+
+
+def test_a_map_is_laid_out_with_the_project_free_and_counts_the_units_left(
+    observe_project, monkeypatch
+):
+    """Working a layout out can take minutes, and a unit can be removed
+    meanwhile: the layout says how many points it really has. A point too old
+    for the layout is taken off under the project too, as a removal of its
+    unit takes it."""
+    import numpy as np
+
+    map_job = pytest.importorskip("ee.agenthub.topics.map_job")
+    live(observe_project, embed_model="m1")
+    for number in range(12):
+        _place(observe_project, _read(observe_project, f"s{number}"))
+    past = _fact(
+        observe_project, "past", started_at=timezone.now() - timedelta(days=40)
+    )
+    TopicMapPoint.objects.create(
+        project=observe_project, lens=LENS, fact=past, unit_id="past"
+    )
+    lock_project, free, batches = store.lock_project, [], []
+
+    def laying_out(matrix, previous):
+        free.append(project_is_free(observe_project))
+        assert store.tombstone_units(str(observe_project.id), ["s0"]) == 1
+        batches.clear()
+        return np.arange(3.0 * len(matrix)).reshape(-1, 3)
+
+    def locking(project):
+        batches.append(project_is_free(observe_project))
+        lock_project(project)
+
+    monkeypatch.setattr(map_job.map_layout, "layout", laying_out)
+    monkeypatch.setattr(map_job, "WRITE_BATCH", 5)
+    monkeypatch.setattr(store, "lock_project", locking)
+    laid_out = map_job.layout_lens(str(observe_project.id), LENS)
+
+    assert free == [True]
+    # Free again before each batch: three of points, then the one too old.
+    assert batches == [True] * 4
+    points = TopicMapPoint.objects.filter(project=observe_project)
+    drawn = {f"s{number}" for number in range(1, 12)}
+    assert set(points.values_list("unit_id", flat=True)) == drawn
+    assert laid_out["points"] == 11
+    assert TopicMapLayout.objects.get(project=observe_project).point_count == 11
 
 
 # ─── What is written while a removal drops quotes ────────────────────────────

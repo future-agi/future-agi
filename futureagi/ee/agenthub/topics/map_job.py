@@ -32,6 +32,8 @@ PLACE_BATCH = 2000
 FEEL_WANT_WEIGHT = 0.6
 MIN_POINTS = 10
 MAPPED = ("want", "short", "feel", "did")
+# Points written in one transaction, which holds the project meanwhile.
+WRITE_BATCH = 200
 UPDATE_BATCH = 500
 CREATE_BATCH = 1000
 LOOKUP_BATCH = 2000
@@ -189,16 +191,39 @@ def _reduce(rows: np.ndarray, mean: np.ndarray, components: np.ndarray) -> np.nd
 def write_points(
     project_id, lens: str, rows, *, placed: bool, version: str, now
 ) -> int:
-    """Update-then-create, never ``bulk_create(update_conflicts=…)``: the
-    unique constraint is partial (live rows only), so Postgres can't target
-    it. ``rows`` is ``[(fact_id, unit_id, (x, y, z))]``. Returns how many
-    were written."""
+    """Writes a point for each fact still live, and returns how many it
+    wrote. ``rows`` is ``[(fact_id, unit_id, (x, y, z))]``.
+
+    A unit can be removed while its position is worked out: each batch is a
+    transaction of its own that takes the project first, as a removal does,
+    and leaves out what was removed. Call it in no transaction, so that a
+    removal or a drain waits for one batch at most."""
     from django.db import transaction
 
-    from tracer.models.topics import TopicMapPoint
     from tracer.services.topics import store
 
     rows = list(rows)
+    written = 0
+    for start in range(0, len(rows), WRITE_BATCH):
+        batch = rows[start : start + WRITE_BATCH]
+        with transaction.atomic():
+            store.lock_project(project_id)
+            live = store._live_facts(project_id, [fact_id for fact_id, _, _ in batch])
+            batch = [row for row in batch if row[0] in live]
+            written += _write_batch(
+                project_id, lens, batch, placed=placed, version=version, now=now
+            )
+    return written
+
+
+def _write_batch(
+    project_id, lens: str, rows: list, *, placed: bool, version: str, now
+) -> int:
+    """Update-then-create, never ``bulk_create(update_conflicts=…)``: the
+    unique constraint is partial (live rows only), so Postgres can't target
+    it."""
+    from tracer.models.topics import TopicMapPoint
+
     existing = {}
     for start in range(0, len(rows), LOOKUP_BATCH):
         chunk = [fact_id for fact_id, _, _ in rows[start : start + LOOKUP_BATCH]]
@@ -235,19 +260,32 @@ def write_points(
             ["x", "y", "z", "placed", "layout_version", "updated_at"],
             batch_size=UPDATE_BATCH,
         )
-    left_out = 0
-    for start in range(0, len(creates), CREATE_BATCH):
-        batch = creates[start : start + CREATE_BATCH]
+    if creates:
+        TopicMapPoint.no_workspace_objects.bulk_create(creates, batch_size=CREATE_BATCH)
+    return len(rows)
+
+
+def _retire_points(project_id, lens: str, *, before, now) -> None:
+    """Takes the units that started before ``before`` off the map. A removal
+    updates the same points in an order of its own, so each batch takes the
+    project first, as in ``write_points``: neither waits for the other while
+    it holds a point the other needs."""
+    from django.db import transaction
+
+    from tracer.models.topics import TopicMapPoint
+    from tracer.services.topics import store
+
+    points = TopicMapPoint.no_workspace_objects.using("default")
+    old = points.filter(
+        project_id=project_id, lens=lens, fact__started_at__lt=before
+    ).order_by("pk")
+    point_ids = list(old.values_list("pk", flat=True))
+    for start in range(0, len(point_ids), WRITE_BATCH):
         with transaction.atomic():
-            # A removal takes the project before it deletes a unit's dots, so
-            # a unit removed since the run read it is seen here: no dot.
             store.lock_project(project_id)
-            read = store.facts(project_id).filter(pk__in=[p.fact_id for p in batch])
-            live = set(read.values_list("pk", flat=True))
-            kept = [point for point in batch if point.fact_id in live]
-            TopicMapPoint.no_workspace_objects.bulk_create(kept)
-        left_out += len(batch) - len(kept)
-    return len(rows) - left_out
+            points.filter(pk__in=point_ids[start : start + WRITE_BATCH]).update(
+                deleted=True, deleted_at=now
+            )
 
 
 def _place(
@@ -367,7 +405,7 @@ def _layout(config, lens: str) -> dict:
     coords = map_layout.layout(matrix, prev if known else None)
     version = map_layout.layout_version(coords, [str(i) for i in ids])
 
-    TopicMapLayout.no_workspace_objects.create(
+    layout = TopicMapLayout.no_workspace_objects.create(
         project=project,
         lens=lens,
         layout_version=version,
@@ -388,6 +426,11 @@ def _layout(config, lens: str) -> dict:
         version=version,
         now=now,
     )
+    if written != len(ids):
+        # Some units were removed while they were laid out.
+        TopicMapLayout.no_workspace_objects.filter(pk=layout.pk).update(
+            point_count=written
+        )
     mean, components = _pca(matrix)
     placed = _place(
         config,
@@ -401,9 +444,7 @@ def _layout(config, lens: str) -> dict:
         version=version,
         now=now,
     )
-    TopicMapPoint.no_workspace_objects.filter(
-        project_id=project.id, lens=lens, fact__started_at__lt=since
-    ).update(deleted=True, deleted_at=now)
+    _retire_points(project.id, lens, before=since, now=now)
     TopicConfig.no_workspace_objects.filter(pk=config.pk).update(last_layout_at=now)
     logger.info(
         "topics_map_laid_out",

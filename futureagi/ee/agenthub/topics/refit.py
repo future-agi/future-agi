@@ -223,6 +223,9 @@ def refit(project_id, lens: str) -> dict:
     if drifted:
         kept = [(t, v, n) for t, v, n in planned if v is not None]
         with transaction.atomic():
+            # As a person's change takes it before the version it makes: the
+            # two take the next number in turn, never the same one.
+            store.lock_project(project)
             version = _next_version(project, lens, now, len(kept))
             TopicCentroid.objects.bulk_create(
                 [
