@@ -10,6 +10,7 @@
 
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
+import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
 import { useState } from "react";
 import PropTypes from "prop-types";
@@ -67,7 +68,18 @@ const STATUS_CONFIG = {
     label: "Failed",
   },
   void: { color: "default", icon: "solar:danger-circle-linear", label: "Void" },
+  // Stripe's own statuses, on invoices read from Stripe: issued and not paid
+  // yet, and given up on after the retries.
+  open: { color: "warning", icon: "solar:danger-circle-linear", label: "Due" },
+  uncollectible: {
+    color: "error",
+    icon: "solar:danger-circle-linear",
+    label: "Uncollectible",
+  },
 };
+
+// Invoices nobody can or needs to pay.
+const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
 // ── Current Period Summary ─────────────────────────────────────────────────
 
@@ -142,7 +154,7 @@ export function billingPlanPriceLabel(data) {
 }
 
 function CurrentPeriodSummary({ data }) {
-  if (!data || data.plan === "free") {
+  if (data.plan === "free") {
     return (
       <Section variant="panel" sx={{ p: 3 }}>
         <Typography variant="subtitle1" fontWeight={600} mb={1}>
@@ -157,7 +169,7 @@ function CurrentPeriodSummary({ data }) {
           href="/dashboard/settings/pricing"
           sx={{ mt: 2 }}
         >
-          Upgrade to Pay-as-you-go
+          View plans
         </Button>
       </Section>
     );
@@ -274,7 +286,7 @@ CurrentPeriodSummary.propTypes = {
         amount: PropTypes.number,
       }),
     ),
-  }),
+  }).isRequired,
 };
 
 // ── Invoice History ────────────────────────────────────────────────────────
@@ -322,6 +334,9 @@ function formatInvoicePlans(inv, detail = null) {
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
   const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
+  // Paid invoices keep their Stripe page too (it is the receipt), so the
+  // status decides, not the address.
+  const payUrl = NOT_PAYABLE.has(inv.status) ? null : inv.hosted_invoice_url;
 
   const { data: detail, isFetching } = useQuery({
     queryKey: ["v2-invoice-detail", inv.id],
@@ -386,8 +401,22 @@ function InvoiceRow({ inv }) {
           />
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-          {/* The link holds the invoice's own address, so replay records it
+          {/* Each link holds the invoice's own address, so replay records it
               as a blocked box. */}
+          {payUrl && (
+            <Button
+              {...replayBlockProps()}
+              size="small"
+              variant="outlined"
+              href={payUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ whiteSpace: "nowrap" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              Pay invoice
+            </Button>
+          )}
           {inv.stripe_pdf_url && (
             <IconButton
               {...replayBlockProps("row-hover-action")}
@@ -518,12 +547,19 @@ InvoiceRow.propTypes = {
     plans: PropTypes.arrayOf(PropTypes.string),
     total: PropTypes.number,
     status: PropTypes.string,
+    hosted_invoice_url: PropTypes.string,
     stripe_pdf_url: PropTypes.string,
   }).isRequired,
 };
 
 function InvoiceHistory() {
-  const { data: invoiceData, isLoading } = useQuery({
+  const {
+    data: invoiceData,
+    isLoading,
+    isError,
+    refetch,
+    isRefetching,
+  } = useQuery({
     queryKey: ["v2-invoices"],
     queryFn: () => axios.get(endpoints.settings.v2.invoices),
     select: (res) => res.data?.result?.invoices || [],
@@ -531,6 +567,17 @@ function InvoiceHistory() {
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={200} />;
+  }
+
+  // A failed read must not say "No invoices yet" over an unpaid one.
+  if (isError && !invoiceData) {
+    return (
+      <LoadFailedState
+        title="Invoices couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   const invoices = invoiceData || [];
@@ -638,7 +685,12 @@ export function shouldShowOutOfCreditBanner(
 
 export default function BillingPageV2() {
   const { platformWalletAvailable, creditsError } = useCentralBilling();
-  const { data: billingData, isLoading } = useQuery({
+  const {
+    data: billingData,
+    isLoading,
+    refetch: refetchOverview,
+    isRefetching: isRefetchingOverview,
+  } = useQuery({
     queryKey: ["v2-billing-overview"],
     queryFn: () => axios.get(endpoints.settings.v2.billingOverview),
     select: (res) => res.data?.result,
@@ -728,11 +780,13 @@ export default function BillingPageV2() {
         </Stack>
       )}
 
-      {/* Pending add-on cancellation notice */}
+      {/* Pending cancellation notice. Boost, Scale and Enterprise are add-ons;
+          Team and Business are the plan itself. */}
       {billingData?.pending_cancel && (
         <Alert severity="warning" sx={{ mb: 3 }}>
-          You&apos;ve requested to cancel your add-on. Your plan will become
-          inactive
+          You&apos;ve requested to cancel your{" "}
+          {billingData.is_v2_subscription === true ? "plan" : "add-on"}. Your
+          plan will become inactive
           {billingData.cancel_at
             ? ` on ${new Date(billingData.cancel_at).toLocaleDateString()}`
             : " at the end of the current billing cycle"}
@@ -758,8 +812,17 @@ export default function BillingPageV2() {
         </Box>
       ) : null}
 
-      {/* Current period cost breakdown */}
-      <CurrentPeriodSummary data={billingData} />
+      {/* Current period cost breakdown. Without the overview the plan is not
+          known, so none is named. */}
+      {billingData ? (
+        <CurrentPeriodSummary data={billingData} />
+      ) : (
+        <LoadFailedState
+          title="Current period couldn't be loaded"
+          onRetry={refetchOverview}
+          retrying={isRefetchingOverview}
+        />
+      )}
 
       {/* AI Gateway credits are served by the managed-credits API. The
           central billing availability check keeps this section out of builds
@@ -782,7 +845,16 @@ export default function BillingPageV2() {
 
       {/* Usage budgets */}
       <Box mt={4}>
-        <BudgetManager />
+        {/* A contract organization may still record usage on the older
+            meters, so its form is left as it is. The Startup Plan is a
+            contract too, but always records on the current ones. */}
+        <BudgetManager
+          isPricingV2={
+            billingData?.is_pricing_v2 === true &&
+            (!billingData.is_custom_contract || billingData.plan === "startup")
+          }
+          isV2Subscription={billingData?.is_v2_subscription === true}
+        />
       </Box>
 
       {/* Data retention & log storage */}

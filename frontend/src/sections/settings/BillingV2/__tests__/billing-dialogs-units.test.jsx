@@ -354,7 +354,7 @@ describe("Usage budgets say their unit", () => {
   it("shows each dimension row's amount with its unit and a named month, and a total-spend row in grouped dollars", async () => {
     mount(<BudgetManager />);
     expect(
-      await screen.findByText("Credits: 500 credits → Notify"),
+      await screen.findByText("AI Credits: 500 credits → Notify"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Total Spend: $2,500.00 → Pause Usage"),
@@ -382,5 +382,75 @@ describe("Usage budgets say their unit", () => {
     const threshold = screen.getByLabelText("Threshold");
     expect(threshold).toHaveValue("2500.0000");
     expect(threshold.closest(".MuiInputBase-root")).toHaveTextContent("USD");
+  });
+
+  it("says AI Credits are not the $1 credits of the balance", async () => {
+    mount(<BudgetManager />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
+    expect(
+      within(screen.getByRole("dialog")).getByText(
+        "AI Credits are usage units, not the $1 credits in your credit balance.",
+      ),
+    ).toBeVisible();
+  });
+});
+
+describe("Usage budgets on the current plans offer only meters that count", () => {
+  const RETIRED_LINE =
+    "This budget no longer tracks usage on your plan. Use a Total Spend budget instead.";
+
+  async function offeredScopes() {
+    fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
+    const scope = within(screen.getByRole("dialog")).getAllByRole(
+      "combobox",
+    )[0];
+    const chosen = scope.textContent;
+    fireEvent.mouseDown(scope);
+    const options = within(await screen.findByRole("listbox"))
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    return { chosen, options };
+  }
+
+  it("starts at Total Spend on a paid plan, leaves out the retired meters, and says so on a budget that uses one", async () => {
+    mount(<BudgetManager isPricingV2 isV2Subscription />);
+    const row = (await screen.findByText("Monthly AI credits cap")).closest(
+      '[data-testid="usage-budget-row"]',
+    );
+    expect(within(row).getByText(RETIRED_LINE)).toBeVisible();
+    expect(screen.getAllByText(RETIRED_LINE)).toHaveLength(1);
+
+    const { chosen, options } = await offeredScopes();
+    expect(chosen).toBe("Total Spend");
+    expect(options).toEqual([
+      "Gateway Requests",
+      "Cache Hits",
+      "Voice Sim Minutes",
+      "Total Spend",
+    ]);
+  });
+
+  it("does not offer Total Spend on the free plan, where Monthly Spend Limit covers spend", async () => {
+    mount(<BudgetManager isPricingV2 />);
+    await screen.findByText("Monthly AI credits cap");
+    expect(screen.queryByText(RETIRED_LINE)).toBeNull();
+
+    const { chosen, options } = await offeredScopes();
+    expect(chosen).toBe("Gateway Requests");
+    expect(options).toEqual([
+      "Gateway Requests",
+      "Cache Hits",
+      "Voice Sim Minutes",
+    ]);
+  });
+
+  it("keeps every meter for an organization on an older plan", async () => {
+    mount(<BudgetManager />);
+    await screen.findByText("Monthly AI credits cap");
+    expect(screen.queryByText(RETIRED_LINE)).toBeNull();
+
+    const { chosen, options } = await offeredScopes();
+    expect(chosen).toBe("AI Credits");
+    expect(options).toHaveLength(8);
   });
 });

@@ -31,6 +31,7 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import MetricStrip from "src/components/metric-strip";
+import LoadFailedState from "src/components/load-failed-state";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency, fUsage } from "src/utils/format-number";
@@ -857,7 +858,12 @@ export default function UsageSummaryV2() {
     setIsRefreshing(false);
   }, [queryClient]);
 
-  const { data: overview, isLoading } = useQuery({
+  const {
+    data: overview,
+    isLoading,
+    refetch: refetchOverview,
+    isRefetching: isRefetchingOverview,
+  } = useQuery({
     queryKey: ["v2-usage-overview", periodParams],
     queryFn: () =>
       axios.get(endpoints.settings.v2.usageOverview, {
@@ -958,6 +964,17 @@ export default function UsageSummaryV2() {
     );
   }
 
+  // A failed read must not show $0 of charges and "No usage data yet".
+  if (!overview) {
+    return (
+      <LoadFailedState
+        title="Usage couldn't be loaded"
+        onRetry={refetchOverview}
+        retrying={isRefetchingOverview}
+      />
+    );
+  }
+
   const addonFeesUsd =
     typeof overview?.addon_fees_usd === "number"
       ? overview.addon_fees_usd
@@ -971,11 +988,13 @@ export default function UsageSummaryV2() {
 
   return (
     <Box>
-      {/* Pending add-on cancellation notice */}
+      {/* Pending cancellation notice. Boost, Scale and Enterprise are add-ons;
+          Team and Business are the plan itself. */}
       {overview?.pending_cancel && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          You&apos;ve requested to cancel your add-on. Your plan will become
-          inactive
+          You&apos;ve requested to cancel your{" "}
+          {overview.is_v2_subscription === true ? "plan" : "add-on"}. Your plan
+          will become inactive
           {overview.cancel_at
             ? ` on ${new Date(overview.cancel_at).toLocaleDateString()}`
             : " at the end of the current billing cycle"}

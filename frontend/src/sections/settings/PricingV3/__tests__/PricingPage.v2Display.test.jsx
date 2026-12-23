@@ -538,9 +538,21 @@ describe("PricingPage with the Pricing V2 reply", () => {
       },
     });
 
-    // Legacy copy and actions are untouched.
-    expect(screen.getByRole("button", { name: "Upgrade to PAYG" })).toBeEnabled();
-    expect(screen.queryByTestId("v2-plan-card-team")).not.toBeInTheDocument();
+    // A purchase buys Team or Business, so the buttons name those plans; no
+    // button says Pay-as-you-go while buying Team.
+    expect(
+      screen.queryByRole("button", { name: "Upgrade to PAYG" }),
+    ).not.toBeInTheDocument();
+    const newPlans = screen.getByTestId("new-plans");
+    expect(within(newPlans).getByTestId("v2-plan-card-team")).toHaveTextContent(
+      "$29.00/mo minimum",
+    );
+    expect(
+      within(newPlans).getByTestId("v2-plan-card-business"),
+    ).toHaveTextContent("$150.00/mo minimum");
+    expect(
+      within(newPlans).queryByTestId("v2-plan-card-enterprise"),
+    ).not.toBeInTheDocument();
     // The switch states the catalog's saving for the plan an upgrade lands on.
     expect(
       within(screen.getByTestId("annual-billing-toggle")).getByText("Save ~10%"),
@@ -562,13 +574,56 @@ describe("PricingPage with the Pricing V2 reply", () => {
         .map((c) => c.textContent),
     ).toEqual(["1", "3", "10", "Unlimited"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Upgrade to PAYG" }));
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Team" }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
-        plan: "payg",
+        plan: "team",
         billing_interval: "annual",
       });
     });
+  });
+
+  it("offers each add-on only on the plans it is sold on, whatever add-on is active", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    const securityCard = screen.getByTestId("addon-card-security_pack");
+    expect(
+      within(securityCard).getByRole("button", { name: "Add Security Pack" }),
+    ).toBeDisabled();
+    expect(
+      within(securityCard).getByLabelText("Available on Business"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).toBeEnabled();
+  });
+
+  it("keeps the Warm Pool on sale to a Business org that holds the Security Pack", async () => {
+    await renderPage(v2Reply({ plan: "business", securityPack: true }));
+
+    expect(
+      screen.getByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).toBeEnabled();
+  });
+
+  it("tells a Developer org which plans an add-on needs, by their own names", async () => {
+    await renderPage(v2Reply({ plan: "developer" }));
+
+    const warmPool = screen.getByTestId("addon-card-sandbox_burst");
+    expect(
+      within(warmPool).getByLabelText("Available on Team and Business"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Pay-as-you-go/)).not.toBeInTheDocument();
+  });
+
+  it("titles a move from Business to Team as a switch, not an upgrade", async () => {
+    await renderPage(v2Reply({ plan: "business" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Team" }));
+    expect(
+      await screen.findByRole("button", { name: "Confirm switch" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Upgrade to Team")).not.toBeInTheDocument();
   });
 
   it("offers Team as a switch, not an upgrade, to a Business org and names Business in the banner with the pack on", async () => {

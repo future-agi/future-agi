@@ -67,10 +67,11 @@ const ACTION_LABELS = {
 // display_unit: credits, GB, requests, hits, tokens, minutes, events). A
 // total-spend threshold is in US dollars: budget enforcement compares it with
 // this billing period's usage charges so far, the Usage charges figure on the
-// Usage summary page, which includes Credits usage and leaves out the
+// Usage summary page, which includes AI Credits usage and leaves out the
 // platform fee and AI Gateway model spend paid with Future AGI credits.
+// "AI Credits" is the usage meter, not the $1 credits of the credit balance.
 const SCOPE_OPTIONS = [
-  { value: "ai_credits", label: "Credits", unit: "credits" },
+  { value: "ai_credits", label: "AI Credits", unit: "credits" },
   { value: "storage", label: "Storage", unit: "GB" },
   { value: "gateway_requests", label: "Gateway Requests", unit: "requests" },
   { value: "gateway_cache_hits", label: "Cache Hits", unit: "hits" },
@@ -82,6 +83,14 @@ const SCOPE_OPTIONS = [
 
 const scopeOption = (scope) =>
   SCOPE_OPTIONS.find((s) => s.value === scope) || { label: scope, unit: "" };
+
+// Meters the current plans record under other names, so a budget on one of
+// them never sees that usage.
+const RETIRED_SCOPES = new Set(["ai_credits", "storage", "text_sim_tokens"]);
+// Not offered on the current plans. Tracing events are recorded only for an
+// organization billed by events instead of by GB, which this page cannot see,
+// so a saved budget on them makes no claim.
+const NOT_OFFERED_SCOPES = new Set([...RETIRED_SCOPES, "tracing_events"]);
 
 // "500 credits" for a dimension, singular at exactly one ("1 credit"); total
 // spend in dollars written as Current Period writes its total, grouped and
@@ -150,6 +159,12 @@ const ENFORCEMENT_NOT_CHECKED =
   "Couldn't check whether budgets are enforced. Reload the page.";
 // What a budget that is turned off says under its threshold line.
 const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
+// What a budget on a retired meter says on a Team or Business subscription.
+const SCOPE_RETIRED =
+  "This budget no longer tracks usage on your plan. Use a Total Spend budget instead.";
+// Said in the budget dialog for the AI Credits scope.
+const AI_CREDITS_COUNTS =
+  "AI Credits are usage units, not the $1 credits in your credit balance.";
 // What a total-spend pause budget that fired in this billing period says
 // under its threshold line where the package acts on total-spend budgets:
 // every usage check for the organization is refused. Raising the budget above
@@ -162,7 +177,7 @@ const TOTAL_SPEND_PAUSED =
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
 // AI Gateway rail names it.
 const TOTAL_SPEND_COUNTS =
-  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+  "Total spend is this billing period's usage charges so far, AI Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
 
 const totalSpendNotEnforcedText = (action) =>
   action === "pause" ? TOTAL_SPEND_NOT_PAUSED : TOTAL_SPEND_NOT_RAISED;
@@ -195,7 +210,28 @@ BudgetWarning.propTypes = {
   children: PropTypes.node.isRequired,
 };
 
-export default function BudgetManager() {
+/**
+ * `isPricingV2`: the organization is on the current plans, so a new budget
+ * offers only the meters those plans record. `isV2Subscription`: it pays for
+ * one of them. Total Spend is offered on a current plan only then: on the free
+ * plan, enforcement counts no spend for such a budget unless a Monthly Spend
+ * Limit is set too, and that limit is what covers spend there.
+ */
+export default function BudgetManager({
+  isPricingV2 = false,
+  isV2Subscription = false,
+}) {
+  const offeredScopes = SCOPE_OPTIONS.filter(
+    ({ value }) =>
+      !isPricingV2 ||
+      (!NOT_OFFERED_SCOPES.has(value) &&
+        (value !== "total_spend" || isV2Subscription)),
+  );
+  const defaultScope = !isPricingV2
+    ? EMPTY_BUDGET.scope
+    : isV2Subscription
+      ? "total_spend"
+      : "gateway_requests";
   const { canEdit } = useGatewayAdmin();
   const reasonId = useId();
   const describedBy = canEdit ? undefined : reasonId;
@@ -208,6 +244,10 @@ export default function BudgetManager() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [newBudget, setNewBudget] = useState(EMPTY_BUDGET);
+  const resetBudget = useCallback(
+    () => setNewBudget({ ...EMPTY_BUDGET, scope: defaultScope }),
+    [defaultScope],
+  );
 
   const queryClient = useQueryClient();
 
@@ -260,7 +300,7 @@ export default function BudgetManager() {
       queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
       setDialogOpen(false);
       setEditingId(null);
-      setNewBudget(EMPTY_BUDGET);
+      resetBudget();
       enqueueSnackbar("Budget created", { variant: "success" });
     },
     onError: () =>
@@ -276,7 +316,7 @@ export default function BudgetManager() {
       queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
       setDialogOpen(false);
       setEditingId(null);
-      setNewBudget(EMPTY_BUDGET);
+      resetBudget();
       enqueueSnackbar("Budget updated", { variant: "success" });
     },
     onError: () =>
@@ -322,8 +362,13 @@ export default function BudgetManager() {
   const handleCloseDialog = useCallback(() => {
     setDialogOpen(false);
     setEditingId(null);
-    setNewBudget(EMPTY_BUDGET);
-  }, []);
+    resetBudget();
+  }, [resetBudget]);
+
+  const handleOpenAdd = useCallback(() => {
+    resetBudget();
+    setDialogOpen(true);
+  }, [resetBudget]);
 
   // Threshold must be a positive decimal. HTML `type="number"` accepts
   // `e` / `E` as scientific-notation exponents (`1e5` parses as 100000),
@@ -377,7 +422,7 @@ export default function BudgetManager() {
             variant="outlined"
             size="small"
             startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={() => setDialogOpen(true)}
+            onClick={handleOpenAdd}
             disabled={!canEdit}
             aria-describedby={describedBy}
             sx={{ flexShrink: 0 }}
@@ -404,7 +449,7 @@ export default function BudgetManager() {
                 variant="contained"
                 color="primary"
                 size="small"
-                onClick={() => setDialogOpen(true)}
+                onClick={handleOpenAdd}
                 disabled={!canEdit}
                 aria-describedby={describedBy}
               >
@@ -424,6 +469,11 @@ export default function BudgetManager() {
             // says so and none of the sentences below (they describe what
             // reaching it does). Its Triggered chip stays: that happened.
             const isOff = budget.is_active === false;
+            const isRetired =
+              !isOff &&
+              isPricingV2 &&
+              isV2Subscription &&
+              RETIRED_SCOPES.has(budget.scope);
             const spendSentence =
               !isOff && budget.scope === "total_spend" && totalSpendNotEnforced
                 ? totalSpendNotEnforcedText(budget.action)
@@ -492,6 +542,11 @@ export default function BudgetManager() {
                       {isOff && (
                         <Box mt={0.5}>
                           <BudgetWarning>{BUDGET_OFF}</BudgetWarning>
+                        </Box>
+                      )}
+                      {isRetired && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>{SCOPE_RETIRED}</BudgetWarning>
                         </Box>
                       )}
                       {spendSentence && (
@@ -590,7 +645,7 @@ export default function BudgetManager() {
               onChange={(e) =>
                 setNewBudget({ ...newBudget, name: e.target.value })
               }
-              placeholder="e.g., Credits monthly cap"
+              placeholder="e.g., Monthly cap"
             />
             <FormControl fullWidth size="small">
               <InputLabel>Scope</InputLabel>
@@ -602,7 +657,8 @@ export default function BudgetManager() {
                 }
                 disabled={!!editingId}
               >
-                {SCOPE_OPTIONS.map((opt) => (
+                {/* A saved budget keeps its scope, offered or not. */}
+                {(editingId ? SCOPE_OPTIONS : offeredScopes).map((opt) => (
                   <MenuItem key={opt.value} value={opt.value}>
                     {opt.label}
                   </MenuItem>
@@ -644,6 +700,16 @@ export default function BudgetManager() {
                 FormHelperTextProps={{ id: thresholdErrorId }}
                 inputProps={{ "aria-describedby": thresholdDescribedBy }}
               />
+              {newBudget.scope === "ai_credits" && (
+                <Typography
+                  variant="s1"
+                  component="p"
+                  color="text.secondary"
+                  mt={1}
+                >
+                  {AI_CREDITS_COUNTS}
+                </Typography>
+              )}
               {/* A total-spend budget says what it counts, whatever the
                   probe answers, and below that, when the probe says so, that
                   it is not enforced. */}
@@ -741,3 +807,8 @@ export default function BudgetManager() {
     </Box>
   );
 }
+
+BudgetManager.propTypes = {
+  isPricingV2: PropTypes.bool,
+  isV2Subscription: PropTypes.bool,
+};

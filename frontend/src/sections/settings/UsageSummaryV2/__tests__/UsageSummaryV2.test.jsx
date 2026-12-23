@@ -80,6 +80,46 @@ describe("UsageSummaryV2", () => {
     expect(screen.queryByText(/days left/i)).not.toBeInTheDocument();
   });
 
+  it("says a Team or Business plan is being cancelled, and an add-on only on the older plans", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "team",
+      plan_display_name: "Team",
+      is_v2_subscription: true,
+      pending_cancel: true,
+      cancel_at: null,
+    });
+    const { unmount } = renderWithQuery(<UsageSummaryV2 />);
+    expect(
+      await screen.findByText(/requested to cancel your plan\./),
+    ).toBeInTheDocument();
+    unmount();
+
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "boost",
+      plan_display_name: "Boost",
+      pending_cancel: true,
+      cancel_at: null,
+    });
+    renderWithQuery(<UsageSummaryV2 />);
+    expect(
+      await screen.findByText(/requested to cancel your add-on\./),
+    ).toBeInTheDocument();
+  });
+
+  it("says usage couldn't be loaded instead of showing $0 when the read fails", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    mockGet.mockRejectedValue({ statusCode: 400 });
+    renderWithQuery(<UsageSummaryV2 />);
+    expect(
+      await screen.findByText("Usage couldn't be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No usage data yet")).toBeNull();
+    expect(screen.queryByText(/\$0/)).toBeNull();
+  });
+
   it("shows exact discrete usage and billable amount on dimension cards", async () => {
     const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
     mockUsageOverview({

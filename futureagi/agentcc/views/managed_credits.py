@@ -291,6 +291,16 @@ def _billing_available() -> bool:
     return True
 
 
+def _credits_can_be_bought() -> bool:
+    """Whether a top-up could start here: cloud billing is installed, a Stripe
+    credential is set, and POST checkout/ would not refuse it."""
+    return (
+        _billing_available()
+        and bool(getattr(django_settings, "STRIPE_SECRET_KEY", None))
+        and not checkout_verification.live_checkout_refused()
+    )
+
+
 def _checkout_session(session: object) -> dict:
     """The hosted Checkout session cloud billing opened, as
     ``{checkout_url, session_id}``, or 503: a reply without a URL and an id is
@@ -525,10 +535,10 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         pending = usd(max(state["spent_micros"] - balance.settled_spend_micros, 0))
     settings = _settings(account, _min_topup_usd(config))
     managed_enabled = _managed_models(config).get("enabled") is True
-    billing_avail = _billing_available()
+    # The wallet stays visible where credits cannot be bought.
     wallet_enabled = bool(
         managed_enabled
-        or billing_avail
+        or _billing_available()
         or balance.credit_total_micros > 0
         or balance.balance_micros > 0
     )
@@ -551,7 +561,7 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         "low_balance_threshold_usd": settings["low_balance_threshold_usd"],
         "auto_reload": settings["auto_reload"],
         "last_reconciled_at": account.last_reconciled_at if account else None,
-        "billing_available": billing_avail,
+        "billing_available": _credits_can_be_bought(),
         "currency": CURRENCY,
     }
 

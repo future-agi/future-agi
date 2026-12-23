@@ -149,6 +149,13 @@ export default function PaymentMethods({ showBillingProfile = false }) {
     select: (res) => (Array.isArray(res.data?.result) ? res.data.result : []),
   });
 
+  // The automatic reload card on the same page saves the default card it last
+  // read, so every card change makes it read again.
+  const refreshCards = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["v2-payment-methods"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-auto-reload"] });
+  }, [queryClient]);
+
   const setDefaultMutation = useMutation({
     mutationFn: (pmId) => {
       if (!canEdit) throw new Error("Organization Owner or Admin required");
@@ -156,7 +163,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
     },
     meta: { errorHandled: true },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-payment-methods"] });
+      refreshCards();
       enqueueSnackbar("Default payment method updated", { variant: "success" });
     },
     onError: (err) =>
@@ -172,7 +179,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
     },
     meta: { errorHandled: true },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-payment-methods"] });
+      refreshCards();
       setDeleteOpen(false);
       enqueueSnackbar("Payment method removed", { variant: "success" });
     },
@@ -196,7 +203,11 @@ export default function PaymentMethods({ showBillingProfile = false }) {
       if (!checkoutUrl) throw new Error("No checkout URL returned");
       window.location.href = checkoutUrl;
     } catch (err) {
-      setCardError(err?.message || "Failed to start card setup");
+      setCardError(
+        (typeof err?.result === "string" && err.result) ||
+          err?.message ||
+          "Failed to start card setup",
+      );
       setCardLoading(false);
     }
   }, [canEdit]);
@@ -222,7 +233,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
         throw new Error("Card confirmation was not accepted");
       }
       clearReturnParams();
-      queryClient.invalidateQueries({ queryKey: ["v2-payment-methods"] });
+      refreshCards();
       enqueueSnackbar("Card added successfully", { variant: "success" });
     } catch {
       setConfirmationError(
@@ -231,7 +242,7 @@ export default function PaymentMethods({ showBillingProfile = false }) {
     } finally {
       setConfirmationLoading(false);
     }
-  }, [canEdit, clearReturnParams, queryClient]);
+  }, [canEdit, clearReturnParams, refreshCards]);
 
   // Keep return parameters until confirmation succeeds so reload can retry.
   // The ref prevents duplicate requests if the mount effect runs again.

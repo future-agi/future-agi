@@ -83,7 +83,9 @@ export default function AutoReloadSettingsCard() {
       );
     },
     onError: (err) => {
+      // The shared client rejects with the response body itself.
       const msg =
+        err?.result ||
         err?.response?.data?.result ||
         err?.response?.data?.message ||
         err?.message ||
@@ -179,9 +181,8 @@ export default function AutoReloadSettingsCard() {
           </Stack>
           <Typography variant="body2" color="text.secondary">
             Automatically top up your credit wallet when your balance drops to
-            or below your threshold. Your single credit wallet (including $10
-            sign-up + $10 card-verified credits on your first organization)
-            applies across all platform usage.
+            or below your threshold. Your single credit wallet applies across
+            all platform usage.
           </Typography>
         </Box>
         <FormControlLabel

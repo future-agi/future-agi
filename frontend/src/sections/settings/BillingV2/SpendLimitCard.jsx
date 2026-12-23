@@ -61,7 +61,9 @@ export default function SpendLimitCard() {
       enqueueSnackbar("Monthly spend limit updated", { variant: "success" });
     },
     onError: (err) => {
+      // The shared client rejects with the response body itself.
       const msg =
+        err?.result ||
         err?.response?.data?.result ||
         err?.response?.data?.message ||
         err?.message ||
