@@ -22,6 +22,7 @@ import {
   runProblem,
 } from "../lib/codeCells";
 import { resumeErrorText } from "../lib/offerCopy";
+import { silenceWatch, STOP_WAIT_MS } from "../lib/silenceWatch";
 
 function eventPayload(event) {
   if (event?.json && typeof event.json === "object") return event.json;
@@ -73,16 +74,7 @@ const newCellId = () => {
 /** The live runs, by cell. They outlive the tab, so they are not kept in it. */
 const runs = new Map();
 
-/** How long Stop waits for the sandbox to say that the cell has ended. */
-const STOP_WAIT_MS = 30_000;
-/**
- * A sandbox says every 15 s that it is still there, also when nothing prints.
- * After five of these looks without a word the connection is lost. They are
- * counted, not timed: a computer that slept takes one look when it wakes.
- */
-const LOOK_MS = 10_000;
-const QUIET_LOOKS = 5;
-
+/** Why the page stopped waiting for the end of a cell. */
 const GAVE_UP = {
   silent:
     "The connection to the sandbox was lost without a word, so this page stopped waiting. The code may still run.",
@@ -90,29 +82,6 @@ const GAVE_UP = {
   unnamed:
     "The sandbox did not answer, so this page stopped waiting. The code may still run.",
 };
-
-/**
- * Calls `onSilent` when a connection that sends signs of life stops doing so.
- * It counts only once such a sign has come: something on the way may hold them
- * back, and then a quiet cell must not be taken for a lost one.
- */
-function silenceWatch(onSilent) {
-  let timer = null;
-  let quiet = 0;
-  return {
-    alive() {
-      quiet = 0;
-      timer ??= setInterval(() => {
-        quiet += 1;
-        if (quiet === QUIET_LOOKS) onSilent();
-      }, LOOK_MS);
-    },
-    heard() {
-      quiet = 0;
-    },
-    end: () => clearInterval(timer),
-  };
-}
 
 const keyOf = (scope, sandboxId) => ["omega-sandbox-code", scope, sandboxId];
 
@@ -211,7 +180,7 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
         waking: resume,
       });
       const controller = new AbortController();
-      const silence = silenceWatch(() => controller.abort("silent"));
+      const silence = silenceWatch(() => controller.abort("silent"), limit);
       runs.set(cell.id, controller);
       setStopError(null);
       update(({ cells }) => ({

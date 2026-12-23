@@ -180,11 +180,16 @@ describe("a connection that goes silent without closing", () => {
     );
   });
 
-  it("is not taken for one where signs of life never come through", async () => {
+  it("is known by the time limit alone where signs of life never come through", async () => {
     await quietCell("Python 3");
-    await pass(180);
+    await pass(100);
     expect(screen.getByTestId("code-cell-status")).toHaveTextContent(
       "Running…",
+    );
+    // The limit is 60 s: nothing runs so much longer than that.
+    await pass(15);
+    expect(screen.getByTestId("code-cell-status")).toHaveTextContent(
+      "no exit status",
     );
   });
 });
