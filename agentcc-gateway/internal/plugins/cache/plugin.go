@@ -320,9 +320,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	// A cost cap sets or lowers the call's output limit after the key was made.
-	// The key is that of the request as sent, so a call without the cap would
-	// get an answer that the cap cut.
+	// A cost cap, a budget or the org's limit for the model can set or lower the
+	// call's output limit after the key was made. The key is that of the request
+	// as sent, so a call without that limit would get an answer that it cut.
 	if outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata] && !endedOnItsOwn(rc.Response) {
 		return pipeline.ResultContinue()
 	}
