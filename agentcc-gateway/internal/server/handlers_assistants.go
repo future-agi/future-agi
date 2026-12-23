@@ -243,13 +243,13 @@ var withheldErrorBody = []byte(`{"error":{"message":"` + upstreamErrorWithheld +
 // and the caller passes the answer on as it came.
 func withheldNativeFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
 	if status >= http.StatusBadRequest {
-		if withholdUpstreamError(rc, status, body) {
+		if withholdUpstreamError(rc, status, body) || withholdRemovedRequestSecrets(rc, status) {
 			body = withheldErrorBody
 		}
 		return nativeProviderFailure(rc, status, body)
 	}
 	if status >= http.StatusContinue && (status < http.StatusOK || status >= http.StatusMultipleChoices) &&
-		withholdUpstreamError(rc, status, body) {
+		(withholdUpstreamError(rc, status, body) || withholdRemovedRequestSecrets(rc, status)) {
 		return nativeStatusFailure(rc, status, withheldErrorBody)
 	}
 	return nil

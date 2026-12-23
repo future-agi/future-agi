@@ -348,6 +348,22 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### MCP analytics: a good tool call is not shown as "Blocked"
+
+The analytics of Connectors & MCP counted every tool call as a guardrail block,
+because the gateway sends an empty list of blocking checks with each call. The
+success rate was 0%. Now a call is a block only when a guardrail or a rule of the
+organization refused it. A call refused for another reason counts under errors:
+a rate limit, a budget, missing credits, the run guard, a missing sign-in, or a
+tool that is quarantined or not listed. Calls that are already stored are counted
+correctly too.
+
+Proof: `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`.
+
+**Who notices:** everyone who reads MCP analytics, also for past days. The success
+rate goes up and the guardrail blocks go down. Errors go up by the calls refused
+for those other reasons. **What to do:** nothing.
+
 ### Threshold alert emails are sent, and Try again sends old webhook events
 
 - Email alerts on a threshold (error rate, p95 latency, spend) are now
