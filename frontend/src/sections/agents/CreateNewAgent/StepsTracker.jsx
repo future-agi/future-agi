@@ -1,13 +1,10 @@
+import PropTypes from "prop-types";
 import React from "react";
 import { agentDefinitionSections } from "../helper";
 import { Box, Stack, Typography } from "@mui/material";
 import SvgColor from "src/components/svg-color";
-import { useCreateNewAgentStore } from "../store/createNewAgentStore";
 
-const StepsTracker = () => {
-  const { currentStep, setCurrentStep, validatedSteps } =
-    useCreateNewAgentStore();
-
+const StepsTracker = ({ currentStep, validatedSteps, onStepChange }) => {
   return (
     <Stack
       direction="row"
@@ -36,7 +33,7 @@ const StepsTracker = () => {
               opacity: isValidated || index === currentStep ? 1 : 0.5,
             }}
             onClick={() => {
-              if (isValidated || index === currentStep) setCurrentStep(index);
+              if (isValidated || index === currentStep) onStepChange(index);
             }}
           >
             {/* Step Number or Check */}
@@ -100,6 +97,12 @@ const StepsTracker = () => {
       })}
     </Stack>
   );
+};
+
+StepsTracker.propTypes = {
+  currentStep: PropTypes.number.isRequired,
+  validatedSteps: PropTypes.arrayOf(PropTypes.bool).isRequired,
+  onStepChange: PropTypes.func.isRequired,
 };
 
 export default StepsTracker;

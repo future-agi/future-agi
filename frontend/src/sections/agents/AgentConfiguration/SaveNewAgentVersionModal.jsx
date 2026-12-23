@@ -13,7 +13,6 @@ import PropTypes from "prop-types";
 import React from "react";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import Iconify from "src/components/iconify";
-import { useAgentDetailsStore } from "../store/agentDetailsStore";
 
 const SaveNewAgentVersionModal = ({
   open,
@@ -22,9 +21,9 @@ const SaveNewAgentVersionModal = ({
   handleSubmit,
   onSubmit,
   isSubmitting,
+  latestVersion = 0,
   error = "",
 }) => {
-  const { latestVersionNumber } = useAgentDetailsStore();
   // Stays open on an invalid field or a failed save, so its error can be read.
   const handleSave = handleSubmit(async (values) => {
     if (await onSubmit(values)) onClose();
@@ -60,7 +59,7 @@ const SaveNewAgentVersionModal = ({
             color="text.primary"
             typography="m3"
           >
-            Save version {latestVersionNumber + 1}
+            Save version {latestVersion + 1}
           </Typography>
 
           <IconButton
@@ -141,6 +140,7 @@ SaveNewAgentVersionModal.propTypes = {
   handleSubmit: PropTypes.func,
   onSubmit: PropTypes.func,
   isSubmitting: PropTypes.bool,
+  latestVersion: PropTypes.number,
   error: PropTypes.string,
 };
 

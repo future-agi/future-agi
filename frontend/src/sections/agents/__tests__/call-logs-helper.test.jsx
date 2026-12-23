@@ -102,6 +102,7 @@ describe("useCallLogs", () => {
         page_size: 25,
         project_id: "project-1",
       },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -166,6 +167,7 @@ describe("useCallLogs", () => {
         cursor: "signed-voice-page-2",
         page_size: 25,
       },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -516,12 +518,11 @@ describe("getCallLogsColumnDefs", () => {
 });
 
 import {
-  getCallLogsColumnDefs,
-  getAgentLatencyFilterValue,
   prefetchCallLogs,
   useCallLogs,
   useVoiceCallDetail,
-} from "../helper";
+} from "src/api/agents/callLogs";
+import { getCallLogsColumnDefs, getAgentLatencyFilterValue } from "../helper";
 import { createListCursorPagination } from "src/sections/projects/LLMTracing/listCursorPagination";
 import { VOICE_CALL_FILTER_FIELDS } from "src/sections/projects/LLMTracing/voiceCallFilterFields";
 
@@ -586,7 +587,10 @@ describe("useVoiceCallDetail", () => {
     await waitFor(() => expect(axiosMocks.get).toHaveBeenCalledTimes(1));
     expect(axiosMocks.get).toHaveBeenCalledWith(
       axiosMocks.projectGetVoiceCallDetail,
-      { params: { trace_id: "trace-1", project_id: "project-1" } },
+      {
+        params: { trace_id: "trace-1", project_id: "project-1" },
+        signal: expect.any(AbortSignal),
+      },
     );
   });
 
@@ -598,7 +602,10 @@ describe("useVoiceCallDetail", () => {
     await waitFor(() => expect(axiosMocks.get).toHaveBeenCalledTimes(1));
     expect(axiosMocks.get).toHaveBeenCalledWith(
       axiosMocks.projectGetVoiceCallDetail,
-      { params: { trace_id: "trace-1" } },
+      {
+        params: { trace_id: "trace-1" },
+        signal: expect.any(AbortSignal),
+      },
     );
   });
 });

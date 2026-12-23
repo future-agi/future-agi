@@ -9,7 +9,7 @@ import React, {
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import {
   Box,
@@ -19,12 +19,13 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { callLogKeys } from "src/api/agents/agentKeys";
 import {
-  getCallLogsColumnDefs,
-  useCallLogs,
   prefetchCallLogs,
-} from "../helper";
-import { useAgentDetailsStore } from "../store/agentDetailsStore";
+  useCallLogs,
+  useProjectCallProvider,
+} from "src/api/agents/callLogs";
+import { getCallLogsColumnDefs } from "../helper";
 import TestDetailSideDrawer from "src/sections/test-detail/TestDetailDrawer/TestDetailSideDrawer";
 import {
   resetState,
@@ -58,8 +59,6 @@ import {
 import CursorGridPagination from "src/sections/projects/LLMTracing/CursorGridPagination";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { ROW_HEIGHT } from "src/theme/sizes";
-import axios from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
 import EmptyContent from "src/components/empty-content";
 import { RouterLink } from "src/routes/components";
 import { useSimulationAgents } from "src/hooks/useDashboards";
@@ -138,7 +137,6 @@ const FETCHED_VOICE_PROVIDERS = new Set([
   "bland",
   "twilio",
 ]);
-const OBSERVABILITY_PROVIDERS = apiPath("/tracer/observability-provider/");
 const PROVIDER_FETCH_COPY =
   "Calls from your connected provider are fetched about every 10 minutes.";
 const KEY_REJECTED_COPY =
@@ -175,24 +173,7 @@ AgentSettingsLink.propTypes = {
 // provider arrive, whether the provider rejected the key on the last fetch,
 // the release notice, and where the key is set.
 const ProjectCallsEmptyState = ({ projectId }) => {
-  const { data: provider } = useQuery({
-    queryKey: ["observabilityProvider", projectId],
-    queryFn: () =>
-      axios.get(OBSERVABILITY_PROVIDERS, {
-        params: { project_id: projectId },
-      }),
-    select: (response) =>
-      (response?.data?.result?.providers || []).find(
-        (candidate) => candidate?.enabled,
-      ) || null,
-    enabled: Boolean(projectId),
-    staleTime: 60 * 1000,
-    // OBS-SW-171: this overlay shows only while the list is empty, so polling
-    // here surfaces a key the provider rejects after the page was opened.
-    refetchInterval: 60 * 1000,
-    retry: false,
-    meta: { errorHandled: true },
-  });
+  const { data: provider } = useProjectCallProvider(projectId);
   const fetched = FETCHED_VOICE_PROVIDERS.has(provider?.provider);
   const lastStatus = Number(provider?.last_fetch_error?.status_code);
   const keyRejected = lastStatus === 401 || lastStatus === 403;
@@ -250,6 +231,8 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     params = {},
     onRowClicked = (_params, page, pageLimit) => {},
     module = "simulate",
+    // The agent version whose calls to list; a project's calls have none.
+    versionId,
     onConfigLoaded = () => {},
     enabled = true,
     onSelectionChanged,
@@ -301,14 +284,10 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
   const cursorPagination = useRef(
     createListCursorPagination({ pageParam: "page", pageOffset: 1 }),
   );
-  const { selectedVersion } = useAgentDetailsStore();
   const cursorQuerySignature = JSON.stringify({
     id,
     module,
-    // Project call logs do not use the agent-definition version. Including
-    // that unrelated global store value reset the visible page and cursor
-    // chain whenever another agent view hydrated its selected version.
-    ...(module === "project" ? {} : { selectedVersion }),
+    versionId,
     params,
   });
   // LLMTracingView builds request params inline. Keep the latest equivalent
@@ -424,7 +403,9 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
         advanceCursorTransport((revision) => revision + 1);
         return true;
       }
-      queryClient.invalidateQueries({ queryKey: ["callLogs", module, id] });
+      queryClient.invalidateQueries({
+        queryKey: callLogKeys.lists(module, id),
+      });
       return true;
     },
     [id, module, queryClient],
@@ -472,7 +453,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
   const { data, isLoading, error, queryKey } = useCallLogs({
     module,
     id: id,
-    version: selectedVersion,
+    version: versionId,
     page,
     pageLimit,
     params,
@@ -753,7 +734,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
       prefetchCallLogs(queryClient, {
         module,
         id,
-        version: selectedVersion,
+        version: versionId,
         page: page + 1,
         pageLimit,
         params: paramsRef.current,
@@ -765,7 +746,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     queryClient,
     module,
     id,
-    selectedVersion,
+    versionId,
     pageLimit,
     exactPage,
     isUsableListRead,
@@ -1123,6 +1104,7 @@ export default CallLogsGrid;
 
 CallLogsGrid.propTypes = {
   id: PropTypes.string,
+  versionId: PropTypes.string,
   module: PropTypes.string,
   params: PropTypes.object,
   onRowClicked: PropTypes.func,

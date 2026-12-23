@@ -2,11 +2,10 @@ import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
-import axios, { endpoints } from "src/utils/axios";
+import { useCreateAgentDefinitionVersion } from "src/api/agent-definition/agent-definition-version";
 import { getApiErrorData } from "src/utils/apiError";
 import { getAgentFormValues } from "./common";
 import { agentDefinitionEventFields } from "./agentDefinitionEventFields";
-import { useMutation } from "@tanstack/react-query";
 import logger from "src/utils/logger";
 import {
   AGENT_TYPES,
@@ -81,7 +80,6 @@ export const useAgentSubmit = ({
   agentDefinitionId,
   agentKind,
   reset,
-  queryClient,
   enqueueSnackbar,
   setFieldError = () => {},
   setValue = () => {},
@@ -90,22 +88,22 @@ export const useAgentSubmit = ({
 }) => {
   const isSourceAgent = agentKind === "source";
   const {
-    isPending,
     mutateAsync,
     error: saveError,
     reset: clearError,
-  } = useMutation({
-    mutationFn: (payload) =>
-      axios.post(
-        endpoints.agentDefinitions.createVersion(agentDefinitionId),
-        payload,
+  } = useCreateAgentDefinitionVersion({
+    agentDefinitionId,
+    errorHandled: true,
+    onSuccess: (response) =>
+      enqueueSnackbar(
+        response.data?.message || "Version updated successfully!",
+        { variant: "success" },
       ),
-    // Every form that saves shows `error` beside its fields.
-    meta: { errorHandled: true },
   });
 
   // Resolves to whether the version was saved.
   const onSubmit = async (data) => {
+    let shownOnForm = false;
     try {
       // Build payload with snake_case keys for the backend
       let payload = {
@@ -279,32 +277,31 @@ export const useAgentSubmit = ({
         [PropertyName.formFields]: agentDefinitionEventFields(payload),
       });
 
-      const response = await mutateAsync(payload);
-
-      // Never keep a typed public key in the form after it is saved.
-      reset({
-        ...data,
-        vapiPublicKey: "",
-        removeVapiPublicKey: false,
-        hasVapiPublicKey: data.removeVapiPublicKey
-          ? false
-          : Boolean(data.hasVapiPublicKey || data.vapiPublicKey?.trim()),
+      await mutateAsync(payload, {
+        onSuccess: (response) => {
+          // Never keep a typed public key in the form after it is saved.
+          reset({
+            ...data,
+            vapiPublicKey: "",
+            removeVapiPublicKey: false,
+            hasVapiPublicKey: data.removeVapiPublicKey
+              ? false
+              : Boolean(data.hasVapiPublicKey || data.vapiPublicKey?.trim()),
+          });
+          const savedVersion = response.data?.version?.id;
+          if (savedVersion) setSelectedVersion?.(savedVersion);
+          onClose?.(response);
+        },
+        onError: () => {
+          shownOnForm = true;
+        },
       });
-
-      queryClient.invalidateQueries({
-        queryKey: ["agent-definition-versions", agentDefinitionId],
-      });
-
-      enqueueSnackbar(
-        response.data?.message || "Version updated successfully!",
-        { variant: "success" },
-      );
-
-      setSelectedVersion(response.data?.version?.id || "");
-
-      if (onClose) onClose(response);
       return true;
     } catch (err) {
+      if (!shownOnForm) {
+        enqueueSnackbar(saveErrorMessage(err), { variant: "error" });
+        return false;
+      }
       const refusal = getApiErrorData(err);
       // Only this code names form fields; an ordinary 400 also carries details.
       if (
@@ -324,7 +321,6 @@ export const useAgentSubmit = ({
 
   return {
     onSubmit,
-    isPending,
     error: saveError ? saveErrorMessage(saveError) : "",
     clearError,
   };

@@ -13,7 +13,6 @@ import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
 import { createAgentDefinitionSchema } from "../helper";
 import KeyConfiguration from "./KeyConfiguration";
 import { LoadingButton } from "@mui/lab";
-import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "src/components/snackbar";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
@@ -34,26 +33,33 @@ const UpdateKeysDialogChild = ({
       },
     };
   }, [agentDetails]);
+  const schema = useMemo(
+    () =>
+      createAgentDefinitionSchema({ keysRequired: true, agentDefinitionId }),
+    [agentDefinitionId],
+  );
   const { control, handleSubmit, reset, formState } = useAgentConfigForm(
-    createAgentDefinitionSchema({ keysRequired: true, agentDefinitionId }),
+    schema,
     defaultValue,
   );
 
-  const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
-  const { onSubmit, isPending, error } = useAgentSubmit({
+  const { onSubmit, error } = useAgentSubmit({
     agentDefinitionId,
     reset,
-    queryClient,
     enqueueSnackbar,
     onClose: onComplete,
-    setSelectedVersion: () => {},
   });
 
-  const { errors } = formState;
+  const { errors, isSubmitting } = formState;
 
   return (
-    <>
+    <Box
+      component="form"
+      noValidate
+      onSubmit={handleSubmit(onSubmit)}
+      sx={{ display: "contents" }}
+    >
       <DialogTitle sx={{ padding: 2 }}>
         Update Keys for {agentDetails?.configuration_snapshot?.agent_name}
       </DialogTitle>
@@ -73,14 +79,13 @@ const UpdateKeysDialogChild = ({
           variant="contained"
           color="primary"
           type="submit"
-          onClick={handleSubmit(onSubmit)}
-          loading={isPending}
+          loading={isSubmitting}
           disabled={!canEdit}
         >
           Save
         </LoadingButton>
       </DialogActions>
-    </>
+    </Box>
   );
 };
 

@@ -1,3 +1,5 @@
+import { AGENT_TYPES } from "src/utils/agentTypes";
+
 export const AGENT_TAB_IDS = {
   AGENT_CONFIGURATION: "AgentConfiguration",
   PERFORMANCE_ANALYTICS: "PerformanceAnalytics",
@@ -174,10 +176,7 @@ export const callStatusCellStyle = {
   },
 };
 
-export const AGENT_TYPES = {
-  CHAT: "text",
-  VOICE: "voice",
-};
+export { AGENT_TYPES };
 
 export const VOICE_CHAT_PROVIDERS = [
   { label: "Vapi", value: "vapi" },

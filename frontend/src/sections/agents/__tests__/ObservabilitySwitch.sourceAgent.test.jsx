@@ -58,7 +58,8 @@ vi.mock(
 );
 
 const { default: axios, endpoints } = await import("src/utils/axios");
-const { useAgentDetailsStore } = await import("../store/agentDetailsStore");
+const { agentKeys } = await import("src/api/agents/agentKeys");
+const { useAgentVersionDetail } = await import("src/api/agents/agentDetail");
 const { default: AgentConfigurationView } = await import(
   "../AgentConfiguration/AgentConfigurationView"
 );
@@ -73,10 +74,25 @@ const testTheme = createTheme({
   spacing: (factor) => `${0.25 * factor}rem`,
 });
 
-function Providers({ children }) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+let client;
+beforeEach(() => {
+  client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity },
+      mutations: { retry: false },
+    },
   });
+});
+
+const showVersion = (details) =>
+  client.setQueryData(agentKeys.version("agent-1", "v1"), details);
+
+function AgentPage() {
+  const { data } = useAgentVersionDetail("agent-1", "v1");
+  return <AgentConfigurationView agentDetails={data} />;
+}
+
+function Providers({ children }) {
   return (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={testTheme}>{children}</ThemeProvider>
@@ -143,7 +159,7 @@ const MOUNTS = [
     mount: () =>
       render(
         <Providers>
-          <AgentConfigurationView />
+          <AgentPage />
         </Providers>,
       ),
     save: async () =>
@@ -154,7 +170,12 @@ const MOUNTS = [
     mount: () =>
       render(
         <Providers>
-          <AddNewVersionDrawer open onClose={vi.fn()} latestVersion={1} />
+          <AddNewVersionDrawer
+            open
+            onClose={vi.fn()}
+            latestVersion={1}
+            versionId="v1"
+          />
         </Providers>,
       ),
     save: async () => {
@@ -209,10 +230,7 @@ describe.each(MOUNTS)("observability switch on $name", ({ mount, save }) => {
     ["an outbound voice code agent", VOICE_LIVEKIT_OUTBOUND],
   ])("for %s", (_label, snapshot) => {
     const seed = (extra = {}) =>
-      useAgentDetailsStore.setState({
-        agentDetails: versionDetail({ kind: "source", ...snapshot, ...extra }),
-        selectedVersion: "v1",
-      });
+      showVersion(versionDetail({ kind: "source", ...snapshot, ...extra }));
 
     it("renders the switch enabled with no key and no agent id", async () => {
       seed();
@@ -254,10 +272,7 @@ describe.each(MOUNTS)("observability switch on $name", ({ mount, save }) => {
   });
 
   it("shows no switch for a hosted chat agent", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: versionDetail({ kind: "hosted", ...CHAT }),
-      selectedVersion: "v1",
-    });
+    showVersion(versionDetail({ kind: "hosted", ...CHAT }));
     mount();
 
     await screen.findByLabelText(/Prompt\/Chains/);
@@ -265,15 +280,14 @@ describe.each(MOUNTS)("observability switch on $name", ({ mount, save }) => {
   });
 
   it("keeps the switch of a hosted vapi agent disabled without a key", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: versionDetail({
+    showVersion(
+      versionDetail({
         kind: "hosted",
         agent_type: "voice",
         provider: "vapi",
         authentication_method: "api_key",
       }),
-      selectedVersion: "v1",
-    });
+    );
     mount();
 
     await screen.findByText("Enable Observability");
@@ -289,20 +303,19 @@ function dirtyWithCommitOnly() {
   );
 }
 
-describe.each(MOUNTS)("empty description on $name", ({ mount, save, name }) => {
+describe.each(MOUNTS)("empty description on $name", ({ mount, save }) => {
   describe.each([
     ["a chat code agent", CHAT],
     ["a voice code agent", VOICE_LIVEKIT],
   ])("for %s", (_label, snapshot) => {
     it("saves with the switch on when the stored Agent holds the instructions", async () => {
-      useAgentDetailsStore.setState({
-        agentDetails: versionDetail({
+      showVersion(
+        versionDetail({
           kind: "source",
           ...snapshot,
           description: "",
         }),
-        selectedVersion: "v1",
-      });
+      );
       mount();
       await screen.findByText("Enable Observability");
 
@@ -316,45 +329,28 @@ describe.each(MOUNTS)("empty description on $name", ({ mount, save, name }) => {
   });
 
   it("still refuses an empty description for a hosted agent", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: versionDetail({
+    showVersion(
+      versionDetail({
         kind: "hosted",
         ...CHAT,
         description: "",
       }),
-      selectedVersion: "v1",
-    });
+    );
     mount();
     await screen.findByLabelText(/Prompt\/Chains/);
 
     dirtyWithCommitOnly();
-    if (name === "the agent page") {
-      fireEvent.click(await screen.findByRole("button", { name: "Save" }));
-      expect(
-        await screen.findByText("Description is required"),
-      ).toBeInTheDocument();
-    } else {
-      // The button is disabled before the form has been checked at all, so
-      // show it turn valid with a description and invalid again without one.
-      const button = await screen.findByRole("button", {
-        name: "Create version v2",
-      });
-      const prompt = screen.getByLabelText(/Prompt\/Chains/);
-      fireEvent.change(prompt, { target: { value: "A prompt" } });
-      await waitFor(() => expect(button).toBeEnabled());
-      fireEvent.change(prompt, { target: { value: "" } });
-      await waitFor(() => expect(button).toBeDisabled());
-    }
+    await save();
+    expect(
+      await screen.findByText("Description is required"),
+    ).toBeInTheDocument();
     expect(createBody()).toBeUndefined();
   });
 });
 
 describe.each(MOUNTS)("required marks on $name", ({ mount }) => {
   it("does not mark the assistant id and the API key required for a code agent whose switch is on", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: SOURCE_VAPI,
-      selectedVersion: "v1",
-    });
+    showVersion(SOURCE_VAPI);
     mount();
     await screen.findByText("Enable Observability");
 
@@ -366,10 +362,7 @@ describe.each(MOUNTS)("required marks on $name", ({ mount }) => {
   });
 
   it("does not mark the authentication method required for a code agent whose switch is on", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: SOURCE_VAPI,
-      selectedVersion: "v1",
-    });
+    showVersion(SOURCE_VAPI);
     mount();
     await screen.findByText("Enable Observability");
 
@@ -380,10 +373,7 @@ describe.each(MOUNTS)("required marks on $name", ({ mount }) => {
   });
 
   it("marks them required for a hosted agent whose switch is on, and not when it is off", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: HOSTED_VAPI,
-      selectedVersion: "v1",
-    });
+    showVersion(HOSTED_VAPI);
     mount();
     await screen.findByText("Enable Observability");
 
@@ -409,12 +399,9 @@ const verifyPosts = () =>
 
 describe.each(MOUNTS)(
   "voice rule for a code agent on $name",
-  ({ mount, save, name }) => {
+  ({ mount, save }) => {
     it("saves a code vapi agent with the switch on and no key or assistant id", async () => {
-      useAgentDetailsStore.setState({
-        agentDetails: SOURCE_VAPI,
-        selectedVersion: "v1",
-      });
+      showVersion(SOURCE_VAPI);
       mount();
       await screen.findByText("Enable Observability");
 
@@ -428,38 +415,19 @@ describe.each(MOUNTS)(
     });
 
     it("still blocks an outbound code vapi agent that has lost its API key", async () => {
-      useAgentDetailsStore.setState({
-        agentDetails: SOURCE_VAPI_OUTBOUND_WITH_KEY,
-        selectedVersion: "v1",
-      });
+      showVersion(SOURCE_VAPI_OUTBOUND_WITH_KEY);
       mount();
       await screen.findByText("Enable Observability");
 
       await userEvent.click(switchBox());
       editDescriptionAndCommit();
-      if (name === "the new-version drawer") {
-        // Enabled first, so the disabled state below is the rule's verdict and
-        // not the form's state before it has been checked.
-        const button = await screen.findByRole("button", {
-          name: "Create version v2",
-        });
-        await waitFor(() => expect(button).toBeEnabled());
-      }
 
       fireEvent.change(screen.getByLabelText(/Provider API Key/), {
         target: { value: "" },
       });
 
       expect(await screen.findByText("API key is required")).toBeVisible();
-      if (name === "the new-version drawer") {
-        await waitFor(() =>
-          expect(
-            screen.getByRole("button", { name: "Create version v2" }),
-          ).toBeDisabled(),
-        );
-      } else {
-        fireEvent.click(await screen.findByRole("button", { name: "Save" }));
-      }
+      await save();
       // Let the form rule finish before reading the calls.
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -470,17 +438,14 @@ describe.each(MOUNTS)(
 );
 
 describe.each(MOUNTS)(
-  "store filled after mount on $name",
+  "version read after mount on $name",
   ({ mount, save }) => {
     it("renders the switch enabled and sends observability_enabled true", async () => {
-      // The page mounts with an empty store; the version detail arrives later.
-      useAgentDetailsStore.setState({
-        agentDetails: {},
-        selectedVersion: "v1",
-      });
+      // The version detail arrives after the form is on screen.
+      showVersion({});
       mount();
       act(() => {
-        useAgentDetailsStore.setState({ agentDetails: SOURCE_VAPI });
+        showVersion(SOURCE_VAPI);
       });
 
       await screen.findByText("Enable Observability");
@@ -498,14 +463,13 @@ describe.each(MOUNTS)(
 
 describe.each(MOUNTS)("hosted agents on $name", ({ mount, save }) => {
   it("sends no observability_enabled for a hosted chat agent", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: versionDetail({
+    showVersion(
+      versionDetail({
         kind: "hosted",
         ...CHAT,
         observability_enabled: true,
       }),
-      selectedVersion: "v1",
-    });
+    );
     mount();
     await screen.findByLabelText(/Prompt\/Chains/);
 
@@ -522,10 +486,7 @@ describe.each(MOUNTS)("hosted agents on $name", ({ mount, save }) => {
   ])(
     "unticks the switch of a hosted voice agent when its %s is cleared",
     async (_label, field) => {
-      useAgentDetailsStore.setState({
-        agentDetails: HOSTED_VAPI_ON,
-        selectedVersion: "v1",
-      });
+      showVersion(HOSTED_VAPI_ON);
       mount();
       await screen.findByText("Enable Observability");
       expect(switchBox()).toBeChecked();
@@ -551,10 +512,7 @@ describe.each(MOUNTS)("LiveKit and prompt marks on $name", ({ mount }) => {
   ];
 
   it("marks none of the five fields required for a code LiveKit voice agent", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: versionDetail({ kind: "source", ...VOICE_LIVEKIT }),
-      selectedVersion: "v1",
-    });
+    showVersion(versionDetail({ kind: "source", ...VOICE_LIVEKIT }));
     mount();
     await screen.findByLabelText(/LiveKit Server URL/);
 
@@ -562,10 +520,7 @@ describe.each(MOUNTS)("LiveKit and prompt marks on $name", ({ mount }) => {
   });
 
   it("marks all five fields required for a hosted LiveKit voice agent", async () => {
-    useAgentDetailsStore.setState({
-      agentDetails: versionDetail({ kind: "hosted", ...VOICE_LIVEKIT }),
-      selectedVersion: "v1",
-    });
+    showVersion(versionDetail({ kind: "hosted", ...VOICE_LIVEKIT }));
     mount();
     await screen.findByLabelText(/LiveKit Server URL/);
 
@@ -580,14 +535,13 @@ describe.each(MOUNTS)(
       ["a chat code agent", CHAT],
       ["a voice code agent", VOICE_LIVEKIT],
     ])("sends an empty description for %s", async (_label, snapshot) => {
-      useAgentDetailsStore.setState({
-        agentDetails: versionDetail({
+      showVersion(
+        versionDetail({
           kind: "source",
           ...snapshot,
           description: "",
         }),
-        selectedVersion: "v1",
-      });
+      );
       mount();
       await screen.findByText("Enable Observability");
 
@@ -600,14 +554,13 @@ describe.each(MOUNTS)(
     });
 
     it("sends a hosted agent's description as it is", async () => {
-      useAgentDetailsStore.setState({
-        agentDetails: versionDetail({
+      showVersion(
+        versionDetail({
           kind: "hosted",
           ...CHAT,
           description: "Answers support questions",
         }),
-        selectedVersion: "v1",
-      });
+      );
       mount();
       await screen.findByLabelText(/Prompt\/Chains/);
 

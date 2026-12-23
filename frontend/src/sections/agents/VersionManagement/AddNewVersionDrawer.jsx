@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   Drawer,
   Box,
@@ -14,22 +14,28 @@ import EditAgentDetails from "../AgentConfiguration/EditAgentDetails";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { createAgentDefinitionSchema } from "../helper";
-import { useQueryClient } from "@tanstack/react-query";
+import { useAgentVersionDetail } from "src/api/agents/agentDetail";
 import { useSnackbar } from "notistack";
 import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
 import { useParams } from "react-router";
 import { LoadingButton } from "@mui/lab";
-import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
-const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
+const AddNewVersionDrawer = ({
+  open,
+  onClose,
+  latestVersion,
+  versionId,
+  onVersionChange,
+}) => {
   const { agentDefinitionId } = useParams();
-  const { agentDetails, setSelectedVersion, resetAgentDetails } =
-    useAgentDetailsStore();
+  const { data: agentDetails } = useAgentVersionDetail(
+    agentDefinitionId,
+    versionId,
+  );
   const { enqueueSnackbar } = useSnackbar();
-  const queryClient = useQueryClient();
   const agentKind = agentDetails?.agent_kind;
   const { canEdit } = useSimulationAccess();
 
@@ -37,7 +43,6 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
     control,
     handleSubmit,
     reset,
-    watch,
     formState,
     setError: setFieldError,
     setValue,
@@ -49,15 +54,9 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
     agentDetails,
   );
 
-  useEffect(() => {
-    return () => resetAgentDetails();
-  }, [resetAgentDetails]);
-
-  const { errors, isSubmitting, isValid, isDirty } = formState;
+  const { errors, isSubmitting, isDirty } = formState;
 
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
-
-  const commitMessage = watch("commitMessage");
 
   const resetFormAndClose = () => {
     reset();
@@ -66,6 +65,7 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
   };
 
   const handleDrawerClose = () => {
+    if (isSubmitting) return;
     if (isDirty) {
       setConfirmDialogOpen(true);
     } else {
@@ -77,11 +77,10 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
     agentDefinitionId,
     agentKind,
     reset,
-    queryClient,
     enqueueSnackbar,
     setFieldError,
     setValue,
-    setSelectedVersion,
+    setSelectedVersion: onVersionChange,
     onClose: resetFormAndClose,
   });
 
@@ -157,7 +156,11 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
             </Typography>
           </Box>
 
-          <IconButton onClick={handleDrawerClose}>
+          <IconButton
+            onClick={handleDrawerClose}
+            disabled={isSubmitting}
+            aria-label="Close"
+          >
             <Iconify icon="solar:close-linear" color="text.primary" />
           </IconButton>
         </Box>
@@ -232,7 +235,7 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
             color="primary"
             onClick={handleSubmit(onSubmit)}
             loading={isSubmitting}
-            disabled={!canEdit || !isValid || !commitMessage}
+            disabled={!canEdit}
           >
             {`Create version v${latestVersion + 1}`}
           </LoadingButton>
@@ -265,6 +268,8 @@ AddNewVersionDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
   latestVersion: PropTypes.number,
+  versionId: PropTypes.string,
+  onVersionChange: PropTypes.func,
 };
 
 export default AddNewVersionDrawer;

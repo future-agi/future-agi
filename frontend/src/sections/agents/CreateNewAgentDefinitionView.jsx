@@ -6,7 +6,7 @@ import {
   Typography,
   ButtonBase,
 } from "@mui/material";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useState } from "react";
 import {
   createAgentDefinitionSchema,
   defaultAgentDefinitionValues,
@@ -16,15 +16,17 @@ import { FormProvider, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 // import CustomTooltip from "src/components/tooltip";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
-import axios, { endpoints } from "src/utils/axios";
 import logger from "src/utils/logger";
-import { getAgentDefinitionCreationErrorMessage } from "src/api/agent-definition/agent-definition-version";
+import {
+  getAgentDefinitionCreationErrorMessage,
+  useCreateAgentDefinition,
+} from "src/api/agent-definition/agent-definition-version";
 import { useNavigate } from "react-router";
 import { paths } from "src/routes/paths";
 import { useSnackbar } from "notistack";
 import SvgColor from "src/components/svg-color";
 import StepsTracker from "./CreateNewAgent/StepsTracker";
-import { useCreateNewAgentStore } from "./store/createNewAgentStore";
+import NextStepButton from "./CreateNewAgent/NextStepButton";
 import AgentConfigurationStep from "./CreateNewAgent/AgentConfigurationStep/AgentConfigurationStep";
 import AgentBasicInfoStepRightSection from "./CreateNewAgent/AgentBasicInfoStep/AgentBasicInfoStepRightSection";
 import AgentBasicInfoStep from "./CreateNewAgent/AgentBasicInfoStep/AgentBasicInfoStep";
@@ -43,8 +45,8 @@ import { agentDefinitionEventFields } from "./agentDefinitionEventFields";
 
 const CreateNewAgentDefinitionView = () => {
   const { canCreate } = useSimulationAccess();
-  const { currentStep, reset, nextStep, prevStep, setStepValidated } =
-    useCreateNewAgentStore();
+  const [currentStep, setCurrentStep] = useState(0);
+  const [validatedSteps, setValidatedSteps] = useState([false, false, false]);
   const methods = useForm({
     mode: "onSubmit",
     resolver: zodResolver(createAgentDefinitionSchema(), undefined, {
@@ -58,247 +60,179 @@ const CreateNewAgentDefinitionView = () => {
     getValues,
     formState: { errors, isSubmitting },
     trigger,
-    watch,
   } = methods;
 
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
-  const [_, setError] = useState("");
-  const livekitValidated = watch("_livekitCredentialsValid");
-  // On Future AGI Cloud the check is skipped (never verified); that must not
-  // block creating the agent.
-  const livekitSkipped = watch("_livekitCredentialsSkipped");
-
-  const watchedValues = watch();
-  const canProceed = useMemo(() => {
-    const provider = watchedValues["provider"];
-    const agentType = watchedValues["agentType"];
-    const authenticationMethod = watchedValues["authenticationMethod"];
-    const requiredFields = {
-      0: ["agentType", "agentName", "languages"],
-      1: ["provider"],
-      // Phone number is optional for all voice providers: empty ⇒ web
-      // (WebRTC), provided ⇒ telephony (PSTN). Partial/invalid input is still
-      // caught by the field-level zod validation.
-      2: ["description", "commitMessage"],
-    };
-
-    if (isLiveKitProvider(provider)) {
-      requiredFields[1].push(
-        "livekitUrl",
-        "livekitApiKey",
-        "livekitApiSecret",
-        "livekitAgentName",
-      );
-    } else if (provider === "others") {
-      if (authenticationMethod === "basicAuth") {
-        requiredFields[1].push("username", "password");
-      } else if (authenticationMethod === "bearerToken") {
-        requiredFields[1].push("token");
-      }
-    }
-
-    // if (watchedValues["agentType"] === AGENT_TYPES.CHAT) {
-    //   requiredFields[1].pop();
-    //   requiredFields[1].push("model");
-    // }
-    if (currentStep === 1 && agentType === AGENT_TYPES.CHAT) {
-      return true;
-    }
-    const currentRequired = requiredFields[currentStep];
-
-    const allFilled = currentRequired.every((field) => {
-      const value = watchedValues[field]; // 👈 use watched values directly
-      if (Array.isArray(value)) return value.length > 0;
-      if (typeof value === "string") return value.trim() !== "";
-      return value !== undefined && value !== null;
-    });
-
-    const hasErrors = currentRequired.some((field) => !!errors[field]);
-
-    // LiveKit credentials must be validated on step 1, unless the server
-    // skipped the check (Future AGI Cloud), which never blocks the step.
-    if (
-      currentStep === 1 &&
-      isLiveKitProvider(provider) &&
-      !livekitValidated &&
-      !livekitSkipped
-    ) {
-      return false;
-    }
-
-    return allFilled && !hasErrors;
-  }, [watchedValues, errors, currentStep, livekitValidated, livekitSkipped]); // 👈 dependencies
+  const create = useCreateAgentDefinition({
+    onSuccess: (response) =>
+      enqueueSnackbar(response.data?.message || "Agent created successfully!", {
+        variant: "success",
+      }),
+    onError: (error) =>
+      enqueueSnackbar(getAgentDefinitionCreationErrorMessage(error), {
+        variant: "error",
+      }),
+  });
 
   const handleNext = async () => {
     // @ts-ignore
     const valid = await trigger(stepFields[currentStep]);
-    setStepValidated(currentStep, valid);
+    setValidatedSteps((steps) =>
+      steps.map((validated, index) =>
+        index === currentStep ? valid : validated,
+      ),
+    );
 
-    if (valid && currentStep < 2) nextStep();
+    if (valid) setCurrentStep(currentStep + 1);
   };
 
-  const onSubmit = async (data) => {
-    try {
-      // Build payload with snake_case keys for the backend
-      let payload = {
-        agent_type: data.agentType,
-        agent_name: data.agentName,
-        languages: data.languages,
-        provider: data.provider,
-        api_key: data.apiKey,
-        assistant_id: data.assistantId,
-        description: data.description,
-        knowledge_base: data.knowledgeBase || null,
-        // country_code: data.countryCode,
-        contact_number: data.contactNumber,
-        inbound: data.inbound,
-        target_speaks_first: data.targetSpeaksFirst,
-        commit_message: data.commitMessage,
-        observability_enabled: data.observabilityEnabled,
-        authentication_method: "api_key",
-        model: data.model,
-        model_details: data.modelDetails,
-        username: data.username,
-        password: data.password,
-        token: data.token,
-        headers: data.headers,
-        livekit_url: data.livekitUrl,
-        livekit_api_key: data.livekitApiKey,
-        livekit_api_secret: data.livekitApiSecret,
-        livekit_agent_name: data.livekitAgentName,
-        livekit_config_json: data.livekitConfigJson,
-        livekit_max_concurrency: data.livekitMaxConcurrency,
-      };
+  const onSubmit = (data) => {
+    // Build payload with snake_case keys for the backend
+    let payload = {
+      agent_type: data.agentType,
+      agent_name: data.agentName,
+      languages: data.languages,
+      provider: data.provider,
+      api_key: data.apiKey,
+      assistant_id: data.assistantId,
+      description: data.description,
+      knowledge_base: data.knowledgeBase || null,
+      // country_code: data.countryCode,
+      contact_number: data.contactNumber,
+      inbound: data.inbound,
+      target_speaks_first: data.targetSpeaksFirst,
+      commit_message: data.commitMessage,
+      observability_enabled: data.observabilityEnabled,
+      authentication_method: "api_key",
+      model: data.model,
+      model_details: data.modelDetails,
+      username: data.username,
+      password: data.password,
+      token: data.token,
+      headers: data.headers,
+      livekit_url: data.livekitUrl,
+      livekit_api_key: data.livekitApiKey,
+      livekit_api_secret: data.livekitApiSecret,
+      livekit_agent_name: data.livekitAgentName,
+      livekit_config_json: data.livekitConfigJson,
+      livekit_max_concurrency: data.livekitMaxConcurrency,
+    };
 
-      // Only process and include voice-specific fields for voice agents
-      if (data.agentType === AGENT_TYPES.VOICE) {
-        if (isLiveKitProvider(data.provider)) {
-          // LiveKit supports web (WebRTC, no number) and telephony (SIP, with
-          // number). Send the phone only when the user provided one.
-          payload.contact_number = data.contactNumber?.trim()
-            ? data.countryCode
-              ? `+${data.countryCode}${data.contactNumber.trim()}`
-              : data.contactNumber.trim()
-            : "";
-          payload.livekit_config_json = data.livekitConfigJson || {};
-          if (typeof payload.livekit_config_json === "string") {
-            try {
-              payload.livekit_config_json = payload.livekit_config_json.trim()
-                ? JSON.parse(payload.livekit_config_json)
-                : {};
-            } catch (e) {
-              logger.error("Failed to parse livekit_config_json", e);
-              payload.livekit_config_json = {};
-            }
+    // Only process and include voice-specific fields for voice agents
+    if (data.agentType === AGENT_TYPES.VOICE) {
+      if (isLiveKitProvider(data.provider)) {
+        // LiveKit supports web (WebRTC, no number) and telephony (SIP, with
+        // number). Send the phone only when the user provided one.
+        payload.contact_number = data.contactNumber?.trim()
+          ? data.countryCode
+            ? `+${data.countryCode}${data.contactNumber.trim()}`
+            : data.contactNumber.trim()
+          : "";
+        payload.livekit_config_json = data.livekitConfigJson || {};
+        if (typeof payload.livekit_config_json === "string") {
+          try {
+            payload.livekit_config_json = payload.livekit_config_json.trim()
+              ? JSON.parse(payload.livekit_config_json)
+              : {};
+          } catch (e) {
+            logger.error("Failed to parse livekit_config_json", e);
+            payload.livekit_config_json = {};
           }
-        } else {
-          const fullContactNumber = data?.countryCode
-            ? `+${data?.countryCode}${data.contactNumber.trim()}`
-            : data.contactNumber.trim();
-          payload.contact_number = fullContactNumber;
-          // Clean up LiveKit-only fields
-          delete payload.livekit_url;
-          delete payload.livekit_api_key;
-          delete payload.livekit_api_secret;
-          delete payload.livekit_agent_name;
-          delete payload.livekit_config_json;
         }
-        // Concurrency applies to every web provider (livekit / vapi / retell);
-        // drop it only for providers that don't run concurrent cases.
-        if (supportsConcurrency(data.provider)) {
-          payload.livekit_max_concurrency =
-            parseInt(data.livekitMaxConcurrency, 10) || 5;
-        } else {
-          delete payload.livekit_max_concurrency;
-        }
-        delete payload.model;
-        delete payload.model_details;
       } else {
-        // Remove voice-specific fields for non-voice agents
-        delete payload.country_code;
-        payload["contact_number"] = ""; //dummy number
-        delete payload.assistant_id;
-        delete payload.observability_enabled;
-        delete payload.provider;
-        delete payload.api_key;
-        delete payload.authentication_method;
+        const fullContactNumber = data?.countryCode
+          ? `+${data?.countryCode}${data.contactNumber.trim()}`
+          : data.contactNumber.trim();
+        payload.contact_number = fullContactNumber;
+        // Clean up LiveKit-only fields
         delete payload.livekit_url;
         delete payload.livekit_api_key;
         delete payload.livekit_api_secret;
         delete payload.livekit_agent_name;
         delete payload.livekit_config_json;
+      }
+      // Concurrency applies to every web provider (livekit / vapi / retell);
+      // drop it only for providers that don't run concurrent cases.
+      if (supportsConcurrency(data.provider)) {
+        payload.livekit_max_concurrency =
+          parseInt(data.livekitMaxConcurrency, 10) || 5;
+      } else {
         delete payload.livekit_max_concurrency;
       }
-
-      trackEvent(Events.createAgentDefClicked, {
-        [PropertyName.formFields]: agentDefinitionEventFields(payload),
-      });
-
-      if (payload?.authentication_method !== "api_key") {
-        delete payload.api_key;
-        delete payload.assistant_id;
-        delete payload.observability_enabled;
-      }
-
-      if (
-        (payload?.authentication_method === "api_key" &&
-          payload.agent_type !== AGENT_TYPES.CHAT) ||
-        payload?.headers?.length === 0
-      ) {
-        delete payload.headers;
-      }
-      if (payload?.authentication_method !== "basicAuth") {
-        delete payload.username;
-        delete payload.password;
-      }
-      if (payload?.authentication_method !== "bearerToken") {
-        delete payload.token;
-      }
-      if (payload?.authentication_method === "noAuth") {
-        delete payload.api_key;
-        delete payload.assistant_id;
-        delete payload.username;
-        delete payload.password;
-        delete payload.token;
-      }
-
-      // Strip all empty string values — omit keys not entered by the user
-      payload = Object.fromEntries(
-        Object.entries(payload).filter(
-          ([_, value]) => value !== "" && value != null,
-        ),
-      );
-
-      const response = await axios.post(
-        endpoints.agentDefinitions.create,
-        payload,
-      );
-
-      const newAgentDefId = response?.data?.agent?.id;
-      enqueueSnackbar(response.data?.message || "Agent created successfully!", {
-        variant: "success",
-      });
-
-      navigate(`${paths.dashboard.simulate.agentDefinition}/${newAgentDefId}`, {
-        state: {
-          newAgent: true,
-          agentDefinitionId: newAgentDefId,
-        },
-      });
-    } catch (err) {
-      const message = getAgentDefinitionCreationErrorMessage(err);
-
-      setError(message);
-      enqueueSnackbar(message, { variant: "error" });
+      delete payload.model;
+      delete payload.model_details;
+    } else {
+      // Remove voice-specific fields for non-voice agents
+      delete payload.country_code;
+      payload["contact_number"] = ""; //dummy number
+      delete payload.assistant_id;
+      delete payload.observability_enabled;
+      delete payload.provider;
+      delete payload.api_key;
+      delete payload.authentication_method;
+      delete payload.livekit_url;
+      delete payload.livekit_api_key;
+      delete payload.livekit_api_secret;
+      delete payload.livekit_agent_name;
+      delete payload.livekit_config_json;
+      delete payload.livekit_max_concurrency;
     }
-  };
 
-  useEffect(() => {
-    return () => {
-      reset();
-    };
-  }, [reset]);
+    trackEvent(Events.createAgentDefClicked, {
+      [PropertyName.formFields]: agentDefinitionEventFields(payload),
+    });
+
+    if (payload?.authentication_method !== "api_key") {
+      delete payload.api_key;
+      delete payload.assistant_id;
+      delete payload.observability_enabled;
+    }
+
+    if (
+      (payload?.authentication_method === "api_key" &&
+        payload.agent_type !== AGENT_TYPES.CHAT) ||
+      payload?.headers?.length === 0
+    ) {
+      delete payload.headers;
+    }
+    if (payload?.authentication_method !== "basicAuth") {
+      delete payload.username;
+      delete payload.password;
+    }
+    if (payload?.authentication_method !== "bearerToken") {
+      delete payload.token;
+    }
+    if (payload?.authentication_method === "noAuth") {
+      delete payload.api_key;
+      delete payload.assistant_id;
+      delete payload.username;
+      delete payload.password;
+      delete payload.token;
+    }
+
+    // Strip all empty values: omit keys not entered by the user
+    payload = Object.fromEntries(
+      Object.entries(payload).filter(
+        ([_, value]) => value !== "" && value != null,
+      ),
+    );
+
+    create.mutate(payload, {
+      onSuccess: (response) => {
+        const newAgentDefId = response?.data?.agent?.id;
+        navigate(
+          `${paths.dashboard.simulate.agentDefinition}/${newAgentDefId}`,
+          {
+            state: {
+              newAgent: true,
+              agentDefinitionId: newAgentDefId,
+            },
+          },
+        );
+      },
+    });
+  };
 
   const isLastStep = currentStep === stepFields.length - 1;
   return (
@@ -354,7 +288,11 @@ const CreateNewAgentDefinitionView = () => {
           >
             {/* StepsTracker */}
             <Box p={2}>
-              <StepsTracker />
+              <StepsTracker
+                currentStep={currentStep}
+                validatedSteps={validatedSteps}
+                onStepChange={setCurrentStep}
+              />
             </Box>
 
             {/* Main scrollable content */}
@@ -411,7 +349,7 @@ const CreateNewAgentDefinitionView = () => {
                     color={"text.primary"}
                   />
                 }
-                onClick={prevStep}
+                onClick={() => setCurrentStep(currentStep - 1)}
                 disabled={currentStep === 0}
                 variant="outlined"
                 sx={{
@@ -423,21 +361,11 @@ const CreateNewAgentDefinitionView = () => {
               </Button>
 
               {!isLastStep ? (
-                <Button
-                  endIcon={
-                    <Iconify
-                      icon="solar:alt-arrow-right-linear"
-                      width={14}
-                      height={14}
-                    />
-                  }
-                  onClick={handleNext}
-                  disabled={!canProceed}
-                  variant="contained"
-                  color="primary"
-                >
-                  Next
-                </Button>
+                <NextStepButton
+                  control={control}
+                  step={currentStep}
+                  onNext={handleNext}
+                />
               ) : (
                 <LoadingButton
                   endIcon={
@@ -449,7 +377,7 @@ const CreateNewAgentDefinitionView = () => {
                   }
                   onClick={handleSubmit(onSubmit)}
                   variant="contained"
-                  loading={isSubmitting}
+                  loading={isSubmitting || create.isPending}
                   disabled={!canCreate}
                   color="primary"
                 >

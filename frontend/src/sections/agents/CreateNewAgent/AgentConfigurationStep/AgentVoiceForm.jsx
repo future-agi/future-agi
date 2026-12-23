@@ -34,14 +34,13 @@ import CallDirectionField from "../../CallDirectionField";
 import CreateNewAgentCards from "../../CreateNewAgentCards";
 import Image from "src/components/image";
 import { useFormContext, useWatch } from "react-hook-form";
-import { useMutation } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { spin } from "../../../../animations/animations";
 import { pinCodeOptions } from "src/components/agent-definitions/helper";
 import { useAuthContext } from "src/auth/hooks";
 import { useCapabilities } from "src/hooks/useCapabilities";
 import { useLivekitCheck } from "src/api/agents/livekitCheck";
+import { useFetchAssistantFromProvider } from "src/api/agents/providerAssistant";
 
 const AUTO_VALIDATE_DELAY_MS = 1500;
 
@@ -139,17 +138,9 @@ export default function AgentVoiceForm() {
     setValue("_livekitCredentialsValid", livekitValidation === "valid");
   }, [livekitValidation, setValue]);
 
-  const { mutate, isPending, status } = useMutation({
-    /**
-     *
-     * @param {Object} data
-     * @returns
-     */
-    mutationFn: (data) =>
-      axios.post(endpoints.agentDefinitions.fetchAssistantFromProvider, data),
-    onSuccess: (data) => {
+  const { mutate, isPending } = useFetchAssistantFromProvider({
+    onSuccess: (providerData) => {
       clearErrors("assistantId");
-      const providerData = data?.data?.result;
       if (!agentName?.includes(providerData?.name)) {
         setValue("agentName", `${agentName} (${providerData?.name})`, {
           shouldDirty: true,
@@ -163,9 +154,6 @@ export default function AgentVoiceForm() {
       });
       setValue("description", providerData?.prompt, { shouldDirty: true });
       setShowSuccess(true);
-    },
-    meta: {
-      errorHandled: true,
     },
     onError: (error) => {
       // Show the backend's reason (timeout, rejected key, unknown ID) only

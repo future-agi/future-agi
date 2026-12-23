@@ -25,6 +25,7 @@ import {
 } from "src/components/agent-definitions/helper";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import { useLivekitCheck } from "src/api/agents/livekitCheck";
+import { useFetchAssistantFromProvider } from "src/api/agents/providerAssistant";
 import { useParams } from "react-router";
 import SwitchField from "src/components/Switch/SwitchField";
 import CallDirectionField from "../CallDirectionField";
@@ -46,8 +47,6 @@ import { ShowComponent } from "src/components/show";
 import CustomTooltip from "src/components/tooltip";
 import { enqueueSnackbar } from "notistack";
 import SvgColor from "src/components/svg-color";
-import { useMutation } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
 import { spin } from "../../../animations/animations";
 import { formatDistanceToNow } from "date-fns";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
@@ -137,16 +136,8 @@ const EditAgentDetails = ({
     agentDefinitionId,
   });
 
-  const { mutate, isPending } = useMutation({
-    /**
-     *
-     * @param {Object} data
-     * @returns
-     */
-    mutationFn: (data) =>
-      axios.post(endpoints.agentDefinitions.fetchAssistantFromProvider, data),
-    onSuccess: (data) => {
-      const providerData = data?.data?.result;
+  const { mutate, isPending } = useFetchAssistantFromProvider({
+    onSuccess: (providerData) => {
       if (!agentName?.includes(providerData?.name)) {
         setValue("agentName", `${agentName} (${providerData?.name})`, {
           shouldDirty: true,

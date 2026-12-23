@@ -1,62 +1,47 @@
 import { Box, Divider, useTheme, Tab, Tabs } from "@mui/material";
 import { LoadingScreen } from "src/components/loading-screen";
-import React, { useEffect } from "react";
+import PropTypes from "prop-types";
+import React from "react";
 import AgentConfigurationView from "../AgentConfiguration/AgentConfigurationView";
 import CallLogsView from "../CallLogs/CallLogsView";
 import WorkflowView from "../Workflow/WorkflowView";
 import { AGENT_TAB_IDS, AGENT_TYPES } from "../constants";
 import { useParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
+import { useAgentVersionDetail } from "src/api/agents/agentDetail";
 import { icon } from "../helper";
-import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import PerformanceAnalyticsView from "../PerformanceAnalytics/PerformanceAnalyticsView";
 
-const VersionDetails = () => {
+const VersionDetails = ({ versionId, onVersionChange }) => {
   const theme = useTheme();
   const { agentDefinitionId } = useParams();
   const [activeTab, setActiveTab] = useUrlState(
     "activeTab",
     AGENT_TAB_IDS.AGENT_CONFIGURATION,
   );
-  const { setAgentDetails, setAgentName, selectedVersion, resetAgentDetails } =
-    useAgentDetailsStore();
-
-  const { data: versionDetails, isLoading } = useQuery({
-    queryKey: ["agentVersionDetail", agentDefinitionId, selectedVersion],
-    queryFn: async () => {
-      const res = await axios.get(
-        endpoints.agentDefinitions.versionDetail(
-          agentDefinitionId,
-          selectedVersion,
-        ),
-      );
-      return res.data;
-    },
-    enabled:
-      !!agentDefinitionId && !!selectedVersion && selectedVersion !== "null",
-  });
+  const { data: versionDetails } = useAgentVersionDetail(
+    agentDefinitionId,
+    versionId,
+  );
   const agentType =
     versionDetails?.configuration_snapshot?.agent_type ?? AGENT_TYPES.VOICE;
-
-  useEffect(() => {
-    if (versionDetails) {
-      setAgentDetails(versionDetails);
-      setAgentName(versionDetails?.configuration_snapshot?.agent_name || "");
-    }
-  }, [versionDetails, setAgentDetails, setAgentName]);
 
   const renderContent = (activeTab) => {
     switch (activeTab) {
       case AGENT_TAB_IDS.PERFORMANCE_ANALYTICS:
-        return <PerformanceAnalyticsView />;
+        return <PerformanceAnalyticsView versionId={versionId} />;
       case AGENT_TAB_IDS.CALL_LOGS:
-        return <CallLogsView agentType={agentType} />;
+        return <CallLogsView agentType={agentType} versionId={versionId} />;
       case AGENT_TAB_IDS.WORKFLOW:
         return <WorkflowView />;
       default:
-        return <AgentConfigurationView />;
+        return (
+          <AgentConfigurationView
+            key={versionId}
+            agentDetails={versionDetails}
+            onVersionChange={onVersionChange}
+          />
+        );
     }
   };
 
@@ -86,12 +71,6 @@ const VersionDetails = () => {
   const handleTabChange = (_, newValue) => {
     setActiveTab(newValue);
   };
-
-  useEffect(() => {
-    return () => {
-      resetAgentDetails();
-    };
-  }, [resetAgentDetails]);
 
   return (
     <Box
@@ -145,7 +124,7 @@ const VersionDetails = () => {
 
         {/* Scrollable content */}
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", mt: 2 }}>
-          {isLoading || !versionDetails ? (
+          {!versionDetails ? (
             <LoadingScreen
               variant="orbit"
               sx={{ height: "100%", minHeight: "50vh" }}
@@ -157,6 +136,11 @@ const VersionDetails = () => {
       </Box>
     </Box>
   );
+};
+
+VersionDetails.propTypes = {
+  versionId: PropTypes.string,
+  onVersionChange: PropTypes.func,
 };
 
 export default VersionDetails;

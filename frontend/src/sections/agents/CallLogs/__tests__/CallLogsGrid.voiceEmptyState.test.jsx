@@ -52,11 +52,11 @@ vi.mock("src/hooks/use-ag-theme", () => ({
 }));
 vi.mock("src/sections/agents/helper", () => ({
   getCallLogsColumnDefs: () => [],
+}));
+vi.mock("src/api/agents/callLogs", async (importOriginal) => ({
+  ...(await importOriginal()),
   prefetchCallLogs: vi.fn(),
   useCallLogs: (...args) => useCallLogsMock(...args),
-}));
-vi.mock("src/sections/agents/store/agentDetailsStore", () => ({
-  useAgentDetailsStore: () => ({ selectedVersion: "version-1" }),
 }));
 vi.mock("src/sections/agents/store", () => ({
   useShallowToggleAnnotationsStore: (selector) =>
@@ -239,9 +239,11 @@ describe("CallLogsGrid empty voice project", () => {
         enabled: true,
       }),
     );
-    await options.queryFn();
+    const { signal } = new AbortController();
+    await options.queryFn({ signal });
     expect(get).toHaveBeenCalledWith("/tracer/observability-provider/", {
       params: { project_id: "project-1" },
+      signal,
     });
   });
 
@@ -292,7 +294,14 @@ describe("CallLogsGrid empty voice project", () => {
       ...emptyProjectRead,
       queryKey: ["callLogs", "simulate", "agent-1", "version-1", 25, {}, 1],
     });
-    render(<CallLogsGrid id="agent-1" module="simulate" hideDrawer />);
+    render(
+      <CallLogsGrid
+        id="agent-1"
+        module="simulate"
+        versionId="version-1"
+        hideDrawer
+      />,
+    );
     expect(screen.getByText("No calls found")).toBeInTheDocument();
 
     expect(providerQueryCalls()).toEqual([]);

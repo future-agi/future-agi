@@ -9,8 +9,10 @@ import VoiceTokenCell from "./CallLogs/VoiceTokenCell";
 import TalkRatioCell from "./CallLogs/TalkRatioCell";
 import EvalCellRenderer from "../test-detail/CellRenderers/EvalCellRenderer";
 import CallLogsHeaderCellRenderer from "./CallLogs/CallLogsHeaderCellRenderer";
-import { useQuery } from "@tanstack/react-query";
-import axios, { readQuery, endpoints } from "src/utils/axios";
+import {
+  verifyProviderApiKey,
+  verifyProviderAssistant,
+} from "src/api/agents/providerAssistant";
 import { Box, Skeleton } from "@mui/material";
 import EvaluationCell from "src/sections/projects/LLMTracing/Renderers/EvaluationCell";
 import { evalColumnMinWidth } from "src/sections/projects/LLMTracing/evalCellModel";
@@ -22,12 +24,14 @@ import {
 } from "./constants";
 import AnnotationHeaderCellRenderer from "./CallLogs/AnnotationHeaderCellRenderer";
 import NewAnnotationCellRenderer from "./NewAnnotationCellRenderer";
-import {
-  isListCursorContinuationLimitError,
-  listContinuationParams,
-  loadExactListPage,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
 import { getVoiceCallFilterField } from "src/sections/projects/LLMTracing/voiceCallFilterFields";
+
+// Screens outside this section still read calls through this file.
+export {
+  useCallExecutionDetail,
+  useCallLogs,
+  useVoiceCallDetail,
+} from "src/api/agents/callLogs";
 
 const voiceColumnLabel = (responseKey) => {
   const field = getVoiceCallFilterField(responseKey);
@@ -354,10 +358,10 @@ export const createAgentDefinitionSchema = (options) => {
               });
             }
             try {
-              await axios.post(endpoints.agentDefinitions.verifyApiKey, {
+              await verifyProviderApiKey({
                 provider: data.provider,
-                api_key: data.apiKey,
-                ...(agentDefinitionId && { agent_id: agentDefinitionId }),
+                apiKey: data.apiKey,
+                agentDefinitionId,
               });
             } catch (error) {
               ctx.addIssue({
@@ -388,11 +392,11 @@ export const createAgentDefinitionSchema = (options) => {
               });
             } else {
               try {
-                await axios.post(endpoints.agentDefinitions.verifyAssistantId, {
+                await verifyProviderAssistant({
                   provider: data.provider,
-                  api_key: data.apiKey,
-                  assistant_id: data.assistantId,
-                  ...(agentDefinitionId && { agent_id: agentDefinitionId }),
+                  apiKey: data.apiKey,
+                  assistantId: data.assistantId,
+                  agentDefinitionId,
                 });
               } catch (error) {
                 ctx.addIssue({
@@ -437,8 +441,6 @@ export const defaultAgentDefinitionValues = {
   livekitConfigJson: "",
   livekitMaxConcurrency: 5,
   _livekitCredentialsValid: false,
-  // Future AGI Cloud skipped the check: not verified, but the step may go on.
-  _livekitCredentialsSkipped: false,
 };
 
 export const icon = (name) => (
@@ -990,287 +992,4 @@ export const getCallLogsColumnDefs = (
     ...evalColumns,
     ...annotationColumns,
   ];
-};
-
-export const useAgentsList = () => {
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["agents"],
-    queryFn: async ({ signal }) => {
-      let allAgents = [];
-      let page = 1;
-      let totalPages = null;
-
-      while (totalPages === null || page <= totalPages) {
-        const res = await axios.get(
-          `${endpoints.agentDefinitions.list}?page=${page}`,
-        );
-
-        allAgents = allAgents.concat(res.data.results);
-
-        if (totalPages === null) {
-          totalPages = res.data.total_pages;
-        }
-
-        if (page >= totalPages) {
-          break;
-        }
-
-        page += 1;
-      }
-
-      return allAgents;
-    },
-  });
-  return { agents: data || [], isLoading, error };
-};
-
-export const useCallLogs = ({
-  module,
-  id,
-  version,
-  page,
-  pageLimit,
-  params,
-  paginationParams,
-  paginationRevision = 0,
-  cursorPagination,
-  paginationGeneration,
-  enabled = true,
-}) => {
-  const isProjectModule = module === "project";
-  const condition = isProjectModule ? !!id : !!id && !!version;
-  const queryKey = isProjectModule
-    ? ["callLogs", module, id, pageLimit, params, page, paginationRevision]
-    : ["callLogs", module, id, version, pageLimit, params, page];
-  const getEndpoint = () =>
-    isProjectModule
-      ? endpoints.project.getCallLogs
-      : endpoints.agentDefinitions.getCallLogs(id, version);
-  const { data, isLoading, error } = useQuery({
-    queryKey: queryKey,
-    queryFn: async ({ signal }) => {
-      const baseParams = {
-        page,
-        page_size: pageLimit,
-        ...params,
-      };
-      if (isProjectModule && cursorPagination) {
-        const cursorBaseParams = { page_size: pageLimit, ...params };
-        const exactPage = await loadExactListPage({
-          pagination: cursorPagination,
-          pageNumber: page - 1,
-          targetRowCount: pageLimit,
-          cancellationSignal: signal,
-          loadResponse: (requestSignal) =>
-            readQuery(getEndpoint(), {
-              params: cursorPagination.requestParams(
-                page - 1,
-                cursorBaseParams,
-              ),
-              signal: requestSignal,
-            }),
-          nextResponse: (cursor, requestSignal) =>
-            readQuery(getEndpoint(), {
-              params: listContinuationParams(cursorBaseParams, cursor),
-              signal: requestSignal,
-            }),
-          rowsFromResponse: (response) => {
-            const result = response?.data?.result || response?.data || {};
-            return result.results || result.data || result.calls || [];
-          },
-          metadataFromResponse: (response) =>
-            response?.data?.result || response?.data || {},
-          rowIdentity: (row) =>
-            row?.call_id || row?.id || row?.trace_id || null,
-          isCurrent: () => cursorPagination.isCurrent(paginationGeneration),
-        });
-        const rawResponse = exactPage.response || {};
-        const payload = rawResponse.data || {};
-        const result = payload.result || payload;
-        const exactMetadata = {
-          pending: exactPage.pending,
-          stale: exactPage.stale,
-          isLastPage: exactPage.isLastPage,
-          canPrefetch: exactPage.canPrefetch,
-        };
-        const mergedResult = {
-          ...result,
-          results: exactPage.rows,
-          __exactPage: exactMetadata,
-        };
-        return {
-          ...rawResponse,
-          data: payload.result
-            ? {
-                ...payload,
-                ...mergedResult,
-                result: mergedResult,
-              }
-            : mergedResult,
-        };
-      }
-      return readQuery(getEndpoint(), {
-        params: paginationParams
-          ? { ...params, ...paginationParams }
-          : baseParams,
-      });
-    },
-    enabled: condition && enabled,
-    select: (data) => data?.data,
-    // CallLogsGrid owns a concise retry/empty state. Never let a failed
-    // ClickHouse-backed list request reach the global raw-error snackbar.
-    meta: { errorHandled: true },
-    ...(isProjectModule
-      ? {
-          // Exact project cursors are single-use client state. Do not replay a
-          // visible page on focus, remount, reconnect, or automatic retry;
-          // CallLogsGrid explicitly refreshes from a new page-one generation.
-          staleTime: Infinity,
-          refetchOnWindowFocus: false,
-          refetchOnMount: false,
-          refetchOnReconnect: false,
-          retry: false,
-        }
-      : {
-          retry: (failureCount, queryError) =>
-            !isListCursorContinuationLimitError(queryError) && failureCount < 1,
-        }),
-  });
-  return { queryKey, data, isLoading, error };
-};
-
-export const prefetchCallLogs = (
-  queryClient,
-  {
-    module,
-    id,
-    version,
-    page,
-    pageLimit,
-    params,
-    paginationParams,
-    paginationRevision = 0,
-    cursorPagination,
-    paginationGeneration,
-  },
-) => {
-  const isProjectModule = module === "project";
-  const condition = isProjectModule ? !!id : !!id && !!version;
-  if (!condition) {
-    return;
-  }
-  const endpoint = isProjectModule
-    ? endpoints.project.getCallLogs
-    : endpoints.agentDefinitions.getCallLogs(id, version);
-  const queryKey = isProjectModule
-    ? ["callLogs", module, id, pageLimit, params, page, paginationRevision]
-    : ["callLogs", module, id, version, pageLimit, params, page];
-  queryClient.prefetchQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      const baseParams = { page, page_size: pageLimit, ...params };
-      if (isProjectModule && cursorPagination) {
-        const cursorBaseParams = { page_size: pageLimit, ...params };
-        const exactPage = await loadExactListPage({
-          pagination: cursorPagination,
-          pageNumber: page - 1,
-          targetRowCount: pageLimit,
-          cancellationSignal: signal,
-          loadResponse: (requestSignal) =>
-            readQuery(endpoint, {
-              params: cursorPagination.requestParams(
-                page - 1,
-                cursorBaseParams,
-              ),
-              signal: requestSignal,
-            }),
-          nextResponse: (cursor, requestSignal) =>
-            readQuery(endpoint, {
-              params: listContinuationParams(cursorBaseParams, cursor),
-              signal: requestSignal,
-            }),
-          rowsFromResponse: (response) => {
-            const result = response?.data?.result || response?.data || {};
-            return result.results || result.data || result.calls || [];
-          },
-          metadataFromResponse: (response) =>
-            response?.data?.result || response?.data || {},
-          rowIdentity: (row) =>
-            row?.call_id || row?.id || row?.trace_id || null,
-          isCurrent: () => cursorPagination.isCurrent(paginationGeneration),
-        });
-        const rawResponse = exactPage.response || {};
-        const payload = rawResponse.data || {};
-        const result = payload.result || payload;
-        const exactMetadata = {
-          pending: exactPage.pending,
-          stale: exactPage.stale,
-          isLastPage: exactPage.isLastPage,
-          canPrefetch: exactPage.canPrefetch,
-        };
-        const mergedResult = {
-          ...result,
-          results: exactPage.rows,
-          __exactPage: exactMetadata,
-        };
-        return {
-          ...rawResponse,
-          data: payload.result
-            ? {
-                ...payload,
-                ...mergedResult,
-                result: mergedResult,
-              }
-            : mergedResult,
-        };
-      }
-      return readQuery(endpoint, {
-        params: paginationParams
-          ? { ...params, ...paginationParams }
-          : baseParams,
-      });
-    },
-    // A speculative next-page failure must stay silent; the foreground read
-    // renders the normal retry state if the user advances to that page.
-    meta: { errorHandled: true },
-  });
-};
-
-export const useCallExecutionDetail = (callExecutionId, enabled = false) => {
-  return useQuery({
-    queryKey: ["callExecutionDetail", callExecutionId],
-    queryFn: () =>
-      axios.get(endpoints.runTests.callExecutionDetail(callExecutionId)),
-    enabled: !!callExecutionId && enabled,
-    select: (data) => data?.data,
-    staleTime: 5 * 60 * 1000,
-    meta: { errorHandled: true },
-  });
-};
-
-// Pass the project the call was opened from whenever it is known: the same
-// trace id can exist in several projects.
-export const useVoiceCallDetail = (
-  traceId,
-  { enabled = false, projectId, expectedSpanId } = {},
-) => {
-  return useQuery({
-    queryKey: expectedSpanId
-      ? ["voiceCallDetail", traceId, projectId, expectedSpanId]
-      : projectId
-        ? ["voiceCallDetail", traceId, projectId]
-        : ["voiceCallDetail", traceId],
-    queryFn: () =>
-      axios.get(endpoints.project.getVoiceCallDetail, {
-        params: {
-          trace_id: traceId,
-          ...(projectId ? { project_id: projectId } : {}),
-          ...(expectedSpanId ? { expected_span_id: expectedSpanId } : {}),
-        },
-      }),
-    enabled: !!traceId && enabled,
-    select: (data) => data?.data?.result,
-    staleTime: 5 * 60 * 1000,
-    meta: { errorHandled: true },
-  });
 };
