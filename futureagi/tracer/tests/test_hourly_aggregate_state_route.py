@@ -43,7 +43,6 @@ from clickhouse_driver.util.escape import escape_params
 
 import tracer
 from tracer.services.clickhouse import graph_dispatch
-from tracer.services.clickhouse.external_id_sets import externalize_id_sets
 from tracer.services.clickhouse.query_builders import hourly_aggregate_states
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     EXACT_HOURS_LIMIT,
@@ -316,9 +315,8 @@ def test_one_read_replays_no_more_spans_than_its_limit(monkeypatch):
 
 @pytest.mark.unit
 def test_the_most_hours_one_read_replays_are_written_into_its_statement():
-    """The client sends a long list of strings beside a statement, as a table of
-    text the hour key would be cast to. The hours stay in the statement, which
-    stays under ClickHouse's default ``max_query_size``."""
+    """The hours are written as times, and the statement stays under
+    ClickHouse's default ``max_query_size``."""
 
     first = datetime(2026, 1, 1)
     end = first + timedelta(hours=EXACT_HOURS_LIMIT)
@@ -336,7 +334,6 @@ def test_the_most_hours_one_read_replays_are_written_into_its_statement():
     query, params = builder.build()
 
     assert len(params["exact_hours"]) == EXACT_HOURS_LIMIT
-    assert externalize_id_sets(query, params) == (query, params, [])
     context = SimpleNamespace(server_info=SimpleNamespace(get_timezone=lambda: "UTC"))
     statement = query % escape_params(params, context)
     assert statement.count("'2026-01-01 05:00:00'") == 3

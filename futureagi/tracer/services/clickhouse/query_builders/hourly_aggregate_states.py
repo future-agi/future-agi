@@ -300,9 +300,8 @@ def hours_to_replay(rows: Iterable[Mapping[str, Any]]) -> tuple[datetime, ...]:
     """Return the hours of a ``deleted_hours_query`` answer one read replays.
 
     The most recent first, each taken where the rows it stores still fit what is
-    left of ``EXACT_HOURS_MAX_SPANS``. They are naive UTC datetimes: a long list
-    of strings would leave the statement for a table of text
-    (``externalize_id_sets``), and the hour key would be compared as text.
+    left of ``EXACT_HOURS_MAX_SPANS``. They are naive UTC datetimes, so the hour
+    key is compared as a time and not as text.
     """
 
     hours: list[datetime] = []

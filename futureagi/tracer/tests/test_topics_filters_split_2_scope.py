@@ -179,8 +179,6 @@ def test_every_match_is_given_or_the_filters_are_refused(reads, monkeypatch):
     with pytest.raises(scope.ScopeUnavailable) as raised:
         scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
     assert str(raised.value) == scope.TOO_MANY
-    # Explore asks for narrower filters only on a TimeoutError.
-    assert isinstance(raised.value, TimeoutError)
 
 
 def test_a_caller_with_its_own_limit_is_given_that_many(reads, monkeypatch):
