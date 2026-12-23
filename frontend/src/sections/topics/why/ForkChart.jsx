@@ -19,6 +19,7 @@ import {
   formatAmount,
   formatValue,
   formatWhen,
+  groupNameOf,
   heldRange,
   leadEventId,
   mixLevelDigits,
@@ -468,7 +469,7 @@ export function forkChartModel(
   if (grid) {
     // The labels' name; the chart's series and the readout take the fixed
     // words.
-    const name = event?.label || LEAD_NAME;
+    const name = groupNameOf(event) || LEAD_NAME;
     const other = OTHERS[event?.kind] ?? "The rest";
     // The overall line gives way to the groups on the days they hold.
     lines[0] = { ...lines[0], data: grid.overall };
@@ -534,7 +535,7 @@ export function forkChartModel(
       { x: compareEnd, y: [value - ci, value + ci] },
     ];
     // The labels' name; the chart's series take the fixed LEAD_NAME.
-    const name = event?.label || LEAD_NAME;
+    const name = groupNameOf(event) || LEAD_NAME;
     const other = OTHERS[event?.kind] ?? "The rest";
     lines.push({
       name: LEAD_NAME,

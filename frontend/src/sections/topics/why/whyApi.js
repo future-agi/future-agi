@@ -579,6 +579,17 @@ export function eventById(result, eventId) {
 }
 
 /**
+ * What the sessions that had a change are called: its label, or for a model
+ * that took another's place, which is named by both ("gpt-4o → gpt-5.1"),
+ * the new model alone ("openai/gpt-5.1"). "" with no name.
+ */
+export function groupNameOf(event) {
+  const replaced = isText(event?.diff?.replaces) && isText(event?.ref);
+  const name = replaced ? event.ref : event?.label;
+  return isText(name) ? name.trim() : "";
+}
+
+/**
  * The same-days comparison for a change, when both sides carry a value:
  * `{ withValue, withoutValue, withCi, withoutCi, withN, withoutN, effect,
  * reweighted, balanced }`. `effect` is the gap inside each day and
@@ -1184,9 +1195,7 @@ export function doseModel(
     title = follows ? "Rise follows rollout" : `${line} rises`;
   }
   // The change by its short name, as the design writes it: "v2.4".
-  const name = isText(event?.label)
-    ? event.label.trim().replace(/^Prompt\s+/i, "")
-    : "";
+  const name = groupNameOf(event).replace(/^Prompt\s+/i, "");
   const before = model?.columns?.find((column) => column.key === "before");
   const rest = model?.columns?.find((column) => column.kind === "rest");
   const own = model?.columns?.find(
@@ -2698,7 +2707,7 @@ export function interactionGridOf(result, eventId) {
   const event = eventById(result, eventId);
   return {
     by: grid.by,
-    withName: isText(event?.label) ? event.label.trim() : LANE_WORD[lane],
+    withName: groupNameOf(event) || LANE_WORD[lane],
     withoutName: OTHER_GROUP[lane],
     rows,
   };
@@ -2957,7 +2966,7 @@ export function modelTableOf(result, eventId, label = "") {
           },
         ]
       : [];
-  const name = isText(event.label) ? event.label.trim() : LANE_WORD.model;
+  const name = groupNameOf(event) || LANE_WORD.model;
   return {
     ...cohortNames(cmp?.sides, name),
     rows: [...head, ...measures],
@@ -4057,7 +4066,7 @@ export function versionSplit(result) {
   return {
     lane: event.kind,
     value: String(ref),
-    label: isText(event.label) ? event.label : String(ref),
+    label: groupNameOf(event) || String(ref),
   };
 }
 

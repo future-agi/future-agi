@@ -40,6 +40,11 @@ QUIET_ODDS = 0.01
 # A key that stopped and came back this often runs that way (weekdays only, a
 # weekly batch): its stops are no changes.
 REGULAR_RUNS = 3
+# A key that arrives this close to another's last hour, or with no row in
+# between, took its place when it then holds about the share the other held
+# in its last day: neither under half of it nor over twice.
+HANDOVER = timedelta(days=1)
+HANDOVER_SHARE = 2.0
 
 
 class TooManyKeys(ReadDeadlineExceeded):
@@ -212,3 +217,41 @@ def switched(rows, key_of, start) -> tuple[list[tuple], list[tuple]]:
     if len(stopped) + len(back) > MAX_NEW_KEYS:
         raise TooManyKeys(f"{len(stopped) + len(back)} keys stopped or came back")
     return stopped, back
+
+
+def handed_over(rows, key_of, arrived, stopped) -> dict[tuple, tuple]:
+    """Which key each arriving one took over from: ``{(key, first hour): (old
+    key, its last hour)}`` for the ``arrived`` and ``stopped`` pairs that are
+    one switch. The two are at most HANDOVER apart, or nothing ran between
+    them, and the new key holds about the share (HANDOVER_SHARE) in the day
+    after the switch that the old one held in the day before it, so a small
+    key that ends as a large one starts is no switch. Each key is in one pair
+    at most, the closest in time first."""
+    totals, counts = _hourly_counts(rows, key_of)
+
+    def rows_in(per_hour: dict, since, until) -> int:
+        return sum(n for hour, n in per_hour.items() if since <= hour < until)
+
+    def share(key, since) -> float:
+        held = rows_in(counts.get(key, {}), since, since + QUIET)
+        return held / (rows_in(totals, since, since + QUIET) or 1)
+
+    near = []
+    for new in arrived:
+        for old in stopped:
+            (key, first), (left, last) = new, old
+            # The day before the switch ends where the two meet, and the day
+            # after starts there: past the hours both ran in, or none did.
+            ends, starts = sorted((first, last + HOUR))
+            apart = starts - ends
+            idle = first > last and not rows_in(totals, last + HOUR, first)
+            if key == left or (apart > HANDOVER and not idle):
+                continue
+            before, after = share(left, ends - QUIET), share(key, starts)
+            if before and 1 / HANDOVER_SHARE <= after / before <= HANDOVER_SHARE:
+                near.append((apart, new, old))
+    pairs: dict[tuple, tuple] = {}
+    for _, new, old in sorted(near):
+        if new not in pairs and old not in pairs.values():
+            pairs[new] = old
+    return pairs
