@@ -10,6 +10,11 @@ import { isApprovalId } from "../approvals/approvalId";
 
 export const PAGE_SIZE = 50;
 
+// The API answers a Member or a Viewer with their own calls only, so an empty
+// list must not read as "nobody made a call".
+export const OWN_CALLS_ONLY =
+  "Only an organization Owner or Admin sees other people's calls.";
+
 // Outcomes of an mcp-tool-call-v1 record (agentcc/models/mcp_tool_call.py).
 export const OUTCOMES = [
   { value: "success", label: "Success", tone: "healthy" },
@@ -108,6 +113,13 @@ export const LATENCIES = [
   { value: "5000", label: "Over 5 s" },
 ];
 
+// The connection scope Analytics opens the list with (?scope=), counted by the
+// same rule on the server (agentcc/views/mcp_analytics.py filter_scope).
+export const SCOPES = [
+  { value: "personal", label: "Personal" },
+  { value: "workspace", label: "Workspace" },
+];
+
 export const EMPTY_FILTERS = Object.freeze({
   runId: "",
   agentId: "",
@@ -129,6 +141,7 @@ export function activeFilterCount(filters) {
     filters.runId,
     filters.agentId,
     filters.apiKeyId,
+    filters.scope,
     filters.userId,
     filters.connectorId,
     filters.billingMode,
@@ -145,6 +158,7 @@ export function hasFilters(filters) {
     filters.runId ||
       filters.agentId ||
       filters.apiKeyId ||
+      filters.scope ||
       filters.userId ||
       filters.connectorId ||
       filters.billingMode ||

@@ -99,6 +99,14 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
     min_status_code = serializers.IntegerField(required=False)
     max_status_code = serializers.IntegerField(required=False)
     is_error = serializers.BooleanField(required=False)
+    error_category = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Comma-separated error categories. Only a refused MCP tool call is "
+            "stored with one (denied)."
+        ),
+    )
     cache_hit = serializers.BooleanField(required=False)
     fallback_used = serializers.BooleanField(required=False)
     guardrail_triggered = serializers.BooleanField(required=False)

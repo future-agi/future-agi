@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, within } from "src/utils/test-utils";
 import FilterPanel from "./FilterPanel";
 
@@ -11,7 +11,68 @@ vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: [], service: [], tags: [] } }),
 }));
 
+// The run, agent, step and error class fields are hidden in this build
+// (shell/page-status.js): `asShipped` false shows them, for the tests of the
+// fields themselves.
+const fields = vi.hoisted(() => ({ asShipped: false }));
+vi.mock("../shell/page-status", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    isLogFilterHidden: (key, value) =>
+      fields.asShipped && actual.isLogFilterHidden(key, value),
+  };
+});
+
 const field = (label) => screen.getByText(label).parentElement;
+
+// The request-logs API reads billing_mode and none of the others
+// (agentcc/views/request_log.py _apply_filters), so it would answer a request
+// that carries one of them with every row.
+describe("FilterPanel fields the API does not filter on", () => {
+  beforeEach(() => {
+    fields.asShipped = true;
+  });
+  afterEach(() => {
+    fields.asShipped = false;
+  });
+
+  it("offers Billing mode, and no Run, Agent, Step, Error class or Category", () => {
+    render(
+      <FilterPanel open onClose={vi.fn()} filters={{}} onApply={vi.fn()} />,
+    );
+    expect(screen.getByText("Billing mode")).toBeInTheDocument();
+    for (const label of [
+      "Run ID",
+      "Agent ID",
+      "Step",
+      "Error class",
+      "Policy variant",
+      "Category",
+    ]) {
+      expect(screen.queryByText(label), label).toBeNull();
+    }
+  });
+
+  it("keeps the Denied quick filter through an unrelated edit", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+    render(
+      <FilterPanel
+        open
+        onClose={vi.fn()}
+        filters={{ errorCategory: "denied" }}
+        onApply={onApply}
+      />,
+    );
+    await user.type(screen.getByPlaceholderText("e.g., user_123"), "user-1");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply).toHaveBeenCalledWith({
+      errorCategory: "denied",
+      userId: "user-1",
+    });
+  });
+});
 
 describe("FilterPanel agent and billing filters", () => {
   it("keeps applied values through a reopen and Apply", async () => {

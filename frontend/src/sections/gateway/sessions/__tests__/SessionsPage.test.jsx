@@ -18,17 +18,14 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 import SessionExplorerSection from "../SessionExplorerSection";
-import { sessionStatus, sessionStatusHelp } from "../sessionStatus";
+import { sessionStatus } from "../sessionStatus";
 import { WORKSPACE_WRITE_ONLY } from "../../constants/gatewayAdmin";
 import { formatEventTime as formatLogTime } from "../../utils/eventTime";
 import { grid } from "../../logs/__tests__/fakeAgGrid";
 import {
-  chipNeeds,
-  columnOf,
   cutHeaders,
   gridBudget1440,
   minimumGridWidth,
-  minimumWidth,
 } from "../../logs/__tests__/gridFit";
 
 vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
@@ -75,23 +72,29 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// A session's stats as the API answers them: agentcc/views/session.py
+// _get_session_stats (a cost is a decimal string, or null when no request had
+// a price).
+const statsOf = (over = {}) => ({
+  request_count: 3,
+  priced_request_count: 3,
+  unpriced_request_count: 0,
+  total_tokens: 54,
+  total_cost: "0.000270",
+  avg_latency_ms: 1385.0,
+  ...over,
+});
+// A row: the fields of agentcc/serializers/session.py, plus its stats.
 const session = (n, over = {}) => ({
   id: `row-${n}`,
+  organization: "org-1",
   session_id: `conv-${String(n).padStart(3, "0")}`,
   name: `Chat ${n}`,
   status: "active",
   metadata: {},
   created_at: "2026-10-20T09:38:16.807Z",
   updated_at: "2026-10-20T09:40:16.807Z",
-  last_request_at: "2026-10-20T09:41:05.120Z",
-  closed_reason: "",
-  idle_timeout_seconds: 1800,
-  stats: {
-    request_count: 3,
-    total_tokens: 54,
-    total_cost: 0.00027,
-    avg_latency_ms: 1385.0,
-  },
+  stats: statsOf(),
   ...over,
 });
 
@@ -101,14 +104,13 @@ const LIST = {
     session(12),
     session(11, {
       status: "closed",
-      closed_reason: "idle",
-      last_request_at: "2026-10-20T09:39:00.000Z",
-      stats: {
+      stats: statsOf({
         request_count: 1,
+        priced_request_count: 1,
         total_tokens: 9,
-        total_cost: 0,
+        total_cost: "0.000000",
         avg_latency_ms: 4,
-      },
+      }),
     }),
   ],
 };
@@ -283,60 +285,19 @@ describe("Sessions page", () => {
     );
   });
 
-  // An idle session reads Closed but opens again on its next
-  // request; closing it for good is still the user's to do. One closed by a
-  // user stays closed, so it has nothing to close.
-  it("closes an idle session for good from its row menu", async () => {
-    const user = userEvent.setup();
-    mockPost.mockResolvedValue({ data: { result: { status: "closed" } } });
+  // A session a user closed stays closed, so it has nothing to close.
+  it("has no row menu on a closed session", async () => {
     renderPage();
     await screen.findByText("Chat 11");
-    await user.click(
-      screen.getByRole("button", { name: "Actions for session conv-011" }),
-    );
-    const item = await screen.findByRole("menuitem", {
-      name: /Close for good/,
-    });
-    expect(item).toHaveTextContent(
-      "It stays closed when a request with this session id arrives. Those requests are still logged under it.",
-    );
-    await user.click(item);
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent('Close session "Chat 11" for good?');
-    expect(dialog).toHaveTextContent(/permanent/);
-    expect(mockPost).not.toHaveBeenCalled();
-    await user.click(
-      within(dialog).getByRole("button", { name: "Close for good" }),
-    );
-    expect(mockPost).toHaveBeenCalledWith("/agentcc/sessions/row-11/close/");
-  });
-
-  it("has no row menu on a session a user closed", async () => {
-    mockGet.mockImplementation((url) =>
-      url === "/agentcc/sessions/"
-        ? Promise.resolve({
-            data: {
-              count: 2,
-              results: [
-                session(12),
-                session(13, { status: "closed", closed_reason: "closed" }),
-              ],
-            },
-          })
-        : answer(url),
-    );
-    renderPage();
-    await screen.findByText("Chat 13");
     expect(
       screen.queryByRole("button", {
-        name: "Actions for session conv-013",
+        name: "Actions for session conv-011",
       }),
     ).not.toBeInTheDocument();
-    // A session a user closed reads Closed for good, never plain Closed.
     const rows = within(screen.getByTestId("ag-grid"))
       .getAllByRole("row")
       .slice(1);
-    expect(rows[1]).toHaveTextContent("Closed for good");
+    expect(rows[1]).toHaveTextContent("Closed");
     expect(rows[0]).not.toHaveTextContent("Closed");
     expect(
       screen.getByRole("button", { name: "Actions for session conv-012" }),
@@ -673,10 +634,10 @@ describe("Sessions shareable investigations", () => {
   });
 });
 
-// Close session and Close for good write to the workspace, so the row menu
-// offers them to an Owner, an Admin and a Member. A Viewer, or a Member with
-// view-only access to this workspace, still reads what closing does, sees the
-// item disabled with the role it needs, and nothing is sent.
+// Close session writes to the workspace, so the row menu offers it to an
+// Owner, an Admin and a Member. A Viewer, or a Member with view-only access to
+// this workspace, still reads what closing does, sees the item disabled with
+// the role it needs, and nothing is sent.
 describe("Sessions close by role", () => {
   const openRowMenu = async (user, id) => {
     await user.click(
@@ -686,18 +647,10 @@ describe("Sessions close by role", () => {
 
   it.each([
     ["a Viewer", "Close session", "conv-012", 1, null],
-    ["a Viewer", "Close for good", "conv-011", 1, null],
     [
       "a Member with view-only access to this workspace",
       "Close session",
       "conv-012",
-      3,
-      1,
-    ],
-    [
-      "a Member with view-only access to this workspace",
-      "Close for good",
-      "conv-011",
       3,
       1,
     ],
@@ -757,106 +710,52 @@ describe("Sessions close by role", () => {
       expect(mockPost).toHaveBeenCalledWith("/agentcc/sessions/row-12/close/");
     },
   );
-
-  it("a Member closes an idle session for good from its row menu", async () => {
-    access.orgLevel = 3;
-    access.wsLevel = 3;
-    const user = userEvent.setup();
-    mockPost.mockResolvedValue({ data: { result: { status: "closed" } } });
-    renderPage();
-    await openRowMenu(user, "conv-011");
-    const item = await screen.findByRole("menuitem", {
-      name: /Close for good/,
-    });
-    expect(item).not.toHaveAttribute("aria-disabled", "true");
-    await user.click(item);
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent('Close session "Chat 11" for good?');
-    await user.click(
-      within(dialog).getByRole("button", { name: "Close for good" }),
-    );
-    expect(mockPost).toHaveBeenCalledWith("/agentcc/sessions/row-11/close/");
-  });
 });
 
 // 52 of 52 green "Active" since yesterday, an empty Name
 // column, and a close icon on every row.
 describe("Sessions status, Name and close", () => {
-  it("shows the status as the backend reads it, not as a green health claim", () => {
-    // The backend reads a session closed once its idle timeout passes, so
-    // Active means "had a request lately"; still the neutral chip.
+  it("shows the status as the backend stores it, not as a green health claim", () => {
     expect(sessionStatus("active")).toEqual({
       tone: "neutral",
       label: "Active",
-      detail: "",
     });
-    expect(sessionStatus("closed")).toMatchObject({
+    expect(sessionStatus("closed")).toEqual({
       tone: "neutral",
       label: "Closed",
     });
   });
 
+  // The API closes a session only when someone closes it: the header must not
+  // say that one with no traffic closes by itself.
   it("says in the Status header when a session closes", async () => {
     renderPage();
     await screen.findByText("Chat 12");
     const status = grid.props.columnDefs.find((c) => c.colId === "status");
     expect(status.headerTooltip).toBe(
-      "A session closes after 30 minutes with no request, or when someone closes it. A new request with its id opens an idle session again.",
+      "A session is active until someone closes it. A closed session stays closed when a request with its id arrives.",
     );
+    expect(status.headerTooltip).not.toMatch(/idle|no request/i);
   });
 
-  // Sessions close after their idle timeout (the API says
-  // why in closed_reason) and the list has a Last request column.
-  it("says why a session closed", () => {
-    expect(sessionStatus("closed", "idle", 1800)).toEqual({
-      tone: "neutral",
-      label: "Closed",
-      detail:
-        "No request for 30 minutes. A new request with this session id opens it again.",
-    });
-    // The console's Close and the API's close both set it, and it stays
-    // closed: its own status, distinct from an idle close.
-    expect(sessionStatus("closed", "closed")).toEqual({
-      tone: "neutral",
-      label: "Closed for good",
-      detail:
-        "Closed by a user. It stays closed when a request with this session id arrives.",
-    });
-    expect(sessionStatus("active", "").detail).toBe("");
-    expect(sessionStatusHelp(3600)).toMatch(/^A session closes after 1 hour /);
-    expect(sessionStatusHelp(undefined)).toMatch(
-      /^A session closes after its idle timeout /,
-    );
-  });
-
-  it("shows each session's last request in its own column", async () => {
+  // The API does not say when a session's last request came.
+  it("offers no Last request column, shown or hidden", async () => {
     renderPage();
     const table = within(await screen.findByTestId("ag-grid"));
     await table.findByText("Chat 12");
-    expect(
-      table.getByRole("columnheader", { name: "Last request" }),
-    ).toBeInTheDocument();
-    const rows = table.getAllByRole("row").slice(1);
-    expect(rows[0]).toHaveTextContent(
-      formatLogTime(LIST.results[0].last_request_at),
-    );
-    expect(rows[1]).toHaveTextContent(
-      formatLogTime(LIST.results[1].last_request_at),
-    );
+    expect(grid.props.columnDefs.map((c) => c.headerName)).toEqual([
+      "Session",
+      "Status",
+      "Requests",
+      "Tokens",
+      "Cost",
+      "Avg latency",
+      "Created",
+      "",
+    ]);
   });
 
-  it("puts the reason on a closed session's chip", async () => {
-    renderPage();
-    const table = within(await screen.findByTestId("ag-grid"));
-    await table.findByText("Chat 11");
-    expect(
-      table.getByTitle(
-        "No request for 30 minutes. A new request with this session id opens it again.",
-      ),
-    ).toHaveTextContent("Closed");
-  });
-
-  it("shows the last request in the session drawer", async () => {
+  it("shows no Last request in the session drawer", async () => {
     const user = userEvent.setup();
     renderPage();
     const table = within(await screen.findByTestId("ag-grid"));
@@ -864,9 +763,8 @@ describe("Sessions status, Name and close", () => {
     const summary = within(
       await screen.findByRole("list", { name: "Session summary" }),
     );
-    expect(summary.getByText("Last request").parentElement).toHaveTextContent(
-      formatLogTime(LIST.results[0].last_request_at),
-    );
+    expect(summary.getByText("Created")).toBeInTheDocument();
+    expect(summary.queryByText("Last request")).not.toBeInTheDocument();
   });
 
   it("has no Name column: a session's name leads the Session column", async () => {
@@ -908,106 +806,65 @@ describe("Sessions status, Name and close", () => {
   });
 });
 
-// Started read the session row's created_at, the time an
-// ingestion batch stored it, so a batch of sessions shared one start and some
-// started after their last request. It reads the API's first_request_at,
-// and created_at only for a session with no request.
-describe("Sessions Started is the first request", () => {
-  const STORED = "2026-10-23T01:09:23.685Z";
-  const BATCH = {
-    count: 3,
-    results: [
-      session(29, {
-        created_at: STORED,
-        first_request_at: "2026-10-23T01:00:41.120Z",
-        last_request_at: "2026-10-23T01:01:20.993Z",
-      }),
-      session(28, {
-        created_at: STORED,
-        first_request_at: "2026-10-23T01:00:55.500Z",
-        last_request_at: "2026-10-23T01:01:01.000Z",
-      }),
-      session(27, {
-        created_at: "2026-10-23T00:58:00.000Z",
-        first_request_at: null,
-        last_request_at: null,
-      }),
-    ],
-  };
+// The API's one time for a session is created_at, when an ingestion batch
+// stored it, which can be after its first request: the page calls it Created,
+// never Started.
+describe("Sessions Created is when the session was stored", () => {
+  const STORED = LIST.results[0].created_at;
 
-  beforeEach(() => {
-    mockGet.mockImplementation((url) => {
-      if (url === "/agentcc/sessions/") return Promise.resolve({ data: BATCH });
-      if (url === "/agentcc/sessions/row-29/")
-        return Promise.resolve({ data: { result: BATCH.results[0] } });
-      if (url === "/agentcc/sessions/row-29/requests/")
-        return Promise.resolve({ data: { result: [] } });
-      return Promise.reject(new Error(`unexpected ${url}`));
-    });
-  });
-
-  it("shows each session's first request under Started, never the batch time", async () => {
+  it("shows the stored time under Created and sorts by it, newest first", async () => {
     renderPage();
     const table = within(await screen.findByTestId("ag-grid"));
-    await table.findByText("Chat 29");
-    const started = grid.props.columnDefs.find(
-      (c) => c.headerName === "Started",
+    await table.findByText("Chat 12");
+    const created = grid.props.columnDefs.find(
+      (c) => c.headerName === "Created",
     );
-    const read = (row) => started.valueGetter({ data: row });
-    expect(read(BATCH.results[0])).toBe("2026-10-23T01:00:41.120Z");
-    expect(read(BATCH.results[1])).toBe("2026-10-23T01:00:55.500Z");
-    // No request yet: when the gateway stored it is all there is.
-    expect(read(BATCH.results[2])).toBe("2026-10-23T00:58:00.000Z");
-    expect(started.sort).toBe("desc");
-    expect(table.queryByText(formatLogTime(STORED))).not.toBeInTheDocument();
-    // Minute precision: Started and Last request may read alike.
+    expect(created.valueGetter({ data: LIST.results[0] })).toBe(STORED);
+    expect(created.sort).toBe("desc");
+    expect(table.getAllByText(formatLogTime(STORED)).length).toBeGreaterThan(0);
     expect(
-      table.getAllByText(formatLogTime("2026-10-23T01:00:41.120Z")).length,
-    ).toBeGreaterThan(0);
+      table.queryByRole("columnheader", { name: "Started" }),
+    ).not.toBeInTheDocument();
   });
 
-  it("starts the session drawer at the first request", async () => {
+  it("shows it as Created in the session drawer", async () => {
     const user = userEvent.setup();
     renderPage();
     const table = within(await screen.findByTestId("ag-grid"));
-    await user.click(await table.findByText("Chat 29"));
+    await user.click(await table.findByText("Chat 12"));
     const summary = within(
       await screen.findByRole("list", { name: "Session summary" }),
     );
-    expect(summary.getByText("Started").parentElement).toHaveTextContent(
-      formatLogTime("2026-10-23T01:00:41.120Z"),
-    );
-    expect(summary.getByText("Started").parentElement).not.toHaveTextContent(
+    expect(summary.getByText("Created").parentElement).toHaveTextContent(
       formatLogTime(STORED),
     );
+    expect(summary.queryByText("Started")).not.toBeInTheDocument();
   });
 });
 
-// An unpriced request is stored at cost 0, so a session
-// of unpriced requests read "$0.00". The API counts each session's unpriced
-// requests: none priced reads an em dash titled No price found, as a Logs
-// row does; some reads the priced part as a floor. Grid and drawer alike.
+// The API counts a session's unpriced requests (unpriced_request_count) and
+// leaves them out of its cost, null when none had a price: none priced reads
+// an em dash titled No price found, as a Logs row does; some reads the priced
+// part as a floor. Grid and drawer alike.
 describe("Sessions cost over requests with no price", () => {
   const UNPRICED = {
     count: 2,
     results: [
       session(41, {
-        stats: {
+        stats: statsOf({
           request_count: 2,
-          total_tokens: 1604,
-          total_cost: 0,
-          unpriced_requests: 2,
-          avg_latency_ms: 900,
-        },
+          priced_request_count: 0,
+          unpriced_request_count: 2,
+          total_cost: null,
+        }),
       }),
       session(40, {
-        stats: {
+        stats: statsOf({
           request_count: 2,
-          total_tokens: 1604,
-          total_cost: 0.005,
-          unpriced_requests: 1,
-          avg_latency_ms: 900,
-        },
+          priced_request_count: 1,
+          unpriced_request_count: 1,
+          total_cost: "0.005000",
+        }),
       }),
     ],
   };
@@ -1051,6 +908,23 @@ describe("Sessions cost over requests with no price", () => {
     expect(cost).not.toHaveTextContent("$0.00");
     expect(within(cost).getByTitle("No price found")).toHaveTextContent(/^—$/);
   });
+
+  it("reads the drawer's Cost as a floor when some requests had no price", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/agentcc/sessions/")
+        return Promise.resolve({ data: UNPRICED });
+      if (url === "/agentcc/sessions/row-40/")
+        return Promise.resolve({ data: { result: UNPRICED.results[1] } });
+      return Promise.resolve({ data: { result: [] } });
+    });
+    renderPage("/dashboard/gateway/sessions?session=row-40");
+    const summary = within(
+      await screen.findByRole("list", { name: "Session summary" }),
+    );
+    expect(summary.getByText("Cost").parentElement).toHaveTextContent(
+      /≥\s\$0\.005$/,
+    );
+  });
 });
 
 describe("Sessions grid widths", () => {
@@ -1059,13 +933,5 @@ describe("Sessions grid widths", () => {
     await within(await screen.findByTestId("ag-grid")).findByText("Chat 12");
     expect(cutHeaders(grid.props)).toEqual([]);
     expect(minimumGridWidth(grid.props)).toBeLessThanOrEqual(gridBudget1440());
-  });
-
-  it("shows the Closed for good status whole at the column's minimum width", async () => {
-    renderPage();
-    await within(await screen.findByTestId("ag-grid")).findByText("Chat 12");
-    expect(minimumWidth(columnOf(grid.props, "status"))).toBeGreaterThanOrEqual(
-      chipNeeds("Closed for good"),
-    );
   });
 });

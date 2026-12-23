@@ -5,11 +5,18 @@ import { describe, expect, it, vi } from "vitest";
 
 import RunLink from "./RunLink";
 
-const hidden = vi.hoisted(() => ({ runs: true }));
-vi.mock("../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: (pageId) => pageId === "runs" && hidden.runs,
-}));
+// null: as this build ships it.
+const hidden = vi.hoisted(() => ({ runs: null }));
+vi.mock("../shell/page-status", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    isGatewayPageHidden: (pageId) =>
+      hidden.runs === null
+        ? actual.isGatewayPageHidden(pageId)
+        : pageId === "runs" && hidden.runs,
+  };
+});
 
 function renderLink() {
   render(
@@ -20,6 +27,12 @@ function renderLink() {
 }
 
 describe("RunLink", () => {
+  it("links to no run page in this build", () => {
+    hidden.runs = null;
+    renderLink();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("is plain text while the runs pages are hidden", () => {
     hidden.runs = true;
     renderLink();

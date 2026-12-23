@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   renderWithRouter,
   screen,
@@ -20,11 +20,22 @@ vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: [], service: [], tags: [] } }),
 }));
 
-// The Logs filter panel has a "Category" control: Denied, Blocked by your
-// budget, Rate limited by your gateway or Provider error. It writes the
-// API's error_category param, so the URL, the list, the volume strip and
-// the export (one shared query) all carry it, and a shared link opens with
-// the category picked.
+// The Logs filter panel's "Category" control: Denied, Blocked by your budget,
+// Rate limited by your gateway or Provider error. It writes the API's
+// error_category param, so the URL, the list, the volume strip and the export
+// (one shared query) all carry it, and a shared link opens with the category
+// picked. This build hides it (shell/page-status.js): only a denied tool call
+// is stored with its category (mcp_tool_call_ingestion.py _project_denials),
+// and the Denied quick filter lists those.
+const hidden = vi.hoisted(() => ({ asShipped: false }));
+vi.mock("../shell/page-status", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    isLogFilterHidden: (key, value) =>
+      hidden.asShipped && actual.isLogFilterHidden(key, value),
+  };
+});
 
 const CATEGORIES = [
   ["denied", "Denied"],
@@ -62,6 +73,39 @@ const openCategory = async (user) => {
   await user.click(categoryControl());
   return screen.getAllByRole("option").map((o) => o.textContent.trim());
 };
+
+describe("the Category filter in this build", () => {
+  beforeEach(() => {
+    hidden.asShipped = true;
+  });
+  afterEach(() => {
+    hidden.asShipped = false;
+  });
+
+  it.each(["budget", "rate_limit", "provider", "denied,budget"])(
+    "drops error_category=%s from a link: no field, no chip, no request param",
+    (category) => {
+      renderWithRouter(<LogsFilters />, {
+        route: `${LOGS}?error_category=${category}&model=gpt-4o`,
+      });
+      expect(screen.queryByText(/^Category$/)).toBeNull();
+      expect(seen.filters).toEqual({ model: "gpt-4o" });
+      expect(appliedFilterChips(seen.filters).map((c) => c.key)).toEqual([
+        "model",
+      ]);
+      expect(requestLogQueryParams(seen.filters)).not.toHaveProperty(
+        "error_category",
+      );
+    },
+  );
+
+  it("keeps error_category=denied, which the API applies", () => {
+    renderWithRouter(<LogsFilters />, {
+      route: `${LOGS}?error_category=denied`,
+    });
+    expect(requestLogQueryParams(seen.filters).error_category).toBe("denied");
+  });
+});
 
 describe("the filter panel's Category control", () => {
   it("offers the four categories in words", async () => {

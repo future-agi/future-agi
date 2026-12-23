@@ -48,10 +48,9 @@ import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import { readSessionQuery, updateSessionQuery } from "./queryState";
 import {
   ownName,
+  SESSION_STATUS_HELP,
   UNNAMED_SESSION,
-  sessionStartedAt,
   sessionStatus,
-  sessionStatusHelp,
 } from "./sessionStatus";
 
 const STATE_KEY = "gateway-sessions";
@@ -95,19 +94,17 @@ Clipped.propTypes = {
 // A session's cost in a grid cell, from its stats' unpriced request count.
 const sessionCost = (value, session) =>
   costTotal(cleanCost(value), {
-    unpriced: session?.stats?.unpriced_requests,
+    unpriced: session?.stats?.unpriced_request_count,
     requests: session?.stats?.request_count,
     cell: true,
   });
 
-// The row menu, as on the Keys grid. An active session can be closed. An
-// idle one reads Closed but opens again on its next request, so it can be
-// closed for good. Either way the session is closed by a user, which stays
-// closed (Closed for good), so each asks first, naming the session. One a
-// user closed has nothing to close. The gateway keeps logging requests that
-// send its id under it. Closing writes to the workspace (useWorkspaceWrite):
-// for a role that cannot, the menu still says what closing does, and the item
-// is disabled and names the roles that can.
+// The row menu, as on the Keys grid. An active session can be closed; it stays
+// closed, so it asks first, naming the session. A closed one has nothing to
+// close. The gateway keeps logging requests that send its id under it. Closing
+// writes to the workspace (useWorkspaceWrite): for a role that cannot, the
+// menu still says what closing does, and the item is disabled and names the
+// roles that can.
 const STAYS_CLOSED =
   "It stays closed when a request with this session id arrives. Those requests are still logged under it.";
 const CLOSE_CONFIRM_MESSAGE =
@@ -120,16 +117,9 @@ function closeThing(session) {
   return name ? `session "${name}"` : "this unnamed session";
 }
 const CLOSE_ITEM = {
-  active: {
-    primary: "Close session",
-    secondary: STAYS_CLOSED,
-    title: (session) => `Close ${closeThing(session)}?`,
-  },
-  idle: {
-    primary: "Close for good",
-    secondary: STAYS_CLOSED,
-    title: (session) => `Close ${closeThing(session)} for good?`,
-  },
+  primary: "Close session",
+  secondary: STAYS_CLOSED,
+  title: (session) => `Close ${closeThing(session)}?`,
 };
 
 function closedMessage(session) {
@@ -146,9 +136,7 @@ function closeFailedMessage(session) {
 
 /** The close the row menu offers for a session, or null when none. */
 function closeItem(session) {
-  if (!session) return null;
-  if (session.status === "active") return CLOSE_ITEM.active;
-  return session.closed_reason === "idle" ? CLOSE_ITEM.idle : null;
+  return session?.status === "active" ? CLOSE_ITEM : null;
 }
 
 function SessionActions({ session, onClose, busy, canWrite, disabledReason }) {
@@ -256,8 +244,6 @@ export default function SessionExplorerSection() {
   const closeTargetItem = closeItem(closeTarget);
 
   const sessions = useMemo(() => data?.results ?? [], [data]);
-  // Every row carries the same timeout (a Django setting).
-  const idleTimeout = sessions[0]?.idle_timeout_seconds;
   const total = data?.count ?? 0;
   const pages = Math.max(1, Math.ceil(total / SESSIONS_PAGE_SIZE));
   const filtered = Boolean(status || search.trim());
@@ -284,7 +270,7 @@ export default function SessionExplorerSection() {
 
   // Each minimum is to hold its header: the label, 32 px of padding and,
   // sortable, the 24 px sort arrow (GatewayGrid draws no menu button), and
-  // Status its widest chip; shown by default they add up to 1,096 px of the
+  // Status its widest chip; shown by default they add up to 940 px of the
   // 1,144 px pane at 1440 (sessions/SessionExplorerSection.r6b.test.jsx). The label widths
   // are computed from Inter's advance widths, not browser-measured.
   const columns = useMemo(
@@ -317,47 +303,20 @@ export default function SessionExplorerSection() {
       {
         colId: "status",
         headerName: "Status",
-        headerTooltip: sessionStatusHelp(idleTimeout),
-        // Holds the widest status chip, Closed for good, whole.
+        headerTooltip: SESSION_STATUS_HELP,
         minWidth: 136,
         flex: 0.6,
-        valueGetter: ({ data: s }) =>
-          sessionStatus(s.status, s.closed_reason).label,
+        valueGetter: ({ data: s }) => sessionStatus(s.status).label,
         cellRenderer: ({ data: s }) => {
-          const st = sessionStatus(
-            s.status,
-            s.closed_reason,
-            s.idle_timeout_seconds,
-          );
+          const st = sessionStatus(s.status);
           return (
-            <Box
-              component="span"
-              title={st.detail || undefined}
-              sx={{ display: "inline-flex", alignItems: "center" }}
-            >
-              <GatewayStatusChip
-                tone={st.tone}
-                label={st.label}
-                showIcon={false}
-              />
-            </Box>
+            <GatewayStatusChip
+              tone={st.tone}
+              label={st.label}
+              showIcon={false}
+            />
           );
         },
-      },
-      {
-        // When the session last saw a request: what Active and an idle close
-        // are read from.
-        colId: "lastRequest",
-        headerName: "Last request",
-        minWidth: 156,
-        flex: 1,
-        valueGetter: ({ data: s }) => s.last_request_at || null,
-        cellStyle: EVENT_TIME_CELL_STYLE,
-        cellRenderer: ({ value }) => (
-          <Box component="span" sx={{ color: "text.secondary" }}>
-            <EventTime value={value} />
-          </Box>
-        ),
       },
       {
         colId: "requests",
@@ -374,8 +333,7 @@ export default function SessionExplorerSection() {
         headerName: "Tokens",
         minWidth: 112,
         flex: 0.6,
-        // One choice away in Choose Columns: with it the grid would not fit
-        // the 1,144 px pane at 1440 px.
+        // One choice away in Choose Columns, which leaves the others room.
         hide: true,
         valueGetter: ({ data: s }) => s.stats?.total_tokens ?? 0,
         cellRenderer: ({ value }) => (
@@ -410,18 +368,14 @@ export default function SessionExplorerSection() {
         cellRenderer: ({ value }) => <Clipped value={formatMs(value)} />,
       },
       {
-        // When the session started: its first request. created_at is when
-        // ingestion stored the row, one time for a whole batch of sessions,
-        // so it is read only for a session with no request yet. The API
-        // pages by created_at (the gateway sees a session's first request
-        // within one ingestion batch), and the rows sort by this. The colId
-        // stays "created" so saved layouts keep this column's width and sort.
+        // When ingestion stored the session, one time for a whole batch: the
+        // API does not say when its first request came.
         colId: "created",
-        headerName: "Started",
+        headerName: "Created",
         minWidth: 156,
         flex: 1,
         sort: "desc",
-        valueGetter: ({ data: s }) => sessionStartedAt(s),
+        valueGetter: ({ data: s }) => s.created_at || null,
         cellStyle: EVENT_TIME_CELL_STYLE,
         cellRenderer: ({ value }) => (
           <Box component="span" sx={{ color: "text.secondary" }}>
@@ -439,7 +393,7 @@ export default function SessionExplorerSection() {
         sortable: false,
         resizable: false,
         // Not pinned: the grid fits the pane at 1440, so the row menu is
-        // the last column and never covers Started.
+        // the last column and never covers Created.
         valueGetter: ({ data: s }) => s.id,
         cellRenderer: ({ data: s }) => (
           <SessionActions
@@ -452,7 +406,7 @@ export default function SessionExplorerSection() {
         ),
       },
     ],
-    [canWrite, closeSession.isPending, disabledReason, idleTimeout],
+    [canWrite, closeSession.isPending, disabledReason],
   );
 
   // Filter edits replace the current list entry; opening a row pushes one

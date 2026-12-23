@@ -39,15 +39,25 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// A row as the sessions API answers it (agentcc/serializers/session.py, with
+// the stats of views/session.py _get_session_stats).
 const SESSION = {
   id: "row-12",
+  organization: "org-1",
   session_id: "conv-012",
   name: "Chat 12",
   status: "active",
-  closed_reason: "",
-  idle_timeout_seconds: 1800,
+  metadata: {},
   created_at: "2026-10-20T09:38:16.807Z",
-  stats: { request_count: 1, total_tokens: 54, total_cost: 0.001 },
+  updated_at: "2026-10-20T09:38:16.807Z",
+  stats: {
+    request_count: 1,
+    priced_request_count: 1,
+    unpriced_request_count: 0,
+    total_tokens: 54,
+    total_cost: "0.001000",
+    avg_latency_ms: 12,
+  },
 };
 const FALLBACK = 'Session "Chat 12" could not be closed. Try again.';
 const DENIAL = "You no longer have write access to this workspace.";

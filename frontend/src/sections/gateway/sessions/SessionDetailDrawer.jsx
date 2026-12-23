@@ -33,7 +33,7 @@ import { cleanCost } from "../utils/costNoise";
 import { providerLabel } from "../utils/providerLabel";
 import { useSessionDetail, useSessionRequests } from "./hooks/useSessions";
 import CopyReference from "../logs/CopyReference";
-import { sessionStartedAt, sessionStatus, sessionTitle } from "./sessionStatus";
+import { sessionStatus, sessionTitle } from "./sessionStatus";
 
 // One session: its numbers, its metadata and its requests in order, each
 // request opening in Logs (?log=<id>, the request drawer), and the whole
@@ -207,11 +207,7 @@ export default function SessionDetailDrawer({
   const partialRequests =
     rows.length > 0 &&
     (Number(stats.request_count) > rows.length || rows.length >= 100);
-  const status = sessionStatus(
-    session?.status,
-    session?.closed_reason,
-    session?.idle_timeout_seconds,
-  );
+  const status = sessionStatus(session?.status);
 
   return (
     <GatewayDetailDrawer
@@ -286,17 +282,11 @@ export default function SessionDetailDrawer({
               }}
             >
               <Stat label="Status">
-                <Box
-                  component="span"
-                  title={status.detail || undefined}
-                  sx={{ display: "inline-flex" }}
-                >
-                  <GatewayStatusChip
-                    tone={status.tone}
-                    label={status.label}
-                    showIcon={false}
-                  />
-                </Box>
+                <GatewayStatusChip
+                  tone={status.tone}
+                  label={status.label}
+                  showIcon={false}
+                />
               </Stat>
               <Stat label="Requests">
                 {Number(stats.request_count ?? 0).toLocaleString()}
@@ -307,16 +297,13 @@ export default function SessionDetailDrawer({
               <Stat label="Cost">
                 <CostTotal
                   value={cleanCost(stats.total_cost)}
-                  unpriced={stats.unpriced_requests}
+                  unpriced={stats.unpriced_request_count}
                   requests={stats.request_count}
                 />
               </Stat>
               <Stat label="Avg latency">{formatMs(stats.avg_latency_ms)}</Stat>
-              <Stat label="Started">
-                <EventTime value={sessionStartedAt(session)} />
-              </Stat>
-              <Stat label="Last request">
-                <EventTime value={session.last_request_at} />
+              <Stat label="Created">
+                <EventTime value={session.created_at} />
               </Stat>
             </Box>
 

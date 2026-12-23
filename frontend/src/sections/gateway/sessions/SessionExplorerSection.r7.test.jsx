@@ -52,22 +52,24 @@ vi.mock("src/utils/axios", () => ({
 const NAMED_ID = "onboarding-assistant-b91c04";
 const UNNAMED_ID = "support-chat-7f3a21";
 const BLANK_ID = "checkout-bot-55e0d9";
-const IDLE_ID = "idle-chat-0a1b2c";
+const CLOSED_ID = "closed-chat-0a1b2c";
+// A row as the sessions API answers it (agentcc/serializers/session.py, with
+// the stats of views/session.py _get_session_stats).
 const session = (id, over = {}) => ({
   id: `row-${id}`,
+  organization: "org-1",
   session_id: id,
   name: id,
   status: "active",
-  closed_reason: "",
-  idle_timeout_seconds: 1800,
   metadata: {},
   created_at: "2026-11-24T03:50:12.000Z",
-  first_request_at: "2026-11-24T03:50:12.000Z",
-  last_request_at: "2026-11-24T03:55:12.000Z",
+  updated_at: "2026-11-24T03:50:12.000Z",
   stats: {
     request_count: 3,
+    priced_request_count: 3,
+    unpriced_request_count: 0,
     total_tokens: 54,
-    total_cost: 0.00027,
+    total_cost: "0.000270",
     avg_latency_ms: 1385,
   },
   ...over,
@@ -77,11 +79,7 @@ const ROWS = [
   session(NAMED_ID, { name: "Refund flow test" }),
   session(UNNAMED_ID),
   session(BLANK_ID, { name: "" }),
-  session(IDLE_ID, {
-    name: "Idle chat",
-    status: "closed",
-    closed_reason: "idle",
-  }),
+  session(CLOSED_ID, { name: "Closed chat", status: "closed" }),
 ];
 const byRowId = Object.fromEntries(ROWS.map((s) => [s.id, s]));
 
@@ -305,16 +303,14 @@ describe("Close session: named by its name, not its id", () => {
     );
   });
 
-  it("asks to close an idle session for good by its name", async () => {
-    const user = setupUser();
+  it("offers no close on a closed session", async () => {
     renderPage();
-    const dialog = await openClose(user, IDLE_ID);
+    await screen.findByText("Closed chat");
     expect(
-      within(dialog).getByRole("heading", {
-        name: 'Close session "Idle chat" for good?',
+      screen.queryByRole("button", {
+        name: `Actions for session ${CLOSED_ID}`,
       }),
-    ).toBeInTheDocument();
-    expect(shown(dialog)).not.toContain(IDLE_ID);
+    ).not.toBeInTheDocument();
   });
 
   it("says an unnamed session could not be closed, without its id", async () => {

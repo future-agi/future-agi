@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 
@@ -9,10 +9,12 @@ import { typography } from "src/theme/typography";
 import ErrorAnalytics from "../ErrorAnalytics";
 import { parseAnalyticsQuery, serializeAnalyticsQuery } from "../queryState";
 
-// Analytics > Errors can group by Category: who stopped the request (your
-// budget, your gateway's rate limit, the provider, or a denied tool call).
-// It asks the API for group_by=error_category, names each bucket in words,
-// and each bucket's "View requests" opens Logs filtered to that category.
+// Analytics > Errors does not offer Category (who stopped the request: your
+// budget, your gateway's rate limit, the provider, or a denied tool call): the
+// API's error breakdown groups by status_code, model, provider, error_message,
+// application, service or billing_mode (agentcc/services/analytics.py
+// get_error_breakdown) and answers any other group_by by status code. The
+// section still names each bucket in words when it is given that grouping.
 
 const charts = vi.hoisted(() => ({ props: [], hook: null }));
 vi.mock("react-apexcharts", () => ({
@@ -68,22 +70,28 @@ const barCategories = () =>
   charts.props.filter((p) => p.type === "bar").at(-1).options.xaxis.categories;
 
 describe("Errors grouped by Category", () => {
-  it("offers a Category group-by that asks for group_by=error_category", () => {
+  it("offers only the groupings the API serves", () => {
     renderErrors();
     expect(charts.hook.groupBy).toBe("status_code");
-    fireEvent.click(screen.getByRole("button", { name: "Category" }));
-    expect(charts.hook.groupBy).toBe("error_category");
-    expect(screen.getByRole("button", { name: "Category" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(
+      within(screen.getByRole("group", { name: "Group by" }))
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual([
+      "Status code",
+      "Model",
+      "Provider",
+      "Billing mode",
+      "Application",
+      "Service",
+    ]);
   });
 
-  it("reports the choice to a controlled owner", () => {
+  it("reports a choice to a controlled owner", () => {
     const onGroupByChange = vi.fn();
     renderErrors({ groupBy: "status_code", onGroupByChange });
-    fireEvent.click(screen.getByRole("button", { name: "Category" }));
-    expect(onGroupByChange).toHaveBeenCalledWith("error_category");
+    fireEvent.click(screen.getByRole("button", { name: "Billing mode" }));
+    expect(onGroupByChange).toHaveBeenCalledWith("billing_mode");
   });
 
   it("names each bucket in words in the chart and the table", () => {
@@ -137,15 +145,13 @@ describe("Errors grouped by Category", () => {
 });
 
 describe("a shared Analytics link", () => {
-  it("round-trips the Errors Category grouping", () => {
+  it("opens on Status code when it asks for the Category grouping", () => {
     const now = new Date("2026-11-21T00:00:00Z");
     const state = parseAnalyticsQuery(
       "preset=7d&errors_group=error_category",
       now,
     );
-    expect(state.groups.errors).toBe("error_category");
-    expect(serializeAnalyticsQuery(state)).toContain(
-      "errors_group=error_category",
-    );
+    expect(state.groups.errors).toBe("status_code");
+    expect(serializeAnalyticsQuery(state)).not.toContain("errors_group");
   });
 });

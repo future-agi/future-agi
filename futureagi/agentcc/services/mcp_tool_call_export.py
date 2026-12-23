@@ -28,6 +28,7 @@ FILTER_PARAMS = (
     "tool",
     "outcome",
     "billing_mode",
+    "scope",
     "from",
     "to",
     "min_latency_ms",

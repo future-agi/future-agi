@@ -103,14 +103,11 @@ describe("RequestExplorerSection export", () => {
     const [url, { params, responseType }] = mockGet.mock.calls[1];
     expect(url).toBe("/export");
     expect(responseType).toBe("blob");
+    // The API ignores run_id, agent_id, step, policy_variant and error_class,
+    // so neither the table nor the export asks for them.
     expect(params).toEqual({
       model: "gpt-5",
       billing_mode: "managed",
-      run_id: "run-7",
-      agent_id: "planner",
-      step: "plan,act",
-      policy_variant: "candidate",
-      error_class: "timeout",
       ordering: "-started_at",
       export_format: "csv",
       max_rows: 10000,

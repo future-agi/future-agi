@@ -39,21 +39,23 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// A row as the sessions API answers it (agentcc/serializers/session.py, with
+// the stats of views/session.py _get_session_stats).
 const session = (n, over = {}) => ({
   id: `row-${n}`,
+  organization: "org-1",
   session_id: `conv-${String(n).padStart(3, "0")}`,
   name: `Chat ${n}`,
   status: "active",
   metadata: {},
   created_at: "2026-10-20T09:38:16.807Z",
-  first_request_at: "2026-10-20T09:38:16.807Z",
-  last_request_at: "2026-10-20T09:41:05.120Z",
-  closed_reason: "",
-  idle_timeout_seconds: 1800,
+  updated_at: "2026-10-20T09:38:16.807Z",
   stats: {
     request_count: 3,
+    priced_request_count: 3,
+    unpriced_request_count: 0,
     total_tokens: 54,
-    total_cost: 0.00027,
+    total_cost: "0.000270",
     avg_latency_ms: 1385,
   },
   ...over,
@@ -64,8 +66,14 @@ const LIST = {
     session(12),
     session(11, {
       status: "closed",
-      closed_reason: "closed",
-      stats: { request_count: 1, total_tokens: 9, total_cost: 0.5 },
+      stats: {
+        request_count: 4,
+        priced_request_count: 1,
+        unpriced_request_count: 3,
+        total_tokens: 9,
+        total_cost: "0.500000",
+        avg_latency_ms: 12,
+      },
     }),
   ],
 };
@@ -134,19 +142,22 @@ describe("Sessions stacked cards below 640px (G-4)", () => {
     expect(screen.queryByTestId("ag-grid")).not.toBeInTheDocument();
   });
 
-  it("leads with the session, then status, started, last request, requests and spend", async () => {
+  it("leads with the session, then status, created, requests and spend", async () => {
     renderPage();
     const list = await screen.findByRole("list", { name: /sessions/i });
     const [first, second] = within(list).getAllByRole("listitem");
     const card = within(first);
     expect(first.textContent.indexOf("Chat 12")).toBe(0);
     expect(card.getByText("Active")).toBeInTheDocument();
-    expect(first).toHaveTextContent(/started/i);
-    expect(first).toHaveTextContent(/last request/i);
+    expect(first).toHaveTextContent(/created/i);
     expect(first).toHaveTextContent(/3 requests/i);
     expect(first).toHaveTextContent("$0.00027");
-    expect(first.querySelectorAll("time").length).toBe(2);
-    expect(within(second).getByText("Closed for good")).toBeInTheDocument();
+    // One time only: the API sends no last request time.
+    expect(first).not.toHaveTextContent(/last request/i);
+    expect(first.querySelectorAll("time").length).toBe(1);
+    expect(within(second).getByText("Closed")).toBeInTheDocument();
+    // Three of its four requests had no price: the cost is a floor.
+    expect(second).toHaveTextContent(/≥\s\$0\.50/);
   });
 
   it("opens the same detail as a row click", async () => {

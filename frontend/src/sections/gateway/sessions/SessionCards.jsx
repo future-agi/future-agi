@@ -7,7 +7,7 @@ import { GatewayStatusChip } from "../components/frame";
 import EventTime from "../components/EventTime";
 import { EMPTY } from "../utils/formatters";
 import CopyReference from "../logs/CopyReference";
-import { sessionStartedAt, sessionStatus, sessionTitle } from "./sessionStatus";
+import { sessionStatus, sessionTitle } from "./sessionStatus";
 
 // A moment as a <time> with the full timestamp as its title.
 function When({ label, value }) {
@@ -30,8 +30,8 @@ const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
  * when it is only its id), its status pill sits top right with Copy session
  * reference and the row's close menu next to it (outside the card's button,
  * so copying does not open the session; the id is not content, 1122 ruling
- * A6), and meta lines read started, last request, then requests and cost. A
- * tap or Enter opens the session.
+ * A6), and meta lines read created, then requests and cost. A tap or Enter
+ * opens the session.
  */
 export default function SessionCards({ rows, onOpen, renderAction, costOf }) {
   return (
@@ -42,10 +42,7 @@ export default function SessionCards({ rows, onOpen, renderAction, costOf }) {
       onOpen={onOpen}
       renderTitle={(s) => sessionTitle(s)}
       renderMeta={(s) => [
-        <When key="started" label="Started" value={sessionStartedAt(s)} />,
-        s.last_request_at ? (
-          <When key="last" label="Last request" value={s.last_request_at} />
-        ) : null,
+        <When key="created" label="Created" value={s.created_at} />,
         [
           count(Number(s.stats?.request_count ?? 0), "request"),
           costOf ? costOf(s) : null,
@@ -54,20 +51,14 @@ export default function SessionCards({ rows, onOpen, renderAction, costOf }) {
           .join(" · "),
       ]}
       renderStatus={(s) => {
-        const st = sessionStatus(
-          s.status,
-          s.closed_reason,
-          s.idle_timeout_seconds,
-        );
+        const st = sessionStatus(s.status);
         return (
           <>
-            <Box component="span" title={st.detail || undefined}>
-              <GatewayStatusChip
-                tone={st.tone}
-                label={st.label}
-                showIcon={false}
-              />
-            </Box>
+            <GatewayStatusChip
+              tone={st.tone}
+              label={st.label}
+              showIcon={false}
+            />
             {s.session_id ? (
               <CopyReference value={s.session_id} noun="session" compact />
             ) : null}

@@ -530,6 +530,14 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
     )
 
 
+def filter_scope(org, qs, scope: str):
+    """The tool calls Analytics counts under ``scope`` (personal or workspace)."""
+    if org is None:
+        return qs
+    _, personal_server_ids = _load_org_mcp_hints(org, "")
+    return _annotate_analytics_fields(qs, personal_server_ids).filter(eff_scope=scope)
+
+
 def _apply_gateway_filter(qs, filter_gateway_id: str, gateway_match_ids: set[str]):
     if not filter_gateway_id:
         return qs

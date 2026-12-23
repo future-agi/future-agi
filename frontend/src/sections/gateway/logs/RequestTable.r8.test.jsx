@@ -8,6 +8,12 @@ import { mountedGrids } from "./__tests__/fakeAgGrid";
 import { CELL_PADDING_PX, columnOf } from "./__tests__/gridFit";
 
 vi.mock("ag-grid-react", () => import("./__tests__/fakeAgGrid"));
+// The Run column is measured with its link, as the routed Runs pages take it.
+// RunLink.test covers a hidden Runs page (shell/page-status.js).
+vi.mock("../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayPageHidden: () => false,
+}));
 
 const list = vi.hoisted(() => ({
   state: {

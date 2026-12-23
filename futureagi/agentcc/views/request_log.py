@@ -60,6 +60,7 @@ from agentcc.services.cost_pricing import (
     effective_cost_expression,
 )
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
+from agentcc.services.provider_label import MANAGED, is_managed_label
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -178,7 +179,18 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
 
         providers = _parse_csv(params.get("provider"))
         if providers:
-            queryset = queryset.filter(provider__in=providers)
+            provider_match = Q(provider__in=providers)
+            # The console names a managed call's provider by this label; the
+            # row itself stores the upstream's id.
+            if any(is_managed_label(provider) for provider in providers):
+                provider_match |= _metadata_matches_any("billing_mode", [MANAGED])
+            queryset = queryset.filter(provider_match)
+
+        error_categories = _parse_csv(params.get("error_category"))
+        if error_categories:
+            queryset = queryset.filter(
+                _metadata_matches_any("error_category", error_categories)
+            )
 
         for tag in RequestLogTag:
             values = _parse_csv(params.get(tag.value))
@@ -472,23 +484,8 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             period_start, period_end, granularity = parse_volume_time_range(
                 request.query_params
             )
-            queryset = self.get_queryset()
-            raw_categories = request.query_params.get("error_category")
-            if raw_categories:
-                categories = [c.strip() for c in raw_categories.split(",") if c.strip()]
-                if categories:
-                    has_col = any(
-                        f.name == "error_category"
-                        for f in queryset.model._meta.get_fields()
-                    )
-                    if has_col:
-                        queryset = queryset.filter(error_category__in=categories)
-                    else:
-                        queryset = queryset.filter(
-                            metadata__error_category__in=categories
-                        )
             result = get_request_volume(
-                queryset,
+                self.get_queryset(),
                 period_start,
                 period_end,
                 granularity,
@@ -600,7 +597,11 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             if count == 0:
                 return self._gm.bad_request("No data to export")
 
-            if count > MAX_EXPORT_ROWS:
+            # With max_rows the caller takes the first rows of a larger result.
+            max_rows = _parse_int(request.query_params.get("max_rows"), 0)
+            if max_rows > 0:
+                queryset = queryset[: min(max_rows, MAX_EXPORT_ROWS)]
+            elif count > MAX_EXPORT_ROWS:
                 return self._gm.bad_request(
                     f"Export limited to {MAX_EXPORT_ROWS:,} rows. "
                     f"Current filter returns {count:,} rows. Please narrow your filters."

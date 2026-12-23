@@ -18,7 +18,6 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 import SessionExplorerSection from "../SessionExplorerSection";
-import { sessionStatus, sessionStatusHelp } from "../sessionStatus";
 import { WORKSPACE_WRITE_ONLY } from "../../constants/gatewayAdmin";
 import { formatLogTime } from "../../logs/logDates";
 import { grid } from "../../logs/__tests__/fakeAgGrid";
@@ -85,21 +84,23 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// A row as the sessions API answers it (agentcc/serializers/session.py, with
+// the stats of views/session.py _get_session_stats).
 const session = (n, over = {}) => ({
   id: `row-${n}`,
+  organization: "org-1",
   session_id: `conv-${String(n).padStart(3, "0")}`,
   name: `Chat ${n}`,
   status: "active",
   metadata: {},
   created_at: "2026-10-20T09:38:16.807Z",
   updated_at: "2026-10-20T09:40:16.807Z",
-  last_request_at: "2026-10-20T09:41:05.120Z",
-  closed_reason: "",
-  idle_timeout_seconds: 1800,
   stats: {
     request_count: 3,
+    priced_request_count: 3,
+    unpriced_request_count: 0,
     total_tokens: 54,
-    total_cost: 0.00027,
+    total_cost: "0.000270",
     avg_latency_ms: 1385.0,
   },
   ...over,
@@ -111,12 +112,12 @@ const LIST = {
     session(12),
     session(11, {
       status: "closed",
-      closed_reason: "idle",
-      last_request_at: "2026-10-20T09:39:00.000Z",
       stats: {
         request_count: 1,
+        priced_request_count: 1,
+        unpriced_request_count: 0,
         total_tokens: 9,
-        total_cost: 0,
+        total_cost: "0.000000",
         avg_latency_ms: 4,
       },
     }),
@@ -205,8 +206,8 @@ beforeEach(() => {
   access.wsLevel = null;
 });
 
-const LAST = new Date(2026, 9, 20, 9, 41, 5);
-const STARTED = new Date(2026, 9, 20, 9, 38, 12);
+const UPDATED = new Date(2026, 9, 20, 9, 41, 5);
+const CREATED = new Date(2026, 9, 20, 9, 38, 12);
 
 describe("Sessions page (G2)", () => {
   beforeEach(() => {
@@ -217,9 +218,8 @@ describe("Sessions page (G2)", () => {
               count: 1,
               results: [
                 session(12, {
-                  created_at: STARTED.toISOString(),
-                  first_request_at: STARTED.toISOString(),
-                  last_request_at: LAST.toISOString(),
+                  created_at: CREATED.toISOString(),
+                  updated_at: UPDATED.toISOString(),
                 }),
               ],
             },
@@ -238,7 +238,7 @@ describe("Sessions page (G2)", () => {
     buttons.forEach((b) => expect(b).toHaveAttribute("aria-pressed"));
   });
 
-  it("shows the Started and Last request times as ruled <time> elements", async () => {
+  it("shows the Created time, and no other, as a ruled <time> element", async () => {
     renderPage();
     await screen.findByText("Chat 12");
     const row = within(
@@ -247,15 +247,12 @@ describe("Sessions page (G2)", () => {
     const times = [
       ...document.querySelectorAll("[data-testid='ag-grid'] time"),
     ];
-    const byIso = (d) =>
-      times.find((t) => t.getAttribute("dateTime") === d.toISOString());
-    expect(byIso(LAST)).toBeTruthy();
-    expect(byIso(STARTED)).toBeTruthy();
-    expect(byIso(LAST).getAttribute("title")).toMatch(
-      /Oct 20, 2026, 09:41:05 AM/,
-    );
+    expect(times).toHaveLength(1);
+    const [created] = times;
+    expect(created.getAttribute("dateTime")).toBe(CREATED.toISOString());
+    expect(created.getAttribute("title")).toMatch(/Oct 20, 2026, 09:38:12 AM/);
     // another day than the fixed "now" of the real clock: month and day lead
-    expect(byIso(LAST).textContent).toMatch(/^Oct 20(, 2026)?, 09:41 AM$/);
+    expect(created.textContent).toMatch(/^Oct 20(, 2026)?, 09:38 AM$/);
     expect(row.queryByText(/\.\d{3}$/)).toBeNull();
   });
 

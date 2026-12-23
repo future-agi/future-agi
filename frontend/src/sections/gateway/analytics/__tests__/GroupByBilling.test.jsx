@@ -4,9 +4,9 @@ import { fireEvent, render, screen } from "src/utils/test-utils";
 
 import CostAnalytics from "../CostAnalytics";
 
-// The analytics API groups
-// by billing mode as well as provider, naming the groups "Future AGI
-// managed", "Own key" (and "unknown" for requests that recorded none). The
+// The analytics API groups by billing mode as well as provider, naming the
+// groups "Future AGI credits", "Own key" (and "unknown" for requests that
+// recorded none): agentcc/services/analytics.py _annotate_tag_group. The
 // Usage, Cost and Errors tabs share one Group by list, which offers it.
 
 const mockUseAnalyticsCost = vi.fn();
@@ -19,16 +19,33 @@ vi.mock("react-apexcharts", () => ({
   default: (props) => <div data-testid={`chart-${props.type}`} />,
 }));
 
+const group = (name, totalCost, percentage, requests) => ({
+  name,
+  total_cost: totalCost,
+  percentage,
+  request_count: requests,
+  priced_request_count: requests,
+  unpriced_request_count: 0,
+  unpriced_requests: 0,
+  total_tokens: requests * 100,
+  avg_cost_per_request: (Number(totalCost) / requests).toFixed(6),
+});
+
 describe("Group by billing mode", () => {
   beforeEach(() => {
     mockUseAnalyticsCost.mockReset();
     mockUseAnalyticsCost.mockReturnValue({
       isLoading: false,
       data: {
-        total_cost: "3",
+        // get_cost_breakdown's own fields.
+        group_by: "billing_mode",
+        total_cost: "3.000000",
+        priced_request_count: 7,
+        unpriced_request_count: 0,
+        unpriced_requests: 0,
         breakdown: [
-          { name: "Future AGI managed", total_cost: "2", request_count: 3 },
-          { name: "Own key", total_cost: "1", request_count: 4 },
+          group("Future AGI credits", "2.000000", 66.67, 3),
+          group("Own key", "1.000000", 33.33, 4),
         ],
       },
     });

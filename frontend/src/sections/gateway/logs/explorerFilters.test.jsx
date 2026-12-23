@@ -102,15 +102,25 @@ describe("useFilters with the agent and billing filters", () => {
     expect(
       Object.fromEntries(new URLSearchParams(result.current.search)),
     ).toEqual(V2_PARAMS);
-    expect(result.current.activeFilterCount).toBe(6);
   });
 
-  it("reads them back from a shared URL in camelCase", () => {
+  // The API applies billing_mode and ignores the others
+  // (agentcc/views/request_log.py _apply_filters): a link that carries them
+  // must not read as filtered, nor ask the API for them.
+  it("reads from a shared URL only the filters the API applies", () => {
     const { result } = renderHook(useFiltersAndSearch, {
       wrapper: wrapperAt(
-        `/dashboard/gateway/logs?${new URLSearchParams(V2_PARAMS)}`,
+        `/dashboard/gateway/logs?${new URLSearchParams(V2_PARAMS)}&session_id=sess-1`,
       ),
     });
-    expect(result.current.filters).toEqual(V2_FILTERS);
+    expect(result.current.filters).toEqual({
+      billingMode: "managed",
+      sessionId: "sess-1",
+    });
+    expect(result.current.activeFilterCount).toBe(2);
+    expect(buildFilterParams(result.current.filters)).toEqual({
+      billing_mode: "managed",
+      session_id: "sess-1",
+    });
   });
 });

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db.models import (
     Avg,
+    Case,
     Count,
     DecimalField,
     F,
@@ -24,6 +25,7 @@ from django.db.models import (
     Sum,
     TextField,
     Value,
+    When,
 )
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import (
@@ -44,6 +46,12 @@ from agentcc.services.cost_pricing import (
     PRICED_LOG_Q,
     UNPRICED_LOG_Q,
     priced_total_or_none,
+)
+from agentcc.services.provider_label import (
+    BYOK,
+    MANAGED,
+    MANAGED_MODE_LABEL,
+    OWN_KEY_LABEL,
 )
 
 # ---------------------------------------------------------------------------
@@ -77,7 +85,10 @@ _ERROR_FILTER = _ANALYTICS_ERROR_Q
 
 UNKNOWN_GROUP = "unknown"
 OTHER_GROUP = "Other"
-TAG_GROUPS = {tag.value for tag in RequestLogTag}
+BILLING_MODE_GROUP = "billing_mode"
+# The metadata keys a request can be grouped on: the caller's tags, and the
+# billing mode the gateway stamps on it.
+TAG_GROUPS = {BILLING_MODE_GROUP, *(tag.value for tag in RequestLogTag)}
 # Caller-set tags are unbounded; grouped usage keeps the busiest series.
 MAX_USAGE_TAG_GROUPS = 10
 USAGE_SUMMED_FIELDS = (
@@ -199,6 +210,16 @@ def _annotate_tag_group(queryset, group_by):
     """Expose a metadata tag as a column named after it, so it can be grouped on."""
     if group_by not in TAG_GROUPS:
         return queryset
+    if group_by == BILLING_MODE_GROUP:
+        # Named as the console names the two modes everywhere else.
+        return queryset.annotate(
+            billing_mode=Case(
+                When(metadata__billing_mode=MANAGED, then=Value(MANAGED_MODE_LABEL)),
+                When(metadata__billing_mode=BYOK, then=Value(OWN_KEY_LABEL)),
+                default=Value(UNKNOWN_GROUP),
+                output_field=TextField(),
+            )
+        )
     return queryset.annotate(
         **{
             group_by: Coalesce(
