@@ -2,7 +2,10 @@ package cost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -41,6 +44,10 @@ func TestAdmissionPriceIsThePriceRecordedAfterTheCall(t *testing.T) {
 		{name: "override", provider: "openai", model: "gpt-4o-mini", org: override},
 		{name: "listed at $0", provider: "ollama", model: "ollama/llama3", free: true},
 		{name: "custom price of $0", provider: "openai", model: "gpt-4o-mini", org: custom("gpt-4o-mini", 0), free: true},
+		{name: "a Claude name with a dot", provider: "anthropic", model: "claude-sonnet-4.5"},
+		{name: "a Bedrock inference profile with a dot", provider: "bedrock", model: "us.anthropic.claude-opus-4.5-20251101-v1:0"},
+		{name: "another vendor's model", provider: "openrouter", model: "cerebras/zai-glm-4.6"},
+		{name: "fallback to another vendor's model", provider: "openrouter", model: "cerebras/zai-glm-4.6", failed: "gpt-4o"},
 		{name: "no price", provider: "acme", model: "in-house", unpriced: true},
 		{name: "routed to a model with no price", provider: "acme", model: "deployment-7", asked: "gpt-4o-mini"},
 		{name: "routed to a listed model, custom price on the one asked for", provider: "openai", model: "gpt-4o-mini", asked: "fast", org: custom("fast", 100)},
@@ -192,6 +199,34 @@ func TestAdmissionPriceWithAVendorsStatedCost(t *testing.T) {
 		rc.EndpointType, rc.Provider = tc.endpoint, "acme" // the hop's provider counts, not the request's
 		if got := p.AdmissionPrice(rc, models.AttemptModelFallback, tc.provider, tc.model).Basis; got != tc.want {
 			t.Errorf("%s %s/%s: basis = %v, want %v", tc.endpoint, tc.provider, tc.model, got, tc.want)
+		}
+	}
+}
+
+// Each chat model of the price list, under the names callers write and
+// providers serve it under, is held at a price when it is recorded with one.
+func TestAdmissionPriceFindsEachPriceTheRecordFinds(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	dotted := regexp.MustCompile(`(claude-(?:[a-z]+-)?\d)-(\d)`)
+	for key, m := range modeldb.BundledModels {
+		if m.Mode != "chat" {
+			continue
+		}
+		bare := key[strings.IndexByte(key, '/')+1:]
+		for _, sent := range [][2]string{
+			{m.Provider, key}, {m.Provider, bare}, {m.Provider, dotted.ReplaceAllString(bare, "$1.$2")},
+			{"acme", key}, {"openrouter", m.Provider + "/" + bare},
+		} {
+			rc := newRC(sent[1], 1000, 100)
+			rc.Provider, rc.EndpointType = sent[0], "chat"
+			rc.Request = &models.ChatCompletionRequest{Model: sent[1], Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
+			rc.Metadata["billing_mode"] = models.BillingModeBYOK
+			before := p.AdmissionPrice(rc, models.AttemptPrimary, sent[0], sent[1])
+			p.ProcessResponse(context.Background(), rc)
+			if before.Basis == NoPrice && rc.Metadata["cost_source"] != string(models.CostSourceUnpriced) {
+				t.Errorf("%s at %s: held at no price, recorded at $%s", sent[1], sent[0], rc.Metadata["cost"])
+			}
 		}
 	}
 }

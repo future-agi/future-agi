@@ -243,6 +243,13 @@ func TestOrgAdmissionEstimatorUsesTheRatesOfALongPrompt(t *testing.T) {
 			t.Errorf("%d prompt tokens: estimate = %+v, want the $%.4f it is charged", tokens, got, want)
 		}
 	}
+	several := 3
+	rc := call(300_000)
+	rc.Request.N = &several
+	want, _ := db.CalculateProviderCostAt(model, "gemini", "", 300_000, 3*1000, modeldb.CostOptions{}, modeldb.Now())
+	if got := realEstimator(nil)(rc); math.Abs(got.USD-want) > want*0.01 {
+		t.Errorf("three answers: estimate = $%.4f, want the $%.4f they are charged", got.USD, want)
+	}
 	short, long := realEstimator(nil)(call(150_000)).USD, realEstimator(nil)(call(300_000)).USD
 	if long < 3*short {
 		t.Errorf("twice the prompt is held at $%.4f after $%.4f: the higher rates are not used", long, short)

@@ -59,6 +59,10 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 		return priced
 	}
 	card, source := p.cardFor(ahead, a, true, false, nil)
+	perToken := rc.EndpointType != "decision" && rc.EndpointType != "embedding" // as priceAttempt
+	if source == models.CostSourceUnpriced && perToken {
+		card, source = p.borrowedCard(ahead, a)
+	}
 	if source == models.CostSourceUnpriced && !p.isStatedFree(ahead, a, nil) {
 		if readsReportedCost(rc.EndpointType) && p.reportedVendor(ahead) != "" {
 			return Admission{Basis: AfterTheCall}
@@ -72,7 +76,7 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 		}
 	}
 	priced := Admission{Basis: PerToken, Card: card}
-	if e := rc.EndpointType; e != "decision" && e != "embedding" { // as priceAttempt
+	if perToken {
 		priced.Tiered = func(promptTokens, completionTokens int) (float64, bool) {
 			usage := &models.Usage{PromptTokens: promptTokens, CompletionTokens: completionTokens}
 			usd, ok, _ := p.priceBYOKModelDBOrOrg(ahead, a, usage, card, source)
@@ -80,6 +84,23 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 		}
 	}
 	return priced
+}
+
+// borrowedCard is the card of a model that has no entry under the name a sends
+// or under a's provider, but that priceBYOKModelDBOrOrg still finds a price
+// for: a Claude model written with a dot, or another vendor's model.
+func (p *Plugin) borrowedCard(rc *models.RequestContext, a *models.Attempt) (models.PriceCard, models.CostSource) {
+	candidates := modelCandidates(rc, a.Model)
+	if movesDownModelChain(a.Kind) {
+		candidates = []string{a.Model}
+	}
+	for _, model := range candidates {
+		if price, ok := p.modelDB().ProviderPricingAt(model, a.Provider, p.priceTableName(rc, a.Provider), billingTime(rc)); ok && price.InputPerToken > 0 {
+			card := models.PriceCard{Prompt: price.InputPerToken, Completion: price.OutputPerToken, Source: models.PriceSourceModelDB}
+			return scaleCard(card, p.aliasFactor(rc)), models.CostSourceModelDB
+		}
+	}
+	return models.PriceCard{}, models.CostSourceUnpriced
 }
 
 // admissionUnits is AdmissionPrice for an endpoint charged by its own unit
