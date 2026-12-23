@@ -3,6 +3,7 @@
   out of the .jsx so Fast Refresh keeps working.
 */
 import { RL_WAYS } from "../../_mock/rlRuns";
+import { RL_COMPARE_MAX, RL_RUNS_COPY } from "./rlCopy";
 
 const DAY = 24 * 3600 * 1000;
 
@@ -102,10 +103,11 @@ export const progressOf = (run) =>
  * (models with models, agents with agents). Null when they can; else why not.
  */
 export const compareReasonOf = (picked) => {
-  if (picked.length !== 2) return "Pick two runs";
-  const [a, b] = picked;
-  if (a.env.id !== b.env.id) return "Pick two runs of one environment";
-  if (a.run.way !== b.run.way)
-    return "Compare models with models, agents with agents";
+  if (picked.length < 2) return RL_RUNS_COPY.pick;
+  if (picked.length > RL_COMPARE_MAX) return RL_RUNS_COPY.compareMax;
+  const [a] = picked;
+  if (picked.some((r) => r.env.id !== a.env.id))
+    return "Pick runs of one environment";
+  if (picked.some((r) => r.run.way !== a.run.way)) return RL_RUNS_COPY.otherKind;
   return null;
 };

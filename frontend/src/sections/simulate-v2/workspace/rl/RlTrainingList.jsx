@@ -38,16 +38,14 @@ import { envLabelOf } from "../../_mock/envVersionKinds";
 import { isRlEnv } from "../../_mock/release";
 import { rlOverviewRowOf } from "../../_mock/rlOverview";
 import {
-  RL_WAYS,
   hideRunsPatch,
   previousRunOf,
   rlRunsOf,
-  stopRunPatch,
   testResultsOf,
 } from "../../_mock/rlRuns";
 import { useSimStore } from "../../store";
 import RlHeldOutCell from "./RlHeldOutCell";
-import RlNewRunDrawer from "./RlNewRunDrawer";
+import { RL_RUNS_COPY } from "./rlCopy";
 import {
   EMPTY_FILTERS,
   STARTED_CHOICES,
@@ -57,7 +55,6 @@ import {
   filterRuns,
   groupRuns,
   isFiltering,
-  progressOf,
   sortRuns,
 } from "./rlListModel";
 import {
@@ -97,7 +94,6 @@ const COLUMNS = [
   },
   { id: "status", label: "Status" },
 ];
-const way2drive = (way) => (way === "model" ? "train_my_model" : "whole_agent");
 
 /* A filter as a compact select, the Environments toolbar's pattern. */
 function FilterSelect({ label, value, onChange, options }) {
@@ -141,9 +137,10 @@ FilterSelect.propTypes = {
 /*
   Simulate › RL training: every training run across your environments,
   grouped by environment the way Epochs groups epochs. Search and filters
-  are the Environments toolbar; New training run starts one here; a row's
-  menu opens, compares, stops, re-runs or deletes it. `?empty=1` shows the
-  page as it is before any run (runs started on this visit still show).
+  are the Environments toolbar. Your trainer starts runs, as on dev: New
+  training run picks an environment and opens its setup guide. A row's menu
+  opens, compares or deletes it. `?empty=1` shows the page as it is before
+  any run.
 */
 export default function RlTrainingList() {
   const { state, dispatch } = useSimStore();
@@ -161,11 +158,11 @@ export default function RlTrainingList() {
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [sort, setSort] = useState({ by: "started", desc: true });
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
   const [selected, setSelected] = useState([]);
   const [menuFor, setMenuFor] = useState(null);
   const [confirm, setConfirm] = useState(null); /* { kind, rows } */
-  const [newRun, setNewRun] = useState(null); /* { initial } */
+  const [envMenu, setEnvMenu] = useState(null); /* New training run's anchor */
 
   const envs = useMemo(
     () => (state.myEnvironments || []).filter(isRlEnv),
@@ -242,9 +239,18 @@ export default function RlTrainingList() {
     paths.dashboard.simulate.environmentStep(envId, "rl-training");
   const openRun = (r) =>
     navigate(`${envPath(r.env.id)}?rlRun=${encodeURIComponent(r.run.id)}`);
-  const compare = (a, b) =>
+  // Oldest first, as the environment's compare reads them.
+  const compare = (rows) =>
     navigate(
-      `${envPath(a.env.id)}?rlCompare=${[a.run.id, b.run.id].map(encodeURIComponent).join(",")}`,
+      `${envPath(rows[0].env.id)}?rlCompare=${[...rows]
+        .sort((x, y) => Date.parse(x.run.startedAt) - Date.parse(y.run.startedAt))
+        .map((r) => encodeURIComponent(r.run.id))
+        .join(",")}`,
+    );
+  // The environment's RL training drawer: how to point a trainer at it.
+  const openSetup = (envId) =>
+    navigate(
+      `${paths.dashboard.simulate.environmentStep(envId, "overview")}?rlSetup=1`,
     );
   const patchEnv = (envId, patch) =>
     dispatch({ type: "patchEnvState", envId, patch });
@@ -259,20 +265,8 @@ export default function RlTrainingList() {
   const allPicked = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
   const somePicked = pageIds.some((id) => selected.includes(id));
   const compareWhy = compareReasonOf(picked);
-  const stoppable = picked.filter((r) => r.run.status === "Running");
   const deletable = picked.filter((r) => r.run.status !== "Running");
 
-  const stop = (rows) => {
-    rows.forEach((r) =>
-      patchEnv(r.env.id, stopRunPatch(state.byEnv[r.env.id], r.run.id)),
-    );
-    setSelected([]);
-    setNow(Date.now());
-    enqueueSnackbar(
-      rows.length === 1 ? `${rows[0].run.name} stopped` : `${rows.length} runs stopped`,
-      { variant: "info" },
-    );
-  };
   const remove = (rows) => {
     const byEnv = {};
     rows.forEach((r) => {
@@ -282,16 +276,11 @@ export default function RlTrainingList() {
       patchEnv(envId, hideRunsPatch(state.byEnv[envId], ids)),
     );
     setSelected([]);
+    enqueueSnackbar(
+      rows.length === 1 ? `${rows[0].run.name} deleted` : `${rows.length} runs deleted`,
+      { variant: "info" },
+    );
   };
-  const rerun = (r) =>
-    setNewRun({
-      initial: {
-        envId: r.env.id,
-        drive: r.run.started?.drive || way2drive(r.run.way),
-        address: r.run.address || "",
-        fromRunId: r.run.id,
-      },
-    });
 
   const lockText = (env, envState, overview) =>
     overview.lockedAt
@@ -309,22 +298,14 @@ export default function RlTrainingList() {
           disabled: !activePrev,
           why: "No earlier run of this kind to compare with",
           onClick: () =>
-            compare(active, { env: active.env, run: activePrev }),
+            compare([{ env: active.env, run: activePrev }, active]),
         },
-        {
-          label: "Stop",
-          icon: "solar:stop-circle-linear",
-          disabled: active.run.status !== "Running",
-          why: "Only a running run can be stopped",
-          onClick: () => setConfirm({ kind: "stop", rows: [active] }),
-        },
-        { label: "Re-run", icon: "solar:restart-linear", onClick: () => rerun(active) },
         {
           label: "Delete",
           icon: "solar:trash-bin-trash-linear",
           danger: true,
           disabled: active.run.status === "Running",
-          why: "Stop it first",
+          why: "Your trainer is still sending this run",
           onClick: () => setConfirm({ kind: "delete", rows: [active] }),
         },
       ]
@@ -338,7 +319,8 @@ export default function RlTrainingList() {
       color="primary"
       disabled={!envs.length}
       startIcon={<Iconify icon="solar:add-linear" width={16} />}
-      onClick={() => setNewRun({ initial: null })}
+      endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+      onClick={(e) => setEnvMenu(e.currentTarget)}
     >
       New training run
     </Button>
@@ -347,7 +329,6 @@ export default function RlTrainingList() {
   const runRow = (r) => {
     const { run, env, envState, overview, test } = r;
     const isPicked = selected.includes(r.id);
-    const pct = run.status === "Running" ? progressOf(run) : null;
     return (
       <TableRow
         key={r.id}
@@ -377,7 +358,7 @@ export default function RlTrainingList() {
               {run.name}
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {RL_WAYS[run.way]}
+              {RL_RUNS_COPY.kinds[run.way]}
             </Typography>
           </Stack>
         </TableCell>
@@ -404,21 +385,7 @@ export default function RlTrainingList() {
           <RlHeldOutCell run={run} test={test} />
         </TableCell>
         <TableCell sx={{ whiteSpace: "nowrap" }}>
-          <Stack direction="row" alignItems="center" spacing={0.75}>
-            <StatusBadge status={run.status} label={run.status} />
-            {pct != null && (
-              <Tooltip
-                arrow
-                title={`${run.attemptCount.toLocaleString()} of ${run.plannedAttempts.toLocaleString()} attempts`}
-              >
-                <Typography
-                  sx={{ typography: "s3", color: "text.tertiary", fontVariantNumeric: "tabular-nums" }}
-                >
-                  {`${pct}%`}
-                </Typography>
-              </Tooltip>
-            )}
-          </Stack>
+          <StatusBadge status={run.status} label={run.status} />
         </TableCell>
         <TableCell sx={{ width: 44, pr: 1.5 }} onClick={(e) => e.stopPropagation()}>
           <IconButton
@@ -452,8 +419,8 @@ export default function RlTrainingList() {
             title="No training runs yet"
             description={
               envs.length
-                ? "Train a model or agent on your environment's tasks."
-                : "Needs a chat or browser environment first."
+                ? "Point your trainer at an environment. Its runs show here."
+                : "RL training runs on chat environments. Build one in Environment."
             }
             action={
               envs.length ? (
@@ -579,29 +546,14 @@ export default function RlTrainingList() {
                     variant="outlined"
                     size="small"
                     disabled={!!compareWhy}
-                    onClick={() => compare(picked[0], picked[1])}
+                    onClick={() => compare(picked)}
                     startIcon={<Iconify icon="solar:sort-horizontal-linear" width={14} />}
                   >
                     Compare
                   </Button>
                 </span>
               </Tooltip>
-              <Tooltip arrow title={stoppable.length ? "" : "None of these is running"}>
-                <span>
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    disabled={!stoppable.length}
-                    onClick={() => setConfirm({ kind: "stop", rows: stoppable })}
-                    startIcon={<Iconify icon="solar:stop-circle-linear" width={14} />}
-                  >
-                    {stoppable.length && stoppable.length < picked.length
-                      ? `Stop ${stoppable.length}`
-                      : "Stop"}
-                  </Button>
-                </span>
-              </Tooltip>
-              <Tooltip arrow title={deletable.length ? "" : "Stop running runs first"}>
+              <Tooltip arrow title={deletable.length ? "" : "Your trainer is still sending these runs"}>
                 <span>
                   <Button
                     variant="outlined"
@@ -717,17 +669,14 @@ export default function RlTrainingList() {
                     </TableRow>
                     <TableRow
                       hover
-                      {...clickable(() => navigate(envPath(env.id)), {
-                        label: `Open RL training for ${env.name}`,
+                      {...clickable(() => openSetup(env.id), {
+                        label: `Set up RL training for ${env.name}`,
                       })}
                       sx={{ cursor: "pointer", ...focusRing }}
                     >
                       <TableCell colSpan={COLS} sx={{ ...CELL_SX, pl: 6 }}>
                         <Box component="span" sx={{ color: "text.tertiary" }}>
-                          {`No runs yet · ${lockText(env, envState, overview)} · Next step: `}
-                        </Box>
-                        <Box component="span" sx={{ color: "text.primary" }}>
-                          {overview.next}
+                          {`No runs yet · ${lockText(env, envState, overview)}`}
                         </Box>
                       </TableCell>
                     </TableRow>
@@ -815,47 +764,64 @@ export default function RlTrainingList() {
         title={
           !confirm
             ? ""
-            : confirm.kind === "stop"
-              ? confirm.rows.length === 1
-                ? `Stop ${confirm.rows[0].run.name}?`
-                : `Stop ${confirm.rows.length} runs?`
-              : confirm.rows.length === 1
-                ? `Delete ${confirm.rows[0].run.name}?`
-                : `Delete ${confirm.rows.length} runs?`
+            : confirm.rows.length === 1
+              ? `Delete ${confirm.rows[0].run.name}?`
+              : `Delete ${confirm.rows.length} runs?`
         }
         content={
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {confirm?.kind === "stop"
-              ? "Attempts so far keep their scores. Unplayed attempts aren't charged."
-              : "Its attempts and scores go with it. The environment stays."}
+            Its attempts and scores go with it. The environment stays.
           </Typography>
         }
         action={
           <Button
             size="small"
             variant="contained"
-            color={confirm?.kind === "delete" ? "error" : "primary"}
+            color="error"
             onClick={() => {
-              if (confirm.kind === "stop") stop(confirm.rows);
-              else remove(confirm.rows);
+              remove(confirm.rows);
               setConfirm(null);
             }}
           >
-            {confirm?.kind === "stop" ? "Stop" : "Delete"}
+            Delete
           </Button>
         }
       />
 
-      <RlNewRunDrawer
-        open={!!newRun}
-        initial={newRun?.initial || null}
-        onClose={() => setNewRun(null)}
-        onStarted={() => {
-          setSort({ by: "started", desc: true });
-          setPage(0);
-          setNow(Date.now());
-        }}
-      />
+      {/* New training run: which environment to point a trainer at. */}
+      <Menu
+        anchorEl={envMenu}
+        open={!!envMenu}
+        onClose={() => setEnvMenu(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{ paper: { sx: { minWidth: 280, maxHeight: 420 } } }}
+      >
+        <Typography
+          sx={{ typography: "s3", color: "text.tertiary", px: 1.5, pt: 0.75, pb: 0.5 }}
+        >
+          Train on
+        </Typography>
+        {perEnv.map(({ env, envState, overview }) => (
+          <MenuItem
+            key={env.id}
+            onClick={() => {
+              setEnvMenu(null);
+              openSetup(env.id);
+            }}
+            sx={{ typography: "s2", gap: 1.5 }}
+          >
+            <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
+              {env.name}
+            </Box>
+            <Box component="span" sx={{ color: "text.tertiary", typography: "s3" }}>
+              {overview.lockedAt
+                ? envLabelOf(env, envState, overview.lockedVersion)
+                : "Not locked"}
+            </Box>
+          </MenuItem>
+        ))}
+      </Menu>
     </Box>
   );
 }
