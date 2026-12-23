@@ -2,10 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
@@ -48,6 +50,9 @@ func TestRemoveStoredContentOfOneOrganization(t *testing.T) {
 	}
 	if code, _ := remove(srv, replicaAdminToken); code != http.StatusServiceUnavailable {
 		t.Fatalf("with a file left: %d", code)
+	}
+	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files", replicaOwnerToken, nil, nil); strings.Count(w.Body.String(), `"file-`) != 1 {
+		t.Errorf("files listed with one left: %s", w.Body)
 	}
 	if err := os.RemoveAll(stuck); err != nil {
 		t.Fatal(err)
@@ -113,5 +118,120 @@ func TestRemoveStoredContentWithoutAFolder(t *testing.T) {
 				t.Errorf("the other organization's file: %d", w.Code)
 			}
 		})
+	}
+}
+
+// removeContent asks for the removal of alpha's content and returns the status
+// and the error code.
+func removeContent(srv *Server) (status int, code string) {
+	w := doReplicaHTTP(srv, http.MethodDelete, "/-/orgs/alpha/stored-content", replicaAdminToken, nil, nil)
+	var answer struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &answer)
+	return w.Code, answer.Error.Code
+}
+
+// leaveFiles makes an earlier gateway keep a file of alpha and one of beta in
+// the state folder at path, and returns alpha's file on the disk.
+func leaveFiles(t *testing.T, path string) (file string) {
+	t.Helper()
+	srv, stop := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	mine := uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("mine")))
+	uploadedID(t, uploadFile(t, srv, replicaForeignToken, []byte("theirs")))
+	stop()
+	return filepath.Join(path, "files", statedir.Name(mine)+".rec")
+}
+
+func TestStoredContentInAFolderLeftBehindByAMoveToRedis(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR is not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	path := t.TempDir()
+	left := leaveFiles(t, path)
+
+	srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", client, prefix)
+	srv.cfg.StateDir.Path = path
+	inRedis := uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("mine")))
+	if status, code := removeContent(srv); status != http.StatusServiceUnavailable || code != codeStateFolderLeftBehind {
+		t.Fatalf("with a file in the old folder: %d %s", status, code)
+	}
+	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+inRedis, replicaOwnerToken, nil, nil); w.Code != http.StatusOK {
+		t.Errorf("a refused removal took the file in Redis: %d", w.Code)
+	}
+	if err := os.Remove(left); err != nil {
+		t.Fatal(err)
+	}
+	if status, code := removeContent(srv); status != http.StatusOK {
+		t.Fatalf("once the old folder holds none of its files: %d %s", status, code)
+	}
+	if records, _, err := statedir.RecordsOf(path, "beta", "files"); records != 1 || err != nil {
+		t.Errorf("the other organization's files in the old folder: %d, %v", records, err)
+	}
+}
+
+func TestStoredContentInAFolderTheGatewayCouldNotUse(t *testing.T) {
+	path := t.TempDir()
+	left := leaveFiles(t, path)
+	srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", nil, "test:stored-content:")
+	srv.cfg.StateDir.Path = path // set, and not opened: UseStateDir was not called
+	if status, code := removeContent(srv); status != http.StatusServiceUnavailable || code != codeStateFolderNotInUse {
+		t.Fatalf("with a folder that is not in use: %d %s", status, code)
+	}
+	if _, err := os.Stat(left); err != nil {
+		t.Errorf("the file in the folder: %v", err)
+	}
+}
+
+func TestStoredContentWithAFileTheStartCouldNotRead(t *testing.T) {
+	path := t.TempDir()
+	left := leaveFiles(t, path)
+	content, err := os.ReadFile(left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A folder in place of the file opens, and then cannot be read.
+	if err := errors.Join(os.Remove(left), os.Mkdir(left, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	if status, code := removeContent(srv); status != http.StatusServiceUnavailable || code != codeStoredContentLeft {
+		t.Fatalf("with a file that cannot be read: %d %s", status, code)
+	}
+	if err := errors.Join(os.Remove(left), os.WriteFile(left, content, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if status, code := removeContent(srv); status != http.StatusOK {
+		t.Fatalf("once it can be read: %d %s", status, code)
+	}
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file is still on the disk: %v", err)
+	}
+}
+
+// The erase did not happen after all: the organization works as before.
+func TestStoredContentIsTakenAgainAfterAResume(t *testing.T) {
+	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", t.TempDir(), 1<<20)
+	if status, code := removeContent(srv); status != http.StatusOK {
+		t.Fatalf("the removal: %d %s", status, code)
+	}
+	if w := uploadFile(t, srv, replicaOwnerToken, []byte("early")); w.Code == http.StatusOK {
+		t.Fatal("the organization stores a file after it was removed")
+	}
+	resume := "/-/orgs/alpha/stored-content/resume"
+	if w := doReplicaHTTP(srv, http.MethodPost, resume, replicaOwnerToken, nil, nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("with an organization's own key: %d", w.Code)
+	}
+	if w := doReplicaHTTP(srv, http.MethodPost, resume, replicaAdminToken, nil, nil); w.Code != http.StatusOK {
+		t.Fatalf("the resume: %d %s", w.Code, w.Body)
+	}
+	uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("again")))
+	srv.handlers.responsesStore.Put("resp_1", "alpha", []byte(`{"id":"resp_1"}`))
+	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/responses/resp_1", replicaOwnerToken, nil, nil); w.Code != http.StatusOK {
+		t.Errorf("a new response: %d", w.Code)
 	}
 }

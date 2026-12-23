@@ -488,9 +488,16 @@ func TestRemoveOwnerLeavesNothingOfItAndEverythingOfTheOthers(t *testing.T) {
 		}
 	}
 
+	if records, others, err := RecordsOf(path, "alpha", "files", "none"); records != 3 || others != 1 || err != nil {
+		t.Fatalf("RecordsOf = %d, %d, %v; want 3, 1", records, others, err)
+	}
+	d.RefuseOwner("alpha", true)
 	removed, others, err := d.RemoveOwner("alpha")
-	if removed != 3 || others != 2 || err != nil {
-		t.Fatalf("removed %d, left %d, %v; want 3, 2", removed, others, err)
+	if removed != 3 || others != 1 || err != nil {
+		t.Fatalf("removed %d, left %d, %v; want 3, 1", removed, others, err)
+	}
+	if records, _, err := RecordsOf(path, "alpha", "files"); records != 0 || err != nil {
+		t.Fatalf("RecordsOf after the removal = %d, %v", records, err)
 	}
 	if d.Size("a1")+d.Size("a2") != 0 || d.Size("b1") == 0 {
 		t.Fatalf("records after the removal: %v", d.records)
@@ -512,6 +519,71 @@ func TestRemoveOwnerLeavesNothingOfItAndEverythingOfTheOthers(t *testing.T) {
 	if err := d.PutFor("alpha", "a3", nil, nil); err != nil {
 		t.Fatalf("after the hour: %v", err)
 	}
+	d.RefuseOwner("alpha", true)
+	d.RefuseOwner("alpha", false)
+	if err := d.PutFor("alpha", "a4", nil, nil); err != nil {
+		t.Fatalf("after the refusal was lifted: %v", err)
+	}
+}
+
+// A record that the disk did not give at the start has no owner yet. It may be
+// the owner's, so the removal is not complete without it.
+func TestRemoveOwnerReadsAgainWhatLoadCouldNotRead(t *testing.T) {
+	path := t.TempDir()
+	before := openDir(t, path, 1<<20)
+	for name, owner := range map[string]string{"a1": "alpha", "a2": "alpha", "b1": "beta"} {
+		if err := before.PutFor(owner, name, []byte(`{"org_id":"`+owner+`"}`), []byte("body")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := before.root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// A folder in place of the file opens, and then cannot be read.
+	kept := map[string][]byte{}
+	for _, name := range []string{"a2", "b1"} {
+		content, err := os.ReadFile(before.file(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept[name] = content
+		if err := errors.Join(os.Remove(before.file(name)), os.Mkdir(before.file(name), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	captureLog(t)
+	d := openDir(t, path, 1<<20)
+	d.Load(func(name string, _ []byte) (string, error) {
+		return map[byte]string{'a': "alpha", 'b': "beta"}[name[0]], nil
+	})
+	if removed, _, err := d.RemoveOwner("alpha"); removed != 0 || err == nil || d.Size("a1") == 0 {
+		t.Fatalf("with a record that cannot be read: %d removed, %v", removed, err)
+	}
+	for name, content := range kept {
+		if err := errors.Join(os.Remove(d.file(name)), os.WriteFile(d.file(name), content, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed, others, err := d.RemoveOwner("alpha"); removed != 2 || others != 0 || err != nil {
+		t.Fatalf("once it can be read: %d, %d, %v; want 2, 0", removed, others, err)
+	}
+	if left, _, err := RecordsOf(path, "beta", "files"); left != 1 || err != nil {
+		t.Fatalf("records of the other owner: %d, %v", left, err)
+	}
+}
+
+func TestWhoseARecordIs(t *testing.T) {
+	for line, want := range map[string][2]bool{
+		`9 {"org_id":"alpha","meta":{}}`:                               {true, true},
+		`9 {"org_id":"alpha2","meta":{"filename":"alpha"}}`:            {false, true},
+		`9 {"org_id":"beta","meta":{"filename":"\"org_id\":\"alpha"}}`: {false, true},
+		`9 {"org_id":"alp`: {false, false},
+		"":                 {false, false},
+	} {
+		if is, known := ownerIn([]byte(line), "alpha"); is != want[0] || known != want[1] {
+			t.Errorf("%s: %v, %v; want %v", line, is, known, want)
+		}
+	}
 }
 
 func TestRemoveOwnerMissesNoRecordThatIsBeingWritten(t *testing.T) {
@@ -532,6 +604,7 @@ func TestRemoveOwnerMissesNoRecordThatIsBeingWritten(t *testing.T) {
 		})
 	}
 	time.Sleep(20 * time.Millisecond)
+	d.RefuseOwner("alpha", true)
 	removed, _, err := d.RemoveOwner("alpha")
 	writers.Wait()
 	if removed == 0 || err != nil {

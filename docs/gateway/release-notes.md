@@ -57,10 +57,20 @@ match the new ones.
 - With Redis the folder is not used. A move to Redis does not take its files
   and responses along.
 - The app's `hard_erase_organization` command removes the organization's files
-  and responses from the gateway too. When the gateway does not confirm that,
-  nothing is erased, and the command says so: run it again when the gateway is up. `--skip-gateway` is for an install that
-  has no gateway. The gateway's admin route for it is
-  `DELETE /-/orgs/{org_id}/stored-content`. On a Standalone install the command is:
+  and responses from the gateway too, and needs a running gateway for it. When
+  the gateway does not confirm, the organization stays, and the command says why.
+  Files and responses that the gateway had removed by then are gone: run the
+  command again to finish. `--skip-gateway` is for an install that has no gateway.
+- The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
+  without that value in its `.env` makes a new one at every start, which the
+  command cannot know: set it and restart first.
+- After a move to Redis the command refuses while the old folder still holds
+  something of the organization. The gateway's README has the command that
+  removes it (State without Redis).
+- The gateway's admin routes for this are
+  `DELETE /-/orgs/{org_id}/stored-content` and
+  `POST /-/orgs/{org_id}/stored-content/resume`. On a Standalone install the
+  command is:
 
   ```bash
   docker compose exec --user 10001 --workdir /app/backend \
@@ -84,7 +94,12 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
 `TestARunningGatewayKeepsItsStateFolderToItself`,
 `TestRemoveStoredContentOfOneOrganization`,
-`test_hard_erase_organization_needs_the_gateway`.
+`TestStoredContentInAFolderLeftBehindByAMoveToRedis`,
+`TestStoredContentInAFolderTheGatewayCouldNotUse`,
+`TestStoredContentWithAFileTheStartCouldNotRead`,
+`TestStoredContentIsTakenAgainAfterAResume`,
+`test_hard_erase_organization_needs_the_gateway`,
+`test_hard_erase_organization_asks_the_database_before_the_gateway`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.

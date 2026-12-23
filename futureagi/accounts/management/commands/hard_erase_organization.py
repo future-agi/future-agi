@@ -4,10 +4,13 @@ import json
 import uuid
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 
 from accounts.models.organization import Organization
-from accounts.services.gateway_content import remove_gateway_content
+from accounts.services.gateway_content import (
+    remove_gateway_content,
+    resume_gateway_content,
+)
 from accounts.services.hard_erase import HardEraseRefused
 from accounts.services.offboarding import hard_erase_organization
 
@@ -77,6 +80,19 @@ class Command(BaseCommand):
                     gateway = remove_gateway_content(target_id)
         except HardEraseRefused as exc:
             raise CommandError(str(exc), returncode=1) from None
+        except BaseException as exc:
+            if gateway == "skipped":
+                raise
+            # The gateway confirmed, and the commit failed.
+            resume_gateway_content(target_id)
+            if not isinstance(exc, DatabaseError):
+                raise
+            raise CommandError(
+                "The database did not take the erase, so the organization is still "
+                "there, but its files and responses in the gateway are gone. "
+                f"Run this again to finish. {exc}",
+                returncode=1,
+            ) from exc
 
         self.stdout.write(
             json.dumps(

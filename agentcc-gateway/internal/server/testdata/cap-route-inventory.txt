@@ -136,6 +136,7 @@ admin POST /-/orgs/{org_id}/credits
 admin POST /-/orgs/{org_id}/managed/eligibility
 admin POST /-/orgs/{org_id}/runs/{run_id}/resume
 admin POST /-/orgs/{org_id}/runs/{run_id}/stop
+admin POST /-/orgs/{org_id}/stored-content/resume
 admin POST /-/reload
 unsupported POST /a2a
 unsupported POST /cap-mcp

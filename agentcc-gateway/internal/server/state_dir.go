@@ -18,6 +18,12 @@ const (
 	responsesStatePercent = 20
 )
 
+// The folders in the state folder.
+const (
+	filesStateDir     = "files"
+	responsesStateDir = "responses"
+)
+
 // cleanResponsesEvery is how often a server removes expired responses.
 const cleanResponsesEvery = time.Minute
 
@@ -27,16 +33,17 @@ const cleanResponsesEvery = time.Minute
 // Shutdown closes it.
 func (s *Server) UseStateDir(root *statedir.Root) error {
 	s.stateRoot = root
-	filesDir, err := root.Dir("files", filesStatePercent)
+	filesDir, err := root.Dir(filesStateDir, filesStatePercent)
 	if err != nil {
 		return err
 	}
-	responsesDir, err := root.Dir("responses", responsesStatePercent)
+	responsesDir, err := root.Dir(responsesStateDir, responsesStatePercent)
 	if err != nil {
 		return err
 	}
 	s.handlers.fileStore = files.NewDirStore(filesDir)
 	s.handlers.responsesStore = responses.NewDirStore(responsesDir, responses.DefaultResponseTTL)
+	s.stateDirUsed = true
 	return nil
 }
 

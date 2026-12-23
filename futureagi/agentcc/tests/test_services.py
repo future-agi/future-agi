@@ -478,9 +478,15 @@ ADMIN_CLIENT_CALLS = [
     ),
     pytest.param(
         lambda: gateway_stored_content.remove("org-1"),
-        {"files": 0, "responses": 0, "damaged_left": 0},
+        {"org_id": "org-1", "files": 0, "responses": 0, "damaged_left": 0},
         ("DELETE", "/-/orgs/org-1/stored-content"),
         id="stored-content",
+    ),
+    pytest.param(
+        lambda: gateway_stored_content.resume("org-1"),
+        {"org_id": "org-1"},
+        ("POST", "/-/orgs/org-1/stored-content/resume"),
+        id="stored-content-resume",
     ),
     pytest.param(
         lambda: get_gateway_client().account_pools_request("GET", "/-/account-pools"),

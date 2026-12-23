@@ -6,13 +6,17 @@ import hashlib
 import io
 import json
 import uuid
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
 import pytest
 from django.apps import apps
 from django.contrib import admin
 from django.contrib.admin.models import LogEntry
 from django.core.management import CommandError, call_command
+from django.db import OperationalError, connection, transaction
 from django.test import RequestFactory, override_settings
 from rest_framework.exceptions import AuthenticationFailed
 
@@ -31,12 +35,18 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.hard_erase import _GUARD_STATE
 from accounts.services.hard_erase_admin import HardEraseAdminMixin
 from accounts.services.service_grants import issue_person_grant
-from agentcc.services.gateway_client import GatewayClientError
 from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
 REMOVE_STORED_CONTENT = "agentcc.services.gateway_admin.stored_content.remove"
+RESUME_STORED_CONTENT = "agentcc.services.gateway_admin.stored_content.resume"
+
+
+def _refusal(code: str) -> httpx.Response:
+    return httpx.Response(503, json={"error": {"code": code, "message": "no"}})
+
+
 TEST_SECRET = hashlib.sha256(b"commands-e2e-test-fixture-key").hexdigest()
 
 
@@ -404,33 +414,126 @@ class TestShippedRetireAndHardEraseCommands:
         assert owner_grant.revoked_at is not None
 
     @pytest.mark.parametrize(
-        ("error", "reason"),
+        ("answer", "reason", "removed_some"),
         [
-            (GatewayClientError("no connection"), "it did not answer"),
-            (GatewayClientError("not complete", status_code=503), "it answered 503"),
-            (GatewayClientError("no such route", status_code=404), "it answered 404"),
+            (httpx.ConnectError("refused"), "it cannot be reached", False),
+            (httpx.Response(401), "does not accept the admin token", False),
+            (httpx.Response(403), "set AGENTCC_ADMIN_TOKEN for both", False),
+            (httpx.Response(404), "too old for this: update it", False),
+            (httpx.Response(405), "too old for this: update it", False),
+            (_refusal("state_folder_not_in_use"), "Start it again when", False),
+            (_refusal("state_folder_left_behind"), "the gateway's README", False),
+            (_refusal("stored_content_left"), "it answered 503", True),
+            (httpx.ReadTimeout("slow"), "its answer did not come", True),
+            (httpx.Response(204), "it answered 204", True),
+            (httpx.Response(308), "it answered 308", True),
+            (httpx.Response(200), "it answered 200", True),
+            (httpx.Response(200, text="<html>"), "it answered 200", True),
+            (httpx.Response(200, json={"status": "ok"}), "it answered 200", True),
+            (
+                httpx.Response(
+                    200, json={"org_id": "another", "files": 0, "responses": 0}
+                ),
+                "it answered 200",
+                True,
+            ),
         ],
-        ids=["down", "not-complete", "older-gateway"],
+        ids=[
+            "down",
+            "other-token",
+            "no-access",
+            "older-gateway",
+            "other-gateway",
+            "folder-not-in-use",
+            "folder-left-behind",
+            "not-complete",
+            "late",
+            "204",
+            "308",
+            "empty",
+            "html",
+            "other-json",
+            "other-organization",
+        ],
     )
-    def test_hard_erase_organization_needs_the_gateway(self, error, reason):
+    def test_hard_erase_organization_needs_the_gateway(
+        self, answer, reason, removed_some
+    ):
         org, _ws, owner, _member = _make_org_with_owner_and_member(uuid.uuid4().hex[:8])
         out = io.StringIO()
-        with patch(REMOVE_STORED_CONTENT, side_effect=error):
-            with pytest.raises(CommandError, match=reason):
+        answers = [answer, httpx.Response(200, json={"org_id": str(org.pk)})]
+        with patch("httpx.Client.request", side_effect=answers) as sent:
+            with pytest.raises(CommandError, match=reason) as refusal:
                 call_command(
                     "hard_erase_organization", organization_id=str(org.pk), stdout=out
                 )
         assert out.getvalue() == ""
         assert Organization.objects.filter(pk=org.pk).exists()
         assert User.objects.filter(pk=owner.pk).exists()
+        # What may be gone is said, and the gateway takes new files again.
+        assert ("may already be gone" in str(refusal.value)) is removed_some
+        assert ("with its files" in str(refusal.value)) is not removed_some
+        calls = [
+            (call.args[0], call.args[1].partition("/-/")[2])
+            for call in sent.call_args_list
+        ]
+        path = f"orgs/{org.pk}/stored-content"
+        assert calls == [
+            ("DELETE", path),
+            *([("POST", f"{path}/resume")] if removed_some else []),
+        ]
 
-        with patch(REMOVE_STORED_CONTENT) as remove:
+        with patch("httpx.Client.request") as sent:
             call_command(
                 "hard_erase_organization",
                 organization_id=str(org.pk),
                 skip_gateway=True,
                 stdout=out,
             )
-        remove.assert_not_called()
+        sent.assert_not_called()
         assert json.loads(out.getvalue())["gateway"] == "skipped"
         assert not Organization.objects.filter(pk=org.pk).exists()
+
+    def test_hard_erase_organization_asks_the_database_before_the_gateway(self):
+        """A table without a model still points at the organization, and the
+        database checks that only at the commit."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "CREATE TABLE table_without_a_model (organization_id uuid REFERENCES "
+                f"{Organization._meta.db_table} (id) DEFERRABLE INITIALLY DEFERRED)"
+            )
+            org, _ws, _owner, _member = _make_org_with_owner_and_member(
+                uuid.uuid4().hex[:8]
+            )
+            cursor.execute(
+                "INSERT INTO table_without_a_model VALUES (%s)", [str(org.pk)]
+            )
+        with patch("httpx.Client.request") as sent:
+            with pytest.raises(CommandError, match="table_without_a_model"):
+                call_command("hard_erase_organization", organization_id=str(org.pk))
+        sent.assert_not_called()
+        assert Organization.objects.filter(pk=org.pk).exists()
+
+    def test_hard_erase_organization_resumes_the_gateway_after_a_failed_commit(self):
+        org, _ws, _owner, _member = _make_org_with_owner_and_member(
+            uuid.uuid4().hex[:8]
+        )
+
+        @contextmanager
+        def atomic():
+            with transaction.atomic():
+                yield
+                raise OperationalError("the connection is lost")
+
+        with (
+            patch(
+                "accounts.management.commands.hard_erase_organization.transaction",
+                SimpleNamespace(atomic=atomic),
+            ),
+            patch(REMOVE_STORED_CONTENT, return_value={"files": 1, "responses": 0}),
+            patch(RESUME_STORED_CONTENT) as resume,
+            pytest.raises(CommandError, match="are gone. Run this again to finish"),
+        ):
+            call_command("hard_erase_organization", organization_id=str(org.pk))
+        resume.assert_called_once_with(str(org.pk))
+        assert Organization.objects.filter(pk=org.pk).exists()

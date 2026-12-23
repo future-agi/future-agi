@@ -169,6 +169,7 @@ type Server struct {
 	// stateRoot is the folder that keeps files and responses, nil without one.
 	// It is held here because its lock ends when nothing refers to it.
 	stateRoot    *statedir.Root
+	stateDirUsed bool               // files and responses are in the state folder
 	cleanEvery   time.Duration      // how often expired responses are removed
 	stopCleaning context.CancelFunc // ends their removal
 	cleaningDone chan struct{}

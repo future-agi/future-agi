@@ -318,30 +318,45 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
-// RemoveOrg removes every response of orgID. In a folder it also takes no new
-// ones from it for an hour. others is the number of damaged records in the
-// folder that may be orgID's. In Redis the responses stay until they expire.
-func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
-	if s.redis != nil {
-		return 0, 0, nil
-	}
+// RefuseOrg makes a folder take no new response of orgID for an hour, or take
+// them again. The other stores know no such refusal.
+func (s *Store) RefuseOrg(orgID string, refuse bool) {
 	if s.dir != nil {
+		s.dir.dir.RefuseOwner(orgID, refuse)
+	}
+}
+
+// RemoveOrg removes every response of orgID. others is the number of damaged
+// records in the folder that do not say whose they are. After an error the call
+// can be repeated. In Redis the responses stay until they expire; only this
+// process's copies go.
+func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
+	inFolder := map[storeKey]bool{}
+	if s.dir != nil {
+		s.mu.RLock()
+		for key := range s.responses {
+			if key.orgID == orgID && s.dir.dir.Size(key.recordName()) > 0 {
+				inFolder[key] = true
+			}
+		}
+		s.mu.RUnlock()
 		if removed, others, err = s.dir.dir.RemoveOwner(orgID); err != nil {
-			return removed, others, fmt.Errorf("responses store remove: %w", err)
+			err = fmt.Errorf("responses store remove: %w", err)
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, r := range s.responses {
-		if key.orgID != orgID {
+		if key.orgID != orgID || s.dir != nil && s.dir.dir.Size(key.recordName()) > 0 {
 			continue
 		}
 		delete(s.responses, key)
-		if !r.deleted && (s.dir == nil || !r.bodyOnDisk) {
-			removed++ // it was in memory only
+		// With Redis this was a copy. In the folder it is counted already.
+		if s.redis == nil && !r.deleted && !inFolder[key] {
+			removed++
 		}
 	}
-	return removed, others, nil
+	return removed, others, err
 }
 
 // KeepClean calls CleanExpired at every interval until ctx ends.
