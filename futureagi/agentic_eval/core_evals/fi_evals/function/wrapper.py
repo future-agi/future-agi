@@ -589,8 +589,26 @@ class CustomCodeEval(FunctionEvaluator):
         from .functions import custom_code_eval
 
         if operator is custom_code_eval:
+            from agentic_eval.core_evals.fi_utils.sandbox import CODE_PROVENANCE_SYSTEM
+
+            from .internal_service_code import (
+                builtin_for_internal_service_code,
+                refuse_internal_service_code,
+            )
+
+            code = self._function_arguments["code"]
+            if self._code_provenance == CODE_PROVENANCE_SYSTEM:
+                # Our own code that needs model serving: the backend can reach
+                # it, the sandbox cannot. User code always runs as written.
+                builtin = builtin_for_internal_service_code(code)
+                if builtin is not None:
+                    from .embedding_evals import score_builtin
+
+                    return score_builtin(builtin, kwargs)
+            else:
+                refuse_internal_service_code(code)
             return operator(
-                code=self._function_arguments["code"],
+                code=code,
                 language=self._language,
                 _code_provenance=self._code_provenance,
                 _input_data=kwargs,

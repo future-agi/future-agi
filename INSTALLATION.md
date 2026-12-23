@@ -485,8 +485,10 @@ nftables egress policy allowing only `CODE_EXECUTOR_EGRESS_PORTS` (default
 `CODE_EXECUTOR_INTERNAL_CIDRS`. To turn it on, set
 `CODE_EXECUTOR_ALLOW_NETWORK=true` in `.env` and run `docker compose up -d`.
 The model server (`serving`) is on a private address, so no code eval reaches
-it either way: the built-in Embedding Similarity and Semantic List Contains
-evals, which run as code evals, end with an error that says so.
+it either way. The built-in Embedding Similarity and Semantic List Contains
+evals do not need to: the backend calls the model server and scores them
+itself. Your own code eval that calls the model server ends with an error that
+says so.
 
 Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
 dedicated `executor` network alongside only the backend and worker services

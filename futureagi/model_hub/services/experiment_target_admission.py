@@ -224,12 +224,11 @@ def _experiment_context(
         or getattr(request.user, "deleted", False)
     ):
         raise AgentTargetNotQualified()
+    person: object = _NO_PERSON
     if check_creator:
         person = experiment.user
     elif request is not None:
         person = request.user
-    else:
-        person = _NO_PERSON
     return experiment, _execution_context(source, person)
 
 

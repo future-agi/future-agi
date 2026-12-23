@@ -483,10 +483,14 @@ def _normalize_code_source(code: str) -> str:
 
 @functools.lru_cache(maxsize=1)
 def _system_yaml_code_sources() -> frozenset[str]:
-    """Normalized code bodies shipped under model_hub/system_evals/."""
+    """Normalized code bodies shipped under model_hub/system_evals/, and the
+    earlier ones a user's unchanged copy may still hold."""
+    from agentic_eval.core_evals.fi_evals.function.earlier_builtin_code import (
+        EARLIER_BUILTIN_CODE,
+    )
     from model_hub.management.commands.seed_system_evals import load_yaml_evals
 
-    codes: set[str] = set()
+    codes = {_normalize_code_source(body) for body in EARLIER_BUILTIN_CODE}
     for item in load_yaml_evals():
         cfg = item.get("config")
         if isinstance(cfg, dict):
@@ -537,7 +541,13 @@ def resolve_custom_code_spec(
     - Caller-supplied override code (e.g. a system shell template with no code)
       is ``user`` unless it matches system code.
     - Empty or ambiguous inputs stay ``unknown`` so consumers keep ERROR logs.
+    - Code that calls model serving is ``system`` only on a saved system template
+      or as an exact copy: the backend scores ``system`` code of that kind as
+      the built-in eval, which must never stand in for code a user changed.
     """
+    from agentic_eval.core_evals.fi_evals.function.internal_service_code import (
+        builtin_for_internal_service_code,
+    )
     from agentic_eval.core_evals.fi_utils.sandbox import (
         CODE_PROVENANCE_SYSTEM,
         CODE_PROVENANCE_UNKNOWN,
@@ -585,12 +595,18 @@ def resolve_custom_code_spec(
     owner = getattr(eval_template, "owner", None)
 
     if code_source == "template":
+        calls_serving = builtin_for_internal_service_code(selected_code) is not None
         if owner == OwnerChoices.SYSTEM.value:
-            return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
-        if owner != OwnerChoices.USER.value:
+            # "system" is also the default owner of a template built in memory.
+            state = getattr(eval_template, "_state", None)
+            unsaved = getattr(state, "adding", False) is True
+            if not (calls_serving and unsaved):
+                return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+        elif owner != OwnerChoices.USER.value:
             return selected_code, selected_language, CODE_PROVENANCE_UNKNOWN
-        if template_config.get("function_eval") is True or bool(
-            template_config.get("original_eval_type_id")
+        elif not calls_serving and (
+            template_config.get("function_eval") is True
+            or bool(template_config.get("original_eval_type_id"))
         ):
             return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
 

@@ -107,6 +107,93 @@ class TestEmbeddingSimilarityUrlGuards:
         assert kwargs["refuse_address"] is storage_endpoint_address
 
 
+class TestBackendScoringUrlGuards:
+    """The same downloads, made by the backend, which can reach private hosts."""
+
+    @staticmethod
+    def _score(output, expected, client):
+        from agentic_eval.core_evals.fi_evals.function.embedding_evals import (
+            ServingEmbedder,
+            embedding_similarity,
+        )
+
+        return embedding_similarity(output, expected, ServingEmbedder(client))
+
+    def test_private_image_url_is_refused_before_serving_is_called(self):
+        client = MagicMock()
+        with (
+            patch(
+                "tfc.utils.ssrf_guard.safe_fetch",
+                side_effect=SsrfBlocked("private address blocked"),
+            ) as mock_fetch,
+            pytest.raises(ValueError, match="private address blocked"),
+        ):
+            self._score(
+                "http://169.254.169.254/latest/img.png",
+                "http://169.254.169.254/latest/ref.png",
+                client,
+            )
+
+        mock_fetch.assert_called_once()
+        kwargs = mock_fetch.call_args.kwargs
+        assert kwargs["refuse_address"] is storage_endpoint_address
+        assert kwargs["max_bytes"] == 50 * 1024 * 1024
+        client.embed_image.assert_not_called()
+
+    def test_oversized_audio_url_is_refused(self):
+        client = MagicMock()
+        with (
+            patch(
+                "tfc.utils.ssrf_guard.safe_fetch",
+                side_effect=BodyTooLarge("body exceeds limit"),
+            ) as mock_fetch,
+            pytest.raises(ValueError, match="body exceeds limit"),
+        ):
+            self._score(
+                "https://cdn.example.com/a.wav", "https://cdn.example.com/b.wav", client
+            )
+
+        kwargs = mock_fetch.call_args.kwargs
+        assert kwargs["refuse_address"] is storage_endpoint_address
+        assert kwargs["max_bytes"] == 100 * 1024 * 1024
+        client._make_request.assert_not_called()
+
+    def test_serving_gets_the_file_or_the_data_uri_never_the_url(self):
+        client = MagicMock()
+        client.embed_image.return_value = [1.0, 0.0]
+        fetched = SimpleNamespace(status_code=200, content=b"\x89PNGfake")
+        with patch(
+            "tfc.utils.ssrf_guard.safe_fetch", return_value=fetched
+        ) as mock_fetch:
+            result = self._score(
+                "https://cdn.example.com/a.png", "data:image/png;base64,AAAA", client
+            )
+
+        assert result["result"] == pytest.approx(1.0)
+        mock_fetch.assert_called_once()
+        sent = [call.args[0] for call in client.embed_image.call_args_list]
+        assert sent[0].startswith("data:image/jpeg;base64,")
+        assert sent[1] == "data:image/png;base64,AAAA"
+
+    @pytest.mark.parametrize(
+        "fetch",
+        [
+            {"side_effect": RuntimeError("no route for /a.png?sig=synthetic")},
+            {"return_value": SimpleNamespace(status_code=403, content=b"")},
+        ],
+        ids=["failed", "refused"],
+    )
+    def test_a_failed_download_does_not_repeat_the_url(self, fetch):
+        url = "https://cdn.example.com/a.png?sig=synthetic"
+        with (
+            patch("tfc.utils.ssrf_guard.safe_fetch", **fetch),
+            pytest.raises(ValueError, match="Failed to fetch media URL") as excinfo,
+        ):
+            self._score(url, url, MagicMock())
+
+        assert "sig=" not in str(excinfo.value)
+
+
 class TestServingClientAndClipCaptionGuards:
     def test_serving_client_wires_storage_predicate_and_case_insensitive_caption_urls(
         self,
