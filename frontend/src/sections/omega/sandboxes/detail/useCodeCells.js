@@ -12,6 +12,8 @@ import {
   CODE_START,
   finishCell,
   freshReason,
+  hasNoSession,
+  isAnswerLost,
   isCellLive,
   keepsNoVariables,
   lostVariables,
@@ -68,6 +70,9 @@ const newCellId = () => {
 /** The live runs, by cell. They outlive the tab, so they are not kept in it. */
 const runs = new Map();
 
+/** How long Stop waits for a sandbox that has not said it started the cell. */
+const STOP_WAIT_MS = 30_000;
+
 const keyOf = (scope, sandboxId) => ["omega-sandbox-code", scope, sandboxId];
 
 /**
@@ -100,6 +105,52 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
       ),
     [queryClient, key],
   );
+  const patchCell = useCallback(
+    (cellId, change) =>
+      update(({ cells }) => ({
+        cells: cells.map((one, index) => {
+          if (one.id !== cellId) return one;
+          const next = change(one);
+          const earlier = cells.slice(index + 1);
+          return { ...next, lostVariables: lostVariables(next, earlier) };
+        }),
+      })),
+    [update],
+  );
+  const cellNow = useCallback(
+    (cellId) =>
+      queryClient.getQueryData(key)?.cells.find((one) => one.id === cellId),
+    [queryClient, key],
+  );
+
+  const [stopError, setStopError] = useState(null);
+  const cancel = useCallback(
+    async ({ id: cellId, execId }) => {
+      try {
+        await api.cancelExec(id, execId);
+      } catch (error) {
+        setStopError(error.message);
+        patchCell(cellId, (one) => ({ ...one, stopAsked: false }));
+      }
+    },
+    [api, id, patchCell],
+  );
+  /** Only the sandbox can say that a cell has stopped, so its answer is awaited. */
+  const stop = useCallback(() => {
+    const cell = queryClient.getQueryData(key)?.cells.find(isCellLive);
+    if (!cell || cell.stopAsked) return;
+    setStopError(null);
+    patchCell(cell.id, (one) => ({ ...one, stopAsked: true }));
+    if (cell.execId) {
+      cancel(cell);
+      return;
+    }
+    // Nothing to name yet: `run` stops it as soon as the sandbox has named it.
+    setTimeout(() => {
+      if (cellNow(cell.id)?.execId === null) runs.get(cell.id)?.abort();
+    }, STOP_WAIT_MS);
+  }, [cancel, cellNow, key, patchCell, queryClient]);
+
   const run = useCallback(
     async ({ resume = false } = {}) => {
       const now = queryClient.getQueryData(key) ?? CODE_START;
@@ -123,17 +174,16 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
         restarted: false,
         cells: [cell, ...cells].slice(0, CELLS_KEPT),
       }));
-      const patch = (change) =>
-        update(({ cells }) => ({
-          cells: cells.map((one, index) => {
-            if (one.id !== cell.id) return one;
-            const next = change(one);
-            const earlier = cells.slice(index + 1);
-            return { ...next, lostVariables: lostVariables(next, earlier) };
-          }),
-        }));
-      const onEvent = (name, payload) =>
+      const patch = (change) => patchCell(cell.id, change);
+      const onEvent = (name, payload) => {
         patch((one) => applyCodeEvent(one, name, payload));
+        const one = cellNow(cell.id);
+        if (name === "started" && one?.stopAsked && one.execId) cancel(one);
+      };
+      const finish = (answer) =>
+        patch((one) =>
+          finishCell(one, answer, Math.round(performance.now() - started)),
+        );
       const timeout = limit ? { timeoutSeconds: limit } : {};
       const options = { signal: controller.signal, onEvent };
       // A cell that never ran is not kept: its text is still in the editor.
@@ -150,6 +200,14 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
             refused({ kind: "asleep", message: resumeErrorText(error) });
             return;
           }
+          if (cellNow(cell.id)?.stopAsked) {
+            refused({
+              kind: "other",
+              message:
+                "You stopped this cell before it ran. The sandbox runs again.",
+            });
+            return;
+          }
           patch((one) => ({ ...one, status: "starting" }));
           // The page's header follows: the sandbox runs again.
           void queryClient.invalidateQueries({
@@ -157,7 +215,8 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
           });
         }
         let answer = null;
-        if (language === "python" && !now.fresh && api.runCode) {
+        let fresh = null;
+        if (language === "python" && !now.noSession && api.runCode) {
           patch((one) => ({ ...one, kernel: true }));
           try {
             answer = await api.runCode(
@@ -167,7 +226,8 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
             );
           } catch (error) {
             if (!keepsNoVariables(error) || !api.exec) throw error;
-            update(() => ({ fresh: freshReason(error) }));
+            fresh = freshReason(error);
+            if (hasNoSession(error)) update(() => ({ noSession: true, fresh }));
             patch((one) => ({ ...one, kernel: false }));
           }
         }
@@ -177,19 +237,22 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
           { command: buildExecCommand(language, code), ...timeout },
           options,
         );
-        // Stopped before the sandbox said it had started.
-        if (controller.signal.aborted && answer.incomplete)
+        // The sandbox itself is there, so what it said about Python holds.
+        if (language === "python" && !now.noSession) update(() => ({ fresh }));
+        if (controller.signal.aborted)
           answer = {
-            ...answer,
-            incomplete: false,
-            failure: "",
-            cancelled: true,
+            incomplete: true,
+            failure:
+              "The sandbox did not answer, so this page stopped waiting. The code may still run.",
           };
-        patch((one) =>
-          finishCell(one, answer, Math.round(performance.now() - started)),
-        );
+        finish(answer);
       } catch (error) {
-        refused({ ...runProblem(error), error });
+        const one = cellNow(cell.id);
+        // Once it runs, or may run, a cell stays with all that it has shown.
+        // Offering it again could do its work twice.
+        if (one?.execId || one?.outputs.length > 0 || isAnswerLost(error))
+          finish({ incomplete: true, failure: error.message });
+        else refused({ ...runProblem(error), error });
       } finally {
         runs.delete(cell.id);
         void queryClient.invalidateQueries({
@@ -197,30 +260,19 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
         });
       }
     },
-    [api, id, key, limits, queryClient, scope, update],
+    [
+      api,
+      cancel,
+      cellNow,
+      id,
+      key,
+      limits,
+      patchCell,
+      queryClient,
+      scope,
+      update,
+    ],
   );
-
-  const [stopping, setStopping] = useState(null);
-  const [stopError, setStopError] = useState(null);
-  const stop = useCallback(async () => {
-    const cell = (queryClient.getQueryData(key) ?? CODE_START).cells.find(
-      isCellLive,
-    );
-    if (!cell) return;
-    setStopError(null);
-    if (!cell.execId || !api.cancelExec) {
-      // Nothing to name yet: closing the call stops what it started.
-      runs.get(cell.id)?.abort();
-      return;
-    }
-    setStopping(cell.id);
-    try {
-      await api.cancelExec(id, cell.execId);
-    } catch (error) {
-      setStopError(error.message);
-      setStopping(null);
-    }
-  }, [api, id, key, queryClient]);
 
   const [restarting, setRestarting] = useState(false);
   /** Python starts anew; whatever still runs in it stops. */
@@ -243,7 +295,7 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
     restarting,
     run,
     stop,
-    stopping: running !== null && stopping === running.id,
+    stopping: Boolean(running?.stopAsked),
     stopError: running !== null ? stopError : null,
     change: (patch) => update(() => patch),
     clear: () => update(({ cells }) => ({ cells: cells.filter(isCellLive) })),

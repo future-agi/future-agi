@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -25,8 +25,11 @@ import useCodeCells from "./useCodeCells";
 const CAPTION =
   "Run Python, JavaScript or Bash in this sandbox, cell by cell. Charts and tables show here.";
 
+const RESTART_HELPS = new Set(["busy", "broken"]);
+
 /** Why the last press of Run ran nothing, with the way on. */
 function RunProblem({ problem, code, onRestart }) {
+  const canRestart = RESTART_HELPS.has(problem.kind) && Boolean(onRestart);
   return (
     <Alert
       severity={problem.kind === "busy" ? "warning" : "error"}
@@ -34,28 +37,30 @@ function RunProblem({ problem, code, onRestart }) {
       sx={{ "& .MuiAlert-message": { flexGrow: 1 } }}
     >
       {problem.message}
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 1 }}>
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={() => code.run({ resume: problem.kind === "asleep" })}
-          data-testid="code-interpreter-again"
-        >
-          {problem.kind === "asleep" ? "Resume and run" : "Try again"}
-        </Button>
-        {problem.kind === "busy" && onRestart && (
-          <LoadingButton
+      {problem.kind !== "refused" && (
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 1 }}>
+          <Button
             size="small"
+            variant="outlined"
             color="inherit"
-            loading={code.restarting}
-            onClick={onRestart}
-            data-testid="code-interpreter-restart-busy"
+            onClick={() => code.run({ resume: problem.kind === "asleep" })}
+            data-testid="code-interpreter-again"
           >
-            Restart Python
-          </LoadingButton>
-        )}
-      </Box>
+            {problem.kind === "asleep" ? "Resume and run" : "Try again"}
+          </Button>
+          {canRestart && (
+            <LoadingButton
+              size="small"
+              color="inherit"
+              loading={code.restarting}
+              onClick={onRestart}
+              data-testid="code-interpreter-restart-busy"
+            >
+              Restart Python
+            </LoadingButton>
+          )}
+        </Box>
+      )}
     </Alert>
   );
 }
@@ -85,6 +90,16 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
     code.change({ code: next });
   };
   const [restarting, setRestarting] = useState(false);
+  const live = code.running !== null;
+  const field = useRef(null);
+  const pressedStop = useRef(false);
+  // The Stop button goes away with the run, and the keyboard's place with it.
+  useEffect(() => {
+    if (live || !pressedStop.current) return;
+    pressedStop.current = false;
+    if (document.activeElement === document.body)
+      field.current?.focus({ preventScroll: true });
+  }, [live]);
   const refused = isRouteRefusedByGateway(code.problem?.error);
 
   if (sandbox?.state === "destroyed") return null;
@@ -104,7 +119,6 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
   }
 
   const asleep = sandbox.state === "hibernated";
-  const live = code.running !== null;
   const canRun = !live && text.trim() !== "";
   const run = () =>
     canRun && code.run({ resume: asleep && code.language === "python" });
@@ -211,6 +225,7 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
           helperText="Shift+Enter runs the cell. It goes on while you use other tabs; closing this window stops it."
           InputProps={{ sx: CODE_FONT }}
           sx={{ "& .MuiInputBase-input": { px: 1.5, py: 1 } }}
+          inputRef={field}
           inputProps={{ "aria-label": "Code interpreter cell" }}
         />
 
@@ -258,7 +273,10 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
             key={cell.id}
             cell={cell}
             stopping={code.stopping}
-            onStop={code.stop}
+            onStop={() => {
+              pressedStop.current = true;
+              code.stop();
+            }}
             onEdit={() => {
               code.change({ language: cell.language });
               write(cell.code);
@@ -269,7 +287,7 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
       <ConfirmDialog
         open={restarting}
         title="Restart Python in this sandbox?"
-        body="The cell that is still running stops and all variables are cleared, for everyone who uses this sandbox. Files are kept."
+        body="A cell that is still running stops and all variables are cleared, also for your other windows. Files are kept."
         cancelLabel="Keep it running"
         confirmLabel="Restart Python"
         onClose={() => setRestarting(false)}

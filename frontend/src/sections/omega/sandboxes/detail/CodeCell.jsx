@@ -72,6 +72,7 @@ export default function CodeCell({ cell, stopping, onStop, onEdit }) {
         </Typography>
         {live ? (
           <Button
+            key="stop"
             size="small"
             variant="outlined"
             color="inherit"
@@ -84,6 +85,7 @@ export default function CodeCell({ cell, stopping, onStop, onEdit }) {
           </Button>
         ) : (
           <Button
+            key="edit"
             size="small"
             color="inherit"
             onClick={onEdit}
@@ -127,6 +129,7 @@ export default function CodeCell({ cell, stopping, onStop, onEdit }) {
             key={key}
             testId={`code-cell-${output.kind}`}
             color={output.kind === "stdout" ? "text.primary" : "error.main"}
+            follow={live && index === cell.outputs.length - 1}
             sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
           >
             {output.text}

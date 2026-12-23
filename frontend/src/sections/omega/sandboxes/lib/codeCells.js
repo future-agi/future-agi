@@ -13,6 +13,7 @@ import { isRouteRefusedByGateway } from "./routeCapabilities";
  *   kernel,        // ran in the sandbox's kept Python, so variables stay
  *   newSession,    // that Python was started for this cell
  *   lostVariables, // it was started again since the last cell that used it
+ *   stopAsked,     // Stop was pressed here
  *   outputs,       // [{ kind: "stdout"|"stderr", text } |
  *                  //  { kind: "result", result: richResult(…) } |
  *                  //  { kind: "error", text }]
@@ -38,6 +39,8 @@ export const CODE_START = Object.freeze({
   cells: [],
   // Why this sandbox keeps no variables between Python cells, or null.
   fresh: null,
+  // It never will, so its Python session isn't asked for again.
+  noSession: false,
   // Why the last press of Run ran nothing, or null.
   problem: null,
   // Python was started anew by hand and no cell has run since.
@@ -71,6 +74,7 @@ export function newCell({ id, language, code, limit, startedAt, waking }) {
     kernel: false,
     newSession: false,
     lostVariables: false,
+    stopAsked: false,
     outputs: [],
     executionCount: null,
     end: null,
@@ -80,6 +84,8 @@ export function newCell({ id, language, code, limit, startedAt, waking }) {
 function errorText(error) {
   if (!error) return "";
   if (typeof error === "string") return error;
+  if (error.name === "StdinNotImplementedError")
+    return "Cells can't ask for input. Set the value in the code instead.";
   if (Array.isArray(error.traceback) && error.traceback.length > 0)
     return error.traceback.join("\n");
   return (
@@ -133,7 +139,10 @@ export function applyCodeEvent(cell, name, payload = {}) {
         outputs: addResult(cell.outputs, payload),
       };
     case "error":
-      return { ...cell, outputs: addError(cell.outputs, payload) };
+      // Stopping Python raises KeyboardInterrupt in the cell: not its own error.
+      return cell.stopAsked && payload.name === "KeyboardInterrupt"
+        ? cell
+        : { ...cell, outputs: addError(cell.outputs, payload) };
     default:
       return cell;
   }
@@ -153,6 +162,7 @@ export function finishCell(cell, answer, elapsedMs) {
   const incomplete = Boolean(answer.incomplete);
   const timedOut = Boolean(answer.timedOut);
   const stopped = Boolean(answer.cancelled || answer.interrupted) && !timedOut;
+  // A cell that lost its connection keeps what it showed until then.
   const outputs = cell.outputs.length > 0 ? cell.outputs : outputsOf(answer);
   const failure = typeof answer.failure === "string" ? answer.failure : "";
   const raised = outputs.some((output) => output.kind === "error");
@@ -162,7 +172,6 @@ export function finishCell(cell, answer, elapsedMs) {
   return {
     ...cell,
     status: "done",
-    // Stopping Python raises KeyboardInterrupt in the cell: not its own error.
     outputs:
       timedOut || stopped
         ? outputs.filter((output) => output.name !== "KeyboardInterrupt")
@@ -185,18 +194,22 @@ export function finishCell(cell, answer, elapsedMs) {
 /**
  * True when Python was started again since the last cell here that used it:
  * the sandbox says so, or its count of cells has gone back (somebody restarted
- * it in another window).
+ * it in another window). A cell that was cut off has no count of its own, but
+ * Python counted it all the same.
  */
 export function lostVariables(cell, earlier) {
-  const last = earlier.find((one) => one.kernel && !isCellLive(one));
-  if (!cell.kernel || !last) return false;
-  return (
-    cell.newSession ||
-    (cell.executionCount !== null &&
-      last.executionCount !== null &&
-      cell.executionCount <= last.executionCount)
-  );
+  const before = earlier.filter((one) => one.kernel && one.execId !== null);
+  if (!cell.kernel || before.length === 0) return false;
+  if (cell.newSession) return true;
+  if (cell.executionCount === null) return false;
+  const counted = before.findIndex((one) => one.executionCount !== null);
+  const least =
+    counted === -1 ? before.length : before[counted].executionCount + counted;
+  return cell.executionCount <= least;
 }
+
+/** Python said how the cell ended, so its variables are still there. */
+const isEndKnown = (cell) => cell.kernel && cell.executionCount !== null;
 
 /** How a cell stands, in a word, and whether that is good news. */
 export function cellStatus(cell) {
@@ -206,47 +219,93 @@ export function cellStatus(cell) {
   const { exitCode, timedOut, stopped, incomplete, failure } = cell.end;
   if (incomplete) return { label: "no exit status", good: false };
   if (timedOut) return { label: "timed out", good: false };
-  if (stopped) return { label: "stopped" };
+  if (stopped)
+    return {
+      label:
+        cell.kernel && cell.stopAsked && !isEndKnown(cell)
+          ? "may still run"
+          : "stopped",
+    };
   if (failure) return { label: "Python stopped", good: false };
   const raised = cell.outputs.some((output) => output.kind === "error");
   if (cell.kernel && raised) return { label: "error", good: false };
   return { label: `exit ${exitCode}`, good: exitCode === 0 && !raised };
 }
 
-/** The lines under a finished cell that its output does not say. */
+// The sandbox sends about 1 MB of output per cell, and no word when it is full.
+const MUCH_OUTPUT = 500_000;
+// The connection ends a little before a cell that runs for the longest time.
+const NEAR_LIMIT = 0.98;
+
+function liveNotes(cell) {
+  const printed = cell.outputs.reduce(
+    (sum, { text }) => sum + (text?.length ?? 0),
+    0,
+  );
+  return printed > MUCH_OUTPUT
+    ? [
+        "This cell prints a lot. Only the first part of very long output is shown; the cell goes on.",
+      ]
+    : [];
+}
+
+/** The lines under a cell that its output does not say. */
 export function cellNotes(cell) {
-  if (cell.status !== "done") return [];
-  const { timedOut, stopped, failure, truncated } = cell.end;
+  if (cell.status !== "done") return liveNotes(cell);
+  const { timedOut, stopped, failure, truncated, incomplete, durationMs } =
+    cell.end;
+  const limit = cell.limit ? formatSeconds(cell.limit) : null;
   const notes = [];
   // Python's own last words already say it.
   if (failure && !cell.outputs.some((output) => output.name === "KernelDied"))
     notes.push(failure);
+  if (incomplete && limit && durationMs > cell.limit * 1000 * NEAR_LIMIT)
+    notes.push(
+      `That was about its time limit of ${limit}, so it was most likely stopped then.`,
+    );
   if (timedOut)
     notes.push(
-      `Stopped after ${cell.limit ? formatSeconds(cell.limit) : "its time limit"}. To give it longer, pick another time under "Stop after" and run it again.`,
+      `Stopped after ${limit ?? "its time limit"}. To give it longer, pick another time under "Stop after" and run it again.`,
     );
-  if (stopped) notes.push("You stopped this cell.");
-  if ((timedOut || stopped) && cell.kernel)
-    notes.push("Variables set before that are kept.");
+  if (stopped)
+    notes.push(
+      cell.stopAsked
+        ? "You stopped this cell."
+        : "This cell was stopped from outside this page, or its sandbox went to sleep, which clears the variables.",
+    );
+  if (cell.kernel && (timedOut || (stopped && cell.stopAsked)))
+    notes.push(
+      isEndKnown(cell)
+        ? "Variables set before that are kept."
+        : "Python did not confirm that the code has ended. If the next cell is refused because Python is busy, restart Python; that clears the variables.",
+    );
   if (truncated)
     notes.push("Output was truncated at the sandbox output limit.");
   return notes;
 }
 
 /**
- * True when this sandbox has no Python that keeps variables: its template has
- * none, or the deployment does not offer the call. Only then does a cell run
- * in a process of its own instead. Any other refusal (another cell is running,
- * the sandbox sleeps, the code is too long) is about this press and is shown.
+ * True when nobody can say whether the code ran: the connection was lost, or
+ * the gateway stopped waiting. Such a cell is kept, and not offered again.
  */
-export function keepsNoVariables(error) {
-  return (
-    error?.code === "code_interpreter_unavailable" ||
-    isRouteRefusedByGateway(error) ||
-    error?.status === 404 ||
-    error?.status === 405
-  );
-}
+export const isAnswerLost = (error) =>
+  !error?.status ||
+  error.status === 504 ||
+  error.code === "omega_remote_unreachable";
+
+/** This sandbox never has a Python that keeps variables. */
+export const hasNoSession = (error) =>
+  error?.code === "code_interpreter_unavailable" ||
+  isRouteRefusedByGateway(error);
+
+/**
+ * True when the call for that Python can't be made: there is none, or the
+ * deployment does not know the call. Only then does a cell run in a process of
+ * its own instead. Any other refusal (another cell is running, the sandbox
+ * sleeps, the code is too long) is about this press and is shown.
+ */
+export const keepsNoVariables = (error) =>
+  hasNoSession(error) || error?.status === 404 || error?.status === 405;
 
 /** Why Python starts anew for each cell in this sandbox, and what to do. */
 export function freshReason(error) {
@@ -258,13 +317,25 @@ export function freshReason(error) {
     : `${each} Make a sandbox from the Python data template to keep them.`;
 }
 
-/** What a refused press of Run means: { kind: "busy" | "asleep" | "other", message }. */
+/**
+ * What a refused press of Run means: { kind, message }, where `kind` says what
+ * the page offers: "busy" and "broken" a restart of Python, "asleep" to resume,
+ * "refused" nothing (the same person gets the same answer), "other" to press
+ * again.
+ */
 export function runProblem(error) {
-  if (error?.detail?.reason === "code_context_busy")
+  const reason = error?.detail?.reason;
+  if (reason === "code_context_busy")
     return {
       kind: "busy",
       message:
-        "Python in this sandbox is still running another cell: in another window, for a teammate, or one that did not stop yet. This cell was not run.",
+        "Python in this sandbox is still running another cell: in another window, or one that did not stop yet. This cell was not run.",
+    };
+  if (reason === "kernel_failed" || reason === "bridge_failed")
+    return {
+      kind: "broken",
+      message:
+        "Python did not start in this sandbox, so the cell was not run. Try again, or restart Python if it keeps failing.",
     };
   if (error?.status === 409 && error.detail?.state === "hibernated")
     return {
@@ -273,7 +344,7 @@ export function runProblem(error) {
         "This sandbox is hibernated, so the cell was not run. Resuming it keeps its files; variables from earlier cells are gone.",
     };
   return {
-    kind: "other",
+    kind: error?.status === 403 ? "refused" : "other",
     message:
       error?.message ||
       "Could not execute code in this sandbox. Verify the sandbox is running.",
