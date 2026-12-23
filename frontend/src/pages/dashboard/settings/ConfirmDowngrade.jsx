@@ -13,7 +13,24 @@ import {
 import PropTypes from "prop-types";
 import React from "react";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { useGatewayCreditSummary } from "src/sections/settings/BillingV2/gateway-credits/api";
+import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/format";
 import { fCurrency } from "src/utils/format-number";
+
+// The credit balance belongs to the organization, not to the plan.
+const CreditsKept = () => {
+  const { data } = useGatewayCreditSummary();
+  if (!(Number(data?.available_usd) > 0)) return null;
+  return (
+    <Typography
+      variant="caption"
+      color="text.secondary"
+      data-testid="downgrade-credits-kept"
+    >
+      {`Credits left: ${formatBalance(data.available_usd)}. You keep them on Developer.`}
+    </Typography>
+  );
+};
 
 const ConfirmDowngrade = ({
   open,
@@ -82,6 +99,8 @@ const ConfirmDowngrade = ({
                 {fCurrency(preview.estimated_charge_today_usd ?? 0)}
               </Typography>
             </Stack>
+            {/* Developer has no next charge, only a day on which the paid
+                plan ends. */}
             {effectiveDate && (
               <Stack
                 direction="row"
@@ -89,10 +108,14 @@ const ConfirmDowngrade = ({
                 alignItems="baseline"
               >
                 <Typography variant="caption" color="text.secondary">
-                  Next charge date
+                  {preview.next_renewal_date
+                    ? "Next charge date"
+                    : "Current plan ends"}
                 </Typography>
                 <Typography variant="caption" fontWeight={600}>
-                  {effectiveDate} ({fCurrency(preview.recurring_usd ?? 0)}/mo)
+                  {preview.next_renewal_date
+                    ? `${preview.next_renewal_date} (${fCurrency(preview.recurring_usd ?? 0)}/mo)`
+                    : effectiveDate}
                 </Typography>
               </Stack>
             )}
@@ -101,6 +124,7 @@ const ConfirmDowngrade = ({
                 {preview.proration_note}
               </Typography>
             )}
+            <CreditsKept />
             {removedAddons.length > 0 && (
               <Alert severity="warning" data-testid="downgrade-removed-addons">
                 <Typography variant="subtitle2" fontWeight={600} mb={0.5}>
