@@ -21,8 +21,9 @@ import (
 // has not authenticated. A request that passes gets one row, written by the
 // logging plugin as for a refusal inside the pipeline: err's status and
 // error code, error_source "gateway", and no request or response body
-// (RequestFlags.RouteRefused). Then routeRefused returns nil and the caller
-// answers with err as before.
+// (RequestFlags.RouteRefused). It also counts in the alert rules, as such a
+// refusal does. Then routeRefused returns nil and the caller answers with err
+// as before.
 func (h *Handlers) routeRefused(ctx context.Context, rc *models.RequestContext, err error) *models.APIError {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
@@ -32,7 +33,7 @@ func (h *Handlers) routeRefused(ctx context.Context, rc *models.RequestContext, 
 	}
 	rc.AddError(err)
 	rc.Flags.RouteRefused = true
-	h.engine.RunResponsePlugins(ctx, rc, "logging")
+	h.engine.RunResponsePlugins(ctx, rc, "logging", "alerting")
 	return nil
 }
 

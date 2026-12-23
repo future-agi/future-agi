@@ -194,6 +194,10 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
     ]
     questions = [_question(c) for c in ordered]
     unit = _unit_of(task, run, params)
+    status = _status(task, run)
+    live = status in ACTIVE or (
+        status in (EvalTaskStatus.PAUSED, "cancelled") and _has_in_flight(task)
+    )
     view = summary_service.RunView(
         task_id=str(task.id),
         row_type=rows_service.ROW_TYPE.get(unit, "traces"),
@@ -209,7 +213,7 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
         rows_expected=run.rows_requested if run and unit != "users" else None,
         rows_version=run.answers_version if run else 0,
         run_created=run_stamp(run) if run else "",
-        live=_status(task, run) in ACTIVE,
+        live=live,
         project_id=str(task.project_id),
     )
     return view, questions
@@ -286,6 +290,18 @@ _ROW_COLUMN = {
     "spans": "observation_span_id",
     "sessions": "trace_session_id",
 }
+
+
+def _has_in_flight(task) -> bool:
+    """Whether any eval entry for ``task`` is still in flight."""
+    from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+
+    return EvalLogger.objects.filter(
+        eval_task_id=str(task.id),
+        status=EvalEntryStatus.RUNNING,
+        deleted=False,
+        updated_at__gte=timezone.now() - timedelta(seconds=IN_FLIGHT_S),
+    ).exists()
 
 
 def _in_flight(task, row_type: str | None = None) -> int:
