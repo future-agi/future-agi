@@ -247,8 +247,8 @@ Proof: `agentcc/tests/test_org_config_list_pages.py`,
 
 **Who notices:** an organization with many config versions: its history opens
 faster. A script that sent `limit` to this endpoint now gets that many
-versions; it was ignored before. **What to do:** such a script must follow
-`next_before_version`, or leave `limit` out.
+versions, or a 400 above 100; it was ignored before. **What to do:** such a
+script must follow `next_before_version`, or leave `limit` out.
 
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 

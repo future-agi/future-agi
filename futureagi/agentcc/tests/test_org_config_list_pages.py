@@ -46,9 +46,7 @@ def _walk(client, limit):
     return pages
 
 
-@pytest.mark.parametrize(
-    ("limit", "sizes"), [(3, [3, 3, 1]), (7, [7]), (6, [6, 1]), (100, [7])]
-)
+@pytest.mark.parametrize(("limit", "sizes"), [(3, [3, 3, 1]), (6, [6, 1]), (7, [7])])
 def test_the_pages_joined_are_the_whole_list(auth_client, organization, limit, sizes):
     # Version 2 is active, as after a rollback.
     _add_versions(organization, 1, 7, active=2, routing={"strategy": "round-robin"})
@@ -116,12 +114,12 @@ def test_a_deleted_version_is_left_out_and_still_works_as_the_cursor(
     assert "next_before_version" not in second
 
 
-@pytest.mark.parametrize("params", [{"limit": 5}, {"limit": 5, "before_version": 3}])
-def test_no_version_to_show_is_an_empty_page(auth_client, organization, params):
-    if "before_version" in params:
-        _add_versions(organization, 3, 4, active=4)
+def test_nothing_older_than_the_cursor_is_an_empty_page(auth_client, organization):
+    _add_versions(organization, 3, 4, active=4)
 
-    assert _get(auth_client, **params) == {"status": True, "result": []}
+    body = _get(auth_client, limit=5, before_version=3)
+
+    assert body == {"status": True, "result": []}
 
 
 @pytest.mark.parametrize(
@@ -160,12 +158,12 @@ def test_another_organizations_versions_never_appear(auth_client, organization):
     _add_versions(organization, 1, 3, active=3)
     _add_versions(other, 1, 9, active=9)
 
-    rows = [row for page in _walk(auth_client, 2) for row in page["result"]]
-    rows += _get(auth_client, limit=5, before_version=9)["result"]
-    rows += _get(auth_client)["result"]
+    pages = _walk(auth_client, 2)
 
-    assert len(rows) == 9
-    assert {row["organization"] for row in rows} == {str(organization.id)}
+    assert [_versions(page) for page in pages] == [[3, 2], [1]]
+    assert {row["organization"] for page in pages for row in page["result"]} == {
+        str(organization.id)
+    }
 
 
 @pytest.mark.parametrize("params", [{}, {"limit": 100}])

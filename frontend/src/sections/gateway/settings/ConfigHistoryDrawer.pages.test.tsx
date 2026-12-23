@@ -139,6 +139,7 @@ describe("config history in pages", () => {
     newest = 0;
     renderDrawer();
     expect(await screen.findByText("No config history yet")).toBeVisible();
+    expect(listCalls()[0].params.limit).toBe(20);
     expect(screen.queryByRole("button", { name: LOAD_OLDER })).toBeNull();
     expect(screen.queryByText("No older versions")).toBeNull();
   });
