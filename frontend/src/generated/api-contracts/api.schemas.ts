@@ -62953,6 +62953,7 @@ export interface RlUiRunListApi {
   count: number;
   /** The named runs only: ``count`` without the untagged bucket. */
   named_count: number;
+  environment_name?: string | null;
   page: number;
   page_size: number;
   results: RlUiRunRowApi[];
@@ -63121,7 +63122,8 @@ export interface RlUiSupportApi {
 }
 
 export interface RlUiWorkspaceRunRowApi {
-  environment_id: string;
+  environment_id: string | null;
+  suite_release_id?: string | null;
   /** @minLength 1 */
   environment_name: string;
   active_lock: RlUiLockRefApi | null;
