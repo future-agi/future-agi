@@ -60,14 +60,13 @@ func newBudgetCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, custom map
 	}
 	probe := &budgetSpendProbe{}
 	g := newManagedTestGatewayWith(t, orgCfg, managedGatewayOptions{extraPlugins: []pipeline.Plugin{cachePlugin, budget, probe}})
-	// Enough for the full default limit: a lowered answer is not cached.
-	g.ledger.SetMicros("org-m", auth.USDToMicros(100))
+	g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 	return &budgetSpendGateway{managedTestGateway: g, tracker: tracker, probe: probe}
 }
 
 // cacheHitPrompt is a non-stream chat body for model with prompt.
 func cacheHitPrompt(model, prompt string) string {
-	return fmt.Sprintf(`{"model":%q,"temperature":0,"messages":[{"role":"user","content":%q}]}`, model, prompt)
+	return fmt.Sprintf(`{"model":%q,"temperature":0,"max_tokens":4096,"messages":[{"role":"user","content":%q}]}`, model, prompt)
 }
 
 // cacheHitStep is one request of a row and the cache status it must get.
@@ -292,8 +291,7 @@ func newLegacyKeyCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, semanti
 			})
 		},
 	})
-	// Enough for the full default limit: a lowered answer is not cached.
-	g.ledger.SetMicros("org-m", auth.USDToMicros(100))
+	g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 	return &budgetSpendGateway{managedTestGateway: g, tracker: tracker, probe: probe}
 }
 

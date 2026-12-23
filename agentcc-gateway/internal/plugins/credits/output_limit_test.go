@@ -133,3 +133,38 @@ func TestUnreadableBalanceRefusesTheCall(t *testing.T) {
 		t.Fatalf("error %v, reserved %v; want 503 and no hold", res.Error, rc.Billing.Reserved)
 	}
 }
+
+// On the memory ledger and on Redis: the hold is for the limit that is sent,
+// and an attempt with no answer settles below it, at the smallest hold. An
+// owned request, whose ledger takes only its whole hold for such an attempt,
+// gets no limit from the gateway (TestOutputLimitsStayInside…).
+func TestUnansweredAttemptSettlesBelowItsHoldOnBothLedgers(t *testing.T) {
+	for _, rig := range orgLedgerRigs(t) {
+		t.Run(rig.name, func(t *testing.T) {
+			rig.ledger.SetMicros(testOrg, 100_000_000)
+			p := newManagedGateway(t, 0).plugin
+			p.SetOrgLedger(rig.ledger, true)
+			rc := chatWithoutLimit("req-1")
+			defer rc.Release()
+			if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatal(res.Error)
+			}
+			held, charge := rc.Billing.HoldMicros, rc.Billing.UnansweredMicros
+			if rc.Billing.OutputLimit != 65_536 || charge <= 0 || charge >= held {
+				t.Fatalf("limit %d, hold %d, charge without an answer %d", rc.Billing.OutputLimit, held, charge)
+			}
+			rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "openrouter", Model: rc.Request.Model,
+				CredentialType: models.CredentialManaged, Outcome: models.OutcomeError, DispatchedWithoutUsage: true,
+				Pricing: models.NewAttemptPricing(&rc.Billing)})
+			p.ProcessResponse(context.Background(), rc)
+			out := rig.outbox(t, testOrg)
+			if len(out) != 1 || out[0]["kind"] != "spend" || out[0]["billed_micros"] != fmt.Sprint(charge) || out[0]["hold_micros"] != fmt.Sprint(held) {
+				t.Fatalf("outbox = %v, want one spend of %d on a hold of %d", out, charge, held)
+			}
+			acct, err := rig.ledger.Account(context.Background(), testOrg)
+			if err != nil || acct.HeldMicros != 0 || acct.SpentMicros != charge {
+				t.Fatalf("account %+v, %v; want nothing held and %d spent", acct, err, charge)
+			}
+		})
+	}
+}

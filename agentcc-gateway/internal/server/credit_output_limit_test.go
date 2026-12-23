@@ -2,16 +2,16 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
@@ -336,42 +336,135 @@ func TestLimitStaysAboveTheCallersThinkingBudget(t *testing.T) {
 	}
 }
 
-// A call that was sent and never answered is charged at its hold. That charge
-// stays at the size it had before the larger default.
+// lockedBuffer collects log lines from the gateway's goroutines.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// A call that was sent and never answered is held for the larger limit and
+// charged what it was charged before that limit existed: $0.043025, the hold of
+// 4,096 tokens. The log has one line with both amounts.
 func TestUnansweredCallCostsNoMoreThanBefore(t *testing.T) {
-	g := newLimitGateway(t, managedOptIn())
-	g.grant(t, "org-m", plentyMicros)
-	held, dispatched := atHoldHangingUpstream(g, g.managed, false)
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { <-dispatched; cancel() }()
-	req := newManagedChatRequest(chatBody(limitModel)).WithContext(ctx)
-	serveManaged(g, req)
-	if want := holdAt(64_000); held.Load() != want {
-		t.Errorf("held %d while the call ran, want %d", held.Load(), want)
+	const before = 43_025
+	hang := func(g *managedTestGateway) chan struct{} {
+		_, dispatched := atHoldHangingUpstream(g, g.managed, false)
+		return dispatched
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(g.outbox("org-m")) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	out := g.outbox("org-m")
-	if len(out) != 1 || out[0]["kind"] != "spend" || out[0]["billed_micros"] != fmt.Sprint(holdAt(4_096)) {
-		b, _ := json.Marshal(out)
-		t.Fatalf("outbox = %s, want one spend of %d", b, holdAt(4_096))
-	}
-	if a := g.account(t, "org-m"); a.HeldMicros != 0 {
-		t.Fatalf("%d micros still held", a.HeldMicros)
+	for _, tc := range []struct {
+		name     string
+		stream   bool
+		headers  map[string]string
+		upstream func(*managedTestGateway) chan struct{} // the channel the caller leaves on, or nil
+	}{
+		{"the caller leaves", false, nil, hang},
+		{"the gateway's timeout", false, map[string]string{"x-agentcc-request-timeout": "300"}, func(g *managedTestGateway) chan struct{} { hang(g); return nil }},
+		{"the connection is lost", false, nil, func(g *managedTestGateway) chan struct{} { callEndAfterHeadersUpstream(g, g.managed, true); return nil }},
+		{"a stream's connection is lost before its text", true, nil, func(g *managedTestGateway) chan struct{} {
+			up := failedAcceptedStream("drop")
+			g.managed.streamWith.Store(&up)
+			return nil
+		}},
+		{"a stream's connection is lost after its text", true, nil, func(g *managedTestGateway) chan struct{} {
+			up := upstreamStream(textThenFail)
+			g.managed.streamWith.Store(&up)
+			return nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newLimitGateway(t, managedOptIn())
+			g.grant(t, "org-m", plentyMicros)
+			leave := tc.upstream(g)
+			logs := &lockedBuffer{}
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
+			defer slog.SetDefault(previous)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if leave != nil {
+				go cancelOnDispatch(leave, cancel)
+			}
+			atHoldChat(ctx, g, limitBody(limitModel, "", tc.stream), tc.headers)
+			for end := time.Now().Add(5 * time.Second); len(g.outbox("org-m")) == 0 && time.Now().Before(end); {
+				time.Sleep(5 * time.Millisecond)
+			}
+			out := g.outbox("org-m")
+			if len(out) != 1 || out[0]["kind"] != "spend" || out[0]["billed_micros"] != fmt.Sprint(before) || out[0]["hold_micros"] != fmt.Sprint(holdAt(64_000)) {
+				t.Fatalf("settlement = %v, want one spend of %d on a hold of %d", out, before, holdAt(64_000))
+			}
+			if a := g.account(t, "org-m"); a.HeldMicros != 0 || a.SpentMicros != before {
+				t.Fatalf("account held %d, spent %d; want 0 and %d", a.HeldMicros, a.SpentMicros, before)
+			}
+			want := fmt.Sprintf(`"model":%q,"hold_micros":%d,"charged_micros":%d`, limitModel, holdAt(64_000), before)
+			if n := strings.Count(logs.String(), want); n != 1 {
+				t.Errorf("%d log lines with %s, want 1", n, want)
+			}
+		})
 	}
 }
 
-func newManagedChatRequest(body string) *http.Request {
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+managedOrgKey)
-	req.Header.Set("Content-Type", "application/json")
-	return req
+// The hold of a dear model that refused the call stays until the request ends.
+// The next model's limit is chosen from what is free beside it: it steps down,
+// and is not refused.
+func TestNextHopStepsDownBesideAHoldThatIsKept(t *testing.T) {
+	bothShapes(t, func(t *testing.T, stream bool) {
+		g := newLimitGateway(t, ownKeyConfig(map[string][]string{limitModel: {"openai/gpt-6-sol"}}))
+		g.grant(t, "org-m", 4*holdAt(64_000)) // $2.69: $0.67 for the first, then $2.02 is free
+		g.managed.failFor.Store(limitModel, http.StatusServiceUnavailable)
+		w := g.chat(t, limitBody(limitModel, "", stream), nil)
+		if w.Code != http.StatusOK || w.Header().Get(clampedHeader) != "16384" {
+			t.Fatalf("HTTP %d, clamped %q; want 200 and 16384: %s", w.Code, w.Header().Get(clampedHeader), w.Body)
+		}
+		wantLimits(t, g.managed, 64_000, 16_384) // 64,000 tokens would hold $1.68
+	})
 }
 
-func serveManaged(g *managedTestGateway, req *http.Request) *httptest.ResponseRecorder {
-	w := httptest.NewRecorder()
-	g.srv.httpServer.Handler.ServeHTTP(w, req)
-	return w
+// A limit too large for the context is refused by the provider, and one above a
+// host's maximum shuts that host out. The limit that is sent fits both.
+func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
+	long := strings.Repeat("abcd", 4_000) // about 4,000 tokens, 8,000 with the margin
+	for _, tc := range []struct {
+		name    string
+		context int
+		hosts   string
+		prompt  string
+		sent    int
+	}{
+		{"room for a part of the default", 20_000, "", long, 11_986},
+		{"no room for the smallest limit", 12_000, "", long, 0},
+		{"a small host", 1_000_000, `{"tag":"small","max_completion_tokens":7168,"pricing":{"prompt":"0.000002","completion":"0.00001"}},
+			{"tag":"large","max_completion_tokens":64000,"pricing":{"prompt":"0.000002","completion":"0.00001"}}`, "hi", 7_168},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newLimitGateway(t, managedOptIn())
+			g.grant(t, "org-m", plentyMicros)
+			m := *g.srv.handlers.catalog.Load().Snapshots()[0].Models[limitModel]
+			m.ContextLength = tc.context
+			if tc.hosts != "" {
+				eps, err := catalog.ParseOpenRouterEndpoints(limitModel, []byte(`{"data":{"id":"`+limitModel+`","endpoints":[`+tc.hosts+`]}}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				m.Endpoints = eps
+			}
+			installBillabilityModels(map[string]*catalog.Model{limitModel: &m})(t, g)
+			w := g.chat(t, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}]}`, limitModel, tc.prompt), nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("HTTP %d: %s", w.Code, w.Body)
+			}
+			wantLimits(t, g.managed, tc.sent)
+		})
+	}
 }

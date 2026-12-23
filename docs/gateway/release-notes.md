@@ -1019,7 +1019,9 @@ many times the hold and take the balance below zero.
 - When that hold is more than a quarter of the free balance, the limit is
   16,384 tokens, and then 4,096 (`managed.reserve_default_output_tokens`). The
   last one needs only its own hold, so a balance that was enough for one call
-  before is still enough for it. The header `x-agentcc-max-tokens-clamped`
+  before is still enough for it. This holds for one call alone, not for many at
+  the same time: with $5, 1,000 prompt tokens and a model at $5 and $30 per
+  million tokens, 39 calls could run together before and 18 can now. The header `x-agentcc-max-tokens-clamped`
   names the lowered limit, and the answer is not stored in the response cache.
 - An organization's `default_max_tokens_estimate` was only the size of the
   hold. It is now also the limit that is sent.
@@ -1027,9 +1029,11 @@ many times the hold and take the balance below zero.
   gets no limit from the gateway, also when it follows a call on credits as a
   fallback.
 - A call that was sent and never answered is charged what it was before: its
-  hold at 4,096 tokens, not at the larger limit. The gateway logs both amounts.
+  hold at 4,096 tokens, not at the larger limit. The gateway logs one line for
+  each such call, with the model, the hold and the charge.
 - Budgets, run budgets and the spend guard count 4,096 tokens for such a call,
-  as before.
+  as before. While the call runs they can count less than it will cost; its real
+  cost is counted when it ends.
 
 A call that sets `reasoning.max_tokens` needs a limit above that number. When
 the balance allows only a lower one, or the prompt leaves no room for the

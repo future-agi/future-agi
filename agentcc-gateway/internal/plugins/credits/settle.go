@@ -121,10 +121,13 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 			x.BilledCostMicros, x.UpstreamCostMicros, x.LandedCostMicros = hold, upstream, upstream
 		})
 		charged = true
-		if a.Pricing != nil && hold < a.Pricing.HoldMicros {
-			slog.Info("managed credits: a call with no answer is charged at the smallest hold, not at the hold of the gateway's output limit",
-				"request_id", rc.RequestID, "attempt_id", a.AttemptID, "charged_micros", hold, "hold_micros", a.Pricing.HoldMicros)
+		held := b.AttemptHoldMicros
+		if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
+			held = a.Pricing.HoldMicros
 		}
+		slog.Info("managed credits: charged a call that got no answer",
+			"request_id", rc.RequestID, "attempt_id", a.AttemptID, "provider", a.Provider, "model", a.Model,
+			"hold_micros", held, "charged_micros", hold)
 	}
 	if !charged {
 		return false

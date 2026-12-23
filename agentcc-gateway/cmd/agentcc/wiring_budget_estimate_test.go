@@ -442,3 +442,27 @@ func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
 		t.Errorf("served %d of 10 calls one after another, want 2", served)
 	}
 }
+
+// A strict budget counts a credit call with no output limit at 4,096 tokens.
+// Neither the larger limit that the credits plugin sends nor the org's
+// default_max_tokens_estimate changes that count.
+func TestStrictBudgetCountsACreditCallWithoutALimitAt4096(t *testing.T) {
+	const model = "gpt-4o"
+	smallest, small, large := 4096, 2000, 100_000
+	strict := budgetplugin.Attempt{Provider: "openai", Model: model, FullOutput: true}
+	stated := estimateRC(model, "openai", models.BillingModeManaged, "chat")
+	stated.Request.MaxTokens = &smallest
+	want := realEstimatorReserving(nil, smallest)(context.Background(), stated, strict)
+	for name, org := range map[string]*tenant.OrgConfig{
+		"no estimate of its own": nil,
+		"a smaller estimate":     {ManagedModels: &tenant.ManagedModelsConfig{Enabled: true, DefaultMaxTokensEstimate: &small}},
+		"a larger estimate":      {ManagedModels: &tenant.ManagedModelsConfig{Enabled: true, DefaultMaxTokensEstimate: &large}},
+	} {
+		rc := estimateRC(model, "openai", models.BillingModeManaged, "chat")
+		rc.Request.MaxTokens = nil
+		rc.Billing.OutputLimit = 65_536
+		if got := realEstimatorReserving(org, smallest)(context.Background(), rc, strict); got != want || got.USD <= 0 {
+			t.Errorf("%s: %+v, want %+v as for max_tokens 4096", name, got, want)
+		}
+	}
+}

@@ -104,7 +104,7 @@ func TestManagedStreamStartDroppedAfterSendSettlesAtHold(t *testing.T) {
 				t.Fatalf("status=%d spent=%d held=%d calls=%d records=%v body=%s; want one 502 settled once", status, spent, held, g.managed.calls(), recs, body)
 			}
 			rec := recs[0]
-			if rec["kind"] != "spend" || rec["billed_micros"] != recordCharge(t, rec) || rec["hold_micros"] == "0" || rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
+			if rec["kind"] != "spend" || rec["billed_micros"] != rec["hold_micros"] || rec["hold_micros"] == "0" || rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
 				t.Fatalf("settlement = %v, want one spend at the start's own hold, catalog_max", rec)
 			}
 			if billed := rec["billed_micros"]; strconv.FormatInt(spent, 10) != billed || spent <= 0 {
