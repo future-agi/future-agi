@@ -1,27 +1,65 @@
+import PropTypes from "prop-types";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSnackbar } from "notistack";
 import {
   Box,
+  Button,
+  Checkbox,
+  IconButton,
+  InputAdornment,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  TableSortLabel,
+  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
+import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
+import EmptyContent from "src/components/empty-content";
+import ListToolbar from "src/components/list-toolbar";
+import { ConfirmDialog } from "src/components/custom-dialog";
+import DataTablePagination from "src/components/data-table/DataTablePagination";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import GroupHeaderLabel from "src/pages/dashboard/error-feed/components/GroupHeaderLabel";
 import { paths } from "src/routes/paths";
 import { clickable, focusRing } from "../../components/clickable";
+import { neutralCheckboxSx } from "../../components/primitives";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import { isRlEnv } from "../../_mock/release";
 import { rlOverviewRowOf } from "../../_mock/rlOverview";
-import { RL_WAYS, rlRunsOf, testResultsOf } from "../../_mock/rlRuns";
+import {
+  RL_WAYS,
+  hideRunsPatch,
+  previousRunOf,
+  rlRunsOf,
+  stopRunPatch,
+  testResultsOf,
+} from "../../_mock/rlRuns";
 import { useSimStore } from "../../store";
 import { TestCell } from "./RlRunsTable";
+import RlNewRunDrawer from "./RlNewRunDrawer";
+import {
+  EMPTY_FILTERS,
+  STARTED_CHOICES,
+  STATUS_CHOICES,
+  TRAINS_CHOICES,
+  compareReasonOf,
+  filterRuns,
+  groupRuns,
+  isFiltering,
+  progressOf,
+  sortRuns,
+} from "./rlListModel";
 import {
   CELL_SX,
   NUM_SX,
@@ -31,24 +69,159 @@ import {
   pctText,
 } from "./rlFormat";
 
-const COLS = 7;
+const COLS = 9;
+const compactInputSx = {
+  "& .MuiInputBase-root": { typography: "s2", height: 32 },
+  "& .MuiOutlinedInput-input": { py: 0 },
+};
+const selectSx = {
+  ...compactInputSx,
+  minWidth: 150,
+  "& .MuiSelect-select": { typography: "s2", py: 0 },
+};
+const COLUMNS = [
+  { id: "name", label: "Run" },
+  { id: "trainsOn", label: "Trains on", sort: false },
+  { id: "started", label: "Started" },
+  { id: "attempts", label: "Attempts", num: true },
+  {
+    id: "training",
+    label: "Training score",
+    num: true,
+    hint: "On tasks the trainer practises on. Can rise from memorising.",
+  },
+  {
+    id: "heldOut",
+    label: "Held-out score",
+    hint: "On tasks the trainer never sees. The real measure of progress.",
+  },
+  { id: "status", label: "Status" },
+];
+const way2drive = (way) => (way === "model" ? "train_my_model" : "whole_agent");
+
+/* A filter as a compact select, the Environments toolbar's pattern. */
+function FilterSelect({ label, value, onChange, options }) {
+  return (
+    <TextField
+      select
+      size="small"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      inputProps={{ "aria-label": label }}
+      SelectProps={{
+        renderValue: (v) => options.find((o) => o.value === v)?.label || v,
+      }}
+      sx={selectSx}
+    >
+      {options.map((o) => (
+        <MenuItem key={o.value} value={o.value} sx={{ typography: "s2", gap: 1.5 }}>
+          <Box component="span" sx={{ flex: 1 }}>
+            {o.label}
+          </Box>
+          {o.count != null && (
+            <Box
+              component="span"
+              sx={{ color: "text.subtitle", fontVariantNumeric: "tabular-nums" }}
+            >
+              {o.count}
+            </Box>
+          )}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+FilterSelect.propTypes = {
+  label: PropTypes.string.isRequired,
+  value: PropTypes.string.isRequired,
+  onChange: PropTypes.func.isRequired,
+  options: PropTypes.array.isRequired,
+};
 
 /*
-  RL training under Simulate: every training run, grouped by environment the
-  way Epochs groups epochs. A group header opens the environment's Training
-  runs; a run row opens that run. An environment with no runs yet keeps one
-  quiet row with its next step.
+  Simulate › RL training: every training run across your environments,
+  grouped by environment the way Epochs groups epochs. Search and filters
+  are the Environments toolbar; New training run starts one here; a row's
+  menu opens, compares, stops, re-runs or deletes it. `?empty=1` shows the
+  page as it is before any run (runs started on this visit still show).
 */
 export default function RlTrainingList() {
-  const { state } = useSimStore();
+  const { state, dispatch } = useSimStore();
   const navigate = useNavigate();
-  /* Runs arrive and finish on a clock, so the page follows it. */
+  const { enqueueSnackbar } = useSnackbar();
+  const [params] = useSearchParams();
+  /* Demo: the page before any training, without touching saved runs. */
+  const [emptySince] = useState(() =>
+    params.get("empty") === "1" ? Date.now() : null,
+  );
+
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(t);
-  }, []);
   const [closed, setClosed] = useState(() => new Set());
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [sort, setSort] = useState({ by: "started", desc: true });
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const [selected, setSelected] = useState([]);
+  const [menuFor, setMenuFor] = useState(null);
+  const [confirm, setConfirm] = useState(null); /* { kind, rows } */
+  const [newRun, setNewRun] = useState(null); /* { initial } */
+
+  const envs = useMemo(
+    () => (state.myEnvironments || []).filter(isRlEnv),
+    [state.myEnvironments],
+  );
+  const perEnv = useMemo(
+    () =>
+      envs.map((env) => {
+        const envState = state.byEnv[env.id] || {};
+        const runs = rlRunsOf(env, envState, now).filter(
+          (r) => emptySince == null || Date.parse(r.startedAt) >= emptySince,
+        );
+        const tests = testResultsOf(env, envState, runs, now);
+        const overview = rlOverviewRowOf(env, envState, now);
+        return { env, envState, runs, tests, overview };
+      }),
+    [envs, state.byEnv, now, emptySince],
+  );
+  const allRows = useMemo(
+    () =>
+      perEnv.flatMap(({ env, envState, runs, tests, overview }) =>
+        runs.map((run) => ({
+          id: `${env.id}:${run.id}`,
+          env,
+          envState,
+          run,
+          runs,
+          overview,
+          test: tests.find((t) => t.run.id === run.id) || null,
+        })),
+      ),
+    [perEnv],
+  );
+  const anyRunning = allRows.some((r) => r.run.status === "Running");
+  /* Running runs climb live; otherwise the clock only brings new runs in. */
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), anyRunning ? 5000 : 30000);
+    return () => clearInterval(t);
+  }, [anyRunning]);
+
+  const filtering = isFiltering(query, filters);
+  const shown = useMemo(
+    () => sortRuns(filterRuns(allRows, query, filters, now), sort),
+    [allRows, query, filters, now, sort],
+  );
+  const pages = Math.max(1, Math.ceil(shown.length / pageSize));
+  const at = Math.min(page, pages - 1);
+  const pageRows = shown.slice(at * pageSize, (at + 1) * pageSize);
+  const groups = groupRuns(pageRows);
+  /* Environments with nothing yet keep one quiet row with their next step,
+     after the runs — only when nothing is filtered. */
+  const idle =
+    !filtering && at === pages - 1
+      ? perEnv.filter((g) => !g.runs.length)
+      : [];
+
   const toggle = (id) =>
     setClosed((prev) => {
       const next = new Set(prev);
@@ -56,211 +229,633 @@ export default function RlTrainingList() {
       else next.add(id);
       return next;
     });
-
-  const groups = useMemo(
-    () =>
-      (state.myEnvironments || [])
-        .filter(isRlEnv)
-        .map((env) => {
-          const envState = state.byEnv[env.id];
-          const runs = rlRunsOf(env, envState, now)
-            .slice()
-            .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
-          const tests = testResultsOf(env, envState, runs, now);
-          const overview = rlOverviewRowOf(env, envState, now);
-          const newest = runs[0] ? Date.parse(runs[0].startedAt) : 0;
-          return { env, envState, runs, tests, overview, newest };
-        })
-        /* Like Epochs: the environment with the newest run leads. */
-        .sort((a, b) => b.newest - a.newest),
-    [state.myEnvironments, state.byEnv, now],
-  );
+  const setFilter = (k) => (v) => {
+    setFilters((f) => ({ ...f, [k]: v }));
+    setPage(0);
+  };
+  const sortBy = (id) =>
+    setSort((s) =>
+      s.by === id ? { by: id, desc: !s.desc } : { by: id, desc: id !== "name" },
+    );
 
   const envPath = (envId) =>
     paths.dashboard.simulate.environmentStep(envId, "rl-training");
-  const runCount = groups.reduce((n, g) => n + g.runs.length, 0);
+  const openRun = (r) =>
+    navigate(`${envPath(r.env.id)}?rlRun=${encodeURIComponent(r.run.id)}`);
+  const compare = (a, b) =>
+    navigate(
+      `${envPath(a.env.id)}?rlCompare=${[a.run.id, b.run.id].map(encodeURIComponent).join(",")}`,
+    );
+  const patchEnv = (envId, patch) =>
+    dispatch({ type: "patchEnvState", envId, patch });
+
+  /* Selection: compare takes two of one environment and one way in. */
+  const picked = allRows.filter((r) => selected.includes(r.id));
+  const pickRow = (id) =>
+    setSelected((ids) =>
+      ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
+    );
+  const pageIds = pageRows.map((r) => r.id);
+  const allPicked = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
+  const somePicked = pageIds.some((id) => selected.includes(id));
+  const compareWhy = compareReasonOf(picked);
+  const stoppable = picked.filter((r) => r.run.status === "Running");
+  const deletable = picked.filter((r) => r.run.status !== "Running");
+
+  const stop = (rows) => {
+    rows.forEach((r) =>
+      patchEnv(r.env.id, stopRunPatch(state.byEnv[r.env.id], r.run.id)),
+    );
+    setSelected([]);
+    setNow(Date.now());
+    enqueueSnackbar(
+      rows.length === 1 ? `${rows[0].run.name} stopped` : `${rows.length} runs stopped`,
+      { variant: "info" },
+    );
+  };
+  const remove = (rows) => {
+    const byEnv = {};
+    rows.forEach((r) => {
+      byEnv[r.env.id] = [...(byEnv[r.env.id] || []), r.run.id];
+    });
+    Object.entries(byEnv).forEach(([envId, ids]) =>
+      patchEnv(envId, hideRunsPatch(state.byEnv[envId], ids)),
+    );
+    setSelected([]);
+  };
+  const rerun = (r) =>
+    setNewRun({
+      initial: {
+        envId: r.env.id,
+        drive: r.run.started?.drive || way2drive(r.run.way),
+        address: r.run.address || "",
+        fromRunId: r.run.id,
+      },
+    });
+
+  const lockText = (env, envState, overview) =>
+    overview.lockedAt
+      ? `${envLabelOf(env, envState, overview.lockedVersion)} · locked ${dateText(overview.lockedAt)}`
+      : "Not locked";
+
+  const active = menuFor?.row || null;
+  const activePrev = active ? previousRunOf(active.runs, active.run) : null;
+  const menuItems = active
+    ? [
+        { label: "Open", icon: "solar:arrow-right-linear", onClick: () => openRun(active) },
+        {
+          label: activePrev ? `Compare with ${activePrev.name}` : "Compare",
+          icon: "solar:sort-horizontal-linear",
+          disabled: !activePrev,
+          why: "No earlier run of this kind to compare with",
+          onClick: () =>
+            compare(active, { env: active.env, run: activePrev }),
+        },
+        {
+          label: "Stop",
+          icon: "solar:stop-circle-linear",
+          disabled: active.run.status !== "Running",
+          why: "Only a running run can be stopped",
+          onClick: () => setConfirm({ kind: "stop", rows: [active] }),
+        },
+        { label: "Re-run", icon: "solar:restart-linear", onClick: () => rerun(active) },
+        {
+          label: "Delete",
+          icon: "solar:trash-bin-trash-linear",
+          danger: true,
+          disabled: active.run.status === "Running",
+          why: "Stop it first",
+          onClick: () => setConfirm({ kind: "delete", rows: [active] }),
+        },
+      ]
+    : [];
+
+  const hasRuns = allRows.length > 0;
+  const newButton = (
+    <Button
+      size="small"
+      variant="contained"
+      color="primary"
+      disabled={!envs.length}
+      startIcon={<Iconify icon="solar:add-linear" width={16} />}
+      onClick={() => setNewRun({ initial: null })}
+    >
+      New training run
+    </Button>
+  );
+
+  const runRow = (r) => {
+    const { run, env, envState, overview, test } = r;
+    const isPicked = selected.includes(r.id);
+    const pct = run.status === "Running" ? progressOf(run) : null;
+    return (
+      <TableRow
+        key={r.id}
+        hover
+        selected={isPicked}
+        {...clickable(() => openRun(r), { label: `Open ${run.name}` })}
+        sx={{ cursor: "pointer", ...focusRing }}
+      >
+        <TableCell
+          padding="checkbox"
+          onClick={(e) => {
+            e.stopPropagation();
+            pickRow(r.id);
+          }}
+          sx={{ width: 36, pl: 1.5 }}
+        >
+          <Checkbox
+            size="small"
+            checked={isPicked}
+            inputProps={{ "aria-label": `Select ${run.name}` }}
+            sx={{ p: 0.5, pointerEvents: "none", ...neutralCheckboxSx }}
+          />
+        </TableCell>
+        <TableCell sx={{ whiteSpace: "nowrap" }}>
+          <Stack direction="row" alignItems="baseline" spacing={0.75}>
+            <Typography sx={{ typography: "s2", fontWeight: 500, color: "text.primary" }}>
+              {run.name}
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {RL_WAYS[run.way]}
+            </Typography>
+          </Stack>
+        </TableCell>
+        <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+          {lockText(env, envState, overview)}
+        </TableCell>
+        <Tooltip arrow title={dateTimeText(run.startedAt)}>
+          <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+            {dateText(run.startedAt)}
+          </TableCell>
+        </Tooltip>
+        <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+          {run.attemptCount.toLocaleString()}
+        </TableCell>
+        <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+          <Box component="span" sx={{ color: "text.primary" }}>
+            {pctText(run.passRate)}
+          </Box>
+          <Typography component="span" sx={{ typography: "s3", color: "text.tertiary", ml: 0.75 }}>
+            {`${run.passed}/${run.scored}`}
+          </Typography>
+        </TableCell>
+        <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+          {test && <TestCell test={test} now={now} />}
+        </TableCell>
+        <TableCell sx={{ whiteSpace: "nowrap" }}>
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <StatusBadge status={run.status} label={run.status} />
+            {pct != null && (
+              <Tooltip
+                arrow
+                title={`${run.attemptCount.toLocaleString()} of ${run.plannedAttempts.toLocaleString()} attempts`}
+              >
+                <Typography
+                  sx={{ typography: "s3", color: "text.tertiary", fontVariantNumeric: "tabular-nums" }}
+                >
+                  {`${pct}%`}
+                </Typography>
+              </Tooltip>
+            )}
+          </Stack>
+        </TableCell>
+        <TableCell sx={{ width: 44, pr: 1.5 }} onClick={(e) => e.stopPropagation()}>
+          <IconButton
+            size="small"
+            aria-label={`Actions for ${run.name}`}
+            onClick={(e) => setMenuFor({ row: r, anchorEl: e.currentTarget })}
+            sx={{ color: "text.subtitle" }}
+          >
+            <Iconify icon="solar:menu-dots-bold" width={16} />
+          </IconButton>
+        </TableCell>
+      </TableRow>
+    );
+  };
+
+  const statusCount = (s) => allRows.filter((r) => r.run.status === s).length;
 
   return (
-    <Box sx={{ p: 2 }}>
+    <Box sx={{ p: 2, display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <PageHeader
-        sx={{ mb: 1.5 }}
+        sx={{ mb: 0 }}
         title="RL training"
         description="Every training run across your environments."
+        actions={hasRuns ? newButton : null}
       />
-      {groups.length === 0 ? (
-        <Box
-          sx={{
-            border: 1,
-            borderColor: "divider",
-            borderRadius: 1,
-            minHeight: 96,
-            display: "grid",
-            placeItems: "center",
-          }}
-        >
-          <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-            No chat environments yet
-          </Typography>
+
+      {!hasRuns ? (
+        <Box sx={{ flex: 1, display: "grid", placeItems: "center", minHeight: 360 }}>
+          <EmptyContent
+            icon="solar:graph-up-linear"
+            title="No training runs yet"
+            description={
+              envs.length
+                ? "Train a model or agent on your environment's tasks."
+                : "Needs a chat or browser environment first."
+            }
+            action={
+              envs.length ? (
+                <Box sx={{ mt: 0.5 }}>{newButton}</Box>
+              ) : (
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  onClick={() => navigate(paths.dashboard.simulate.environments)}
+                  sx={{ mt: 0.5 }}
+                >
+                  Go to Environments
+                </Button>
+              )
+            }
+          />
         </Box>
       ) : (
-        <Box sx={{ overflowX: "auto" }}>
-          <Table size="small" sx={TABLE_SX} aria-label={`${runCount} runs`}>
-            <TableHead>
-              <TableRow>
-                <TableCell>Run</TableCell>
-                <TableCell>Trains on</TableCell>
-                <TableCell>Started</TableCell>
-                <TableCell sx={{ textAlign: "right" }}>Attempts</TableCell>
-                <TableCell sx={{ textAlign: "right" }}>
-                  Training score
-                </TableCell>
-                <TableCell>Held-out score</TableCell>
-                <TableCell>Status</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {groups.map(({ env, envState, runs, tests, overview }) => {
-                const open = !closed.has(env.id);
-                const lock = overview.lockedAt
-                  ? `${envLabelOf(env, envState, overview.lockedVersion)} · locked ${dateText(overview.lockedAt)}`
-                  : "Not locked";
-                return (
-                  <Fragment key={env.id}>
-                    {/* The group row folds its group; the name opens the
-                        environment's Training runs. */}
-                    <TableRow
-                      {...clickable(() => toggle(env.id), {
-                        label: `${open ? "Collapse" : "Expand"} ${env.name}`,
-                        expanded: open,
-                      })}
-                      sx={{ cursor: "pointer", ...focusRing }}
-                    >
-                      <TableCell colSpan={COLS} sx={{ py: 1 }}>
-                        <GroupHeaderLabel
-                          name={env.name}
-                          count={runs.length}
-                          noun={["run", "runs"]}
-                          openHint="Open its training runs"
-                          onOpen={() => navigate(envPath(env.id))}
-                          open={open}
-                          onToggle={() => toggle(env.id)}
-                        />
+        <>
+          <ListToolbar flexWrap="wrap" rowGap={1}>
+            <TextField
+              size="small"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(0);
+              }}
+              placeholder="Search by run or environment"
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <Iconify icon="solar:magnifer-linear" width={16} sx={{ color: "text.subtitle" }} />
+                  </InputAdornment>
+                ),
+              }}
+              sx={{ width: 260, ...compactInputSx }}
+            />
+            <FilterSelect
+              label="Environment"
+              value={filters.env}
+              onChange={setFilter("env")}
+              options={[
+                { value: "all", label: "All environments", count: allRows.length },
+                ...perEnv
+                  .filter((g) => g.runs.length)
+                  .map((g) => ({ value: g.env.id, label: g.env.name, count: g.runs.length })),
+              ]}
+            />
+            <FilterSelect
+              label="Status"
+              value={filters.status}
+              onChange={setFilter("status")}
+              options={[
+                { value: "all", label: "All statuses", count: allRows.length },
+                ...STATUS_CHOICES.filter(
+                  (s) => statusCount(s) || filters.status === s,
+                ).map((s) => ({ value: s, label: s, count: statusCount(s) })),
+              ]}
+            />
+            <FilterSelect
+              label="Trains"
+              value={filters.trains}
+              onChange={setFilter("trains")}
+              options={[
+                { value: "all", label: "Models and agents" },
+                ...TRAINS_CHOICES.map((t) => ({ value: t, label: t })),
+              ]}
+            />
+            <FilterSelect
+              label="Started"
+              value={filters.started}
+              onChange={setFilter("started")}
+              options={[
+                { value: "all", label: "Any time" },
+                ...STARTED_CHOICES.map((t) => ({ value: t, label: t })),
+              ]}
+            />
+            {filtering && (
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => {
+                  setQuery("");
+                  setFilters(EMPTY_FILTERS);
+                  setPage(0);
+                }}
+              >
+                {`Clear · ${shown.length} of ${allRows.length}`}
+              </Button>
+            )}
+          </ListToolbar>
+
+          {selected.length > 0 && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              sx={{
+                mb: 1,
+                px: 2,
+                py: 1,
+                borderRadius: "8px",
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.paper",
+              }}
+            >
+              <Typography sx={{ typography: "s2", flex: 1 }}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  {selected.length}
+                </Box>
+                <Box component="span" sx={{ color: "text.secondary" }}>
+                  {selected.length === 1 ? " run selected" : " runs selected"}
+                </Box>
+              </Typography>
+              <Button variant="outlined" size="small" onClick={() => setSelected([])}>
+                Clear
+              </Button>
+              <Tooltip arrow title={compareWhy || ""}>
+                <span>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    disabled={!!compareWhy}
+                    onClick={() => compare(picked[0], picked[1])}
+                    startIcon={<Iconify icon="solar:sort-horizontal-linear" width={14} />}
+                  >
+                    Compare
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip arrow title={stoppable.length ? "" : "None of these is running"}>
+                <span>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    disabled={!stoppable.length}
+                    onClick={() => setConfirm({ kind: "stop", rows: stoppable })}
+                    startIcon={<Iconify icon="solar:stop-circle-linear" width={14} />}
+                  >
+                    {stoppable.length && stoppable.length < picked.length
+                      ? `Stop ${stoppable.length}`
+                      : "Stop"}
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip arrow title={deletable.length ? "" : "Stop running runs first"}>
+                <span>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    disabled={!deletable.length}
+                    onClick={() => setConfirm({ kind: "delete", rows: deletable })}
+                    startIcon={<Iconify icon="solar:trash-bin-trash-linear" width={14} />}
+                    sx={{ color: "status.danger.fg", "&:hover": { bgcolor: "status.danger.bg" } }}
+                  >
+                    {deletable.length && deletable.length < picked.length
+                      ? `Delete ${deletable.length}`
+                      : "Delete"}
+                  </Button>
+                </span>
+              </Tooltip>
+            </Stack>
+          )}
+
+          <Box sx={{ overflowX: "auto" }}>
+            <Table size="small" sx={TABLE_SX} aria-label={`${shown.length} runs`}>
+              <TableHead>
+                <TableRow>
+                  <TableCell padding="checkbox" sx={{ width: 36, pl: 1.5 }}>
+                    <Checkbox
+                      size="small"
+                      checked={allPicked}
+                      indeterminate={somePicked && !allPicked}
+                      onChange={() =>
+                        setSelected((ids) =>
+                          allPicked
+                            ? ids.filter((id) => !pageIds.includes(id))
+                            : [...new Set([...ids, ...pageIds])],
+                        )
+                      }
+                      inputProps={{ "aria-label": "Select all runs on this page" }}
+                      sx={{ p: 0.5, ...neutralCheckboxSx }}
+                    />
+                  </TableCell>
+                  {COLUMNS.map((c) => {
+                    const head = (
+                      <TableCell
+                        key={c.id}
+                        sortDirection={sort.by === c.id ? (sort.desc ? "desc" : "asc") : false}
+                        sx={c.num ? { textAlign: "right" } : undefined}
+                      >
+                        {c.sort === false ? (
+                          c.label
+                        ) : (
+                          <TableSortLabel
+                            active={sort.by === c.id}
+                            direction={sort.by === c.id && !sort.desc ? "asc" : "desc"}
+                            onClick={() => sortBy(c.id)}
+                          >
+                            {c.label}
+                          </TableSortLabel>
+                        )}
                       </TableCell>
-                    </TableRow>
-                    {open && runs.length === 0 && (
+                    );
+                    return c.hint ? (
+                      <Tooltip key={c.id} arrow title={c.hint}>
+                        {head}
+                      </Tooltip>
+                    ) : (
+                      head
+                    );
+                  })}
+                  <TableCell sx={{ width: 44 }} />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {groups.map(({ env, rows }) => {
+                  const open = !closed.has(env.id);
+                  const total = shown.filter((r) => r.env.id === env.id).length;
+                  return (
+                    <Fragment key={env.id}>
                       <TableRow
-                        hover
-                        {...clickable(() => navigate(envPath(env.id)), {
-                          label: `Open RL training for ${env.name}`,
+                        {...clickable(() => toggle(env.id), {
+                          label: `${open ? "Collapse" : "Expand"} ${env.name}`,
+                          expanded: open,
                         })}
                         sx={{ cursor: "pointer", ...focusRing }}
                       >
-                        <TableCell colSpan={COLS} sx={{ ...CELL_SX, pl: 4.5 }}>
-                          <Box component="span" sx={{ color: "text.tertiary" }}>
-                            {`No runs yet · ${lock} · Next step: `}
-                          </Box>
-                          <Box component="span" sx={{ color: "text.primary" }}>
-                            {overview.next}
-                          </Box>
+                        <TableCell colSpan={COLS} sx={{ py: 1 }}>
+                          <GroupHeaderLabel
+                            name={env.name}
+                            count={total}
+                            noun={["run", "runs"]}
+                            openHint="Open its training runs"
+                            onOpen={() => navigate(envPath(env.id))}
+                            open={open}
+                            onToggle={() => toggle(env.id)}
+                          />
                         </TableCell>
                       </TableRow>
-                    )}
-                    {open &&
-                      runs.map((r) => {
-                        const test = tests.find((t) => t.run.id === r.id);
-                        return (
-                          <TableRow
-                            key={r.id}
-                            hover
-                            {...clickable(
-                              () =>
-                                navigate(
-                                  `${envPath(env.id)}?rlRun=${encodeURIComponent(r.id)}`,
-                                ),
-                              { label: `Open ${r.name}` },
-                            )}
-                            sx={{ cursor: "pointer", ...focusRing }}
-                          >
-                            <TableCell sx={{ whiteSpace: "nowrap", pl: 4.5 }}>
-                              <Stack
-                                direction="row"
-                                alignItems="baseline"
-                                spacing={0.75}
-                              >
-                                <Typography
-                                  sx={{
-                                    typography: "s2",
-                                    fontWeight: 500,
-                                    color: "text.primary",
-                                  }}
-                                >
-                                  {r.name}
-                                </Typography>
-                                <Typography
-                                  sx={{
-                                    typography: "s3",
-                                    color: "text.tertiary",
-                                  }}
-                                >
-                                  {RL_WAYS[r.way]}
-                                </Typography>
-                              </Stack>
-                            </TableCell>
-                            <TableCell
-                              sx={{ ...CELL_SX, whiteSpace: "nowrap" }}
-                            >
-                              {lock}
-                            </TableCell>
-                            <Tooltip arrow title={dateTimeText(r.startedAt)}>
-                              <TableCell
-                                sx={{ ...CELL_SX, whiteSpace: "nowrap" }}
-                              >
-                                {dateText(r.startedAt)}
-                              </TableCell>
-                            </Tooltip>
-                            <TableCell
-                              sx={{ ...NUM_SX, color: "text.secondary" }}
-                            >
-                              {r.attemptCount.toLocaleString()}
-                            </TableCell>
-                            <TableCell
-                              sx={{ ...NUM_SX, color: "text.secondary" }}
-                            >
-                              <Box
-                                component="span"
-                                sx={{ color: "text.primary" }}
-                              >
-                                {pctText(r.passRate)}
-                              </Box>
-                              <Typography
-                                component="span"
-                                sx={{
-                                  typography: "s3",
-                                  color: "text.tertiary",
-                                  ml: 0.75,
-                                }}
-                              >
-                                {`${r.passed}/${r.scored}`}
-                              </Typography>
-                            </TableCell>
-                            <TableCell
-                              sx={{ ...CELL_SX, whiteSpace: "nowrap" }}
-                            >
-                              {test && <TestCell test={test} now={now} />}
-                            </TableCell>
-                            <TableCell>
-                              <StatusBadge status={r.status} label={r.status} />
-                            </TableCell>
-                          </TableRow>
-                        );
+                      {open && rows.map(runRow)}
+                    </Fragment>
+                  );
+                })}
+                {idle.map(({ env, envState, overview }) => (
+                  <Fragment key={env.id}>
+                    <TableRow>
+                      <TableCell colSpan={COLS} sx={{ py: 1 }}>
+                        <GroupHeaderLabel
+                          name={env.name}
+                          count={0}
+                          noun={["run", "runs"]}
+                          openHint="Open its training runs"
+                          onOpen={() => navigate(envPath(env.id))}
+                          open
+                          onToggle={() => {}}
+                        />
+                      </TableCell>
+                    </TableRow>
+                    <TableRow
+                      hover
+                      {...clickable(() => navigate(envPath(env.id)), {
+                        label: `Open RL training for ${env.name}`,
                       })}
+                      sx={{ cursor: "pointer", ...focusRing }}
+                    >
+                      <TableCell colSpan={COLS} sx={{ ...CELL_SX, pl: 6 }}>
+                        <Box component="span" sx={{ color: "text.tertiary" }}>
+                          {`No runs yet · ${lockText(env, envState, overview)} · Next step: `}
+                        </Box>
+                        <Box component="span" sx={{ color: "text.primary" }}>
+                          {overview.next}
+                        </Box>
+                      </TableCell>
+                    </TableRow>
                   </Fragment>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </Box>
+                ))}
+                {!shown.length && (
+                  <TableRow>
+                    <TableCell colSpan={COLS} sx={{ border: 0 }}>
+                      <EmptyContent
+                        icon="solar:magnifer-linear"
+                        title="No runs match these filters"
+                        action={
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => {
+                              setQuery("");
+                              setFilters(EMPTY_FILTERS);
+                            }}
+                            sx={{ mt: 0.5 }}
+                          >
+                            Clear filters
+                          </Button>
+                        }
+                        sx={{ py: 6 }}
+                      />
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </Box>
+          {shown.length > 0 && (
+            <DataTablePagination
+              page={at}
+              pageSize={pageSize}
+              total={shown.length}
+              onPageChange={setPage}
+              onPageSizeChange={(n) => {
+                setPageSize(n);
+                setPage(0);
+              }}
+            />
+          )}
+        </>
       )}
+
+      <Menu
+        anchorEl={menuFor?.anchorEl}
+        open={!!menuFor}
+        onClose={() => setMenuFor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{ paper: { sx: { minWidth: 220 } } }}
+      >
+        {menuItems.map((it) => (
+          <Tooltip key={it.label} arrow placement="left" title={it.disabled ? it.why : ""}>
+            <Box>
+              <MenuItem
+                disabled={it.disabled}
+                onClick={() => {
+                  setMenuFor(null);
+                  it.onClick();
+                }}
+                sx={{ typography: "s2", ...(it.danger && { color: "status.danger.fg" }) }}
+              >
+                <ListItemIcon sx={{ minWidth: 28, ...(it.danger && { color: "status.danger.fg" }) }}>
+                  <Iconify icon={it.icon} width={16} />
+                </ListItemIcon>
+                <ListItemText
+                  primary={it.label}
+                  primaryTypographyProps={{
+                    sx: { typography: "s2", ...(it.danger && { color: "status.danger.fg" }) },
+                  }}
+                />
+              </MenuItem>
+            </Box>
+          </Tooltip>
+        ))}
+      </Menu>
+
+      <ConfirmDialog
+        open={!!confirm}
+        onClose={() => setConfirm(null)}
+        title={
+          !confirm
+            ? ""
+            : confirm.kind === "stop"
+              ? confirm.rows.length === 1
+                ? `Stop ${confirm.rows[0].run.name}?`
+                : `Stop ${confirm.rows.length} runs?`
+              : confirm.rows.length === 1
+                ? `Delete ${confirm.rows[0].run.name}?`
+                : `Delete ${confirm.rows.length} runs?`
+        }
+        content={
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            {confirm?.kind === "stop"
+              ? "Attempts so far keep their scores. Unplayed attempts aren't charged."
+              : "Its attempts and scores go with it. The environment stays."}
+          </Typography>
+        }
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color={confirm?.kind === "delete" ? "error" : "primary"}
+            onClick={() => {
+              if (confirm.kind === "stop") stop(confirm.rows);
+              else remove(confirm.rows);
+              setConfirm(null);
+            }}
+          >
+            {confirm?.kind === "stop" ? "Stop" : "Delete"}
+          </Button>
+        }
+      />
+
+      <RlNewRunDrawer
+        open={!!newRun}
+        initial={newRun?.initial || null}
+        onClose={() => setNewRun(null)}
+        onStarted={() => {
+          setSort({ by: "started", desc: true });
+          setPage(0);
+          setNow(Date.now());
+        }}
+      />
     </Box>
   );
 }

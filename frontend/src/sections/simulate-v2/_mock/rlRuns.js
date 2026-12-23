@@ -261,11 +261,23 @@ const anchorOf = (envState) => {
 
 /* The live run is Running for RL_RUN_HOURS, then Done — unless an unlock or a
    revoked key stopped it first (Cancelled). */
+/* When a run was stopped: by hand (rlStoppedRuns, Stop on Simulate › RL
+   training) or by an unlock or a revoked key (rlCancelledAt), whichever came
+   first after it started. 0 when it never was. */
+const stopOf = (envState, spec, start) =>
+  [
+    Date.parse(envState?.rlStoppedRuns?.[spec.key]) || 0,
+    Date.parse(envState?.rlCancelledAt) || 0,
+  ]
+    .filter((t) => t > start)
+    .sort((a, b) => a - b)[0] || 0;
+
 const statusOf = (envState, spec, start, now) => {
   if (!spec.live) return "Done";
-  const stopped = Date.parse(envState?.rlCancelledAt) || 0;
-  if (stopped > start && stopped - start < RUN_MS) return "Cancelled";
-  return now - start < RUN_MS ? "Running" : "Done";
+  const ms = spec.ms || RUN_MS;
+  const stopped = stopOf(envState, spec, start);
+  if (stopped && stopped <= now && stopped - start < ms) return "Cancelled";
+  return now - start < ms ? "Running" : "Done";
 };
 
 /* The pass rules (sub-goals) of each train scenario, once per build. */
@@ -301,7 +313,8 @@ const buildRun = (env, envState, spec, anchor, now, rulesOf) => {
   const run = `${env?.id}:${spec.key}`;
   const total = spec.count || train.length * spec.perScenario;
   const roundSize = Math.max(1, Math.ceil(total / RL_ROUNDS));
-  const stoppedAt = Date.parse(envState?.rlCancelledAt) || now;
+  const ms = spec.ms || RUN_MS;
+  const stoppedAt = stopOf(envState, spec, start) || now;
   const done =
     status === "Done"
       ? 1
@@ -309,7 +322,7 @@ const buildRun = (env, envState, spec, anchor, now, rulesOf) => {
           0.96,
           Math.max(
             0.04,
-            ((status === "Cancelled" ? stoppedAt : now) - start) / RUN_MS,
+            ((status === "Cancelled" ? stoppedAt : now) - start) / ms,
           ),
         );
   const count = Math.max(1, Math.round(total * done));
@@ -414,12 +427,16 @@ const buildRun = (env, envState, spec, anchor, now, rulesOf) => {
     /* When it finished: a live run after RL_RUN_HOURS, the rest at once. */
     endedAt:
       status === "Done"
-        ? new Date(spec.live ? start + RUN_MS : start).toISOString()
+        ? new Date(spec.live ? start + ms : start).toISOString()
         : null,
     /* The address the checkpoint answers on, if the trainer sent one. */
     address: spec.address || null,
     attempts,
     attemptCount: attempts.length,
+    /* How many attempts the run is set to make: its progress while Running. */
+    plannedAttempts: total,
+    /* Started from Simulate › RL training (New training run), with its setup. */
+    ...(spec.started && { started: spec.started }),
     passed,
     scored,
     passRate: rate,
@@ -431,15 +448,109 @@ const buildRun = (env, envState, spec, anchor, now, rulesOf) => {
   };
 };
 
-/** Training runs on the locked train split, newest first. None until the
-    environment is locked and a key exists; a run shows once it has started. */
-export const rlRunsOf = (env, envState, now = Date.now()) => {
-  if (!envState?.lockedRelease || !trainIdsOf(envState).length) return [];
+/* ── runs started from Simulate › RL training ────────────────────────────── */
+
+/** How long a run started with New training run plays in the demo. */
+export const STARTED_RUN_MS = 3 * 60 * 1000;
+
+/**
+ * A run started with New training run, as stored on the environment
+ * (rlStartedRuns): { id, name, way, drive, perTask, address, startedAt,
+ * fromRunId }. It plays like the live sample run, over STARTED_RUN_MS.
+ */
+export const startedRunPatch = (envState, setup, now = Date.now()) => {
+  const list = envState?.rlStartedRuns || [];
+  const id = `run-${now.toString(36)}`;
+  return {
+    rlStartedRuns: [
+      ...list,
+      {
+        id,
+        name: String(setup.name || "").trim(),
+        way: setup.way,
+        drive: setup.drive,
+        perTask: setup.perTask,
+        address: setup.address ? String(setup.address).trim() : null,
+        startedAt: new Date(now).toISOString(),
+        fromRunId: setup.fromRunId || null,
+      },
+    ],
+  };
+};
+
+/* Stored runs that belong to the current lock and have started, as specs. */
+const startedSpecsOf = (envState, now) => {
+  const lockedAt = Date.parse(envState?.lockedRelease?.at) || 0;
+  return (envState?.rlStartedRuns || [])
+    .filter((r) => {
+      const t = Date.parse(r.startedAt);
+      return t >= lockedAt && t <= now;
+    })
+    .map((r) => {
+      const rand = rngOf(`${r.id}:curve`);
+      const base = 0.22 + rand() * 0.16;
+      return {
+        key: r.id,
+        name: r.name,
+        way: r.way,
+        base,
+        end: base + 0.16 + rand() * 0.14,
+        at: 0,
+        perScenario: r.perTask || ATTEMPTS_PER_TASK,
+        address: r.address || null,
+        live: true,
+        ms: STARTED_RUN_MS,
+        startedAt: r.startedAt,
+        started: r,
+      };
+    });
+};
+
+/* The sample runs that have started on this lock: none without a key. */
+const seededSpecsOf = (envState, now) => {
   const anchor = anchorOf(envState);
   if (anchor == null) return [];
+  return RUN_SPECS.filter((s) => anchor + s.at * SEC <= now).map((s) => ({
+    ...s,
+    anchor,
+  }));
+};
+
+/* Every run spec of this lock, less the ones deleted (rlHiddenRuns). */
+const specsOf = (envState, now) => {
+  const hidden = new Set(envState?.rlHiddenRuns || []);
+  return [
+    ...seededSpecsOf(envState, now),
+    ...startedSpecsOf(envState, now).map((s) => ({
+      ...s,
+      anchor: Date.parse(s.startedAt),
+    })),
+  ].filter((s) => !hidden.has(s.key));
+};
+
+/** Stop a running run by hand: it ends Cancelled, attempts so far kept. */
+export const stopRunPatch = (envState, runId, now = Date.now()) => ({
+  rlStoppedRuns: {
+    ...(envState?.rlStoppedRuns || {}),
+    [runId]: new Date(now).toISOString(),
+  },
+});
+
+/** Delete runs from the list (sample or started): they no longer show. */
+export const hideRunsPatch = (envState, runIds) => ({
+  rlHiddenRuns: [...new Set([...(envState?.rlHiddenRuns || []), ...runIds])],
+});
+
+/** Training runs on the locked train split, newest first. None until the
+    environment is locked; the sample runs need a key too. A run shows once
+    it has started. */
+export const rlRunsOf = (env, envState, now = Date.now()) => {
+  if (!envState?.lockedRelease || !trainIdsOf(envState).length) return [];
+  const specs = specsOf(envState, now);
+  if (!specs.length) return [];
   const rulesOf = rulesByScenarioOf(env, envState, trainIdsOf(envState));
-  return RUN_SPECS.filter((s) => anchor + s.at * SEC <= now)
-    .map((s) => buildRun(env, envState, s, anchor, now, rulesOf))
+  return specs
+    .map((s) => buildRun(env, envState, s, s.anchor, now, rulesOf))
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 };
 
@@ -1121,9 +1232,7 @@ export const costEstimateOf = (
     training tab's count. Cheap: never builds a run. */
 export const rlRunCountOf = (envState, now = Date.now()) => {
   if (!envState?.lockedRelease || !trainIdsOf(envState).length) return 0;
-  const anchor = anchorOf(envState);
-  if (anchor == null) return 0;
-  return RUN_SPECS.filter((s) => anchor + s.at * SEC <= now).length;
+  return specsOf(envState, now).length;
 };
 
 /** Training runs still going on a locked environment with a key, for the
@@ -1131,11 +1240,9 @@ export const rlRunCountOf = (envState, now = Date.now()) => {
     a run's Running status. */
 export const rlRunningCountOf = (envState, now = Date.now()) => {
   if (!envState?.lockedRelease || !trainIdsOf(envState).length) return 0;
-  const anchor = anchorOf(envState);
-  if (anchor == null) return 0;
-  return RUN_SPECS.filter((s) => {
-    const start = anchor + s.at * SEC;
-    return start <= now && statusOf(envState, s, start, now) === "Running";
+  return specsOf(envState, now).filter((s) => {
+    const start = s.anchor + s.at * SEC;
+    return statusOf(envState, s, start, now) === "Running";
   }).length;
 };
 
