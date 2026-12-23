@@ -101,6 +101,7 @@ _SAFE_SUBPROCESS_SCALE_PREFIXES = (
     "SCALE_HOLD_",
     "SCALE_BURST_",
     "SCALE_J1_",
+    "SCALE_J7_",
     "SCALE_SMOKE_",
 )
 _DIAG_REDACT_PATTERNS = (
@@ -400,6 +401,9 @@ def build_locust_docker_argv(
         "SCALE_RAMP_STEP_SECONDS",
         "SCALE_HOLD_SECONDS",
         "SCALE_BURST_SECONDS",
+        "SCALE_J7_BOOT_RETRIES",
+        "SCALE_J7_BOOT_POLL_SECONDS",
+        "SCALE_J7_EPISODE_STEPS",
     ):
         if os.getenv(env_key):
             argv.extend(["-e", f"{env_key}={os.environ[env_key]}"])
@@ -604,6 +608,32 @@ def _read_intentional_failures(handoff_path: pathlib.Path) -> int:
         if isinstance(value, int) and not isinstance(value, bool)
         else 0
     )
+
+
+_STOP_CHECK_STDERR_RE = re.compile(
+    r"scale_locust mandatory stop check failed \([^)]+\):\s*(.+)"
+)
+
+
+def _read_failed_stop_checks(
+    handoff_path: pathlib.Path, locust_stderr: str = ""
+) -> list[str]:
+    checks: list[str] = []
+    if handoff_path.is_file():
+        try:
+            data = json.loads(handoff_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        raw = data.get("failed_stop_checks") if isinstance(data, Mapping) else None
+        if isinstance(raw, list):
+            checks.extend(str(item).strip() for item in raw if str(item).strip())
+    if not checks and locust_stderr:
+        for match in _STOP_CHECK_STDERR_RE.finditer(locust_stderr):
+            for part in match.group(1).split(","):
+                cleaned = part.strip()
+                if cleaned:
+                    checks.append(cleaned)
+    return list(dict.fromkeys(checks))
 
 
 class ScaleRunner:
@@ -1139,15 +1169,16 @@ class ScaleRunner:
                     return
                 if self.preempted.is_set() or hold_timer_stop.is_set():
                     return
-                active_sampler.set_in_hold(True)
-                timer = threading.Timer(
-                    float(schedule.hold_seconds),
-                    active_sampler.set_in_hold,
-                    args=(False,),
-                )
-                timer.daemon = True
-                hold_end_timer = timer
-                timer.start()
+                if schedule.hold_seconds > 0:
+                    active_sampler.set_in_hold(True)
+                    timer = threading.Timer(
+                        float(schedule.hold_seconds),
+                        active_sampler.set_in_hold,
+                        args=(False,),
+                    )
+                    timer.daemon = True
+                    hold_end_timer = timer
+                    timer.start()
                 if not self.config.skip_probes:
                     probe_res = self.exec_fn(
                         probe_argv, timeout=float(schedule.hold_seconds + 30)
@@ -1214,7 +1245,52 @@ class ScaleRunner:
                 )
 
             if locust_res.returncode != 0:
-                diag_reason = f"locust exited {locust_res.returncode}"
+                failed_checks = _read_failed_stop_checks(
+                    work_dir / "load-handoff.json", locust_res.stderr
+                )
+                if locust_res.stderr.strip():
+                    diag_dir = out_dir / "diagnostics"
+                    diag_dir.mkdir(parents=True, exist_ok=True)
+                    (diag_dir / "locust-stderr.txt").write_text(
+                        redact_diagnostics_text(locust_res.stderr[-64_000:]).rstrip()
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                if sampler is not None:
+                    active_s, sampler = sampler, None
+                    try:
+                        try:
+                            partial_resources = active_s.stop(require_reads=False)
+                        except TypeError:
+                            partial_resources = active_s.stop()
+                        if partial_resources.get("containers"):
+                            _write_json_atomic(
+                                out_dir / "resources.json", partial_resources
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        print(
+                            f"scale_runner warning: failed to save partial resources: {exc}",
+                            file=sys.stderr,
+                        )
+                if failed_checks:
+                    diag_reason = redact_diagnostics_text(
+                        f"locust exited {locust_res.returncode} "
+                        f"(failed stop checks: {', '.join(failed_checks)})"
+                    )
+                else:
+                    err_lines = [
+                        line.strip()
+                        for line in redact_diagnostics_text(
+                            locust_res.stderr
+                        ).splitlines()
+                        if line.strip()
+                    ]
+                    if err_lines:
+                        diag_reason = (
+                            f"locust exited {locust_res.returncode}: {err_lines[-1]}"
+                        )
+                    else:
+                        diag_reason = f"locust exited {locust_res.returncode}"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
                 exit_code = EXIT_RUNNER_ERROR
                 return exit_code
@@ -1264,13 +1340,13 @@ class ScaleRunner:
                 timeout=420.0,
             )
 
+            active_s, sampler = sampler, None
             try:
-                resources_payload = sampler.stop(
+                resources_payload = active_s.stop(
                     require_reads=(drain_res.returncode == 0)
                 )
             except TypeError:
-                resources_payload = sampler.stop()
-            sampler = None
+                resources_payload = active_s.stop()
             if drain_res.returncode == EXIT_DRAIN_ERROR:
                 if resources_payload.get("containers"):
                     _write_json_atomic(out_dir / "resources.json", resources_payload)

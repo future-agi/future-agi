@@ -122,8 +122,12 @@ class SmokeUser(common.ScaleUserBase):
                 str(DEFAULT_SMOKE_POLL_INTERVAL_SECONDS),
             )
         )
+        launch_phase = self.runtime.collector.current_phase()
         state: str | None = None
         for _ in range(max_polls):
+            now_phase = self.runtime.collector.current_phase()
+            if now_phase in common.RECORDED_PHASES:
+                launch_phase = now_phase
             p_status, p_body, _, _ = self.request_and_record(
                 "GET",
                 f"/simulate/api/harness-jobs/{job_id}/",
@@ -142,7 +146,7 @@ class SmokeUser(common.ScaleUserBase):
                         request_class="write",
                         elapsed_ms=0.0,
                         failure_kind="other",
-                        phase=self.runtime.collector.current_phase(),
+                        phase=self.runtime.collector.current_phase() or launch_phase,
                     )
                     return
             if poll_interval > 0:
@@ -153,7 +157,7 @@ class SmokeUser(common.ScaleUserBase):
                 request_class="write",
                 elapsed_ms=0.0,
                 failure_kind="other",
-                phase=self.runtime.collector.current_phase(),
+                phase=self.runtime.collector.current_phase() or launch_phase,
             )
             self.request_and_record(
                 "POST",

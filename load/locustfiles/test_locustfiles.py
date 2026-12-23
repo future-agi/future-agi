@@ -942,6 +942,109 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
         self.assertEqual(j7_rows["j7_rl_create_boot_timeout"]["failures"]["other"], 1)
         self.assertEqual(j7_rows["j7_ready_episode_required"]["failures"]["other"], 1)
 
+    def test_j7_waits_past_30s_boot_window_and_records_timeout_across_phase_end(
+        self,
+    ) -> None:
+        # Part 1: default boot retries (45 >= 30s mock-daytona max) survives 32 starting
+        # responses and reaches prompt/call instead of giving up at 12.
+        j7_rl_trainer_sessions.reset_j7_state()
+        self._configure_hold(j7_rl_trainer_sessions.runtime, [_sample_org(0)])
+        attempts = [0]
+
+        def slow_boot_handler(
+            _method: str, url: str, _kwargs: dict[str, Any]
+        ) -> _FakeResponse:
+            if url.endswith("/create_session"):
+                return _FakeResponse(200, "event: task_id\ndata: sess-slow\n\n")
+            if url.endswith("/tasks"):
+                return _FakeResponse(200, {"tasks": ["scale-task-01"]})
+            if url.endswith("/create"):
+                attempts[0] += 1
+                if attempts[0] <= 32:
+                    return _FakeResponse(
+                        503, {"status": "starting"}, {"X-Backend-State": "starting"}
+                    )
+                return _FakeResponse(200, {"sid": "sess-slow"})
+            if url.endswith(("/prompt", "/call")):
+                return _FakeResponse(200, {"ok": True}, {"X-Mock-Delay-Ms": "2.0"})
+            return _FakeResponse(200, {"ok": True})
+
+        user = j7_rl_trainer_sessions.RlTrainerSessionUser()
+        user.client = _FakeClient(slow_boot_handler)
+        user.host = "http://backend"
+        user.on_start()
+        with mock.patch.dict(
+            os.environ,
+            {"SCALE_J7_BOOT_POLL_SECONDS": "0", "SCALE_J7_EPISODE_STEPS": "2"},
+            clear=False,
+        ):
+            os.environ.pop("SCALE_J7_BOOT_RETRIES", None)
+            user.run_ors_episode()
+
+        self.assertEqual(attempts[0], 33)
+        self.assertEqual(j7_rl_trainer_sessions.ready_j7_episodes(), 1)
+        doc = j7_rl_trainer_sessions.runtime.collector.to_load_dict()
+        scale_inputs.validate_load(doc)
+        rows = {r["name"]: r for r in doc["phases"]["hold"]["requests"]}
+        self.assertEqual(
+            rows["j7_rl_create"]["failures"]["intentional_backpressure"], 32
+        )
+        self.assertEqual(rows["j7_rl_create"]["failures"]["other"], 0)
+        self.assertNotIn("j7_rl_create_boot_timeout", rows)
+        self.assertEqual(rows["j7_rl_prompt"]["count"], 2)
+        self.assertEqual(rows["j7_rl_call"]["count"], 2)
+
+        # Part 2: if boot starts during hold and times out after total_seconds (phase=None),
+        # j7_rl_create_boot_timeout must still be recorded in hold rather than dropped.
+        j7_rl_trainer_sessions.reset_j7_state()
+        now = [5.0]
+        sched = common.PhaseSchedule(
+            common.JOURNEY_SPECS["j7"],
+            warmup_seconds=0,
+            ramp_step_seconds=0,
+            hold_seconds=10,
+            burst_seconds=0,
+        )
+        j7_rl_trainer_sessions.runtime.schedule = sched
+        j7_rl_trainer_sessions.runtime.collector = common.MetricsCollector(
+            "j7", include_burst=False, schedule=sched, clock=lambda: now[0]
+        )
+        j7_rl_trainer_sessions.runtime.configure(
+            target_url="http://backend", orgs=[_sample_org(0)]
+        )
+
+        def phase_ending_starting_handler(
+            _method: str, url: str, _kwargs: dict[str, Any]
+        ) -> _FakeResponse:
+            if url.endswith("/create_session"):
+                return _FakeResponse(200, "event: task_id\ndata: sess-late\n\n")
+            if url.endswith("/tasks"):
+                return _FakeResponse(200, {"tasks": ["scale-task-01"]})
+            if url.endswith("/create"):
+                now[0] = 25.0  # past hold end (phase becomes None)
+                return _FakeResponse(
+                    503, {"status": "starting"}, {"X-Backend-State": "starting"}
+                )
+            return _FakeResponse(200, {"ok": True})
+
+        late_user = j7_rl_trainer_sessions.RlTrainerSessionUser()
+        late_user.client = _FakeClient(phase_ending_starting_handler)
+        late_user.host = "http://backend"
+        late_user.on_start()
+        with mock.patch.dict(
+            os.environ,
+            {"SCALE_J7_BOOT_RETRIES": "2", "SCALE_J7_BOOT_POLL_SECONDS": "0"},
+        ):
+            late_user.run_ors_episode()
+
+        late_rows = {
+            r["name"]: r
+            for r in j7_rl_trainer_sessions.runtime.collector.to_load_dict()["phases"][
+                "hold"
+            ]["requests"]
+        }
+        self.assertEqual(late_rows["j7_rl_create_boot_timeout"]["failures"]["other"], 1)
+
     def test_per_request_guard_and_scale_marker_checks_block_unverified_targets(
         self,
     ) -> None:
@@ -1047,8 +1150,7 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
         import tempfile
 
         smoke.reset_smoke_state()
-        rt = common.JourneyRuntime("smoke")
-        rt.register_stop_check(smoke._require_smoke_completed_job)
+        rt = smoke.runtime
         sched = common.PhaseSchedule(
             common.JOURNEY_SPECS["smoke"],
             warmup_seconds=0,
@@ -1069,31 +1171,64 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
                 failure_kind=None,
                 phase="hold",
             )
-        failures = rt.run_stop_checks()
-        self.assertEqual(failures, ["smoke_completed_job_required"])
 
-        # Simulate Locust test_stop hook: must set non-zero exit code and omit load.json.
+        # Simulate Locust test_stop hook: must set non-zero exit code, still save load.json
+        # with all measured rows + the failure row, and record failed_stop_checks in handoff.
         with tempfile.TemporaryDirectory() as tmp:
             load_out = pathlib.Path(tmp) / "load.json"
+            handoff_out = pathlib.Path(tmp) / "load-handoff.json"
             fake_env = type("Env", (), {"process_exit_code": 0})()
+            start_listeners = getattr(
+                common.events.test_start,
+                "_listeners",
+                getattr(common.events.test_start, "_handlers", []),
+            )
             listeners = getattr(
                 common.events.test_stop,
                 "_listeners",
                 getattr(common.events.test_stop, "_handlers", []),
             )
+            before_start = len(start_listeners)
             before_count = len(listeners)
-            with mock.patch.dict(os.environ, {"SCALE_LOAD_OUT": str(load_out)}):
-                rt.install_locust_hooks()
-                added = listeners[before_count:]
-                try:
-                    self.assertEqual(len(added), 1)
-                    added[0](fake_env)
-                finally:
-                    del listeners[before_count:]
+            prev_installed = rt._hooks_installed
+            rt._hooks_installed = False
+            try:
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "SCALE_LOAD_OUT": str(load_out),
+                        "SCALE_HANDOFF_OUT": str(handoff_out),
+                    },
+                ):
+                    rt.install_locust_hooks()
+                    added = listeners[before_count:]
+                    try:
+                        self.assertEqual(len(added), 1)
+                        added[0](fake_env)
+                    finally:
+                        del start_listeners[before_start:]
+                        del listeners[before_count:]
+            finally:
+                rt._hooks_installed = prev_installed
             self.assertEqual(fake_env.process_exit_code, 1)
-            self.assertFalse(
-                load_out.exists(),
-                "mandatory stop-check failure must omit load.json so run_scale cannot pass",
+            self.assertTrue(
+                load_out.is_file(),
+                "mandatory stop-check failure must still save load.json with measured data",
+            )
+            saved_load = json.loads(load_out.read_text(encoding="utf-8"))
+            scale_inputs.validate_load(saved_load)
+            saved_rows = {
+                r["name"]: r for r in saved_load["phases"]["hold"]["requests"]
+            }
+            self.assertEqual(
+                saved_rows["smoke_harness_environments_list"]["count"], 1500
+            )
+            self.assertEqual(
+                saved_rows["smoke_completed_job_required"]["failures"]["other"], 1
+            )
+            saved_handoff = json.loads(handoff_out.read_text(encoding="utf-8"))
+            self.assertEqual(
+                saved_handoff["failed_stop_checks"], ["smoke_completed_job_required"]
             )
 
 

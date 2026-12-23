@@ -437,20 +437,38 @@ class ResourceSampler:
             host_ram_total_bytes=ram_total or DEFAULT_HOST_RAM_BYTES,
         )
         self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._run_start_utc = datetime.datetime.now(datetime.UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
         self._reads_lock = threading.Lock()
+        self._in_hold = False
+        self._saw_hold = False
         self.container_reads_ok = 0
         self.container_reads_failed = 0
+        self.hold_container_reads_ok = 0
+        self.hold_container_reads_failed = 0
+        self.last_container_read_ok: bool | None = None
         self.pg_reads_ok = 0
         self.pg_reads_failed = 0
+        self.hold_pg_reads_ok = 0
+        self.hold_pg_reads_failed = 0
+        self.last_pg_read_ok: bool | None = None
         self.host_reads_ok = 0
         self.host_reads_failed = 0
+        self.hold_host_reads_ok = 0
+        self.hold_host_reads_failed = 0
+        self.last_host_read_ok: bool | None = None
 
     def set_in_hold(self, active: bool) -> None:
+        with self._reads_lock:
+            self._in_hold = bool(active)
+            if active:
+                self._saw_hold = True
         self.tracker.set_in_hold(active)
+        if active:
+            self._wake_event.set()
 
     def _sample_containers(self) -> list[ContainerSample] | None:
         rc, ids_out = self._run(
@@ -503,6 +521,8 @@ class ResourceSampler:
         return samples
 
     def sample_once(self, *, include_logs: bool = False) -> None:
+        with self._reads_lock:
+            in_hold_start = self._in_hold
         containers = self._sample_containers()
         vmstat_text = _read_text_optional(self._proc_root / "vmstat")
         meminfo_text = _read_text_optional(self._proc_root / "meminfo")
@@ -540,20 +560,38 @@ class ResourceSampler:
                 pg_total, pg_active = parse_pg_stat_activity(pg_out)
                 pg_ok = True
 
+        host_ok = bool(meminfo_text and vmstat_text and stat_text)
         with self._reads_lock:
-            if containers is None:
-                self.container_reads_failed += 1
-            else:
+            sample_in_hold = in_hold_start or self._in_hold
+            containers_ok = containers is not None
+            self.last_container_read_ok = containers_ok
+            if containers_ok:
                 self.container_reads_ok += 1
+                if sample_in_hold:
+                    self.hold_container_reads_ok += 1
+            else:
+                self.container_reads_failed += 1
+                if sample_in_hold:
+                    self.hold_container_reads_failed += 1
             if self.pg_container:
+                self.last_pg_read_ok = pg_ok
                 if pg_ok:
                     self.pg_reads_ok += 1
+                    if sample_in_hold:
+                        self.hold_pg_reads_ok += 1
                 else:
                     self.pg_reads_failed += 1
-            if meminfo_text or vmstat_text or stat_text:
+                    if sample_in_hold:
+                        self.hold_pg_reads_failed += 1
+            self.last_host_read_ok = host_ok
+            if host_ok:
                 self.host_reads_ok += 1
+                if sample_in_hold:
+                    self.hold_host_reads_ok += 1
             else:
                 self.host_reads_failed += 1
+                if sample_in_hold:
+                    self.hold_host_reads_failed += 1
 
         pool_waits: int | None = None
         if include_logs:
@@ -600,9 +638,11 @@ class ResourceSampler:
             "%Y-%m-%dT%H:%M:%SZ"
         )
         self._stop_event.clear()
+        self._wake_event.clear()
 
         def _loop() -> None:
             while not self._stop_event.is_set():
+                self._wake_event.clear()
                 try:
                     self.sample_once(include_logs=False)
                 except Exception as exc:  # noqa: BLE001
@@ -610,17 +650,46 @@ class ResourceSampler:
                         f"scale_resources warning: sample failed: {exc}",
                         file=sys.stderr,
                     )
-                self._stop_event.wait(self.interval_seconds)
+                if self._stop_event.is_set():
+                    break
+                self._wake_event.wait(self.interval_seconds)
 
         self._thread = threading.Thread(
             target=_loop, name="scale-resources", daemon=True
         )
         self._thread.start()
 
+    @staticmethod
+    def _check_source_coverage(
+        label: str,
+        *,
+        ok: int,
+        failed: int,
+        hold_ok: int,
+        hold_failed: int,
+        last_ok: bool | None,
+        saw_hold: bool,
+        has_data: bool = True,
+    ) -> str | None:
+        total = ok + failed
+        hold_total = hold_ok + hold_failed
+        if ok == 0 or not has_data:
+            return f"{label} (no successful reads)"
+        if last_ok is not True:
+            return f"{label} (final sample failed; {ok}/{total} reads ok)"
+        if saw_hold and hold_ok == 0:
+            return f"{label} (no successful reads during hold; {hold_ok}/{hold_total} hold reads ok)"
+        if saw_hold and hold_total > 0 and hold_ok * 5 < hold_total * 4:
+            return f"{label} (hold coverage {hold_ok}/{hold_total} below 80%)"
+        if total > 0 and ok * 5 < total * 4:
+            return f"{label} (overall coverage {ok}/{total} below 80%)"
+        return None
+
     def stop(
         self, *, final_sample: bool = True, require_reads: bool = True
     ) -> dict[str, Any]:
         self._stop_event.set()
+        self._wake_event.set()
         if self._thread is not None:
             self._thread.join(timeout=15.0 if final_sample else 2.0)
             self._thread = None
@@ -630,12 +699,41 @@ class ResourceSampler:
             if require_reads:
                 with self._reads_lock:
                     missing: list[str] = []
-                    if self.container_reads_ok == 0 or not doc.get("containers"):
-                        missing.append("docker container inspect")
-                    if self.pg_container and self.pg_reads_ok == 0:
-                        missing.append("postgres pg_stat_activity")
-                    if self.host_reads_ok == 0:
-                        missing.append("host /proc metrics")
+                    container_err = self._check_source_coverage(
+                        "docker container inspect",
+                        ok=self.container_reads_ok,
+                        failed=self.container_reads_failed,
+                        hold_ok=self.hold_container_reads_ok,
+                        hold_failed=self.hold_container_reads_failed,
+                        last_ok=self.last_container_read_ok,
+                        saw_hold=self._saw_hold,
+                        has_data=bool(doc.get("containers")),
+                    )
+                    if container_err:
+                        missing.append(container_err)
+                    if self.pg_container:
+                        pg_err = self._check_source_coverage(
+                            "postgres pg_stat_activity",
+                            ok=self.pg_reads_ok,
+                            failed=self.pg_reads_failed,
+                            hold_ok=self.hold_pg_reads_ok,
+                            hold_failed=self.hold_pg_reads_failed,
+                            last_ok=self.last_pg_read_ok,
+                            saw_hold=self._saw_hold,
+                        )
+                        if pg_err:
+                            missing.append(pg_err)
+                    host_err = self._check_source_coverage(
+                        "host /proc metrics",
+                        ok=self.host_reads_ok,
+                        failed=self.host_reads_failed,
+                        hold_ok=self.hold_host_reads_ok,
+                        hold_failed=self.hold_host_reads_failed,
+                        last_ok=self.last_host_read_ok,
+                        saw_hold=self._saw_hold,
+                    )
+                    if host_err:
+                        missing.append(host_err)
                 if missing:
                     raise RuntimeError(
                         "resource sampler failed to read required sources: "

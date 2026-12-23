@@ -111,8 +111,12 @@ class SandboxQueuingUser(common.ScaleUserBase):
         cancel_every = int(os.getenv("SCALE_J1_CANCEL_EVERY", "5"))
         should_cancel = cancel_every > 0 and (self._jobs_launched % cancel_every == 0)
 
+        launch_phase = self.runtime.collector.current_phase()
         state: str | None = None
         for idx in range(max_polls):
+            now_phase = self.runtime.collector.current_phase()
+            if now_phase in common.RECORDED_PHASES:
+                launch_phase = now_phase
             p_status, p_body, _, _ = self.request_and_record(
                 "GET",
                 f"/simulate/api/harness-jobs/{job_id}/",
@@ -133,7 +137,8 @@ class SandboxQueuingUser(common.ScaleUserBase):
                             request_class="write",
                             elapsed_ms=0.0,
                             failure_kind="other",
-                            phase=self.runtime.collector.current_phase(),
+                            phase=self.runtime.collector.current_phase()
+                            or launch_phase,
                         )
                     return
             if should_cancel and idx == 0:
@@ -148,7 +153,7 @@ class SandboxQueuingUser(common.ScaleUserBase):
                     request_class="write",
                     elapsed_ms=0.0,
                     failure_kind="other",
-                    phase=self.runtime.collector.current_phase(),
+                    phase=self.runtime.collector.current_phase() or launch_phase,
                 )
             self.request_and_record(
                 "POST",

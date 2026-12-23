@@ -432,6 +432,199 @@ class TestResourceSamplerMath(unittest.TestCase):
             self.assertEqual(calls[0], 2)
             scale_inputs.validate_resources(doc)
 
+    def test_resource_sampler_fails_when_reads_drop_out_during_hold(self) -> None:
+        inspect_payload = json.dumps(
+            [
+                {
+                    "Id": "cid1",
+                    "Name": "/proj-backend-1",
+                    "Config": {"Labels": {"com.docker.compose.service": "backend"}},
+                    "State": {"OOMKilled": False, "Pid": 0},
+                    "RestartCount": 0,
+                    "HostConfig": {"Memory": 2 * 1024**3},
+                }
+            ]
+        )
+
+        def _make_proc(tmp_path: pathlib.Path) -> pathlib.Path:
+            proc_root = tmp_path / "proc"
+            proc_root.mkdir(exist_ok=True)
+            (proc_root / "vmstat").write_text("oom_kill 1\n", encoding="utf-8")
+            (proc_root / "meminfo").write_text(
+                "MemTotal:       33554432 kB\nMemAvailable:   25165824 kB\n",
+                encoding="utf-8",
+            )
+            (proc_root / "stat").write_text(
+                "\n".join(f"cpu{i} 100 0 100 800 0 0 0 0" for i in range(6)) + "\n",
+                encoding="utf-8",
+            )
+            return proc_root
+
+        # Case 1: docker inspect works once before hold, then fails 13 straight times (through hold + final).
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = _make_proc(pathlib.Path(tmp))
+            inspect_calls = [0]
+
+            def docker_drops_after_first(
+                argv: list[str], _timeout: float
+            ) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid1\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    inspect_calls[0] += 1
+                    return (0, inspect_payload) if inspect_calls[0] == 1 else (1, "")
+                if "psql" in argv:
+                    return 0, "10,2\n"
+                return 0, ""
+
+            sampler = resources.ResourceSampler(
+                compose_project="proj",
+                pg_container="proj-pg",
+                runner=docker_drops_after_first,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+            )
+            sampler.sample_once()  # warmup succeeds
+            sampler.set_in_hold(True)
+            for _ in range(12):
+                sampler.sample_once()  # hold reads fail
+            sampler.set_in_hold(False)
+            with self.assertRaises(RuntimeError) as caught:
+                sampler.stop(final_sample=True)
+            self.assertIn("docker container inspect", str(caught.exception))
+
+        # Case 2: docker inspect fails for most of hold, even if final sample recovers.
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = _make_proc(pathlib.Path(tmp))
+            inspect_calls = [0]
+
+            def docker_drops_during_hold_recovers_at_end(
+                argv: list[str], _timeout: float
+            ) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid1\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    inspect_calls[0] += 1
+                    # 1st (warmup), 2nd (first hold), and 12th (final) succeed; 3..11 fail.
+                    return (
+                        (0, inspect_payload)
+                        if inspect_calls[0] in (1, 2, 12)
+                        else (1, "")
+                    )
+                if "psql" in argv:
+                    return 0, "10,2\n"
+                return 0, ""
+
+            sampler = resources.ResourceSampler(
+                compose_project="proj",
+                pg_container="proj-pg",
+                runner=docker_drops_during_hold_recovers_at_end,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+            )
+            sampler.sample_once()
+            sampler.set_in_hold(True)
+            for _ in range(10):
+                sampler.sample_once()
+            sampler.set_in_hold(False)
+            with self.assertRaises(RuntimeError) as caught:
+                sampler.stop(final_sample=True)
+            self.assertIn("docker container inspect", str(caught.exception))
+
+        # Case 3: postgres reads stop after warmup -> fails closed.
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = _make_proc(pathlib.Path(tmp))
+            pg_calls = [0]
+
+            def pg_drops(argv: list[str], _timeout: float) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid1\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    return 0, inspect_payload
+                if "psql" in argv:
+                    pg_calls[0] += 1
+                    return (0, "10,2\n") if pg_calls[0] == 1 else (1, "")
+                return 0, ""
+
+            sampler = resources.ResourceSampler(
+                compose_project="proj",
+                pg_container="proj-pg",
+                runner=pg_drops,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+            )
+            sampler.sample_once()
+            sampler.set_in_hold(True)
+            for _ in range(5):
+                sampler.sample_once()
+            sampler.set_in_hold(False)
+            with self.assertRaises(RuntimeError) as caught:
+                sampler.stop(final_sample=True)
+            self.assertIn("postgres pg_stat_activity", str(caught.exception))
+
+        # Case 4: host /proc stops being readable during hold -> fails closed.
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = _make_proc(pathlib.Path(tmp))
+
+            def healthy_docker(argv: list[str], _timeout: float) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid1\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    return 0, inspect_payload
+                if "psql" in argv:
+                    return 0, "10,2\n"
+                return 0, ""
+
+            sampler = resources.ResourceSampler(
+                compose_project="proj",
+                pg_container="proj-pg",
+                runner=healthy_docker,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+            )
+            sampler.sample_once()
+            for fname in ("vmstat", "meminfo", "stat"):
+                (proc_root / fname).unlink()
+            sampler.set_in_hold(True)
+            for _ in range(5):
+                sampler.sample_once()
+            sampler.set_in_hold(False)
+            with self.assertRaises(RuntimeError) as caught:
+                sampler.stop(final_sample=True)
+            self.assertIn("host /proc metrics", str(caught.exception))
+
+        # Case 5: healthy hold tolerating 1 transient blip (9/10 = 90% in hold + final ok) passes.
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = _make_proc(pathlib.Path(tmp))
+            inspect_calls = [0]
+
+            def single_transient_blip(
+                argv: list[str], _timeout: float
+            ) -> tuple[int, str]:
+                if argv[:2] == ["docker", "ps"]:
+                    return 0, "cid1\n"
+                if argv[:2] == ["docker", "inspect"]:
+                    inspect_calls[0] += 1
+                    return (1, "") if inspect_calls[0] == 4 else (0, inspect_payload)
+                if "psql" in argv:
+                    return 0, "10,2\n"
+                return 0, ""
+
+            sampler = resources.ResourceSampler(
+                compose_project="proj",
+                pg_container="proj-pg",
+                runner=single_transient_blip,
+                proc_root=proc_root,
+                clock=lambda: 10.0,
+            )
+            sampler.sample_once()
+            sampler.set_in_hold(True)
+            for _ in range(10):
+                sampler.sample_once()
+            sampler.set_in_hold(False)
+            doc = sampler.stop(final_sample=True)
+            scale_inputs.validate_resources(doc)
+
 
 class TestSeedAdapterHelpers(unittest.TestCase):
     def test_deterministic_tar_gz_and_minio_key_and_storage_state(self) -> None:
@@ -790,6 +983,165 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         self.assertEqual(run_doc, {})
         self.assertFalse(any(len(c) >= 3 and c[2] == "drain" for c in calls))
         self.assertTrue((out_dir / "diagnostics" / "reason.txt").is_file())
+
+    def test_failed_stop_check_saves_load_and_resources_and_names_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            out_dir = tmp_dir / "out"
+            up_called = [False]
+            _StubSampler.instances.clear()
+
+            cfg = run_scale.RunnerConfig(
+                journey="smoke",
+                head=SAMPLE_HEAD,
+                out_dir=out_dir,
+                run_id="smoke-stop-check-fail",
+                put_lock_file=tmp_dir / "missing-lock",
+                lock_file=tmp_dir / "runner.lock",
+                skip_probes=True,
+                repo_root=repo,
+            )
+
+            def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                cmd = list(argv)
+                if "up" in cmd and "--wait" in cmd:
+                    up_called[0] = True
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                    return run_scale.CmdResult(
+                        0, "cid-backend\n" if up_called[0] else ""
+                    )
+                if "compose" in cmd and "ps" in cmd and "-q" in cmd:
+                    return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                if cmd[:3] == ["docker", "image", "inspect"]:
+                    return run_scale.CmdResult(0, "sha256:img-1\n")
+                if cmd[:2] == ["docker", "inspect"]:
+                    if "--format" in cmd and "{{json .Config.Env}}" in cmd:
+                        return run_scale.CmdResult(
+                            0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                        )
+                    return run_scale.CmdResult(0, "backend=sha256:backend1\n")
+                if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                    "seed-manifest.json"
+                ):
+                    pathlib.Path(cmd[-1]).write_text(
+                        json.dumps(
+                            {
+                                "org_ids": [SAMPLE_ORG_ID],
+                                "orgs": [{"organization_id": SAMPLE_ORG_ID}],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                    "storage-state.json"
+                ):
+                    pathlib.Path(cmd[-1]).write_text("{}", encoding="utf-8")
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "run"] and any("smoke.py" in a for a in cmd):
+                    work_mount = next(
+                        cmd[i + 1]
+                        for i, tok in enumerate(cmd)
+                        if tok == "-v" and cmd[i + 1].endswith(":/work:rw")
+                    )
+                    work_host = pathlib.Path(work_mount.rsplit(":/work:rw", 1)[0])
+                    (work_host / "load-handoff.json").write_text(
+                        json.dumps(
+                            {
+                                "journey": "smoke",
+                                "intentional_failures": 0,
+                                "failed_stop_checks": ["smoke_completed_job_required"],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    load_payload = {
+                        "schema": "scale-load/1",
+                        "journey": "smoke",
+                        "phases": {
+                            "hold": {
+                                "requests": [
+                                    {
+                                        "name": "smoke_harness_environments_list",
+                                        "class": "read",
+                                        "count": 100,
+                                        "p50_ms": 10.0,
+                                        "p95_ms": 20.0,
+                                        "p99_ms": 25.0,
+                                        "failures": {
+                                            "unexpected_5xx": 0,
+                                            "unexpected_429": 0,
+                                            "injected": 0,
+                                            "intentional_backpressure": 0,
+                                            "other": 0,
+                                        },
+                                    },
+                                    {
+                                        "name": "smoke_completed_job_required",
+                                        "class": "write",
+                                        "count": 1,
+                                        "p50_ms": 0.0,
+                                        "p95_ms": 0.0,
+                                        "p99_ms": 0.0,
+                                        "failures": {
+                                            "unexpected_5xx": 0,
+                                            "unexpected_429": 0,
+                                            "injected": 0,
+                                            "intentional_backpressure": 0,
+                                            "other": 1,
+                                        },
+                                    },
+                                ]
+                            }
+                        },
+                    }
+                    (out_dir / "load.json").write_text(
+                        json.dumps(load_payload), encoding="utf-8"
+                    )
+                    return run_scale.CmdResult(
+                        1,
+                        "",
+                        "scale_locust mandatory stop check failed (smoke): smoke_completed_job_required\n"
+                        "Authorization: Bearer secret-locust-token-12345\n",
+                    )
+                if "ps" in cmd and "-a" in cmd:
+                    return run_scale.CmdResult(0, "backend Up\n")
+                if "logs" in cmd:
+                    return run_scale.CmdResult(0, "tail logs\n")
+                return run_scale.CmdResult(0)
+
+            stderr_buf = io.StringIO()
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=fake_exec,
+                sampler_factory=_StubSampler,
+                install_signals=False,
+            )
+            with mock.patch("sys.stderr", stderr_buf):
+                rc = runner.run()
+
+            self.assertEqual(rc, 3)
+            self.assertFalse((out_dir / "run.json").exists())
+            self.assertTrue((out_dir / "load.json").is_file())
+            scale_inputs.validate_load(
+                json.loads((out_dir / "load.json").read_text(encoding="utf-8"))
+            )
+            self.assertTrue((out_dir / "resources.json").is_file())
+            scale_inputs.validate_resources(
+                json.loads((out_dir / "resources.json").read_text(encoding="utf-8"))
+            )
+            reason = (out_dir / "diagnostics" / "reason.txt").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("smoke_completed_job_required", reason)
+            self.assertIn("smoke_completed_job_required", stderr_buf.getvalue())
+            locust_err = (out_dir / "diagnostics" / "locust-stderr.txt").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("smoke_completed_job_required", locust_err)
+            self.assertNotIn("secret-locust-token-12345", locust_err)
 
     def test_preemption_writes_interrupted_75_skips_drain_and_tears_down(self) -> None:
         rc, calls, out_dir, run_doc = self._run_with_drain_behavior(

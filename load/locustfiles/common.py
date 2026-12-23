@@ -916,22 +916,32 @@ class MetricsCollector:
                 }
             return out
 
-    def to_handoff_dict(self) -> dict[str, Any]:
+    def to_handoff_dict(
+        self, *, failed_stop_checks: Sequence[str] = ()
+    ) -> dict[str, Any]:
         with self._lock:
-            return {
+            out: dict[str, Any] = {
                 "journey": self.journey,
                 "intentional_failures": self.intentional_failures,
                 "phases": self.schedule.phases_metadata(),
             }
+            if failed_stop_checks:
+                out["failed_stop_checks"] = [str(c) for c in failed_stop_checks]
+            return out
 
     def write_outputs(
         self,
         load_path: str | pathlib.Path,
         handoff_path: str | pathlib.Path | None = None,
+        *,
+        failed_stop_checks: Sequence[str] = (),
     ) -> None:
         _write_json_atomic(pathlib.Path(load_path), self.to_load_dict())
         if handoff_path is not None:
-            _write_json_atomic(pathlib.Path(handoff_path), self.to_handoff_dict())
+            _write_json_atomic(
+                pathlib.Path(handoff_path),
+                self.to_handoff_dict(failed_stop_checks=failed_stop_checks),
+            )
 
 
 def _write_json_atomic(path: pathlib.Path, payload: Mapping[str, Any]) -> None:
@@ -1198,6 +1208,17 @@ class JourneyRuntime:
 
         def _on_test_stop(environment: Any, **_kwargs: Any) -> None:
             failures = self.run_stop_checks()
+            load_out = os.getenv("SCALE_LOAD_OUT") or None
+            handoff_out = os.getenv("SCALE_HANDOFF_OUT") or None
+            if load_out:
+                self.collector.write_outputs(
+                    load_out, handoff_out, failed_stop_checks=failures
+                )
+            elif handoff_out and failures:
+                _write_json_atomic(
+                    pathlib.Path(handoff_out),
+                    self.collector.to_handoff_dict(failed_stop_checks=failures),
+                )
             if failures:
                 print(
                     f"scale_locust mandatory stop check failed ({self.journey}): {', '.join(failures)}",
@@ -1205,11 +1226,6 @@ class JourneyRuntime:
                 )
                 if environment is not None:
                     environment.process_exit_code = 1
-                return
-            load_out = os.getenv("SCALE_LOAD_OUT")
-            handoff_out = os.getenv("SCALE_HANDOFF_OUT")
-            if load_out:
-                self.collector.write_outputs(load_out, handoff_out)
 
         events.test_start.add_listener(_on_test_start)
         events.test_stop.add_listener(_on_test_stop)
