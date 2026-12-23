@@ -2425,6 +2425,34 @@ def test_compare_stats_on_own_datasets_returns_stats(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stat_type", "stats_reader", "row_ids_position"),
+    [("evaluation", "get_eval_stats", 3), ("run_prompt", "get_prompt_stats", 2)],
+)
+def test_compare_stats_without_matching_rows_cover_every_row(
+    auth_client,
+    compare_datasets,
+    compare_eval_metrics,
+    monkeypatch,
+    stat_type,
+    stats_reader,
+    row_ids_position,
+):
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+    Cell.objects.filter(dataset=other, column__name="input").update(value="beta")
+    stats = Mock(return_value={})
+    monkeypatch.setattr(f"model_hub.views.develop_dataset.{stats_reader}", stats)
+
+    response = _compare_stats(auth_client, base, [other], stat_type)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # An empty list would select no rows at all.
+    row_ids = [call.args[row_ids_position] for call in stats.call_args_list]
+    assert row_ids == [None, None]
+
+
+@pytest.mark.django_db
 def test_get_compare_evals_list_keeps_eval_when_dataset_has_duplicate_named_metric(
     auth_client, compare_datasets, compare_eval_metrics
 ):
