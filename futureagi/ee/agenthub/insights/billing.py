@@ -32,7 +32,7 @@ _EVENT_NAMESPACE = uuid.UUID("5d0f3c9e-7f3a-4c1e-9b6a-2e8d4a1f6c70")
 # the actual cost). For the built-in engine: what real chats took on average,
 # read whole with their tool calls, with a reply that quotes them and the
 # thinking before it, and classified 20 to a call. One as long as is ever sent
-# (24,000 characters) takes about twice the input.
+# (24,000 characters) takes two to three times the input, by its language.
 READ_TOKENS = (3_600, 1_100)
 CLASSIFY_TOKENS = (3_000, 800)
 CLASSIFY_BATCH = 20
@@ -78,8 +78,8 @@ def read_tokens(
     contract: str | None = None, unit: str | None = None, unit_chars=None
 ) -> tuple[int, int]:
     """Tokens reading one unit takes on ``contract``: a fixed figure for the
-    built-in engine and v1, what a chat of usual length takes (one of the
-    longest, about twice the input), the unit's size for v2."""
+    built-in engine and v1, what a chat of usual length takes
+    (``READ_TOKENS``: a long one takes more), the unit's size for v2."""
     from ee.agenthub.insights.agent import CONTRACT_V2
 
     if contract != CONTRACT_V2:
