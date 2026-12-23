@@ -431,13 +431,43 @@ export default function Findings({ summary, engine, renderActions }) {
   // In the hub the most severe come first; elsewhere, in the summary's order.
   const normalized = normalizeFindings(summary);
   const findings = inHub ? bySeverity(normalized) : normalized;
-  if (!findings.length)
+  if (!findings.length) {
+    const heldBackCount = Array.isArray(summary.unverified?.findings)
+      ? summary.unverified.findings.length
+      : 0;
+    const verificationRejected =
+      summary.status === "unverified" ||
+      summary.verification?.status === "failed" ||
+      heldBackCount > 0;
+    if (verificationRejected) {
+      const heldBackCopy =
+        heldBackCount > 0
+          ? ` (${heldBackCount} held back)`
+          : "";
+      return (
+        <Box component="section" aria-label="Findings">
+          <Stack
+            direction="row"
+            spacing={0.75}
+            alignItems="center"
+            sx={{ color: "status.warning.fg" }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={14} />
+            <Typography variant="body2" color="inherit">
+              The summary findings could not be verified{heldBackCopy}. The
+              categories below are complete.
+            </Typography>
+          </Stack>
+        </Box>
+      );
+    }
     return (
       <Typography variant="body2" color="text.secondary">
         The summary found nothing it could state with numbers from this run. The
         categories below are complete.
       </Typography>
     );
+  }
   // In the hub the verdict is read from where the run's engine records it,
   // as the Checks row in "How this report was made" reads it.
   const note = verificationNote(
