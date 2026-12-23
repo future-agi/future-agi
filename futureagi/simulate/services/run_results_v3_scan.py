@@ -95,6 +95,16 @@ ORDERINGS = {
     "started_at": "ce.started_at ASC, ce.id ASC",
 }
 
+# Terminal statuses are cached at the page/watermark layer in ``run_results_v3_page``;
+# incremental per-call MVCC polling applies only to active/live runs.
+_TERMINAL_EXECUTION_STATUSES = frozenset(
+    {
+        TestExecution.ExecutionStatus.COMPLETED,
+        TestExecution.ExecutionStatus.FAILED,
+        TestExecution.ExecutionStatus.CANCELLED,
+    }
+)
+
 
 class _Number(str):
     """A JSON number, kept as the text PostgreSQL printed."""
@@ -1453,7 +1463,7 @@ def scan_call_values(
     use_incremental = (
         call_ids is None
         and scoring
-        and execution.status != TestExecution.ExecutionStatus.COMPLETED
+        and execution.status not in _TERMINAL_EXECUTION_STATUSES
     )
     cache_key: str | None = None
     cached_payload: dict[str, Any] | None = None

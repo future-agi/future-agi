@@ -263,3 +263,25 @@ def test_incremental_scan_cache_errors_fail_open(organization, workspace, monkey
     )
     assert page["count"] == 2
     assert page["execution_rows_fresh"] is True
+
+
+@pytest.mark.parametrize(
+    "terminal_status",
+    [
+        TestExecution.ExecutionStatus.COMPLETED,
+        TestExecution.ExecutionStatus.FAILED,
+        TestExecution.ExecutionStatus.CANCELLED,
+    ],
+)
+def test_terminal_statuses_skip_incremental_scan_cache(
+    organization, workspace, terminal_status
+):
+    execution, _scenario, _calls = _make_running_execution(organization, workspace, 2)
+    execution.status = terminal_status
+    execution.save(update_fields=["status"])
+
+    with patch.object(scan_module.cache, "set") as cache_set:
+        rows = scan_call_values(execution, [])
+
+    assert len(rows) == 2
+    assert cache_set.call_count == 0
