@@ -37,6 +37,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+import structlog
+
+logger = structlog.get_logger(__name__)
+
 # Nothing a page shows was read longer ago than this.
 MAX_AGE_S = 900
 # A copy goes at this part of what its numbers have left, so a page's last
@@ -179,7 +183,7 @@ def mark_missed(what: str) -> None:
         if first is None:
             cache.set(key, now, MISSED_S)
     except Exception:  # noqa: BLE001 - nothing is kept in an outage anyway
-        pass
+        logger.warning("topics_miss_not_kept", exc_info=True)
     if first is None or now - first <= DEGRADED_CACHE_S:
         mark_degraded("missed")
 
@@ -192,7 +196,7 @@ def not_missed(what: str) -> None:
     try:
         cache.delete(f"{MISSED_PREFIX}:{what}")
     except Exception:  # noqa: BLE001 - it goes by itself after MISSED_S
-        pass
+        logger.warning("topics_miss_not_forgotten", exc_info=True)
 
 
 def mark_degraded(*reasons: str) -> None:
