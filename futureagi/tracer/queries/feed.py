@@ -34,7 +34,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, TruncDate
+from django.db.models.functions import Coalesce, Left, TruncDate
 from django.utils import timezone
 
 from tracer.models.observation_span import EvalLogger, EvalTargetType
@@ -600,6 +600,7 @@ def _row_from_cluster(
     latest_trace_id: str | None,
     modality: str = "text",
     voice_provider: str | None = None,
+    root_cause_preview: str | None = None,
 ) -> FeedListRow:
     """Build a FeedListRow from a TraceErrorGroup + pre-fetched batch data."""
     assignees: list[str] = []
@@ -639,12 +640,23 @@ def _row_from_cluster(
         trace_id=latest_trace_id,
         external_issue_url=cluster.external_issue_url,
         external_issue_id=cluster.external_issue_id,
+        root_cause_preview=root_cause_preview,
     )
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+_ROOT_CAUSE_PREVIEW_CHARS = 300
+
+
+def _root_cause_preview(head: str | None) -> str | None:
+    """List-row cause line: the start of the cached RCA synthesis, served
+    without URLs like ``rca.synthesis`` on the detail."""
+    text = " ".join((strict_text(head) or "").split())
+    return text or None
 
 
 _LIST_CLUSTER_FIELDS = (
@@ -734,7 +746,11 @@ def list_clusters(
         qs = qs.order_by(order, "id")
 
     total = qs.count()
-    clusters = list(qs.only(*_LIST_CLUSTER_FIELDS)[offset : offset + limit])
+    clusters = list(
+        qs.only(*_LIST_CLUSTER_FIELDS).annotate(
+            rca_preview_head=Left("rca_synthesis", _ROOT_CAUSE_PREVIEW_CHARS)
+        )[offset : offset + limit]
+    )
     if stages is not None:
         stages.page_selected(len(clusters))
         if clusters:
@@ -767,6 +783,9 @@ def list_clusters(
             latest_trace_id=latest_trace_map.get(str(c.pk)),
             modality="voice" if str(c.project_id) in voice_pids else "text",
             voice_provider=voice_providers.get(str(c.project_id)),
+            root_cause_preview=_root_cause_preview(
+                getattr(c, "rca_preview_head", None)
+            ),
         )
         for c in clusters
     ]
