@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 from ee.agenthub.insights import agent, billing, broker, llm, pipeline, report
+from ee.agenthub.insights import units as unit_texts
 from ee.agenthub.insights.tests.test_insights_core import unit
 
 PIN = "a" * 64
@@ -759,6 +760,20 @@ def finding(key="17", **fields):
         "evidence": [{"unit_key": key, "evidence_id": receipt(key), "quote": "edited"}],
         **fields,
     }
+
+
+def test_a_long_units_text_says_what_the_analyst_does_not_see():
+    """The analyst of a v1 report is given the text, less of it than the
+    reading was: the cut is said to be the analysis's own."""
+    whole = "User: List them all.\nAssistant: " + "one more, " * 2000 + "done."
+    item = report._unit_payload(unit(17), {"17": whole, "18": "User: hi"}, False)
+    (note,) = unit_texts.CUT_NOTE.findall(item["content"])
+    start, end = item["content"].split(f" {note} ")
+    assert whole.startswith(start) and whole.endswith(end)
+    assert note == unit_texts._cut_note(len(whole) - len(start) - len(end))
+    assert len(start) + len(end) <= report.UNIT_CONTENT_CHARS
+    short = report._unit_payload(unit(18), {"18": "User: hi"}, False)
+    assert short["content"] == "User: hi"
 
 
 class TestReportV2:

@@ -17,9 +17,10 @@ import numpy as np
 import pytest
 from django.utils import timezone
 
+from ee.agenthub.insights import units as insights_units
 from ee.agenthub.insights.llm import InsightModelError
 from ee.agenthub.insights.units import UnitText
-from ee.agenthub.topics import drain, read, summarise
+from ee.agenthub.topics import discover, drain, read, summarise
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.topics import (
@@ -344,8 +345,6 @@ def test_an_unknown_project_reads_nothing(db, world):
 def test_a_unit_with_no_text_is_skipped_with_its_reason_and_never_read(
     project, config, world, monkeypatch, gate_denied
 ):
-    from ee.agenthub.topics import discover
-
     world.gate_denied = gate_denied
     world.billing = Billing()
     world.unavailable = {"s2"}
@@ -612,6 +611,21 @@ def test_a_quote_is_placed_in_its_turn():
     assert drain._quotes({"evidence": [{"quote": "hi", "turn": 4}]}, TEXT) == [
         {"quote": "hi", "turn": 4}
     ]
+
+
+@pytest.mark.parametrize("load", [drain._load_units, discover.load_units])
+@pytest.mark.parametrize("unit", ["sessions", "traces"])
+def test_text_to_be_redacted_is_cut_clear_of_values(monkeypatch, load, unit):
+    asked = []
+
+    def loader(_project_id, _unit_ids, **options):
+        asked.append(options)
+        return {}
+
+    monkeypatch.setattr(insights_units, f"load_{unit}", loader)
+    for redact_pii in (True, False):
+        load("p1", unit, ["u1"], redact_pii=redact_pii)
+    assert asked == [{"clear_cuts": True}, {"clear_cuts": False}]
 
 
 def test_fact_fields_for_a_trace_and_a_session():

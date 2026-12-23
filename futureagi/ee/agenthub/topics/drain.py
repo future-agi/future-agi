@@ -136,11 +136,8 @@ def _billing():
 def _load_units(project_id: str, unit: str, unit_ids: list[str], redact_pii: bool):
     from ee.agenthub.insights import units
 
-    if unit == TRACES:
-        return units.load_traces(str(project_id), list(unit_ids))
-    return units.load_sessions(
-        str(project_id), list(unit_ids), clear_cuts=bool(redact_pii)
-    )
+    load = units.load_traces if unit == TRACES else units.load_sessions
+    return load(str(project_id), list(unit_ids), clear_cuts=bool(redact_pii))
 
 
 def _parse_time(value) -> datetime | None:

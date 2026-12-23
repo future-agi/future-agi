@@ -31,9 +31,10 @@ SOURCE = insights_billing.TOPICS_SOURCE
 CreditCheckUnavailable = insights_billing.CreditCheckUnavailable
 
 # Tokens one session read takes with the three built-in lenses, for
-# estimates (the charge is always the actual cost): a session clipped as
-# Insights clips it, and a reply under the summary's output budget.
-READ_TOKENS = (3_400, 900)
+# estimates (the charge is always the actual cost): what real chats took on
+# average, read whole, with the thinking before the reply. One as long as
+# Insights sends (``units.SESSION_CHARS``) takes about twice the input.
+READ_TOKENS = (3_600, 1_400)
 # A reading model's tier, and how much more it writes than the fast one.
 READING_MODELS = {
     "fast": (FAST, 1.0),

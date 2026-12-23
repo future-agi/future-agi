@@ -580,7 +580,7 @@ class TestText:
         step = {
             "observation_type": "tool",
             "name": "send_payment",
-            "input": f'{{"to": "{value}"}}',
+            "input": f'{{"to": "{value}", "memo": "{"rent " * 40}"}}',
             "output": "sent",
         }
         line = _step_line(step, chars)
@@ -591,7 +591,11 @@ class TestText:
 
         prompt = calls[0]["user"]
         assert value[:4] not in prompt
-        assert 'Tool send_payment {"to": <REDACTED>… -> sent' in prompt
+        left_out = len(step["input"]) - chars
+        assert (
+            f'Tool send_payment {{"to": <REDACTED> [{left_out} characters left out '
+            "by this analysis] -> sent"
+        ) in prompt
 
     @pytest.mark.parametrize(
         ("line", "masked"),
@@ -605,6 +609,21 @@ class TestText:
             (
                 "Step check_v2 (llm) -> ERROR 502…",
                 "Step check_v2 (llm) -> ERROR <REDACTED>…",
+            ),
+            # A message cut in its middle: what is left on either side.
+            (
+                "User: Pay 4111 11 [90 characters left out by this analysis] "
+                "1111 thanks",
+                "User: Pay <REDACTED> [90 characters left out by this analysis] "
+                "<REDACTED> thanks",
+            ),
+            (
+                "User: Hello [90 characters left out by this analysis] and bye.",
+                "User: Hello [90 characters left out by this analysis] and bye.",
+            ),
+            (
+                'Tool pay {"to": [90 characters left out by this analysis] -> 4417',
+                'Tool pay {"to": [90 characters left out by this analysis] -> 4417',
             ),
             # Who speaks, a step's name, capitals alone, a word with no value
             # in it and the engine's notes are kept.
@@ -772,8 +791,9 @@ class TestText:
 
     def test_long_text_is_clipped_at_a_line_with_the_cut_marked(self, monkeypatch):
         calls = _stub(monkeypatch, REPLY)
-        # 90 lines of 100 characters, then the line after character 9,000.
-        content = ("y" * 99 + "\n") * 90 + "PAST THE CLIP\n" + "z" * 500
+        # Lines of 100 characters up to the budget, then the line after it.
+        lines = summarise.SESSION_CHARS // 100
+        content = ("y" * 99 + "\n") * lines + "PAST THE CLIP\n" + "z" * 500
 
         summarise.summarise(content, LENSES)
 
@@ -788,7 +808,7 @@ class TestText:
     def test_the_notes_marking_what_was_left_out_fit_on_top(self, monkeypatch):
         calls = _stub(monkeypatch, REPLY)
         note = "[… 3 turns omitted …]"
-        own = ("y" * 99 + "\n") * 89 + "y" * 100
+        own = ("y" * 99 + "\n") * (summarise.SESSION_CHARS // 100 - 1) + "y" * 100
         content = f"{own[:4000]}\n{note}\n{own[4002:]}"
         assert len(content) - len(note) == summarise.SESSION_CHARS
 

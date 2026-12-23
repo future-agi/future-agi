@@ -48,7 +48,9 @@ BUCKET_OUTCOMES = {
 }
 BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
 
-TEXT_CHARS = 4000
+# As long as the loaders make a whole conversation (``units.SESSION_CHARS``), so
+# a message is shown whole, or with the loaders' own note where it was cut.
+TEXT_CHARS = 24000
 CHIP_CHARS = 60
 UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"
 

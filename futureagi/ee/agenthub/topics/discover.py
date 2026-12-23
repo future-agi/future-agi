@@ -105,13 +105,10 @@ def resolve_unit(project_id, unit: str | None) -> str:
 
 
 def load_units(project_id: str, unit: str, unit_ids, *, redact_pii: bool = False):
-    """{unit id: UnitText} for sessions or traces. Session text to be
-    redacted is cut clear of the values redaction replaces."""
-    if unit == TRACES:
-        return units.load_traces(str(project_id), list(unit_ids))
-    return units.load_sessions(
-        str(project_id), list(unit_ids), clear_cuts=bool(redact_pii)
-    )
+    """{unit id: UnitText} for sessions or traces. Text to be redacted is cut
+    clear of the values redaction replaces."""
+    load = units.load_traces if unit == TRACES else units.load_sessions
+    return load(str(project_id), list(unit_ids), clear_cuts=bool(redact_pii))
 
 
 def _serving_vectors(texts: list[str]):

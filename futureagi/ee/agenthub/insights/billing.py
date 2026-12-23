@@ -29,10 +29,11 @@ TOPICS_SOURCE = "topics"
 _EVENT_NAMESPACE = uuid.UUID("5d0f3c9e-7f3a-4c1e-9b6a-2e8d4a1f6c70")
 
 # Tokens each step sends and gets back, for estimates (the charge is always
-# the actual cost). Upper-end figures for the built-in engine: a session or a
-# user is read whole with its tool calls, up to 9,000 characters, with a reply
-# that quotes it, and classified 20 to a call.
-READ_TOKENS = (3_600, 600)
+# the actual cost). For the built-in engine: what real chats took on average,
+# read whole with their tool calls, with a reply that quotes them and the
+# thinking before it, and classified 20 to a call. One as long as is ever sent
+# (24,000 characters) takes about twice the input.
+READ_TOKENS = (3_600, 1_100)
 CLASSIFY_TOKENS = (3_000, 800)
 CLASSIFY_BATCH = 20
 REPORT_TOKENS = (30_000, 6_000)
@@ -62,7 +63,7 @@ AGENT_ASK_TOKENS = (58_000, 4_700)
 # The insights-agent/v2 reader reads a unit's whole span graph with tools over
 # a few turns, each sending again what was read so far, inside its budgets
 # (characters read plus the graph's structure shown). So a unit costs about
-# its rendered size, up to those budgets, not a fixed 9,000 characters; one
+# its rendered size, up to those budgets, not a fixed figure; one
 # small enough is read whole in a single call. A typical unit's rendered
 # size: measured on the project's last report when there is one, else these.
 V2_UNIT_CHARS = {"traces": 24_000, "sessions": 60_000, "users": 120_000}

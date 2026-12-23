@@ -109,8 +109,16 @@ def test_trace_text_without_a_marker_is_turn_one():
 
 
 def test_messages_are_clipped():
-    turns = transcript.parse_turns("User: " + "x" * 5000)
+    turns = transcript.parse_turns("User: " + "x" * (transcript.TEXT_CHARS + 1000))
     assert len(turns[0]["text"]) == transcript.TEXT_CHARS
+
+
+def test_a_message_the_loaders_kept_whole_is_shown_whole():
+    units = pytest.importorskip("ee.agenthub.insights.units")
+    reply = "The answer goes on. " * 1000
+    assert len(reply) < units.SESSION_CHARS <= transcript.TEXT_CHARS
+    turns = transcript.parse_turns(f"User: Explain it.\nAssistant: {reply}")
+    assert turns[1]["text"] == reply.strip()
 
 
 def test_timeline_statuses():

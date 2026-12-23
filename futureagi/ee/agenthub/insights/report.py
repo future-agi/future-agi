@@ -39,6 +39,7 @@ from ee.agenthub.insights.summary import (
     verified,
     write_summary,
 )
+from ee.agenthub.insights.units import shortened
 
 logger = structlog.get_logger(__name__)
 
@@ -128,7 +129,7 @@ def _unit_payload(unit: dict, contents: dict[str, str], v2: bool) -> dict:
     item["evidence"] = [
         {"evidence_id": e.get("evidence_id"), "quote": e.get("quote")} for e in evidence
     ]
-    item["content"] = contents.get(unit["key"], "")[:UNIT_CONTENT_CHARS]
+    item["content"] = shortened(contents.get(unit["key"], ""), UNIT_CONTENT_CHARS)
     return item
 
 

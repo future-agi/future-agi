@@ -24,7 +24,7 @@ import re
 
 from ee.agenthub.insights import facets, units
 from ee.agenthub.insights.llm import FAST, THINKING_TOKENS, Spend, chat_json
-from ee.agenthub.insights.units import NOTE, SESSION_CHARS
+from ee.agenthub.insights.units import CUT_NOTE, NOTE, SESSION_CHARS
 
 # The built-in lenses, by Topics id, and the Insights lens each one asks.
 BUILT_IN = {"want": "usage", "short": "failures", "feel": "experience"}
@@ -353,29 +353,60 @@ def _value_part(word: str) -> bool:
     return bool(core) and (not core.isalpha() or capitals)
 
 
+def _holds_value(words: list[str]) -> bool:
+    return any(re.search(r"[\d@]|\w[._+]\w", word) for word in words)
+
+
+def _end_masked(text: str) -> str:
+    """``text``, which a cut ends, with the part of a value it ends in as
+    CUT_VALUE."""
+    line = text.rfind("\n") + 1
+    prefix = units._SPEAKS.match(text, line) or units._CALL.match(text, line)
+    start = prefix.end() if prefix else line
+    # A field cut just after a space ends in one.
+    words = text[start:].rstrip(" ").split(" ")
+    keep = len(words)
+    while keep and _value_part(words[keep - 1]):
+        keep -= 1
+    if not _holds_value(words[keep:]):
+        return text
+    return text[:start] + " ".join([*words[:keep], CUT_VALUE])
+
+
+def _start_masked(text: str) -> str:
+    """``text``, the rest of a message after a cut, with the part of a value
+    it starts in as CUT_VALUE. What a call returned is no rest of anything."""
+    line, end, below = text.partition("\n")
+    words = line.lstrip(" ").split(" ")
+    if words[0] == "->":
+        return text
+    past = 0
+    while past < len(words) and _value_part(words[past]):
+        past += 1
+    if not _holds_value(words[:past]):
+        return text
+    return " ".join(["", CUT_VALUE, *words[past:]]) + end + below
+
+
 def _cut_values_masked(text: str) -> str:
-    """``text`` with the words just before each "…" that may be part of a
-    value (``_value_part``) as CUT_VALUE when one of them holds a digit, "@"
-    or a mark joining two parts ("jane.doe"): what a field cut short
-    (``units._clip``) kept of a card number, a phone number, an email or an
+    """``text`` with the words just before each cut, and those just after one
+    in a message, that may be part of a value (``_value_part``) as CUT_VALUE
+    when one of them holds a digit, "@" or a mark joining two parts
+    ("jane.doe"): what a cut (``units._message``, ``units._field``,
+    ``units._clip``) kept of a card number, a phone number, an email or an
     IBAN is too little of it for redaction to recognise. Who speaks, a
     step's name, the arrow, "ERROR" and the engine's notes are kept."""
-    pieces, at = [], 0
-    for mark in re.finditer("…", text):
-        head = text[at : mark.start()]
-        line = head.rfind("\n") + 1
-        prefix = units._SPEAKS.match(head, line) or units._CALL.match(head, line)
-        start = prefix.end() if prefix else line
-        # A field cut just after a space ends in " …".
-        words = head[start:].rstrip(" ").split(" ")
-        keep = len(words)
-        while keep and _value_part(words[keep - 1]):
-            keep -= 1
-        if any(re.search(r"[\d@]|\w[._+]\w", word) for word in words[keep:]):
-            head = head[:start] + " ".join([*words[:keep], CUT_VALUE])
-        pieces.append(f"{head}…")
+    pieces, at, noted = [], 0, False
+    for mark in re.finditer(f"…|{CUT_NOTE.pattern}", text):
+        kept = text[at : mark.start()]
+        kept = _start_masked(kept) if noted else kept
+        noted = mark.group() != "…"
+        masked = _end_masked(kept)
+        # A note stands apart from the words around it.
+        gap = " " if noted and masked != kept else ""
+        pieces.append(f"{masked}{gap}{mark.group()}")
         at = mark.end()
-    pieces.append(text[at:])
+    pieces.append(_start_masked(text[at:]) if noted else text[at:])
     return "".join(pieces)
 
 

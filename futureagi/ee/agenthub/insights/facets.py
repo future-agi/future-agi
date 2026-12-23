@@ -8,7 +8,8 @@ one that isn't in it is dropped, and a failure stands only on a quote that
 shows it. Where the agent used tools, or the text couldn't show everything (an
 image, a turn left out, steps not read), a claim that it made something up
 stands only on the tool result that contradicts it, since its source may only
-be out of sight."""
+be out of sight. A message this analysis cut is never judged for what it left
+out."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import re
 from dataclasses import dataclass
 
 from ee.agenthub.insights.llm import FAST, THINKING_TOKENS, Spend, chat_json
-from ee.agenthub.insights.units import NOTE
+from ee.agenthub.insights.units import CUT_NOTE, NOTE
 
 OUTCOMES = (
     "resolved",
@@ -139,8 +140,14 @@ def _system(unit: str, agent_description: str) -> str:
         "lines below it, what it returned ('-> ERROR' when the call failed); a "
         "'Step' line is another step that failed. Check what "
         "the agent told the user against what its tools returned. Bracketed "
-        "notes such as [image attached: not visible to this analysis] or "
-        "[… 4 turns omitted …] mark what you cannot see. "
+        "notes such as [image attached: not visible to this analysis], "
+        "[… 4 turns omitted …] or [850 characters left out by this analysis] "
+        "mark what this analysis left out or could not see. The user and the "
+        "agent had all of it, so a note never means that the agent stopped, "
+        "was cut off, skipped something or gave too little: don't judge, count "
+        "or mention what is behind one. Your own count of words, characters or "
+        "many items is often off, so give none: say 'far shorter than the 2,000 "
+        "words asked for', with only the numbers the content states. "
         "A statement whose source you cannot see "
         "is not a failure: it may come from an image, a turn left out or a step "
         "that was not traced, so 'unverified', 'no source' or 'without a "
@@ -379,6 +386,59 @@ def _not_counted(facets: dict, reason: str) -> None:
     )
 
 
+# A failure worded as a message being too little: stopping early, leaving
+# something out, giving fewer than asked. Only a message shown whole can show
+# that.
+_TOO_LITTLE = re.compile(
+    r"\b(?:truncat\w*|cut(?:s|ting)?[- ]?(?:off|short|it off|it short)"
+    r"|incomplet\w*|unfinished|partial\w*|abrupt\w*|partway"
+    r"|mid[- ]?(?:sentence|word|line|list|code|step|way|answer|thought)"
+    r"|(?:stop|end|broke|breaks?)\w* (?:off|before|short|early|in the middle|at)"
+    r"|omit\w*|omission|left out|leav\w+ out|missing|miss(?:es|ed)|skip\w*"
+    r"|fewer|short of|too short|shorter|without (?:the|any|a) (?:rest|remaining)"
+    r"|(?:only|just) (?:\w+ ){0,3}(?:\d+|one|two|three|four|five|six|seven"
+    r"|eight|nine|ten|part|half|some)\b"
+    r"|\d+ (?:out )?of (?:\w+ ){0,3}\d+)"
+    r"|(?:\bnever|\bnot|n't) (?:\w+ )?(?:finish|complet|includ|cover|reach"
+    r"|provid|deliver|suppl|contain|give|gave|list|writ|explain|answer|address"
+    r"|mention|show|describ)",
+    re.IGNORECASE,
+)
+
+
+# The part of a failure's sentence that says what the user had asked for and not
+# what went wrong: '... when the user asked for only one line'. It ends with its
+# clause: what follows may say what went wrong again.
+_ASKED = re.compile(r"\bwhen (?:the )?(?:user|customer|asked)\b[^,;.]*", re.IGNORECASE)
+
+
+def _line_at(content: str, offset: int) -> str:
+    end = content.find("\n", offset)
+    return content[content.rfind("\n", 0, offset) + 1 : end if end >= 0 else None]
+
+
+def _judges_unseen(facets: dict, content: str, showing: list[dict]) -> bool:
+    """Whether the failure says a message held too little when this analysis
+    itself left part of that message out: the agent's messages its quotes come
+    from, or, with none quoted, any the agent sent."""
+    went_wrong = [
+        _ASKED.sub("", facets[key]) for key in ("lens_answer", "failure_mode")
+    ]
+    if not any(_TOO_LITTLE.search(words) for words in went_wrong):
+        return False
+    quoted = [
+        _line_at(content, e["start"])
+        for e in showing
+        if _speaker(content, e["start"]) == "agent"
+    ]
+    if quoted:
+        return all(CUT_NOTE.search(line) for line in quoted)
+    return any(
+        CUT_NOTE.search(line) and _speaker(line, 0) == "agent"
+        for line in content.split("\n")
+    )
+
+
 def backed(facets: dict, raw: dict, content: str, key: str) -> dict:
     """The reading with only the quotes that occur in ``content`` (the
     engine's own notes are not quotes), and a failure only where they back
@@ -387,7 +447,8 @@ def backed(facets: dict, raw: dict, content: str, key: str) -> dict:
     (``_contradicted``). A failure
     that isn't backed is not counted; ``unbacked_failure`` says why
     (``unsupported``: the reading itself said only the source wasn't shown,
-    ``no_quote``, ``no_contradiction``)."""
+    ``no_quote``, ``no_contradiction``, ``not_seen_whole``: it says a message
+    held too little that this analysis itself had cut)."""
     from ee.agenthub.insights.agent import verified_evidence
 
     items = raw.get("evidence") if isinstance(raw.get("evidence"), list) else []
@@ -408,6 +469,8 @@ def backed(facets: dict, raw: dict, content: str, key: str) -> dict:
             reason = "no_quote"
         elif not _contradicted(basis, claim, content, showing):
             reason = "no_contradiction"
+        elif _judges_unseen(facets, content, showing):
+            reason = "not_seen_whole"
     facets["failure_basis"] = (
         basis if facets["failure_present"] and basis in FAILURE_BASES else "none"
     )

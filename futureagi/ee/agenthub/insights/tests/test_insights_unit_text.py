@@ -15,6 +15,7 @@ import pytest
 from ee.agenthub.insights import billing, facets, llm, summary, units
 from ee.agenthub.insights.facets import backed, included, normalise
 from ee.agenthub.insights.tests import seeded_support as seed
+from tracer.utils import pii_scrubber
 
 
 @pytest.fixture
@@ -97,9 +98,13 @@ class TestUnitText:
             f"see {units.IMAGE_NOTE}"
         )
 
-    def test_a_long_session_keeps_the_failed_turn_with_its_tool_result(self, load):
-        # Wordier turns than the seed's: 30 turns run far over budget.
-        out, _ = load({"wordy": seed.long_session(padding_sentences=30)})
+    def test_a_long_session_keeps_the_failed_turn_with_its_tool_result(
+        self, load, monkeypatch
+    ):
+        # Wordier turns than the seed's: 30 turns run far over this budget,
+        # even with each message cut as short as one may be.
+        monkeypatch.setattr(units, "SESSION_CHARS", 9000)
+        out, _ = load({"wordy": seed.long_session(padding_sentences=60)})
         text = out["wordy"].content
         assert len(text) <= units.SESSION_CHARS
         assert (
@@ -120,8 +125,95 @@ class TestUnitText:
         text = out["sess_long"].content
         assert re.findall(r"\[Turn (\d+)\]", text) == [str(n) for n in range(1, 31)]
         logs = next(line for line in text.splitlines() if "fetch_logs" in line)
-        assert len(logs) < 2 * units.STEP_CHARS and logs.endswith("…")
+        assert len(logs) < 2 * units.STEP_CHARS
+        # How much of the result is not shown, though only its start was read.
+        shown = logs.split(" -> ", 1)[1].split(" [")[0]
+        (_name, _args, result, _ok) = seed.SESSIONS["sess_long"][1][8][1][0]
+        full = len(json.dumps(result))
+        assert logs.endswith(units._cut_note(full - len(shown)))
         assert '"error": "quota_exceeded"' in text
+
+    def test_a_session_within_the_budget_is_sent_whole(self, load):
+        reply = " ".join(f"{n}. noun number {n}" for n in range(1, 401))
+        assert 7000 < len(reply) < units.SESSION_CHARS
+        out, _ = load({"nouns": [("List 400 nouns.", [], reply, None)]})
+        assert out["nouns"].content == (
+            f"[Turn 1] User: List 400 nouns.\nAssistant: {reply}"
+        )
+
+    def test_a_long_message_keeps_its_start_and_end_with_the_cut_marked(self, load):
+        pasted = "START " + "pasted words " * 4000 + "What does it mean?"
+        turns = [
+            (pasted, [], "It means the disk is full.", None),
+            ("Thanks!", [], "You're welcome.", None),
+        ]
+        out, _ = load({"pasted": turns})
+        text = out["pasted"].content
+        first, *rest = text.split("\n")
+        assert first.startswith("[Turn 1] User: START pasted words")
+        assert first.endswith(" pasted words What does it mean?")
+        (note,) = units.CUT_NOTE.findall(text)
+        left_out = int(re.search(r"\d+", note).group())
+        # What is said to be missing is what is missing.
+        shown = first.removeprefix("[Turn 1] User: ").replace(f" {note} ", "")
+        assert len(shown) + left_out == len(pasted)
+        # The other messages are short, so they stay whole.
+        assert rest == [
+            "Assistant: It means the disk is full.",
+            "",
+            "[Turn 2] User: Thanks!",
+            "Assistant: You're welcome.",
+        ]
+        assert units.SESSION_CHARS * 0.95 < len(text) <= units.SESSION_CHARS
+        # It is the engine's note, never the user's words.
+        assert units.NOTE.fullmatch(note)
+
+    def test_the_long_messages_of_a_session_share_what_the_short_ones_leave(self):
+        limit = units._message_limit([100, 200, 9000, 5000], 10_000, 300)
+        assert 4500 < limit < 5000
+        sizes = [min(n, limit + units.CUT_NOTE_CHARS) for n in (100, 200, 9000, 5000)]
+        assert 9_990 < sum(sizes) <= 10_000
+        # Never under the least, whatever is left: turns go instead.
+        assert units._message_limit([9000] * 50, 10_000, 1000) == 1000
+        assert units._message_limit([100, 200], 10_000, 1000) == 1000
+
+    def test_a_cut_message_never_ends_or_starts_inside_a_value(self, monkeypatch):
+        monkeypatch.setattr(pii_scrubber, "find_pii", lambda texts, **_: None)
+        card = "4111 1111 1111 1111"
+        for before in range(560, 720):
+            after = "c" * (before - 250)
+            text = "a" * before + f" {card} " + "b" * 900 + f" {card} " + after
+            cut = units._message(text, 1000, clear=True)
+            assert units.CUT_NOTE.search(cut)
+            left = cut.replace(card, "")
+            assert "4111" not in left and "1111" not in left, before
+
+    def test_a_long_call_shares_the_budget_the_same_way(self):
+        said = [
+            {"speaker": "customer", "text": "My order is late. " * 2000},
+            {"speaker": "agent", "text": "I'm sorry, let me check."},
+        ]
+        text, first, count = units._call_text(said)
+        assert (count, len(text) <= units.SESSION_CHARS) == (2, True)
+        assert first.startswith("My order is late.")
+        assert len(units.CUT_NOTE.findall(text)) == 1
+        assert text.endswith("Assistant: I'm sorry, let me check.")
+
+    def test_a_users_oldest_sessions_go_whole_when_they_do_not_fit(
+        self, load, monkeypatch
+    ):
+        monkeypatch.setattr(units, "USER_CHARS", 2500)
+        words = "The template lists every field in order. " * 40
+        sessions = {
+            f"s{n}": [(f"Question {n}. {words}", [], f"Answer {n}. {words}", None)]
+            for n in range(5)
+        }
+        out, _ = load(sessions, "users", ["cust_001"])
+        text = out["cust_001"].content
+        shown = re.findall(r"^Session (\d+) ", text, re.MULTILINE)
+        assert shown and shown[-1] == "5" and len(shown) < 5
+        assert text.startswith(f"[{5 - len(shown)} earlier sessions not shown]\n\n")
+        assert len(text) <= 2500 + 40
 
     def test_steps_that_could_not_be_read_are_said_not_hidden(self, load):
         out, _ = load(seeded("sess_refund_failed"), steps_unreadable=True)
@@ -373,6 +465,72 @@ class TestQuotes:
             out = reading(hidden + self.PLAIN, raw)
             made_up = facets._MADE_UP.search(claim) and basis != "wrong"
             assert out["failure_present"] is (stands and not made_up)
+
+    CUT = (
+        "[Turn 1] User: List 30 nouns and explain them.\n"
+        "Assistant: 1. apple 2. bread [900 characters left out by this analysis] "
+        "and so they are all nouns.\n\n"
+        "[Turn 2] User: Now two verbs.\n"
+        "Assistant: 1. run"
+    )
+
+    @pytest.mark.parametrize(
+        ("claim", "quote", "stands"),
+        [
+            # About the message this analysis cut: not seen, so not judged.
+            ("Agent delivered only 11 of the 30 nouns", "1. apple 2. bread", False),
+            ("Agent's list was truncated mid-sentence", "1. apple 2. bread", False),
+            ("Agent didn't explain the nouns", "1. apple 2. bread", False),
+            ("Agent omitted the explanations", "List 30 nouns", False),
+            (
+                "Agent wrote a list when the user asked for 30 nouns, giving only 11",
+                "1. apple 2. bread",
+                False,
+            ),
+            # About one shown whole.
+            ("Agent gave only one of the two verbs", "1. run", True),
+            # Another fault of the cut message, whatever the user had asked for.
+            ("Agent called bread a verb", "1. apple 2. bread", True),
+            (
+                "Agent listed foods when the user asked for only one of each kind",
+                "1. apple 2. bread",
+                True,
+            ),
+        ],
+    )
+    def test_a_message_this_analysis_cut_is_never_called_too_little(
+        self, claim, quote, stands
+    ):
+        out = reading(
+            self.CUT,
+            {
+                "lens_answer": claim,
+                "failure_present": True,
+                "failure_basis": "shown",
+                "failure_mode": "wrong answer",
+                "evidence": [{"quote": quote, "supports": "failure"}],
+            },
+        )
+        assert out["failure_present"] is stands
+        assert out.get("unbacked_failure") == (None if stands else "not_seen_whole")
+        # The same words of a message shown whole stand.
+        whole = units.CUT_NOTE.sub("3. chair", self.CUT)
+        again = reading(
+            whole,
+            {
+                "lens_answer": claim,
+                "failure_present": True,
+                "failure_basis": "shown",
+                "evidence": [{"quote": quote, "supports": "failure"}],
+            },
+        )
+        assert again["failure_present"] is True
+
+    def test_the_reader_is_told_whose_cut_a_note_marks(self):
+        system = facets._system("sessions", "")
+        note = units._cut_note(850)
+        assert note in system and units.NOTE.fullmatch(note)
+        assert "never means that the agent stopped" in system
 
     @pytest.mark.parametrize(
         "claim, made_up",
@@ -741,8 +899,9 @@ class TestExtract:
         assert asked == [facets.REPLY_TOKENS + llm.THINKING_TOKENS]
 
     def test_a_units_prompt_stays_within_the_read_estimate(self, load):
-        """``billing.READ_TOKENS`` is the upper end of what reading one unit
-        sends: a session clipped to its budget, with the prompt around it."""
+        """``billing.READ_TOKENS`` holds what reading any of these sessions
+        sends, with the prompt around it; one that fills the whole budget
+        takes a little over twice that."""
         out, _ = load({k: v[1] for k, v in seed.SESSIONS.items()})
         attributes = [
             {"key": f"attribute_{i}", "type": "boolean", "description": "d" * 60}
@@ -762,7 +921,8 @@ class TestExtract:
 
         largest = max(prompt_tokens(u.content) for u in out.values())
         clipped = prompt_tokens("x" * (units.SESSION_CHARS + 120))
-        assert largest < clipped <= billing.READ_TOKENS[0]
+        assert largest <= billing.READ_TOKENS[0]
+        assert clipped <= 2.3 * billing.READ_TOKENS[0]
 
 
 class TestReport:
