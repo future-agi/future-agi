@@ -2795,6 +2795,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. A Docker install's gateway reads `BASE_URL` from the same `.env` as the API, so an install whose `BASE_URL` is a LAN address needs nothing more. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, every `127.x.x.x` address and `::1` count as the same host."
 
     [[part.section.row]]
+    keys = ["AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` (or `1`, `yes`, `on`) sends evaluations, Run Prompt columns, experiments and the prompt playground that run on an organization's own provider key through that organization's AI Gateway. Its gateway budgets, rate limits and guardrails then apply to them and can refuse them, their cost counts toward its gateway budgets, they appear in its request logs, and the gateway's time limits (60 seconds with the shipped configuration) cut off a slower call, which is then sent again directly to the provider. Off, these calls go straight to the provider. Credentials with several fields and custom models always go direct. Set it on the API and every worker. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["FALCON_MCP_ALLOW_PRIVATE_URLS"]
     default = "`false`"
     setups = ["S", "D"]

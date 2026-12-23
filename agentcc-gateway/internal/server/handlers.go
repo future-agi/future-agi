@@ -33,9 +33,6 @@ import (
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
-	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
-	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
-	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/routing/affinity"
@@ -1638,12 +1635,6 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	// After the managed allowlist, so a managed request keeps its
-	// unsupported_field_for_managed refusal naming n.
-	if req.N != nil && *req.N > 1 && h.providerRejectsMultipleChoices(rc, provider) {
-		h.failChat(w, rc, h.routeRefusal(ctx, rc, errMultipleChoicesUnsupported(rc.Provider)))
-		return
-	}
 	if apiErr := capbudget.QualifyCapChat(rc, h.Deps().Prices, int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -2308,50 +2299,4 @@ func NotImplemented(w http.ResponseWriter, r *http.Request) {
 		Code:    "not_implemented",
 		Message: "This endpoint is not available in this release",
 	})
-}
-
-// multipleChoicesHosts are the base_url hosts of OpenAI-format upstreams
-// known to ignore or reject chat completions n > 1.
-var multipleChoicesHosts = []string{"openrouter.ai", "api.groq.com", "api.deepseek.com", "api.perplexity.ai"}
-
-// multipleChoicesTypes are the provider types (config `type`) of those
-// upstreams, for one whose base_url points elsewhere (a proxy or a test).
-var multipleChoicesTypes = map[string]bool{"openrouter": true, "groq": true, "deepseek": true, "perplexity": true}
-
-// providerRejectsMultipleChoices reports whether the routed provider is known
-// to ignore chat completions n > 1 and return a single choice. It decides by
-// the provider's adapter, type and upstream host, never by the name the
-// provider was configured under.
-func (h *Handlers) providerRejectsMultipleChoices(rc *models.RequestContext, provider providers.Provider) bool {
-	switch provider.(type) {
-	case *anthropic.Provider, *bedrock.Provider, *cohere.Provider:
-		return true
-	}
-	if o, ok := provider.(interface{ UsesOpenRouter() bool }); ok && o.UsesOpenRouter() {
-		return true
-	}
-	if h.registry != nil && h.openRouterTarget(rc, provider) {
-		return true
-	}
-	if t, ok := provider.(interface{ ConfiguredType() string }); ok &&
-		multipleChoicesTypes[strings.ToLower(strings.TrimSpace(t.ConfiguredType()))] {
-		return true
-	}
-	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
-		host := strings.ToLower(hoster.BaseURLHost())
-		for _, known := range multipleChoicesHosts {
-			if host == known || strings.HasSuffix(host, "."+known) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// errMultipleChoicesUnsupported is the 400 for n > 1 on such a provider.
-func errMultipleChoicesUnsupported(providerID string) *models.APIError {
-	apiErr := models.ErrBadRequest("unsupported_parameter", fmt.Sprintf("provider %q does not support n > 1", providerID))
-	param := "n"
-	apiErr.Param = &param
-	return apiErr
 }

@@ -1,7 +1,9 @@
 """Org-bound platform gateway key management and BYOK gateway routing helpers.
 
 Platform calls that run on an organization's own provider key (Run prompt,
-eval judges, experiments, Prompt Playground) authenticate to the AI Gateway
+eval judges, experiments, Prompt Playground) go straight to the provider. An
+operator can send them through the organization's AI Gateway instead with
+``AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED``. They then authenticate to the gateway
 with an org-bound platform key provisioned via ``auth_bridge.provision_key``.
 Each organization gets at most one active platform key, stored with a
 Fernet-encrypted raw key and an HMAC-bound ``auth_platform_byok`` marker so:
@@ -171,6 +173,17 @@ def get_or_provision_org_platform_key(
     return api_key, raw_key
 
 
+def byok_gateway_routing_enabled() -> bool:
+    """Whether the operator sends own-key platform calls through the gateway.
+
+    Off unless set: the organization's gateway budgets, rate limits, guardrails
+    and time limits are set for its application traffic, and would refuse or cut
+    off evaluations and prompt runs.
+    """
+    value = os.environ.get("AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED", "")
+    return value.strip().lower() in ("true", "1", "yes", "on")
+
+
 def _is_gateway_configured() -> bool:
     """Return True when the AI Gateway is configured in this environment.
 
@@ -216,7 +229,12 @@ def get_org_gateway_client(
     async_client: bool = False,
     timeout: float = 120.0,
 ) -> tuple[Any, AgentccAPIKey] | None:
-    """Build an OpenAI SDK client bound to the org's platform gateway key."""
+    """Build an OpenAI SDK client bound to the org's platform gateway key.
+
+    None tells the caller to call the provider directly.
+    """
+    if not byok_gateway_routing_enabled():
+        return None
     base_url = _gateway_v1_base_url()
     if not base_url:
         return None

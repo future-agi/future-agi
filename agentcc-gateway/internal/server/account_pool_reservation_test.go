@@ -16,6 +16,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
@@ -310,6 +311,8 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 	}, false)
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
+	// Refuses the request after routing selected the account, before dispatch.
+	srv.handlers.engine = pipeline.NewEngine(refusingCredits{})
 
 	_, key := srv.keyStore.Create("refusal-member", "alice", nil, nil, map[string]string{
 		"org_id":  "org-refusal",
@@ -331,13 +334,13 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
-		strings.NewReader(`{"model":"llama-3.3-70b","n":2,"max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
+		strings.NewReader(`{"model":"llama-3.3-70b","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unsupported_parameter") {
-		t.Fatalf("expected the n > 1 refusal, got %d; body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusPaymentRequired || !strings.Contains(w.Body.String(), "managed_credits_insufficient") {
+		t.Fatalf("expected the pre-dispatch refusal, got %d; body=%s", w.Code, w.Body.String())
 	}
 
 	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-refusal", Provider: "groq", DailyTokenCap: dailyCap}

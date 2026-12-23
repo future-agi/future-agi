@@ -1865,10 +1865,10 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
             if raw_mode is not None:
                 return _normalize_config_log_storage_mode(raw_mode)
 
-        # No explicit choice: the same default ingestion applies ("off" on Cloud).
+        # No explicit choice: the same default ingestion applies.
         from agentcc.services.log_ingestion import _default_log_storage_mode
 
-        return _default_log_storage_mode()
+        return _default_log_storage_mode(org_id)
     except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed
         logger.exception(
             "gateway_log_storage_mode_config_push_lookup_failed",

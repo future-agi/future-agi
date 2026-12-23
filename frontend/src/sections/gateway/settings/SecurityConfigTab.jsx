@@ -19,6 +19,7 @@ import {
 import { Icon } from "@iconify/react";
 import { enqueueSnackbar } from "notistack";
 import axiosInstance from "src/utils/axios";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import {
   DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
   getBillingV2Endpoint,
@@ -48,6 +49,9 @@ const SecurityConfigTab = ({
   onPrivacyChange,
   onToolPolicyChange,
   ipAclOff = null,
+  // The storage mode the gateway config read reports: the one in force.
+  effectiveLogStorageMode = undefined,
+  onLogStorageSaved = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const aclConfig = ipAcl || {};
@@ -56,11 +60,22 @@ const SecurityConfigTab = ({
   const toolConfig = toolPolicy || {};
   const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
 
-  // Gateway request log storage mode (reachable in Standalone and Cloud)
-  const [logStorageMode, setLogStorageMode] = useState("raw_050");
+  // Gateway request log storage mode (reachable in Standalone and Cloud).
+  // Empty until it is known: never a mode that may not be the one in force.
+  const [logStorageMode, setLogStorageMode] = useState(
+    effectiveLogStorageMode
+      ? normalizeLogStorageMode(effectiveLogStorageMode)
+      : "",
+  );
   const [logStorageSaving, setLogStorageSaving] = useState(false);
 
   useEffect(() => {
+    // The retention read knows only a mode the organization chose. It says Off
+    // for one that never chose and still stores its logs by default.
+    if (effectiveLogStorageMode) {
+      setLogStorageMode(normalizeLogStorageMode(effectiveLogStorageMode));
+      return undefined;
+    }
     let active = true;
     const retentionUrl = getBillingV2Endpoint("retention");
     if (!retentionUrl) return undefined;
@@ -70,18 +85,20 @@ const SecurityConfigTab = ({
         if (!active) return;
         const payload = res?.data?.result ?? res?.data ?? {};
         if (typeof payload.gateway_log_storage_mode === "string") {
-          setLogStorageMode(
-            normalizeLogStorageMode(payload.gateway_log_storage_mode),
+          const mode = normalizeLogStorageMode(
+            payload.gateway_log_storage_mode,
           );
+          // Its Off may only mean that no mode was chosen: leave it unknown.
+          if (mode !== "off") setLogStorageMode(mode);
         }
       })
       .catch(() => {
-        // Keep default when retention endpoint is unavailable
+        // The mode stays unknown, and the control empty.
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [effectiveLogStorageMode]);
 
   const handleLogStorageModeChange = async (event) => {
     const nextMode = event.target.value;
@@ -97,11 +114,16 @@ const SecurityConfigTab = ({
       enqueueSnackbar("Gateway request log storage updated", {
         variant: "success",
       });
-    } catch {
+      onLogStorageSaved?.();
+    } catch (error) {
       setLogStorageMode(prevMode);
-      enqueueSnackbar("Failed to update gateway request log storage", {
-        variant: "error",
-      });
+      enqueueSnackbar(
+        getSafeActionErrorMessage(
+          error,
+          "Failed to update gateway request log storage",
+        ),
+        { variant: "error" },
+      );
     } finally {
       setLogStorageSaving(false);
     }

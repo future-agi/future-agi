@@ -1,11 +1,13 @@
 """Gateway log storage modes at ingestion (OME-1480).
 
-Off keeps no request-log row and no body, but the requests are still metered
-and still counted in the analytics overview and usage charts. A failing mode
+Off keeps no request-log row and no body, but the requests are still metered,
+still counted in the analytics overview and usage charts, and still raise
+webhooks and email alerts (without the error text). A failing mode
 lookup stores nothing. With storage on, the stored payload bytes are metered
 as gateway log storage (``BillingEventType.GATEWAY_LOG_BYTES`` -> ``gateway_logs_gb``).
 """
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -14,11 +16,12 @@ from structlog.testing import capture_logs
 
 from agentcc.models import (
     AgentccAPIKey,
+    AgentccEmailAlert,
     AgentccOrgConfig,
     AgentccRequestLog,
     AgentccRequestMetricBucket,
 )
-from agentcc.models.webhook import AgentccWebhook
+from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services import analytics
 from agentcc.services.log_ingestion import (
     MAX_BODY_SIZE,
@@ -103,18 +106,55 @@ def gateway_key(organization):
 @patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=False)
 @patch("ee.usage.services.emitter.emit")
 class TestLogStorageOff:
+    @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
-    def test_off_stores_no_row_or_body_and_still_meters(
-        self, mock_deliver, mock_emit, _is_oss, organization
+    def test_off_still_sends_webhooks_and_email_alerts_without_error_text(
+        self, mock_deliver, mock_email, mock_emit, _is_oss, organization
     ):
         _set_mode(organization, "off")
         AgentccWebhook.objects.create(
             organization=organization,
-            name="req-complete",
+            name="errors",
             url="https://example.com/webhook",
-            events=["request.completed"],
+            events=["error.occurred"],
             is_active=True,
         )
+        AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="errors",
+            recipients=["ops@example.com"],
+            events=["error.occurred"],
+            provider="sendgrid",
+        )
+        failed = _entry(
+            organization,
+            "off-failed",
+            status_code=500,
+            is_error=True,
+            error_message="upstream rejected: secret prompt",
+        )
+
+        ingest_request_logs([_entry(organization, "off-ok"), failed])
+        ingest_request_logs([failed])
+
+        event = AgentccWebhookEvent.no_workspace_objects.get(organization=organization)
+        assert event.event_type == "error.occurred"
+        assert event.payload["request_id"] == "off-failed"
+        assert event.payload["status_code"] == 500
+        assert "secret" not in json.dumps(event.payload)
+        mock_deliver.assert_called_once()
+        mock_email.assert_called_once()
+        _alert_id, event_type, details = mock_email.call_args.kwargs["args"]
+        assert (event_type, details["request_id"]) == ("error.occurred", "off-failed")
+        assert "secret" not in json.dumps(details)
+        assert not AgentccRequestLog.all_objects.filter(
+            organization=organization
+        ).exists()
+
+    def test_off_stores_no_row_or_body_and_still_meters(
+        self, mock_emit, _is_oss, organization
+    ):
+        _set_mode(organization, "off")
 
         stored = ingest_request_logs(
             [_entry(organization, "off-1"), _entry(organization, "off-2")]
@@ -124,7 +164,6 @@ class TestLogStorageOff:
         assert not AgentccRequestLog.all_objects.filter(
             organization=organization
         ).exists()
-        mock_deliver.assert_not_called()
         requests = _events(mock_emit, BillingEventType.GATEWAY_REQUEST)
         assert [e.amount for e in requests] == [2]
         assert _events(mock_emit, BillingEventType.GATEWAY_LOG_BYTES) == []

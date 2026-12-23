@@ -1,6 +1,10 @@
 """Unit and real-gateway subprocess regression tests for org-bound BYOK routing.
 
+Routing is off unless the operator sets AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED.
+Every test here runs with it on, except the ones that take ``default_routing``.
+
 Covers:
+- The default: every own-key call reaches the provider directly, exactly once.
 - All 4 LLMHandler paths (sync, async, sync streaming / Playground, async streaming)
   for both Settings > AI Providers keys and Gateway BYOK rows.
 - Eval judges (LLM._try_gateway_completion sync & async) while keeping the non-BYOK
@@ -52,6 +56,27 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.llm_handler 
     LLMHandler,
 )
 from tfc.temporal.experiments import provider_policy
+
+ROUTING_SWITCH = "AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED"
+
+
+@pytest.fixture(autouse=True)
+def _routing_on(monkeypatch):
+    monkeypatch.setenv(ROUTING_SWITCH, "true")
+
+
+@pytest.fixture
+def default_routing(monkeypatch):
+    """A gateway is configured and could mint a platform key, and the operator
+    has not set the switch. Yields the mock that would mint the key."""
+    monkeypatch.delenv(ROUTING_SWITCH)
+    monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", "http://127.0.0.1:8080")
+    with patch(
+        "agentcc.services.platform_key.get_or_provision_org_platform_key",
+        return_value=(MagicMock(), "sk-agentcc-platform-unit"),
+    ) as provision:
+        yield provision
+
 
 # ---------------------------------------------------------------------------
 # Unit tests: all 4 LLMHandler paths, eval judges, non-BYOK fallback, policies
@@ -151,6 +176,118 @@ def _make_ctx(**overrides):
     }
     defaults.update(overrides)
     return ModelHandlerContext(**defaults)
+
+
+@pytest.mark.parametrize("uses_saved,uses_gw", [(True, False), (False, True)])
+def test_by_default_run_prompt_calls_the_provider_directly_once(
+    default_routing, uses_saved, uses_gw
+):
+    """Sync, async, streamed or not: one provider call per run, so no gateway
+    limit refuses it, and no gateway time limit cuts it off and repeats it."""
+    sync_ws = MagicMock()
+    sync_ws.is_streaming_stopped.return_value = False
+    async_ws = MagicMock()
+    for name in ("started", "running", "completed", "stopped", "error"):
+        setattr(async_ws, f"send_{name}_message", AsyncMock())
+    async_ws.is_streaming_stopped = AsyncMock(return_value=False)
+    keys = {
+        "uses_saved_provider_key": uses_saved,
+        "uses_gateway_provider_key": uses_gw,
+    }
+    handler = LLMHandler(_make_ctx(ws_manager=sync_ws, **keys))
+    async_handler = LLMHandler(_make_ctx(ws_manager=async_ws, **keys))
+
+    with patch(
+        "litellm.completion", return_value=_fake_completion("sync-direct")
+    ) as direct:
+        response = handler.execute_sync(streaming=False)
+    assert response.response == "sync-direct"
+    direct.assert_called_once()
+    assert direct.call_args.kwargs["api_key"] == "sk-settings-unit-1234"
+
+    with patch(
+        "litellm.completion", return_value=iter(_fake_stream_chunks("stream-direct"))
+    ) as direct:
+        response = handler.execute_sync(streaming=True)
+    assert response.response == "stream-direct"
+    direct.assert_called_once()
+
+    with patch(
+        "litellm.acompletion", AsyncMock(return_value=_fake_completion("async-direct"))
+    ) as direct:
+        response = asyncio.run(async_handler.execute_async(streaming=False))
+    assert response.response == "async-direct"
+    direct.assert_awaited_once()
+
+    chunks = _AsyncChunkIter(_fake_stream_chunks("astream-direct"))
+    with patch("litellm.acompletion", AsyncMock(return_value=chunks)) as direct:
+        response = asyncio.run(async_handler.execute_async(streaming=True))
+    assert response.response == "astream-direct"
+    direct.assert_awaited_once()
+
+    default_routing.assert_not_called()
+
+
+def test_by_default_a_judge_calls_the_provider_directly_once(default_routing):
+    judge = LLM.__new__(LLM)
+    judge.provider = "openai"
+    judge.model_name = "gpt-4o-mini"
+    judge.temperature = 0.0
+    judge.max_tokens = 128
+    judge.history = []
+    judge.optimizer = False
+    judge.api_key = "sk-judge-settings-key"
+    judge.org_id = "00000000-0000-0000-0000-000000000001"
+    judge.workspace_id = None
+    judge.is_judge = True
+    judge.config = {}
+    judge.cost = {"total_cost": 0, "prompt_cost": 0, "completion_cost": 0}
+    judge.token_usage = {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0}
+    judge.provider_api_keys = {}
+    judge.last_finish_reason = None
+    judge._gateway_client = None
+    judge._async_gateway_client = None
+    messages = [{"role": "user", "content": "hi"}]
+
+    with (
+        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
+        patch(
+            "model_hub.services.gateway_provider_keys.lookup_gateway_provider_credential"
+        ) as lookup,
+        patch(
+            "litellm.completion", return_value=_fake_completion("judge-direct")
+        ) as direct,
+    ):
+        assert judge._get_completion_content(messages=messages) == "judge-direct"
+        direct.assert_called_once()
+        assert direct.call_args.kwargs["api_key"] == "sk-judge-settings-key"
+
+        payload = {"model": "gpt-4o-mini", "messages": messages}
+        assert asyncio.run(judge._try_gateway_completion_async(payload)) is None
+
+    lookup.assert_not_called()
+    default_routing.assert_not_called()
+
+
+def test_by_default_an_experiment_prompt_calls_the_provider_directly_once(
+    default_routing,
+):
+    payload = {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "user", "content": "hi"}],
+        "organization_id": "00000000-0000-0000-0000-000000000001",
+        "api_key": "sk-exp-key",
+        "provider": "openai",
+    }
+    with patch(
+        "model_hub.utils.model_endpoints.guarded_completion",
+        return_value=_fake_completion("experiment-direct"),
+    ) as direct:
+        response = provider_policy.guarded_completion(payload)
+
+    assert response.choices[0].message.content == "experiment-direct"
+    direct.assert_called_once_with(**payload, drop_params=True)
+    default_routing.assert_not_called()
 
 
 @pytest.mark.parametrize(

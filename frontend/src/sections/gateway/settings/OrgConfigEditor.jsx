@@ -781,6 +781,10 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, tool_policy }))
               }
               ipAclOff={ipAclOff || null}
+              effectiveLogStorageMode={
+                gatewayConfigQuery.data?.gateway_log_storage_mode
+              }
+              onLogStorageSaved={() => gatewayConfigQuery.refetch?.()}
             />
           )}
           {shownTab === "alerting" && (

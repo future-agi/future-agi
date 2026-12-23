@@ -831,8 +831,12 @@ class LLM:
             return None
         from agentcc.services.platform_key import (
             build_platform_gateway_headers,
+            byok_gateway_routing_enabled,
             extract_plain_provider_key,
         )
+
+        if not byok_gateway_routing_enabled():
+            return None
 
         plain_key = extract_plain_provider_key(getattr(self, "api_key", None))
         has_gw_byok = False

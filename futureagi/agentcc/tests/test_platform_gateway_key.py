@@ -324,6 +324,7 @@ def test_get_org_gateway_client_skips_unconfigured_gateway_without_warning(
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(gw_client_mod, "AGENTCC_ADMIN_TOKEN", "")
+    monkeypatch.setenv("AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED", "true")
 
     org = Organization.objects.create(name="Unconfigured Gateway Org")
     with (
@@ -338,6 +339,30 @@ def test_get_org_gateway_client_skips_unconfigured_gateway_without_warning(
 
     monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", "http://127.0.0.1:8080")
     assert _gateway_v1_base_url() == "http://127.0.0.1:8080/v1"
+
+
+@pytest.mark.parametrize(
+    ("value", "routed"),
+    [(None, False), ("", False), ("false", False), ("true", True), (" On ", True)],
+)
+def test_own_key_calls_get_a_gateway_client_only_with_the_switch_on(
+    monkeypatch, value, routed
+):
+    from agentcc.services.platform_key import get_org_gateway_client
+
+    monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", "http://127.0.0.1:8080")
+    monkeypatch.delenv("AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED", raising=False)
+    if value is not None:
+        monkeypatch.setenv("AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED", value)
+    key = SimpleNamespace(gateway_key_id="gw-plat-1")
+    with patch(
+        "agentcc.services.platform_key.get_or_provision_org_platform_key",
+        return_value=(key, "sk-agentcc-platform-unit"),
+    ) as provision:
+        client_pair = get_org_gateway_client("org-1")
+
+    assert (client_pair is not None) is routed
+    assert provision.called is routed
 
 
 @pytest.mark.django_db

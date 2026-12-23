@@ -626,29 +626,88 @@ def _normalize_storage_mode(mode: Any) -> str:
     return "off"
 
 
-def _default_log_storage_mode() -> str:
+# Applied by the release that prices stored gateway logs on Cloud. Its rows are not
+# the marker: an organization with a row of its own for a feature gets none.
+_STORED_LOG_PRICING_MIGRATION = (
+    "usage",
+    "0044_grandfather_existing_org_security_and_retention",
+)
+_stored_log_pricing_since: datetime | None = None
+
+
+def _predates_stored_log_pricing(org_id) -> bool:
+    """Whether the organization existed before stored gateway logs had a price."""
+    global _stored_log_pricing_since  # noqa: PLW0603 - never changes once recorded
+
+    if org_id is None:
+        return False
+    if _stored_log_pricing_since is None:
+        from django.db.migrations.recorder import MigrationRecorder
+
+        app, name = _STORED_LOG_PRICING_MIGRATION
+        _stored_log_pricing_since = (
+            MigrationRecorder.Migration.objects.filter(app=app, name=name)
+            .values_list("applied", flat=True)
+            .first()
+        )
+    if _stored_log_pricing_since is None:
+        # Not applied yet: every organization is older than it.
+        return True
+    from accounts.models import Organization
+
+    return Organization.objects.filter(
+        id=org_id, created_at__lt=_stored_log_pricing_since
+    ).exists()
+
+
+def _default_log_storage_mode(org_id=None) -> str:
     """The mode for an organization that never chose one.
 
-    On Future AGI Cloud, stored gateway logs are billed per GB, so an
-    organization stores nothing until it turns storage on: ``"off"``. A
-    self-hosted install (no ``ee.usage``, or a deployment that is not Cloud)
-    never bills storage, keeps the logs on the operator's own database and has
-    no screen to change the mode, so it keeps storing them as it did before
-    modes existed. Any error while detecting the deployment answers ``"off"``.
+    On Future AGI Cloud, stored gateway logs are billed per GB, so a new
+    organization stores nothing until it turns storage on: ``"off"``. One from
+    before that price keeps storing, as it did, until it chooses a mode
+    (``_keeps_unpriced_log_storage``: at no charge). A self-hosted install (no
+    ``ee.usage``, or a deployment that is not Cloud) never bills storage and
+    keeps the logs on the operator's own database, so it keeps storing them.
+    Any error while detecting the deployment answers ``"off"``.
     """
     try:
         from ee.usage.deployment import DeploymentMode
     except ImportError:
         return "raw_050"
     try:
-        return "off" if DeploymentMode.is_cloud() else "raw_050"
+        if not DeploymentMode.is_cloud() or _predates_stored_log_pricing(org_id):
+            return "raw_050"
+        return "off"
     except Exception:
         logger.warning("gateway_log_storage_default_detection_failed", exc_info=True)
         return "off"
 
 
+def _keeps_unpriced_log_storage(org) -> bool:
+    """Whether a Cloud organization stores logs only by the default it had
+    before they were priced. It never chose a paid mode, so the stored bytes
+    are not metered."""
+    from ee.usage.deployment import DeploymentMode
+
+    return (
+        DeploymentMode.is_cloud()
+        and _predates_stored_log_pricing(org.id)
+        and _chosen_log_storage_mode(org) is None
+    )
+
+
 def _gateway_log_storage_mode(org) -> str:
-    """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
+    """The organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100'):
+    the one it chose, else ``_default_log_storage_mode``."""
+    chosen = _chosen_log_storage_mode(org)
+    if chosen is not None:
+        return chosen
+    return _default_log_storage_mode(org.id)
+
+
+def _chosen_log_storage_mode(org) -> str | None:
+    """The mode set for the organization, or None when none is.
 
     Resolution order:
     1. ``OrganizationRetentionPolicy`` (when the retention model is installed).
@@ -656,8 +715,7 @@ def _gateway_log_storage_mode(org) -> str:
        (``gateway_log_storage_mode``: 0 = off, 1 = raw_050, 2 = observe_100;
        or boolean ``gateway_log_storage_enabled``).
     3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
-    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud).
-    5. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
+    4. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
        fault never persists ZDR payloads.
     """
     if org is None:
@@ -741,7 +799,7 @@ def _gateway_log_storage_mode(org) -> str:
             if raw_mode is not None:
                 return _normalize_storage_mode(raw_mode)
 
-        return _default_log_storage_mode()
+        return None
     except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed on lookup fault
         logger.exception(
             "gateway_log_storage_mode_lookup_failed",
@@ -1004,18 +1062,7 @@ def _ingest_org_logs(org, logs):
         ]
         objects = [o for o in objects if o.id in saved_ids]
 
-    if entries:
-        # One read of the batch's key names, shared by webhooks and alerts.
-        keys = _EntryKeys(org, entries)
-        try:
-            _dispatch_webhook_events(org, entries, keys)
-        except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
-            logger.exception("webhook_dispatch_failed", org_id=str(org.id))
-
-        try:
-            _send_email_alerts(org, entries, keys)
-        except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
-            logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
+    _notify(org, entries)
 
     # RL metering keys, org platform BYOK keys, and gateway-stamped
     # platform-funded keys are platform traffic: never billed as gateway
@@ -1057,13 +1104,31 @@ def _ingest_org_logs(org, logs):
     return len(objects)
 
 
+def _notify(org, entries):
+    """Send the batch's webhooks and email alerts; never raises."""
+    if not entries:
+        return
+    # One read of the batch's key names, shared by webhooks and alerts.
+    keys = _EntryKeys(org, entries)
+    try:
+        _dispatch_webhook_events(org, entries, keys)
+    except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
+        logger.exception("webhook_dispatch_failed", org_id=str(org.id))
+
+    try:
+        _send_email_alerts(org, entries, keys)
+    except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
+        logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
+
+
 def _ingest_unstored_logs(org, logs):
     """Gateway log storage is off: keep no row, only the per-minute request counters.
 
-    Nothing is stored, sent to webhooks or alerted on, and no session is
-    created. The requests are still metered (without log-storage bytes) and
-    counted in the analytics aggregates, and their keys are still marked used.
-    A resent batch is counted once.
+    No request log is stored and no session is created. Webhooks and email
+    alerts are still sent, without the error text, which can quote the request.
+    The requests are still metered (without log-storage bytes) and counted in
+    the analytics aggregates, and their keys are still marked used. A resent
+    batch is counted and notified once.
     """
     from agentcc.services import request_metrics
 
@@ -1092,6 +1157,7 @@ def _ingest_unstored_logs(org, logs):
         stored_bytes=0,
         storage_mode="off",
     )
+    _notify(org, [{**entry, "error_message": ""} for entry in entries])
     api_key_ids = {
         key_id
         for entry in entries
@@ -1154,12 +1220,13 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                     properties={"cache_status": "hit_semantic"},
                 )
             )
-        emit_gateway_log_bytes(
-            org_id=str(org.id),
-            stored_bytes=stored_bytes,
-            storage_mode=storage_mode,
-            rows=len(entries),
-        )
+        if stored_bytes > 0 and not _keeps_unpriced_log_storage(org):
+            emit_gateway_log_bytes(
+                org_id=str(org.id),
+                stored_bytes=stored_bytes,
+                storage_mode=storage_mode,
+                rows=len(entries),
+            )
     except Exception:  # noqa: BLE001 - metering failure must not break log ingestion
         logger.warning(
             "gateway_usage_metering_failed",
