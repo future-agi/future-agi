@@ -139,6 +139,41 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
 
+### Response cache: only the same request gets a stored answer
+
+- The exact cache compares the whole request. It had left out some settings,
+  such as `reasoning_effort`, `top_k`, `stop`, `presence_penalty`,
+  `frequency_penalty` and `logit_bias`, so a request could get the answer to one
+  that differed only in those. A field the gateway does not know counts too, and
+  so do `provider` and `models`.
+  Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and
+  `prompt_cache_key` are left out.
+- The semantic tier of a self-hosted gateway (`cache.semantic`) no longer answers
+  from a similar question. The last user message must have the same words in the
+  same order. Only letter case, runs of spaces, and one `.`, `,`, `;` or `:`
+  directly after a word are ignored, so "US" and "us" match, and "It is ready?"
+  and "It is ready." do not.
+- `cache.semantic.threshold` is accepted and has no effect. A semantic hit
+  reports the similarity `1.0000`.
+- A `/v1/completions` request with a list of prompts is not cached on an
+  OpenAI-compatible provider. It could share an entry with the one prompt that
+  the joined list spells.
+- Entries stored before the upgrade are not read. They expire as before.
+- A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
+  mixed into it, so requests that send the same key share an entry.
+
+Proof: `TestResponseCacheKeyCoversEverySetting`,
+`TestResponseCacheTextMatchKeepsTheQuestion`,
+`TestCacheKeyDecidesEveryRequestField`, `TestCacheKeyOfExtraFields`,
+`TestTextToken`, `TestBackendMatrix_OnlyTheSameTextHits`,
+`TestBackendMatrix_EntryWithoutTextTokenIsNeverServed`,
+`TestSemanticCacheOrgThresholdHasNoEffect`, `TestResponseCacheKeepsProvidersApart`,
+`TestResponseCacheKeepsCompletionPromptListsApart`.
+
+**Who notices:** organizations with the response cache on. They get fewer hits,
+and none just after the upgrade. **What to do:** nothing, or remove
+`threshold` from `cache.semantic`.
+
 ### Provider lock and data policy: they hold on every endpoint with the shared provider lookup
 
 An organization's `routing.provider_lock` and `routing.data_policy` applied

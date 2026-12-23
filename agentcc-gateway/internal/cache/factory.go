@@ -68,18 +68,17 @@ func NewBackend(cfg config.CacheConfig) (Backend, error) {
 // NewSemanticBackend creates a SemanticBackend from config.
 // Returns a MemorySemanticBackend wrapping a new SemanticStore if backend is "memory" or unset.
 func NewSemanticBackend(cfg config.SemanticCacheConfig) (SemanticBackend, error) {
-	threshold := cfg.Threshold
 	dims := cfg.Dimensions
 
 	switch cfg.Backend {
 	case "", "memory":
-		store := NewSemanticStore(threshold, dims, cfg.MaxEntries)
-		slog.Info("semantic cache backend: memory", "threshold", threshold, "dims", dims)
+		store := NewSemanticStore(cfg.MaxEntries)
+		slog.Info("semantic cache backend: memory", "max_entries", cfg.MaxEntries)
 		return NewMemorySemanticBackend(store), nil
 
 	case "qdrant":
 		q := cfg.Qdrant
-		backend, err := NewQdrantBackend(q.URL, q.Collection, q.APIKey, threshold, dims, q.Timeout)
+		backend, err := NewQdrantBackend(q.URL, q.Collection, q.APIKey, dims, q.Timeout)
 		if err != nil {
 			return nil, fmt.Errorf("qdrant semantic cache: %w", err)
 		}
@@ -88,7 +87,7 @@ func NewSemanticBackend(cfg config.SemanticCacheConfig) (SemanticBackend, error)
 
 	case "weaviate":
 		w := cfg.Weaviate
-		backend, err := NewWeaviateBackend(w.URL, w.Class, w.APIKey, threshold, dims, w.Timeout)
+		backend, err := NewWeaviateBackend(w.URL, w.Class, w.APIKey, dims, w.Timeout)
 		if err != nil {
 			return nil, fmt.Errorf("weaviate semantic cache: %w", err)
 		}
@@ -97,7 +96,7 @@ func NewSemanticBackend(cfg config.SemanticCacheConfig) (SemanticBackend, error)
 
 	case "pinecone":
 		p := cfg.Pinecone
-		backend, err := NewPineconeBackend(p.URL, p.APIKey, threshold, dims, p.Timeout)
+		backend, err := NewPineconeBackend(p.URL, p.APIKey, dims, p.Timeout)
 		if err != nil {
 			return nil, fmt.Errorf("pinecone semantic cache: %w", err)
 		}

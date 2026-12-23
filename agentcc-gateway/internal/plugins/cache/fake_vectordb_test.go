@@ -3,6 +3,7 @@ package cache
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/futureagi/agentcc-gateway/internal/cache"
 )
 
 // In-process stand-ins for the vector databases the semantic cache can use.
@@ -116,10 +115,9 @@ func (f *fakeQdrant) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"status": "ok"})
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/points/search"):
 		var body struct {
-			Vector         []float32 `json:"vector"`
-			Limit          int       `json:"limit"`
-			ScoreThreshold float64   `json:"score_threshold"`
-			Filter         struct {
+			Vector []float32 `json:"vector"`
+			Limit  int       `json:"limit"`
+			Filter struct {
 				Must []map[string]json.RawMessage `json:"must"`
 			} `json:"filter"`
 		}
@@ -131,7 +129,7 @@ func (f *fakeQdrant) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.lastMust = body.Filter.Must
 		var best *fakePoint
-		var bestScore float64
+		bestScore := math.Inf(-1)
 		for _, p := range f.points {
 			ok, err := qdrantMatches(p.payload, body.Filter.Must)
 			if err != nil {
@@ -141,8 +139,7 @@ func (f *fakeQdrant) serve(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				continue
 			}
-			s := cache.CosineSimilarity(body.Vector, p.vector)
-			if s >= body.ScoreThreshold && s > bestScore {
+			if s := cosine(body.Vector, p.vector); s > bestScore {
 				best, bestScore = p, s
 			}
 		}
@@ -261,7 +258,7 @@ func (f *fakePinecone) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if ok {
-				ms = append(ms, match{p, cache.CosineSimilarity(body.Vector, p.vector)})
+				ms = append(ms, match{p, cosine(body.Vector, p.vector)})
 			}
 		}
 		sort.Slice(ms, func(i, j int) bool { return ms[i].score > ms[j].score })
@@ -354,7 +351,7 @@ func newFakeWeaviate(t *testing.T, class string) *fakeWeaviate {
 }
 
 var (
-	wvNearVector = regexp.MustCompile(`nearVector:\s*\{vector:\s*(\[[^\]]*\]),\s*certainty:\s*([0-9.]+)\s*\}`)
+	wvNearVector = regexp.MustCompile(`nearVector:\s*\{vector:\s*(\[[^\]]*\])\s*\}`)
 	wvOperands   = regexp.MustCompile(`operands:\s*\[`)
 	wvOperand    = regexp.MustCompile(`^\s*\{\s*path:\s*\["([A-Za-z_]+)"\],\s*operator:\s*([A-Za-z]+),\s*(valueText|valueInt):\s*("(?:[^"\\]|\\.)*"|-?\d+)\s*\}\s*`)
 )
@@ -439,7 +436,6 @@ func (f *fakeWeaviate) search(w http.ResponseWriter, q string) {
 		graphqlError(w, "bad vector: "+err.Error())
 		return
 	}
-	certainty, _ := strconv.ParseFloat(nv[2], 64)
 
 	loc := wvOperands.FindStringIndex(q)
 	if loc == nil {
@@ -491,7 +487,7 @@ func (f *fakeWeaviate) search(w http.ResponseWriter, q string) {
 	f.lastOperands = ops
 
 	var best *fakePoint
-	var bestCert float64
+	bestScore := math.Inf(-1)
 	for _, obj := range f.objects {
 		ok := true
 		for _, o := range ops {
@@ -514,10 +510,8 @@ func (f *fakeWeaviate) search(w http.ResponseWriter, q string) {
 		if !ok {
 			continue
 		}
-		// Weaviate certainty for cosine distance is (1 + cos) / 2.
-		c := (1 + cache.CosineSimilarity(vec, obj.vector)) / 2
-		if c >= certainty && c > bestCert {
-			best, bestCert = obj, c
+		if s := cosine(vec, obj.vector); s > bestScore {
+			best, bestScore = obj, s
 		}
 	}
 	items := []map[string]any{}
@@ -525,7 +519,6 @@ func (f *fakeWeaviate) search(w http.ResponseWriter, q string) {
 		item := map[string]any{
 			"cache_key":     best.payload["cache_key"],
 			"response_json": best.payload["response_json"],
-			"_additional":   map[string]any{"certainty": bestCert},
 		}
 		if sig, ok := best.payload["cache_entity_sig"]; ok {
 			item["cache_entity_sig"] = sig
@@ -533,4 +526,14 @@ func (f *fakeWeaviate) search(w http.ResponseWriter, q string) {
 		items = append(items, item)
 	}
 	writeJSON(w, 200, map[string]any{"data": map[string]any{"Get": map[string]any{f.class: items}}})
+}
+
+func cosine(a, b []float32) float64 {
+	var dot, normA, normB float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		normA += float64(a[i]) * float64(a[i])
+		normB += float64(b[i]) * float64(b[i])
+	}
+	return dot / math.Sqrt(normA*normB)
 }

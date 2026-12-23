@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"math"
-	"strconv"
+	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -18,7 +18,7 @@ import (
 )
 
 // Plugin is a pipeline plugin that caches non-streaming chat completion responses.
-// Supports dual-layer: L1 exact match + L2 semantic similarity.
+// Supports dual-layer: L1 exact match + L2 text match (named "semantic").
 // Supports pluggable backends via cache.Backend and cache.SemanticBackend interfaces.
 type Plugin struct {
 	store                cache.Backend
@@ -156,11 +156,16 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	rc.Metadata[keyPoliciesMetadata] = fp
 	scope := orgScope(rc)
 	namespace := namespaceWithKeyPolicies(cacheNamespace(rc), fp)
+	routedNamespace := namespaceWithRouting(namespace, rc)
 	var key string
 	if controls.key != "" {
 		key = buildCustomCacheKey(scope, namespace, controls.key)
 	} else {
-		key = BuildCacheKey(scope, namespace, rc.Request)
+		key = BuildCacheKey(scope, routedNamespace, rc.Request)
+		if key == "" {
+			setStatus(rc, "skip")
+			return pipeline.ResultContinue()
+		}
 	}
 	key = qualifyLogprobsKey(key, rc)
 	rc.Metadata["cache_key"] = key
@@ -168,7 +173,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if p.semanticStore != nil && fp == "" && orgSemanticEnabled(rc) {
 		// Fixed now so ProcessResponse stores under it even on force-refresh or
 		// after later plugins rewrite rc.Request.
-		rc.Metadata["cache_semantic_partition"] = semanticPartition(scope, namespace, rc.Request)
+		rc.Metadata["cache_semantic_partition"] = semanticPartition(scope, routedNamespace, rc.Request)
 	}
 
 	// Force-refresh: skip cache read (including conditional hits) but still write later.
@@ -232,32 +237,27 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// L2: Check semantic cache, which agent traffic, caller-chosen keys,
 	// and orgs without semantic opt-in never use.
 	if p.semanticStore != nil && fp == "" && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
-		// Fail closed: never fall back to unguarded Search on a backend that
-		// cannot verify prompt text / distinctive identifier agreement.
-		if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
-			text := extractLastUserMessage(rc.Request)
-			if text != "" {
-				vec := cache.Vectorize(text, p.semanticStore.Dims())
-				result := textAware.SearchWithText(scope, text, vec, rc.Metadata["cache_semantic_partition"])
-				if result != nil && meetsOrgSemanticThreshold(rc, result.Similarity) {
-					servedModel, servedProvider := extractServedOrigin(result.Response)
-					if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
-						resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, result.Response)))
-						rc.Response = resp
-						rc.Flags.CacheHit = true
-						setStatus(rc, "hit_semantic")
-						rc.Metadata["cost"] = "0.000000"
-						rc.Metadata["cost_source"] = "cache_hit"
-						rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
+		if text := extractLastUserMessage(rc.Request); text != "" {
+			if stored := p.semanticStore.Search(scope, text, rc.Metadata["cache_semantic_partition"]); stored != nil {
+				servedModel, servedProvider := extractServedOrigin(stored)
+				if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
+					resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, stored)))
+					rc.Response = resp
+					rc.Flags.CacheHit = true
+					setStatus(rc, "hit_semantic")
+					rc.Metadata["cost"] = "0.000000"
+					rc.Metadata["cost_source"] = "cache_hit"
+					// Only the same text matches. The trace attribute and the
+					// request log keep the value.
+					rc.Metadata["cache_similarity"] = "1.0000"
 
-						// No ETag: this entry was stored under another request's key,
-						// so it must not be revalidated against this request's key.
-						if p.edgeHandler != nil {
-							p.edgeHandler.SetHeaders(rc, "HIT", nil)
-						}
-
-						return pipeline.ResultShortCircuit(resp)
+					// No ETag: this entry was stored under another request's key,
+					// so it must not be revalidated against this request's key.
+					if p.edgeHandler != nil {
+						p.edgeHandler.SetHeaders(rc, "HIT", nil)
 					}
+
+					return pipeline.ResultShortCircuit(resp)
 				}
 			}
 		}
@@ -331,18 +331,11 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// Also store in semantic cache (L2), except for agent traffic,
 	// caller-chosen keys, and orgs without semantic opt-in.
 	if p.semanticStore != nil && currentFP == "" && rc.Request != nil && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
-		if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
-			text := extractLastUserMessage(rc.Request)
-			if text != "" {
-				vec := cache.Vectorize(text, p.semanticStore.Dims())
-				// Store under the partition the lookup used: later plugins (PII
-				// remediation, fallback model rewrites) may have changed rc.Request.
-				partition := rc.Metadata["cache_semantic_partition"]
-				if partition == "" {
-					partition = semanticPartition(orgScope(rc), namespaceWithKeyPolicies(cacheNamespace(rc), currentFP), rc.Request)
-				}
-				textAware.SetWithText(orgScope(rc), key, text, vec, partition, resp, ttl)
-			}
+		// Store under the partition the lookup used: later plugins (PII
+		// remediation, fallback model rewrites) may have changed rc.Request.
+		partition := rc.Metadata["cache_semantic_partition"]
+		if text := extractLastUserMessage(rc.Request); text != "" && partition != "" {
+			p.semanticStore.Set(orgScope(rc), key, text, partition, resp, ttl)
 		}
 	}
 
@@ -388,7 +381,7 @@ func (p *Plugin) resolveTTL(rc *models.RequestContext, controls requestControls)
 	return p.defaultTTL
 }
 
-// extractLastUserMessage gets the last user message text for semantic vectorization.
+// extractLastUserMessage gets the last user message text for the text match.
 func extractLastUserMessage(req *models.ChatCompletionRequest) string {
 	if req == nil || len(req.Messages) == 0 {
 		return ""
@@ -524,15 +517,28 @@ func namespaceWithKeyPolicies(ns, fp string) string {
 	return ns + "\x00key_policies=" + fp
 }
 
+// namespaceWithRouting partitions the namespace by the request's provider
+// preferences and fallback models. They decide which provider and model
+// answer, and they have left the request body by now (reqopts.Parse). A
+// request without them keeps the plain namespace.
+func namespaceWithRouting(ns string, rc *models.RequestContext) string {
+	if rc.Routing.Provider == nil && len(rc.Routing.Models) == 0 {
+		return ns
+	}
+	provider, _ := json.Marshal(rc.Routing.Provider) // strings, booleans and parsed numbers
+	fallbacks, _ := json.Marshal(rc.Routing.Models)
+	// As in namespaceWithKeyPolicies, no client-chosen namespace holds a NUL.
+	return ns + "\x00routing=" + string(provider) + string(fallbacks)
+}
+
 // semanticPartition scopes semantic cache entries. Only the last user
-// message's text is compared by similarity, so everything else must match
+// message's text is compared by cache.TextToken; everything else must match
 // exactly. The partition is the exact-match cache key (namespace, model, every
-// message, and the options that key covers) of the request with that compared
-// text replaced by a placeholder: other instructions, earlier turns, further
-// content parts (images, extra text), where the text sits among them, the
-// speaker name, tools or response_format that differ never share an entry,
-// however similar the question. scope is the org partition, as in
-// BuildCacheKey, and the store partitions by it too.
+// message and every option) of the request with that compared text replaced by
+// a placeholder: other instructions, earlier turns, further content parts
+// (images, extra text), where the text sits among them, the speaker name,
+// tools or any setting that differs never share an entry. scope is the org
+// partition, as in BuildCacheKey, and the store partitions by it too.
 func semanticPartition(scope, namespace string, req *models.ChatCompletionRequest) string {
 	ctx := *req
 	ctx.Messages = append([]models.Message(nil), req.Messages...)
@@ -546,7 +552,7 @@ func semanticPartition(scope, namespace string, req *models.ChatCompletionReques
 }
 
 // withoutComparedText replaces in a user message's content the text that
-// extractLastUserMessage vectorizes with a placeholder, keeping every other
+// extractLastUserMessage returns with a placeholder, keeping every other
 // part and the position of that text among them. It picks the same branch
 // (string, parts, raw) as extractLastUserMessage.
 func withoutComparedText(content json.RawMessage) json.RawMessage {
@@ -576,115 +582,67 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 			return b
 		}
 	}
-	// extractLastUserMessage vectorizes the raw content: keep all of it.
+	// extractLastUserMessage returns the raw content: keep all of it.
 	return content
 }
 
-// BuildCacheKey generates the route-neutral base key from the canonical chat
-// request. Without logprobs, a legacy completion whose prompt maps to the same
-// user message can reuse a chat entry in the same org and namespace. Each handler
-// renders its own wire format. ProcessRequest qualifies this base (or a custom
-// key) with a versioned route/option partition when logprobs are requested;
-// unrequested logprobs are stripped at the cache boundary. Ordinary requests
-// retain the existing v2 key space and need no cache migration.
+// labelFields are the request fields left out of the cache key. They say how
+// the answer is sent (stream, stream_options) or name the caller or the call
+// (the others); none can change the answer. Every other field is in the key,
+// one the gateway does not know included: a needless miss costs one provider
+// call, a needless hit gives a caller the answer to another request.
+var labelFields = [...]string{
+	"stream", "stream_options", "user", "metadata", "safety_identifier", "prompt_cache_key",
+}
+
+// BuildCacheKey generates the route-neutral base key: a hash of the canonical
+// chat request less labelFields. Without logprobs, a legacy completion whose
+// prompt maps to the same user message can reuse a chat entry in the same org
+// and namespace. Each handler renders its own wire format. ProcessRequest
+// qualifies this base (or a custom key) with a versioned route/option partition
+// when logprobs are requested; unrequested logprobs are stripped at the cache
+// boundary.
+//
+// It returns "" for a request that does not marshal, which must not be cached:
+// all such requests would share a key.
 //
 // scope is the tenant partition from cache.OrgScope and is hashed first. Its
-// tokens are fixed-format and contain no separator, so no namespace, model or
-// message content can make one org's key equal another's.
+// tokens are fixed-format and contain no separator, and the namespace carries
+// its length, so no namespace, model or message content can make one org's key
+// equal another's.
 //
 // The hash is SHA-256 truncated to 128 bits, rendered as 32 hex digits (the
 // shape vector stores such as Qdrant accept as a point id). It used to be
 // FNV-1a, which is fast but not collision-resistant against a caller who
 // chooses the input; with the key as the tenant boundary that matters.
 func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) string {
+	// The type drops MarshalJSON, which would decode and encode the whole
+	// request again to merge Extra: Extra is hashed on its own below.
+	type typedFields models.ChatCompletionRequest
+	typed := typedFields(*req)
+	typed.Stream, typed.StreamOptions, typed.User = false, nil, ""
+	fields, err := json.Marshal(&typed)
+	if err != nil {
+		return ""
+	}
+
 	h := sha256.New()
-	// v3 keys carry the response-shape settings; older keys do not.
-	version := "v3|"
-	for _, tool := range req.Tools {
-		if tool.IsFunction() && tool.Function.Strict != nil && *tool.Function.Strict {
-			// Older translations could populate the cache without enforcing
-			// strict, so strict requests keep their own version.
-			version = "v4-strict|"
-			break
+	// v5 keys cover the whole request; v4 and older ones only a list of fields.
+	fmt.Fprintf(h, "v5|%s|%d|%s|", scope, len(namespace), namespace)
+	h.Write(fields)
+
+	extra := maps.Clone(req.Extra)
+	for _, name := range labelFields {
+		delete(extra, name)
+	}
+	if len(extra) > 0 {
+		// A map marshals in key order.
+		raw, err := json.Marshal(extra)
+		if err != nil {
+			return ""
 		}
+		h.Write(raw)
 	}
-	h.Write([]byte(version))
-	h.Write([]byte(scope))
-	h.Write([]byte("|"))
-	h.Write([]byte(namespace))
-	h.Write([]byte("|"))
-	h.Write([]byte(req.Model))
-	h.Write([]byte("|"))
-
-	// Messages: serialize deterministically.
-	msgBytes, _ := json.Marshal(req.Messages)
-	h.Write(msgBytes)
-
-	// Include parameters that affect output — direct byte writes, no fmt.Fprintf.
-	// Content-only settings the Responses route omits (stop, penalties,
-	// logit_bias) stay out of the key by design (see route_drops.go); the
-	// settings below decide which fields the response body has at all.
-	if req.Temperature != nil {
-		h.Write([]byte("|t="))
-		h.Write([]byte(strconv.FormatFloat(float64(*req.Temperature), 'g', -1, 32)))
-	}
-	if req.TopP != nil {
-		h.Write([]byte("|p="))
-		h.Write([]byte(strconv.FormatFloat(float64(*req.TopP), 'g', -1, 32)))
-	}
-	if req.N != nil {
-		h.Write([]byte("|n="))
-		h.Write([]byte(strconv.Itoa(*req.N)))
-	}
-	if req.MaxTokens != nil {
-		h.Write([]byte("|m="))
-		h.Write([]byte(strconv.Itoa(*req.MaxTokens)))
-	}
-	if req.MaxCompletionTokens != nil {
-		h.Write([]byte("|mc="))
-		h.Write([]byte(strconv.Itoa(*req.MaxCompletionTokens)))
-	}
-	if len(req.Tools) > 0 {
-		toolBytes, _ := json.Marshal(req.Tools)
-		h.Write([]byte("|tools="))
-		h.Write(toolBytes)
-	}
-	if req.ToolChoice != nil {
-		h.Write([]byte("|tool_choice="))
-		h.Write(req.ToolChoice)
-	}
-	if req.ParallelToolCalls != nil {
-		h.Write([]byte("|parallel_tool_calls="))
-		h.Write([]byte(strconv.FormatBool(*req.ParallelToolCalls)))
-	}
-	if req.ResponseFormat != nil {
-		responseFormatBytes, _ := json.Marshal(req.ResponseFormat)
-		h.Write([]byte("|response_format="))
-		h.Write(responseFormatBytes)
-	}
-	if req.Seed != nil {
-		h.Write([]byte("|seed="))
-		h.Write([]byte(strconv.Itoa(*req.Seed)))
-	}
-	if req.Logprobs != nil {
-		h.Write([]byte("|logprobs="))
-		h.Write([]byte(strconv.FormatBool(*req.Logprobs)))
-	}
-	if req.TopLogprobs != nil {
-		h.Write([]byte("|top_logprobs="))
-		h.Write([]byte(strconv.Itoa(*req.TopLogprobs)))
-	}
-	if len(req.Modalities) > 0 {
-		modalitiesBytes, _ := json.Marshal(req.Modalities)
-		h.Write([]byte("|modalities="))
-		h.Write(modalitiesBytes)
-	}
-	if req.Audio != nil {
-		audioBytes, _ := json.Marshal(req.Audio)
-		h.Write([]byte("|audio="))
-		h.Write(audioBytes)
-	}
-
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
@@ -699,24 +657,4 @@ func orgSemanticEnabled(rc *models.RequestContext) bool {
 		return v == "true"
 	}
 	return true
-}
-
-const (
-	minOrgSemanticThreshold = 0.50
-	maxOrgSemanticThreshold = 1.00
-)
-
-func meetsOrgSemanticThreshold(rc *models.RequestContext, similarity float64) bool {
-	if rc == nil {
-		return true
-	}
-	raw := rc.Metadata["org_cache_semantic_threshold"]
-	if raw == "" {
-		return true
-	}
-	thresh, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsNaN(thresh) || math.IsInf(thresh, 0) || thresh < minOrgSemanticThreshold || thresh > maxOrgSemanticThreshold {
-		return false
-	}
-	return similarity >= thresh
 }
