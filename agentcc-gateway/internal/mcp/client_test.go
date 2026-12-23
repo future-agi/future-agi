@@ -289,15 +289,16 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 	// The first start is Connect's; each later one follows a delay the client
 	// chose. The delay is read from the client: the time between two starts
 	// also holds a child start, which a busy machine makes long and uneven.
-	starts := 0
-	for deadline := time.Now().Add(time.Minute); starts < 4; time.Sleep(20 * time.Millisecond) {
+	var starts []int64
+	for deadline := time.Now().Add(time.Minute); len(starts) < 4; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d child starts in a minute; the crash loop was not reconnected", starts)
+			t.Fatalf("%d child starts in a minute; the crash loop was not reconnected", len(starts))
 		}
-		starts = 0
+		starts = starts[:0]
 		for _, l := range readMarker(marker) {
-			if strings.HasPrefix(l, "start_") {
-				starts++
+			if f := strings.Split(l, "_"); f[0] == "start" && len(f) == 3 {
+				ms, _ := strconv.ParseInt(f[2], 10, 64)
+				starts = append(starts, ms)
 			}
 		}
 	}
@@ -308,6 +309,10 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 	// each reconnect never gets past twice the base.
 	if want := 8 * c.reconnectBase; next < want {
 		t.Errorf("after three reconnects the next delay is %s, want at least %s: the backoff did not grow across reconnects", next, want)
+	}
+	// The client also waited: a slow machine only makes this gap longer.
+	if gap, want := starts[3]-starts[2], (4 * c.reconnectBase).Milliseconds(); gap < want {
+		t.Errorf("%d ms between the last two child starts, want at least %d ms", gap, want)
 	}
 }
 
