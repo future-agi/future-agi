@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isRouteRefusedByGateway } from "../lib/routeCapabilities";
 import {
   CancelledError,
@@ -90,13 +90,31 @@ const retry = (count, error) =>
   (isTransient(error) || isSandboxMachineDown(error)) &&
   count < (error.status === 401 ? 1 : 2);
 
+/** The server is still busy with the first send of this very request. */
+const isStillWorking = (error) => error?.code === "idempotency_conflict";
+const STILL_WORKING_ASKS = 15;
+
 /**
  * Mutations that carry an Idempotency-Key may be re-sent once, with the same
  * key. Never when the sandbox machine was out: it may have done the work
- * before its answer was lost, and a second send could do it again.
+ * before its answer was lost, and a second send could do it again. While the
+ * first send is still being worked on, asking again gives its answer once it
+ * is ready.
  */
 export const retryIdempotent = (count, error) =>
-  count < 1 && isTransient(error);
+  isStillWorking(error)
+    ? count < STILL_WORKING_ASKS
+    : count < 1 && isTransient(error);
+
+/** Soon after a lost answer, then slower while the server is still working. */
+export const retryIdempotentDelay = (count) =>
+  Math.min(400 * 2 ** Math.max(count, 0), 4000);
+
+/** No answer came, so nobody can say whether the work was done. */
+export const isUnanswered = (error) =>
+  isStillWorking(error) ||
+  isSandboxMachineDown(error) ||
+  (error?.state === OMEGA_STATE.UNAVAILABLE && isTransient(error));
 
 /** A fresh Idempotency-Key for one user action. */
 export function newIdempotencyKey() {
@@ -104,6 +122,33 @@ export function newIdempotencyKey() {
     globalThis.crypto?.randomUUID?.() ??
     `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return `fa-sbx-${random}`;
+}
+
+/**
+ * The key of a form that makes a sandbox. Every press is a request of its own:
+ * after a refusal the server would only repeat its old answer to the old key.
+ * The exception is pressing again, with the form unchanged, when no answer
+ * came: that keeps the key, so the server gives the sandbox it already made.
+ */
+export function useFormKey() {
+  const last = useRef(null);
+  return useMemo(
+    () => ({
+      next(input) {
+        const body = JSON.stringify(input);
+        if (!last.current?.unanswered || last.current.body !== body)
+          last.current = { key: newIdempotencyKey(), body };
+        return last.current.key;
+      },
+      failed(error) {
+        if (last.current) last.current.unanswered = isUnanswered(error);
+      },
+      reset() {
+        last.current = null;
+      },
+    }),
+    [],
+  );
 }
 
 export function pollIntervalUnlessGatewayRefused(intervalMs, enabled = true) {
@@ -263,7 +308,8 @@ export function useSandboxMetrics(id, enabled = true) {
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "metrics"),
     queryFn: ({ signal }) => api.metrics(id, { signal }),
-    enabled: Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
+    enabled:
+      Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
     refetchInterval: pollIntervalUnlessGatewayRefused(5_000, enabled),
     retry: false,
   });

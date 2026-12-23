@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -15,8 +15,11 @@ import { useNavigate } from "react-router-dom";
 import { ClosableDialog } from "src/components/custom-dialog";
 
 import {
+  isUnanswered,
   newIdempotencyKey,
   retryIdempotent,
+  retryIdempotentDelay,
+  useFormKey,
   useSandboxMutation,
   useSnapshots,
 } from "../api/queries";
@@ -87,24 +90,24 @@ export function selectSnapshotsToPrune(
 function RestoreDialog({ sandbox, snapshot, onClose }) {
   const navigate = useNavigate();
   const [name, setName] = useState(`${sandbox.name} (restored)`.slice(0, 120));
-  // One key per dialog: a retried restore replays EE's first new sandbox.
-  const key = useRef(newIdempotencyKey());
+  const key = useFormKey();
   const restore = useSandboxMutation(
-    (api) =>
-      api.restore(
-        sandbox.id,
-        snapshot.id,
-        name.trim() ? { name: name.trim() } : {},
-        { idempotencyKey: key.current },
-      ),
+    (api, { input, idempotencyKey }) =>
+      api.restore(sandbox.id, snapshot.id, input, { idempotencyKey }),
     {
       retry: retryIdempotent,
+      retryDelay: retryIdempotentDelay,
       onSuccess: (created) => {
         onClose();
         navigate(sandboxPath(created.id));
       },
+      onError: (error) => key.failed(error),
     },
   );
+  const submit = () => {
+    const input = name.trim() ? { name: name.trim() } : {};
+    restore.mutate({ input, idempotencyKey: key.next(input) });
+  };
   return (
     <ClosableDialog
       open
@@ -135,6 +138,8 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
             data-testid="restore-error"
           >
             {sandboxErrorText(restore.error)}
+            {isUnanswered(restore.error) &&
+              " The new sandbox may have been made all the same. Restore again with the same name to open it."}
           </Typography>
         )}
       </DialogContent>
@@ -145,7 +150,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         <LoadingButton
           variant="contained"
           loading={restore.isPending}
-          onClick={() => restore.mutate()}
+          onClick={submit}
           data-testid="restore-confirm"
         >
           Restore
@@ -310,11 +315,11 @@ export default function SnapshotsTab({ sandbox }) {
   const [pruningTargets, setPruningTargets] = useState(null);
   const [ttlDays, setTtlDays] = useState("");
   const [keepLastN, setKeepLastN] = useState("");
-  const takeKey = useRef(null);
   const take = useSandboxMutation(
-    (api) => api.snapshot(sandbox.id, { idempotencyKey: takeKey.current }),
+    (api, idempotencyKey) => api.snapshot(sandbox.id, { idempotencyKey }),
     {
       retry: retryIdempotent,
+      retryDelay: retryIdempotentDelay,
       onSuccess: () =>
         enqueueSnackbar("Snapshot taken", { variant: "success" }),
       onError: (error) => enqueueSnackbar(error.message, { variant: "error" }),
@@ -382,10 +387,7 @@ export default function SnapshotsTab({ sandbox }) {
               color="inherit"
               loading={take.isPending}
               disabled={sandbox.state !== "active"}
-              onClick={() => {
-                takeKey.current = newIdempotencyKey();
-                take.mutate();
-              }}
+              onClick={() => take.mutate(newIdempotencyKey())}
               startIcon={<SandboxIcon name="camera" size={14} />}
               data-testid="snapshot-take"
             >

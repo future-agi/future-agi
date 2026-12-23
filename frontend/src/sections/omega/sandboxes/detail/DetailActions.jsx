@@ -14,8 +14,10 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import {
+  isUnanswered,
   newIdempotencyKey,
   retryIdempotent,
+  retryIdempotentDelay,
   useDeleteSandbox,
   useSandboxMutation,
 } from "../api/queries";
@@ -47,10 +49,16 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
-  const notifyError = (error) =>
-    enqueueSnackbar(sandboxErrorText(error), { variant: "error" });
+  /** `unsure`: what to add when no answer came and it may have worked. */
+  const notifyError = (error, unsure) =>
+    enqueueSnackbar(
+      [sandboxErrorText(error), isUnanswered(error) && unsure]
+        .filter(Boolean)
+        .join(" "),
+      { variant: "error" },
+    );
   const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {
-    onError: notifyError,
+    onError: (error) => notifyError(error),
   });
   const api = useSandboxesApi();
   const pause = useSandboxMutation((client) => client.pause(sandbox.id), {
@@ -75,31 +83,42 @@ export default function DetailActions({ sandbox, onLeaving }) {
     onError: (error) =>
       enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
   });
+  // The key is made by the click and handed to the call, so a call that is
+  // sent again after a lost answer is still the same click.
   const fork = useSandboxMutation(
-    (client) =>
+    (client, idempotencyKey) =>
       client.fork(
         sandbox.id,
         { name: `${sandbox.name}-fork`.slice(0, 120) },
-        { idempotencyKey: newIdempotencyKey() },
+        { idempotencyKey },
       ),
     {
       retry: retryIdempotent,
+      retryDelay: retryIdempotentDelay,
       onSuccess: (created) => {
         enqueueSnackbar(`Forked ${sandbox.name}`, { variant: "success" });
         if (created?.id) navigate(sandboxPath(created.id));
       },
-      onError: notifyError,
+      onError: (error) =>
+        notifyError(
+          error,
+          "The fork may have been made all the same: look in the list of sandboxes before you try again.",
+        ),
     },
   );
   const quickSnapshot = useSandboxMutation(
-    (client) =>
-      client.snapshot(sandbox.id, { idempotencyKey: newIdempotencyKey() }),
+    (client, idempotencyKey) => client.snapshot(sandbox.id, { idempotencyKey }),
     {
       retry: retryIdempotent,
+      retryDelay: retryIdempotentDelay,
       onSuccess: () => {
         enqueueSnackbar("Snapshot taken", { variant: "success" });
       },
-      onError: notifyError,
+      onError: (error) =>
+        notifyError(
+          error,
+          "The snapshot may have been taken all the same: look in the Snapshots tab before you try again.",
+        ),
     },
   );
   const destroy = useDeleteSandbox(sandbox.id, {
@@ -136,7 +155,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={quickSnapshot.isPending}
           disabled={busy}
-          onClick={() => quickSnapshot.mutate()}
+          onClick={() => quickSnapshot.mutate(newIdempotencyKey())}
           startIcon={<SandboxIcon name="camera" size={14} />}
           data-testid="sandbox-quick-snapshot"
         >
@@ -150,7 +169,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={fork.isPending}
           disabled={busy}
-          onClick={() => fork.mutate()}
+          onClick={() => fork.mutate(newIdempotencyKey())}
           startIcon={<SandboxIcon name="fork" size={14} />}
           data-testid="sandbox-fork"
         >

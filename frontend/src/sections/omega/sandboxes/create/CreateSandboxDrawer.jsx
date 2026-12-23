@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -10,9 +10,11 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import { useNavigate } from "react-router-dom";
 
 import {
-  newIdempotencyKey,
+  isUnanswered,
   retryIdempotent,
+  retryIdempotentDelay,
   useEnvironments,
+  useFormKey,
   useSandboxMutation,
   useScope,
 } from "../api/queries";
@@ -122,11 +124,16 @@ export default function CreateSandboxDrawer({
   // Read when the drawer opens: the Environment source shows only when the
   // workspace has a container environment to start from.
   const environments = useEnvironments(open);
-  // One key per submitted form: a retried request replays EE's first answer.
-  const attempt = useRef(null);
+  const key = useFormKey();
   const create = useSandboxMutation(
-    (api, payload) => api.create(payload, { idempotencyKey: attempt.current }),
-    { retry: retryIdempotent, onSuccess: (sandbox) => onCreated(sandbox) },
+    (api, { payload, idempotencyKey }) =>
+      api.create(payload, { idempotencyKey }),
+    {
+      retry: retryIdempotent,
+      retryDelay: retryIdempotentDelay,
+      onSuccess: (sandbox) => onCreated(sandbox),
+      onError: (error) => key.failed(error),
+    },
   );
 
   useEffect(() => {
@@ -134,6 +141,7 @@ export default function CreateSandboxDrawer({
       setDraft(submitBlocked ? null : initialForm(caps, initialImage));
       setErrors({});
       create.reset();
+      key.reset();
     }
     // Reset when the drawer opens or its preselected image changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -170,8 +178,8 @@ export default function CreateSandboxDrawer({
     const found = validateForm(form, caps);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
-    attempt.current = newIdempotencyKey();
-    create.mutate(buildCreatePayload(form, caps));
+    const payload = buildCreatePayload(form, caps);
+    create.mutate({ payload, idempotencyKey: key.next(payload) });
   };
 
   return (
@@ -296,6 +304,8 @@ export default function CreateSandboxDrawer({
           {create.error && (
             <Alert severity="error" sx={{ mb: 1.5 }} data-testid="create-error">
               {sandboxErrorText(create.error)}
+              {isUnanswered(create.error) &&
+                " The sandbox may have been made all the same. Create it again without changing the form to open it."}
             </Alert>
           )}
           <Box
