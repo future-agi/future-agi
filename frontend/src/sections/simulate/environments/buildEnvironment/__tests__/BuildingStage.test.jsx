@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 import { render, screen, fireEvent } from "src/utils/test-utils";
 
 import BuildingStage from "../building/BuildingStage";
+import { logger } from "src/utils/logger";
 import PanelBoundary from "../building/PanelBoundary";
 import { DERIVING_LABEL, BUILDING_TABS } from "../build.constants";
 
@@ -135,5 +136,38 @@ describe("PanelBoundary", () => {
     expect(screen.getByText("panel recovered")).toBeInTheDocument();
 
     spy.mockRestore();
+  });
+
+  it("reports the crash, and shows its stack only in development", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const report = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const Boom = () => {
+      throw new Error("panel exploded");
+    };
+    const crash = () =>
+      render(
+        <PanelBoundary>
+          <Boom />
+        </PanelBoundary>,
+      );
+    try {
+      const { unmount } = crash();
+      expect(screen.getByText(/panel exploded/)).toHaveTextContent(/ at Boom/);
+      expect(report).toHaveBeenCalledWith(
+        "Build panel render failed",
+        expect.objectContaining({ message: "panel exploded" }),
+        { componentStack: expect.stringContaining("Boom") },
+      );
+      unmount();
+
+      vi.stubEnv("DEV", false);
+      crash();
+      expect(screen.getByText("panel exploded")).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(/ at Boom/);
+    } finally {
+      vi.unstubAllEnvs();
+      report.mockRestore();
+      spy.mockRestore();
+    }
   });
 });

@@ -159,12 +159,14 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
       ? sourceReviewState.headerLabel
       : undefined;
   const cancel = useMutation({
+    meta: { errorHandled: true },
     mutationFn: () => cancelHarnessJob(jobId),
     onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
   const resume = useMutation({
+    meta: { errorHandled: true },
     mutationFn: () => continueHarnessCustomization(jobId),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["harness-job", jobId] }),

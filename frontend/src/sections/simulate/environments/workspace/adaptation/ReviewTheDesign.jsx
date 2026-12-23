@@ -455,12 +455,14 @@ export default function ReviewTheDesign({
       queryKey: harnessAdaptationDesignKey(jobId),
     });
   const approve = useMutation({
+    meta: { errorHandled: true },
     mutationFn: () => approveHarnessAdaptation(jobId),
     onSuccess: refresh,
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
   const cancel = useMutation({
+    meta: { errorHandled: true },
     // The job's cancel takes a reason code, not free text; the default is the user's.
     mutationFn: () => cancelHarnessJob(jobId),
     onSuccess: () => navigate(backPath),
@@ -468,6 +470,7 @@ export default function ReviewTheDesign({
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
   const revise = useMutation({
+    meta: { errorHandled: true },
     mutationFn: async () => {
       // The existing attempt retains its reviewed pairing and history. Never reuse its proof.
       if (design?.state !== "failed") await cancelHarnessJob(jobId);
@@ -480,6 +483,7 @@ export default function ReviewTheDesign({
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
   const retry = useMutation({
+    meta: { errorHandled: true },
     // One new adaptation per failed one: pressing Retry again returns the same job.
     mutationFn: () =>
       createHarnessAdaptation({
