@@ -80,6 +80,14 @@ under a prefix; a bare EE base URL such as omega.gateway.ee.url would deliver no
 {{- if and ($internalToken.existingSecret | default "" | toString | trim) (not ($internalToken.secretKey | default "" | toString | trim)) -}}
 {{- $errors = append $errors "omega.internalToken.secretKey is required when omega.internalToken.existingSecret is set" -}}
 {{- end -}}
+{{- $osApiKey := $o.osApiKey | default dict -}}
+{{- if and ($osApiKey.existingSecret | default "" | toString | trim) (not ($osApiKey.secretKey | default "" | toString | trim)) -}}
+{{- $errors = append $errors "omega.osApiKey.secretKey is required when omega.osApiKey.existingSecret is set" -}}
+{{- end -}}
+{{- $triggerAssertion := $o.triggerAssertion | default dict -}}
+{{- if and ($triggerAssertion.existingSecret | default "" | toString | trim) (not ($triggerAssertion.secretKey | default "" | toString | trim)) -}}
+{{- $errors = append $errors "omega.triggerAssertion.secretKey is required when omega.triggerAssertion.existingSecret is set" -}}
+{{- end -}}
 {{- $exchange := include "futureagi.omega.exchangeUrl" . -}}
 {{- if not $exchange -}}
 {{- $errors = append $errors "omega.gateway.sessionExchangeUrl is required when omega.internalTls.enabled is false: the gateway calls the session exchange over https" -}}

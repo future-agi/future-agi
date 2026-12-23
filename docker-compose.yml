@@ -118,6 +118,8 @@ services:
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
       OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
       OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+      OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+      OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
       # Dedicated non-privileged code-executor container.
       CODE_EXECUTOR_URL: ${CODE_EXECUTOR_URL:-http://code-executor:8060}
       # Never fall back to running eval code inside the API process when the
