@@ -82,7 +82,7 @@ func TestOrgAdmissionEstimatorUsesOrgCustomPricing(t *testing.T) {
 		ModelDatabase: &tenant.ModelDatabaseOrgConfig{
 			Overrides: map[string]*tenant.ModelOverrideOrgConfig{
 				"m1": {
-					Pricing: &tenant.ModelPricingOrgConfig{
+					Pricing: &tenant.PricingOverrideOrg{
 						InputPerToken: &fivePerMTok,
 					},
 				},
