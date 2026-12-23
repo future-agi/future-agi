@@ -1,7 +1,13 @@
 import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
+import { buildConfigPatch } from "../../hooks/useConfigPatch";
 import {
   admissionPayload,
   policyRevision,
@@ -107,24 +113,47 @@ export async function readAdmissionKeys(organizationId, signal) {
   });
 }
 
+// Sent as a merge patch: posting the two sections as a new config would clear
+// every other section the organization has saved.
 export async function writeAdmissionPolicy(
   organizationId,
   config,
   draft,
   activate,
+  gatewayId,
 ) {
   const headers = admissionHeaders(organizationId);
   assertAdmissionOrganization(config, organizationId);
+  const { change_description, ...sections } = admissionPayload(
+    config,
+    draft,
+    activate,
+  );
+  if (!gatewayId)
+    throw new Error("No gateway is connected yet, so nothing was saved.");
+  const revision = policyRevision(config);
+  const patch = buildConfigPatch(config, sections, ["budgets", "routing"]);
   const { data } = await axios.post(
-    endpoints.gateway.orgConfig.create,
-    admissionPayload(config, draft, activate),
+    endpoints.gateway.updateConfig(gatewayId),
+    {
+      ...patch,
+      // Always sent: turning off a policy that is already off would be an
+      // empty patch, which the server refuses. Revision 0 means no policy was
+      // ever saved, and is not a value to store.
+      budgets: {
+        ...patch.budgets,
+        admission_caps_enabled: activate,
+        policy_revision: revision || undefined,
+      },
+      change_description,
+      ...(config?.version > 0 ? { expected_version: config.version } : {}),
+    },
     { headers },
   );
   if (data?.status !== true || !data.result)
     throw new Error(
       "Admission policy save was not confirmed. Reload before trying again.",
     );
-  assertAdmissionOrganization(data.result, organizationId);
   return data.result;
 }
 
@@ -146,7 +175,10 @@ export function useOrgConfig() {
   return useQuery({
     queryKey: ["agentcc-org-config"],
     queryFn: async () => {
-      const { data } = await axios.get(endpoints.gateway.orgConfig.active);
+      // A save settles only once this read has: it must not wait forever.
+      const { data } = await axios.get(endpoints.gateway.orgConfig.active, {
+        timeout: 30000,
+      });
       return data.result;
     },
     staleTime: 60000,
@@ -154,14 +186,28 @@ export function useOrgConfig() {
   });
 }
 
+const HISTORY_PAGE_SIZE = 20;
+
+const loadedVersions = ({ pages }) =>
+  pages.flatMap((page) => page.result || []);
+
+// `data` is the versions loaded so far, newest first; fetchNextPage adds the
+// next older ones.
 export function useOrgConfigHistory() {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ["agentcc-org-config-history"],
-    queryFn: async () => {
-      const { data } = await axios.get(endpoints.gateway.orgConfig.list);
-      return data.result || data.results || [];
+    queryFn: async ({ pageParam }) => {
+      const { data } = await axios.get(endpoints.gateway.orgConfig.list, {
+        params: { limit: HISTORY_PAGE_SIZE, before_version: pageParam },
+      });
+      return data;
     },
+    initialPageParam: undefined,
+    getNextPageParam: (lastPage) => lastPage.next_before_version,
+    select: loadedVersions,
     staleTime: 60000,
+    // The history drawer shows its own errors.
+    meta: { errorHandled: true },
   });
 }
 

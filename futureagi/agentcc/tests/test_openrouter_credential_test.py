@@ -265,3 +265,81 @@ def test_openrouter_test_probes_fixed_key_path_with_non_default_prefix(
     )
     assert TEST_KEY not in json.dumps(response.data)
     assert TEST_KEY not in json.dumps(logs)
+
+
+def _call_fetch_models(body: dict[str, str], session: MagicMock):
+    raw_request = APIRequestFactory().post(
+        "/agentcc/provider-credentials/fetch_models/", body, format="json"
+    )
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.action_map = {"post": "fetch_models"}
+    view.format_kwarg = None
+    request = view.initialize_request(raw_request)
+    view.request = request
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+    ):
+        return view.fetch_models(request)
+
+
+def _openrouter_session(key_status: int | Exception) -> MagicMock:
+    """OpenRouter's public model list, and its answer about the key itself."""
+
+    def get(url, **_kwargs):
+        if url.endswith("/api/v1/key"):
+            if isinstance(key_status, Exception):
+                raise key_status
+            answer = MagicMock(status_code=key_status)
+            if key_status >= 400:
+                raw = http_requests.Response()
+                raw.status_code = key_status
+                answer.raise_for_status.side_effect = http_requests.HTTPError(
+                    f"{key_status} for {TEST_KEY}", response=raw
+                )
+            return answer
+        listing = MagicMock(status_code=200)
+        listing.raise_for_status.return_value = None
+        listing.json.return_value = {"data": [{"id": "openai/gpt-4o-mini"}]}
+        return listing
+
+    session = MagicMock()
+    session.get.side_effect = get
+    return session
+
+
+_RAW_OPENROUTER_LOOKUP = {
+    "api_key": TEST_KEY,
+    "base_url": "https://openrouter.ai/api",
+    "api_format": "openai",
+    "api_path_prefix": "/v1",
+}
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_typed_key_openrouter_rejects_lists_no_models(status):
+    with capture_logs() as logs:
+        response = _call_fetch_models(
+            _RAW_OPENROUTER_LOOKUP, _openrouter_session(status)
+        )
+
+    assert response.status_code == 502
+    assert response.data["code"] == "provider_auth_rejected"
+    assert TEST_KEY not in json.dumps(response.data)
+    assert TEST_KEY not in json.dumps(logs)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [200, 302, 404, 500, http_requests.ConnectTimeout("no answer")],
+    ids=["accepted", "redirect", "not-found", "server-error", "timeout"],
+)
+def test_a_typed_openrouter_key_with_no_refusal_still_lists_models(answer):
+    response = _call_fetch_models(_RAW_OPENROUTER_LOOKUP, _openrouter_session(answer))
+
+    assert response.status_code == 200
+    assert response.data["result"] == {"models": ["openai/gpt-4o-mini"]}

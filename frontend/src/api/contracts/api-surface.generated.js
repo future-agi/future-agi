@@ -775,7 +775,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{eval_id}/": [
         "post",
       ],
-      "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": ["put"],
+      "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": ["get", "put"],
       "/model-hub/develops/{dataset_id}/extract-json-column/": ["post"],
       "/model-hub/develops/{dataset_id}/get-dataset-table/": ["get"],
       "/model-hub/develops/{dataset_id}/get-row-data/": ["post"],
@@ -1724,6 +1724,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "post",
       ],
       "/simulate/api/harness-environments/{id}/drafts/": ["get"],
+      "/simulate/api/harness-environments/{id}/drafts/hand-edits/": ["post"],
+      "/simulate/api/harness-environments/{id}/drafts/hand-edits/{edit_id}/undo/":
+        ["post"],
       "/simulate/api/harness-environments/{id}/drafts/review/": ["get"],
       "/simulate/api/harness-environments/{id}/drafts/review/decisions/": [
         "post",
@@ -3484,7 +3487,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{eval_id}/": [
     "post",
   ],
-  "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": ["put"],
+  "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": ["get", "put"],
   "/model-hub/develops/{dataset_id}/extract-json-column/": ["post"],
   "/model-hub/develops/{dataset_id}/get-dataset-table/": ["get"],
   "/model-hub/develops/{dataset_id}/get-row-data/": ["post"],
@@ -4375,6 +4378,10 @@ export const API_SURFACE_PATHS = Object.freeze({
     "post",
   ],
   "/simulate/api/harness-environments/{id}/drafts/": ["get"],
+  "/simulate/api/harness-environments/{id}/drafts/hand-edits/": ["post"],
+  "/simulate/api/harness-environments/{id}/drafts/hand-edits/{edit_id}/undo/": [
+    "post",
+  ],
   "/simulate/api/harness-environments/{id}/drafts/review/": ["get"],
   "/simulate/api/harness-environments/{id}/drafts/review/decisions/": ["post"],
   "/simulate/api/harness-environments/{id}/drafts/save/": ["post"],
