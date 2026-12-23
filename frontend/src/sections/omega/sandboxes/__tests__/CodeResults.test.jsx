@@ -1,8 +1,9 @@
 import React from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import CodeInterpreterPanel from "../detail/CodeInterpreterPanel";
+import CodeResult from "../detail/CodeResult";
 import { CAPS, renderSandboxes, sandboxView } from "./helpers";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
@@ -93,10 +94,127 @@ describe("the results of a Python cell", () => {
     expect(screen.getAllByRole("row")).toHaveLength(100);
   });
 
-  it("says when a picture was too large to send", async () => {
-    await runCell({ text: "<Figure>", omitted: ["png"] });
+  it("offers the text of a long table, which has all of its rows", async () => {
+    const lines = Array.from({ length: 130 }, (_, n) => `line ${n}`);
+    await runCell({
+      text: lines.join("\n"),
+      html: `<table>${lines.map((line) => `<tr><td>${line}</td></tr>`).join("")}</table>`,
+    });
+    expect(screen.queryByText(/line 129/)).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show all rows as text" }),
+    );
+    expect(screen.getByTestId("code-cell-result")).toHaveTextContent(
+      "line 129",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show as table" }));
+    expect(screen.getByTestId("code-cell-table")).toBeVisible();
+  });
+
+  it("shows the start of a table with 200,000 rows", async () => {
+    await runCell({
+      text: "<Table>",
+      html: `<table>${"<tr><td>1".repeat(200)}${"<tr>".repeat(199_800)}</table>`,
+    });
+    expect(screen.getByText("199900 more rows not shown")).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(100);
+    // The name of the object is no replacement for the rows.
+    expect(screen.queryByTestId("code-cell-as-text")).toBeNull();
+  }, 60_000);
+
+  it("shows HTML that is more than one table as its text", async () => {
+    const table = "<table><tr><th>C</th></tr><tr><td>3</td></tr></table>";
+    await runCell(
+      { text: "LogisticRegression(C=3)", html: `<b>Model</b>${table}` },
+      { text: "two tables", html: `${table}${table}` },
+    );
+    expect(screen.queryByTestId("code-cell-table")).toBeNull();
     expect(
-      screen.getByText(/picture is too large to show here/),
+      screen
+        .getAllByTestId("code-cell-result")
+        .map((result) => result.textContent),
+    ).toEqual(["LogisticRegression(C=3)", "two tables"]);
+  });
+
+  it("keeps the caption and the size of a table", async () => {
+    const rows = "<tr><th>day</th></tr><tr><td><p>Mon</p></td></tr>";
+    await runCell(
+      {
+        text: "<Styler>",
+        html: `<style>td{}</style><table><caption>Sales per day</caption>${rows}</table>`,
+      },
+      {
+        text: "shape",
+        html: `<div><style>td{}</style><small>shape: (1, 1)</small><table>${rows}</table></div>`,
+      },
+    );
+    expect(screen.getAllByTestId("code-cell-table")).toHaveLength(2);
+    expect(screen.getByText("Sales per day")).toBeInTheDocument();
+    expect(screen.getByText("shape: (1, 1)")).toBeInTheDocument();
+  });
+
+  it("shows a very large picture as text with a download", async () => {
+    await runCell({
+      text: "<Map of 100,000 places>",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg">${"<rect/>".repeat(100_000)}</svg>`,
+    });
+    expect(screen.queryByTestId("code-cell-image")).toBeNull();
+    expect(screen.getByTestId("code-cell-result")).toHaveTextContent(
+      "<Map of 100,000 places>",
+    );
+    expect(screen.getByText(/picture is very large/)).toBeInTheDocument();
+    expect(screen.getByTestId("code-cell-download")).toHaveAttribute(
+      "download",
+      "chart-4-1.svg",
+    );
+  }, 60_000);
+
+  it("shows a result that can't be read as its text", async () => {
+    await runCell(
+      { text: "<Drawing>", svg: '<svg xmlns="http://www.w3.org/2000/svg">' },
+      { svg: '<svg xmlns="http://www.w3.org/2000/svg">\uD800</svg>' },
+    );
+    expect(screen.queryByTestId("code-cell-image")).toBeNull();
+    expect(screen.getByTestId("code-cell-result")).toHaveTextContent(
+      "<Drawing>",
+    );
+    expect(
+      screen.getByText("This result can't be shown here."),
     ).toBeInTheDocument();
+  });
+
+  it("says when a result did not fit into the output limit", async () => {
+    await runCell(
+      { text: "<Figure>", omitted: ["png"] },
+      { omitted: ["html", "text"] },
+    );
+    expect(
+      screen.getByText(/picture does not fit into the output limit/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/result does not fit into the output limit/),
+    ).toBeInTheDocument();
+  });
+
+  it("says that there is no output when a result has nothing to show", async () => {
+    await runCell(null, "", { text: "" }, { isMainResult: true });
+    expect(screen.getByText("(no output)")).toBeInTheDocument();
+  });
+
+  it("does not draw a result again while the next cell is typed", () => {
+    const read = vi.fn(() => "42");
+    const result = {
+      image: null,
+      table: null,
+      note: "",
+      get text() {
+        return read();
+      },
+    };
+    const { rerender } = render(<CodeResult result={result} name="chart" />);
+    const reads = read.mock.calls.length;
+    rerender(<CodeResult result={result} name="chart" />);
+    expect(screen.getByText("42")).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(reads);
   });
 });

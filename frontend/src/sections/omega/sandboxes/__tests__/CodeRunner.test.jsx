@@ -115,6 +115,25 @@ const runCell = async (code) => {
 const status = () => screen.getAllByTestId("code-cell-status")[0];
 
 describe("a running cell", () => {
+  it("shows a result as it comes, and says so when there is nothing to see", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("frame");
+    await last().start();
+    await last().say("result", {
+      text: "day",
+      html: "<table><tr><th>day</th></tr><tr><td>Mon</td></tr></table>",
+    });
+    expect(screen.getByTestId("code-cell-table")).toHaveTextContent("Mon");
+    await last().end();
+    await runCell("widget");
+    await last().start();
+    await last().say("result", { isMainResult: true });
+    await last().end();
+    expect(status()).toHaveTextContent("exit 0");
+    expect(screen.getByText("(no output)")).toBeInTheDocument();
+  });
+
   it("shows output as it comes, its time limit, and can be stopped", async () => {
     const { api, last } = python();
     show(api);

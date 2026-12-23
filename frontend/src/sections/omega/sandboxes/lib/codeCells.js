@@ -1,4 +1,5 @@
 import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
+import { richResult, showsSomething } from "./richResult";
 import { formatSeconds } from "./runOptions";
 import { isRouteRefusedByGateway } from "./routeCapabilities";
 
@@ -13,7 +14,8 @@ import { isRouteRefusedByGateway } from "./routeCapabilities";
  *   newSession,    // that Python was started for this cell
  *   lostVariables, // it was started again since the last cell that used it
  *   outputs,       // [{ kind: "stdout"|"stderr", text } |
- *                  //  { kind: "result", result } | { kind: "error", text }]
+ *                  //  { kind: "result", result: richResult(…) } |
+ *                  //  { kind: "error", text }]
  *   executionCount, end }
  */
 export const CELLS_KEPT = 50;
@@ -94,6 +96,14 @@ function addText(outputs, kind, text) {
     : [...outputs, { kind, text }];
 }
 
+/** A result in which there is nothing to see is left out. */
+function addResult(outputs, result) {
+  const shown = richResult(result);
+  return showsSomething(shown)
+    ? [...outputs, { kind: "result", result: shown }]
+    : outputs;
+}
+
 function addError(outputs, error) {
   const text = errorText(error);
   return text
@@ -120,7 +130,7 @@ export function applyCodeEvent(cell, name, payload = {}) {
     case "result":
       return {
         ...cell,
-        outputs: [...cell.outputs, { kind: "result", result: payload }],
+        outputs: addResult(cell.outputs, payload),
       };
     case "error":
       return { ...cell, outputs: addError(cell.outputs, payload) };
@@ -132,13 +142,8 @@ export function applyCodeEvent(cell, name, payload = {}) {
 /** The outputs of a run whose events were not seen, from its whole answer. */
 function outputsOf(answer) {
   let outputs = addText([], "stdout", String(answer.stdout ?? ""));
-  outputs = [
-    ...outputs,
-    ...(Array.isArray(answer.results) ? answer.results : []).map((result) => ({
-      kind: "result",
-      result: typeof result === "string" ? { text: result } : result,
-    })),
-  ];
+  if (Array.isArray(answer.results))
+    outputs = answer.results.reduce(addResult, outputs);
   outputs = addText(outputs, "stderr", String(answer.stderr ?? ""));
   return addError(outputs, answer.error);
 }
