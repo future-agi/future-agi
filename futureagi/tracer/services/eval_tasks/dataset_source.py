@@ -779,3 +779,33 @@ def score_dataset_for_task(
         "skipped_existing_rows": skipped_existing,
         "dispatched_rows": newly_scored + newly_failed,
     }
+def resolve_dataset_task_project(request: Any, project_id: str | None = None) -> Any:
+    """Resolve the workspace-scoped host Project for a dataset-backed eval task."""
+    from tfc.utils.tenant_scope import caller_organization
+    from tracer.utils.workspace_scope import project_queryset_for_request
+
+    organization = caller_organization(request)
+    if organization is None:
+        return None
+    qs = project_queryset_for_request(request).filter(organization=organization)
+    if project_id:
+        return qs.filter(id=project_id).first()
+    return qs.order_by("created_at").first()
+
+
+def unique_eval_config_name(project: Any, name: str | None) -> str:
+    """Return a non-colliding CustomEvalConfig name within ``project``."""
+    from tracer.models.custom_eval_config import CustomEvalConfig
+
+    base = (name or "")[:240]
+    taken = set(
+        CustomEvalConfig.no_workspace_objects.filter(
+            project=project, deleted=False
+        ).values_list("name", flat=True)
+    )
+    if base not in taken:
+        return base
+    suffix = 2
+    while f"{base} ({suffix})" in taken:
+        suffix += 1
+    return f"{base} ({suffix})"
