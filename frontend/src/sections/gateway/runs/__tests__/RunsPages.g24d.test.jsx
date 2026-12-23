@@ -25,6 +25,9 @@ vi.mock("src/utils/axios", () => ({
   endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
 }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
+vi.mock("../../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "" }),
+}));
 vi.mock("../../shell/page-status", async (importOriginal) => ({
   ...(await importOriginal()),
   isGatewayPageHidden: () => false,

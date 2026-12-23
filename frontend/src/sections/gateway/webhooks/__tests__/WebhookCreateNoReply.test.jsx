@@ -16,6 +16,9 @@ import userEvent from "@testing-library/user-event";
 
 import WebhookManagementSection from "../WebhookManagementSection";
 
+vi.mock("../../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "" }),
+}));
 // A Create whose reply does not arrive within the save timeout may still
 // land on the server. The dialog must never send it a second time while it
 // may still land: it reads the webhook list instead, and sends again only

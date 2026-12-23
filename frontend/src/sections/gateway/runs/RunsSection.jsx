@@ -15,6 +15,9 @@ import {
   GatewayGrid,
   GatewayPageFrame,
 } from "../components/frame";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+import { useGatewayContext } from "../context/useGatewayContext";
+import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import RunCards from "./RunCards";
 import RunAgentReference from "./RunAgentReference";
 import useCardLayout from "../components/useCardLayout";
@@ -213,6 +216,8 @@ const runsColumns = () => [
 
 export default function RunsSection() {
   const navigate = useNavigate();
+  const { gatewayId } = useGatewayContext();
+  const gatewayConfig = useGatewayConfig(gatewayId);
   const stacked = useCardLayout();
   const { data, isLoading, error, refetch } = useRecentRequests();
   const [search, setSearch] = useState("");
@@ -281,6 +286,11 @@ export default function RunsSection() {
         }
       />
 
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 2 }}
+      />
       {!error && read > 0 && (
         <Typography typography="s2" color="text.secondary">
           {`Runs in the newest ${Math.min(read, RUNS_WINDOW).toLocaleString()} of ${total.toLocaleString()} requests. `}

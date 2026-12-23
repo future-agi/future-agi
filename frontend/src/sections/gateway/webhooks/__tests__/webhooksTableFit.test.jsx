@@ -23,6 +23,9 @@ import {
 // URL or event list ends in an ellipsis with the whole value on hover.
 
 const grids = vi.hoisted(() => ({ list: [] }));
+vi.mock("../../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "" }),
+}));
 vi.mock("ag-grid-react", () => ({
   AgGridReact: forwardRef(function MockGrid(props, _ref) {
     grids.list.push(props);

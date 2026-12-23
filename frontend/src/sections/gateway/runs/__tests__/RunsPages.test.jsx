@@ -29,13 +29,22 @@ import {
 
 vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 
-const { mockGet, drawer } = vi.hoisted(() => ({
+const { mockGet, drawer, gateway } = vi.hoisted(() => ({
+  gateway: { gatewayId: "" },
   mockGet: vi.fn(),
   drawer: { props: null },
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      config: () => "/agentcc/config/",
+    },
+  },
+}));
+vi.mock("../../context/useGatewayContext", () => ({
+  useGatewayContext: () => gateway,
 }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({
   default: (props) => {
@@ -129,6 +138,7 @@ function renderAt(url) {
 
 beforeEach(() => {
   mockGet.mockReset();
+  gateway.gatewayId = "";
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -182,6 +192,27 @@ describe("Runs list", () => {
     expect(await screen.findByText("No agent runs yet")).toBeInTheDocument();
     expect(screen.getByText(/x-agentcc-run-id/)).toBeInTheDocument();
   });
+
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])(
+    "with request logging set to %s, shows the logging-off note %i times",
+    async (requestLogging, notes) => {
+      gateway.gatewayId = "default";
+      mockGet.mockImplementation(async (url) => ({
+        data:
+          url === "/agentcc/config/"
+            ? { result: { logging: { request_logging: requestLogging } } }
+            : { count: 0, results: [] },
+      }));
+      renderAt("/dashboard/gateway/runs");
+      await screen.findByText("No agent runs yet");
+      expect(screen.queryAllByText(/Request logging is off/)).toHaveLength(
+        notes,
+      );
+    },
+  );
 
   it("shows an error with Try again", async () => {
     const user = userEvent.setup();

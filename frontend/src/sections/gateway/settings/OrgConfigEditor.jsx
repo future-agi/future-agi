@@ -200,6 +200,7 @@ const ScopedOrgConfigEditor = ({
   initialConfigUpdatedAt,
   defaultTab = 0,
   focusAdmission = false,
+  focusLogStorage = false,
   onSaved,
   savedReceipt = null,
   gatewayId,
@@ -241,6 +242,7 @@ const ScopedOrgConfigEditor = ({
   const wasOpenRef = useRef(false);
   const admissionPanelRef = useRef(null);
   const admissionHeadingRef = useRef(null);
+  const logStorageRef = useRef(null);
   // What the draft was opened from: the save sends only what differs from it.
   const [saved, setSaved] = useState(() => readSections(null));
   const [draft, setDraft] = useState(() => readSections(null));
@@ -609,6 +611,9 @@ const ScopedOrgConfigEditor = ({
       TransitionProps={{
         // Wait for the dialog's initial focus trap before placing focus.
         onEntered: () => {
+          if (focusLogStorage) {
+            logStorageRef.current?.scrollIntoView?.({ block: "center" });
+          }
           if (!focusAdmission) return;
           admissionPanelRef.current?.scrollIntoView?.({ block: "start" });
           admissionHeadingRef.current?.focus({ preventScroll: true });
@@ -618,7 +623,7 @@ const ScopedOrgConfigEditor = ({
       fullWidth
       fullScreen={phone}
       PaperProps={{
-        sx: phone ? undefined : { maxWidth: 960, minHeight: "70vh" },
+        sx: phone ? undefined : { maxWidth: 960, height: "85vh" },
       }}
     >
       {/* The dialog title is the largest text in the editor (16/600); the
@@ -860,6 +865,7 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, tool_policy }))
               }
               ipAclOff={ipAclOff || null}
+              logStorageRef={logStorageRef}
             />
           )}
           {shownTab === "alerting" && (

@@ -20,6 +20,9 @@ import userEvent from "@testing-library/user-event";
 import { endpoints } from "src/utils/axios";
 
 import WebhookManagementSection from "../WebhookManagementSection";
+vi.mock("../../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "" }),
+}));
 
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 8 }),

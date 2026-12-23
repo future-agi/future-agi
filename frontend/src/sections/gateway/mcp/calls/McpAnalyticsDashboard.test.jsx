@@ -81,7 +81,7 @@ const LIVE_PAYLOAD = {
       label: "Dec 09",
       total_calls: 6,
       success_calls: 5,
-      errors: 0,
+      errors: 1,
       guardrail_blocks: 1,
     },
     {
@@ -226,7 +226,10 @@ describe("McpAnalyticsDashboard", () => {
     expect(screen.getByTestId("mcp-kpi-actors")).toHaveTextContent(
       "3 users · 2 keys",
     );
-    expect(screen.getByTestId("mcp-analytics-trend-chart")).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("chart").textContent)).toEqual([
+      { name: "Successful calls", data: [4, 6, 5, 7, 7, 5, 6] },
+      { name: "Errors & blocks", data: [0, 0, 0, 1, 0, 1, 0] },
+    ]);
     expect(
       screen.getByTestId("mcp-analytics-app-row-slack"),
     ).toBeInTheDocument();

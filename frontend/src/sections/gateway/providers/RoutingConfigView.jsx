@@ -41,6 +41,7 @@ const StatusCodeList = ({
     <Autocomplete
       multiple
       freeSolo
+      disableCloseOnSelect
       options={STATUS_CODE_OPTIONS}
       value={value}
       onChange={(_, val) => onChange(val)}
