@@ -269,11 +269,13 @@ class MCPToolCallExportView(_MCPToolCallView):
                 export.ndjson_lines(queryset, redactor),
                 content_type="application/x-ndjson",
             )
+            extension = "ndjson"
         else:
             response = StreamingHttpResponse(
                 export.csv_lines(queryset, redactor), content_type="text/csv"
             )
+            extension = "csv"
         response["Content-Disposition"] = (
-            f'attachment; filename="mcp-tool-calls.{export_format}"'
+            f'attachment; filename="mcp-tool-calls.{extension}"'
         )
         return response

@@ -24,6 +24,7 @@ import StatePanel from "../components/StatePanel";
 import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
 import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
+import { deletedLine, deleteEach } from "../lib/oldSnapshots";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 
@@ -136,15 +137,24 @@ RestoreDialog.propTypes = {
 function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
   const { enqueueSnackbar } = useSnackbar();
   const remove = useSandboxMutation(
-    (api) => api.deleteSnapshot(sandbox.id, snapshot.id),
+    (api) =>
+      deleteEach([snapshot], {
+        remove: () => api.deleteSnapshot(sandbox.id, snapshot.id),
+        list: () => api.snapshots(sandbox.id),
+      }),
     {
-      onSuccess: () => {
-        enqueueSnackbar("Snapshot deleted.", { variant: "success" });
+      onSuccess: (result) => {
+        if (result.failed.length > 0) return;
+        enqueueSnackbar(
+          result.gone > 0 ? deletedLine(result) : "Snapshot deleted.",
+          { variant: "success" },
+        );
         onDeleted?.();
         onClose();
       },
     },
   );
+  const error = remove.data?.failed[0]?.error;
   return (
     <ClosableDialog
       open
@@ -162,13 +172,13 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
           </Box>
           ? This cannot be undone.
         </Typography>
-        {remove.error && (
+        {error && (
           <Typography
             typography="s2"
             color="error.main"
             data-testid="snapshot-delete-error"
           >
-            {sandboxErrorText(remove.error)}
+            {sandboxErrorText(error)}
           </Typography>
         )}
       </DialogContent>

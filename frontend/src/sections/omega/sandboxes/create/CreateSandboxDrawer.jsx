@@ -9,6 +9,8 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useNavigate } from "react-router-dom";
 
+import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
+
 import { makeErrorText, useMakeOnce } from "../api/makeOnce";
 import { useEnvironments, useScope } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
@@ -95,6 +97,8 @@ export default function CreateSandboxDrawer({
 }) {
   const navigate = useNavigate();
   const scope = useScope();
+  // Only hosted Future AGI charges for a sandbox by the hour.
+  const { isHosted } = useOmegaProducts();
   const titleId = useId();
   const createReasonId = useId();
   const { marker: refusal, formUsable } = createCapsStatus(caps);
@@ -273,6 +277,7 @@ export default function CreateSandboxDrawer({
                 form={form}
                 errors={shown}
                 onChange={change}
+                showRate={isHosted}
                 environments={{
                   data: environments.data,
                   isLoading: environments.isLoading,
