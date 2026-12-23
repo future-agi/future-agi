@@ -789,47 +789,50 @@ def test_connect_opt_in_reserve_and_reconnect_preserves_existing_project(
 # ---------------------------------------------------------------------------
 
 
-def test_project_has_traces_rollup_fallback_empty_and_fail_open(
-    organization, workspace
+@pytest.mark.parametrize(
+    ("in_rollup", "live", "expected"),
+    [
+        # The rollup never takes a deleted trace back, so live spans decide.
+        (True, True, True),
+        (True, False, False),
+        (False, True, True),
+        (False, False, False),
+        # The sample could not tell: only a project with no trace at all is empty.
+        (True, None, True),
+        # The live read failed: the rollup answers, or nothing does.
+        (True, RuntimeError("too slow"), True),
+        (False, RuntimeError("too slow"), None),
+    ],
+)
+def test_project_has_traces_follows_live_spans_and_fails_open(
+    organization, workspace, in_rollup, live, expected
 ):
     project = _observe_project(organization, workspace, "CH Check")
-
-    # Rollup hit -> True (1 query only).
-    with patch(
-        "simulate.services.production_project.V2AnalyticsQueryService"
-    ) as svc_cls:
+    module = "simulate.services.production_project"
+    with (
+        patch(f"{module}.V2AnalyticsQueryService") as svc_cls,
+        patch(f"{module}.project_has_live_span") as live_span,
+    ):
         svc = svc_cls.return_value
         svc.supports_per_query_read_settings = True
-        svc.execute_ch_query.return_value = SimpleNamespace(data=[{"hit": 1}])
-        assert project_has_traces(project.id) is True
-        assert svc.execute_ch_query.call_count == 1
+        rows = [{"hit": 1}] if in_rollup else []
+        svc.execute_ch_query.return_value = SimpleNamespace(data=rows)
+        if isinstance(live, Exception):
+            live_span.side_effect = live
+        else:
+            live_span.return_value = live
+        assert project_has_traces(project.id) is expected
         assert "FROM trace_count_rollup" in svc.execute_ch_query.call_args.args[0]
+        read, project_id = live_span.call_args.args
+        assert project_id == str(project.id)
+        # Its statements run under the same limits and wall as the rollup read.
+        assert read("SELECT 1", {"pid": project_id}) == rows
+        first, second = svc.execute_ch_query.call_args_list
+        assert first.kwargs["settings"] == second.kwargs["settings"]
 
-    # Rollup empty, spans fallback hit -> True (2 queries).
-    with patch(
-        "simulate.services.production_project.V2AnalyticsQueryService"
-    ) as svc_cls:
-        svc = svc_cls.return_value
-        svc.supports_per_query_read_settings = True
-        svc.execute_ch_query.side_effect = [
-            SimpleNamespace(data=[]),
-            SimpleNamespace(data=[{"hit": 1}]),
-        ]
-        assert project_has_traces(project.id) is True
-        assert svc.execute_ch_query.call_count == 2
-        assert "FROM spans" in svc.execute_ch_query.call_args_list[1].args[0]
 
-    # Both empty -> False.
-    with patch(
-        "simulate.services.production_project.V2AnalyticsQueryService"
-    ) as svc_cls:
-        svc = svc_cls.return_value
-        svc.supports_per_query_read_settings = True
-        svc.execute_ch_query.side_effect = [
-            SimpleNamespace(data=[]),
-            SimpleNamespace(data=[]),
-        ]
-        assert project_has_traces(project.id) is False
+def test_project_has_traces_is_unknown_without_clickhouse(organization, workspace):
+    project = _observe_project(organization, workspace, "CH Down")
 
     # CH error / timeout -> fail-open None (never false "waiting for first trace").
     with patch(

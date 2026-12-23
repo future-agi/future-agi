@@ -1066,7 +1066,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             PROJECT_SET,
             why=(
                 "AgentDefinitionDetailView's bounded boolean trace-presence check, "
-                "read from trace_count_rollup with spans fallback for an agent's "
+                "read from trace_count_rollup and project_has_live_span for an agent's "
                 "non-simulation production_project filtered via Project.no_workspace_objects"
             ),
         ),
@@ -2234,11 +2234,28 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "in the one project taken from Project.no_workspace_objects"
             ),
         ),
+        "deleted_trace_ids": filed(
+            BY_ID_ALONE,
+            why=(
+                "says which of a voice poll's trace ids were deleted, in the one "
+                "project of the provider being polled"
+            ),
+        ),
         "live_span_counts": filed(
             PROJECT_SET,
             why=(
                 "counts collector spans of trace ids in the one project taken "
                 "from Project.no_workspace_objects"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.project_live_spans": {
+        "project_has_live_span": filed(
+            PROJECT_SET,
+            why=(
+                "samples the spans of one project to tell whether any is live, for "
+                "the two has_traces checks, whose projects come from "
+                "Project.no_workspace_objects"
             ),
         ),
     },
@@ -3676,7 +3693,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             PROJECT_SET,
             why=(
                 "ProjectView.retrieve's bounded boolean trace-presence check, "
-                "read from trace_count_rollup with spans fallback for the "
+                "read from trace_count_rollup and project_has_live_span for the "
                 "project taken from Project.no_workspace_objects"
             ),
         ),

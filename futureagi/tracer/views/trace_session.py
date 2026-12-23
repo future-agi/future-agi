@@ -1491,6 +1491,34 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         self.perform_destroy(instance)
         return Response(status=drf_status.HTTP_204_NO_CONTENT)
 
+    @staticmethod
+    def _retire_deleted_session_again(request, trace_session_id) -> bool:
+        """Queue the span tombstones of an already deleted CH-only session.
+
+        The list, count and export show a session while it has live spans. If
+        the task queued by its delete was lost, the session stays there, and
+        deleting it again is what a person does next. Only a deletion marker
+        in the caller's projects counts; ``False`` means there is none. With
+        no live span left, the task has nothing to do.
+        """
+        from tracer.models.trace_session import TraceSessionOverlay
+        from tracer.services.clickhouse.v2 import span_writer
+
+        project_id = (
+            TraceSessionOverlay._base_manager.using("default")
+            .filter(
+                trace_session_id=trace_session_id,
+                deleted=True,
+                project_id__in=_project_queryset_for_request(request).values("id"),
+            )
+            .values_list("project_id", flat=True)
+            .first()
+        )
+        if project_id is None:
+            return False
+        span_writer.retire_session_spans_on_commit(project_id, [trace_session_id])
+        return True
+
     def _destroy_ch_only_session(self, request):
         """Soft-delete a CH-only (collector) session under the same tenant gate."""
         from datetime import UTC, datetime
@@ -1500,6 +1528,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         trace_session_id = self.kwargs.get("pk")
         session_fields = _resolve_ch_session_fields(request, trace_session_id)
         if not session_fields:
+            if self._retire_deleted_session_again(request, trace_session_id):
+                return Response(status=drf_status.HTTP_204_NO_CONTENT)
             raise Http404("Trace session not found")
 
         project_id = session_fields["project_id"]
@@ -2094,6 +2124,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
                 if session_ids:
                     read_deadline.remaining_ms(floor_ms=1)
+                from tracer.services.attachments import session_deletion
+
+                deleted_ids = session_deletion.deleted_survivor_ids(
+                    [project_id], session_ids, deadline=read_deadline
+                )
                 session_fields = resolve_session_fields(
                     session_ids,
                     project_id=project_id,
@@ -2102,6 +2137,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 values = []
                 for row in page_rows:
                     value = str(row["val"])
+                    if value in deleted_ids:
+                        continue
                     fields = session_fields.get(value, {})
                     label = (
                         fields.get("display_name")

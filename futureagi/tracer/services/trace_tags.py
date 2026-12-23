@@ -134,6 +134,44 @@ def read_collector_trace_tags(analytics, *, trace_id, project_id):
     return json.loads(rows[0]["tags"] or "[]")
 
 
+def collector_trace_tag_names(project_id, trace_ids) -> dict[str, list[str]]:
+    """``{trace id: tag names}`` of the project's live tagged ``traces`` rows.
+
+    For a producer that sends a stored trace again: the collector writes the
+    ``traces`` row whole, so a tag it is not given is lost. A trace with no
+    row or no tag is absent. Reads the tags only, never the trace's content.
+    """
+    if not trace_ids:
+        return {}
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            """
+        SELECT toString(id) AS trace_id, argMax(tags, _version) AS latest_tags
+        FROM traces
+        PREWHERE project_id = %(tag_project_id)s
+          AND id IN %(tag_trace_ids)s
+        GROUP BY project_id, id
+        HAVING argMax(is_deleted, _version) = 0
+        """,
+            {"tag_project_id": str(project_id), "tag_trace_ids": tuple(trace_ids)},
+            timeout_ms=_TAG_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_TAG_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    found: dict[str, list[str]] = {}
+    for row in rows or []:
+        trace_id = str(row["trace_id"])
+        tags = _collector_tags({"id": trace_id, "tags": row["latest_tags"]})
+        names = [_tag_name(tag) for tag in tags]
+        kept = [name for name in names if isinstance(name, str) and name]
+        if kept:
+            found[trace_id] = kept
+    return found
+
+
 # ---------------------------------------------------------------------------
 # add and remove (the public bulk tag route)
 # ---------------------------------------------------------------------------
