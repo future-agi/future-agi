@@ -485,6 +485,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// on the system prefix.
 	var systemParts []geminiPart
 	leadingSystem := true
+	lastWasToolResult := false
 	for _, msg := range req.Messages {
 		if msg.Role == "system" {
 			if leadingSystem {
@@ -513,6 +514,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 				Role:  "user",
 				Parts: inlineParts,
 			}, false)
+			lastWasToolResult = false
 			continue
 		}
 
@@ -523,7 +525,15 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 			continue
 		}
 
-		appendOrMergeContent(gr, gc, msg.Role == "tool")
+		// A user message straight after a tool result opens its own turn: Gemini
+		// can refuse a request that ends in one turn holding both.
+		isToolResult := msg.Role == "tool"
+		if lastWasToolResult && !isToolResult && gc.Role == "user" {
+			gr.Contents = append(gr.Contents, gc)
+		} else {
+			appendOrMergeContent(gr, gc, isToolResult)
+		}
+		lastWasToolResult = isToolResult
 	}
 
 	// Preserve a final user prompt so Gemini doesn't continue its own reply.

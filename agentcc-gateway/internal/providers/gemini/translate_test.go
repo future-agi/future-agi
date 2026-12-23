@@ -1112,6 +1112,12 @@ func TestGeminiPart_MarshalRejectsEmptyPart(t *testing.T) {
 	}
 }
 
+func holdsFunctionResponse(content geminiContent) bool {
+	return slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
+		return part.FunctionResponse != nil
+	})
+}
+
 func assertNoEmptyMarshalledParts(t *testing.T, gr *geminiRequest) {
 	t.Helper()
 	encoded, err := json.Marshal(gr)
@@ -1141,7 +1147,9 @@ func assertNoEmptyMarshalledParts(t *testing.T, gr *geminiRequest) {
 		if len(content.Parts) == 0 {
 			t.Errorf("contents[%d] has no parts: %s", contentIdx, raw)
 		}
-		if contentIdx > 0 && decoded.Contents[contentIdx-1].Role == content.Role {
+		// Only a user message after a tool-result turn may repeat the role.
+		if contentIdx > 0 && decoded.Contents[contentIdx-1].Role == content.Role &&
+			(!holdsFunctionResponse(gr.Contents[contentIdx-1]) || holdsFunctionResponse(gr.Contents[contentIdx])) {
 			t.Errorf("contents[%d] and contents[%d] share role %q: %s", contentIdx-1, contentIdx, content.Role, raw)
 		}
 		for partIdx, part := range content.Parts {
@@ -1277,7 +1285,8 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 			wantTurns: []expectedTurn{
 				{role: "user", parts: []string{"text:u0"}},
 				{role: "model", parts: []string{"fc:lookup"}},
-				{role: "user", parts: []string{"fr:lookup", "text:u3", "text:u5"}},
+				{role: "user", parts: []string{"fr:lookup"}},
+				{role: "user", parts: []string{"text:u3", "text:u5"}},
 			},
 		},
 		{
@@ -1397,6 +1406,98 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 				if gotParts := describeParts(gotTurn.Parts); !slices.Equal(gotParts, wantTurn.parts) {
 					t.Errorf("contents[%d].Parts = %v, want %v", i, gotParts, wantTurn.parts)
 				}
+			}
+		})
+	}
+}
+
+// A user message straight after a tool result gets a turn of its own, while an
+// inline system message still shares the tool-result turn.
+func TestTranslateRequest_MessageAfterToolResult(t *testing.T) {
+	text := func(role, content string) models.Message {
+		return models.Message{Role: role, Content: mustJSON(content)}
+	}
+	call := func(names ...string) models.Message {
+		msg := models.Message{Role: "assistant"}
+		for _, name := range names {
+			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{
+				ID:       "call_" + name,
+				Type:     "function",
+				Function: models.FunctionCall{Name: name, Arguments: `{}`},
+			})
+		}
+		return msg
+	}
+	result := func(name string) models.Message {
+		return models.Message{Role: "tool", ToolCallID: "call_" + name, Content: mustJSON("ok")}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		messages []models.Message
+		// want lists the turns that follow the model's call.
+		want []string
+	}{
+		{
+			name:     "tool result then user text",
+			messages: []models.Message{call("a"), result("a"), text("user", "next")},
+			want:     []string{"user fr:a", "user text:next"},
+		},
+		{
+			name:     "two tool results then user text",
+			messages: []models.Message{call("a", "b"), result("a"), result("b"), text("user", "next")},
+			want:     []string{"user fr:a fr:b", "user text:next"},
+		},
+		{
+			name:     "tool result then system reminder",
+			messages: []models.Message{call("a"), result("a"), text("system", "reminder")},
+			want:     []string{"user fr:a text:reminder"},
+		},
+		{
+			name:     "tool result then two user messages",
+			messages: []models.Message{call("a"), result("a"), text("user", "one"), text("user", "two")},
+			want:     []string{"user fr:a", "user text:one text:two"},
+		},
+		{
+			name:     "tool result then system reminder then user text",
+			messages: []models.Message{call("a"), result("a"), text("system", "reminder"), text("user", "next")},
+			want:     []string{"user fr:a text:reminder text:next"},
+		},
+		{
+			name:     "system reminder then tool result then user text",
+			messages: []models.Message{call("a"), text("system", "reminder"), result("a"), text("user", "next")},
+			want:     []string{"user fr:a text:reminder", "user text:next"},
+		},
+		{
+			name:     "tool result then blank system message then user text",
+			messages: []models.Message{call("a"), result("a"), text("system", ""), text("user", "next")},
+			want:     []string{"user fr:a", "user text:next"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gr, _ := translateRequest(&models.ChatCompletionRequest{
+				Model:    "gemini-3-flash-preview",
+				Messages: append([]models.Message{text("user", "ask")}, tc.messages...),
+			})
+			assertNoEmptyMarshalledParts(t, gr)
+			if len(gr.Contents) < 3 || gr.Contents[1].Role != "model" {
+				t.Fatalf("contents = %+v, want user, model and the turns after the call", gr.Contents)
+			}
+
+			got := make([]string, 0, len(gr.Contents)-2)
+			for _, turn := range gr.Contents[2:] {
+				line := turn.Role
+				for _, part := range turn.Parts {
+					if part.FunctionResponse != nil {
+						line += " fr:" + part.FunctionResponse.Name
+					} else {
+						line += " text:" + part.Text
+					}
+				}
+				got = append(got, line)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("turns after the call = %q, want %q", got, tc.want)
 			}
 		})
 	}
