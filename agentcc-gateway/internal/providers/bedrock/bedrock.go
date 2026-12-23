@@ -299,7 +299,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 
-		state := newBedrockStreamState(modelID)
+		state := newBedrockStreamState(modelID, p.errorSecrets()...)
 
 		for {
 			select {

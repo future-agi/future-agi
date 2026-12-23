@@ -39,7 +39,7 @@ T0 = datetime(2026, 8, 1, 12, tzinfo=UTC)
 
 EU = {name: uuid.uuid4() for name in ("A", "B", "C", "D", "E", "F_OLD", "F_NEW")}
 EU_UNCURATED = uuid.uuid4()
-TS = {name: uuid.uuid4() for name in ("S1", "S2", "S3", "S4", "S5")}
+TS = {name: uuid.uuid4() for name in ("S1", "S2", "S3", "S4", "S5", "S6_OLD", "S6_NEW")}
 MISSING = str(uuid.uuid4())
 DICTIONARIES = ("end_users_dict", "trace_sessions_dict")
 
@@ -113,7 +113,12 @@ def owned_db():
                     _session(P1, TS["S3"], "", version=one),
                     _session(P2, TS["S4"], "ext-4", version=one),
                     _session(P1, TS["S5"], "old-name", version=one),
+                    _session(P1, TS["S6_OLD"], "ext-6", version=one),
                 ],
+            )
+            client.execute(
+                "INSERT INTO trace_session_id_remap (old_id, new_id) VALUES",
+                [(TS["S6_OLD"], TS["S6_NEW"])],
             )
             client.execute(
                 ts_insert,
@@ -225,6 +230,45 @@ def test_resolve_external_session_ids_reads_latest_live_rows(readers):
     }
     assert unscoped == expected
     assert scoped == {**expected, str(TS["S4"]): None}
+
+
+def test_session_exists_reads_the_latest_row_of_one_project(readers):
+    exists = ts_reader.session_exists
+
+    assert exists(P1, TS["S1"]) is True
+    assert exists(P1, TS["S2"]) is False  # latest version is a tombstone
+    assert exists(P1, TS["S4"]) is False  # another project's session
+    assert exists(P2, TS["S4"]) is True
+    assert exists(P1, TS["S6_OLD"]) is True
+    assert exists(P1, TS["S6_NEW"]) is True  # resolves through the remap
+    assert exists(P1, MISSING) is False
+
+
+@pytest.mark.django_db
+def test_resolve_session_fields_reads_latest_live_rows(readers, monkeypatch):
+    ids = [str(session_id) for session_id in TS.values()] + [MISSING]
+
+    def read(**scope):
+        fields = ts_reader.resolve_session_fields(ids, **scope)
+        return {
+            session_id: (record["external_session_id"], record["project_id"])
+            for session_id, record in fields.items()
+        }
+
+    in_p1 = {
+        str(TS["S1"]): ("ext-1", str(P1)),
+        str(TS["S3"]): (None, str(P1)),  # '' reads as None
+        str(TS["S5"]): ("new-name", str(P1)),
+        str(TS["S6_OLD"]): ("ext-6", str(P1)),
+        str(TS["S6_NEW"]): ("ext-6", str(P1)),  # resolves through the remap
+    }
+    # The tombstoned S2 and the unknown id are absent.
+    assert read() == {**in_p1, str(TS["S4"]): ("ext-4", str(P2))}
+    assert read(project_id=str(P1)) == in_p1
+    assert read(project_ids=[str(P1)]) == in_p1
+    # A scope too large to bind resolves the same sessions.
+    monkeypatch.setattr(ts_reader, "_MAX_BOUND_PROJECT_IDS", 0)
+    assert read(project_ids=[str(P1)]) == in_p1
 
 
 def _root(minute, end_user_id):

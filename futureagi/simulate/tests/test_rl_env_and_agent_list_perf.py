@@ -32,7 +32,7 @@ from simulate.models import (
 )
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services import harness_environment, rl_sessions
-from simulate.services.harness_environment import status_counts
+from simulate.services.harness_environment import listed_status_counts
 from simulate.services.run_reliability_v3 import scenario_ref
 from simulate.services.run_results_v3_queries import (
     _environment_error,
@@ -473,10 +473,14 @@ def test_status_counts_fast_path_for_terminal_only_and_parity_with_in_flight(
         CaptureQueriesContext(connection) as terminal_queries,
         patch.object(harness_environment, "_active_source_review_in") as build,
     ):
-        terminal_counts = status_counts(scoped)
+        terminal_counts, terminal_total = listed_status_counts(scoped)
 
     build.assert_not_called()
     assert len(terminal_queries.captured_queries) == 1
+    (terminal_sql,) = (q["sql"] for q in terminal_queries.captured_queries)
+    assert "EXISTS" not in terminal_sql
+    assert terminal_sql.count('"payload"') == 1
+    assert terminal_total == 4
     assert terminal_counts == {
         "reading": 0,
         "reading_sources": 0,
@@ -513,7 +517,7 @@ def test_status_counts_fast_path_for_terminal_only_and_parity_with_in_flight(
     _set(_environment(agent, 7), state=State.QUEUED)
     _set(_environment(agent, 8), state=State.RUNNING)
 
-    mixed_counts = status_counts(scoped)
+    mixed_counts, mixed_total = listed_status_counts(scoped)
     assert mixed_counts == {
         "reading": 1,
         "reading_sources": 0,
@@ -527,6 +531,37 @@ def test_status_counts_fast_path_for_terminal_only_and_parity_with_in_flight(
         "completed": 2,
         "failed": 2,
     }
+    assert mixed_total == 8
+
+
+def test_status_counts_classify_only_the_in_flight_states_present(
+    organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    State = HostedHarnessJob.State
+    _set(_environment(agent, 1), state=State.COMPLETED)
+    _set(_environment(agent, 2), state=State.QUEUED)
+    _set(_environment(agent, 3), state=State.PARKED)
+    _payload(
+        _set(_environment(agent, 4), state=State.PROVISIONING),
+        metadata={"adaptation": {"mode": "run"}},
+    )
+    scoped = HostedHarnessJob.no_workspace_objects.filter(
+        organization=organization, workspace=workspace, environment__isnull=True
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        counts, total = listed_status_counts(scoped)
+
+    assert len(queries.captured_queries) == 2
+    in_flight_sql = queries.captured_queries[1]["sql"]
+    assert "'queued'" in in_flight_sql
+    for absent in (State.PROVISIONING, State.PARKED, State.RUNNING, State.CLEANING_UP):
+        assert f"'{absent.value}'" not in in_flight_sql
+    assert total == 4 == sum(counts.values())
+    assert counts["building"] == 2
+    assert counts["completed"] == 1
+    assert counts["awaiting_approval"] == 1
 
 
 def test_agent_definitions_list_and_detail_query_bounds_and_parity(

@@ -155,6 +155,157 @@ export const voiceEvalColumns = [
   },
 ];
 
+// Voice providers that return a single combined (mono-mixed) recording
+// without per-channel (assistant/customer/stereo) separation.
+export const COMBINED_ONLY_RECORDING_PROVIDERS = new Set([
+  "bland",
+  "eleven_labs",
+  "elevenlabs",
+  "twilio",
+  "twilio_calls",
+]);
+
+export const PER_CHANNEL_RECORDING_FIELDS = new Set([
+  "call.assistant_recording",
+  "call.customer_recording",
+  "call.stereo_recording",
+  "call.stereo_recording_url",
+  "assistant_recording",
+  "customer_recording",
+  "stereo_recording",
+  "stereo_recording_url",
+]);
+
+export const isCombinedOnlyRecordingProvider = (provider) => {
+  if (!provider || typeof provider !== "string") return false;
+  return COMBINED_ONLY_RECORDING_PROVIDERS.has(provider.trim().toLowerCase());
+};
+
+const normalizeRecordingFieldVariants = (field) => {
+  if (!field || typeof field !== "string") return [];
+  const trimmed = field.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith("call.")) {
+    return [trimmed, trimmed.slice("call.".length)];
+  }
+  return [trimmed, `call.${trimmed}`];
+};
+
+export const extractMappedRecordingFields = (mapping) => {
+  if (!mapping || typeof mapping !== "object") return [];
+  const fields = [];
+  const collect = (obj) => {
+    if (!obj || typeof obj !== "object") return;
+    for (const val of Object.values(obj)) {
+      if (typeof val === "string" && val.trim()) {
+        fields.push(val.trim());
+      }
+    }
+  };
+  if (Array.isArray(mapping)) {
+    for (const item of mapping) {
+      collect(item?.config?.mapping || item?.mapping || item);
+    }
+  } else {
+    collect(mapping);
+  }
+  return fields;
+};
+
+/**
+ * Mirrors backend `use_customer_account = is_outbound and not is_web_bridge`
+ * in `futureagi/ee/voice/temporal/activities/voice_large.py`.
+ *
+ * Returns true ONLY when the agent uses a combined-only provider AND the call
+ * is explicitly outbound AND not routed over a web bridge. When direction is
+ * unknown (missing/null/undefined), returns false so per-channel fields stay
+ * visible.
+ */
+export const usesCombinedOnlyVoiceRecording = (context) => {
+  if (!context || typeof context !== "object") return false;
+  const provider =
+    context.provider ?? context.agent_provider ?? context.agentProvider ?? null;
+  if (!isCombinedOnlyRecordingProvider(provider)) return false;
+
+  let isOutbound = null;
+  if (typeof context.inbound === "boolean") {
+    isOutbound = !context.inbound;
+  } else if (typeof context.is_outbound === "boolean") {
+    isOutbound = context.is_outbound;
+  } else if (typeof context.isOutbound === "boolean") {
+    isOutbound = context.isOutbound;
+  } else {
+    const rawDirection =
+      context.call_direction ??
+      context.callDirection ??
+      context.call_type ??
+      context.callType;
+    if (typeof rawDirection === "string") {
+      const normalized = rawDirection.trim().toLowerCase();
+      if (normalized === "outbound") isOutbound = true;
+      else if (normalized === "inbound") isOutbound = false;
+    }
+  }
+  if (isOutbound !== true) return false;
+
+  if (context.is_web_bridge === true || context.isWebBridge === true) {
+    return false;
+  }
+  if (context.bridge_type || context.bridgeType) {
+    return false;
+  }
+  const connectionType = context.connection_type ?? context.connectionType;
+  if (
+    typeof connectionType === "string" &&
+    connectionType.trim().toLowerCase().startsWith("web_")
+  ) {
+    return false;
+  }
+  const contactNumber = context.contact_number ?? context.contactNumber;
+  const hasContactNumber =
+    typeof contactNumber === "string" && contactNumber.trim().length > 0;
+  const hasAssistantId = Boolean(
+    (context.assistant_id ?? context.assistantId ?? "").toString().trim(),
+  );
+  const hasApiCreds = Boolean(
+    context.api_key ||
+      context.apiKey ||
+      context.has_api_key ||
+      context.hasApiKey ||
+      context.has_vapi_public_key ||
+      context.hasVapiPublicKey,
+  );
+  // Matches voice_small.py SIP-vs-web-bridge rule: no contact_number + explicit
+  // assistant_id + API credentials routes through a web bridge.
+  if (
+    "contact_number" in context &&
+    !hasContactNumber &&
+    hasAssistantId &&
+    hasApiCreds
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+export const getVoiceEvalColumnsForProvider = (
+  context,
+  { preservedFields = [] } = {},
+) => {
+  if (!usesCombinedOnlyVoiceRecording(context)) return voiceEvalColumns;
+  const preserved = new Set();
+  for (const field of preservedFields || []) {
+    for (const variant of normalizeRecordingFieldVariants(field)) {
+      preserved.add(variant);
+    }
+  }
+  return voiceEvalColumns.filter(
+    (col) =>
+      !PER_CHANNEL_RECORDING_FIELDS.has(col.field) || preserved.has(col.field),
+  );
+};
+
 export const useAgentDefinitions = (
   agentType = null,
   agentDefinitionId = null,

@@ -336,13 +336,6 @@ CONTENT_READY_HANDLING: dict[str, str] = {
         "TrajectoryHydrationUnavailable refuse the capture (503 "
         "capture_unavailable); the NOT_READY statement is unchanged"
     ),
-    "model_hub/services/dataset_imports.py": (
-        "gap: trace_match_items copies each root span's stored input into the "
-        "imported row and can match rows on it, so an items_v1 row gives it "
-        "the preview, not the full input; recorded, not handled. The "
-        "collector's dormant-mode refusal (Config.RequireDormant) keeps every "
-        "row inline in this release, so no items_v1 row reaches it yet"
-    ),
     "tracer/services/clickhouse/filter_value_reads.py": (
         "session first/last message values read the logical text "
         "(trajectory_sql.logical_text_join_sql) in a scope that can hold "
@@ -355,12 +348,15 @@ CONTENT_READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/clickhouse/v2/physical_span_detail_reads.py": HYDRATES_OR_REFUSES,
     "tracer/services/clickhouse/v2/query_builders/why_behaviour.py": (
-        "gap: transcript_query cuts each LLM and tool span's stored input and "
-        "output to MAX_TEXT_CHARS for the Why explainer's example pair "
-        "(tracer/services/why/pairs.py), so an items_v1 row gives it the "
-        "preview, not the full text; recorded, not handled. The collector's "
-        "dormant-mode refusal (Config.RequireDormant) keeps every row inline "
-        "in this release, so no items_v1 row reaches it yet"
+        "transcript_query selects each LLM and tool span's input and output, "
+        "cut to MAX_TEXT_CHARS, as content refs while pointers are projected "
+        "(refs=True); the Why explainer's example pair "
+        "(tracer/services/why/pairs.py) builds the statement and rebuilds the "
+        "sides its turns read (hydrate_ref_prefixes, the same cut in code "
+        "points) under one read_state_snapshot; a side that cannot be rebuilt "
+        "is marked unavailable and a run whose turns need it gives no example, "
+        "never its preview; TrajectoryHydrationUnavailable gives no example; "
+        "NOT_READY keeps the dev statement, which names no pointer column"
     ),
     "tracer/services/clickhouse/v2/span_reader.py": (
         "full rows are hydrated (hydrate_chspans / hydrate_span_dicts); the "

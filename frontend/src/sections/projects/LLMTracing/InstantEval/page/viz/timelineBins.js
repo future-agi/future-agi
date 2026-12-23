@@ -15,7 +15,8 @@ export const BIN_STEPS = [
   15 * MINUTE,
   30 * MINUTE,
   HOUR,
-  2 * HOUR,
+  // No 2-hour step: a week reads in 3-hour columns, as the design and the
+  // summary's bins (the bar mode) do.
   3 * HOUR,
   4 * HOUR,
   6 * HOUR,
@@ -26,7 +27,7 @@ export const BIN_STEPS = [
   7 * DAY,
 ];
 
-// About 90 columns: a day in 15 minutes (96), a week in 2 hours (84), a
+// At most 96 columns: a day in 15 minutes (96), a week in 3 hours (56), a
 // month in 8 hours (90).
 export const MAX_COLUMNS = 96;
 

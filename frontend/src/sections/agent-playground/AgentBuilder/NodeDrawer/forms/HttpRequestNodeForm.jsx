@@ -10,7 +10,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import LoadingButton from "@mui/lab/LoadingButton";
+import NodeDrawerFooter from "../NodeDrawerFooter";
 import { useFormContext, useWatch } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
@@ -169,7 +169,7 @@ export default function HttpRequestNodeForm({ nodeId }) {
         display: "flex",
         flexDirection: "column",
         gap: 1.25,
-        height: "100%",
+        flexGrow: 1,
       }}
     >
       <FormTextFieldV2
@@ -343,25 +343,7 @@ export default function HttpRequestNodeForm({ nodeId }) {
         </Stack>
       </Box>
 
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "flex-end",
-          pt: 1.5,
-          borderTop: 1,
-          borderColor: "divider",
-        }}
-      >
-        <LoadingButton
-          type="submit"
-          variant="outlined"
-          size="small"
-          loading={isPending}
-          onClick={handleSubmit(onSave)}
-        >
-          Save
-        </LoadingButton>
-      </Box>
+      <NodeDrawerFooter isPending={isPending} onSave={handleSubmit(onSave)} />
     </Box>
   );
 }

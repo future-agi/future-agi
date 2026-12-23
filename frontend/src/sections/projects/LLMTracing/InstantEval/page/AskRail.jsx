@@ -13,7 +13,6 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { alpha, useTheme } from "@mui/material/styles";
 import { Link as RouterLink } from "react-router-dom";
 import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
@@ -21,79 +20,24 @@ import StatusBadge from "src/components/status-badge";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
-import { answerText } from "../instantEvalAnswers";
 import { formatAgo } from "../instantEvalUnits";
-import { answerColor } from "../results/answerColors";
 import AskLiveGroup from "./AskLiveGroup";
-import { dayGroup } from "./askFormat";
+import { SplitBar } from "./AskSplitBar";
+import { dayGroup, hubCardMeta } from "./askFormat";
 import { sourceViewTitle } from "./askLinks";
 import { displayQuestions, isNotFound } from "./useAskRun";
-import { answeredSplit, savedAnswerCount } from "./askFilter";
+import { savedAnswerCount, topAnswer } from "./askFilter";
 
 const ASK_RAIL_WIDTH = 320;
 const SEARCH_DEBOUNCE_MS = 250;
 // What the rail shows with nothing asked yet, as the `empty` preview.
 const NO_HISTORY = { runs: [], isLoading: false, isError: false };
-
-// The first question's answers as a thin bar, with the rows Jev couldn't
-// answer hatched in red at its end.
-function SplitBar({ item, counts }) {
-  const theme = useTheme();
-  const { labels, answered, failed } = answeredSplit(item, counts);
-  const total = answered + failed;
-  if (!total) return null;
-  const text = [
-    ...labels.map((entry) => `${answerText(entry.label)} ${entry.count}`),
-    ...(failed ? [`couldn't answer ${failed}`] : []),
-  ].join(" · ");
-  return (
-    <Box
-      role="img"
-      aria-label={`Answers: ${text}`}
-      title={text}
-      sx={{
-        display: "flex",
-        height: 6,
-        borderRadius: 3,
-        overflow: "hidden",
-        bgcolor: alpha(theme.palette.text.disabled, 0.15),
-      }}
-    >
-      {labels.map((entry) => (
-        <Box
-          key={entry.label}
-          sx={{
-            width: `${(entry.count / total) * 100}%`,
-            bgcolor: answerColor(item, entry.label, theme),
-          }}
-        />
-      ))}
-      {failed > 0 && (
-        <Box
-          data-testid="rail-failed"
-          sx={{
-            width: `${(failed / total) * 100}%`,
-            backgroundImage: `repeating-linear-gradient(135deg, ${theme.palette.status.danger.solid} 0 2px, transparent 2px 4px)`,
-          }}
-        />
-      )}
-    </Box>
-  );
-}
-
-SplitBar.propTypes = {
-  item: PropTypes.object.isRequired,
-  counts: PropTypes.object,
+// The rail's own loading and error states, as the ?state= previews show.
+const PREVIEW_HISTORY = {
+  empty: NO_HISTORY,
+  loading: { runs: [], isLoading: true, isError: false },
+  error: { runs: [], isLoading: false, isError: true, error: null },
 };
-
-function topAnswer(item, counts) {
-  const top = [...answeredSplit(item, counts).labels].sort(
-    (a, b) => b.count - a.count,
-  )[0];
-  return top?.count
-    ? `${top.count.toLocaleString()} ${answerText(top.label)}`
-    : "";
-}
 
 // The open run's page states that are still being answered.
 const PAGE_LIVE = new Set(["running", "preparing", "pausing"]);
@@ -160,6 +104,7 @@ function RunCard({
   onRecreate,
   progress,
   now,
+  itemIndex = null,
 }) {
   // The open run counts from the summary its page reads, so the card and
   // the page never show two counts while answers land.
@@ -172,11 +117,13 @@ function RunCard({
         counts: progress.counts || listed.counts,
       }
     : listed;
-  const item = runItem.items[0];
+  // Inside the hub each question of a run has its own card (`itemIndex`).
+  const perQuestion = itemIndex != null;
+  const item = runItem.items[itemIndex ?? 0];
   // As the run's header shows them: without the run's name in front.
-  const [question] = displayQuestions(
+  const question = displayQuestions(
     runItem.items.map((entry) => entry.question),
-  );
+  )[itemIndex ?? 0];
   const state = cardState(listed, progress, now);
   const mark = STATE_MARKS[state];
   const failed = runItem.status === "failed";
@@ -197,7 +144,7 @@ function RunCard({
   const progressWords =
     rows == null
       ? ""
-      : `${Math.min(runItem.answered, rows)} of ${rows} ${
+      : `${Math.min(runItem.answered, rows).toLocaleString()} of ${rows.toLocaleString()} ${
           asked > 2
             ? `done with all ${asked}`
             : asked === 2
@@ -213,14 +160,24 @@ function RunCard({
         : [`${rows.toLocaleString()} ${unitWord(runItem.unit, rows)}`, sessions]
             .filter(Boolean)
             .join(" · ");
-  const meta = [
-    sourceViewTitle(runItem.unit),
-    size,
-    formatAgo(runItem.createdAt),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const open = () => onOpen(runItem);
+  const meta =
+    inHub && !state
+      ? hubCardMeta(runItem, now)
+      : [sourceViewTitle(runItem.unit), size, formatAgo(runItem.createdAt)]
+          .filter(Boolean)
+          .join(" · ");
+  // A sample's card says what it was drawn from on hover.
+  const metaTitle =
+    inHub && runItem.isSample && runItem.population != null
+      ? `A random ${(runItem.rows || 0).toLocaleString()} of ${runItem.population.toLocaleString()} ${unitWord(runItem.unit, runItem.population)}`
+      : meta;
+  // The answers bar: once answers exist, and on an unfinished run before its
+  // first answer too, all grey (every row still to come).
+  const barCounts =
+    item &&
+    (runItem.counts?.[item.configId] || (state && rows > 0 ? {} : null));
+  const open = () =>
+    onOpen(runItem, perQuestion && itemIndex > 0 ? item.configId : undefined);
   return (
     <Box
       role="link"
@@ -261,7 +218,11 @@ function RunCard({
     >
       <Typography
         variant="subtitle2"
-        title={runItem.items.map((entry) => entry.question).join("\n")}
+        title={
+          perQuestion
+            ? item?.question
+            : runItem.items.map((entry) => entry.question).join("\n")
+        }
         sx={{
           display: "-webkit-box",
           WebkitLineClamp: 2,
@@ -272,7 +233,7 @@ function RunCard({
       >
         {question}
       </Typography>
-      {runItem.items.length > 1 && (
+      {runItem.items.length > 1 && !perQuestion && (
         <Typography variant="caption" color="text.secondary" component="p">
           +{runItem.items.length - 1} more question
           {runItem.items.length > 2 ? "s" : ""}
@@ -299,7 +260,7 @@ function RunCard({
           color="text.secondary"
           noWrap
           component="p"
-          title={meta}
+          title={metaTitle}
           sx={{ minWidth: 0, fontVariantNumeric: "tabular-nums" }}
         >
           {meta}
@@ -350,17 +311,24 @@ function RunCard({
           )}
         </Stack>
       )}
-      {item && runItem.counts?.[item.configId] && (
+      {barCounts && (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <SplitBar item={item} counts={runItem.counts[item.configId]} />
+            <SplitBar
+              item={item}
+              counts={barCounts}
+              hub={inHub}
+              // Until it finishes (answering, quiet or interrupted), the rows
+              // still to come stay grey.
+              rows={state ? rows : null}
+            />
           </Box>
           <Typography
             variant="caption"
             color="text.secondary"
             sx={{ flexShrink: 0, fontVariantNumeric: "tabular-nums" }}
           >
-            {topAnswer(item, runItem.counts[item.configId])}
+            {topAnswer(item, barCounts, inHub)}
           </Typography>
         </Stack>
       )}
@@ -376,6 +344,8 @@ RunCard.propTypes = {
   // The open run's own counts and state: {settled, total, counts, status}.
   progress: PropTypes.object,
   now: PropTypes.number.isRequired,
+  // Inside the hub: which of the run's questions this card shows.
+  itemIndex: PropTypes.number,
 };
 
 /**
@@ -386,6 +356,7 @@ export default function AskRail({
   projectId,
   configsById,
   selectedId,
+  selectedQuestion,
   collapsed,
   onToggle,
   onNew,
@@ -393,19 +364,25 @@ export default function AskRail({
   onRecreate,
   openProgress,
   empty = false,
+  preview = null,
 }) {
   const { inHub } = useInsightsHub();
+  // A ?state= preview shows the rail's own state instead of its history.
+  const previewed = PREVIEW_HISTORY[empty ? "empty" : preview] || null;
   const [search, setSearch] = useState("");
+  // The hub's rail is titled Questions, and its toggle says so.
+  const showLabel = inHub ? "Show questions" : "Show past questions";
+  const hideLabel = inHub ? "Hide questions" : "Hide past questions";
   const [query, setQuery] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search]);
   const fetched = useInstantEvalHistory(projectId, configsById, {
-    enabled: !collapsed && !empty,
+    enabled: !collapsed && !previewed,
     search: query,
   });
-  const history = empty ? NO_HISTORY : fetched;
+  const history = previewed || fetched;
   const now = useNow(history.runs.some(isLiveRun));
   const groups = useMemo(() => {
     const out = [];
@@ -417,6 +394,59 @@ export default function AskRail({
     });
     return out;
   }, [history.runs]);
+  // Inside the hub the questions answered live sit under "Always on", after
+  // Today's runs and before older ones; first while none are listed.
+  const listed = !history.isLoading && !history.isError && groups.length > 0;
+  const liveAt = listed && groups[0].name === "Today" ? 1 : 0;
+  // One day's runs under its heading; inside the hub each question asked in
+  // one pass has its own card, opening the same run on that question.
+  const renderGroup = (group) => (
+    <Box key={group.name}>
+      <Typography
+        variant="s3"
+        color="text.secondary"
+        component="h2"
+        fontWeight="fontWeightMedium"
+        sx={{
+          display: "block",
+          mb: 0.75,
+          ...(inHub && { letterSpacing: "0.02em" }),
+        }}
+      >
+        {group.name}
+      </Typography>
+      <Stack spacing={1}>
+        {group.runs.flatMap((runItem) => {
+          const progress =
+            runItem.taskId === selectedId && openProgress?.taskId === selectedId
+              ? openProgress
+              : null;
+          const indexes =
+            inHub && runItem.items.length > 1
+              ? runItem.items.map((_, index) => index)
+              : [null];
+          return indexes.map((index) => {
+            const configId = runItem.items[index ?? 0]?.configId;
+            const onQuestion =
+              index == null ||
+              (selectedQuestion ? configId === selectedQuestion : index === 0);
+            return (
+              <RunCard
+                key={`${runItem.taskId}-${index ?? "run"}`}
+                runItem={runItem}
+                itemIndex={index}
+                selected={runItem.taskId === selectedId && onQuestion}
+                onOpen={onOpen}
+                onRecreate={onRecreate}
+                now={now}
+                progress={progress}
+              />
+            );
+          });
+        })}
+      </Stack>
+    </Box>
+  );
 
   if (collapsed)
     return (
@@ -434,12 +464,8 @@ export default function AskRail({
           bgcolor: "background.neutral",
         }}
       >
-        <Tooltip title="Show past questions" placement="right" arrow>
-          <IconButton
-            size="small"
-            aria-label="Show past questions"
-            onClick={onToggle}
-          >
+        <Tooltip title={showLabel} placement="right" arrow>
+          <IconButton size="small" aria-label={showLabel} onClick={onToggle}>
             <Iconify icon="solar:double-alt-arrow-right-linear" width={16} />
           </IconButton>
         </Tooltip>
@@ -477,22 +503,35 @@ export default function AskRail({
           >
             {inHub ? "Questions" : "Instant eval"}
           </Typography>
-          {/* Secondary, in the hub too: each view beside the rail has its
-              own primary action (the composer's Ask, the first-run Ask,
-              the run's way forward). */}
-          <Button
-            size="small"
-            variant="outlined"
-            color={inHub ? "inherit" : "primary"}
-            startIcon={<Iconify icon="solar:add-linear" width={14} />}
-            onClick={onNew}
-          >
-            New question
-          </Button>
-          <Tooltip title="Hide past questions" arrow>
+          {/* Filled in the hub beside an open run, as the design draws it
+              (the design system's filled button). Beside the composer, the
+              welcome and on Observe it is outlined, since the view beside
+              the rail holds the one primary action. */}
+          {inHub && selectedId ? (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              onClick={onNew}
+            >
+              New question
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              variant="outlined"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              onClick={onNew}
+            >
+              New question
+            </Button>
+          )}
+          <Tooltip title={hideLabel} arrow>
             <IconButton
               size="small"
-              aria-label="Hide past questions"
+              aria-label={hideLabel}
               onClick={onToggle}
               sx={{ color: "text.secondary" }}
             >
@@ -523,95 +562,79 @@ export default function AskRail({
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, pb: 2 }}>
-        {/* Live questions, above the day groups: in the Insights hub only. */}
-        {inHub && <AskLiveGroup projectId={projectId} query={query} />}
-        {history.isLoading ? (
-          <Stack spacing={1}>
-            {[0, 1, 2, 3].map((key) => (
-              <Skeleton key={key} variant="rounded" height={88} />
-            ))}
-          </Stack>
-        ) : history.isError && isNotFound(history.error) ? (
-          // The run's page says why; a retry won't bring the project back.
-          <Typography variant="body2" color="text.secondary">
-            No past questions to show.
-          </Typography>
-        ) : history.isError ? (
-          <Typography variant="body2" color="status.danger.fg">
-            Past questions couldn&apos;t be loaded.{" "}
-            <Link
-              component="button"
-              type="button"
-              onClick={() => history.refetch()}
-            >
-              Retry
-            </Link>
-          </Typography>
-        ) : groups.length ? (
-          <Stack spacing={2}>
-            {groups.map((group) => (
-              <Box key={group.name}>
-                <Typography
-                  variant="s3"
-                  color="text.secondary"
-                  component="h2"
-                  fontWeight="fontWeightMedium"
-                  sx={{
-                    display: "block",
-                    mb: 0.75,
-                    ...(inHub && { letterSpacing: "0.02em" }),
-                  }}
-                >
-                  {group.name}
-                </Typography>
-                <Stack spacing={1}>
-                  {group.runs.map((runItem) => (
-                    <RunCard
-                      key={runItem.taskId}
-                      runItem={runItem}
-                      selected={runItem.taskId === selectedId}
-                      onOpen={onOpen}
-                      onRecreate={onRecreate}
-                      now={now}
-                      progress={
-                        runItem.taskId === selectedId &&
-                        openProgress?.taskId === selectedId
-                          ? openProgress
-                          : null
-                      }
-                    />
-                  ))}
-                </Stack>
-              </Box>
-            ))}
-            {history.hasMore && (
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => history.loadMore()}
-                disabled={history.isFetchingMore}
-                sx={{ alignSelf: "flex-start" }}
+        {/* The live group keeps one place in this Stack whatever History
+            shows, so it never remounts (losing its page) as History loads. */}
+        <Stack spacing={2}>
+          {groups.slice(0, liveAt).map(renderGroup)}
+          {/* Live questions: in the Insights hub only. */}
+          {inHub && !empty && (
+            <AskLiveGroup projectId={projectId} query={query} />
+          )}
+          {history.isLoading ? (
+            <Stack spacing={1}>
+              {[0, 1, 2, 3].map((key) => (
+                <Skeleton key={key} variant="rounded" height={88} />
+              ))}
+            </Stack>
+          ) : history.isError && isNotFound(history.error) ? (
+            // The run's page says why; a retry won't bring the project back.
+            <Typography variant="body2" color="text.secondary">
+              No past questions to show.
+            </Typography>
+          ) : history.isError ? (
+            <Typography variant="body2" color="status.danger.fg">
+              Past questions couldn&apos;t be loaded.{" "}
+              <Link
+                component="button"
+                type="button"
+                onClick={() => history.refetch()}
               >
-                {history.isFetchingMore ? "Loading…" : "Show older questions"}
-              </Button>
-            )}
-          </Stack>
-        ) : (
-          <EmptyState
-            variant="no-results"
-            icon={query ? "solar:magnifer-linear" : "solar:history-linear"}
-            title={
-              query ? `No past question matches “${query}”` : "No questions yet"
-            }
-            description={
-              query
-                ? undefined
-                : "Questions you ask are kept here with their answers."
-            }
-            onClearFilters={query ? () => setSearch("") : undefined}
-            sx={{ px: 0 }}
-          />
-        )}
+                Retry
+              </Link>
+            </Typography>
+          ) : groups.length ? (
+            <>
+              {groups.slice(liveAt).map(renderGroup)}
+              {history.hasMore && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => history.loadMore()}
+                  disabled={history.isFetchingMore}
+                  sx={{ alignSelf: "flex-start" }}
+                >
+                  {history.isFetchingMore ? "Loading…" : "Show older questions"}
+                </Button>
+              )}
+            </>
+          ) : (
+            <EmptyState
+              variant="no-results"
+              icon={query ? "solar:magnifer-linear" : "solar:history-linear"}
+              title={
+                query ? `No questions match “${query}”` : "No questions yet"
+              }
+              description={
+                query
+                  ? undefined
+                  : "Questions you ask are kept here with their answers."
+              }
+              // It clears a search, not a filter.
+              action={
+                query ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => setSearch("")}
+                  >
+                    Clear search
+                  </Button>
+                ) : undefined
+              }
+              sx={{ px: 0 }}
+            />
+          )}
+        </Stack>
         {inHub && !query && (
           <Box sx={{ mt: 2 }}>
             <ChangeTemplate heading="Start from a template" />
@@ -626,6 +649,8 @@ AskRail.propTypes = {
   projectId: PropTypes.string.isRequired,
   configsById: PropTypes.object.isRequired,
   selectedId: PropTypes.string,
+  // Inside the hub: the open run's question in focus, whose card is ringed.
+  selectedQuestion: PropTypes.string,
   collapsed: PropTypes.bool,
   onToggle: PropTypes.func.isRequired,
   onNew: PropTypes.func.isRequired,
@@ -636,4 +661,6 @@ AskRail.propTypes = {
   openProgress: PropTypes.object,
   // Shows the rail with nothing asked yet (the ?state=empty preview).
   empty: PropTypes.bool,
+  // The ?state=loading or ?state=error preview: the rail's own state.
+  preview: PropTypes.oneOf(["loading", "error", null]),
 };

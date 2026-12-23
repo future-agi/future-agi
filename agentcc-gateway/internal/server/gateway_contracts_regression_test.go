@@ -30,6 +30,10 @@ func TestGroqCompletionsNonStreamAndMetadataStripping(t *testing.T) {
 	var completionHits, chatHits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/v1/ocr", "/v1/images/generations":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"message":"Unknown request URL: `+r.URL.Path+`","type":"invalid_request_error","code":"unknown_url"}}`)
 		case "/v1/completions":
 			completionHits.Add(1)
 			w.Header().Set("Content-Type", "application/json")
@@ -96,6 +100,18 @@ func TestGroqCompletionsNonStreamAndMetadataStripping(t *testing.T) {
 		}
 		if resp.Object != "text_completion" || len(resp.Choices) != 1 || resp.Choices[0].Text != "hello from groq" {
 			t.Fatalf("unexpected completion response: %+v", resp)
+		}
+	})
+
+	t.Run("an endpoint Groq does not have is the request's error", func(t *testing.T) {
+		for path, body := range map[string]string{
+			"/v1/ocr":                `{"model":"llama-3.1-8b-instant","document":{"type":"document_url","document_url":"https://example.com/a.pdf"}}`,
+			"/v1/images/generations": `{"model":"llama-3.1-8b-instant","prompt":"a cat"}`,
+		} {
+			w := callerAPIReq(t, srv, http.MethodPost, path, rawKey, body)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"route_not_supported_upstream"`) || strings.Contains(w.Body.String(), "api_format") {
+				t.Errorf("%s: %d %s, want a 400 route_not_supported_upstream", path, w.Code, w.Body.String())
+			}
 		}
 	})
 

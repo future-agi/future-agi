@@ -85,13 +85,15 @@ func (s *SSEWriter) WriteRaw(data []byte) error {
 // provider's stream error is a struct literal that never passed a
 // constructor, its code is built from the upstream's own error type or
 // status, and any of that text can echo the URL the upstream was called with.
-// A value with no credential in it is written as it was.
+// Values registered with models.AddConfigSecrets are removed too
+// (models.RedactForCaller). A value with no credential in it is written as it
+// was.
 func (s *SSEWriter) WriteError(apiErr *models.APIError) error {
 	errResp := models.ErrorResponse{
 		Error: models.ErrorDetail{
-			Message: models.RedactCredentials(apiErr.Message),
-			Type:    models.RedactCredentials(apiErr.Type),
-			Code:    models.RedactCredentials(apiErr.Code),
+			Message: models.RedactForCaller(apiErr.Message),
+			Type:    models.RedactForCaller(apiErr.Type),
+			Code:    models.RedactForCaller(apiErr.Code),
 			// Omitted when nil, so an error with none is as it was.
 			Metadata: models.RedactErrorMetadata(apiErr.Metadata),
 		},

@@ -311,16 +311,25 @@ class HarnessEnvironmentRenameSerializer(StrictInputSerializer):
         trim_whitespace=True,
         help_text="Session ID field name used to keep conversation context across turns.",
     )
+    allowed_egress_domains = serializers.ListField(
+        child=serializers.RegexField(r"^(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$"),
+        required=False,
+        help_text=(
+            "Public hostnames allowed for outbound network access during agent runs."
+        ),
+    )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         editable_fields = (
             "name",
             RunPlanEditableField.START_COMMAND.value,
             RunPlanEditableField.SESSION_ID.value,
+            "allowed_egress_domains",
         )
         if not any(field_name in attrs for field_name in editable_fields):
             raise serializers.ValidationError(
-                "Provide at least one of name, start_command, or session_id."
+                "Provide at least one of name, start_command, session_id, "
+                "or allowed_egress_domains."
             )
         return attrs
 
@@ -494,6 +503,9 @@ class HarnessEnvironmentListResponseSerializer(serializers.Serializer):
     current_page = serializers.IntegerField()
     results = HarnessEnvironmentSerializer(many=True)
     status_counts = HarnessEnvironmentStatusCountsSerializer()
+    listed_total = serializers.IntegerField(
+        help_text="Every environment the list shows, before search and filters."
+    )
 
 
 class HarnessEnvironmentRunLinkSerializer(serializers.Serializer):

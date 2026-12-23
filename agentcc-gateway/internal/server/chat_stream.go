@@ -153,8 +153,13 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	var upstreamErr error
 	defer func() {
 		if !callerStoppedStream(ctx, clientWriteFailed) {
-			opened.lease.Complete(ctx, upstreamErr)
-			h.recordProviderOutcome(ctx, servingProvider, opened.firstChunkLatency, upstreamErr)
+			// The request's deadline-ms bounds the upstream call's context, not ctx.
+			callCtx := ctx
+			if errors.Is(context.Cause(opened.ctx), models.ErrRequestTimeLimit) {
+				callCtx = opened.ctx
+			}
+			opened.lease.Complete(callCtx, upstreamErr)
+			h.recordProviderOutcome(callCtx, servingProvider, opened.firstChunkLatency, upstreamErr)
 		} else {
 			opened.lease.Abandon()
 		}
@@ -357,6 +362,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	}
 
 	var terminalErr *models.APIError
+	var pendingDisclaimer string
 	for {
 		// After observing a terminal error, consume queued chunks before
 		// settlement. Their identity and usage precede that error upstream.
@@ -404,6 +410,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res.Message))
 					return
+				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
+					pendingDisclaimer = res.Disclaimer
 				}
 			}
 
@@ -482,8 +490,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 							blockErr = nil
 						}
 						answered = true
-					} else if res.Disclaimer != "" {
-						disclaimer := res.Disclaimer
+					} else if disclaimer := res.Disclaimer; disclaimer != "" || pendingDisclaimer != "" {
+						if disclaimer == "" {
+							disclaimer = pendingDisclaimer
+						}
+						pendingDisclaimer = ""
 						disclaimerChunk := models.StreamChunk{
 							Choices: []models.StreamChoice{
 								{Delta: models.Delta{Content: &disclaimer}},
@@ -570,6 +581,8 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res.Message))
 					return
+				} else if res.Disclaimer != "" && pendingDisclaimer == "" {
+					pendingDisclaimer = res.Disclaimer
 				}
 			}
 

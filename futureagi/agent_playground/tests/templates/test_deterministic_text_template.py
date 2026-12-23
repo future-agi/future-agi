@@ -30,7 +30,8 @@ def test_definition_matches_runner_defaults():
         TEMPLATE_NAME,
     )
 
-    assert template == {"name": TEMPLATE_NAME, "icon": None, **TEMPLATE_DEFAULTS}
+    stored = {k: v for k, v in template.items() if k != "ui"}
+    assert stored == {"name": TEMPLATE_NAME, "icon": None, **TEMPLATE_DEFAULTS}
     assert template["input_mode"] == template["output_mode"] == "dynamic"
     assert template["input_definition"] == template["output_definition"] == []
     assert template["config_schema"] == CONFIG_SCHEMA
@@ -125,6 +126,8 @@ def test_command_fresh_seed_is_valid_and_idempotent(db):
     for row in (template, llm):
         row.clean()
         for field, value in get_all_templates()[row.name].items():
+            if field == "ui":
+                continue
             assert getattr(row, field) == value
     original_ids = (template.pk, llm.pk)
 

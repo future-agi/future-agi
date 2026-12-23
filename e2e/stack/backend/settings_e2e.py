@@ -66,6 +66,7 @@ from tfc.capabilities import service as _capability_service
 # Audit Logs is licensed here so SET-E2E-013 can list an organization's audit
 # events; ordinary organizations keep it locked for SET-E2E-009 (see also
 # E2EAuditLogsPathMiddleware below).
+# Data masking is licensed here so GW-E2E-071 can turn redaction on.
 E2E_LICENSED_FEATURES = frozenset(
     {
         "instant_eval",
@@ -75,6 +76,7 @@ E2E_LICENSED_FEATURES = frozenset(
         "error_feed",
         "falcon_ai",
         "audit_logs",
+        "data_masking",
     }
 )
 E2E_LICENSED_EMAIL_PREFIX = "e2e-licensed-"
@@ -324,49 +326,62 @@ if LIVE_VIEW_BACKEND_LOG_PATH or LIVE_VIEW_WORKER_LOG_PATH:
     import copy
     from pathlib import Path
 
-    LOGGING = copy.deepcopy(production_settings.LOGGING)
-    if LIVE_VIEW_BACKEND_LOG_PATH:
-        Path(LIVE_VIEW_BACKEND_LOG_PATH).parent.mkdir(parents=True, exist_ok=True)
-        LOGGING["handlers"]["e2e_live_view_backend"] = {
-            "class": "logging.FileHandler",
-            "filename": LIVE_VIEW_BACKEND_LOG_PATH,
-            "formatter": "structured",
-            "encoding": "utf-8",
-        }
-        for _logger_name in ("", "django", "django_structlog"):
-            if _logger_name in LOGGING["loggers"]:
-                LOGGING["loggers"][_logger_name].setdefault("handlers", []).append(
-                    "e2e_live_view_backend"
+    def _can_append_log_file(path_str: str) -> bool:
+        if not path_str:
+            return False
+        try:
+            target = Path(path_str)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a", encoding="utf-8"):
+                pass
+        except OSError:
+            return False
+        return True
+
+    _backend_log_writable = _can_append_log_file(LIVE_VIEW_BACKEND_LOG_PATH)
+    _worker_log_writable = _can_append_log_file(LIVE_VIEW_WORKER_LOG_PATH)
+    if _backend_log_writable or _worker_log_writable:
+        LOGGING = copy.deepcopy(production_settings.LOGGING)
+        if _backend_log_writable:
+            LOGGING["handlers"]["e2e_live_view_backend"] = {
+                "class": "logging.FileHandler",
+                "filename": LIVE_VIEW_BACKEND_LOG_PATH,
+                "formatter": "structured",
+                "encoding": "utf-8",
+            }
+            for _logger_name in ("", "django", "django_structlog"):
+                if _logger_name in LOGGING["loggers"]:
+                    LOGGING["loggers"][_logger_name].setdefault("handlers", []).append(
+                        "e2e_live_view_backend"
+                    )
+            if not _worker_log_writable:
+                _fg_cfg = LOGGING["loggers"].setdefault(
+                    "simulate.testing.fake_guest",
+                    {"handlers": ["console"], "level": "INFO", "propagate": True},
                 )
-        if not LIVE_VIEW_WORKER_LOG_PATH:
-            _fg_cfg = LOGGING["loggers"].setdefault(
+                _fg_cfg.setdefault("handlers", []).append("e2e_live_view_backend")
+        if _worker_log_writable:
+            LOGGING["handlers"]["e2e_live_view_worker"] = {
+                "class": "logging.FileHandler",
+                "filename": LIVE_VIEW_WORKER_LOG_PATH,
+                "formatter": "structured",
+                "encoding": "utf-8",
+            }
+            if not _backend_log_writable and "" in LOGGING["loggers"]:
+                LOGGING["loggers"][""].setdefault("handlers", []).append(
+                    "e2e_live_view_worker"
+                )
+            for _worker_logger in (
+                "celery",
                 "simulate.testing.fake_guest",
-                {"handlers": ["console"], "level": "INFO", "propagate": True},
-            )
-            _fg_cfg.setdefault("handlers", []).append("e2e_live_view_backend")
-    if LIVE_VIEW_WORKER_LOG_PATH:
-        Path(LIVE_VIEW_WORKER_LOG_PATH).parent.mkdir(parents=True, exist_ok=True)
-        LOGGING["handlers"]["e2e_live_view_worker"] = {
-            "class": "logging.FileHandler",
-            "filename": LIVE_VIEW_WORKER_LOG_PATH,
-            "formatter": "structured",
-            "encoding": "utf-8",
-        }
-        if not LIVE_VIEW_BACKEND_LOG_PATH and "" in LOGGING["loggers"]:
-            LOGGING["loggers"][""].setdefault("handlers", []).append(
-                "e2e_live_view_worker"
-            )
-        for _worker_logger in (
-            "celery",
-            "simulate.testing.fake_guest",
-            "simulate.tasks",
-            "tfc.temporal",
-        ):
-            _logger_cfg = LOGGING["loggers"].setdefault(
-                _worker_logger,
-                {"handlers": ["console"], "level": "INFO", "propagate": True},
-            )
-            _logger_cfg.setdefault("handlers", []).append("e2e_live_view_worker")
+                "simulate.tasks",
+                "tfc.temporal",
+            ):
+                _logger_cfg = LOGGING["loggers"].setdefault(
+                    _worker_logger,
+                    {"handlers": ["console"], "level": "INFO", "propagate": True},
+                )
+                _logger_cfg.setdefault("handlers", []).append("e2e_live_view_worker")
 # Agent evaluations on this unlicensed stack take the direct-provider path
 # (ee/evals/llm/agent_evaluator/evaluator.py), which sends the organization's
 # saved OpenAI key to OpenAI's API. Here that path reaches mock-llm instead,
