@@ -832,7 +832,9 @@ describe("A delete that stopped half way", () => {
   it("calls no revision live, and offers none to roll back to", async () => {
     const { api } = engine(detailView({ deletion, operation: change() }));
     openDetail(api);
-    await userEvent.click(await screen.findByRole("tab", { name: "Revisions" }));
+    await userEvent.click(
+      await screen.findByRole("tab", { name: "Revisions" }),
+    );
     const rows = await screen.findAllByTestId("revision-status");
     expect(rows.map((row) => row.textContent)).toEqual([
       "Not fully deleted",
