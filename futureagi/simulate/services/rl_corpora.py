@@ -61,6 +61,15 @@ CORPUS_LOCK_SCHEMA = "futureagi.corpus-release-lock.v1"
 CORPUS_PROOF_ENGINE = "corpus_index"
 
 BYO_ONLY_CORPUS_LICENSES: frozenset[str] = frozenset({"CC-BY-NC-4.0"})
+SYNTHETIC_CORPUS_LICENSE = "LicenseRef-FutureAGI-Synthetic"
+_BYO_CORPUS_PROVIDERS: frozenset[str] = frozenset(
+    {
+        HarnessCorpusSource.Provider.S3,
+        HarnessCorpusSource.Provider.GCS,
+        HarnessCorpusSource.Provider.MINIO,
+        HarnessCorpusSource.Provider.HF,
+    }
+)
 
 MAX_CORPUS_SOURCES = 5_000
 MAX_CORPUS_SHARDS = 2_000
@@ -1076,6 +1085,97 @@ def _hf_base_url(source: HarnessCorpusSource) -> str:
     return f"https://huggingface.co/datasets/{bucket}/resolve/{revision}"
 
 
+def _platform_corpus_bucket() -> str:
+    bucket = str(
+        getattr(settings, "RL_CORPUS_BUCKET", "")
+        or os.getenv("RL_CORPUS_BUCKET", "")
+        or os.getenv("S3_BUCKET", "")
+    ).strip()
+    if not bucket:
+        raise _refuse(
+            "corpus_bucket_unconfigured",
+            "RL_CORPUS_BUCKET (or S3_BUCKET) is not configured for hosted corpus releases.",
+            503,
+        )
+    return bucket
+
+
+def _validate_platform_source_prefix(source: HarnessCorpusSource, org_id: Any) -> str:
+    """Enforce org-scoped prefix containment for Platform-hosted synthetic corpora."""
+    clean_prefix = source.prefix.strip().strip("/")
+    expected_root = f"synthetic/{org_id}/"
+    if not clean_prefix or "\\" in clean_prefix or "\x00" in clean_prefix:
+        raise _refuse(
+            "corpus_prefix_invalid",
+            "Platform corpus source prefix must stay within the organization's synthetic namespace.",
+            403,
+        )
+    posix = PurePosixPath(clean_prefix)
+    if (
+        posix.is_absolute()
+        or ".." in posix.parts
+        or posix.as_posix() != clean_prefix
+        or not f"{clean_prefix}/".startswith(expected_root)
+    ):
+        raise _refuse(
+            "corpus_prefix_invalid",
+            "Platform corpus source prefix must stay within the organization's synthetic namespace.",
+            403,
+        )
+    return clean_prefix
+
+
+def _presign_platform_corpus_bucket(
+    *,
+    bucket: str,
+    prefix: str,
+    corpus_doc: Mapping[str, Any],
+    paths: Sequence[str],
+    expires: timedelta,
+    egress_hosts: set[str],
+    redact_values: list[str],
+) -> dict[str, Any]:
+    """Presign every shard and non-remote source object from Platform's ``RL_CORPUS_BUCKET``."""
+    from tfc.utils.storage_client import get_presigned_object_url
+
+    shard_paths: set[str] = set()
+    for shard in corpus_doc.get("shards") or []:
+        if isinstance(shard, Mapping):
+            shard_paths.add(
+                _safe_relative_path(shard.get("path"), field_name="object path")
+            )
+    remote_source_paths: set[str] = set()
+    for src in corpus_doc.get("sources") or []:
+        if not isinstance(src, Mapping):
+            continue
+        remote_url = _https_remote_url(src)
+        if remote_url is None:
+            continue
+        rel = _safe_relative_path(src.get("path"), field_name="object path")
+        if rel not in shard_paths:
+            remote_source_paths.add(rel)
+        remote_host = urlsplit(remote_url).hostname
+        if remote_host:
+            egress_hosts.add(remote_host)
+
+    urls: dict[str, str] = {}
+    for rel_path in paths:
+        if rel_path in remote_source_paths:
+            continue
+        object_key = _join_prefix(prefix, rel_path)
+        signed = get_presigned_object_url(bucket, object_key, expires=expires)
+        urls[rel_path] = signed
+        host = urlsplit(signed).hostname
+        if host:
+            egress_hosts.add(host)
+        redact_values.append(signed)
+    return {
+        "grant": {"urls": urls},
+        "egress_hosts": sorted(egress_hosts),
+        "redact_values": redact_values,
+    }
+
+
 def read_grant(
     playable: Any,
     *,
@@ -1085,7 +1185,7 @@ def read_grant(
     """Build a per-session read grant for a corpus playable, or ``None`` for non-corpora.
 
     Returns ``{"grant": dict, "egress_hosts": list[str], "redact_values": list[str]}``.
-    Bucket credentials never enter the returned ``grant``; S3/GCS/MinIO objects are
+    Bucket credentials never enter the returned ``grant``; S3/GCS/MinIO/Platform objects are
     presigned with ``expires <= 4 hours`` and at most ``5,000`` sources.
     """
     suite = getattr(playable, "suite_release", None)
@@ -1093,7 +1193,6 @@ def read_grant(
         return None
 
     from simulate.services.harness_releases import _download, archive_files
-    from tfc.utils.storage_client import get_presigned_object_url
 
     clamped_ttl = max(1, min(int(ttl_seconds), MAX_GRANT_TTL_SECONDS))
     expires = timedelta(seconds=clamped_ttl)
@@ -1122,17 +1221,7 @@ def read_grant(
         # so ALK falls back to source.remote_url, while their hostnames are added to
         # egress_hosts so the sandbox allowlist permits fetching them.
         require_corpus_source(suite, None)
-        bucket = str(
-            getattr(settings, "RL_CORPUS_BUCKET", "")
-            or os.getenv("RL_CORPUS_BUCKET", "")
-            or os.getenv("S3_BUCKET", "")
-        ).strip()
-        if not bucket:
-            raise _refuse(
-                "corpus_bucket_unconfigured",
-                "RL_CORPUS_BUCKET (or S3_BUCKET) is not configured for hosted corpus releases.",
-                503,
-            )
+        bucket = _platform_corpus_bucket()
         prefix = str(
             corpus_doc.get("prefix")
             or getattr(settings, "RL_CORPUS_PREFIX", "")
@@ -1142,48 +1231,41 @@ def read_grant(
         suite_name = str(getattr(suite, "name", None) or "").strip()
         if not prefix and suite_name:
             prefix = f"rl-catalog/{suite_name}"
+        return _presign_platform_corpus_bucket(
+            bucket=bucket,
+            prefix=prefix,
+            corpus_doc=corpus_doc,
+            paths=paths,
+            expires=expires,
+            egress_hosts=egress_hosts,
+            redact_values=redact_values,
+        )
 
-        shard_paths: set[str] = set()
-        for shard in corpus_doc.get("shards") or []:
-            if isinstance(shard, Mapping):
-                shard_paths.add(
-                    _safe_relative_path(shard.get("path"), field_name="object path")
-                )
-        remote_source_paths: set[str] = set()
-        for src in corpus_doc.get("sources") or []:
-            if not isinstance(src, Mapping):
-                continue
-            remote_url = _https_remote_url(src)
-            if remote_url is None:
-                continue
-            rel = _safe_relative_path(src.get("path"), field_name="object path")
-            if rel not in shard_paths:
-                remote_source_paths.add(rel)
-            remote_host = urlsplit(remote_url).hostname
-            if remote_host:
-                egress_hosts.add(remote_host)
-
-        urls: dict[str, str] = {}
-        for rel_path in paths:
-            if rel_path in remote_source_paths:
-                continue
-            object_key = _join_prefix(prefix, rel_path)
-            signed = get_presigned_object_url(bucket, object_key, expires=expires)
-            urls[rel_path] = signed
-            host = urlsplit(signed).hostname
-            if host:
-                egress_hosts.add(host)
-            redact_values.append(signed)
-        return {
-            "grant": {"urls": urls},
-            "egress_hosts": sorted(egress_hosts),
-            "redact_values": redact_values,
-        }
-
-    # Org BYO corpus: enforce live acknowledged source at boot time too.
+    # Org corpus (BYO or Platform-hosted synthetic): enforce live acknowledged source at boot time.
     effective_org = organization if organization is not None else suite.organization
     source = require_corpus_source(suite, effective_org)
     assert source is not None
+
+    if source.provider == HarnessCorpusSource.Provider.PLATFORM:
+        bucket = _platform_corpus_bucket()
+        if source.bucket and source.bucket.strip() != bucket:
+            raise _refuse(
+                "corpus_bucket_invalid",
+                "Platform corpus source bucket does not match configured corpus bucket.",
+                403,
+            )
+        org_id = getattr(effective_org, "id", effective_org)
+        clean_prefix = _validate_platform_source_prefix(source, org_id)
+        return _presign_platform_corpus_bucket(
+            bucket=bucket,
+            prefix=clean_prefix,
+            corpus_doc=corpus_doc,
+            paths=paths,
+            expires=expires,
+            egress_hosts=egress_hosts,
+            redact_values=redact_values,
+        )
+
     creds = _byo_secret_payload(source)
 
     if source.provider == HarnessCorpusSource.Provider.HF:
@@ -1598,10 +1680,10 @@ def register_byo_corpus(
         raise _refuse("organization_required", "Organization context is required.", 403)
 
     provider_clean = str(provider or "").strip().lower()
-    if provider_clean not in set(HarnessCorpusSource.Provider.values):
+    if provider_clean not in _BYO_CORPUS_PROVIDERS:
         raise _refuse(
             "corpus_provider_invalid",
-            f"Unsupported corpus provider {provider!r}; expected one of {sorted(HarnessCorpusSource.Provider.values)}.",
+            f"Unsupported BYO corpus provider {provider!r}; expected one of {sorted(_BYO_CORPUS_PROVIDERS)}.",
             400,
         )
     bucket_clean = str(bucket or "").strip()

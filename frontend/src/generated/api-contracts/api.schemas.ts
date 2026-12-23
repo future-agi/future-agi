@@ -49284,7 +49284,60 @@ export type HarnessDesignRequestApiModality =
 export const HarnessDesignRequestApiModality = {
   chat: "chat",
   voice: "voice",
+  ocr_document: "ocr_document",
+  speech_asr: "speech_asr",
+  multimodal_vqa: "multimodal_vqa",
+  procedural_sim: "procedural_sim",
 } as const;
+
+export type SynthesisConfigApiDifficulty =
+  (typeof SynthesisConfigApiDifficulty)[keyof typeof SynthesisConfigApiDifficulty];
+
+export const SynthesisConfigApiDifficulty = {
+  easy: "easy",
+  medium: "medium",
+  hard: "hard",
+  mixed: "mixed",
+} as const;
+
+export type SynthesisConfigApiTtsBackend =
+  (typeof SynthesisConfigApiTtsBackend)[keyof typeof SynthesisConfigApiTtsBackend];
+
+export const SynthesisConfigApiTtsBackend = {
+  auto: "auto",
+  vertex: "vertex",
+  gemini: "gemini",
+  cartesia: "cartesia",
+} as const;
+
+export type SynthesisConfigApiFieldSchema = { [key: string]: string };
+
+export interface SynthesisConfigApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  domain?: string;
+  /**
+   * @minimum 1
+   * @maximum 2000
+   */
+  count?: number;
+  seed?: number;
+  /**
+   * @minItems 1
+   * @maxItems 32
+   */
+  languages?: string[];
+  difficulty?: SynthesisConfigApiDifficulty;
+  tts_backend?: SynthesisConfigApiTtsBackend;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  perturb_profile?: string;
+  field_schema?: SynthesisConfigApiFieldSchema;
+}
 
 export type HarnessSourceSelectionApiKind =
   (typeof HarnessSourceSelectionApiKind)[keyof typeof HarnessSourceSelectionApiKind];
@@ -49325,6 +49378,7 @@ export interface HarnessDesignRequestApi {
   requirements: string;
   personal_data_mode?: HarnessDesignRequestApiPersonalDataMode;
   modality?: HarnessDesignRequestApiModality;
+  synthesis?: SynthesisConfigApi;
   template_suite_id?: string;
   source_selection?: HarnessDesignSourceSelectionApi;
   /**

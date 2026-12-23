@@ -24,6 +24,7 @@ class HarnessCorpusSource(BaseModel):
         GCS = "gcs", "Google Cloud Storage"
         MINIO = "minio", "MinIO / S3-compatible"
         HF = "hf", "Hugging Face"
+        PLATFORM = "platform", "Platform"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(

@@ -1,5 +1,7 @@
 """Request and response shapes of the release API (`environment-releases.md` §7.6)."""
 
+import re
+
 from rest_framework import serializers
 
 from simulate.constants.harness_environment import (
@@ -7,6 +9,8 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     FIT_PROGRESS_ID_PATTERN,
+    SYNTHETIC_MODALITIES,
+    SYNTHETIC_MODALITY_SPEECH_ASR,
 )
 from simulate.credential_validation import check_credential_values
 from simulate.serializers.harness_image_world import (
@@ -293,6 +297,81 @@ class HarnessHostedAgentResponseSerializer(serializers.Serializer):
     agent_version_id = serializers.UUIDField()
 
 
+SYNTHESIS_DIFFICULTY_CHOICES: tuple[str, ...] = ("easy", "medium", "hard", "mixed")
+SYNTHESIS_TTS_BACKEND_CHOICES: tuple[str, ...] = (
+    "auto",
+    "vertex",
+    "gemini",
+    "cartesia",
+)
+_EXCLUDED_TTS_BACKENDS: frozenset[str] = frozenset(
+    {"elevenlabs", "eleven_labs", "eleven-labs", "11labs"}
+)
+_ELEVENLABS_REJECTION_MESSAGE = "ElevenLabs is excluded due to Terms of Service prohibiting ML dataset/training use."
+
+
+def _default_synthesis_languages() -> list[str]:
+    return ["en"]
+
+
+class _SynthesisTtsBackendField(serializers.ChoiceField):
+    """ChoiceField that explicitly rejects ElevenLabs with a clear ToS explanation."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            cleaned = data.strip().lower()
+            normalized = re.sub(r"[^a-z0-9]", "", cleaned)
+            if (
+                cleaned in _EXCLUDED_TTS_BACKENDS
+                or "elevenlabs" in normalized
+                or normalized == "11labs"
+            ):
+                raise serializers.ValidationError(_ELEVENLABS_REJECTION_MESSAGE)
+            return super().to_internal_value(cleaned)
+        return super().to_internal_value(data)
+
+
+class SynthesisConfigSerializer(serializers.Serializer):
+    """Synthesis knobs for synthetic modality environment/corpus designs."""
+
+    domain = serializers.CharField(
+        required=False, allow_blank=False, allow_null=True, max_length=128
+    )
+    count = serializers.IntegerField(default=100, min_value=1, max_value=2000)
+    seed = serializers.IntegerField(default=42)
+    languages = serializers.ListField(
+        child=serializers.CharField(max_length=32),
+        default=_default_synthesis_languages,
+        required=False,
+        min_length=1,
+        max_length=32,
+    )
+    difficulty = serializers.ChoiceField(
+        choices=SYNTHESIS_DIFFICULTY_CHOICES,
+        default="mixed",
+        required=False,
+    )
+    tts_backend = _SynthesisTtsBackendField(
+        choices=SYNTHESIS_TTS_BACKEND_CHOICES,
+        default="auto",
+        required=False,
+    )
+    perturb_profile = serializers.CharField(
+        required=False, allow_blank=False, allow_null=True, max_length=64
+    )
+    field_schema = serializers.DictField(required=False, allow_null=True)
+
+    def validate_languages(self, value: list[str]) -> list[str]:
+        cleaned = [
+            item.strip() for item in value if isinstance(item, str) and item.strip()
+        ]
+        if not cleaned or len(cleaned) != len(value):
+            raise serializers.ValidationError(
+                "languages must contain non-empty language codes."
+            )
+        return cleaned
+
+
 class HarnessDesignRequestSerializer(serializers.Serializer):
     """A design (contract §7.9): requirements, and optionally a root template and documents."""
 
@@ -302,11 +381,12 @@ class HarnessDesignRequestSerializer(serializers.Serializer):
         choices=("none", "synthetic_replace", "keep"), required=False
     )
     modality = serializers.ChoiceField(
-        choices=(AGENT_TYPE_CHAT, AGENT_TYPE_VOICE),
+        choices=(AGENT_TYPE_CHAT, AGENT_TYPE_VOICE, *SYNTHETIC_MODALITIES),
         required=False,
         allow_null=True,
         default=None,
     )
+    synthesis = SynthesisConfigSerializer(required=False)
     template_suite_id = serializers.UUIDField(required=False, allow_null=True)
     source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     target_table = serializers.CharField(required=False, max_length=255)
@@ -331,6 +411,28 @@ class HarnessDesignRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "A destination table requires a template and selected sources."
             )
+        modality = attrs.get("modality")
+        if "synthesis" in attrs and modality not in SYNTHETIC_MODALITIES:
+            raise serializers.ValidationError(
+                {
+                    "synthesis": (
+                        "synthesis configuration requires a synthetic modality "
+                        f"({', '.join(SYNTHETIC_MODALITIES)})."
+                    )
+                }
+            )
+        if "synthesis" in attrs and modality != SYNTHETIC_MODALITY_SPEECH_ASR:
+            tts_backend = attrs["synthesis"].get("tts_backend", "auto")
+            if tts_backend != "auto":
+                raise serializers.ValidationError(
+                    {
+                        "synthesis": {
+                            "tts_backend": (
+                                "tts_backend may only be configured when modality is 'speech_asr'."
+                            )
+                        }
+                    }
+                )
         return attrs
 
 

@@ -37,6 +37,12 @@ import { PERSONAL_DATA } from "src/sections/simulate/environments/buildDrawer/st
 import { BUILD_FILES_ACCEPT } from "src/sections/simulate/environments/buildDrawer/forms/shared/buildFiles";
 import { suggestedNameOf } from "src/sections/simulate/environments/design/design";
 import { errorMessage } from "./harnessShared";
+import SynthesisFields, {
+  buildSynthesisPayload,
+  defaultSynthesisFor,
+  isSyntheticModality,
+  isValidSynthesisCount,
+} from "./SynthesisFields";
 import {
   classifyErrorReason,
   trackBuildSubmitted,
@@ -45,7 +51,15 @@ import {
 const MODALITIES = [
   { value: "chat", label: "Chat" },
   { value: "voice", label: "Voice" },
+  { value: "ocr_document", label: "OCR & Documents" },
+  { value: "speech_asr", label: "Speech & ASR" },
+  { value: "multimodal_vqa", label: "Multimodal & Charts" },
+  { value: "procedural_sim", label: "Procedural Sim" },
 ];
+
+const SYNTHETIC_MODALITY_OPTIONS = MODALITIES.filter((item) =>
+  isSyntheticModality(item.value),
+);
 
 // The design request (environment-releases.md §7.9): requirements, and optionally a root release
 // to customize and the person's documents. The harness asks for anything else it needs.
@@ -72,7 +86,10 @@ export default function DesignForm({
     template ? `${template.name} (customized)` : "",
   );
   const [requirements, setRequirements] = useState("");
-  const [modality, setModality] = useState("chat");
+  const [modality, setModality] = useState(() => (scratch ? "" : "chat"));
+  const [synthesis, setSynthesis] = useState(() =>
+    defaultSynthesisFor("ocr_document"),
+  );
   const sources = useBuildSources();
   const [privacy, setPrivacy] = useState("synthetic_replace");
   const { canEdit } = useSimulationAccess();
@@ -90,11 +107,13 @@ export default function DesignForm({
   }, [onBusyChange, submitting]);
   const [error, setError] = useState("");
   const request = useRef(null);
+  const syntheticSelected = isSyntheticModality(modality);
   const ready =
     canEdit &&
     !runnerBlocked &&
     Boolean((scratch || name.trim()) && requirements.trim()) &&
     (!chosen || Boolean(suiteId)) &&
+    (!syntheticSelected || isValidSynthesisCount(synthesis.count)) &&
     !sources.blocked &&
     !submitting;
 
@@ -144,8 +163,11 @@ export default function DesignForm({
           ? { personal_data_mode: privacy }
           : {}),
         requirements: requirements.trim(),
-        // From scratch, the builder decides the type; a template keeps the one picked here.
-        ...(scratch ? {} : { modality }),
+        // From scratch, the builder decides chat/voice unless a synthetic modality is chosen.
+        ...(!scratch || syntheticSelected ? { modality } : {}),
+        ...(syntheticSelected
+          ? { synthesis: buildSynthesisPayload(modality, synthesis) }
+          : {}),
         ...(chosen ? { template_suite_id: suiteId } : {}),
         ...(sources.selection ? { source_selection: sources.selection } : {}),
       };
@@ -194,6 +216,36 @@ export default function DesignForm({
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
+        <TextField
+          select
+          size="small"
+          disabled={!canEdit || submitting}
+          label="Environment type"
+          value={modality}
+          onChange={(event) => {
+            const nextModality = event.target.value;
+            setModality(nextModality);
+            if (isSyntheticModality(nextModality)) {
+              setSynthesis(defaultSynthesisFor(nextModality));
+            }
+          }}
+          inputProps={{ "data-testid": "scratch-modality-input" }}
+        >
+          <MenuItem value="">Auto (chat or voice)</MenuItem>
+          {SYNTHETIC_MODALITY_OPTIONS.map((item) => (
+            <MenuItem key={item.value} value={item.value}>
+              {item.label}
+            </MenuItem>
+          ))}
+        </TextField>
+        {syntheticSelected && (
+          <SynthesisFields
+            modality={modality}
+            value={synthesis}
+            onChange={setSynthesis}
+            disabled={!canEdit || submitting}
+          />
+        )}
         <DescribeFlowCard
           prompt="Describe the flow to build"
           description="Describe the trigger, tools and hand-offs. Attach policies, records or notes for context."
@@ -286,7 +338,13 @@ export default function DesignForm({
         size="small"
         label="Channel"
         value={modality}
-        onChange={(event) => setModality(event.target.value)}
+        onChange={(event) => {
+          const nextModality = event.target.value;
+          setModality(nextModality);
+          if (isSyntheticModality(nextModality)) {
+            setSynthesis(defaultSynthesisFor(nextModality));
+          }
+        }}
       >
         {MODALITIES.map((item) => (
           <MenuItem key={item.value} value={item.value}>
@@ -294,6 +352,14 @@ export default function DesignForm({
           </MenuItem>
         ))}
       </TextField>
+      {syntheticSelected && (
+        <SynthesisFields
+          modality={modality}
+          value={synthesis}
+          onChange={setSynthesis}
+          disabled={!canEdit || submitting}
+        />
+      )}
       {template ? (
         <Typography variant="body2">
           Starting from <strong>{template.name}</strong>: the result is a new

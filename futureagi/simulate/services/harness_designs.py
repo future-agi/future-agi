@@ -27,6 +27,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
@@ -36,6 +37,8 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     STATUS_AWAITING_APPROVAL,
     STATUS_DESIGNING,
+    SYNTHETIC_MODALITY_PROCEDURAL_SIM,
+    SYNTHETIC_MODALITY_SPEECH_ASR,
 )
 from simulate.models import (
     HarnessDesignDocument,
@@ -66,6 +69,8 @@ logger = logging.getLogger(__name__)
 DESIGN_OUTPUT = "/work/authoring/design-output"
 # A design's output is its sealed releases, as a copy's is: more is not its output.
 DESIGN_OUTPUT_MAX_BYTES = 64 * 1024 * 1024
+# Synthetic modality corpora bundle binary PNG/WAV Parquet shards (100-2000 items).
+SYNTHETIC_DESIGN_OUTPUT_MAX_BYTES = 512 * 1024 * 1024
 DESIGN_OUTPUT_MEMBERS_MAX = 10_000
 DOCUMENTS_ROOT = "/work/documents"
 DOCUMENTS_ARCHIVE = "/work/documents.tar.gz"
@@ -82,6 +87,7 @@ CONTINUABLE = frozenset({"design_waiting", "design_unfinished"})
 ATTEMPT_TERMINAL = ("design-output", ".futureagi-build-finished.json")
 
 DOCUMENT_MAX_BYTES = 25 * 1024 * 1024
+IMAGE_DOCUMENT_MAX_BYTES = 20 * 1024 * 1024
 DESIGN_DOCUMENTS_MAX = 100
 DESIGN_DOCUMENTS_MAX_BYTES = 200 * 1024 * 1024
 # A docx or xlsx is a zip; one that would expand past these is refused before it is stored.
@@ -110,6 +116,11 @@ _AUDIO = {
         ),
     ),
     ".m4a": ("audio/mp4", lambda b: b[4:8] == b"ftyp"),
+}
+_IMAGE = {
+    ".png": ("image/png", lambda b: b.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".jpg": ("image/jpeg", lambda b: b.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", lambda b: b.startswith(b"\xff\xd8\xff")),
 }
 _SLUG = re.compile(r"[^a-z0-9]+")
 
@@ -156,6 +167,19 @@ def document_type(name: str, body: bytes) -> str:
                 415,
             )
         return content_type
+    if suffix in _IMAGE:
+        if len(body) > IMAGE_DOCUMENT_MAX_BYTES:
+            raise _error(
+                "document_too_large", "an image document may be at most 20 MB", 413
+            )
+        content_type, is_image = _IMAGE[suffix]
+        if not is_image(body):
+            raise _error(
+                "document_unsupported",
+                f"{name} is not a valid {suffix} image file",
+                415,
+            )
+        return content_type
     if suffix in _TEXT_TYPES:
         try:
             body.decode("utf-8")
@@ -166,7 +190,7 @@ def document_type(name: str, body: bytes) -> str:
         return _TEXT_TYPES[suffix]
     raise _error(
         "document_unsupported",
-        f"{name}: upload a PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT, Markdown, WAV, MP3 or M4A file",
+        f"{name}: upload a PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT, Markdown, PNG, JPG, WAV, MP3 or M4A file",
         415,
     )
 
@@ -525,6 +549,7 @@ def design_payload(
     name: str,
     requirements: str,
     modality: str | None,
+    synthesis: dict[str, Any] | None = None,
     template_suite: HarnessSuiteRelease | None = None,
     document_ids: list[Any] | None = None,
     source_selection: dict | None = None,
@@ -584,6 +609,8 @@ def design_payload(
         "documents": [serialize_document(one) for one in documents],
         "resume_from": str(resume_from.id) if resume_from is not None else None,
     }
+    if synthesis is not None:
+        payload["metadata"]["design"]["synthesis"] = synthesis
     if personal_data_mode and source_selection:
         payload["metadata"]["design"]["personal_data_mode"] = personal_data_mode
     if source_selection:
@@ -619,6 +646,7 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         name=str((job.payload.get("metadata") or {}).get("name") or design["name"]),
         requirements=str(design.get("requirements") or ""),
         modality=design.get("modality"),
+        synthesis=design.get("synthesis"),
         template_suite=(
             _visible(HarnessSuiteRelease, organization, template["suite"]["digest"])
             if template
@@ -671,6 +699,11 @@ class DesignLaunch:
     command: str
     receipt: dict | None = None
     documents: tuple = ()
+    output_dir: str = DESIGN_OUTPUT
+    env: tuple[tuple[str, str], ...] = ()
+    egress_hosts: tuple[str, ...] = ()
+    execution_target: str = "e2b"
+    template_reference: str | None = None
 
     def guest_metadata(self, metadata, attempt_id):
         return with_design_attempt(metadata, attempt_id)
@@ -685,6 +718,29 @@ class DesignLaunch:
                 "source_review_receipt": self.receipt,
             },
         }
+
+
+def design_output_dir_for(job: HostedHarnessJob) -> str:
+    """Return the sandbox output directory for ``job`` (``/work/synth-output`` for synthetic)."""
+    from simulate.services.synthetic_corpora import (
+        SYNTH_OUTPUT_DIR,
+        is_synthetic_modality,
+    )
+
+    design = design_of(job)
+    if design is not None and is_synthetic_modality(design.get("modality")):
+        return SYNTH_OUTPUT_DIR
+    return DESIGN_OUTPUT
+
+
+def design_output_max_bytes_for(job: HostedHarnessJob) -> int:
+    """Return the output archive byte ceiling for ``job`` (512 MiB for synthetic media corpora)."""
+    from simulate.services.synthetic_corpora import is_synthetic_modality
+
+    design = design_of(job)
+    if design is not None and is_synthetic_modality(design.get("modality")):
+        return SYNTHETIC_DESIGN_OUTPUT_MAX_BYTES
+    return DESIGN_OUTPUT_MAX_BYTES
 
 
 def _review_owner(job, pin):
@@ -790,6 +846,77 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
     design = design_of(job)
     if design is None:
         return None
+    from simulate.services.synthetic_corpora import (
+        SYNTH_JOB_PATH,
+        SYNTH_OUTPUT_DIR,
+        build_synth_job_spec,
+        is_synthetic_modality,
+        platform_tts_env_and_egress,
+    )
+
+    modality = design.get("modality")
+    if is_synthetic_modality(modality):
+        job_spec = build_synth_job_spec(job)
+        job_bytes = json.dumps(job_spec, indent=2, sort_keys=True).encode("utf-8")
+        if modality == SYNTHETIC_MODALITY_PROCEDURAL_SIM:
+            # Per Founder Decision #2, ortools/highspy are NOT in the E2B hosted image:
+            # procedural_sim executes locally in the Platform worker outside E2B.
+            return DesignLaunch(
+                uploads=((SYNTH_JOB_PATH, job_bytes),),
+                prepare_command="true",
+                command="",
+                output_dir=SYNTH_OUTPUT_DIR,
+                env=(),
+                egress_hosts=(),
+                execution_target="platform_worker",
+                template_reference=None,
+            )
+
+        uploads, prepare, receipt = reviewed_design_sources(job)
+        root = shlex.quote(DOCUMENTS_ROOT)
+        if design.get("documents") and receipt is None:
+            uploads.append(
+                (
+                    DOCUMENTS_ARCHIVE,
+                    _documents_archive(job, design["documents"]),
+                )
+            )
+            prepare.append(
+                f"mkdir -p {root} && tar -xzf {shlex.quote(DOCUMENTS_ARCHIVE)} -C {root} && "
+                f"rm {shlex.quote(DOCUMENTS_ARCHIVE)} && chmod -R a-w {root}"
+            )
+        uploads.append((SYNTH_JOB_PATH, job_bytes))
+
+        tts_env: dict[str, str] = {}
+        tts_hosts: list[str] = []
+        if modality == SYNTHETIC_MODALITY_SPEECH_ASR:
+            tts_env, tts_hosts = platform_tts_env_and_egress(
+                str(job_spec["spec"].get("tts_backend") or "auto")
+            )
+
+        # Per Founder Decision #1, reuse ONLY the single existing hosted E2B template.
+        template_ref = (
+            str(getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or "").strip()
+            or None
+        )
+        return DesignLaunch(
+            uploads=tuple(uploads),
+            prepare_command=" && ".join(prepare) or "true",
+            command=(
+                f"python -m fi.alk.synth.hosted --job {SYNTH_JOB_PATH} "
+                f"--output {SYNTH_OUTPUT_DIR}"
+            ),
+            receipt=receipt,
+            documents=tuple(design.get("documents") or ())
+            if receipt is not None
+            else (),
+            output_dir=SYNTH_OUTPUT_DIR,
+            env=tuple(sorted(tts_env.items())),
+            egress_hosts=tuple(tts_hosts),
+            execution_target="e2b",
+            template_reference=template_ref,
+        )
+
     uploads, prepare, receipt = reviewed_design_sources(job)
     if design.get("template"):
         template_uploads, extract = _release_archives(
@@ -876,6 +1003,19 @@ def _design_failure(code: str, message: str) -> dict[str, Any]:
 def _register(
     job: HostedHarnessJob, output: Path, attempt_id
 ) -> tuple[dict[str, Any], dict | None]:
+    from simulate.services.synthetic_corpora import (
+        is_synthetic_modality,
+        settle_synthetic_output,
+    )
+
+    design = design_of(job) or {}
+    if is_synthetic_modality(design.get("modality")):
+        return (
+            settle_synthetic_output(
+                job, output_dir=output, organization=job.organization
+            ),
+            None,
+        )
     try:
         result = json.loads((output / "result.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1089,20 +1229,24 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
     return job
 
 
-def unpack_output(body: bytes) -> tempfile.TemporaryDirectory[str]:
+def unpack_output(
+    body: bytes, *, max_bytes: int | None = None
+) -> tempfile.TemporaryDirectory[str]:
     """The design-output archive in a fresh directory. Links and paths outside it are
     refused.
 
-    An archive that would unpack to more than `DESIGN_OUTPUT_MAX_BYTES`, or that holds
+    An archive that would unpack to more than `max_bytes` (defaulting to the
+    current module-level `DESIGN_OUTPUT_MAX_BYTES`), or that holds
     more than `DESIGN_OUTPUT_MEMBERS_MAX` entries, is refused with a `tarfile.TarError`
     before anything is written. One that can't be read raises what reading it raised
     (`tarfile.TarError`, `OSError`, `EOFError` or `zlib.error`) and leaves nothing
     behind."""
+    limit = DESIGN_OUTPUT_MAX_BYTES if max_bytes is None else max_bytes
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
         total = 0
         for count, member in enumerate(archive, start=1):
             total += member.size
-            if total > DESIGN_OUTPUT_MAX_BYTES or count > DESIGN_OUTPUT_MEMBERS_MAX:
+            if total > limit or count > DESIGN_OUTPUT_MEMBERS_MAX:
                 raise tarfile.TarError("the design output is larger than allowed")
         scratch = tempfile.TemporaryDirectory(prefix="design-output-")
         try:

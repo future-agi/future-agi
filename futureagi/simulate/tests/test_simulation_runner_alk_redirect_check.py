@@ -61,10 +61,17 @@ def test_dockerfiles_bind_mount_and_run_shared_alk_redirect_check() -> None:
         assert expected_mount in text
         assert "/opt/alk-venv/bin/python -I /opt/alk_redirect_check.py" in text
         assert "/tmp/alk_redirect_check.py" not in text
+        assert '"ortools==9.15.6755"' in text
+        assert '"highspy>=1.9,<2"' in text
         for line in text.splitlines():
             assert len(line) < 400, (
                 f"Overlong line in {dockerfile.name}: {len(line)} chars"
             )
+    dev_text = DEV_DOCKERFILE.read_text(encoding="utf-8")
+    assert (
+        '/opt/alk-venv/bin/python -c "import ortools, highspy, fi.alk.synth.hosted"'
+        in dev_text
+    )
 
 
 def test_http_wrapper_check_accepts_valid_source() -> None:

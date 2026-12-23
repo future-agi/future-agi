@@ -41,6 +41,8 @@ RUN printf '%s' "${FI_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.post[0-9]+
     && python -m venv /opt/alk-venv \
     && /opt/alk-venv/bin/pip install --no-cache-dir \
         "${FI_PACKAGE}[livekit]==${FI_VERSION}" \
+        "ortools==9.15.6755" \
+        "highspy>=1.9,<2" \
         "livekit-agents==${LIVEKIT_AGENTS_VERSION}" \
         "livekit-plugins-cartesia==${LIVEKIT_AGENTS_VERSION}" \
         "livekit-plugins-deepgram==${LIVEKIT_AGENTS_VERSION}" \

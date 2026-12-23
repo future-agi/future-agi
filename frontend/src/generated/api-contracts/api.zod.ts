@@ -99323,6 +99323,22 @@ export const simulateApiHarnessEnvironmentDesignsCreateBodyNameMax = 255;
 
 export const simulateApiHarnessEnvironmentDesignsCreateBodyRequirementsMax = 20000;
 
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisDomainMax = 128;
+
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisCountDefault = 100;
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisCountMax = 2000;
+
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisSeedDefault = 42;
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisLanguagesItemMax = 32;
+
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisLanguagesDefault =
+  [`en` as const];
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisLanguagesMax = 32;
+
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisDifficultyDefault = `mixed`;
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisTtsBackendDefault = `auto`;
+export const simulateApiHarnessEnvironmentDesignsCreateBodySynthesisPerturbProfileMax = 64;
+
 export const simulateApiHarnessEnvironmentDesignsCreateBodySourceSelectionDocumentIdsDefault =
   [];
 export const simulateApiHarnessEnvironmentDesignsCreateBodySourceSelectionDocumentIdsMax = 100;
@@ -99353,7 +99369,71 @@ export const SimulateApiHarnessEnvironmentDesignsCreateBody = zod.object({
   personal_data_mode: zod
     .enum(["none", "synthetic_replace", "keep"])
     .optional(),
-  modality: zod.enum(["chat", "voice"]).optional(),
+  modality: zod
+    .enum([
+      "chat",
+      "voice",
+      "ocr_document",
+      "speech_asr",
+      "multimodal_vqa",
+      "procedural_sim",
+    ])
+    .optional(),
+  synthesis: zod
+    .object({
+      domain: zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessEnvironmentDesignsCreateBodySynthesisDomainMax)
+        .optional(),
+      count: zod
+        .number()
+        .min(1)
+        .max(simulateApiHarnessEnvironmentDesignsCreateBodySynthesisCountMax)
+        .default(
+          simulateApiHarnessEnvironmentDesignsCreateBodySynthesisCountDefault,
+        ),
+      seed: zod
+        .number()
+        .default(
+          simulateApiHarnessEnvironmentDesignsCreateBodySynthesisSeedDefault,
+        ),
+      languages: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentDesignsCreateBodySynthesisLanguagesItemMax,
+            ),
+        )
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentDesignsCreateBodySynthesisLanguagesMax,
+        )
+        .default(
+          simulateApiHarnessEnvironmentDesignsCreateBodySynthesisLanguagesDefault,
+        ),
+      difficulty: zod
+        .enum(["easy", "medium", "hard", "mixed"])
+        .default(
+          simulateApiHarnessEnvironmentDesignsCreateBodySynthesisDifficultyDefault,
+        ),
+      tts_backend: zod
+        .enum(["auto", "vertex", "gemini", "cartesia"])
+        .default(
+          simulateApiHarnessEnvironmentDesignsCreateBodySynthesisTtsBackendDefault,
+        ),
+      perturb_profile: zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentDesignsCreateBodySynthesisPerturbProfileMax,
+        )
+        .optional(),
+      field_schema: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .optional(),
   template_suite_id: zod.guid().optional(),
   source_selection: zod
     .object({

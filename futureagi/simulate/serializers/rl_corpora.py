@@ -28,10 +28,17 @@ def _coerce_json_object(value: Any, field_name: str) -> dict[str, Any] | None:
     raise serializers.ValidationError(f"{field_name} must be a JSON object.")
 
 
+BYO_CORPUS_PROVIDER_CHOICES: tuple[tuple[str, str], ...] = tuple(
+    choice
+    for choice in HarnessCorpusSource.Provider.choices
+    if choice[0] != HarnessCorpusSource.Provider.PLATFORM
+)
+
+
 class HarnessCorpusRegisterRequestSerializer(serializers.Serializer):
     """Request body (JSON or multipart/form-data) to register a BYO corpus release."""
 
-    provider = serializers.ChoiceField(choices=HarnessCorpusSource.Provider.choices)
+    provider = serializers.ChoiceField(choices=BYO_CORPUS_PROVIDER_CHOICES)
     bucket = serializers.CharField(max_length=255)
     endpoint = serializers.CharField(
         max_length=2048, required=False, allow_blank=True, default=""

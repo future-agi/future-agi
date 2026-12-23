@@ -23,6 +23,7 @@ import DocumentLayersPanel from "./DocumentLayersPanel";
 import GeoReplayPanel from "./GeoReplayPanel";
 import ProofTracePanel from "./ProofTracePanel";
 import AestheticVerdictPanel from "./AestheticVerdictPanel";
+import CorpusEpisodePanel from "./CorpusEpisodePanel";
 
 const SPEEDS = [0.5, 1, 2];
 
@@ -1882,6 +1883,11 @@ export default function VisualReplayPane({
           aestheticVerdict={visualEvidence.aesthetic_verdict}
         />
       )}
+
+      {/* Synthetic corpus episode (OCR, ASR, Multimodal) */}
+      {visualEvidence.corpus_episode && (
+        <CorpusEpisodePanel corpusEpisode={visualEvidence.corpus_episode} />
+      )}
     </Stack>
   );
 }
@@ -1949,6 +1955,7 @@ VisualReplayPane.propTypes = {
     geo_replay: PropTypes.object,
     proof_trace: PropTypes.object,
     aesthetic_verdict: PropTypes.object,
+    corpus_episode: PropTypes.object,
   }),
   turns: PropTypes.arrayOf(PropTypes.object),
   onOpenProviderReplay: PropTypes.func,

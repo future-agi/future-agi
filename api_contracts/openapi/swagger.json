@@ -308317,6 +308317,81 @@
                 }
             }
         },
+        "SynthesisConfig": {
+            "type": "object",
+            "properties": {
+                "domain": {
+                    "title": "Domain",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "default": 100,
+                    "maximum": 2000,
+                    "minimum": 1
+                },
+                "seed": {
+                    "title": "Seed",
+                    "type": "integer",
+                    "default": 42
+                },
+                "languages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    },
+                    "default": [
+                        "en"
+                    ],
+                    "maxItems": 32,
+                    "minItems": 1
+                },
+                "difficulty": {
+                    "title": "Difficulty",
+                    "type": "string",
+                    "enum": [
+                        "easy",
+                        "medium",
+                        "hard",
+                        "mixed"
+                    ],
+                    "default": "mixed"
+                },
+                "tts_backend": {
+                    "title": "Tts backend",
+                    "type": "string",
+                    "enum": [
+                        "auto",
+                        "vertex",
+                        "gemini",
+                        "cartesia"
+                    ],
+                    "default": "auto"
+                },
+                "perturb_profile": {
+                    "title": "Perturb profile",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "field_schema": {
+                    "title": "Field schema",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
         "HarnessDesignRequest": {
             "required": [
                 "name",
@@ -308351,9 +308426,16 @@
                     "type": "string",
                     "enum": [
                         "chat",
-                        "voice"
+                        "voice",
+                        "ocr_document",
+                        "speech_asr",
+                        "multimodal_vqa",
+                        "procedural_sim"
                     ],
                     "x-nullable": true
+                },
+                "synthesis": {
+                    "$ref": "#/definitions/SynthesisConfig"
                 },
                 "template_suite_id": {
                     "title": "Template suite id",
