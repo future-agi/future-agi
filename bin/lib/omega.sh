@@ -127,7 +127,7 @@ omega_check_app() {
     ok "  Future AGI: $image"
     return 0
   fi
-  item="Future AGI: $image is from a release that has no sign-in for Omega. Add --from-source to build Future AGI from this checkout, or set FUTURE_AGI_VERSION in .env to a newer release"
+  item="Future AGI: $image has no sign-in for Omega. Add --from-source to build Future AGI from this checkout, or set FUTURE_AGI_VERSION in .env to a release that has one"
   # An install that ran like this may go on: Future AGI works without it.
   if (( WITH_OMEGA == 1 )); then omega_lacks "$item"; else warn "  $item"; fi
 }
@@ -303,26 +303,14 @@ omega_look() {
   fi
 }
 
-# Whether the UI has no Console where people open it: an older UI image passes
-# the page's address on in a way the gateway does not know.
-omega_console_is_missing() { # URL
-  if [[ -n "$(compose_env_value VITE_OMEGA_CONSOLE_URL "")" ]]; then return 1; fi
-  if ! omega_runs_console_bundle && [[ -z "$(compose_env_value OMEGA_CONSOLE_STATIC_DIR "")" ]]; then return 1; fi
-  [[ "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true)" == 404 ]]
-}
-
 # Future AGI is up; now the same for Omega. Never stops the install: the
 # summary says what is wrong and the installer then exits 1.
-omega_wait_ready() { # TIMEOUT_SECONDS UI_URL
-  local deadline console="$2/omega/console/"
+omega_wait_ready() { # TIMEOUT_SECONDS
+  local deadline
   step "Waiting for Omega to become ready"
   deadline=$(( $(date +%s) + $1 ))
   while :; do
     omega_look
-    if [[ "$OMEGA_STATE" == ready ]] && omega_console_is_missing "$console"; then
-      OMEGA_STATE=down
-      OMEGA_PROBLEM="$console answers 404: Future AGI's UI image has to be of the same release as this checkout (FUTURE_AGI_VERSION, and on Distributed FRONTEND_VERSION, in .env)"
-    fi
     if [[ "$OMEGA_STATE" == ready ]]; then
       ok "Omega is ready"
       return 0

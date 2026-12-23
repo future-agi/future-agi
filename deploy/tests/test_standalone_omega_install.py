@@ -280,7 +280,7 @@ class WithOmegaTests(unittest.TestCase):
                     *flags, images=(EE_IMAGE, CONSOLE_IMAGE), registry=image, old=image
                 )
                 self.assertIn(["pull", "--quiet", image], self.docker_calls())
-                self.assertIn(f"{image} is from a release", self.output)
+                self.assertIn(f"{image} has no sign-in for Omega", self.output)
                 self.assertFalse(self.env_file.exists())
 
     def test_half_a_key_pair_is_refused(self) -> None:
@@ -439,8 +439,7 @@ compose_service_snapshot() {
     omega-gateway) printf '%s' "$GATEWAY" ;;
   esac
 }
-curl() { printf '%s' "$CONSOLE"; }
-omega_wait_ready 1 http://localhost:3000
+omega_wait_ready 1
 omega_summary http://localhost:3000
 echo "STATE $OMEGA_STATE"
 """
@@ -450,7 +449,7 @@ class OmegaReadinessTests(unittest.TestCase):
     def wait(self, settings: str = "", **states: str) -> str:
         with tempfile.TemporaryDirectory(prefix="omega-wait-") as tmp:
             (Path(tmp) / ".env").write_text(
-                "COMPOSE_PROFILES=omega,omega-console-bundle,omega-ee\n" + settings
+                f"COMPOSE_PROFILES=omega,omega-ee\n{settings}"
             )
             result = subprocess.run(
                 ["/bin/bash", "-c", WAIT_SCRIPT, "-", tmp, str(ROOT)],
@@ -460,7 +459,6 @@ class OmegaReadinessTests(unittest.TestCase):
                     "SERVER": HEALTHY,
                     "GATEWAY": HEALTHY,
                     "READYZ": '{"ready":true}',
-                    "CONSOLE": "200",
                     **states,
                 },
                 capture_output=True,
@@ -496,15 +494,6 @@ class OmegaReadinessTests(unittest.TestCase):
         self.assertIn("STATE down", output)
         self.assertIn(answer, output)
         self.assertIn("a release older than this checkout", output)
-
-    def test_a_ui_without_the_console_is_not_called_ready(self) -> None:
-        output = self.wait(CONSOLE="404")
-        self.assertIn("STATE down", output)
-        self.assertIn("http://localhost:3000/omega/console/ answers 404", output)
-        self.assertIn("FRONTEND_VERSION", output)
-        # A Console that this install does not serve is not looked for.
-        elsewhere = "VITE_OMEGA_CONSOLE_URL=https://console.example.com\n"
-        self.assertIn("STATE ready", self.wait(settings=elsewhere, CONSOLE="404"))
 
     def test_the_summary_says_when_chats_have_no_model(self) -> None:
         self.assertIn("OMEGA_EE_ARGS", self.wait())
