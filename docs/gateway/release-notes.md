@@ -361,7 +361,9 @@ rolling back to such a release, set it and run
 - Known limit: when an organization changes the default output limit of a model,
   entries stored before the change are served until they expire.
 - A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
-  mixed into it, so requests that send the same key share an entry.
+  mixed into it, so requests that send the same key share an entry. One
+  exception is new: on an OpenAI-compatible provider, a `/v1/completions` request
+  without `max_tokens` does not share it with chat.
 
 Proof: `TestResponseCacheKeyCoversEverySetting`,
 `TestResponseCacheTextMatchKeepsTheQuestion`,
