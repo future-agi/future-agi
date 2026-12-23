@@ -1366,6 +1366,40 @@ class TestCatalogueReleaseLockSplits:
             )
         _create_release_lock(eval_only_suite, train=0, test=30)
 
+        # Corpus with evaluation_only=True AND a train group: ReadyRlAccessView zeroes train_tasks
+        # and catalogue reports eval_only, matching rl_sessions.open_session_for's refusal.
+        eval_only_train_env, _ = _create_release(
+            "eval_only_corpus_with_train",
+            title="Eval Only Corpus With Train",
+            scenario_count=None,
+        )
+        with _system_release_context(None):
+            eval_only_train_suite = HarnessSuiteRelease.no_workspace_objects.create(
+                organization=None,
+                environment=eval_only_train_env,
+                name="eval_only_corpus_with_train_base",
+                digest=_digest(
+                    f"eval-only-corpus-with-train:{eval_only_train_env.digest}"
+                ),
+                object_key="harness-releases/test/eval_only_corpus_with_train.tar.gz",
+                manifest={
+                    "schema_version": "futureagi.suite-release.v1",
+                    "name": "eval_only_corpus_with_train_base",
+                    "source": "corpus",
+                    "corpus": {
+                        "snapshot": "sha256:" + "e" * 64,
+                        "evaluation_only": True,
+                        "groups": [
+                            {"key": "g0", "split": "train", "count": 12},
+                            {"key": "g1", "split": "test", "count": 6},
+                        ],
+                        "blind": [f"{'e' * 12}.test.g1.{i}" for i in range(6)],
+                        "license": {"spdx": "Apache-2.0", "commercial_use": True},
+                    },
+                },
+                personas=[],
+            )
+
         # Non-corpus ready release with catalog-only RlCatalogEntry(evaluation_only=True):
         # base ReadyRlAccessView and open_session_for still serve it, so catalogue agrees.
         _, catalog_flag_non_corpus_suite = _create_release(
@@ -1487,6 +1521,7 @@ class TestCatalogueReleaseLockSplits:
             ("futureagi:child_ready", child_suite, False),
             ("futureagi:tiny_ready", tiny_suite, False),
             ("futureagi:eval_only_corpus_ready", eval_only_suite, False),
+            ("futureagi:eval_only_corpus_with_train", eval_only_train_suite, False),
             ("futureagi:catalog_flag_non_corpus", catalog_flag_non_corpus_suite, True),
             ("futureagi:catalog_flag_corpus", catalog_flag_corpus_suite, True),
             (f"release:{org_env.digest}", org_suite, False),
@@ -1525,6 +1560,13 @@ class TestCatalogueReleaseLockSplits:
                         "train": access_resp.data["train_tasks"],
                         "test": access_resp.data["test_tasks"],
                     }, (byo_enabled, entry_key, entry["split_counts"], access_resp.data)
+
+        eval_train_access = client.get(
+            f"/simulate/api/rl-access/ready/{eval_only_train_suite.id}/"
+        )
+        assert eval_train_access.status_code == status.HTTP_200_OK
+        assert eval_train_access.data["train_tasks"] == 0
+        assert eval_train_access.data["test_tasks"] == 6
 
     def test_catalogue_fails_soft_when_rl_ready_lookup_raises(
         self, organization, workspace, monkeypatch
