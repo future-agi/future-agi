@@ -84,14 +84,6 @@ class TestNamedModelListPrices:
         assert result["pricing_source"] == "available_models"
         assert result["total_cost"] == pytest.approx(0.75)
 
-    def test_mistral_large_latest_cached_input_uses_its_own_price(self):
-        result = calculate_total_cost(
-            "mistral/mistral-large-latest",
-            {"prompt_tokens": 1_000_000, "cached_input_tokens": 1_000_000},
-        )
-
-        assert result["total_cost"] == pytest.approx(0.07)
-
 
 @pytest.mark.unit
 class TestNoCrossVersionPrices:

@@ -2879,11 +2879,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 80,
-        "pricing": {
-            "input_per_1M_tokens": 0.7,
-            "cached_input_per_1M_tokens": 0.07,
-            "output_per_1M_tokens": 2.1,
-        },
+        "pricing": {"input_per_1M_tokens": 0.7, "output_per_1M_tokens": 2.1},
     },
     {
         "model_name": "mistral/mistral-large-2407",
