@@ -3,7 +3,7 @@ import { useOrganization } from 'src/contexts/OrganizationContext';
 import { useWorkspace } from 'src/contexts/WorkspaceContext';
 
 // Role levels from tfc/constants/levels.py (organization and workspace share one scale).
-export const SKILLS_LEVEL = { viewer: 1, member: 3, admin: 8 };
+export const SKILLS_LEVEL = { viewer: 1, operator: 2, member: 3, admin: 8 };
 
 // Workspace membership roles as user-info (DB values) and the workspace switch
 // (raw membership role, possibly a legacy display label) report them. A legacy
@@ -13,6 +13,8 @@ const WORKSPACE_ROLE_LEVEL = {
   workspace_viewer: SKILLS_LEVEL.viewer,
   'Workspace Viewer': SKILLS_LEVEL.viewer,
   Viewer: SKILLS_LEVEL.viewer,
+  workspace_operator: SKILLS_LEVEL.operator,
+  'Workspace Operator': SKILLS_LEVEL.operator,
   workspace_member: SKILLS_LEVEL.member,
   'Workspace Member': SKILLS_LEVEL.member,
   workspace_admin: SKILLS_LEVEL.admin,

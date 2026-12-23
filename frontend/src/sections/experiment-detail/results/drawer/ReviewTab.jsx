@@ -33,7 +33,7 @@ import { RESULT_DRAWER_TAB_PROPTYPES } from "./ResultDrawerTabs.propTypes";
 import PairwiseCard from "./PairwiseCard";
 import RubricCard from "./RubricCard";
 import RunCommentsSection from "src/sections/common/Collab/RunCommentsSection";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import CorrectAnswerCard from "./CorrectAnswerCard";
 import { myPairVotes } from "./usePairVote";
 
@@ -116,8 +116,8 @@ const ReviewTab = ({
   const navigate = useNavigate();
   const unavailableId = useId();
   const { user, role } = useAuthContext();
-  // Viewer roles may review but not correct the answer under review.
-  const viewerRole = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  // Read-only roles may review but not correct the answer under review.
+  const viewerRole = READ_ONLY_ROLES.includes(role);
   const [mode] = useValueViewMode();
   const colorMap = useRunColors(
     (runs ?? []).map((r) => r.run_id),

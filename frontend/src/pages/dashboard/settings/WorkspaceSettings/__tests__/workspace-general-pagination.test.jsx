@@ -57,6 +57,7 @@ function renderDeepLink() {
                 allowedRoles={[
                   "workspace_admin",
                   "workspace_member",
+                  "workspace_operator",
                   "workspace_viewer",
                 ]}
               >
@@ -84,14 +85,15 @@ describe("H15-C25-004 fresh-cache workspace 101 settings deep link", () => {
   });
 
   it.each([
-    ["Owner", 8, true],
-    ["Admin", 8, true],
-    ["Member", 8, true],
-    ["Member", 3, false],
-    ["Member", 1, false],
+    ["Owner", 8, true, "Workspace Admin"],
+    ["Admin", 8, true, "Workspace Admin"],
+    ["Member", 8, true, "Workspace Admin"],
+    ["Member", 3, false, "Workspace Member"],
+    ["Operator", 2, false, "Workspace Operator"],
+    ["Member", 1, false, "Workspace Viewer"],
   ])(
     "loads General for %s with workspace level %i without scrolling",
-    async (role, level, canEdit) => {
+    async (role, level, canEdit, access) => {
       h.role = role;
       let resolveSecondPage;
       const secondPage = new Promise((resolve) => {
@@ -135,6 +137,10 @@ describe("H15-C25-004 fresh-cache workspace 101 settings deep link", () => {
       await waitFor(() => expect(input).toHaveValue("Oldest workspace"));
       if (canEdit) expect(input).toBeEnabled();
       else expect(input).toBeDisabled();
+      expect(screen.getByText(access)).toBeInTheDocument();
+      expect(
+        screen.getByText(`Organization role: ${role}`),
+      ).toBeInTheDocument();
       expect(screen.queryByTestId("no-workspace-access")).toBeNull();
       expect(h.get.mock.calls).toEqual([
         ["/accounts/workspaces/list/", { params: { page: 1, limit: 100 } }],

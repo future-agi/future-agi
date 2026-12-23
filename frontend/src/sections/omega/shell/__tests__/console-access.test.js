@@ -14,11 +14,13 @@ const ROLE_TO_ACCESS = {
   owner: CONSOLE_ACCESS.ALLOWED,
   admin: CONSOLE_ACCESS.ALLOWED,
   member: CONSOLE_ACCESS.ALLOWED,
+  operator: CONSOLE_ACCESS.ALLOWED,
   refused: CONSOLE_ACCESS.VIEWER,
 };
 
-// The rule as Django runs it, read from its source: each `if` line's levels
-// and the role it returns, then the refusal for everything else.
+// The rule as Django runs it, read from its source: each `if`, its level
+// pairs (one, or several joined by `or`) and the role it returns, then the
+// refusal for everything else.
 function djangoRule() {
   const file = path.resolve(
     process.cwd(),
@@ -30,17 +32,20 @@ function djangoRule() {
       source,
     )?.[1];
   if (!body) throw new Error("delegation_role not found");
-  const rules = [];
-  const pattern =
-    /if org_level == (\d+)(?: and workspace_level in \(([\d, ]+)\))?:\s*\n\s*return "(\w+)"/g;
-  let match;
-  while ((match = pattern.exec(body))) {
-    rules.push({
-      org: Number(match[1]),
-      ws: match[2] ? match[2].split(",").map((v) => Number(v.trim())) : null,
-      role: match[3],
-    });
+  const branches = [...body.matchAll(/if ([^:]+):\s*\n\s*return "(\w+)"/g)];
+  // A branch this reader cannot follow must fail here, not go unchecked.
+  if (branches.length !== body.match(/return "/g)?.length) {
+    throw new Error("unread branch in delegation_role");
   }
+  const pair =
+    /org_level == (\d+)(?: and workspace_level (?:== (\d+)|in \(([\d, ]+)\)))?/g;
+  const rules = branches.flatMap(([, condition, role]) =>
+    [...condition.matchAll(pair)].map(([, org, one, many]) => ({
+      org: Number(org),
+      ws: (one ?? many)?.split(",").map(Number) ?? null,
+      role,
+    })),
+  );
   if (!/raise ValueError/.test(body)) throw new Error("no refusal branch");
   return (org, ws) =>
     rules.find((rule) => rule.org === org && (!rule.ws || rule.ws.includes(ws)))
@@ -63,6 +68,7 @@ describe("Omega Console access from Future AGI's levels", () => {
     expect(consoleAccessFor("", 3)).toBe(CONSOLE_ACCESS.UNKNOWN);
     // An organization member whose workspace grant has not loaded yet.
     expect(consoleAccessFor(3, null)).toBe(CONSOLE_ACCESS.UNKNOWN);
+    expect(consoleAccessFor(2, null)).toBe(CONSOLE_ACCESS.UNKNOWN);
     // Levels kept as strings in sessionStorage still read as levels.
     expect(consoleAccessFor("15", null)).toBe(CONSOLE_ACCESS.ALLOWED);
     expect(consoleAccessFor("3", "1")).toBe(CONSOLE_ACCESS.VIEWER);

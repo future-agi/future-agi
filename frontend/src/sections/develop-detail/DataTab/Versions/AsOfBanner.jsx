@@ -18,7 +18,7 @@ import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import RelativeTime from "src/sections/common/ux/RelativeTime";
 import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
 import {
@@ -343,7 +343,7 @@ const AsOfLine = ({
   const [anchor, setAnchor] = useState(null);
   const openRestore = useRestoreDialog((st) => st.open);
   const { role } = useAuthContext();
-  const viewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const viewer = READ_ONLY_ROLES.includes(role);
   const counts = view.compare === "in" ? inThis : since;
   const prev = version.number - 1;
   const next = (latest?.number ?? version.number) + 1;

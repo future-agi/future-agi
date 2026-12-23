@@ -19,7 +19,7 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
 import CustomTooltip from "src/components/tooltip";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import ValueViewer from "src/sections/common/ValueViewer/ValueViewer";
 import { useChangeSet } from "../DataTab/Versions/changeSetStore";
@@ -103,7 +103,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
   const changeSet = useChangeSet(datasetId);
   const list = useDevelopDatasetList();
   const { role } = useAuthContext();
-  const readOnly = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const readOnly = READ_ONLY_ROLES.includes(role);
   const [form, setForm] = useState(blank(environment));
   const [test, setTest] = useState({ state: "idle", tools: [] });
   const [schemaOpen, setSchemaOpen] = useState(false);

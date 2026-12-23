@@ -37,11 +37,23 @@ export const ROLES = {
   OWNER: "Owner",
   ADMIN: "Admin",
   MEMBER: "Member",
+  OPERATOR: "Operator",
   VIEWER: "Viewer",
   WORKSPACE_ADMIN: "workspace_admin",
   WORKSPACE_MEMBER: "workspace_member",
+  WORKSPACE_OPERATOR: "workspace_operator",
   WORKSPACE_VIEWER: "workspace_viewer",
 };
+
+// Roles that may read a workspace but not write to it: the server's
+// READ_ACCESS_ROLES without its WRITE_ACCESS_ROLES
+// (futureagi/tfc/constants/roles.py).
+export const READ_ONLY_ROLES = [
+  ROLES.OPERATOR,
+  ROLES.VIEWER,
+  ROLES.WORKSPACE_OPERATOR,
+  ROLES.WORKSPACE_VIEWER,
+];
 
 export const RolePermission = {
   DATASETS: {
@@ -651,3 +663,14 @@ export const showRoleSpecific = {
     [ROLES.WORKSPACE_VIEWER]: false,
   },
 };
+
+// Operator ranks below Member, the level every server write check asks for, so
+// it holds what Viewer holds in both tables above. Running agents, its one
+// extra right, is Omega Console's (sections/omega/shell/omega-access.js).
+[
+  ...Object.values(RolePermission).flatMap((area) => Object.values(area)),
+  ...Object.values(showRoleSpecific),
+].forEach((grants) => {
+  grants[ROLES.OPERATOR] = grants[ROLES.VIEWER];
+  grants[ROLES.WORKSPACE_OPERATOR] = grants[ROLES.WORKSPACE_VIEWER];
+});

@@ -23,6 +23,7 @@ import { useAuthContext } from "src/auth/hooks";
  * Role mapping from workspace level (user_ws_level) — mirrors backend Level constants:
  * - >= 8 = workspace_admin (WORKSPACE_ADMIN)
  * - >= 3 = workspace_member (WORKSPACE_MEMBER)
+ * - >= 2 = workspace_operator (WORKSPACE_OPERATOR)
  * - >= 1 = workspace_viewer (WORKSPACE_VIEWER)
  * - 0 = no access
  *
@@ -107,11 +108,12 @@ const WorkspaceRoleProtection = ({ allowedRoles, children }) => {
   }
 
   // Map workspace level to role name
-  // Backend level constants: WORKSPACE_ADMIN=8, WORKSPACE_MEMBER=3, WORKSPACE_VIEWER=1
+  // Backend level constants: WORKSPACE_ADMIN=8, WORKSPACE_MEMBER=3, WORKSPACE_OPERATOR=2, WORKSPACE_VIEWER=1
   const wsLevel = workspace.user_ws_level || 0;
   const workspaceRole = (() => {
     if (wsLevel >= 8) return "workspace_admin";
     if (wsLevel >= 3) return "workspace_member";
+    if (wsLevel >= 2) return "workspace_operator";
     if (wsLevel >= 1) return "workspace_viewer";
     return null;
   })();

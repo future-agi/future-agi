@@ -16,7 +16,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { copyText } from "src/sections/common/ux/CopyButton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
@@ -79,7 +79,7 @@ const History = ({ datasetId, onClose }) => {
   const gate = usePendingChangesGate(datasetId);
   const openRestore = useRestoreDialog((st) => st.open);
   const { user, role } = useAuthContext();
-  const viewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const viewer = READ_ONLY_ROLES.includes(role);
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState([]);
   const [tagging, setTagging] = useState(null);

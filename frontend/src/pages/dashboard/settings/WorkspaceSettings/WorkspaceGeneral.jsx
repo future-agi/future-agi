@@ -24,7 +24,7 @@ import { wsLevelToString } from "../UserManagementV2/constant";
 
 // A prototype build has no Members page (the Settings menu leaves it out).
 const PROTOTYPE_BUILD = isPrototypeMode();
-const ORG_ROLES = ["Owner", "Admin", "Member", "Viewer"];
+const ORG_ROLES = ["Owner", "Admin", "Member", "Operator", "Viewer"];
 const ORG_ADMIN_ROLES = ["Owner", "Admin"];
 
 // The card and rows of the sibling Settings pages (Organization settings,
@@ -78,6 +78,7 @@ function describeAccess({ orgRole, wsLevel, isOrgAdminPlus }) {
   let workspaceRole = null;
   if (isOrgAdminPlus || level >= 8) workspaceRole = wsLevelToString[8];
   else if (level >= 3) workspaceRole = wsLevelToString[3];
+  else if (level >= 2) workspaceRole = wsLevelToString[2];
   else if (level >= 1) workspaceRole = wsLevelToString[1];
   if (workspaceRole) {
     return {
@@ -407,7 +408,9 @@ export default function WorkspaceGeneral() {
           </Box>
         </Box>
 
-        <WorkspaceSharingCard workspaceId={workspaceId} />
+        {/* The policy only governs public dataset links, and the server's shared
+            links do not take a dataset yet. */}
+        <WorkspaceSharingCard workspaceId={workspaceId} policyServed={false} />
       </Box>
     </>
   );

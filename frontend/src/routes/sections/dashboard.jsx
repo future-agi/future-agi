@@ -916,9 +916,11 @@ export const dashboardRoutes = (
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer",
           ]}
         >
@@ -971,9 +973,11 @@ export const dashboardRoutes = (
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer",
           ]}
         >
@@ -1069,9 +1073,11 @@ export const dashboardRoutes = (
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer",
           ]}
         >
@@ -1223,6 +1229,7 @@ export const dashboardRoutes = (
                   allowedRoles={[
                     "workspace_admin",
                     "workspace_member",
+                    "workspace_operator",
                     "workspace_viewer",
                   ]}
                 >
@@ -1237,6 +1244,7 @@ export const dashboardRoutes = (
                   allowedRoles={[
                     "workspace_admin",
                     "workspace_member",
+                    "workspace_operator",
                     "workspace_viewer",
                   ]}
                 >

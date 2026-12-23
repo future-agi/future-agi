@@ -3,13 +3,13 @@ import { IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import SvgColor from "src/components/svg-color";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { isUnsavedRow } from "../common";
 
 // Delete control shown only for unsaved, locally-added rows (never backend rows).
 const DeleteRowCellRenderer = ({ data, api, onDelete }) => {
   const { role } = useAuthContext();
-  const isViewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const isViewer = READ_ONLY_ROLES.includes(role);
 
   // Keep at least one row so the grid (which reads rows[0] / rows.at(-1)) stays valid.
   if (

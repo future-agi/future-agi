@@ -659,9 +659,11 @@ export function useNavSettingsData() {
       ROLES.OWNER,
       ROLES.ADMIN,
       ROLES.MEMBER,
+      ROLES.OPERATOR,
       ROLES.VIEWER,
       ROLES.WORKSPACE_ADMIN,
       ROLES.WORKSPACE_MEMBER,
+      ROLES.WORKSPACE_OPERATOR,
       ROLES.WORKSPACE_VIEWER,
     ];
     if (!user || !effectiveRole || !validRoles.includes(effectiveRole)) {

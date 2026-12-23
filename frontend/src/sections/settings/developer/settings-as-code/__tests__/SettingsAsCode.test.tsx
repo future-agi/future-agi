@@ -620,4 +620,44 @@ describe("SettingsAsCodeSection", () => {
     expect(screen.queryByText("~0")).not.toBeInTheDocument();
     expect(screen.queryByText("−0")).not.toBeInTheDocument();
   });
+
+  // user-info's ws_level is the higher of the organization and workspace
+  // levels, so a Member who is an Operator in this workspace arrives as 3.
+  it.each([
+    ["Operator", "workspace_operator", 2],
+    ["Member", "workspace_operator", 3],
+  ])(
+    "offers no plan action to %s with workspace role %s",
+    async (organizationRole, workspaceRole, wsLevel) => {
+      const before = { user: authState.user, workspace: { ...workspaceState } };
+      authState.user = { ...before.user, organization_role: organizationRole };
+      Object.assign(workspaceState, {
+        currentWorkspaceRole: workspaceRole,
+        wsLevel,
+      });
+      const applied = makePlan({ status: "applied", can_rollback: true });
+      apiMocks.fetchConfigPlans.mockImplementation((query) =>
+        Promise.resolve({
+          count: query.applied ? 1 : 0,
+          results: query.applied ? [applied] : [],
+        }),
+      );
+      try {
+        renderWithProviders(<SettingsAsCodeSection />);
+        // The history row is there; only its action is not.
+        expect(
+          await screen.findByRole("button", { name: applied.ref }),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole("button", { name: /Promote from/ }),
+        ).toBeDisabled();
+        expect(
+          screen.queryByRole("button", { name: "Roll back" }),
+        ).not.toBeInTheDocument();
+      } finally {
+        authState.user = before.user;
+        Object.assign(workspaceState, before.workspace);
+      }
+    },
+  );
 });

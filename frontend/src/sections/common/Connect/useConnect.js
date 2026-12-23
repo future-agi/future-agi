@@ -6,7 +6,7 @@
 import { useContext, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import {
   r4Keys,
   runnersConnectAvailable,
@@ -68,9 +68,9 @@ export function useNow(ms = 1000, active = true) {
   return now;
 }
 
-/** Viewers read runners but change nothing. */
+/** Viewers and Operators read runners but change nothing. */
 export function useReadOnly() {
   // Never throws outside AuthProvider (pills and strips render anywhere).
   const role = useContext(AuthContext)?.role;
-  return role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  return READ_ONLY_ROLES.includes(role);
 }

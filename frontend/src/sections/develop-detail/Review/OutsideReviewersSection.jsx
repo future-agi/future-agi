@@ -121,7 +121,7 @@ export function OutsideReviewersStart({
   total,
 }) {
   const { role } = useAuthContext();
-  const viewer = role === "workspace_viewer";
+  const viewer = ["workspace_operator", "workspace_viewer"].includes(role);
   const policyQ = useReviewLinkPolicy({ enabled: !viewer });
   const policy = policyQ.data;
   const filters = useStartFilters({

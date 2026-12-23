@@ -22,14 +22,15 @@ export const touchTargetSx = {
   "@media (max-width:639.95px) and (pointer: coarse)": { minHeight: 44 },
 };
 
-// Roles arrive as "Owner", "Admin", "Member", "Viewer", as the workspace DB
-// values ("workspace_admin") or as the list's display strings ("Workspace
-// Admin"). Show the person's role in sentence case; anything else is omitted
-// rather than printed raw.
+// Roles arrive as "Owner", "Admin", "Member", "Operator", "Viewer", as the
+// workspace DB values ("workspace_admin") or as the list's display strings
+// ("Workspace Admin"). Show the person's role in sentence case; anything else
+// is omitted rather than printed raw.
 const ROLE_LABELS = {
   owner: "Owner",
   admin: "Admin",
   member: "Member",
+  operator: "Operator",
   viewer: "Viewer",
 };
 

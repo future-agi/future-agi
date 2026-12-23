@@ -46,6 +46,26 @@ describe("canTriageErrorFeed", () => {
     ).toBe(false);
   });
 
+  it("denies an Operator, and a Member who is only an Operator in the workspace", () => {
+    expect(
+      canTriageErrorFeed({
+        organization: { currentOrganizationRole: "Operator", orgLevel: 2 },
+        workspace: { currentWorkspaceRole: null, wsLevel: null },
+      }),
+    ).toBe(false);
+
+    // user-info ws_level is max(org level, workspace level): 3 here, although
+    // the workspace role lets this person write nothing.
+    for (const role of ["workspace_operator", "Workspace Operator"]) {
+      expect(
+        canTriageErrorFeed({
+          organization: { currentOrganizationRole: "Member", orgLevel: 3 },
+          workspace: { currentWorkspaceRole: role, wsLevel: 3 },
+        }),
+      ).toBe(false);
+    }
+  });
+
   it("denies when wsLevel is 1 without role string", () => {
     expect(
       canTriageErrorFeed({

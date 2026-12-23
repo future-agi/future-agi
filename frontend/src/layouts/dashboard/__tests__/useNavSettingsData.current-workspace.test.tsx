@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useNavSettingsData } from "../config-navigation";
 
 const state = vi.hoisted(() => ({
+  organizationRole: "Owner",
+  currentWorkspaceRole: "workspace_admin",
   currentWorkspaceId: "ws-1",
   workspaces: [
     { id: "ws-1", display_name: "Default Workspace", name: "default" },
@@ -12,14 +14,14 @@ const state = vi.hoisted(() => ({
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({
-    user: { organization_role: "Owner", ws_enabled: true },
+    user: { organization_role: state.organizationRole, ws_enabled: true },
   }),
 }));
 
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
     currentWorkspaceId: state.currentWorkspaceId,
-    currentWorkspaceRole: "workspace_admin",
+    currentWorkspaceRole: state.currentWorkspaceRole,
   }),
 }));
 
@@ -45,6 +47,8 @@ vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
 beforeEach(() => {
+  state.organizationRole = "Owner";
+  state.currentWorkspaceRole = "workspace_admin";
   state.currentWorkspaceId = "ws-1";
 });
 
@@ -86,5 +90,32 @@ describe("useNavSettingsData — active workspace indicator", () => {
     expect(
       workspacesSection.items.every((item) => item.info === undefined),
     ).toBe(true);
+  });
+});
+
+describe("useNavSettingsData — Operator", () => {
+  const titles = () => {
+    const { result } = renderHook(() => useNavSettingsData());
+    return result.current.flatMap((section) =>
+      section.items.map((item) => item.title),
+    );
+  };
+
+  it("gives an Operator the menu a Viewer has, not an empty one", () => {
+    state.organizationRole = "Viewer";
+    state.currentWorkspaceRole = "workspace_viewer";
+    const viewer = titles();
+
+    // The role texts user-info sends for level 2 (tfc/constants/levels.py).
+    state.organizationRole = "Operator";
+    state.currentWorkspaceRole = "workspace_operator";
+    expect(titles()).toEqual(viewer);
+    expect(viewer).toEqual([
+      "Profile",
+      "Developer",
+      "Usage & Billing",
+      "Default Workspace",
+      "QA Staging",
+    ]);
   });
 });
