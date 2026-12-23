@@ -26,6 +26,7 @@ from tracer.services.eval_tasks.dataset_source import (
     DatasetSourceError,
     attach_dataset_source_to_filters,
     dataset_task_progress,
+    ensure_dataset_task,
     is_dataset_sourced_task,
     resolve_tenant_scoped_dataset,
     score_dataset_for_task,
@@ -149,6 +150,13 @@ class EvalTaskDatasetSourceCreateView(APIView):
             task = _resolve_task_in_scope(request, task_id)
             if task is None:
                 return self._gm.not_found("Eval task not found")
+            try:
+                ensure_dataset_task(task)
+            except DatasetSourceError:
+                return self._gm.bad_request(
+                    "Only a dataset eval task can be attached to a dataset. "
+                    "Create a new dataset eval task instead."
+                )
             task.filters = attach_dataset_source_to_filters(task.filters, config)
             task.save(update_fields=["filters"])
         else:

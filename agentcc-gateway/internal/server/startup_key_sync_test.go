@@ -128,6 +128,9 @@ func TestServerBeforeFirstKeySyncReturnsGatewayStartingWithRetryAfter(t *testing
 				KeyHash:  auth.HashKey(validKey),
 				Metadata: map[string]string{"org_id": "org-1", "user_id": "01234567-89ab-4cde-8fab-0123456789ab"},
 			}})
+			if err := loadOrgConfigs(t, srv.TenantStore, noOrgConfigs); err != nil {
+				t.Fatal(err)
+			}
 
 			if w := do(http.MethodGet, "/readyz", nil); w.Code != http.StatusOK {
 				t.Fatalf("/readyz after sync = %d, want 200", w.Code)
