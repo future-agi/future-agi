@@ -37,6 +37,8 @@ import {
 import { PageLink } from "../../components/frame";
 import { READ_TIMEOUT_CODE } from "../../analytics/analyticsPageError";
 import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
+import { OWN_CALLS_ONLY } from "./toolCalls";
 
 const NUM = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
@@ -590,6 +592,7 @@ export default function McpAnalyticsDashboard({
   const [searchParams, setSearchParams] = useSearchParams();
   // The deployment can have the Call log off; then no link may lead to it.
   const { explorer: callLog } = useMCPToolCallFeatures(gatewayId);
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const validRangeIds = useMemo(
     () => new Set(MCP_ANALYTICS_RANGES.map((r) => r.id)),
     [],
@@ -855,9 +858,11 @@ export default function McpAnalyticsDashboard({
                 icon="mcp"
                 title="No MCP tool calls in this window"
                 description={
-                  connectorId
-                    ? "No tool calls have been recorded for this connector in the selected range."
-                    : "Tool calls routed through your connected apps and MCP servers will appear here with per-user and per-API-key attribution."
+                  readsAllCalls
+                    ? connectorId
+                      ? "No tool calls have been recorded for this connector in the selected range."
+                      : "Tool calls routed through your connected apps and MCP servers will appear here with per-user and per-API-key attribution."
+                    : `No tool call is recorded for you in the selected range. ${OWN_CALLS_ONLY}`
                 }
                 actionLabel={connectorId ? "Show all connectors" : undefined}
                 onAction={

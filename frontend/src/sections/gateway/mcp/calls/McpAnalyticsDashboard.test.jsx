@@ -198,6 +198,11 @@ describe("mcpAnalyticsData helpers", () => {
   });
 });
 
+const role = vi.hoisted(() => ({ canEdit: true }));
+vi.mock("../../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: role.canEdit }),
+}));
+
 // The status read tells the page if the deployment has the Call log on.
 const answerWith = (callLog) => (url) =>
   Promise.resolve({
@@ -320,6 +325,21 @@ describe("McpAnalyticsDashboard", () => {
         params: { range: "30d", scope: "workspace" },
       }),
     );
+  });
+
+  it("tells a Member with no calls that the page counts only their own", async () => {
+    role.canEdit = false;
+    try {
+      api.get.mockResolvedValue({ data: buildEmptyMcpAnalytics("7d", "all") });
+      renderMcp(<McpAnalyticsDashboard />);
+      expect(
+        await screen.findByText(
+          "No tool call is recorded for you in the selected range. Only an organization Owner or Admin sees other people's calls.",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      role.canEdit = true;
+    }
   });
 
   it("uses org-level /agentcc/mcp/analytics/ when gatewayId is absent and shows honest empty state", async () => {

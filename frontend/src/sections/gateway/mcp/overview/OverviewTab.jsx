@@ -279,7 +279,9 @@ export default function OverviewTab({ gatewayId }) {
               }),
             explorer &&
               kpi({
-                label: "Tool calls, last 24 h",
+                label: canEdit
+                  ? "Tool calls, last 24 h"
+                  : "Your tool calls, last 24 h",
                 value:
                   callsError && !firstPage
                     ? "Unavailable"

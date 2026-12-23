@@ -110,6 +110,15 @@ describe("OverviewTab recovery and setup", () => {
     ).toBeNull();
   });
 
+  it("says that a Member's count holds only their own calls", async () => {
+    api.admin = false;
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    expect(
+      await screen.findByTestId("mcp-kpi-Your tool calls, last 24 h"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("mcp-kpi-Tool calls, last 24 h")).toBeNull();
+  });
+
   it("opens the Call log, not Analytics, from the recent tool calls", async () => {
     const Address = () => {
       const { pathname, search } = useLocation();
