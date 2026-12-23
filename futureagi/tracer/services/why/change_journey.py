@@ -139,6 +139,15 @@ def _topic_row(metric, row):
     }
 
 
+def _days_between(request):
+    """Where the days left out of both periods start and end: those between a
+    day and the same day last week, which it is set against (``before_end``
+    to ``split_at``). ``(None, None)`` for any other question."""
+    if not request.get("before_end"):
+        return None, None
+    return _utc(request["before_end"]), _utc(request["split_at"])
+
+
 def _records(explanation, start, end):
     request = explanation.request
     metric = request["metric"]
@@ -172,8 +181,10 @@ def _records(explanation, start, end):
             **metric,
             "topic_filters": request.get("scope", {}).get("topic_filters", []),
         }
+        until, since = _days_between(request)
+        sides = (start, until or start), (since or start, end)
         source = (
-            _observations(topic_series._facts(project, scoped, start, end), metric)
+            _observations(topic_series._two_sides(project, scoped, *sides), metric)
             .values(
                 "started_at",
                 "outcome",
@@ -329,6 +340,7 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
     if not onset or not onset.get("delta") or change.get("is_noise"):
         return None
     start = _utc(onset["t"])
+    until = _days_between(request)[0] or start
     cut = _utc(recovered_at) if recovered_at else None
     if cut and cut <= start:
         cut = None
@@ -341,7 +353,7 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
             point["value"]
         ):
             continue
-        if t < start and t + DURATION[bucket] > start:
+        if t < start and t + DURATION[bucket] > until:
             continue
         blocks[0 if t < start else 2 if cut and t >= cut else 1].append(point)
     if follow_up:

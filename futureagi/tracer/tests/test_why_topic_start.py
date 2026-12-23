@@ -15,7 +15,13 @@ from django.utils import timezone
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import Topic, TopicAssignment, TopicSessionFact
 from tracer.models.why import RELEASE, WhyExplanation
-from tracer.services.why import events, explanations, lanes, topic_series
+from tracer.services.why import (
+    change_journey,
+    events,
+    explanations,
+    lanes,
+    topic_series,
+)
 from tracer.tests._topics import live, topic
 from tracer.tests.test_why_markers import (
     VIEWER,
@@ -427,6 +433,8 @@ def test_a_day_is_set_against_the_same_day_last_week_not_the_week_between(
         "bucket": "hour",
     }
     released = _arrival("new", now - timedelta(days=3))
+    # The records of the two days fit one read, and with the days between not.
+    monkeypatch.setattr(change_journey, "ROW_LIMIT", 400)
 
     row = _row(_start(auth_client, body))
     result, seen = _explained(row, monkeypatch, [released])
@@ -447,6 +455,14 @@ def test_a_day_is_set_against_the_same_day_last_week_not_the_week_between(
     read = topic_series._two_sides(observe_project, metric, *sides)
     assert read.count() == 400
     assert "between" not in json.dumps(result["decompose"])
+    # Failure and recovery sets out the same two days, by their own records.
+    explanations.save(str(row.pk))
+    row.refresh_from_db()
+    [step] = row.result["change_journey"]["transitions"]
+    assert (step["before"]["n"], step["after"]["n"]) == (200, 200)
+    assert before["start"] <= step["before"]["start"]
+    assert step["before"]["end"] <= row.request["before_end"]
+    assert step["quality"] == "no_versions"
 
     # The days compared end by the split, on a live topic only.
     for patch in (
