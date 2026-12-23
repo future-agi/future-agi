@@ -204,6 +204,52 @@ def test_a_unit_being_removed_gets_no_point_on_the_map(observe_project, drawn_be
     assert list(points.values_list("unit_id", "layout_version")) == [("s2", "v2")]
 
 
+def _to_lay_out(project, *, old):
+    """A lens with units enough for a layout, and ``old`` more on its map from
+    before the days one covers. Returns ``map_job``."""
+    map_job = pytest.importorskip("ee.agenthub.topics.map_job")
+    live(project, embed_model="m1")
+    for number in range(12):
+        _place(project, _read(project, f"s{number}"))
+    began = timezone.now() - timedelta(days=map_job.LAYOUT_DAYS + 1)
+    for number in range(old):
+        fact = _fact(project, f"old{number}", started_at=began)
+        TopicMapPoint.objects.create(
+            project=project, lens=LENS, fact=fact, unit_id=fact.unit_id
+        )
+    return map_job
+
+
+def test_a_layout_waits_for_a_removal_before_it_takes_old_points_off_the_map(
+    observe_project, monkeypatch
+):
+    """A removal of old units holds the project and takes their points in an
+    order of its own: the layout must hold none of them meanwhile, and leaves
+    those the removal took as they are."""
+    import numpy as np
+
+    map_job = _to_lay_out(observe_project, old=3)
+    monkeypatch.setattr(
+        map_job.map_layout, "layout", lambda matrix, _: np.zeros((len(matrix), 3))
+    )
+    # Nothing before the last step takes the project.
+    monkeypatch.setattr(map_job, "write_points", lambda *args, **_: len(list(args[2])))
+    monkeypatch.setattr(map_job, "_place", lambda *args, **_: 0)
+    project_id = str(observe_project.id)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: store.tombstone_units(project_id, ["old0"])):
+            laid_out, pid = second(pool, lambda: map_job.layout_lens(project_id, LENS))
+            assert _table(Project) in blocked_query(pid)
+            assert store.tombstone_units(project_id, ["old1"]) == 1
+        assert laid_out.result(timeout=10)["skipped"] is None
+
+    points = TopicMapPoint.all_objects.filter(project=observe_project)
+    assert points.filter(deleted=True).count() == 3
+    laid_out_at = TopicConfig.objects.get(project=observe_project).last_layout_at
+    [by_the_layout] = points.filter(deleted_at=laid_out_at)
+    assert by_the_layout.unit_id == "old2"
+
+
 # ─── Locks taken in the same order ───────────────────────────────────────────
 def test_a_review_decision_waits_for_a_removal_that_needs_its_item(
     auth_client, observe_project
@@ -913,10 +959,7 @@ def test_a_map_is_laid_out_with_the_project_free_and_counts_the_units_left(
     meanwhile: the layout says how many points it really has."""
     import numpy as np
 
-    map_job = pytest.importorskip("ee.agenthub.topics.map_job")
-    live(observe_project, embed_model="m1")
-    for number in range(12):
-        _place(observe_project, _read(observe_project, f"s{number}"))
+    map_job = _to_lay_out(observe_project, old=6)
     lock_project, free, batches = store.lock_project, [], []
 
     def laying_out(matrix, previous):
@@ -935,8 +978,8 @@ def test_a_map_is_laid_out_with_the_project_free_and_counts_the_units_left(
     laid_out = map_job.layout_lens(str(observe_project.id), LENS)
 
     assert free == [True]
-    # Free again before each batch of points.
-    assert batches == [True] * 3
+    # Free again before each batch: 12 units laid out, then 6 old ones retired.
+    assert batches == [True] * (3 + 2)
     points = TopicMapPoint.objects.filter(project=observe_project)
     drawn = {f"s{number}" for number in range(1, 12)}
     assert set(points.values_list("unit_id", flat=True)) == drawn

@@ -265,6 +265,27 @@ def _write_batch(
     return len(rows)
 
 
+def _retire_older(project_id, lens: str, since, now) -> None:
+    """Takes the points of units begun before ``since`` off the map. A removal
+    takes many of the same rows, so they are written as in ``write_points``:
+    in batches, each a transaction of its own that takes the project first."""
+    from django.db import transaction
+
+    from tracer.models.topics import TopicMapPoint
+    from tracer.services.topics import store
+
+    older = TopicMapPoint.no_workspace_objects.filter(
+        project_id=project_id, lens=lens, fact__started_at__lt=since
+    )
+    point_ids = list(older.order_by("pk").values_list("pk", flat=True))
+    for start in range(0, len(point_ids), WRITE_BATCH):
+        with transaction.atomic():
+            store.lock_project(project_id)
+            older.filter(pk__in=point_ids[start : start + WRITE_BATCH]).update(
+                deleted=True, deleted_at=now
+            )
+
+
 def _place(
     config,
     lens,
@@ -421,9 +442,7 @@ def _layout(config, lens: str) -> dict:
         version=version,
         now=now,
     )
-    TopicMapPoint.no_workspace_objects.filter(
-        project_id=project.id, lens=lens, fact__started_at__lt=since
-    ).update(deleted=True, deleted_at=now)
+    _retire_older(project.id, lens, since, now)
     TopicConfig.no_workspace_objects.filter(pk=config.pk).update(last_layout_at=now)
     logger.info(
         "topics_map_laid_out",
