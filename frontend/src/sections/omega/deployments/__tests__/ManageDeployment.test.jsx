@@ -370,6 +370,26 @@ describe("Pause and start again", () => {
     }
   });
 
+  it.each(["scaling", "general", "access"])(
+    "has one place for each action in the settings, section %s",
+    async (section) => {
+      const later = new Date(Date.now() + 3_600_000).toISOString();
+      const { api } = engine(
+        detailView({ ...PUBLIC, previousTokenExpiresAt: later }),
+      );
+      openDetail(api, `settings?section=${section}`);
+      await screen.findByTestId(`settings-subpanel-${section}`);
+      await screen.findByTestId("action-pause");
+      const page = within(screen.getByTestId("omega-tab-deployment-detail"));
+      for (const name of [/pause/i, /delete/i, /access token|rotate/i]) {
+        const found = page
+          .getAllByRole("button", { name })
+          .map((button) => button.textContent);
+        expect(found).toHaveLength(1);
+      }
+    },
+  );
+
   it("offers a member nothing the server would refuse, and names whom to ask", async () => {
     auth.role = "Member";
     const { api } = engine(paused());
@@ -532,6 +552,21 @@ describe("Access token", () => {
     // Not copied yet, so it stays on the page when the dialog closes.
     await userEvent.click(within(dialog).getByTestId("token-done"));
     expect(await screen.findByTestId("access-token-notice")).toBeVisible();
+  });
+
+  it("shows one token in the settings after a new one was made: the new one", async () => {
+    keepAccessToken({ id: ID, accessToken: "old-token" }, TOKEN_OWNER);
+    const { api } = engine(detailView(PUBLIC), { "access-token": minted });
+    openDetail(api, "settings?section=access");
+    await userEvent.click(await screen.findByTestId("action-token"));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(await ready(dialog));
+    await userEvent.click(await within(dialog).findByTestId("token-done"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const field = screen.getByTestId("access-token");
+    await userEvent.click(within(field).getByRole("button", { name: "Show" }));
+    expect(field).toHaveTextContent("new-token");
+    expect(screen.queryByText("old-token")).toBeNull();
   });
 
   it("does not ask again for a token that was copied in the dialog", async () => {

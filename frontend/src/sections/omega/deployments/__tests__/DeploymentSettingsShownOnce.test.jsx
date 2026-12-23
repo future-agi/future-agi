@@ -35,10 +35,6 @@ function open(section) {
       key: { id: "key-1", name: "worker" },
       secret: "made-up-access-key",
     })),
-    rotateTokenWithOverlap: vi.fn(async () => ({
-      ...deployment,
-      accessToken: "made-up-access-token",
-    })),
     getMetricsPush: vi.fn(async () => ({ enabled: false })),
     getGithubSource: vi.fn(async () => ({ connected: false })),
     connectGithubSource: vi.fn(async () => ({
@@ -70,7 +66,7 @@ afterEach(() => {
 });
 
 describe("values the settings show once", () => {
-  it("keeps a new access key and a new access token out of recordings", async () => {
+  it("keeps a new access key out of recordings", async () => {
     open("access");
     await userEvent.type(
       await screen.findByTestId("access-key-name-input"),
@@ -78,9 +74,6 @@ describe("values the settings show once", () => {
     );
     await userEvent.click(screen.getByTestId("access-key-create-btn"));
     expectNotRecorded(await screen.findByText("made-up-access-key"));
-
-    await userEvent.click(screen.getByTestId("legacy-token-rotate-btn"));
-    expectNotRecorded(await screen.findByText("made-up-access-token"));
 
     // An address is no secret: support can see it in a recording.
     expect(

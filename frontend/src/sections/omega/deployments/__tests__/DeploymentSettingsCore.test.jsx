@@ -184,8 +184,8 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
       tags: { env: "dev", tier: "gold" },
     });
 
-    await userEvent.click(screen.getByTestId("general-suspend-toggle"));
-    await waitFor(() => expect(api.suspend).toHaveBeenCalledTimes(1));
+    // Pause and delete stand below, once for every section (ManageDeployment.test.jsx).
+    expect(screen.queryByRole("button", { name: /pause|delete/i })).toBeNull();
   });
 
   it("edits live environment variables, links shared env groups, and rejects malformed env lines", async () => {
@@ -264,10 +264,11 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     await waitFor(() => expect(api.updateRateLimit).toHaveBeenCalledTimes(1));
   });
 
-  it("manages multiple named access keys, legacy token immediate revoke, and metrics push", async () => {
+  it("manages multiple named access keys, the token from before, and metrics push", async () => {
     const dep = detailView({
       url: "https://agent.example.com",
-      previousTokenExpiresAt: "2026-12-24T00:00:00Z",
+      urlReach: "network",
+      previousTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     });
     const api = settingsFakeApi();
 
@@ -295,11 +296,13 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
       ),
     );
 
-    await userEvent.click(screen.getByTestId("legacy-token-stop-previous-btn"));
+    await userEvent.click(screen.getByTestId("earlier-token-stop"));
+    expect(api.stopPreviousToken).not.toHaveBeenCalled();
     await userEvent.click(
-      await screen.findByTestId("legacy-token-stop-previous-btn-dialog-submit"),
+      await screen.findByTestId("earlier-token-stop-dialog-submit"),
     );
     await waitFor(() => expect(api.stopPreviousToken).toHaveBeenCalledWith(ID));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await userEvent.type(
       screen.getByTestId("metrics-push-url"),
