@@ -34,6 +34,28 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### Data masking, Protect and audit export: the licence is checked on every save
+
+- These three gateway settings need a paid plan or a licence. Only the full
+  config save (`POST /agentcc/org-configs/`) checked it. The save of the
+  console (`update-config`), the two routes that change one guardrail and the
+  activation of an older config version now check it too. Without the plan or
+  licence they answer 402 and save nothing.
+- The check applies only when a change turns a setting on. A setting that is
+  already on can be kept, changed and turned off. The full config save refused
+  that.
+- A setting counts as on when the gateway applies it: `enabled` is true. Saved
+  patterns or sinks in a section that is off do not count.
+- The console shows one message that says which plan or licence is needed. It
+  showed two, and one was only "Failed to save config".
+
+Proof: `agentcc/tests/test_config_licence.py`,
+`frontend/src/sections/gateway/upgradeRequired.test.jsx`.
+
+**Who notices:** an install without the licence that tries to turn one of
+these settings on in the console. **What to do:** get a plan or a licence that
+includes the feature, or leave the setting off.
+
 ### Batches and the tool catalogue: answers that match what happened
 
 - An unknown batch on `/v1/batches` answers 404 with the `/v1` error object
@@ -138,28 +160,6 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
-
-### Data masking, Protect and audit export: the licence is checked on every save
-
-- These three gateway settings need a paid plan or a licence. Only the full
-  config save (`POST /agentcc/org-configs/`) checked it. The save of the
-  console (`update-config`), the two routes that change one guardrail and the
-  activation of an older config version now check it too. Without the plan or
-  licence they answer 402 and save nothing.
-- The check applies only when a change turns a setting on. A setting that is
-  already on can be kept, changed and turned off. The full config save refused
-  that.
-- A setting counts as on when the gateway applies it: `enabled` is true. Saved
-  patterns or sinks in a section that is off do not count.
-- The console shows one message that says which plan or licence is needed. It
-  showed two, and one was only "Failed to save config".
-
-Proof: `agentcc/tests/test_config_licence.py`,
-`frontend/src/sections/gateway/upgradeRequired.test.jsx`.
-
-**Who notices:** an install without the licence that tries to turn one of
-these settings on in the console. **What to do:** get a plan or a licence that
-includes the feature, or leave the setting off.
 
 ### Provider lock and data policy: they hold on every endpoint with the shared provider lookup
 
