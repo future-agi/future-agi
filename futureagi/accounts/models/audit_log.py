@@ -46,6 +46,7 @@ class AuditAction:
     GATEWAY_KEY_SECRET_GRACE_ENDED = "gateway_api_key.secret_grace_ended"
     GATEWAY_KEY_SECRET_GRACE_EXPIRED = "gateway_api_key.secret_grace_expired"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
+    USER_PASSWORD_RESET = "user.password_reset"
     TRACES_DELETED = "traces.deleted"
     TRACES_DELETE_FAILED = "traces.delete_failed"
     TRACES_TAGGED = "traces.tagged"
