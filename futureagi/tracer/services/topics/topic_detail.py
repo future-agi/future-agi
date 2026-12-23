@@ -1332,10 +1332,11 @@ def _analytics_row(ctx):
 def _topic_row(ctx) -> dict:
     # A topic being split reads its own and its parts' units (``member_ids``):
     # its row is built from those, as the list's one-topic read would see
-    # only its own, which have already sorted into the parts.
+    # only its own, which have already sorted into the parts. A sub-topic's
+    # units are its topic's in the list's read, which would give it none.
     row = (
         _fallback_row(ctx)
-        if len(ctx.member_ids) > 1
+        if len(ctx.member_ids) > 1 or ctx.topic.parent_id
         else _safe("topic_row", None, _analytics_row, ctx) or _fallback_row(ctx)
     )
     root_cause = getattr(ctx.topic, "root_cause", None) or None
