@@ -60,4 +60,31 @@ describe("a Categories question in the hub's composer", () => {
       screen.getByRole("textbox", { name: "Add category" }),
     ).toBeInTheDocument();
   });
+
+  it("leaves unset definitions empty for prototype-named labels in both modes", () => {
+    const { unmount } = render(<Editor />);
+    fireEvent.click(screen.getByRole("button", { name: "Categories" }));
+    const addBox = screen.getByRole("textbox", { name: "Add category" });
+    fireEvent.change(addBox, { target: { value: "constructor" } });
+    fireEvent.keyDown(addBox, { key: "Enter" });
+    fireEvent.change(addBox, { target: { value: "toString" } });
+    fireEvent.keyDown(addBox, { key: "Enter" });
+
+    expect(
+      screen.getByRole("textbox", { name: "Definition for constructor" }),
+    ).toHaveValue("");
+    expect(
+      screen.getByRole("textbox", { name: "Definition for toString" }),
+    ).toHaveValue("");
+
+    unmount();
+
+    render(<Editor chips noun="session" />);
+    fireEvent.click(screen.getByRole("button", { name: "Categories" }));
+    const chipBox = screen.getByRole("textbox", { name: "Add a label" });
+    fireEvent.change(chipBox, { target: { value: "constructor" } });
+    fireEvent.keyDown(chipBox, { key: "Enter" });
+    const chip = screen.getByText("constructor").closest(".MuiChip-root");
+    expect(chip).toHaveAttribute("title", "constructor");
+  });
 });

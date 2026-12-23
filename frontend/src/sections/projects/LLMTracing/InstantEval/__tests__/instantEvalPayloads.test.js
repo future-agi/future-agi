@@ -8,9 +8,12 @@ import {
   buildInstructions,
   buildTemplatePayload,
   cleanCategories,
+  cleanDefinitions,
   evaluatorName,
+  readDefinition,
   readOption,
   readsFor,
+  uniqueQuestionDrafts,
   validateInstantEval,
 } from "../instantEvalPayloads";
 
@@ -236,5 +239,51 @@ describe("helpers", () => {
     expect(
       evaluatorName("Did the agent promise a refund, without checking?", NOW),
     ).toBe("did-the-agent-promise-a-refund-without-checking-1015043000");
+  });
+});
+
+describe("cleanDefinitions and readDefinition", () => {
+  it("ignores inherited Object.prototype properties when definitions are unset", () => {
+    const labels = ["constructor", "toString", "valueOf", "hasOwnProperty", "other"];
+    expect(cleanDefinitions({}, labels)).toEqual({});
+    expect(readDefinition({}, "constructor")).toBe("");
+    expect(readDefinition({}, "toString")).toBe("");
+
+    const payload = buildTemplatePayload({
+      question: "Which bucket fits?",
+      answerType: ANSWER_TYPES.CATEGORY,
+      categories: ["constructor", "other"],
+      definitions: {},
+      reads: "trace_tree",
+      unit: "traces",
+      now: NOW,
+    });
+    expect(payload.jev_mapping.choice.descriptions).toEqual({});
+
+    const deduped = uniqueQuestionDrafts([
+      {
+        question: "Which bucket fits?",
+        answerType: ANSWER_TYPES.CATEGORY,
+        categories: ["constructor", "other"],
+        definitions: {},
+      },
+      {
+        question: "Which bucket fits?",
+        answerType: ANSWER_TYPES.CATEGORY,
+        categories: ["constructor", "other"],
+        definitions: { constructor: "Explicit rule" },
+      },
+    ]);
+    expect(deduped).toHaveLength(2);
+  });
+
+  it("preserves explicit own definitions for prototype-named labels", () => {
+    const definitions = {
+      constructor: "Mentions class construction",
+      toString: "Formats output as text",
+    };
+    expect(cleanDefinitions(definitions, ["constructor", "toString"])).toEqual(
+      definitions,
+    );
   });
 });
