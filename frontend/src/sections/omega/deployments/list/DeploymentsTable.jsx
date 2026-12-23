@@ -16,7 +16,7 @@ import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import { StatusChip } from "../components/StatusChip";
-import { listStatusOf } from "../lib/deploymentStatus";
+import { listStatusOf, servingRevision } from "../lib/deploymentStatus";
 import { displayUrl, relativeTime } from "../lib/format";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
@@ -49,8 +49,8 @@ const mono = { fontFamily: "monospace", fontSize: 11 };
 const stop = (event) => event.stopPropagation();
 
 function liveText(deployment) {
-  if (!deployment.liveRevision) return EMPTY;
-  return `Revision ${deployment.liveRevision}`;
+  const live = servingRevision(deployment);
+  return live === null ? EMPTY : `Revision ${live}`;
 }
 
 function ListStatus({ deployment }) {

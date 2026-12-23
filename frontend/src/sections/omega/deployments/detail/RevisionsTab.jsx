@@ -6,11 +6,12 @@ import Typography from "@mui/material/Typography";
 
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
-import { servingRevision } from "../lib/deploymentStatus";
+import { holdOf, servingRevision } from "../lib/deploymentStatus";
 import {
   absoluteTime,
   actionLabel,
   isBusy,
+  outcomeLabel,
   relativeTime,
   shortDigest,
 } from "../lib/format";
@@ -27,9 +28,17 @@ export const canRollBackTo = (deployment, revision) =>
   deployment.liveRevision !== null &&
   !isBusy(deployment.status);
 
-/** "live" only for the revision that serves, whatever its record still says. */
+const OUTCOME_COLORS = { live: "success.main", failed: "error.main" };
+const ENDED_EARLY = new Set(["failed", "cancelled"]);
+
+/**
+ * "live" only for the revision that serves, whatever its record still says;
+ * "stopped" or "paused" for the one that serves again once it is started.
+ */
 function shownStatus(deployment, revision) {
-  if (revision.revision === servingRevision(deployment)) return "live";
+  const hold = holdOf(deployment);
+  const current = hold ? deployment.liveRevision : servingRevision(deployment);
+  if (revision.revision === current) return hold ?? "live";
   return revision.status === "live" ? "superseded" : revision.status;
 }
 
@@ -109,7 +118,7 @@ function RevisionRow({
               ? `secrets ${revision.secretRefs.join(", ")}`
               : "no secrets"}
           </Typography>
-          {revision.message && revision.status === "failed" && (
+          {revision.message && ENDED_EARLY.has(revision.status) && (
             <Typography
               typography="s2"
               color="text.secondary"
@@ -215,12 +224,13 @@ function History({ history }) {
                 : ""}{" "}
               <Box
                 component="span"
+                data-testid="history-outcome"
                 sx={{
                   color:
-                    entry.outcome === "failed" ? "error.main" : "success.main",
+                    OUTCOME_COLORS[outcomeLabel(entry)] || "text.secondary",
                 }}
               >
-                {entry.outcome === "failed" ? "failed" : "live"}
+                {outcomeLabel(entry)}
               </Box>
             </Typography>
             <Typography

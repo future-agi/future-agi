@@ -32,6 +32,7 @@ import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
   formatReplicaSummary,
+  holdOf,
 } from "./lib/deploymentStatus";
 import { isBusy } from "./lib/format";
 import {
@@ -66,9 +67,10 @@ function DetailBody({ id, tab }) {
     Boolean(
       deployment?.id &&
         deployment?.liveRevision &&
-        !deployment?.stopped &&
+        !holdOf(deployment) &&
         typeof api?.health === "function",
     ),
+    `${deployment?.liveRevision}:${deployment?.operation?.seq}:${deployment?.status}`,
   );
   const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
 

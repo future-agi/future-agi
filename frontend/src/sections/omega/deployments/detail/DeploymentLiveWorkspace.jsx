@@ -449,7 +449,7 @@ export function DeploymentLiveLogs({ deployment }) {
       >
         {logs.length === 0 ? (
           <Typography sx={{ fontFamily: MONO, fontSize: 11, color: "text.secondary" }}>
-            No matching log entries. Use Test Endpoint to generate live invocations.
+            No matching log entries.
           </Typography>
         ) : (
           logs.map((entry, idx) => (
@@ -847,7 +847,7 @@ export function DeploymentTracesPane({ deployment }) {
             ) : traces.length === 0 ? (
               <TableRow data-testid="traces-empty-state">
                 <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
-                  No invocations recorded yet — run a request in Test Endpoint or inspect Observe.
+                  No invocations recorded yet.
                 </TableCell>
               </TableRow>
             ) : (

@@ -22,7 +22,7 @@ import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
-import { deriveDeploymentStatus } from "./lib/deploymentStatus";
+import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -36,12 +36,16 @@ const STATUS_OPTIONS = [
   { value: "queued", label: "Queued" },
   { value: "stopped", label: "Stopped" },
   { value: "failed", label: "Failed" },
+  { value: "cancelled", label: "Cancelled" },
 ];
 
 /** A failed update of a deployment that still serves is both live and failed. */
 function matchesStatus(deployment, wanted) {
   if (deployment.stopped) return wanted === "stopped";
   if (wanted === "live") return deriveDeploymentStatus(deployment).isLive;
+  // The server's status is "failed" for both.
+  if (wanted === "failed" || wanted === "cancelled")
+    return lastFailureOf(deployment)?.outcome === wanted;
   return deployment.status === wanted;
 }
 

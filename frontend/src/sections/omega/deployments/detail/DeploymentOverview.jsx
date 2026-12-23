@@ -97,11 +97,13 @@ function Tiles({ tiles }) {
 
 Tiles.propTypes = { tiles: PropTypes.array.isRequired };
 
-/** Restarts of the live revision; nothing when the server did not say. */
+/**
+ * Restarts of the live revision that the server counted. It sends none when
+ * there were none, but also after a full restart, so no count claims nothing.
+ */
 function restartText(metrics) {
-  if (!metrics) return "";
-  const count = metrics.restarts?.count || 0;
-  if (count === 0) return "No restarts";
+  const count = metrics?.restarts?.count;
+  if (!(count > 0)) return "";
   return count === 1 ? "Restarted once" : `Restarted ${count} times`;
 }
 
@@ -184,7 +186,7 @@ export default function DeploymentOverview({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
-      <LastFailure deployment={deployment} />
+      <LastFailure deployment={deployment} healthProbe={healthProbe} />
       <Tiles tiles={tiles} />
       {requests?.available === false &&
         requests.reason === CALLS_NOT_COUNTED && (
