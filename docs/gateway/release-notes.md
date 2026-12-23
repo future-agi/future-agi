@@ -104,18 +104,25 @@ Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 **Who notices:** a caller that sends background requests to Groq. **What to
 do:** send them without `background`.
 
-### OpenAI prices: long prompts to GPT-5.6 Sol and GPT-6.2 Sol
+### OpenAI prices: GPT-6.2 Astra, and long prompts to GPT-5.6 Sol and GPT-6.2 Sol
 
-- A prompt over 272,000 tokens to `gpt-5.6-sol` or `gpt-6.2-sol` costs what
-  OpenAI lists, for calls with your own OpenAI key. In USD per million tokens:
+- Input and output of `gpt-6.2-astra` cost what OpenAI lists, twice as much as
+  before. A prompt over 272,000 tokens to it, to `gpt-5.6-sol` or to
+  `gpt-6.2-sol` has OpenAI's long-prompt price. In USD per million tokens, for
+  calls with your own OpenAI key:
 
-  | Prompt over 272,000 tokens | Old input, output | New input, output |
-  | -------------------------- | ----------------- | ----------------- |
-  | `gpt-5.6-sol`              | 8, 30             | 10, 45            |
-  | `gpt-6.2-sol`              | 2, 10             | 4, 15             |
+  | Model and prompt                     | Old input, output | New input, output |
+  | ------------------------------------ | ----------------- | ----------------- |
+  | `gpt-6.2-astra`                      | 4, 20             | 8, 40             |
+  | `gpt-6.2-astra`, over 272,000 tokens | 4, 20             | 16, 60            |
+  | `gpt-5.6-sol`, over 272,000 tokens   | 8, 30             | 10, 45            |
+  | `gpt-6.2-sol`, over 272,000 tokens   | 2, 10             | 4, 15             |
 
-  The daily price fetch did not correct these two.
+  The daily price fetch did not correct these.
 
+- The platform's own price of `gpt-6.2-astra` changes too, from $4 and $20 to
+  $8 and $40. Platform features that use this model, such as evaluations, cost
+  more from now on.
 - The gateway's bundled price of `gpt-5.6`, the alias of `gpt-5.6-sol`, changes
   from $4 and $20 to $5 and $30. The default daily fetch already gave the right
   price, so this matters only when the fetch is off, fails or reads another
@@ -123,16 +130,19 @@ do:** send them without `background`.
 - The trace collector's bundled prices for `gpt-5.6-sol` and `gpt-5.6` change
   from $4 and $20 to $5 and $30. The collector does not read prices for
   prompts over 272,000 tokens, so their cost on a trace stays too low.
-- Costs that are already recorded do not change.
+- Costs that the gateway already recorded, and past charges, do not change. A
+  dataset calculates the cost of a run prompt each time it shows it, so past
+  runs on `gpt-6.2-astra` show the new price. That is display only.
 
 Proof: `TestOpenAIModelsCostTheListedPrice`,
 `TestBundledOpenAIRatesKeepTheirRatios`,
 `TestBundledOpenAINamesHaveOnePrice`, `TestEmbeddedPriceOfGPT56Sol`.
 
-**Who notices:** an organization that sends such long prompts with its own
-OpenAI key. Its recorded cost goes up, and that cost counts toward its budgets.
-Platform features that bill from the cost the gateway reports, such as the
-agent evaluator and Falcon chat, follow the new price.
+**Who notices:** an organization that calls `gpt-6.2-astra`, or sends such long
+prompts, with its own OpenAI key. Its recorded cost goes up, and that cost
+counts toward its budgets. Platform features that bill from the cost the
+gateway reports, such as the agent evaluator and Falcon chat, follow the new
+price. So does an organization that uses `gpt-6.2-astra` in the platform.
 **What to do:** check the limit of a budget that covers these models.
 
 ### A config rollback reaches the gateway

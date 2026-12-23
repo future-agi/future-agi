@@ -869,7 +869,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1050000,
-        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
+        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
         "notes": "OpenAI GPT-6.2 Astra flagship model; 1.05M context window.",
     },
     {
