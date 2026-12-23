@@ -3,12 +3,17 @@ import PropTypes from "prop-types";
 import ReactApexChart from "react-apexcharts";
 import { useTheme } from "@mui/material/styles";
 import { seriesColors } from "src/theme/data-colors";
+import {
+  escapedLegendFormatter,
+  escapedTooltip,
+  xySeries,
+} from "./chartTextOptions";
 
 export default function WidgetBarChart({ config }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
 
-  const series = config.series || [];
+  const series = xySeries(config.series);
   const categories = config.categories || [];
   const horizontal = config.horizontal ?? false;
   const stacked = config.stacked ?? false;
@@ -37,12 +42,13 @@ export default function WidgetBarChart({ config }) {
       borderColor: theme.palette.divider,
       strokeDashArray: 3,
     },
-    tooltip: { theme: isDark ? "dark" : "light" },
+    tooltip: { ...escapedTooltip, theme: isDark ? "dark" : "light" },
     legend: {
       show: series.length > 1,
       position: "top",
       horizontalAlign: "left",
       fontSize: "11px",
+      formatter: escapedLegendFormatter,
     },
   };
 
