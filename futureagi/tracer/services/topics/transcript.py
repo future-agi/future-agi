@@ -51,7 +51,7 @@ BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
 TEXT_CHARS = 4000
 # How much of one message, and of a conversation's, the drawer is sent as it
 # was written (``whole_messages``).
-WHOLE_CHARS = 20_000
+WHOLE_CHARS = 40_000
 CONVERSATION_CHARS = 400_000
 CHIP_CHARS = 60
 UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"

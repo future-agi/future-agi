@@ -167,6 +167,16 @@ def test_a_message_is_found_past_the_notes_in_it(read, written):
     assert turns[0]["text"] == written
 
 
+def test_a_message_is_never_shown_shorter_than_it_can_be_read():
+    """A reading is given a conversation of up to 24,000 characters whole."""
+    reply = "The answer goes on. " * 1500
+    turns = transcript.parse_turns(f"User: Go on.\nAssistant: {reply[:600]}…")
+
+    transcript.whole_messages(turns, [("Go on.", reply)])
+
+    assert turns[1]["text"] == reply.strip()
+
+
 def test_a_long_conversation_is_sent_whole_as_far_as_the_drawer_takes(monkeypatch):
     monkeypatch.setattr(transcript, "WHOLE_CHARS", 50)
     monkeypatch.setattr(transcript, "CONVERSATION_CHARS", 70)
