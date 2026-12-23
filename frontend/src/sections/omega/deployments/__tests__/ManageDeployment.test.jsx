@@ -837,7 +837,8 @@ describe("Access token", () => {
   });
 
   it("stays on screen when its row leaves the filtered list", async () => {
-    const { api } = engine(detailView(), {
+    // "Live" would keep the row: the revision serves while the change runs.
+    const { api } = engine(detailView({ status: "failed" }), {
       "access-token": (s) => {
         s.detail = { ...s.detail, status: "deploying" };
         return minted(s);
@@ -845,7 +846,7 @@ describe("Access token", () => {
     });
     renderDeployments(<DeploymentsListPage />, { api });
     fireEvent.change(await screen.findByTestId("deployments-status-filter"), {
-      target: { value: "live" },
+      target: { value: "failed" },
     });
     const dialog = await choose("token");
     await userEvent.click(await ready(dialog));
@@ -893,10 +894,11 @@ describe("Access token", () => {
 
 describe("Actions from a filtered list", () => {
   it.each([
-    ["pause", { suspended: { at: minutesAgo(0) } }],
-    ["restart", { status: "deploying" }],
-  ])("shows how a %s ends although the row is gone", async (kind, to) => {
-    const { api, state } = engine(detailView());
+    ["pause", "live", { suspended: { at: minutesAgo(0) } }],
+    // "Live" would keep the row: the revision serves until the restart is over.
+    ["restart", "failed", { status: "deploying" }],
+  ])("shows how a %s ends although the row is gone", async (kind, status, to) => {
+    const { api, state } = engine(detailView({ status }));
     let end;
     api[kind] = vi.fn(async () => {
       state.detail = { ...state.detail, ...to };
@@ -911,7 +913,7 @@ describe("Actions from a filtered list", () => {
     });
     const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
     fireEvent.change(await screen.findByTestId("deployments-status-filter"), {
-      target: { value: "live" },
+      target: { value: status },
     });
     const dialog = await choose(kind);
     await userEvent.click(within(dialog).getByTestId(`confirm-${kind}`));
