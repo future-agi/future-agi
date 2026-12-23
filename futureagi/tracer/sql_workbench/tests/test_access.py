@@ -6,7 +6,13 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tracer.sql_workbench import service
-from tracer.sql_workbench.access import AccessDenied, authorize
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tracer.sql_workbench.access import (
+    AccessDenied,
+    authorization_fingerprint,
+    authorize,
+)
 from tracer.sql_workbench.tests.test_permissions import create_job
 from tracer.sql_workbench.tests.test_permissions import tenants as _tenants
 
@@ -83,3 +89,44 @@ def test_admin_access_still_requires_active_scope(tenants, invalid):
         ).update(is_active=False)
     with pytest.raises(AccessDenied):
         authorize(actor, project.id)
+
+
+def test_workspace_member_with_matching_role_can_write_and_keeps_fingerprint(tenants):
+    (actor, project, _), _ = tenants
+    WorkspaceMembership.no_workspace_objects.filter(
+        user_id=actor.user_id, workspace_id=actor.workspace_id
+    ).update(
+        level=Level.WORKSPACE_MEMBER,
+        role=OrganizationRoles.WORKSPACE_MEMBER.value,
+    )
+    before = authorization_fingerprint(actor)
+    assert authorize(actor, project.id, write=True) == project
+    assert authorization_fingerprint(actor) == before
+
+
+@pytest.mark.parametrize(
+    "demoted_role",
+    [OrganizationRoles.WORKSPACE_VIEWER.value, "unknown-role"],
+)
+def test_text_demoted_workspace_seat_is_denied_write_and_rotates_fingerprint(
+    tenants, demoted_role
+):
+    (actor, project, _), _ = tenants
+    qs = WorkspaceMembership.no_workspace_objects.filter(
+        user_id=actor.user_id, workspace_id=actor.workspace_id
+    )
+    qs.update(
+        level=Level.WORKSPACE_MEMBER,
+        role=OrganizationRoles.WORKSPACE_MEMBER.value,
+    )
+    before = authorization_fingerprint(actor)
+    assert authorize(actor, project.id, write=True) == project
+
+    # Demote via role text alone while leaving the legacy integer level stale.
+    qs.update(role=demoted_role)
+
+    assert authorize(actor, project.id, write=False) == project
+    with pytest.raises(AccessDenied):
+        authorize(actor, project.id, write=True)
+    after = authorization_fingerprint(actor)
+    assert after != before
