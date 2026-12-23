@@ -40,9 +40,17 @@ SERVING_PREFIX = "serving:"
 SERVING_NAME = "minilm"
 PROVIDER_PREFIX = "provider:"
 PROVIDER_BATCH = 256
-# The least cosine a unit needs to its nearest centroid to be sorted into
-# it; hash vectors are sparser, so their bar is lower.
+# The least cosine a unit needs to one given group's centre to count as near
+# that group; hash vectors are sparser, so their bar is lower.
 ASSIGN_MIN_SIM = {HASH_MODEL: 0.30, "*": 0.55}
+# How much nearer a unit's topic must be than the next one before it is sorted
+# into it by its vector alone (``assign.place``). Measured on six sets of
+# answers (three lenses, MiniLM and hash-v1) sorted by a model into 19, 16 and
+# 18 topics: with this lead the nearest topic was the model's in 87 to 97% of
+# them, where a cosine of 0.55 (0.30 for hash-v1) gave 54 to 79%.
+MIN_LEAD = 0.08
+# A lead over the others says nothing about a unit far from all of them.
+FAR_SIM = {HASH_MODEL: 0.20, "*": 0.40}
 
 
 class _Unavailable(Exception):
@@ -57,6 +65,12 @@ def _unavailable():
 
 def min_sim_for(embed_model: str) -> float:
     return ASSIGN_MIN_SIM.get(str(embed_model or ""), ASSIGN_MIN_SIM["*"])
+
+
+def far_for(embed_model: str) -> float:
+    """Below this cosine a unit is too far from a centroid to belong to it,
+    whatever its lead over the others."""
+    return FAR_SIM.get(str(embed_model or ""), FAR_SIM["*"])
 
 
 def _normalised(raw, count: int) -> np.ndarray:

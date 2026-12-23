@@ -5,10 +5,11 @@ Per batch of BATCH units: the credit caps are checked first (a project out
 of credits is paused, and nothing more is read); the units' text is loaded
 and read (``read.read_unit``, in basic mode when the organization may not
 use the model or after three failed calls in a row); each lens answer is
-embedded; the unit's attributes, evals and numbers are added; the reading is
-stored (``store.upsert_fact``) and sorted (``assign.assign_fact``); and the
-units read with the model are billed on Topics' own credit line. Basic reads
-cost nothing.
+embedded, and the model is asked which topic it belongs in (``assign.ask``);
+the unit's attributes, evals and numbers are added; the reading is stored
+(``store.upsert_fact``) and sorted (``assign.assign_fact``); and the units
+read with the model are billed on Topics' own credit line. Basic reads cost
+nothing.
 
 With ``lenses`` given (a new grouping on a live project), only those lenses'
 answers and vectors are merged into the stored readings; units without a
@@ -35,7 +36,15 @@ import structlog
 from django.db import transaction
 
 from ee.agenthub.insights.llm import InsightModelError, Spend
-from ee.agenthub.topics import assign, attribute_lens, basic, embed, read, summarise
+from ee.agenthub.topics import (
+    assign,
+    attribute_lens,
+    basic,
+    choose,
+    embed,
+    read,
+    summarise,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -204,12 +213,6 @@ class _Reader:
         return reading, mode
 
 
-def _answer_text(answer: dict | None) -> str:
-    label = str((answer or {}).get("label") or "").strip()
-    text = str((answer or {}).get("answer") or "").strip()
-    return f"{label}. {text}" if label and text else (label or text)
-
-
 def _embed_all(
     readings: dict, lenses: list[dict], pinned: str | None, *, local_only=False
 ):
@@ -223,7 +226,7 @@ def _embed_all(
         for lens in lenses:
             if lens.get("mode") == "list":
                 continue
-            text = _answer_text((reading.get("lenses") or {}).get(lens["id"]))
+            text = choose.statement((reading.get("lenses") or {}).get(lens["id"]))
             if text:
                 keys.append((unit_id, lens["id"]))
                 texts.append(text)
@@ -564,6 +567,13 @@ def _drain_batch(
         local_only=gate_denied
         or all(mode == read.BASIC for _, mode in readings.values()),
     )
+    by_model = {
+        unit_id: reading
+        for unit_id, (reading, mode) in readings.items()
+        if mode == read.MODEL
+    }
+    # Asked before the transaction: a model call never holds a lock.
+    chosen = assign.ask(project, lenses, by_model, spend) if by_model else {}
     with transaction.atomic():
         store.lock_for_write(project, config)
         if embed_model and not pinned:
@@ -573,7 +583,7 @@ def _drain_batch(
             config.embed_model = embed_model
         lens_ids = {lens["id"] for lens in lenses}
         model_reads = 0
-        frozen_centroids: dict[str, tuple[int, list]] = {}
+        frozen_centroids: dict[str, Any] = {}
         for unit_id, (reading, mode) in readings.items():
             unit_text = texts.get(unit_id) or next(
                 (t for t in ready if store.canonical_unit_id(t.unit_id) == unit_id),
@@ -619,7 +629,13 @@ def _drain_batch(
                         now=now,
                     ),
                 )
-            assign.assign_fact(project, fact, lenses, frozen_centroids=frozen_centroids)
+            assign.assign_fact(
+                project,
+                fact,
+                lenses,
+                frozen_centroids=frozen_centroids,
+                chosen=chosen,
+            )
             if mode == read.BASIC:
                 totals["basic"] += 1
             else:

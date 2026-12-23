@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError
 from ee.agenthub.insights.units import UnitText
-from ee.agenthub.topics import drain, read, summarise
+from ee.agenthub.topics import choose, drain, read, summarise
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.topics import (
@@ -114,6 +114,11 @@ class World:
         monkeypatch.setattr(drain, "_unit_data", self.unit_data)
         monkeypatch.setattr(read, "read_unit", self.read_unit)
         monkeypatch.setattr(drain.embed, "embed_texts", self.embed_texts)
+        monkeypatch.setattr(choose, "chat_json", self.pick)
+
+    def pick(self, system, prompt, **kwargs):
+        """The model that sorts answers can't be reached: vectors do it."""
+        raise InsightModelError("The model could not be used")
 
     def load(self, project_id, unit, unit_ids, redact_pii):
         self.loaded.append((unit, list(unit_ids)))
