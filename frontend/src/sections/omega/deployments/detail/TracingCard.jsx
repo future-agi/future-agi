@@ -12,9 +12,13 @@ import Section from "src/components/section";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
 import { deploymentKeys, useScope } from "../api/queries";
-import { servingRevision } from "../lib/deploymentStatus";
 import { isBusy } from "../lib/format";
-import { pendingTracingText, tracingSettingOf } from "../lib/observeState";
+import {
+  pendingTracingText,
+  traceTargetText,
+  tracedRevision,
+  tracingSettingOf,
+} from "../lib/observeState";
 
 /**
  * Tracing on or off, and whether traces carry what was asked and answered. The
@@ -54,11 +58,11 @@ export default function TracingCard({ deployment }) {
 
   // A server that does not trace deployments sends no setting to change.
   if (!saved) return null;
-  const live = servingRevision(deployment);
+  const revision = tracedRevision(deployment);
   const captureContent = enabled && capture;
   const dirty = enabled !== savedEnabled || captureContent !== savedCapture;
   const blocked =
-    live === null
+    revision === null
       ? "Tracing can be changed once a revision is live."
       : isBusy(deployment.status)
         ? "Wait until the running change has finished."
@@ -69,8 +73,7 @@ export default function TracingCard({ deployment }) {
     <Section variant="panel" title="Tracing" data-testid="tracing-card">
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
         <Typography typography="s2" color="text.secondary">
-          Sends a trace of every run to this deployment&apos;s own Observe
-          project.
+          {traceTargetText(deployment)}
         </Typography>
         <FormControlLabel
           control={
@@ -114,7 +117,7 @@ export default function TracingCard({ deployment }) {
             loading={save.isPending}
             disabled={Boolean(blocked) || !dirty}
             onClick={() =>
-              save.mutate({ enabled, captureContent, expectedRevision: live })
+              save.mutate({ enabled, captureContent, expectedRevision: revision })
             }
             data-testid="tracing-save"
           >

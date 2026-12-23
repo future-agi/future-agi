@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
 import { TestAgentPanel } from "../detail/TestAgent";
+import { useTestRun } from "../detail/useTestRun";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
@@ -14,6 +15,9 @@ import {
 import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ role: "Owner" }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => workspace,
 }));
@@ -23,6 +27,12 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 }));
 
 const at = () => `/dashboard/deployments/${ID}`;
+
+function TestPanel(props) {
+  const { deployment } = props;
+  const run = useTestRun(deployment.id, deployment.test);
+  return <TestAgentPanel deployment={deployment} run={run} />;
+}
 
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
@@ -258,7 +268,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
   it("cannot run a test of a deployment with nothing live", async () => {
     const invokeEndpoint = vi.fn();
     renderDeployments(
-      <TestAgentPanel
+      <TestPanel
         deployment={detailView({
           name: "no-url-agent",
           status: "failed",

@@ -10,28 +10,29 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import Section from "src/components/section";
 
-import { useDeploymentsApi } from "../api/DeploymentsApiContext";
-import { deploymentKeys, useScope } from "../api/queries";
+import { useCanManageDeployments } from "../../code/manageRole";
 import {
   deriveDeploymentStatus,
   servingRevision,
 } from "../lib/deploymentStatus";
+import { relativeTime } from "../lib/format";
 import { formatLatency } from "../lib/runMetrics";
-
-const TOKEN_CODES = ["access_token_needed", "access_token_refused"];
+import { RUN_NOT_KNOWN, TEST } from "../lib/testRuns";
 
 // The server's words for how a test ended. A run's own state it does not list
 // is shown as the server sent it.
 const OUTCOMES = {
   succeeded: { label: "Succeeded", severity: "success" },
   running: { label: "Still running", severity: "info" },
+  queued: { label: "Waiting to start", severity: "info" },
   waiting: { label: "Waiting for an answer", severity: "info" },
+  paused: { label: "Paused", severity: "info" },
   cancelled: { label: "Cancelled", severity: "warning" },
+  interrupted: { label: "Stopped without a result", severity: "warning" },
   failed: { label: "Failed", severity: "error" },
   refused: { label: "Refused by the agent", severity: "error" },
   timeout: { label: "No answer in time", severity: "error" },
@@ -40,6 +41,7 @@ const OUTCOMES = {
     label: "Ended, but the result is too large to show",
     severity: "info",
   },
+  [RUN_NOT_KNOWN]: { label: "Result not known", severity: "warning" },
 };
 
 const outcomeOf = (status) =>
@@ -47,12 +49,13 @@ const outcomeOf = (status) =>
 
 /**
  * The input to send: JSON when it starts like an object or a list, the text
- * itself otherwise, and an empty object for an empty field.
+ * itself otherwise (or when `asText` says so), and an empty object for an
+ * empty field.
  */
-export function readInput(text) {
+export function readInput(text, asText = false) {
   const typed = text.trim();
   if (!typed) return { value: {} };
-  if (!/^[[{]/.test(typed)) return { value: typed };
+  if (asText || !/^[[{]/.test(typed)) return { value: typed };
   try {
     return { value: JSON.parse(typed) };
   } catch (error) {
@@ -72,7 +75,28 @@ function liveEntries(deployment) {
 const showOutput = (output) =>
   typeof output === "string" ? output : JSON.stringify(output, null, 2);
 
-function TestResult({ result }) {
+const startedText = (startedAt) =>
+  `started ${relativeTime(new Date(startedAt).toISOString())}`;
+
+const joined = (...parts) => parts.filter(Boolean).join(" · ");
+const runText = (runId) => (runId ? `run ${runId}` : null);
+
+function Reason({ children }) {
+  if (!children) return null;
+  return (
+    <Typography
+      typography="s2"
+      sx={{ mt: 0.5, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
+    >
+      {children}
+    </Typography>
+  );
+}
+
+Reason.propTypes = { children: PropTypes.node };
+
+function TestResult({ test }) {
+  const { answer: result, startedAt, followed } = test;
   const { label, severity } = outcomeOf(result.status);
   // A failed run's output is often its error once more.
   const hasOutput =
@@ -87,17 +111,15 @@ function TestResult({ result }) {
     >
       <Alert severity={severity} role="status">
         <Typography typography="s1" fontWeight="fontWeightMedium">
-          {label} · {formatLatency(result.ms)}
-          {result.runId ? ` · run ${result.runId}` : ""}
+          {/* The time in a later answer is that of the question. */}
+          {joined(
+            label,
+            followed ? null : formatLatency(result.ms),
+            startedText(startedAt),
+            runText(result.runId),
+          )}
         </Typography>
-        {result.error?.message && (
-          <Typography
-            typography="s2"
-            sx={{ mt: 0.5, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
-          >
-            {result.error.message}
-          </Typography>
-        )}
+        <Reason>{result.error?.message}</Reason>
       </Alert>
       {hasOutput && (
         <Box
@@ -126,63 +148,130 @@ function TestResult({ result }) {
   );
 }
 
-TestResult.propTypes = { result: PropTypes.object.isRequired };
+TestResult.propTypes = { test: PropTypes.object.isRequired };
+
+const LOOK = "Logs and Traces & Runs show what it does.";
+const TWICE =
+  "Look at Logs or Traces & Runs before you start another one: a second test does the work again.";
+
+/** A test that has not ended, as far as this page knows. */
+function OpenTest({ run }) {
+  const [token, setToken] = useState("");
+  const { test, follows, needsToken, dismiss, followWith } = run;
+  const { phase, status, runId, startedAt, note, reason } = test;
+  if (phase === TEST.SENDING)
+    return (
+      <Alert severity="info" role="status" data-testid="test-open">
+        The test is running. It goes on when you close this.
+      </Alert>
+    );
+  const uncertain =
+    phase === TEST.UNCERTAIN || ["unreachable", "timeout"].includes(status);
+  const label = uncertain
+    ? "The test may still be running"
+    : outcomeOf(status).label;
+  const next = follows
+    ? "This page asks how it stands until it has ended."
+    : `This server does not tell this page how it ends. ${LOOK}`;
+  return (
+    <Alert
+      severity={uncertain ? "warning" : "info"}
+      role="status"
+      data-testid="test-open"
+      action={
+        <Button
+          size="small"
+          color="inherit"
+          onClick={dismiss}
+          sx={{ whiteSpace: "nowrap" }}
+        >
+          {follows ? "Stop watching" : "Allow another test"}
+        </Button>
+      }
+    >
+      <Typography typography="s1" fontWeight="fontWeightMedium">
+        {joined(label, startedText(startedAt), runText(runId))}
+      </Typography>
+      <Reason>{reason || note}</Reason>
+      <Reason>
+        {phase === TEST.UNCERTAIN
+          ? `${reason ? "" : "No answer reached this page. "}${TWICE}`
+          : !needsToken && next}
+      </Reason>
+      {needsToken && (
+        <Box
+          sx={{ display: "flex", alignItems: "flex-start", gap: 1, mt: 1 }}
+        >
+          <TextField
+            size="small"
+            type="password"
+            label="Access token"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="off"
+            helperText="Needed again to see how it ends."
+          />
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={!token.trim()}
+            onClick={() => {
+              followWith(token.trim());
+              setToken("");
+            }}
+          >
+            Watch
+          </Button>
+        </Box>
+      )}
+    </Alert>
+  );
+}
+
+OpenTest.propTypes = { run: PropTypes.object.isRequired };
 
 /**
  * One real run of the live revision, through the server. A server that holds
- * no credential for the agent asks for the deployment's access token; it is
- * sent with this call and kept nowhere.
+ * no credential for the agent asks for the deployment's access token. It goes
+ * with this test only: the field is emptied once the server took the call, and
+ * this page's memory holds it just while it asks how that run stands.
  */
-function TestForm({ deployment, healthProbe = null }) {
-  const api = useDeploymentsApi();
-  const queryClient = useQueryClient();
-  const scope = useScope();
+function TestForm({ deployment, run, healthProbe = null }) {
+  const canManage = useCanManageDeployments();
   const entries = liveEntries(deployment);
   const [picked, setPicked] = useState(null);
   const [text, setText] = useState("");
+  const [asText, setAsText] = useState(false);
   const [token, setToken] = useState("");
-  const [asksToken, setAsksToken] = useState(
-    deployment.test?.needsToken === true,
-  );
+  const { test, asksToken } = run;
   const { canTest } = deriveDeploymentStatus(deployment, healthProbe);
-
-  const test = useMutation({
-    mutationFn: (call) => api.invokeEndpoint(deployment.id, call),
-    // The call may hold an access token: do not keep it in the query cache.
-    gcTime: 0,
-    onError: (error) => {
-      if (TOKEN_CODES.includes(error?.code)) setAsksToken(true);
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: deploymentKeys.one(scope, deployment.id),
-      });
-      queryClient.invalidateQueries({
-        queryKey: deploymentKeys.metrics(scope, deployment.id),
-      });
-    },
-  });
 
   const entry = entries.some((item) => item.name === picked)
     ? picked
     : entries[0]?.name;
-  const input = readInput(text);
+  const input = readInput(text, asText);
   const accessToken = token.trim();
   const ready =
-    canTest &&
-    !input.problem &&
-    !(asksToken && !accessToken) &&
-    !test.isPending;
+    canTest && !input.problem && !(asksToken && !accessToken) && !run.isOpen;
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
     if (!ready) return;
-    test.mutate({
+    const taken = await run.start({
       ...(entry ? { entry } : {}),
       input: input.value,
       ...(asksToken ? { accessToken } : {}),
     });
+    if (taken) setToken("");
   };
+
+  if (!canManage)
+    return (
+      <Typography typography="s2" color="text.secondary">
+        Only workspace owners and admins can run a test. Ask one of them.
+      </Typography>
+    );
 
   return (
     <Box
@@ -219,15 +308,32 @@ function TestForm({ deployment, healthProbe = null }) {
         maxRows={12}
         label="Input"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          setAsText(false);
+        }}
         error={Boolean(input.problem)}
         helperText={
           input.problem ||
-          `What ${entry || "the agent"} is asked: a JSON object or plain text, as it expects it.`
+          (asText
+            ? "Goes to the agent as plain text."
+            : `What ${entry || "the agent"} is asked: a JSON object or plain text, as it expects it.`)
         }
         inputProps={{ spellCheck: false }}
         fullWidth
       />
+      {input.problem && (
+        <Box>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => setAsText(true)}
+          >
+            Send it as plain text
+          </Button>
+        </Box>
+      )}
       {asksToken && (
         <TextField
           size="small"
@@ -235,6 +341,7 @@ function TestForm({ deployment, healthProbe = null }) {
           label="Access token"
           value={token}
           onChange={(event) => setToken(event.target.value)}
+          disabled={run.isOpen}
           autoComplete="off"
           helperText="The access token of this deployment. It is used for this test only and not saved."
           sx={{ maxWidth: 480 }}
@@ -246,50 +353,52 @@ function TestForm({ deployment, healthProbe = null }) {
           variant="contained"
           color="primary"
           size="small"
-          loading={test.isPending}
+          loading={test?.phase === TEST.SENDING}
           disabled={!ready}
           data-testid="deployment-invoke-submit"
         >
           Run test
         </LoadingButton>
       </Box>
-      {test.error && (
+      {run.isOpen && <OpenTest run={run} />}
+      {test?.phase === TEST.REFUSED && (
         <Alert severity="error" data-testid="test-error">
           {test.error.message}
         </Alert>
       )}
-      {test.data && !test.isPending && <TestResult result={test.data} />}
+      {test?.phase === TEST.ENDED && <TestResult test={test} />}
     </Box>
   );
 }
 
 TestForm.propTypes = {
   deployment: PropTypes.object.isRequired,
+  run: PropTypes.object.isRequired,
   healthProbe: PropTypes.object,
 };
 
-export function TestAgentPanel({ deployment, healthProbe }) {
+export function TestAgentPanel({ deployment, run, healthProbe }) {
   return (
     <Section
       variant="panel"
       title="Test"
       data-testid="deployment-test-endpoint-panel"
     >
-      <TestForm deployment={deployment} healthProbe={healthProbe} />
+      <TestForm deployment={deployment} run={run} healthProbe={healthProbe} />
     </Section>
   );
 }
 
 TestAgentPanel.propTypes = TestForm.propTypes;
 
-export function TestAgentDialog({ deployment, healthProbe, onClose }) {
+export function TestAgentDialog({ deployment, run, healthProbe, onClose }) {
   return (
     <ClosableDialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
         Test {deployment.name}
       </DialogTitle>
       <DialogContent>
-        <TestForm deployment={deployment} healthProbe={healthProbe} />
+        <TestForm deployment={deployment} run={run} healthProbe={healthProbe} />
       </DialogContent>
       <DialogActions>
         <Button

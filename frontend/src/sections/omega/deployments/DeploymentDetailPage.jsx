@@ -10,6 +10,7 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import { statusColors } from "src/utils/runStatus";
 import { copyText } from "../code/clipboard";
+import { useCanManageDeployments } from "../code/manageRole";
 import { useDeploymentsApi } from "./api/DeploymentsApiContext";
 import { useDeployment, useDeploymentHealth } from "./api/queries";
 import DeployIcon from "./components/DeployIcon";
@@ -23,6 +24,7 @@ import DeploymentOverview from "./detail/DeploymentOverview";
 import LogsTab from "./detail/LogsTab";
 import RevisionsTab, { canRollBackTo } from "./detail/RevisionsTab";
 import { TestAgentDialog, TestAgentPanel } from "./detail/TestAgent";
+import { useTestRun } from "./detail/useTestRun";
 import {
   DeploymentEnvSecretsPane,
   DeploymentTracesPane,
@@ -72,6 +74,9 @@ function DetailBody({ id, tab }) {
     `${deployment?.liveRevision}:${deployment?.operation?.seq}:${deployment?.status}`,
   );
   const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
+  // One for the window and the panel: closing either forgets nothing.
+  const testRun = useTestRun(id, deployment?.test);
+  const canManage = useCanManageDeployments();
 
   const [testOpen, setTestOpen] = useState(false);
   const [redeployOpen, setRedeployOpen] = useState(false);
@@ -103,7 +108,8 @@ function DetailBody({ id, tab }) {
   const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
   const { endpointUrl, canTest, servingRevision } = statusInfo;
   // Only a server that can pass a test call on says so (`test.available`).
-  const offersTest = deployment.test?.available === true;
+  // One that may still be running stays in sight, also when no other can start.
+  const offersTest = deployment.test?.available === true || testRun.isOpen;
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
 
   const copyUrl = async () => {
@@ -134,6 +140,7 @@ function DetailBody({ id, tab }) {
         {offersTest && (
           <TestAgentPanel
             deployment={deployment}
+            run={testRun}
             healthProbe={healthProbe}
           />
         )}
@@ -236,17 +243,17 @@ function DetailBody({ id, tab }) {
       }
       action={
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          {offersTest && (
+          {offersTest && canManage && (
             <Button
               size="small"
               variant="contained"
               color="primary"
-              disabled={!canTest}
+              disabled={!canTest && !testRun.isOpen}
               onClick={() => setTestOpen(true)}
               startIcon={<DeployIcon name="rocket" size={15} />}
               data-testid="deployment-test-endpoint-btn"
             >
-              Test
+              {testRun.isGoing ? "Test running" : "Test"}
             </Button>
           )}
           <Button
@@ -306,6 +313,7 @@ function DetailBody({ id, tab }) {
       {offersTest && testOpen && (
         <TestAgentDialog
           deployment={deployment}
+          run={testRun}
           healthProbe={healthProbe}
           onClose={() => setTestOpen(false)}
         />

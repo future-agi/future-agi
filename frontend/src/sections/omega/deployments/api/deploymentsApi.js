@@ -225,11 +225,19 @@ export function createDeploymentsApi({
     /**
      * One real run of the live revision -> {status, ms, runId, output, error}.
      * `accessToken` only when the server holds no credential for the agent.
+     * `onSend` is called when the request goes out: from then on it may run.
      */
-    invokeEndpoint: (id, payload) =>
+    invokeEndpoint: (id, payload, { onSend } = {}) =>
       omegaJson(deploymentRoutes.invoke(id), {
         method: "POST",
         json: payload,
+        ...(onSend ? { onSend } : {}),
+      }),
+    /** How the run {runId, accessToken?} stands, in the same shape; starts nothing. */
+    testRun: (id, question) =>
+      omegaJson(deploymentRoutes.invoke(id), {
+        method: "POST",
+        json: question,
       }),
     playgroundInvoke: (id, payload) =>
       omegaJson(deploymentRoutes.invoke(id), {

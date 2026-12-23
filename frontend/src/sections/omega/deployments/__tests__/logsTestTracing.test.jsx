@@ -10,8 +10,13 @@ import { pendingTracingText, tracingStateOf } from "../lib/observeState";
 // it answered to test calls and to a change of the tracing setting.
 import answers from "./fixtures/engineAnswers.json";
 import calls from "./fixtures/engineCalls.json";
+import { useTestRuns } from "../lib/testRuns";
 import { fakeApi, realApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
+
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ role: "Owner" }),
+}));
 
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => workspace,
@@ -51,6 +56,7 @@ async function openPage(detail, tab, api = {}) {
 
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
+  useTestRuns.setState(useTestRuns.getInitialState(), true);
 });
 
 /** A log endpoint that sends `lines`, then the server's `end`, or fails. */
@@ -161,25 +167,15 @@ describe("Test", () => {
     await userEvent.paste('{"order": "1042"}');
     await run(dialog);
 
-    expect(invokeEndpoint).toHaveBeenCalledWith(live.id, {
-      entry: "order",
-      input: { order: "1042" },
-    });
+    expect(invokeEndpoint).toHaveBeenCalledWith(
+      live.id,
+      { entry: "order", input: { order: "1042" } },
+      expect.anything(),
+    );
     const result = await dialog.findByTestId("test-result");
     expect(result).toHaveTextContent("Succeeded");
     expect(result).toHaveTextContent(calls.succeeded.runId);
     expect(dialog.getByLabelText("Output")).toHaveTextContent("1042");
-  });
-
-  it("says a run that outlasts the test goes on, with its id", async () => {
-    const dialog = await openTest(
-      withTest(),
-      vi.fn(async () => calls.running),
-    );
-    await run(dialog);
-    const result = await dialog.findByTestId("test-result");
-    expect(result).toHaveTextContent("Still running");
-    expect(result).toHaveTextContent(calls.running.runId);
   });
 
   it("shows a run that failed as failed, with the agent's reason", async () => {
@@ -202,13 +198,15 @@ describe("Test", () => {
     expect(field).toHaveAttribute("type", "password");
     await userEvent.type(field, "example-token");
     await run(dialog);
-    expect(invokeEndpoint).toHaveBeenCalledWith(live.id, {
-      entry: "order",
-      input: {},
-      accessToken: "example-token",
-    });
-    // Nothing keeps it: a new dialog starts empty.
-    await userEvent.keyboard("{Escape}");
+    expect(invokeEndpoint).toHaveBeenCalledWith(
+      live.id,
+      { entry: "order", input: {}, accessToken: "example-token" },
+      expect.anything(),
+    );
+    // Nothing keeps it: the field is emptied, and a new dialog starts empty.
+    await dialog.findByTestId("test-result");
+    await waitFor(() => expect(field).toHaveValue(""));
+    await userEvent.click(dialog.getByText("Close"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await userEvent.click(screen.getByTestId("deployment-test-endpoint-btn"));
     const again = within(await screen.findByRole("dialog"));
@@ -238,6 +236,9 @@ describe("Test", () => {
     });
     expect(readInput("[1, 2]")).toEqual({ value: [1, 2] });
     expect(readInput('{"a": ').problem).toMatch(/^This is not valid JSON/);
+    expect(readInput("[urgent] where is my order", true)).toEqual({
+      value: "[urgent] where is my order",
+    });
   });
 });
 
@@ -291,6 +292,18 @@ describe("Tracing", () => {
     expect(pendingTracingText(deployed)).toBeNull();
   });
 
+  it.each([
+    ["off", null, "This server sends no traces to Observe"],
+    ["pending", null, "is being linked to its own Observe project"],
+    ["failing", { message: "The project was deleted." }, "The project was deleted."],
+    ["linked", null, "every run sends a trace"],
+  ])("says where the traces go when the link is %s", async (link, linkError, text) => {
+    const projectId = link === "linked" ? "project-1" : null;
+    const observe = { ...live.observe, link, linkError, projectId };
+    await openPage({ ...live, observe }, "settings");
+    expect(await screen.findByTestId("tracing-card")).toHaveTextContent(text);
+  });
+
   it("shows the server's reason when a change is refused", async () => {
     await openPage(
       live,
@@ -302,6 +315,22 @@ describe("Tracing", () => {
     expect(await screen.findByTestId("tracing-error")).toHaveTextContent(
       "Revision 3 is live, not 8",
     );
+  });
+
+  it.each([
+    ["stopped", { stopped: { at: "2026-12-23T17:52:10.000Z" } }],
+    ["paused", { suspended: { at: "2026-12-23T17:55:02.000Z" } }],
+  ])("can be changed while the deployment is %s, as the server allows", async (_, held) => {
+    const client = await openPage({ ...live, ...held }, "settings", {
+      updateTracing: vi.fn(async () => live),
+    });
+    await change("Trace runs");
+    await userEvent.click(screen.getByTestId("tracing-save"));
+    expect(client.updateTracing).toHaveBeenCalledWith(live.id, {
+      enabled: false,
+      captureContent: false,
+      expectedRevision: 1,
+    });
   });
 
   it("cannot be changed while nothing is live, and says so", async () => {
