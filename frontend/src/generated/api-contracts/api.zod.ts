@@ -159027,6 +159027,9 @@ export const tracerDashboardQueryBodyBreakdownsItemSourceDefault = `traces`;
 export const tracerDashboardQueryBodyBreakdownsItemAttributeTypeDefault = `string`;
 export const tracerDashboardQueryBodyBreakdownsItemDataTypeDefault = `string`;
 export const tracerDashboardQueryBodyBreakdownsDefault = [];
+export const tracerDashboardQueryBodyGroupByLimitDefault = 5;
+export const tracerDashboardQueryBodyGroupByLimitMax = 10;
+
 export const tracerDashboardQueryBodyAllowSampledDefault = false;
 
 export const TracerDashboardQueryBody = zod.object({
@@ -159331,6 +159334,17 @@ export const TracerDashboardQueryBody = zod.object({
       }),
     )
     .default(tracerDashboardQueryBodyBreakdownsDefault),
+  group_by: zod
+    .object({
+      type: zod.enum(["attribute", "tag"]),
+      key: zod.string().min(1),
+      limit: zod
+        .number()
+        .min(1)
+        .max(tracerDashboardQueryBodyGroupByLimitMax)
+        .default(tracerDashboardQueryBodyGroupByLimitDefault),
+    })
+    .optional(),
   allow_sampled: zod
     .boolean()
     .default(tracerDashboardQueryBodyAllowSampledDefault)
@@ -160155,6 +160169,9 @@ export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsItemAttr
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsItemDataTypeDefault = `string`;
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsDefault =
   [];
+export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitDefault = 5;
+export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitMax = 10;
+
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigAllowSampledDefault =
   false;
 export const tracerDashboardWidgetsPreviewQueryBodyAllowSampledDefault = false;
@@ -160504,6 +160521,19 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
       .default(
         tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsDefault,
       ),
+    group_by: zod
+      .object({
+        type: zod.enum(["attribute", "tag"]),
+        key: zod.string().min(1),
+        limit: zod
+          .number()
+          .min(1)
+          .max(tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitMax)
+          .default(
+            tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitDefault,
+          ),
+      })
+      .optional(),
     allow_sampled: zod
       .boolean()
       .default(
