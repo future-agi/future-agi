@@ -1,5 +1,11 @@
 from tfc.temporal import temporal_activity
 
+# What is left of a delete that ClickHouse could not answer for is recorded
+# nowhere but in its queued retry, so the retry outlasts a long outage: about
+# ten hours, one try every five minutes after the first few (inside the 13
+# hours a job's workflow may run). A try costs one failed read.
+_OUTLAST_CLICKHOUSE = 120
+
 
 @temporal_activity(max_retries=5, retry_delay=60, time_limit=300, queue="tasks_s")
 def retire_ch_only_dependents_task(
@@ -12,11 +18,16 @@ def retire_ch_only_dependents_task(
     tombstones and the audit entry were written. The cascade is idempotent; a
     failure raises so the activity is retried. ``cutoff`` is the deletion time
     (ISO 8601): eval results, scores, annotations and comments created after
-    it belong to a trace that was sent again, and a finished Ask run or report
-    made after it never read the deleted spans, so none of these are retired.
-    Topics' reading of a session the traces were in is, whenever it was
-    stored; the session is read again with its next activity. ``span_ids``
-    are the deleted traces' spans, for the scores kept on a span."""
+    it belong to a trace that was sent again, and an Ask run or report made
+    after it, finished or not, never read the deleted spans, so none of these
+    are retired. ``span_ids`` are the deleted traces' spans, for the scores
+    kept on a span.
+
+    Removing what is found by trace id also fences the project's reads, which
+    ends the reports and Topics batches being read just then. Once that has
+    committed this is not run again: ``retire_ch_only_session_copies_task``
+    finishes the rest. Only when that can't be started either does this raise
+    all the same."""
     from datetime import datetime
 
     from tracer.models.project import Project
@@ -33,15 +44,46 @@ def retire_ch_only_dependents_task(
     )
 
 
-@temporal_activity(max_retries=5, retry_delay=60, time_limit=300, queue="tasks_s")
+@temporal_activity(
+    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=300, queue="tasks_s"
+)
+def retire_ch_only_session_copies_task(
+    project_id: str, trace_ids: list[str], cutoff: str, fenced_at: str
+):
+    """Finish the cascade of a public trace delete that could not ask
+    ClickHouse which sessions the traces were in, or which ids those were
+    merged with: remove what was read from them. A failure raises so the
+    activity is retried, and a repeat finds nothing left. It fences nothing,
+    so whatever was begun since the delete goes on. An Ask run or report made
+    since ``cutoff`` (the deletion time) and a Topics reading begun since
+    ``fenced_at`` (ISO 8601 both) are kept."""
+    from datetime import datetime
+
+    from tracer.models.project import Project
+    from tracer.services.trace_delete import retire_sessions_of_ch_traces
+
+    if not Project.no_workspace_objects.filter(id=project_id).exists():
+        return
+    retire_sessions_of_ch_traces(
+        project_id,
+        list(trace_ids),
+        cutoff=datetime.fromisoformat(cutoff),
+        fenced_at=datetime.fromisoformat(fenced_at),
+    )
+
+
+@temporal_activity(
+    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=300, queue="tasks_s"
+)
 def retire_merged_session_copies_task(
     project_id: str, session_ids: list[str], cutoff: str, whole: bool = False
 ):
     """Finish a Postgres trace or session delete that could not ask ClickHouse
     which ids its sessions were merged with: remove what was read from them
     under those ids. A failure raises so the activity is retried, and a
-    repeat finds nothing left. ``cutoff`` (ISO 8601) is when the delete
-    committed: an Ask run or report made since is kept."""
+    repeat finds nothing left. ``cutoff`` (ISO 8601) is when the delete, and
+    its fence, committed: an Ask run, a report or a Topics reading made since
+    is kept."""
     from datetime import datetime
 
     from tracer.models.project import Project
@@ -52,9 +94,11 @@ def retire_merged_session_copies_task(
 
     if not Project.no_workspace_objects.filter(id=project_id).exists():
         return
+    committed_at = datetime.fromisoformat(cutoff)
     retire_session_copies(
         project_id=project_id,
         session_ids=equivalent_session_ids(session_ids),
         whole=whole,
-        cutoff=datetime.fromisoformat(cutoff),
+        cutoff=committed_at,
+        fenced_at=committed_at,
     )

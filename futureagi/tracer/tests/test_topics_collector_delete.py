@@ -8,6 +8,7 @@ delete runs through its real route and the real test ClickHouse.
 from __future__ import annotations
 
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from rest_framework import status
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from tfc.temporal.common.registry import TEMPORAL_ACTIVITY_MODULES
+from tfc.temporal.drop_in.workflow import TaskRunnerInput, _resolve_retry_policy
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.insights import InsightRun
 from tracer.models.observation_span import EvalLogger, EvalTargetType
@@ -332,34 +334,66 @@ def test_a_deleted_trace_keeps_older_ask_runs_that_name_other_units(
     assert _gone(others) == {False}
 
 
+WAITS_FOR_CLICKHOUSE = (
+    trace_delete_cascade.retire_ch_only_session_copies_task,
+    trace_delete_cascade.retire_merged_session_copies_task,
+)
+RETRIES = (trace_delete_cascade.retire_ch_only_dependents_task, *WAITS_FOR_CLICKHOUSE)
+
+
+@contextmanager
+def _down(monkeypatch, module, step):
+    def unavailable(*args, **kwargs):
+        raise ConnectionError("down")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(module, step, unavailable)
+        yield
+
+
+@pytest.fixture
+def queued(monkeypatch, django_capture_on_commit_callbacks):
+    """The retries queued so far, each a call that runs it once as the worker
+    does."""
+    retries = []
+
+    def queue(task):
+        def delay(*args, **kwargs):
+            def attempt():
+                with django_capture_on_commit_callbacks(execute=True):
+                    task._original_func(*args, **kwargs)
+
+            retries.append(attempt)
+
+        return delay
+
+    for task in RETRIES:
+        monkeypatch.setattr(task, "delay", queue(task))
+    return retries
+
+
 @pytest.fixture
 def delete_failing(
-    observe_project, user, monkeypatch, django_capture_on_commit_callbacks
+    observe_project, user, monkeypatch, queued, django_capture_on_commit_callbacks
 ):
     """Delete one trace while a step of the cascade after it is down: the
-    delete still answers. Returns the retry it queued, to run."""
+    delete still answers. Returns the one retry it queued."""
 
     def run(trace_id, module, step):
-        def unavailable(*args, **kwargs):
-            raise ConnectionError("down")
-
-        task = trace_delete_cascade.retire_ch_only_dependents_task
-        queued = []
-        with monkeypatch.context() as failing:
-            failing.setattr(module, step, unavailable)
-            failing.setattr(
-                task, "delay", lambda *args, **kwargs: queued.append((args, kwargs))
+        with (
+            _down(monkeypatch, module, step),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            answer = trace_delete.delete_traces(
+                observe_project,
+                [trace_id],
+                actor=user,
+                source=trace_delete.SOURCE_OBSERVE_UI,
             )
-            with django_capture_on_commit_callbacks(execute=True):
-                answer = trace_delete.delete_traces(
-                    observe_project,
-                    [trace_id],
-                    actor=user,
-                    source=trace_delete.SOURCE_OBSERVE_UI,
-                )
         assert answer == ([trace_id], [])
-        ((args, kwargs),) = queued
-        return lambda: task._original_func(*args, **kwargs)
+        (retry,) = queued
+        queued.clear()
+        return retry
 
     return run
 
@@ -525,13 +559,163 @@ def test_the_worker_that_runs_the_retries_knows_them():
     assert trace_delete_cascade.__name__ in TEMPORAL_ACTIVITY_MODULES
 
 
+@pytest.mark.parametrize("task", WAITS_FOR_CLICKHOUSE, ids=lambda task: task.__name__)
+def test_a_retry_that_waits_for_clickhouse_outlasts_a_long_outage(task):
+    """Nothing else knows what is left to remove, so the last try comes many
+    hours after the delete, and before the job's workflow is ended."""
+    limits = {name: task._metadata[name] for name in ("max_retries", "retry_delay")}
+    policy = _resolve_retry_policy(
+        TaskRunnerInput(activity_name=task.__name__, args=[], kwargs={}, **limits)
+    )
+    wait, waited = policy.initial_interval, timedelta()
+    for _ in range(policy.maximum_attempts - 1):
+        waited += wait
+        wait = min(wait * policy.backoff_coefficient, policy.maximum_interval)
+    assert timedelta(hours=8) < waited < timedelta(hours=12)
+
+
+def _generation(project) -> int:
+    return analysis_retention.source_generation(project.id)
+
+
+@pytest.mark.parametrize(
+    ("module", "step", "fences"),
+    [
+        (analysis_retention, "retire_analysis_sources", 1),
+        (collector_tombstones, "session_ids_of_traces", 0),
+        (analysis_retention, "_session_aliases", 0),
+    ],
+    ids=["removal", "session-ids", "merged-ids"],
+)
+def test_work_begun_since_the_delete_goes_on_through_every_retry(
+    observe_project, delete_failing, monkeypatch, module, step, fences
+):
+    """An Ask run over another session, begun since the delete and still
+    reading, is ended neither by a retry that fails nor by the one that
+    finishes. The project's generation, whose change ends the reports and
+    Topics batches being read, moves once for the delete, never again."""
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    read = _read(observe_project, session_id)
+    reading_before, _, _ = instant(observe_project, timezone.now())
+    was = _generation(observe_project)
+
+    retry = delete_failing(trace_id, module, step)
+    reading_since, _, _ = instant(observe_project, timezone.now(), unit="sessions")
+    since = _generation(observe_project)
+    assert since + fences == was + 1
+
+    with _down(monkeypatch, module, step), pytest.raises(ConnectionError):
+        retry()
+    assert _gone([reading_since]) == {False}
+    assert _generation(observe_project) == since
+
+    retry()
+    _assert_gone(read)
+    assert _gone([reading_before]) == {True}
+    assert _gone([reading_since]) == {False}
+    assert _generation(observe_project) == was + 1
+
+
+def test_a_retry_that_cannot_find_the_sessions_leaves_only_them_to_the_next(
+    observe_project, delete_failing, queued, monkeypatch
+):
+    """The retry has removed what is found by trace id and can't ask
+    ClickHouse for the session: it is not run again from the start."""
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    read = _read(observe_project, session_id)
+    of_trace = _read_by_trace(observe_project, trace_id, session_id)
+    retry = delete_failing(trace_id, analysis_retention, "retire_analysis_sources")
+
+    with _down(monkeypatch, collector_tombstones, "session_ids_of_traces"):
+        retry()
+
+    assert _gone(of_trace) == {True}
+    _assert_kept(read)
+    (rest,) = queued
+    # The same trace sent again, and read again.
+    again = store.upsert_fact(observe_project, "traces", trace_id)
+    fenced = _generation(observe_project)
+    rest()
+    _assert_gone(read)
+    assert _gone([again]) == {False}
+    assert _generation(observe_project) == fenced
+
+
+def test_sessions_that_cannot_be_left_to_a_retry_of_their_own_are_not_forgotten(
+    observe_project, delete_failing, monkeypatch
+):
+    """Neither ClickHouse nor the job queue answers: the delete, and then each
+    try of its retry, leaves the whole cascade to be run again."""
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    read = _read(observe_project, session_id)
+    look_up = (collector_tombstones, "session_ids_of_traces")
+    alone = (trace_delete_cascade.retire_ch_only_session_copies_task, "delay")
+
+    with _down(monkeypatch, *alone):
+        retry = delete_failing(trace_id, *look_up)
+        with _down(monkeypatch, *look_up), pytest.raises(ConnectionError):
+            retry()
+    _assert_kept(read)
+
+    retry()
+    _assert_gone(read)
+
+
+@pytest.mark.parametrize("where", ["clickhouse", "postgres"])
+def test_a_retry_keeps_what_topics_read_since_the_delete(
+    observe_project, delete_failing, monkeypatch, where
+):
+    """Once the delete has fenced the project, a reading begun before it can't
+    be stored: one made since is of what is left of the session, and the sweep
+    would not read it again. It stays with its places, whether its row is new
+    or the one that was there, under whichever id. The session's older
+    reading goes, and so does every older quote."""
+    session = TraceSession.objects.create(project=observe_project)
+    session_id, merged, unread = str(session.id), *(str(uuid.uuid4()) for _ in "ab")
+    trace_id = _stored(observe_project, session, where)
+    reads = [_read(observe_project, of) for of in (session_id, merged, unread)]
+
+    retry = delete_failing(trace_id, analysis_retention, "_session_aliases")
+    again = []
+    for of in (session_id, merged):
+        fact = store.upsert_fact(observe_project, "sessions", of, summary="Left")
+        place = {"assigned_by": "centroid", "taxonomy_version": 1}
+        store.assign(observe_project, "want", fact, None, **place)
+        dot = {"project": observe_project, "lens": "want", "fact": fact, "unit_id": of}
+        if not TopicMapPoint.objects.filter(**dot, deleted=False).exists():
+            TopicMapPoint.objects.create(**dot)
+        again.append(fact)
+    # Only a delete that knew the session removed its first reading.
+    assert (again[0].pk != reads[0].fact.pk) is (where == "postgres")
+    assert again[1].pk == reads[1].fact.pk
+
+    aliases = dict.fromkeys((session_id, merged, unread), merged)
+    monkeypatch.setattr(analysis_retention, "_session_aliases", lambda ids: aliases)
+    retry()
+
+    live = store.facts(observe_project).values_list("unit_id", "summary")
+    assert sorted(live) == sorted([(session_id, "Left"), (merged, "Left")])
+    for model in (TopicAssignment, TopicMapPoint):
+        rows = model.objects.filter(project=observe_project, deleted=False)
+        assert sorted(rows.values_list("unit_id", flat=True)) == sorted(
+            [session_id, merged]
+        )
+    _assert_gone(reads[2])
+    for read in reads:
+        read.item.refresh_from_db()
+        assert read.item.quotes == []
+
+
 def test_a_retry_keeps_what_was_asked_of_the_session_since_the_delete(
     observe_project, delete_failing, monkeypatch
 ):
     """An Ask run or a report begun once the spans were gone read only what
     is left of the session; one begun while they were being deleted may have
-    read them. Topics' reading says when it was stored, not when it was
-    begun, so it goes even when it was stored later."""
+    read them. So may Topics' reading, stored later but before the retry
+    fences the project: it goes."""
     session_id = str(uuid.uuid4())
     trace_id, _ = (_trace(observe_project, session_id) for _ in range(2))
     made = {}

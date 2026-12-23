@@ -14,6 +14,7 @@ person who deleted, whichever surface they used.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 import structlog
 from django.conf import settings
@@ -213,23 +214,20 @@ def _retire_ch_only_dependents(
     them.
 
     What was read from the traces' sessions goes too, as in the Postgres soft
-    delete (``retire_session_copies``). Which sessions those are, and the ids
-    they were merged with, is asked of ClickHouse, so it is a step of its own
-    after everything found by trace id has been retired: with no answer it
-    raises, nothing more is retired, and the retry finishes it. A retry keeps the Ask
-    runs and reports made of the session since the ``cutoff``, but not Topics'
-    reading of it.
+    delete, in a step of its own (``retire_sessions_of_ch_traces``) once
+    everything found by trace id has been retired: it asks ClickHouse, which
+    may not answer. It is then queued alone, since everything above has
+    committed, and running that again would end the work begun in the project
+    since. When it can't be queued either, that raises, and the caller has the
+    whole cascade run again rather than lose it.
     """
     from model_hub.models.score import Score
     from tracer.models.eval_task import EvalTask
     from tracer.models.observation_span import EvalLogger
     from tracer.models.trace_annotation import TraceAnnotation
-    from tracer.services.analysis_retention import (
-        equivalent_session_ids,
-        retire_analysis_sources,
-        retire_session_copies,
-    )
+    from tracer.services.analysis_retention import retire_analysis_sources
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
+    from tracer.tasks.trace_delete_cascade import retire_ch_only_session_copies_task
 
     now = timezone.now()
     until = {"created_at__lte": cutoff} if cutoff is not None else {}
@@ -265,13 +263,47 @@ def _retire_ch_only_dependents(
         retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
         # In the cascade, so a failure here is retried with the rest.
         _retire_comments(project, ch_ids, span_ids=span_ids, cutoff=cutoff)
+    fenced_at = timezone.now()
+    cutoff = cutoff or fenced_at
+    try:
+        retire_sessions_of_ch_traces(
+            project.id, ch_ids, cutoff=cutoff, fenced_at=fenced_at
+        )
+    except Exception as exc:  # noqa: BLE001 - what is found by trace is gone; log and queue the rest
+        logger.error(
+            "trace_delete_session_copies_failed",
+            project_id=str(project.id),
+            n_traces=len(ch_ids),
+            error_type=type(exc).__name__,
+        )
+        retire_ch_only_session_copies_task.delay(
+            str(project.id), list(ch_ids), cutoff.isoformat(), fenced_at.isoformat()
+        )
+
+
+def retire_sessions_of_ch_traces(
+    project_id, ch_ids: list[str], *, cutoff: datetime, fenced_at: datetime
+) -> None:
+    """Retire what was read from the sessions these deleted ClickHouse-only
+    traces were in (``retire_session_copies``, for ``cutoff`` and
+    ``fenced_at`` too), once ``_retire_ch_only_dependents`` has retired what
+    is found by trace id.
+
+    Which sessions those are, and the ids they were merged with, is asked of
+    ClickHouse: with no answer it raises and nothing is retired."""
+    from tracer.services.analysis_retention import (
+        equivalent_session_ids,
+        retire_session_copies,
+    )
+
     # Both reads before the transaction: the project is never locked for them.
-    session_ids = collector_tombstones.session_ids_of_traces(project.id, ch_ids)
+    session_ids = collector_tombstones.session_ids_of_traces(project_id, ch_ids)
     if session_ids:
         retire_session_copies(
-            project_id=project.id,
+            project_id=project_id,
             session_ids=equivalent_session_ids(session_ids),
             cutoff=cutoff,
+            fenced_at=fenced_at,
         )
 
 

@@ -37,6 +37,8 @@ from tracer.models.topics import (
     TopicMapPoint,
     TopicSessionFact,
     TopicStatus,
+    TopicTaxonomySource,
+    TopicTaxonomyVersion,
 )
 
 logger = structlog.get_logger(__name__)
@@ -616,6 +618,22 @@ def facts(
     if unit_ids is not None and _narrows(unit_ids, window):
         qs = of_units(qs, unit_ids)
     return qs
+
+
+def read_since(project, unit_ids, since: datetime) -> set[str]:
+    """Of these units, the ones whose live reading holds nothing read before
+    ``since``. A new reading replaces the whole of a unit's older one, but for
+    setting a grouping up, which keeps the unit's answers to the others: once
+    that was done since, only a reading whose row is new counts."""
+    rows = facts(project, unit_ids=set(unit_ids)).filter(read_at__gt=since)
+    set_up = TopicTaxonomyVersion._base_manager.filter(
+        project_id=_pid(project),
+        source=TopicTaxonomySource.SETUP,
+        created_at__gt=since,
+    )
+    if set_up.exists():
+        rows = rows.filter(created_at__gt=since)
+    return set(rows.values_list("unit_id", flat=True))
 
 
 def merge_map(project, lens: str | None = None) -> dict[str, str]:

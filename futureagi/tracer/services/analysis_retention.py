@@ -727,12 +727,14 @@ def _expire_why_explanations(organization_id, cutoff: datetime) -> int:
 
 
 @primary_required
-def fence_analysis_sources(project: Project) -> int:
+def fence_analysis_sources(project: Project, *, cutoff: datetime | None = None) -> int:
     """Advance the project's source epoch and retire its in-flight Instant runs.
 
     Source deletion calls this once per project before its copy sweeps. A run
     still reading source data has no copy to match yet, so every pending or
-    running Instant run of the project is retired here.
+    running Instant run of the project is retired here, but for one made after
+    ``cutoff`` (as in ``retire_analysis_sources``), which never read what was
+    deleted.
     """
     from tracer.models.project import Project
 
@@ -748,6 +750,8 @@ def fence_analysis_sources(project: Project) -> int:
         cancelled_at__isnull=True,
         eval_task__status__in=[EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING],
     )
+    if cutoff is not None:
+        active = active.filter(eval_task__created_at__lte=cutoff)
     instant_count = 0
     while True:
         task_ids = list(
@@ -792,10 +796,10 @@ def retire_analysis_sources(
     stay.
 
     ``cutoff`` is for a caller that may run long after the delete: when the
-    source was already gone for every new read. A finished Ask run or report
-    made after it read what is left of the session, and is kept. Topics'
-    reading goes whenever it was stored: it does not say when it was begun,
-    so it may have been read before the delete.
+    source was already gone for every new read. An Ask run or report made
+    after it read what is left, and is kept. Topics' reading goes whenever it
+    was stored: until the fence here commits, one begun before the delete can
+    still be stored after it.
     """
     from tracer.models.project import Project
 
@@ -805,7 +809,7 @@ def retire_analysis_sources(
     session_ids = _all_spellings(session_ids)
     if not trace_ids and not session_ids:
         return {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
-    instant_count = fence_analysis_sources(project)
+    instant_count = fence_analysis_sources(project, cutoff=cutoff)
     retired = _retire_copies(
         project, trace_ids, session_ids, whole=True, unrecorded=True, cutoff=cutoff
     )
@@ -830,7 +834,12 @@ def retire_analysis_sources(
 
 @primary_required
 def retire_session_copies(
-    *, project_id, session_ids, whole: bool = False, cutoff: datetime | None = None
+    *,
+    project_id,
+    session_ids,
+    whole: bool = False,
+    cutoff: datetime | None = None,
+    fenced_at: datetime | None = None,
 ) -> dict[str, int]:
     """Forget what was read from these sessions, under every id they are
     stored by (``merged_ids``, read before the caller's transaction).
@@ -844,7 +853,10 @@ def retire_session_copies(
     ``cutoff`` is as in ``retire_analysis_sources``.
 
     The delete of the source has fenced the project's reads already; this
-    takes the project first, as every removal does.
+    takes the project first, as every removal does. ``fenced_at`` is a time
+    after that fence committed, for a caller that may run long after it: no
+    reading begun before the fence is stored any more, so Topics' reading made
+    since is of what is left, and is kept.
     """
     from tracer.models.project import Project
 
@@ -859,7 +871,13 @@ def retire_session_copies(
             .get(id=project_id)
         )
         return _retire_copies(
-            project, [], session_ids, whole=whole, unrecorded=False, cutoff=cutoff
+            project,
+            [],
+            session_ids,
+            whole=whole,
+            unrecorded=False,
+            cutoff=cutoff,
+            fenced_at=fenced_at,
         )
 
 
@@ -888,6 +906,7 @@ def _retire_copies(
     whole: bool,
     unrecorded: bool,
     cutoff: datetime | None,
+    fenced_at: datetime | None = None,
 ) -> dict[str, int]:
     """Retires the project's Ask runs, reports and Topics readings made of
     these traces and sessions. Unless the sessions were deleted ``whole``, a
@@ -976,7 +995,10 @@ def _retire_copies(
             break
         retired += retire_insight_runs(run_ids, organization_id=project.organization_id)
     _retire_topic_units(
-        project_id, [*trace_ids, *session_ids], session_ids if whole else []
+        project_id,
+        [*trace_ids, *session_ids],
+        session_ids if whole else [],
+        fenced_at=fenced_at,
     )
     return {"instant_eval_runs": instant_count, "insight_runs": retired}
 
@@ -1029,10 +1051,16 @@ def _trace_facts_of_sessions(project_id, session_ids) -> set[str]:
     return found
 
 
-def _retire_topic_units(project_id, unit_ids, session_ids) -> int:
+def _retire_topic_units(
+    project_id, unit_ids, session_ids, *, fenced_at: datetime | None = None
+) -> int:
     """Tombstones the Topics rows of deleted traces and sessions and drops
     the quotes citing them. Raises on failure, so the caller's delete rolls
-    back rather than leave summaries of a deleted source behind."""
+    back rather than leave summaries of a deleted source behind.
+
+    A unit read since ``fenced_at`` (as in ``retire_session_copies``, which
+    holds the project) keeps its rows. The quotes citing it go all the same:
+    they do not say which of its readings they came from."""
     store = _topic_store()
     if store is None:
         return 0
@@ -1043,7 +1071,11 @@ def _retire_topic_units(project_id, unit_ids, session_ids) -> int:
     retired = 0
     for start in range(0, len(ordered), BATCH_SIZE):
         batch = ordered[start : start + BATCH_SIZE]
-        retired += store.tombstone_units(str(project_id), batch)
+        gone = batch
+        if fenced_at is not None:
+            kept = store.read_since(project_id, batch, fenced_at)
+            gone = [uid for uid in batch if store.canonical_unit_id(uid) not in kept]
+        retired += store.tombstone_units(str(project_id), gone)
         if erasure is not None:
             erasure.scrub_quotes(project_id, batch)
     return retired

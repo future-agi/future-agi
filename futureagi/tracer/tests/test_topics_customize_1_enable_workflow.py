@@ -313,6 +313,43 @@ def test_a_unit_removed_while_discovery_reads_it_is_not_written_back(
     assert list(placed.values_list("unit_id", flat=True)) == ["u2"]
 
 
+@needs_buildout
+@pytest.mark.parametrize("again", ["new", "whole", "set-up"])
+def test_a_setup_that_keeps_an_older_answer_does_not_make_a_reading_new(
+    observe_project, config, monkeypatch, again
+):
+    """A source delete finished late keeps what was read since it. Turned on
+    again with a grouping it had not sorted yet, Topics reads a stored unit
+    again and keeps its older answer to another grouping, which may quote what
+    was deleted: such a reading does not count, unless its row is new."""
+    from tracer.services.topics import store as facts_store
+
+    older = {"short": {"answer": "Asked for a refund", "label": ""}}
+
+    def read(**fields):
+        facts_store.upsert_fact(observe_project, "sessions", "u1", **fields)
+
+    read(lens_readings=older)
+    deleted_at = timezone.now()
+    if again == "new":
+        facts_store.tombstone_units(str(observe_project.id), ["u1"])
+        read(summary="What is left")
+    if again == "whole":
+        read(summary="What is left", lens_readings={})
+    else:
+        monkeypatch.setattr(enable, "_discover", FakeDiscover)
+        enable.run_enable_discover(
+            {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+        )
+        kept = facts_store.facts(observe_project, unit_ids={"u1"}).get()
+        assert kept.lens_readings["want"]["answer"] == "track"
+        assert ("short" in kept.lens_readings) is (again == "set-up")
+
+    counted = facts_store.read_since(observe_project, ["u1", "u2"], deleted_at)
+    first_read = set() if again == "whole" else {"u2"}
+    assert counted == (first_read if again == "set-up" else {"u1", *first_read})
+
+
 @pytest.mark.django_db(transaction=True)
 def test_the_first_topics_are_metered_once_the_project_is_free_again(
     observe_project, config, monkeypatch
