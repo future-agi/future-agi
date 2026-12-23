@@ -46,7 +46,7 @@ def _note_j1_completed() -> None:
         _j1_completed_jobs += 1
 
 
-def _require_j1_completed_job() -> None:
+def _require_j1_completed_job() -> str | None:
     if completed_j1_jobs() == 0:
         runtime.collector.record_request(
             name="j1_completed_job_required",
@@ -55,6 +55,8 @@ def _require_j1_completed_job() -> None:
             failure_kind="other",
             phase="hold",
         )
+        return "j1_completed_job_required"
+    return None
 
 
 runtime.register_stop_check(_require_j1_completed_job)
@@ -121,7 +123,8 @@ class SandboxQueuingUser(common.ScaleUserBase):
             if p_status == 200:
                 state = extract_job_state(p_body)
                 if state == "completed":
-                    _note_j1_completed()
+                    if self.runtime.collector.current_phase() == "hold":
+                        _note_j1_completed()
                     return
                 if state in TERMINAL_JOB_STATES:
                     if not should_cancel:

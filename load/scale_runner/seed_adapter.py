@@ -192,8 +192,40 @@ def _upload_harness_source(
     return key
 
 
+def _build_rl_release_archive(kind: str, manifest: Mapping[str, Any]) -> bytes:
+    """Create a deterministic minimal tar.gz archive for a synthetic RL release."""
+    buf = io.BytesIO()
+    manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode(
+        "utf-8"
+    )
+    with (
+        gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as gz,
+        tarfile.open(fileobj=gz, mode="w") as tar,
+    ):
+        info = tarfile.TarInfo(name=f"{kind}.json")
+        info.size = len(manifest_bytes)
+        info.mtime = 0
+        tar.addfile(info, io.BytesIO(manifest_bytes))
+    return buf.getvalue()
+
+
+def _upload_rl_release_archive(object_key: str, archive_bytes: bytes) -> str:
+    """Upload a synthetic RL release archive into private storage under harness-releases/."""
+    from tfc.utils.private_storage import put_private_object
+    from tfc.utils.storage_client import get_storage_client
+
+    put_private_object(
+        object_key,
+        io.BytesIO(archive_bytes),
+        len(archive_bytes),
+        content_type="application/gzip",
+        client=get_storage_client(),
+    )
+    return object_key
+
+
 def _ensure_ready_rl_release() -> tuple[str, str]:
-    """Seed a shared ready RL release so every synthetic org can run J7 ORS sessions."""
+    """Seed a shared ready RL release (DB rows + MinIO archives) for J7 ORS sessions."""
     from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
     from simulate.services.harness_versioning.locked_versions import (
         MIN_TEST_TASKS,
@@ -204,34 +236,46 @@ def _ensure_ready_rl_release() -> tuple[str, str]:
 
     set_workspace_context(workspace=None, organization=None)
 
-    env_digest = "sha256:" + hashlib.sha256(b"scale-rl-env-v1").hexdigest()
-    suite_digest = "sha256:" + hashlib.sha256(b"scale-rl-suite-v1").hexdigest()
+    env_manifest = {
+        "name": SCALE_RL_ENV_NAME,
+        "schema_version": "futureagi.environment-release.v1",
+    }
+    env_archive = _build_rl_release_archive("environment", env_manifest)
+    env_hex = hashlib.sha256(env_archive).hexdigest()
+    env_digest = f"sha256:{env_hex}"
+    env_object_key = f"harness-releases/system/environment/{env_hex}.tar.gz"
+    _upload_rl_release_archive(env_object_key, env_archive)
+
     env_rel, _ = HarnessEnvironmentRelease.no_workspace_objects.update_or_create(
         organization=None,
         name=SCALE_RL_ENV_NAME,
         defaults={
             "digest": env_digest,
-            "object_key": f"ready/{SCALE_RL_ENV_NAME}.tar.gz",
-            "manifest": {
-                "name": SCALE_RL_ENV_NAME,
-                "schema_version": "futureagi.environment-release.v1",
-            },
+            "object_key": env_object_key,
+            "manifest": env_manifest,
             "deleted": False,
         },
     )
     scenarios = [{"key": key} for key in SCALE_RL_TASKS]
+    initial_suite_manifest = {
+        "name": SCALE_RL_SUITE_NAME,
+        "schema_version": "futureagi.suite-release.v1",
+        "scenarios": scenarios,
+    }
+    suite_archive = _build_rl_release_archive("suite", initial_suite_manifest)
+    suite_hex = hashlib.sha256(suite_archive).hexdigest()
+    suite_digest = f"sha256:{suite_hex}"
+    suite_object_key = f"harness-releases/system/suite/{suite_hex}.tar.gz"
+    _upload_rl_release_archive(suite_object_key, suite_archive)
+
     suite_rel, _ = HarnessSuiteRelease.no_workspace_objects.update_or_create(
         organization=None,
         environment=env_rel,
         name=SCALE_RL_SUITE_NAME,
         defaults={
             "digest": suite_digest,
-            "object_key": f"ready/{SCALE_RL_ENV_NAME}-{SCALE_RL_SUITE_NAME}.tar.gz",
-            "manifest": {
-                "name": SCALE_RL_SUITE_NAME,
-                "schema_version": "futureagi.suite-release.v1",
-                "scenarios": scenarios,
-            },
+            "object_key": suite_object_key,
+            "manifest": initial_suite_manifest,
             "splits": {},
             "deleted": False,
         },
@@ -556,7 +600,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap.add_argument(
         "--storage-state", default="", help="Optional Playwright storageState.json path"
     )
-    ap.add_argument("--frontend-origin", default="http://frontend:3000")
+    ap.add_argument("--frontend-origin", default="http://frontend:8080")
     ap.add_argument("--no-reset", action="store_true")
     return ap.parse_args(argv)
 

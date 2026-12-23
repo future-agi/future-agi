@@ -1032,6 +1032,70 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
             j6_rt._marker_verified_for = None
             j6_rt._gateway_marker_verified_for.clear()
 
+    def test_validate_target_url_rejects_query_and_fragment(self) -> None:
+        for bad in (
+            "http://backend?foo=bar",
+            "http://backend#frag",
+            "http://127.0.0.1:8000/api?x=1",
+        ):
+            with self.assertRaises(common.UnsafeTargetError):
+                common.validate_target_url(bad)
+
+    def test_failed_smoke_stop_check_cannot_be_diluted_by_high_hold_volume(
+        self,
+    ) -> None:
+        import tempfile
+
+        smoke.reset_smoke_state()
+        rt = common.JourneyRuntime("smoke")
+        rt.register_stop_check(smoke._require_smoke_completed_job)
+        sched = common.PhaseSchedule(
+            common.JOURNEY_SPECS["smoke"],
+            warmup_seconds=0,
+            ramp_step_seconds=0,
+            hold_seconds=120,
+            burst_seconds=0,
+        )
+        rt.schedule = sched
+        rt.collector = common.MetricsCollector(
+            "smoke", include_burst=False, schedule=sched
+        )
+        rt.collector.start()
+        for _ in range(1500):
+            rt.collector.record_request(
+                name="smoke_harness_environments_list",
+                request_class="read",
+                elapsed_ms=25.0,
+                failure_kind=None,
+                phase="hold",
+            )
+        failures = rt.run_stop_checks()
+        self.assertEqual(failures, ["smoke_completed_job_required"])
+
+        # Simulate Locust test_stop hook: must set non-zero exit code and omit load.json.
+        with tempfile.TemporaryDirectory() as tmp:
+            load_out = pathlib.Path(tmp) / "load.json"
+            fake_env = type("Env", (), {"process_exit_code": 0})()
+            listeners = getattr(
+                common.events.test_stop,
+                "_listeners",
+                getattr(common.events.test_stop, "_handlers", []),
+            )
+            before_count = len(listeners)
+            with mock.patch.dict(os.environ, {"SCALE_LOAD_OUT": str(load_out)}):
+                rt.install_locust_hooks()
+                added = listeners[before_count:]
+                try:
+                    self.assertEqual(len(added), 1)
+                    added[0](fake_env)
+                finally:
+                    del listeners[before_count:]
+            self.assertEqual(fake_env.process_exit_code, 1)
+            self.assertFalse(
+                load_out.exists(),
+                "mandatory stop-check failure must omit load.json so run_scale cannot pass",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -389,7 +389,7 @@ class TestResourceSamplerMath(unittest.TestCase):
             self.assertEqual(doc["clickhouse"]["pool_wait_timeouts"], 1)
             self.assertEqual(doc["host"]["oom_kill_delta"], 0)
             log_cmds = [c for c in seen_cmds if c[:2] == ["docker", "logs"]]
-            self.assertTrue(log_cmds)
+            self.assertEqual(len(log_cmds), 2)
             for cmd in log_cmds:
                 self.assertIn("--since", cmd)
                 self.assertNotIn("--tail", cmd)
@@ -1356,6 +1356,107 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_alk_runner_processes_script_ignores_self_and_counts_children(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root = pathlib.Path(tmp)
+            script = drain_config._alk_runner_processes_script(str(proc_root))
+            # Fake /proc entry mirroring python3 -I -c "<script>" must NOT self-match.
+            self_dir = proc_root / "999999"
+            self_dir.mkdir()
+            (self_dir / "cmdline").write_bytes(
+                b"python3\x00-I\x00-c\x00" + script.encode("utf-8")
+            )
+            zero_res = subprocess.run(
+                [sys.executable, "-I", "-c", script],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(zero_res.returncode, 0, zero_res.stderr)
+            self.assertEqual(zero_res.stdout.strip(), "0")
+
+            child1 = proc_root / "1001"
+            child1.mkdir()
+            (child1 / "cmdline").write_bytes(b"python3\x00/tmp/alk-runner-abc/run.py")
+            child2 = proc_root / "1002"
+            child2.mkdir()
+            (child2 / "cmdline").write_bytes(
+                b"python3\x00-m\x00fi.simulate.hosted.child_entrypoint\x00"
+            )
+            two_res = subprocess.run(
+                [sys.executable, "-I", "-c", script],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(two_res.returncode, 0, two_res.stderr)
+            self.assertEqual(two_res.stdout.strip(), "2")
+
+    def test_fi_collector_lag_script_fails_closed_when_metric_missing(self) -> None:
+        import http.server
+        import threading
+
+        tok = "scale-collector-token-test-9876543210"
+
+        class _EmptyMetricsHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"# unrelated_metric 1\n")
+
+            def log_message(self, _fmt: str, *_args: Any) -> None:
+                return
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _EmptyMetricsHandler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            script = drain_config._fi_collector_lag_script(
+                f"http://127.0.0.1:{srv.server_address[1]}"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", script],
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "FI_COLLECTOR_ADMIN_TOKEN": tok,
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_invalid_schedule_refuses_cleanly_without_leaking_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = pathlib.Path(tmp) / "run"
+            lock_file = pathlib.Path(tmp) / "scale.lock"
+            cfg = run_scale.RunnerConfig(
+                journey="smoke",
+                head="deadbeef",
+                out_dir=out_dir,
+                lock_file=lock_file,
+                put_lock_file=None,
+                skip_probes=True,
+            )
+            with mock.patch.dict(os.environ, {"SCALE_HOLD_SECONDS": "not-an-int"}):
+                rc = run_scale.ScaleRunner(
+                    cfg,
+                    exec_fn=lambda *_a, **_kw: run_scale.CmdResult(0, "", ""),
+                    install_signals=False,
+                ).run()
+            self.assertEqual(rc, run_scale.EXIT_RUNNER_ERROR)
+            # Lock must not be held after failed preconditions.
+            runner2 = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=lambda *_a, **_kw: run_scale.CmdResult(0, "", ""),
+                install_signals=False,
+            )
+            runner2._acquire_exclusive_lock()
+            runner2._release_exclusive_lock()
 
     def test_refuses_dangerous_project_names_existing_containers_docker_host_non_empty_out_and_lock(
         self,

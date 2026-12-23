@@ -240,9 +240,11 @@ jobs:
           node --test load/scale_probes/probe.test.mjs
       - name: Scale real Locust FastHttpUser client test against pinned requirements
         run: |
-          python3 -m venv /tmp/scale-locust-venv
-          /tmp/scale-locust-venv/bin/pip install --no-cache-dir -r load/scale_runner/requirements.txt
-          /tmp/scale-locust-venv/bin/python -m unittest load/locustfiles/real_locust_client_test.py -v
+          venv_dir="$(mktemp -d)"
+          trap 'rm -rf "$venv_dir"' EXIT
+          python3 -m venv "$venv_dir"
+          "$venv_dir/bin/pip" install --no-cache-dir -r load/scale_runner/requirements.txt
+          "$venv_dir/bin/python" -m unittest load/locustfiles/real_locust_client_test.py -v
 
   changes:
     needs: queue-pool

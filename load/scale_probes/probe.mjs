@@ -409,6 +409,49 @@ export function buildInitObserverScript(sessionSeed) {
   };
 }
 
+export async function installBrowserGuards(context) {
+  await context.route("**/*", async (route) => {
+    const req = route.request();
+    const url = req.url();
+    if (!isAllowedBrowserUrl(url)) {
+      return route.abort("blockedbyclient");
+    }
+    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+      return route.continue();
+    }
+    let response;
+    try {
+      response = await route.fetch({ maxRedirects: 0 });
+    } catch {
+      return route.abort("failed");
+    }
+    const status = response.status();
+    if (status >= 300 && status < 400) {
+      const headers = response.headers();
+      const location = headers.location || headers.Location;
+      if (location) {
+        let resolved;
+        try {
+          resolved = new URL(location, url).href;
+        } catch {
+          return route.abort("blockedbyclient");
+        }
+        if (!isAllowedBrowserUrl(resolved)) {
+          return route.abort("blockedbyclient");
+        }
+      }
+    }
+    return route.fulfill({ response });
+  });
+  await context.routeWebSocket("**/*", (ws) => {
+    if (!isAllowedBrowserUrl(ws.url())) {
+      ws.close();
+      return;
+    }
+    ws.connectToServer();
+  });
+}
+
 async function createPlaywrightDriver({
   baseUrl,
   routeSpec,
@@ -427,24 +470,9 @@ async function createPlaywrightDriver({
     contextOptions.storageState = storageStatePath;
   }
   const context = await browser.newContext(contextOptions);
-  await context.route("**/*", async (route) => {
-    const req = route.request();
-    if (!isAllowedBrowserUrl(req.url())) {
-      return route.abort("blockedbyclient");
-    }
-    const prior = req.redirectedFrom();
-    if (prior && !isAllowedBrowserUrl(prior.url())) {
-      return route.abort("blockedbyclient");
-    }
-    return route.continue();
-  });
+  await installBrowserGuards(context);
   await context.addInitScript(buildInitObserverScript(sessionSeed), sessionSeed);
   const page = await context.newPage();
-  page.on("websocket", (ws) => {
-    if (!isAllowedBrowserUrl(ws.url())) {
-      page.close().catch(() => {});
-    }
-  });
 
   const fullUrl = `${validateTargetUrl(baseUrl)}${routeSpec.route}`;
   const readySelectors = routeSpec.ready_selectors || ["main"];

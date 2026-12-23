@@ -32,7 +32,12 @@ from simulate.services.harness_versioning.locked_versions import (  # noqa: E402
     MIN_TEST_TASKS,
     TaskSplit,
 )
-from simulate.services.rl_sessions import ready_suites, release_roster  # noqa: E402
+from simulate.services.rl_sessions import (  # noqa: E402
+    Playable,
+    _staged_archives,
+    ready_suites,
+    release_roster,
+)
 from tracer.services.simulation_investigation import (  # noqa: E402
     debug_failures_refusal,
 )
@@ -40,17 +45,64 @@ from tracer.services.simulation_investigation import (  # noqa: E402
 pytestmark = pytest.mark.django_db
 
 
-def _seed(tmp_path: pathlib.Path, journey: str, *, num_orgs: int = 1) -> dict:
+class _FakeMinioResponse:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def read(self) -> bytes:
+        return self._data
+
+    def close(self) -> None:
+        return None
+
+    def release_conn(self) -> None:
+        return None
+
+
+class _FakeMinioClient:
+    def __init__(self, store: dict[tuple[str, str], bytes]) -> None:
+        self.store = store
+
+    def bucket_exists(self, _bucket_name: str) -> bool:
+        return True
+
+    def put_object(
+        self,
+        bucket_name: str,
+        object_name: str,
+        data: object,
+        length: int,
+        **_kw: object,
+    ) -> None:
+        raw = data.read(length) if hasattr(data, "read") else bytes(data)  # type: ignore[arg-type]
+        self.store[(bucket_name, object_name)] = raw
+
+    def get_object(self, bucket_name: str, object_name: str) -> _FakeMinioResponse:
+        key = (bucket_name, object_name)
+        if key not in self.store:
+            raise KeyError(f"missing object {key}")
+        return _FakeMinioResponse(self.store[key])
+
+
+def _seed(
+    tmp_path: pathlib.Path,
+    journey: str,
+    *,
+    num_orgs: int = 1,
+    storage_store: dict[tuple[str, str], bytes] | None = None,
+) -> dict:
     manifest_out = tmp_path / f"{journey}-manifest.json"
     storage_out = tmp_path / f"{journey}-storage.json"
+    fake_client = _FakeMinioClient(storage_store if storage_store is not None else {})
     with (
         mock.patch.object(seed_adapter, "_bootstrap_django", return_value=None),
-        mock.patch.object(
-            seed_adapter,
-            "_upload_harness_source",
-            side_effect=lambda org_id, src_id, _data: seed_adapter.source_object_key(
-                org_id, src_id
-            ),
+        mock.patch(
+            "tfc.utils.storage_client.get_storage_client",
+            return_value=fake_client,
+        ),
+        mock.patch(
+            "simulate.services.hosted_harness_gateway.get_storage_client",
+            return_value=fake_client,
         ),
     ):
         manifest = seed_adapter.seed_all(
@@ -104,8 +156,10 @@ def test_seed_all_creates_valid_agent_j3_dataset_j4_debug_and_j7_rl_release(
     )
     assert debug_failures_refusal(execution) is None
 
-    # J7: ready_suites yields scale_rl_env@scale_v1 with >=MIN_TEST_TASKS test tasks and >=1 train task.
-    j7_manifest = _seed(tmp_path, "j7", num_orgs=1)
+    # J7: ready_suites yields scale_rl_env@scale_v1 with >=MIN_TEST_TASKS test tasks,
+    # >=1 train task, harness-releases/ private keys, and stageable MinIO archives.
+    storage_store: dict[tuple[str, str], bytes] = {}
+    j7_manifest = _seed(tmp_path, "j7", num_orgs=1, storage_store=storage_store)
     j7_org = j7_manifest["orgs"][0]
     assert j7_org["rl_env_name"] == seed_adapter.SCALE_RL_DEPLOYMENT
     matched_suites = list(
@@ -115,7 +169,19 @@ def test_seed_all_creates_valid_agent_j3_dataset_j4_debug_and_j7_rl_release(
         )
     )
     assert len(matched_suites) == 1
-    roster = release_roster(matched_suites[0])
+    suite_rel = matched_suites[0]
+    assert suite_rel.environment.object_key.startswith(
+        "harness-releases/system/environment/"
+    )
+    assert suite_rel.object_key.startswith("harness-releases/system/suite/")
+    with mock.patch(
+        "simulate.services.harness_releases.get_storage_client",
+        return_value=_FakeMinioClient(storage_store),
+    ):
+        staged = _staged_archives(Playable.of_release(suite_rel))
+    assert len(staged) == 2
+    assert all(len(body) > 0 for _, _, body in staged)
+    roster = release_roster(suite_rel)
     train_tasks = [k for k, split in roster.items() if split == TaskSplit.TRAIN]
     test_tasks = [k for k, split in roster.items() if split == TaskSplit.TEST]
     assert len(test_tasks) >= MIN_TEST_TASKS

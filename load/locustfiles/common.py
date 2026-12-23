@@ -13,6 +13,7 @@ import os
 import pathlib
 import random
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -191,6 +192,8 @@ def validate_target_url(url: str) -> str:
         raise UnsafeTargetError(f"target URL scheme must be http or https: {url!r}")
     if parsed.username is not None or parsed.password is not None:
         raise UnsafeTargetError("target URL must not contain embedded credentials")
+    if parsed.query or parsed.fragment:
+        raise UnsafeTargetError("target URL must not contain query string or fragment")
     try:
         _ = parsed.port
     except ValueError as exc:
@@ -207,13 +210,49 @@ def validate_target_url(url: str) -> str:
 DEFAULT_BACKEND_URL = "http://backend"
 SCALE_MARKER_PATH = "/e2e/scale-marker/"
 GATEWAY_MARKER_MODEL = "scale-stack-marker"
+_MAX_MARKER_RESPONSE_BYTES = 65_536
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every HTTP redirect so marker probes never follow 3xx off-target."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> None:
+        raise urllib.error.HTTPError(
+            req.full_url, code, f"refused redirect ({code})", headers, fp
+        )
+
+
+_SAFE_MARKER_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    _NoRedirectHandler(),
+)
+
+
+def safe_marker_urlopen(req: urllib.request.Request, *, timeout: float = 5.0) -> Any:
+    """Open marker URLs without following redirects or honoring ambient proxy env vars."""
+    return _SAFE_MARKER_OPENER.open(req, timeout=timeout)
+
+
+def _read_bounded(resp: Any, limit: int = _MAX_MARKER_RESPONSE_BYTES) -> Any:
+    try:
+        return resp.read(limit)
+    except TypeError:
+        return resp.read()
 
 
 def verify_scale_stack_marker(
     target_url: str,
     *,
     timeout: float = 5.0,
-    opener: Callable[..., Any] = urllib.request.urlopen,
+    opener: Callable[..., Any] = safe_marker_urlopen,
 ) -> None:
     """Confirm ``target_url`` is the isolated scale stack before sending traffic."""
     safe_base = validate_target_url(target_url)
@@ -224,7 +263,7 @@ def verify_scale_stack_marker(
             status = getattr(resp, "status", None)
             if status is None:
                 status = resp.getcode()
-            raw = resp.read()
+            raw = _read_bounded(resp)
     except (OSError, urllib.error.URLError) as exc:
         raise UnsafeTargetError(
             f"refusing unverified target {safe_base!r}: scale marker check failed ({type(exc).__name__})"
@@ -254,7 +293,7 @@ def verify_scale_gateway_marker(
     *,
     headers: Mapping[str, str] | None = None,
     timeout: float = 5.0,
-    opener: Callable[..., Any] = urllib.request.urlopen,
+    opener: Callable[..., Any] = safe_marker_urlopen,
 ) -> None:
     """Confirm ``gateway_url`` serves the isolated scale gateway marker model."""
     safe_base = validate_target_url(gateway_url)
@@ -266,7 +305,7 @@ def verify_scale_gateway_marker(
             status = getattr(resp, "status", None)
             if status is None:
                 status = resp.getcode()
-            raw = resp.read()
+            raw = _read_bounded(resp)
     except (OSError, urllib.error.URLError) as exc:
         raise UnsafeTargetError(
             f"refusing unverified gateway {safe_base!r}: scale gateway marker check failed ({type(exc).__name__})"
@@ -1078,18 +1117,22 @@ class JourneyRuntime:
         self.require_marker = False
         self._marker_verified_for: str | None = None
         self._gateway_marker_verified_for: set[str] = set()
-        self.marker_opener: Callable[..., Any] = urllib.request.urlopen
-        self._stop_checks: list[Callable[[], None]] = []
+        self.marker_opener: Callable[..., Any] = safe_marker_urlopen
+        self._stop_checks: list[Callable[[], str | None]] = []
 
-    def register_stop_check(self, fn: Callable[[], None]) -> None:
+    def register_stop_check(self, fn: Callable[[], str | None]) -> None:
         with self._lock:
             self._stop_checks.append(fn)
 
-    def run_stop_checks(self) -> None:
+    def run_stop_checks(self) -> list[str]:
         with self._lock:
             checks = list(self._stop_checks)
+        failures: list[str] = []
         for fn in checks:
-            fn()
+            reason = fn()
+            if isinstance(reason, str) and reason.strip():
+                failures.append(reason.strip())
+        return failures
 
     def ensure_target_verified(self, target_url: str) -> None:
         safe_base = validate_target_url(target_url)
@@ -1154,7 +1197,15 @@ class JourneyRuntime:
             )
 
         def _on_test_stop(environment: Any, **_kwargs: Any) -> None:
-            self.run_stop_checks()
+            failures = self.run_stop_checks()
+            if failures:
+                print(
+                    f"scale_locust mandatory stop check failed ({self.journey}): {', '.join(failures)}",
+                    file=sys.stderr,
+                )
+                if environment is not None:
+                    environment.process_exit_code = 1
+                return
             load_out = os.getenv("SCALE_LOAD_OUT")
             handoff_out = os.getenv("SCALE_HANDOFF_OUT")
             if load_out:

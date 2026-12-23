@@ -43,7 +43,7 @@ def _note_j7_ready_episode() -> None:
         _j7_ready_episodes += 1
 
 
-def _require_j7_ready_episode() -> None:
+def _require_j7_ready_episode() -> str | None:
     if ready_j7_episodes() == 0:
         runtime.collector.record_request(
             name="j7_ready_episode_required",
@@ -52,6 +52,8 @@ def _require_j7_ready_episode() -> None:
             failure_kind="other",
             phase="hold",
         )
+        return "j7_ready_episode_required"
+    return None
 
 
 runtime.register_stop_check(_require_j7_ready_episode)
@@ -187,7 +189,8 @@ class RlTrainerSessionUser(common.ScaleUserBase):
                 )
                 return
 
-            _note_j7_ready_episode()
+            if self.runtime.collector.current_phase() == "hold":
+                _note_j7_ready_episode()
 
             steps = int(os.getenv("SCALE_J7_EPISODE_STEPS", "5"))
             for step in range(steps):

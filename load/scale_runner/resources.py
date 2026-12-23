@@ -502,7 +502,7 @@ class ResourceSampler:
             )
         return samples
 
-    def sample_once(self) -> None:
+    def sample_once(self, *, include_logs: bool = False) -> None:
         containers = self._sample_containers()
         vmstat_text = _read_text_optional(self._proc_root / "vmstat")
         meminfo_text = _read_text_optional(self._proc_root / "meminfo")
@@ -556,22 +556,30 @@ class ResourceSampler:
                 self.host_reads_failed += 1
 
         pool_waits: int | None = None
-        log_targets = [
-            c for c in (self.backend_container, self.pgbouncer_container) if c
-        ]
-        if log_targets:
-            total_waits = 0
-            saw_logs = False
-            for container in log_targets:
-                rc, logs_out = self._run(
-                    ["docker", "logs", "--since", self._run_start_utc, "--", container],
-                    10.0,
-                )
-                if rc == 0:
-                    saw_logs = True
-                    total_waits += count_pool_wait_timeouts(logs_out)
-            if saw_logs:
-                pool_waits = total_waits
+        if include_logs:
+            log_targets = [
+                c for c in (self.backend_container, self.pgbouncer_container) if c
+            ]
+            if log_targets:
+                total_waits = 0
+                saw_logs = False
+                for container in log_targets:
+                    rc, logs_out = self._run(
+                        [
+                            "docker",
+                            "logs",
+                            "--since",
+                            self._run_start_utc,
+                            "--",
+                            container,
+                        ],
+                        30.0,
+                    )
+                    if rc == 0:
+                        saw_logs = True
+                        total_waits += count_pool_wait_timeouts(logs_out)
+                if saw_logs:
+                    pool_waits = total_waits
 
         self.tracker.record_sample(
             timestamp=self._clock(),
@@ -596,7 +604,7 @@ class ResourceSampler:
         def _loop() -> None:
             while not self._stop_event.is_set():
                 try:
-                    self.sample_once()
+                    self.sample_once(include_logs=False)
                 except Exception as exc:  # noqa: BLE001
                     print(
                         f"scale_resources warning: sample failed: {exc}",
@@ -617,7 +625,7 @@ class ResourceSampler:
             self._thread.join(timeout=15.0 if final_sample else 2.0)
             self._thread = None
         if final_sample:
-            self.sample_once()
+            self.sample_once(include_logs=True)
             doc = self.tracker.to_resources_dict()
             if require_reads:
                 with self._reads_lock:

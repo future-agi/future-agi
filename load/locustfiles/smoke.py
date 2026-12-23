@@ -58,7 +58,7 @@ def _claim_single_sandbox_launch() -> bool:
         return True
 
 
-def _require_smoke_completed_job() -> None:
+def _require_smoke_completed_job() -> str | None:
     if not smoke_sandbox_completed():
         runtime.collector.record_request(
             name="smoke_completed_job_required",
@@ -67,6 +67,8 @@ def _require_smoke_completed_job() -> None:
             failure_kind="other",
             phase="hold",
         )
+        return "smoke_completed_job_required"
+    return None
 
 
 runtime.register_stop_check(_require_smoke_completed_job)

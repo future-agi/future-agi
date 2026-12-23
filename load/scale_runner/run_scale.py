@@ -22,6 +22,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -245,11 +246,38 @@ def _write_json_atomic(path: pathlib.Path, payload: Mapping[str, Any]) -> None:
     tmp.replace(path)
 
 
+def _write_ephemeral_tokens_file(work_dir: pathlib.Path) -> pathlib.Path:
+    """Write per-run ephemeral admin/pepper tokens outside git with mode 0600."""
+    tokens_path = work_dir / "tokens.env"
+    gw_token = f"scale-gw-{secrets.token_hex(16)}"
+    pepper = f"scale-pep-{secrets.token_hex(16)}"
+    col_token = f"scale-col-{secrets.token_hex(16)}"
+    content = (
+        f"AGENTCC_ADMIN_TOKEN={gw_token}\n"
+        f"AGENTCC_CONTROL_PLANE_TOKEN={gw_token}\n"
+        f"FI_API_SECRET_PEPPER={pepper}\n"
+        f"FI_COLLECTOR_ADMIN_TOKEN={col_token}\n"
+    )
+    fd = os.open(tokens_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    os.chmod(tokens_path, 0o600)
+    return tokens_path
+
+
 def build_compose_base_argv(
     *,
     repo_root: pathlib.Path,
     compose_project: str,
     env_file: str = DEFAULT_ENV_FILE,
+    tokens_file: pathlib.Path | None = None,
 ) -> list[str]:
     """Build ``docker compose`` base argv pinned strictly to ``scale.env``."""
     if not _SAFE_PROJECT_RE.fullmatch(compose_project):
@@ -275,6 +303,8 @@ def build_compose_base_argv(
         "--env-file",
         str(repo_root / env_path),
     ]
+    if tokens_file is not None:
+        argv.extend(["--env-file", str(tokens_file)])
     for rel in COMPOSE_FILES:
         argv.extend(["-f", str(repo_root / rel)])
     return argv
@@ -705,7 +735,7 @@ class ScaleRunner:
                 images[role] = img_res.stdout.strip().splitlines()[0].strip()
         return images
 
-    def _validate_preconditions(self) -> None:
+    def _validate_preconditions(self) -> PhaseSchedule:
         if self.config.journey not in JOURNEYS:
             raise RunnerRefusedError(f"unknown journey: {self.config.journey!r}")
         if os.environ.get("DOCKER_HOST", "").strip():
@@ -742,6 +772,10 @@ class ScaleRunner:
                 validate_target_url(url)
             except UnsafeTargetError as exc:
                 raise RunnerRefusedError(f"{label}: {exc}") from exc
+        try:
+            return PhaseSchedule.from_env(self.config.journey)
+        except ValueError as exc:
+            raise RunnerRefusedError(f"invalid phase schedule: {exc}") from exc
 
     def _install_signal_handlers(self) -> dict[int, Any]:
         previous: dict[int, Any] = {}
@@ -961,32 +995,16 @@ class ScaleRunner:
 
     def run(self) -> int:
         try:
-            self._validate_preconditions()
+            schedule = self._validate_preconditions()
             self._acquire_exclusive_lock()
-            self._check_existing_project_containers()
         except RunnerRefusedError as exc:
             self._release_exclusive_lock()
             print(f"scale_runner refused: {exc}", file=sys.stderr)
             return EXIT_RUNNER_ERROR
 
-        schedule = PhaseSchedule.from_env(self.config.journey)
         out_dir = self.config.out_dir
-        out_dir.mkdir(parents=True, exist_ok=True)
-        work_tmp = tempfile.TemporaryDirectory(prefix="scale-runner-")
-        work_root = pathlib.Path(work_tmp.name)
-        os.chmod(work_root, 0o700)
-        is_root = hasattr(os, "getuid") and os.getuid() == 0
-        probe_needs_root_bridge = is_root and not self.config.skip_probes
-        work_dir = work_root / "work"
-        work_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(work_dir, 0o755 if probe_needs_root_bridge else 0o700)
-        probe_out_dir = out_dir
-        if probe_needs_root_bridge:
-            probe_out_dir = work_root / "probe-out"
-            probe_out_dir.mkdir(parents=True, exist_ok=True)
-            os.chmod(probe_out_dir, 0o1777)
-
-        prev_signals = self._install_signal_handlers()
+        work_tmp: tempfile.TemporaryDirectory[str] | None = None
+        prev_signals: dict[int, Any] = {}
         stack_started = False
         sampler: Any = None
         hold_timer_stop = threading.Event()
@@ -999,6 +1017,30 @@ class ScaleRunner:
         teardown_ok = True
 
         try:
+            self._check_existing_project_containers()
+            out_dir.mkdir(parents=True, exist_ok=True)
+            work_tmp = tempfile.TemporaryDirectory(prefix="scale-runner-")
+            work_root = pathlib.Path(work_tmp.name)
+            os.chmod(work_root, 0o700)
+            is_root = hasattr(os, "getuid") and os.getuid() == 0
+            probe_needs_root_bridge = is_root and not self.config.skip_probes
+            work_dir = work_root / "work"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(work_dir, 0o755 if probe_needs_root_bridge else 0o700)
+            tokens_file = _write_ephemeral_tokens_file(work_root)
+            self.compose_base = build_compose_base_argv(
+                repo_root=self.config.repo_root,
+                compose_project=self.compose_project,
+                env_file=self.config.env_file,
+                tokens_file=tokens_file,
+            )
+            probe_out_dir = out_dir
+            if probe_needs_root_bridge:
+                probe_out_dir = work_root / "probe-out"
+                probe_out_dir.mkdir(parents=True, exist_ok=True)
+                os.chmod(probe_out_dir, 0o1777)
+
+            prev_signals = self._install_signal_handlers()
             self._check_preempted()
             stack_started = True
             up_res = self.exec_fn(
@@ -1128,7 +1170,20 @@ class ScaleRunner:
             if hold_end_timer is not None:
                 hold_end_timer.cancel()
             if probe_thread is not None:
+                if locust_res.returncode != 0 and not self.config.skip_probes:
+                    self.exec_fn(
+                        ["docker", "rm", "-f", self.probe_container], timeout=15.0
+                    )
                 probe_thread.join(timeout=60.0)
+                if probe_thread.is_alive():
+                    if not self.config.skip_probes:
+                        self.exec_fn(
+                            ["docker", "rm", "-f", self.probe_container], timeout=15.0
+                        )
+                    probe_errors.append(
+                        "probe container exceeded post-locust join timeout and was removed"
+                    )
+                    probe_thread.join(timeout=15.0)
                 probe_thread = None
             if hold_end_timer is not None:
                 hold_end_timer.cancel()
@@ -1154,7 +1209,8 @@ class ScaleRunner:
                 diag_dir = out_dir / "diagnostics"
                 diag_dir.mkdir(parents=True, exist_ok=True)
                 (diag_dir / "probe-warning.txt").write_text(
-                    "\n".join(probe_errors) + "\n", encoding="utf-8"
+                    redact_diagnostics_text("\n".join(probe_errors)) + "\n",
+                    encoding="utf-8",
                 )
 
             if locust_res.returncode != 0:
@@ -1208,15 +1264,16 @@ class ScaleRunner:
                 timeout=420.0,
             )
 
-            resources_payload = sampler.stop()
-            sampler = None
-            if not resources_payload.get("containers"):
-                raise RunnerRefusedError(
-                    "resource sampler captured zero containers; refusing unmeasured run"
+            try:
+                resources_payload = sampler.stop(
+                    require_reads=(drain_res.returncode == 0)
                 )
-            _write_json_atomic(out_dir / "resources.json", resources_payload)
-
+            except TypeError:
+                resources_payload = sampler.stop()
+            sampler = None
             if drain_res.returncode == EXIT_DRAIN_ERROR:
+                if resources_payload.get("containers"):
+                    _write_json_atomic(out_dir / "resources.json", resources_payload)
                 diag_reason = f"drain adapter exited 5: {drain_res.stderr.strip()}"
                 print(
                     drain_res.stderr.strip() or "drain adapter failed", file=sys.stderr
@@ -1224,10 +1281,17 @@ class ScaleRunner:
                 exit_code = EXIT_DRAIN_ERROR
                 return exit_code
             if drain_res.returncode != 0:
+                if resources_payload.get("containers"):
+                    _write_json_atomic(out_dir / "resources.json", resources_payload)
                 diag_reason = f"drain exited {drain_res.returncode}"
                 print(drain_res.stderr.strip() or diag_reason, file=sys.stderr)
                 exit_code = EXIT_RUNNER_ERROR
                 return exit_code
+            if not resources_payload.get("containers"):
+                raise RunnerRefusedError(
+                    "resource sampler captured zero containers; refusing unmeasured run"
+                )
+            _write_json_atomic(out_dir / "resources.json", resources_payload)
 
             needs_diag, drain_diag_reason = _needs_diagnostics_from_drain(
                 drain_out_path
@@ -1294,9 +1358,11 @@ class ScaleRunner:
                 teardown_ok = self._teardown_stack()
             if probe_thread is not None:
                 probe_thread.join(timeout=5.0)
-            work_tmp.cleanup()
+            if work_tmp is not None:
+                work_tmp.cleanup()
             self._release_exclusive_lock()
-            self._restore_signal_handlers(prev_signals)
+            if prev_signals:
+                self._restore_signal_handlers(prev_signals)
             self._in_teardown = False
         if not teardown_ok and exit_code == EXIT_OK:
             diag_dir = out_dir / "diagnostics"

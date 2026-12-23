@@ -25,10 +25,6 @@ from locust.env import Environment
 from load.locustfiles import common, j6_gateway_and_tracer
 
 
-class _RealLocustSmokeUser(common.ScaleUserBase):
-    runtime = common.JourneyRuntime("j5")
-
-
 class TestRealLocustFastHttpClient(unittest.TestCase):
     def setUp(self) -> None:
         self.canary_hits = 0
@@ -242,6 +238,43 @@ class TestRealLocustFastHttpClient(unittest.TestCase):
             self.assertRaises(common.UnsafeTargetError),
         ):
             user.chat_completion()
+
+    def test_marker_probes_refuse_302_redirects_without_following(self) -> None:
+        redirect_hits = 0
+        target_url = self.target_url
+
+        class _RedirectingHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                nonlocal redirect_hits
+                redirect_hits += 1
+                self.send_response(302)
+                self.send_header("Location", f"{target_url}{self.path}")
+                self.end_headers()
+
+            def log_message(self, _fmt: str, *_args: Any) -> None:
+                return
+
+        redir_srv = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), _RedirectingHandler
+        )
+        redir_thread = threading.Thread(target=redir_srv.serve_forever, daemon=True)
+        redir_thread.start()
+        try:
+            redir_url = f"http://127.0.0.1:{redir_srv.server_address[1]}"
+            before_target_reqs = len(self.target_requests)
+            with self.assertRaises(common.UnsafeTargetError):
+                common.verify_scale_stack_marker(redir_url)
+            with self.assertRaises(common.UnsafeTargetError):
+                common.verify_scale_gateway_marker(redir_url)
+            self.assertEqual(redirect_hits, 2)
+            self.assertEqual(
+                len(self.target_requests),
+                before_target_reqs,
+                "marker probes must never follow 302 redirects to target_url",
+            )
+        finally:
+            redir_srv.shutdown()
+            redir_srv.server_close()
 
 
 if __name__ == "__main__":

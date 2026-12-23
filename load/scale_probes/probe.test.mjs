@@ -335,7 +335,7 @@ test("verifyScaleStackTarget validates frontend /config.js VITE_HOST_API and bac
   );
 });
 
-test("browser guard covers http, https, ws, wss, redirects, and blocks service workers", () => {
+test("browser guard covers http, https, ws, wss, redirects, and blocks service workers", async () => {
   for (const ok of [
     "http://frontend:8080/dashboard",
     "http://backend/accounts/workspace/list/",
@@ -358,11 +358,92 @@ test("browser guard covers http, https, ws, wss, redirects, and blocks service w
     assert.equal(isAllowedBrowserUrl(bad), false, bad);
   }
 
-  const probeSrc = readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), "probe.mjs"),
-    "utf8",
+  const { installBrowserGuards } = await import("./probe.mjs");
+  const routeHandlers = [];
+  const wsHandlers = [];
+  const fakeContext = {
+    async route(pattern, handler) {
+      routeHandlers.push({ pattern, handler });
+    },
+    async routeWebSocket(pattern, handler) {
+      wsHandlers.push({ pattern, handler });
+    },
+  };
+  await installBrowserGuards(fakeContext);
+  assert.equal(routeHandlers.length, 1);
+  assert.equal(wsHandlers.length, 1);
+
+  const runHttpRoute = async (url, { status = 200, location = null } = {}) => {
+    const actions = [];
+    const fakeResp = {
+      status: () => status,
+      headers: () => (location ? { location } : {}),
+    };
+    await routeHandlers[0].handler({
+      request: () => ({ url: () => url }),
+      async fetch(opts) {
+        actions.push(["fetch", opts]);
+        return fakeResp;
+      },
+      async fulfill(opts) {
+        actions.push(["fulfill", opts.response === fakeResp]);
+      },
+      async continue() {
+        actions.push(["continue"]);
+      },
+      async abort(reason) {
+        actions.push(["abort", reason]);
+      },
+    });
+    return actions;
+  };
+
+  // Safe HTTP URL -> fetched with maxRedirects:0 and fulfilled.
+  assert.deepEqual(await runHttpRoute("http://frontend:8080/dashboard"), [
+    ["fetch", { maxRedirects: 0 }],
+    ["fulfill", true],
+  ]);
+  // Unsafe direct URL -> aborted before fetch.
+  assert.deepEqual(await runHttpRoute("https://app.futureagi.com/api"), [
+    ["abort", "blockedbyclient"],
+  ]);
+  // Safe URL 302-redirecting to external host -> aborted before following.
+  assert.deepEqual(
+    await runHttpRoute("http://frontend:8080/go", {
+      status: 302,
+      location: "https://app.futureagi.com/login",
+    }),
+    [
+      ["fetch", { maxRedirects: 0 }],
+      ["abort", "blockedbyclient"],
+    ],
   );
-  assert.match(probeSrc, /serviceWorkers:\s*"block"/);
-  assert.match(probeSrc, /redirectedFrom\(\)/);
-  assert.match(probeSrc, /page\.on\("websocket"/);
+  // Safe URL 302-redirecting to same local host -> fulfilled.
+  assert.deepEqual(
+    await runHttpRoute("http://frontend:8080/go", {
+      status: 302,
+      location: "/dashboard",
+    }),
+    [
+      ["fetch", { maxRedirects: 0 }],
+      ["fulfill", true],
+    ],
+  );
+
+  // Pre-connect WebSocket guard: safe connects, unsafe closes without closing page.
+  const safeWsEvents = [];
+  wsHandlers[0].handler({
+    url: () => "ws://frontend:8080/ws",
+    connectToServer: () => safeWsEvents.push("connect"),
+    close: () => safeWsEvents.push("close"),
+  });
+  assert.deepEqual(safeWsEvents, ["connect"]);
+
+  const badWsEvents = [];
+  wsHandlers[0].handler({
+    url: () => "wss://app.futureagi.com/ws",
+    connectToServer: () => badWsEvents.push("connect"),
+    close: () => badWsEvents.push("close"),
+  });
+  assert.deepEqual(badWsEvents, ["close"]);
 });
