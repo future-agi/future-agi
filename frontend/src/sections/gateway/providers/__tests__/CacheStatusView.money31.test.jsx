@@ -44,10 +44,26 @@ describe("MONEY31 r2 cache exact savings", () => {
     },
   );
 
-  it("shows the exact rational estimate rather than rounding a repeating decimal", () => {
+  it("rounds an average to one amount and keeps its exact sum in the title", () => {
     expect(
       savings({ total_cost: "0.1", total_requests: 4, cache_hits: 1 }),
-    ).toBe("Est. savings$0.10 / 3");
+    ).toBe("Est. savings\u2248\u00a0$0.03");
+    expect(
+      screen.getByTitle(
+        "1 cache hit \u00d7 $0.10 total cost / 3 requests that called a model",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["0.29", "$0.15"],
+    ["0.0036", "$0.0018"],
+    ["0.000002", "$0.000001"],
+    ["2469.12", "$1,234.56"],
+  ])("never rounds the average of a cost of %s to nothing", (cost, shown) => {
+    expect(
+      savings({ total_cost: cost, total_requests: 3, cache_hits: 1 }),
+    ).toBe(`Est. savings\u2248\u00a0${shown}`);
   });
 
   it.each([null, undefined, "", NaN, "unpriced"])(
@@ -111,14 +127,14 @@ describe("MONEY31 r2 cache exact savings", () => {
     ).toBe("Est. savings—");
   });
 
-  it("preserves the exact rational lower bound for partially unpriced requests", () => {
+  it("rounds the lower bound for partially unpriced requests down", () => {
     expect(
       savings({
         total_cost: { value: "0.1", unpriced_requests: 1 },
         total_requests: 4,
         cache_hits: 1,
       }),
-    ).toBe("Est. savings≥ $0.10 / 3");
+    ).toBe("Est. savings\u2265\u00a0$0.03");
   });
 
   it("keeps a partial unpriced zero bound unknown without a denominator", () => {
