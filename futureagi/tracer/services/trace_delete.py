@@ -43,6 +43,10 @@ DEFAULT_MAX_DELETE_SPANS = 50_000
 # DeleteUnavailable (503), or, on the recount after a give-up, every id failed.
 LIVE_SPAN_READ_CAP_MS = 5_000
 
+# Traces of a deleted session whose eval results go in one transaction, which
+# holds the project: as many as a public thread delete takes at a time.
+_RESULTS_TRACES = 1000
+
 SOURCE_PUBLIC_API = "public_api"
 SOURCE_OBSERVE_UI = "observe_ui"
 
@@ -191,6 +195,92 @@ def _still_live(project, ch_ids) -> set[str]:
         return set(ch_ids)
 
 
+def _hold_project(project_id) -> None:
+    """Take the project for the caller's transaction, before anything it
+    removes, as every removal does."""
+    from tracer.models.project import Project
+
+    list(
+        Project._base_manager.using("default")
+        .select_for_update(no_key=True)
+        .filter(pk=project_id)
+        .values_list("pk", flat=True)
+    )
+
+
+def _sweep_results(project_id, of: Q, *, cutoff: datetime | None) -> None:
+    """Soft-delete the eval results ``of`` deleted traces or sessions.
+
+    The caller holds the project and has ended the Ask runs that read them.
+    An id is client-chosen, so only what the project's own eval tasks stored
+    is matched. ``cutoff`` is as in ``_retire_ch_only_dependents``.
+    """
+    from tracer.models.eval_task import EvalTask
+    from tracer.models.observation_span import EvalLogger
+    from tracer.services.analysis_retention import _uuids
+    from tracer.services.eval_tasks.entries import soft_delete_eval_results
+
+    # Of the project's tasks, those with one of these results, deleted ones
+    # too: an Ask run ended by an earlier delete, or earlier in this one, still
+    # has its results on what is deleted only now.
+    results = EvalLogger.no_workspace_objects.filter(of)
+    stored_by = results.order_by().values_list("eval_task_id", flat=True)
+    tasks = EvalTask._base_manager.filter(
+        project_id=project_id, id__in=_uuids(stored_by.distinct())
+    )
+    task_ids = [str(pk) for pk in tasks.values_list("id", flat=True)]
+    results = results.filter(eval_task_id__in=task_ids)
+    if cutoff is not None:
+        # However new, what a run that has ended stored is of the old spans.
+        # Only a task that goes on, or one made since, can have read the
+        # trace sent again.
+        ended = tasks.filter(deleted=True, created_at__lte=cutoff)
+        ended_ids = [str(pk) for pk in ended.values_list("id", flat=True)]
+        results = results.filter(
+            Q(created_at__lte=cutoff) | Q(eval_task_id__in=ended_ids)
+        )
+    soft_delete_eval_results(results)
+
+
+def _sweep_results_alone(project_id, of: Q, *, cutoff: datetime) -> None:
+    """``_sweep_results`` in a transaction of its own."""
+    with transaction.atomic():
+        _hold_project(project_id)
+        _sweep_results(project_id, of, cutoff=cutoff)
+
+
+@primary_required
+def retire_results_of_sessions(project_id, session_ids) -> None:
+    """Soft-delete the eval results of sessions the app deleted that have no
+    Postgres row, and of their traces, once no span of theirs is live
+    (``span_writer.tombstone_session_spans``), as the Postgres session delete
+    does in its own transaction.
+
+    The delete has fenced the project and ended the Ask runs that read them,
+    so nothing is fenced again and the work begun since goes on. The traces
+    are read back from their tombstones: a job that stopped after writing some
+    of them finds those traces again when it is retried. Every failure raises.
+    """
+    from tracer.services.analysis_retention import _uuids, equivalent_session_ids
+
+    ids = _uuids(equivalent_session_ids(session_ids))
+    of_sessions = Q(trace_session_id__in=ids)
+    _sweep_results_alone(project_id, of_sessions, cutoff=timezone.now())
+    page: list[str] = []
+    while True:
+        # Before the read: a trace sent again since can be scored again, and
+        # keeps that result.
+        cutoff = timezone.now()
+        page = collector_tombstones.deleted_traces_of_sessions(
+            project_id, ids, after=page[-1] if page else "", limit=_RESULTS_TRACES
+        )
+        if page:
+            of_traces = Q(trace_id__in=_uuids(page))
+            _sweep_results_alone(project_id, of_traces, cutoff=cutoff)
+        if len(page) < _RESULTS_TRACES:
+            return
+
+
 @primary_required
 def _retire_ch_only_dependents(
     project, ch_ids: list[str], *, cutoff=None, span_ids=()
@@ -225,49 +315,20 @@ def _retire_ch_only_dependents(
     whole cascade run again rather than lose it.
     """
     from model_hub.models.score import Score
-    from tracer.models.eval_task import EvalTask
-    from tracer.models.observation_span import EvalLogger
-    from tracer.models.project import Project
     from tracer.models.trace_annotation import TraceAnnotation
-    from tracer.services.analysis_retention import _uuids, retire_analysis_sources
-    from tracer.services.eval_tasks.entries import soft_delete_eval_results
+    from tracer.services.analysis_retention import retire_analysis_sources
     from tracer.tasks.trace_delete_cascade import retire_ch_only_session_copies_task
 
     now = timezone.now()
     until = {"created_at__lte": cutoff} if cutoff is not None else {}
     span_ids = list(span_ids)
     with transaction.atomic():
-        # The project first, as every removal takes it.
-        list(
-            Project._base_manager.using("default")
-            .select_for_update(no_key=True)
-            .filter(pk=project.id)
-            .values_list("pk", flat=True)
-        )
+        _hold_project(project.id)
         # The Ask runs end before their results are swept, as in the Postgres
         # delete: a result being stored is waited for and swept with the rest,
         # and none is stored after it.
         retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
-        # Of the project's tasks, those with a result on these traces, deleted
-        # ones too: an Ask run ended by an earlier delete, or earlier in this
-        # one, still has its results on the traces deleted only now.
-        results = EvalLogger.no_workspace_objects.filter(trace_id__in=ch_ids)
-        stored_by = results.order_by().values_list("eval_task_id", flat=True)
-        tasks = EvalTask._base_manager.filter(
-            project_id=project.id, id__in=_uuids(stored_by.distinct())
-        )
-        task_ids = [str(pk) for pk in tasks.values_list("id", flat=True)]
-        results = results.filter(eval_task_id__in=task_ids)
-        if cutoff is not None:
-            # However new, what a run that has ended stored is of the old spans.
-            # Only a task that goes on, or one made since, can have read the
-            # trace sent again.
-            ended = tasks.filter(deleted=True, created_at__lte=cutoff)
-            ended_ids = [str(pk) for pk in ended.values_list("id", flat=True)]
-            results = results.filter(
-                Q(created_at__lte=cutoff) | Q(eval_task_id__in=ended_ids)
-            )
-        soft_delete_eval_results(results)
+        _sweep_results(project.id, Q(trace_id__in=ch_ids), cutoff=cutoff)
         # updated_at moves too, so the public scores listing by update time
         # sees the delete.
         Score.no_workspace_objects.filter(
@@ -557,7 +618,6 @@ def _over_cap(found, missing, ch_counts: dict[str, int], cap: int) -> bool:
 def _delete_traces(
     project, trace_ids: list[str], *, actor, source: str, api_key=None
 ) -> tuple[list[str], list[str]]:
-    from tracer.models.project import Project
     from tracer.services.analysis_retention import read_session_aliases
     from tracer.views.trace import _soft_delete_trace_tree
 
@@ -592,12 +652,7 @@ def _delete_traces(
             raise DeleteTooLarge
         with transaction.atomic():
             # The project before its traces, as every other removal takes them.
-            list(
-                Project._base_manager.using("default")
-                .select_for_update(no_key=True)
-                .filter(pk=project.id)
-                .values_list("pk", flat=True)
-            )
+            _hold_project(project.id)
             traces = list(
                 rows.select_for_update(of=("self",))
                 .order_by("pk")

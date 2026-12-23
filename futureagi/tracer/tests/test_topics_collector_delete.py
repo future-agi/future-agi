@@ -39,9 +39,9 @@ from tracer.services import analysis_retention, trace_delete
 from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.v2 import collector_tombstones
 from tracer.services.topics import store, sweep, transcript
-from tracer.tasks import trace_delete_cascade
-from tracer.tests._ch_seed import seed_ch_spans
-from tracer.tests._topics import live, switch_on
+from tracer.tasks import span_tombstones, trace_delete_cascade
+from tracer.tests._ch_seed import seed_ch_spans, seed_ch_trace_sessions
+from tracer.tests._topics import elsewhere, live, switch_on
 from tracer.tests.test_analysis_retention import instant, report
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -61,31 +61,29 @@ def topics_on(_keep_service_state, settings, monkeypatch):
     return settings
 
 
-def _trace(project, session_id, *, minutes_ago=30) -> str:
-    """One collector trace of the session: a root span in ClickHouse only."""
+def _trace(project, session_id, *, minutes_ago=30, **fields) -> str:
+    """One collector trace of the session: a root span in ClickHouse only,
+    with these ``fields``."""
     at = timezone.now() - timedelta(minutes=minutes_ago)
-    trace_id = str(uuid.uuid4())
-    seed_ch_spans(
-        [
-            SimpleNamespace(
-                id=uuid.uuid4().hex[:16],
-                trace_id=trace_id,
-                project_id=project.id,
-                project=project,
-                trace_session_id=session_id,
-                parent_span_id=None,
-                name="chat",
-                observation_type="agent",
-                start_time=at,
-                end_time=at + timedelta(seconds=1),
-                created_at=at,
-                updated_at=at,
-                input="Where is my money?",
-                output="On its way.",
-            )
-        ]
-    )
-    return trace_id
+    span = {
+        "id": uuid.uuid4().hex[:16],
+        "trace_id": str(uuid.uuid4()),
+        "project_id": project.id,
+        "project": project,
+        "trace_session_id": session_id,
+        "parent_span_id": None,
+        "name": "chat",
+        "observation_type": "agent",
+        "start_time": at,
+        "end_time": at + timedelta(seconds=1),
+        "created_at": at,
+        "updated_at": at,
+        "input": "Where is my money?",
+        "output": "On its way.",
+        **fields,
+    }
+    seed_ch_spans([SimpleNamespace(**span)])
+    return str(span["trace_id"])
 
 
 def _asked(project, unit, row_id, session_id) -> EvalTask:
@@ -857,3 +855,165 @@ def test_a_traces_sessions_are_found_before_and_after_its_delete(observe_project
     assert sessions() == [session_id]
     assert collector_tombstones.session_ids_of_traces(uuid.uuid4(), trace_ids) == []
     assert collector_tombstones.session_ids_of_traces(observe_project.id, []) == []
+
+
+def test_a_sessions_deleted_traces_are_those_with_no_live_span(observe_project):
+    session_id, moved_to = str(uuid.uuid4()), str(uuid.uuid4())
+    gone = sorted(_trace(observe_project, session_id) for _ in range(3))
+    span = {"id": uuid.uuid4().hex[:16], "start_time": timezone.now()}
+    moved = _trace(observe_project, session_id, **span)
+    _trace(observe_project, moved_to, trace_id=moved, **span)
+    sent_again = _trace(observe_project, session_id)
+    _trace(observe_project, session_id)
+
+    def deleted(of, project_id=observe_project.id, **page):
+        return collector_tombstones.deleted_traces_of_sessions(
+            project_id, [of], **{"limit": 10, **page}
+        )
+
+    assert deleted(session_id) == deleted(moved_to) == []
+    project_id = observe_project.id
+    collector_tombstones.tombstone_spans(project_id, [*gone, sent_again], limit=10)
+    _trace(observe_project, session_id, trace_id=sent_again)
+
+    assert deleted(session_id) == gone
+    assert deleted(session_id, limit=2) == gone[:2]
+    assert deleted(session_id, limit=2, after=gone[1]) == gone[2:]
+    assert deleted(session_id, uuid.uuid4()) == []
+    # A span that moved is part of the session it is in now.
+    assert deleted(moved_to) == []
+    collector_tombstones.tombstone_spans(project_id, [moved], limit=10)
+    assert deleted(moved_to) == [moved]
+    assert deleted(session_id) == gone
+
+
+# ─── Eval results of a session deleted whole ─────────────────────────────────
+def _scored(task, config, *, trace_id=None, session_id=None) -> EvalLogger:
+    """What the task stored of a trace, or of a session as a whole."""
+    if session_id:
+        on = {"trace_session_id": session_id, "target_type": EvalTargetType.SESSION}
+    else:
+        on = {
+            "trace_id": trace_id,
+            "observation_span_id": uuid.uuid4().hex[:16],
+            "target_type": EvalTargetType.TRACE,
+        }
+    return EvalLogger.objects.create(
+        custom_eval_config=config,
+        output_float=0.2,
+        eval_explanation="The refund never arrived",
+        eval_task_id=str(task.id),
+        **on,
+    )
+
+
+def _task(project, unit) -> EvalTask:
+    """An eval task that is no Ask run: a delete does not end it."""
+    return EvalTask.objects.create(
+        project=project,
+        name="Answers",
+        filters={},
+        sampling_rate=100,
+        run_type=RunType.CONTINUOUS,
+        row_type=unit,
+        status=EvalTaskStatus.RUNNING,
+    )
+
+
+def _asked_of(project, unit) -> EvalTask:
+    """An Ask run that ended before the delete, for another reason."""
+    task = _asked(project, unit, str(uuid.uuid4()), str(uuid.uuid4()))
+    analysis_retention._retire_instant_task(
+        task.id, organization_id=project.organization_id
+    )
+    return task
+
+
+@pytest.fixture
+def delete_in_app(
+    observe_project, auth_client, monkeypatch, django_capture_on_commit_callbacks
+):
+    """Delete a session no Postgres row knows in the app. Returns the job it
+    queued for its spans, a call that runs it once as the worker does."""
+    task = span_tombstones.tombstone_session_spans_task
+    queued = []
+    monkeypatch.setattr(task, "apply_async", lambda args, **_: queued.append(args))
+
+    def run(session_id):
+        row = SimpleNamespace(project_id=observe_project.id, id=session_id, name="s")
+        seed_ch_trace_sessions([row])
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.delete(f"/tracer/trace-session/{session_id}/")
+        assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
+        (args,) = queued
+        return lambda: task._original_func(*args)
+
+    return run
+
+
+@pytest.mark.parametrize("stored_by", [_task, _asked_of], ids=["eval-task", "ask-run"])
+def test_a_session_deleted_in_the_app_leaves_no_result_on_it_or_on_its_traces(
+    observe_project,
+    organization,
+    user,
+    custom_eval_config,
+    delete_in_app,
+    monkeypatch,
+    stored_by,
+):
+    """The job that takes its spans takes what was scored of them, however
+    many pages of traces there are, and nothing of another session or of a
+    project that uses the same ids. It ends no work begun since the delete."""
+    monkeypatch.setattr(trace_delete, "_RESULTS_TRACES", 2)
+    session_id, other_id = str(uuid.uuid4()), str(uuid.uuid4())
+    trace_ids = [_trace(observe_project, session_id) for _ in range(5)]
+    other_trace = _trace(observe_project, other_id)
+    of_traces, of_sessions = (
+        stored_by(observe_project, unit) for unit in ("traces", "sessions")
+    )
+    foreign = _task(elsewhere(organization, user), "traces")
+
+    def scored(task, **on):
+        return _scored(task, custom_eval_config, **on)
+
+    results = [scored(of_traces, trace_id=trace_id) for trace_id in trace_ids]
+    results.append(scored(of_sessions, session_id=session_id))
+    others = [
+        scored(of_traces, trace_id=other_trace),
+        scored(of_sessions, session_id=other_id),
+        scored(foreign, trace_id=trace_ids[0]),
+        scored(foreign, session_id=session_id),
+    ]
+
+    job = delete_in_app(session_id)
+    fenced = _generation(observe_project)
+    job()
+
+    assert _gone(results) == {True}
+    assert _gone(others) == {False}
+    assert _generation(observe_project) == fenced
+
+
+@pytest.mark.parametrize("step", ["live_span_counts", "deleted_traces_of_sessions"])
+def test_a_session_job_that_stops_after_its_tombstones_is_finished_by_its_retry(
+    observe_project, custom_eval_config, delete_in_app, monkeypatch, step
+):
+    """The traces are no longer part of the session once their spans are
+    tombstones, so the retry finds them by those."""
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    task = _task(observe_project, "traces")
+    result = _scored(task, custom_eval_config, trace_id=trace_id)
+    job = delete_in_app(session_id)
+
+    with (
+        _down(monkeypatch, collector_tombstones, step),
+        pytest.raises((ConnectionError, RuntimeError)),
+    ):
+        job()
+    live_now = collector_tombstones.live_span_counts(observe_project.id, [trace_id])
+    assert live_now == {}
+    assert _gone([result]) == {False}
+
+    job()
+    assert _gone([result]) == {True}

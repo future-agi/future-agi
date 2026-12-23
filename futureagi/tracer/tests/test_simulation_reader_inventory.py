@@ -2253,6 +2253,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "one project the delete took from Project.no_workspace_objects"
             ),
         ),
+        "deleted_traces_of_sessions": filed(
+            PROJECT_SET,
+            why=(
+                "trace ids, and nothing else, of deleted sessions in the one project "
+                "the session delete took from Project.no_workspace_objects"
+            ),
+        ),
         "every_span_deleted": filed(
             PROJECT_SET,
             why=(

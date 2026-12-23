@@ -17,13 +17,18 @@ def tombstone_trace_spans_task(project_id: str, trace_ids: list[str]):
 
 @temporal_activity(max_retries=5, retry_delay=60, time_limit=3600, queue="tasks_s")
 def tombstone_session_spans_task(project_id: str, session_ids: list[str]):
-    """Tombstone every live ClickHouse span of the traces in deleted sessions.
+    """Tombstone every live ClickHouse span of the traces in deleted sessions,
+    then remove the eval results stored on the sessions and on those traces.
 
     Queued after commit by ``span_writer.retire_session_spans_on_commit``
     (the CH-only session delete). The session's membership is read here, in
     ClickHouse, not on the request. A failure raises, so the activity is
-    retried; a retry is idempotent (tombstoned traces are no longer members).
+    retried; a retry is idempotent (tombstoned traces are no longer members,
+    and the results are looked for again from the start).
     """
     from tracer.services.clickhouse.v2 import span_writer
+    from tracer.services.trace_delete import retire_results_of_sessions
 
-    return span_writer.tombstone_session_spans(project_id, session_ids)
+    written = span_writer.tombstone_session_spans(project_id, session_ids)
+    retire_results_of_sessions(project_id, session_ids)
+    return written

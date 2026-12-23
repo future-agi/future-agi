@@ -1447,8 +1447,11 @@ def test_a_session_tombstone_task_that_cannot_be_queued_is_logged(
 
 def _session_pages(monkeypatch, groups, pages, closed=None):
     """Fake the remap read and the membership pages of the session task.
-    Each reader the task closes is appended to ``closed`` when it is given."""
+    Each reader the task closes is appended to ``closed`` when it is given.
+    The task's last step, on eval results in Postgres, is left out: see
+    test_topics_collector_delete."""
     import tracer.services.clickhouse.v2 as v2
+    from tracer.services import trace_delete
     from tracer.services.public_query import session_traces
 
     reads: list[tuple] = []
@@ -1479,6 +1482,7 @@ def _session_pages(monkeypatch, groups, pages, closed=None):
 
     monkeypatch.setattr(session_traces, "clickhouse_session_trace_ids", read)
     monkeypatch.setattr(span_writer, "tombstone_trace_spans", tombstone)
+    monkeypatch.setattr(trace_delete, "retire_results_of_sessions", lambda *args: None)
     return reads, tombstoned
 
 

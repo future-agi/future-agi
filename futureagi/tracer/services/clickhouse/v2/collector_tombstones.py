@@ -136,6 +136,60 @@ def session_ids_of_traces(project_id, trace_ids) -> list[str]:
     return sorted(str(row["session_id"]) for row in rows)
 
 
+def deleted_traces_of_sessions(
+    project_id, session_ids, *, after: str = "", limit: int
+) -> list[str]:
+    """Up to ``limit`` ids, in order from ``after``, of the project's traces
+    that were part of these sessions and hold no live span any more.
+
+    A tombstone is a copy of its span, so the answer keeps naming a trace
+    whose delete got no further than its tombstones. A trace with any live
+    span is left out: it was sent again, or it is part of another session.
+    A span belongs to the session its newest version carries.
+    """
+    ids = _ids(session_ids)
+    if not ids:
+        return []
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            f"""
+        SELECT trace_id
+        FROM (
+            SELECT trace_id,
+                   argMax(tuple(is_deleted, trace_session_id), _version) AS latest
+            FROM spans
+            PREWHERE project_id = %(project_id)s
+            WHERE trace_id > %(after)s
+              AND trace_id IN (
+                SELECT DISTINCT trace_id
+                FROM spans
+                PREWHERE project_id = %(project_id)s
+                WHERE trace_session_id IN %(session_ids)s
+              )
+            GROUP BY {_LIVE_IDENTITY}
+        )
+        GROUP BY trace_id
+        HAVING countIf(latest.1 = 0) = 0
+           AND countIf(latest.2 IN %(session_ids)s) > 0
+        ORDER BY trace_id
+        LIMIT %(limit)s
+        """,
+            {
+                "project_id": str(project_id),
+                "session_ids": ids,
+                "after": str(after),
+                "limit": int(limit),
+            },
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    return [str(row["trace_id"]) for row in rows]
+
+
 def every_span_deleted(project_id, *, trace_ids=(), session_ids=()) -> bool:
     """Whether ClickHouse holds spans of these traces, or of these sessions,
     and each one is deleted.
