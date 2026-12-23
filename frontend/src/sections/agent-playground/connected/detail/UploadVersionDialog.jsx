@@ -1,11 +1,20 @@
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import { useSnackbar } from "notistack";
-import { Stack, Typography } from "@mui/material";
+import { Alert, Stack, Typography } from "@mui/material";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useChangeVersion } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import FolderUploadField from "src/sections/agent-playground/connect/FolderUploadField";
+
+const isUnchanged = (data) =>
+  Boolean(data?.up_to_date || data?.created === false);
+
+const versionLabel = (version) =>
+  version?.version_name_display ||
+  (version?.version_number != null
+    ? `v${version.version_number}`
+    : "the current version");
 
 /**
  * A new version of an uploaded agent from a folder: the folder is uploaded as
@@ -18,26 +27,31 @@ export default function UploadVersionDialog({ agent, open, onClose, onMade }) {
   const [folder, setFolder] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [archiveId, setArchiveId] = useState(null);
+  const [unchangedLabel, setUnchangedLabel] = useState(null);
   const next = `v${(agent.versionCount || 0) + 1}`;
 
-  const submit = () =>
+  const submit = () => {
+    setUnchangedLabel(null);
     change.mutate(
       { kind: "upload", archive_artifact_id: archiveId },
       {
         onSuccess: (data) => {
+          const label = versionLabel(data?.version);
+          if (isUnchanged(data)) {
+            setUnchangedLabel(label);
+            return;
+          }
           onClose();
-          if (!data.up_to_date) onMade?.(data.version.id);
-          const label = data.version.version_name_display;
+          if (data?.version?.id) onMade?.(data.version.id);
           enqueueSnackbar(
-            data.up_to_date
-              ? `${label} already has this code`
-              : `${label} created from the upload; it is being read`,
-            { variant: data.up_to_date ? "info" : "success" },
+            `${label} created from the upload; it is being read`,
+            { variant: "success" },
           );
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
       },
     );
+  };
 
   const busy = uploading || change.isPending;
   return (
@@ -47,7 +61,8 @@ export default function UploadVersionDialog({ agent, open, onClose, onMade }) {
       isLoading={busy}
       title={`Add version ${next}`}
       actionBtnTitle={`Save as ${next}`}
-      isValid={!!archiveId}
+      cancelBtnTitle={unchangedLabel ? "Close" : "Cancel"}
+      isValid={!!archiveId && !unchangedLabel}
       onSubmit={submit}
       modalWidth="560px"
     >
@@ -62,14 +77,23 @@ export default function UploadVersionDialog({ agent, open, onClose, onMade }) {
           onUploaded={(uploaded) => {
             setFolder(uploaded);
             setArchiveId(uploaded.sourceId);
+            setUnchangedLabel(null);
           }}
           onUploading={(on) => {
             setUploading(on);
-            if (on) setArchiveId(null);
+            if (on) {
+              setArchiveId(null);
+              setUnchangedLabel(null);
+            }
           }}
           disabled={change.isPending}
           testId="upload-version-dropzone"
         />
+        {unchangedLabel && (
+          <Alert severity="info" data-testid="upload-version-unchanged">
+            {`No code changes detected; ${unchangedLabel} already has this code, so no new version was created. Choose a different folder or ZIP to save ${next}.`}
+          </Alert>
+        )}
       </Stack>
     </ModalWrapper>
   );

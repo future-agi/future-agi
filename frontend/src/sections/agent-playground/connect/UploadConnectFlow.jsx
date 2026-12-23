@@ -64,7 +64,7 @@ import { UPLOAD_SOURCE } from "./connectSources";
 import { ACTION_SX } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
-import { ZIP_KIND, kindOf } from "./uploadKind";
+import { ZIP_KIND, kindOf, stripArchiveExtension } from "./uploadKind";
 import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
 import {
   PROJECT_KEPT_ON_RECONNECT,
@@ -74,7 +74,8 @@ import {
 
 const WHOLE_UPLOAD = "Connect the uploaded folder anyway";
 
-const defaultName = (picked, folder) => folder?.name || picked?.name || "";
+const defaultName = (picked, folder) =>
+  stripArchiveExtension(folder?.name) || picked?.name || "";
 
 const NO_REQUIRED = { key: "", names: [] };
 const NO_FEEDBACK = { key: "", missing: [], missingFiles: [], rejected: [] };
@@ -253,7 +254,7 @@ export default function UploadConnectFlow({
     picked,
     manual,
     onPick: setPicked,
-    settledScanId: draft.scanId || null,
+    settledScanId: draft.picked || draft.manual ? draft.scanId || null : null,
   });
 
   const envNames = manual ? [] : picked?.envNames || [];
