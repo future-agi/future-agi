@@ -2524,6 +2524,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
         "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.usage_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.usage_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.activity_by_trace_ids": filed(
             BY_ID_ALONE,
             why=(
@@ -2631,6 +2633,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "dedup wrapper of the span reads that name their trace or span ids; "
                 "the caller supplies the where clause"
+            ),
+        ),
+        "_span_usage_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of usage_by_session_ids and usage_by_trace_ids: what "
+                "the sessions or traces they are given cost; the caller supplies "
+                "the spans it reads, and the project only narrows them"
             ),
         ),
         "_export_select_sql": filed(
@@ -3961,6 +3971,9 @@ SCOPE_IDS = {
 BY_ID_WITHOUT_AN_ID = {
     "tracer.services.clickhouse.v2.span_reader:_dedup_sql": (
         "wraps reads that name their ids in the where clause the caller passes"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_span_usage_sql": (
+        "sums the spans of the session or trace ids its two callers name"
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
