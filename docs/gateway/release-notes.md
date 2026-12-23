@@ -232,11 +232,16 @@ For `zdr` and `data_collection: deny` on your own keys, mark the provider as
   the model both names serve now: $0.70 per million input tokens, $0.07 for
   cached ones and $2.10 for output. A host with no price of its own for these
   names follows them. If your host serves an older Large model under one, set
-  its price in `model_database.overrides` under `<provider>/mistral-large`:
-  `pricing.input_per_token`, `pricing.output_per_token` and
-  `pricing.cached_input_per_token`, in USD per token. That key changes the
-  price of that provider only. The trace collector's bundled price for
-  `mistral/mistral-large-latest` changes too.
+  its price in `model_database.overrides`, with one key for each name that the
+  host serves: `<provider>/mistral-large`, `<provider>/mistral-large-latest`.
+  A key changes that provider only. Give it `pricing` in USD per token
+  (`input_per_token`, `output_per_token`, `cached_input_per_token`) and
+  `capabilities` (`function_calling`, `vision`, `response_schema`). With the
+  price alone, a request for `<provider>/mistral-large` with tools, an image
+  or a JSON schema gets a 400. Full example:
+  <https://docs.futureagi.com/docs/command-center/features/cost-tracking#custom-model-pricing>.
+  The trace collector's bundled price for `mistral/mistral-large-latest`
+  changes too.
 - A refresh of the managed providers' models keeps the daily price list, and
   the daily fetch and a config reload keep the managed models. Each dropped
   the other's before.
