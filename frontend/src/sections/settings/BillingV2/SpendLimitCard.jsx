@@ -12,9 +12,9 @@ import {
 import { enqueueSnackbar } from "notistack";
 import LoadFailedState from "src/components/load-failed-state";
 import Section from "src/components/section";
-import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
-import axios, { endpoints } from "src/utils/axios";
+import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
 
 const SPEND_LIMIT_ENDPOINT = () => getBillingV2Endpoint("spendLimit");
@@ -49,7 +49,7 @@ export default function SpendLimitCard() {
   const { canEdit } = useGatewayAdmin();
   const { data: billingPackage } = useQuery({
     queryKey: ["deployment-info"],
-    queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
+    queryFn: () => axios.get(getBillingV2Endpoint("deploymentInfo")),
     select: (res) => res?.data?.result,
     staleTime: Infinity,
   });
