@@ -65,7 +65,7 @@ describe("Batch jobs: what they are, and when submission is off", () => {
     expect(screen.getByText("10 MiB")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Batch submission from the console is not available yet; you can still open a job by its ID.",
+        "Batch submission from the console is not available yet. Batches sent with the API are not listed here; open one by its ID above.",
       ),
     ).toBeInTheDocument();
     await user.type(
