@@ -42,8 +42,10 @@ def test_retention_activity_skips_when_dependency_is_unavailable(
         dependency=_RETENTION_MODULE,
         reason="retention_dependency_unavailable",
         detail=(
-            "Retention deletion did not run; builds without the optional "
-            "retention package never delete expired data."
+            "Trace and plan-window retention deletion did not run: this build has "
+            "no optional retention package. Other daily jobs apply the retention "
+            "windows an organization chose for eval results, simulation recordings "
+            "and gateway logs."
         ),
     )
 

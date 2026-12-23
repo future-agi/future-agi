@@ -3,7 +3,9 @@ Tests for the spend-summary endpoint used by the gateway to seed
 budget counters on startup.
 """
 
+from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -11,7 +13,9 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import AgentccAPIKey, AgentccOrgConfig, AgentccRequestLog
+from agentcc.services.deployment_grants import spend_of
+from agentcc.services.retention import purge_expired_request_logs
 
 ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
@@ -244,8 +248,6 @@ class TestSpendSummary:
         self, admin_client, organization, workspace, db
     ):
         """Logs outside the current period are not counted."""
-        from datetime import timedelta
-
         old_time = timezone.now() - timedelta(days=60)
         AgentccRequestLog.objects.create(
             organization=organization,
@@ -260,6 +262,68 @@ class TestSpendSummary:
         response = admin_client.get("/agentcc/spend-summary/?period=daily")
         data = response.json()
         assert data["result"]["orgs"] == {}
+
+    def test_expired_log_still_counts_and_a_resent_duplicate_does_not(
+        self, admin_client, organization, workspace, now
+    ):
+        """Retention takes a log off the log pages, not its cost out of a budget,
+        whichever job marked it. A request stored twice by a resend counts once,
+        before its kept row expires and after."""
+        started_at = now - timedelta(days=40)
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            privacy={"retention": {"request_log_days": 7}},
+        )
+
+        def store(request_id, **fields):
+            return AgentccRequestLog.objects.create(
+                organization=organization,
+                workspace=workspace,
+                request_id=request_id,
+                api_key_id="key-1",
+                model="gpt-4o",
+                cost=Decimal("7.50"),
+                started_at=started_at,
+                status_code=200,
+                **fields,
+            )
+
+        store("req-resent")
+        store("req-resent", deleted=True, deleted_at=now)
+        # Marked as the retention job of ee.cloud marks a log: deleted and
+        # deleted_at only.
+        marked_elsewhere = store("req-marked-elsewhere")
+        AgentccRequestLog.objects.filter(pk=marked_elsewhere.pk).update(
+            deleted=True, deleted_at=now
+        )
+
+        def spend():
+            response = admin_client.get("/agentcc/spend-summary/?period=total")
+            org_data = response.json()["result"]["orgs"][str(organization.id)]
+            assert org_data["per_model"] == {
+                "gpt-4o": pytest.approx(org_data["total_spend"])
+            }
+            return org_data["total_spend"]
+
+        assert spend() == pytest.approx(15.00)
+
+        result = purge_expired_request_logs(now=now)
+
+        assert result == {str(organization.id): {"request_logs": 1}}
+        assert not AgentccRequestLog.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+        assert spend() == pytest.approx(15.00)
+
+        grant = SimpleNamespace(
+            pk="grant-1",
+            organization_id=organization.id,
+            api_key=SimpleNamespace(gateway_key_id="key-1"),
+            created_at=started_at,
+        )
+        assert spend_of([grant]) == {"grant-1": (15_000_000, 2)}
 
     def test_console_user_receives_only_own_org_spend(
         self, auth_client, db, organization
@@ -834,8 +898,6 @@ class TestSpendSummaryScoping:
     def test_cross_org_and_unverified_scope_refusals(
         self, organization, workspace, now
     ):
-        from types import SimpleNamespace
-
         from rest_framework.test import APIRequestFactory
 
         from accounts.models import Organization

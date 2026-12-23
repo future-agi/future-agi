@@ -146,8 +146,15 @@ export default function RetentionChangeDialog({
   const logModeChanged =
     isGatewayLogs && effectiveSelectedLogMode !== currentLogMode;
   const hasChanges = daysChanged || logModeChanged;
-  const isShortening = effectiveSelectedDays < currentDays;
-  const isExtending = effectiveSelectedDays > currentDays;
+  // The first window an organization chooses can expire data that is kept today,
+  // even when it is longer than the plan's days shown here. The server knows.
+  const serverAsksToConfirm =
+    daysChanged &&
+    preview?.retention?.requires_confirmation === true &&
+    finiteNumber(preview.retention.days) === effectiveSelectedDays;
+  const isShortening =
+    effectiveSelectedDays < currentDays || serverAsksToConfirm;
+  const isExtending = effectiveSelectedDays > currentDays && !isShortening;
   const confirmRequired = isShortening;
   const confirmValid = !confirmRequired || confirmText.trim() === "CONFIRM";
   const selectedLogOption = logStorageOptions.find(
@@ -743,17 +750,21 @@ export default function RetentionChangeDialog({
                 <Typography typography="s2" mt={0.25}>
                   {row?.label || "Data"} older than {selectedDays} days will be
                   deleted on {deletionDate}. You can cancel during the 7-day
-                  grace window; after that, deletion cannot be undone.
+                  grace window; after that, you cannot restore it here.
                 </Typography>
               </Alert>
               <TextField
                 size="small"
-                label="Type CONFIRM to shorten retention"
+                label={
+                  selectedDays < currentDays
+                    ? "Type CONFIRM to shorten retention"
+                    : "Type CONFIRM to set this window"
+                }
                 value={confirmText}
                 onChange={(e) => setConfirmText(e.target.value)}
                 disabled={busy}
                 placeholder="CONFIRM"
-                helperText="Shortening a retention window schedules permanent deletion after 7 days."
+                helperText="Data older than the new window expires after 7 days."
                 inputProps={{ "data-testid": "retention-confirm-input" }}
                 fullWidth
               />

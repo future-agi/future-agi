@@ -2,7 +2,15 @@
 
 Combines each organization's saved Data Retention policy (`gateway_logs`) with
 its gateway privacy TTL (`AgentccOrgConfig.privacy.retention.request_log_days`),
-applying the stricter window whenever both are configured.
+applying the stricter window whenever both are configured. This job expires no
+log of an organization that chose neither: a window that comes from its billing
+plan counts only while `ee.usage` says plan windows are enforced. On Cloud the
+separate `retention-soft-delete` job of `ee.cloud` applies plan windows to the
+same rows whatever that says.
+
+Expired rows are marked deleted, never removed. They leave the log pages, but
+what they cost stays in the sums a budget is checked against, whichever job
+marked them (`spend_request_logs`).
 """
 
 from __future__ import annotations
@@ -13,7 +21,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 logger = structlog.get_logger(__name__)
@@ -49,15 +57,18 @@ def extract_privacy_request_log_days(privacy: Any) -> int | None:
 
 
 def _policy_row_effective_days(row: Any, *, now: datetime) -> int | None:
-    pending_days = getattr(row, "pending_days", None)
-    pending_effective_at = getattr(row, "pending_effective_at", None)
-    if (
-        pending_days is not None
-        and pending_effective_at is not None
-        and pending_effective_at <= now
-    ):
-        return _positive_int(pending_days)
-    return _positive_int(getattr(row, "retention_days", None))
+    """The window the org chose on a saved policy row, or None if it chose none."""
+    from ee.usage.services.retention_policy import chosen_window_days
+
+    return chosen_window_days(row, now)
+
+
+def _plan_windows_enforced() -> bool:
+    try:
+        from ee.usage.services.retention_policy import plan_windows_enforced
+    except ImportError:
+        return False
+    return plan_windows_enforced()
 
 
 def resolve_org_gateway_log_policy_days(
@@ -66,20 +77,26 @@ def resolve_org_gateway_log_policy_days(
     now: datetime | None = None,
     policy_row: Any = None,
 ) -> int | None:
-    """Return the organization's saved ``gateway_logs`` retention policy window in days."""
-    current_time = now or timezone.now()
-    try:
-        from ee.usage.services.retention_policy import get_effective_retention_days
+    """Return the organization's saved ``gateway_logs`` retention window in days.
 
-        effective = _positive_int(
-            get_effective_retention_days(str(org_id), "gateway_logs")
-        )
-        if effective is not None:
-            return effective
-    except Exception:  # noqa: BLE001 - optional ee.usage policy lookup
-        logger.debug(
-            "gateway_log_effective_retention_lookup_skipped", org_id=str(org_id)
-        )
+    Exactly as saved; while plan windows are enforced, clamped to the plan (or
+    the contract's window when nothing is saved). A failed plan lookup leaves the
+    saved window as it is.
+    """
+    current_time = now or timezone.now()
+    if _plan_windows_enforced():
+        try:
+            from ee.usage.services.retention_policy import get_effective_retention_days
+
+            effective = _positive_int(
+                get_effective_retention_days(str(org_id), "gateway_logs", strict=True)
+            )
+            if effective is not None:
+                return effective
+        except Exception:  # noqa: BLE001 - optional ee.usage policy lookup
+            logger.debug(
+                "gateway_log_effective_retention_lookup_skipped", org_id=str(org_id)
+            )
 
     if policy_row is not None:
         return _policy_row_effective_days(policy_row, now=current_time)
@@ -95,7 +112,7 @@ def resolve_org_gateway_log_policy_days(
             data_type="gateway_logs",
             deleted=False,
         )
-        .only("retention_days", "pending_days", "pending_effective_at")
+        .only("data_type", "retention_days", "pending_days", "pending_effective_at")
         .first()
     )
     if row is None:
@@ -132,9 +149,10 @@ def resolve_org_gateway_log_retention_days(
 ) -> int | None:
     """Return the effective gateway request-log retention window in days.
 
-    The stricter (shorter) of the organization retention policy (``gateway_logs``),
-    Cloud ``PlanEntitlement`` (``retention_gateway_logs_days``), and
-    ``AgentccOrgConfig.privacy.retention.request_log_days`` wins.
+    The stricter (shorter) of the organization retention policy (``gateway_logs``)
+    and ``AgentccOrgConfig.privacy.retention.request_log_days`` wins. The plan's
+    window (``retention_gateway_logs_days``) competes only while plan windows are
+    enforced. None: nothing expires.
     """
     privacy_days = extract_privacy_request_log_days(privacy)
     org_policy_days = resolve_org_gateway_log_policy_days(
@@ -151,31 +169,72 @@ def resolve_org_gateway_log_retention_days(
     return min(candidates) if candidates else None
 
 
+def _mark_expired(
+    rows: QuerySet[Any], clock: str, cutoff: datetime, batch_size: int
+) -> int:
+    """Mark the live rows whose ``clock`` is before ``cutoff`` deleted, in batches.
+
+    Each batch resumes at the last ``clock`` value read, so rows marked before are
+    not read again within a run. A marked row is never selected again, so the loop
+    ends and a second run changes nothing.
+    """
+    live = rows.filter(deleted=False)
+    expired = live.filter(**{f"{clock}__lt": cutoff}).order_by(clock)
+    page = expired
+    marked = 0
+    while True:
+        batch = list(page.values_list("pk", clock)[:batch_size])
+        if batch:
+            marked_at = timezone.now()
+            marked += live.filter(pk__in=[pk for pk, _ in batch]).update(
+                deleted=True, deleted_at=marked_at, updated_at=marked_at
+            )
+        if len(batch) < batch_size:
+            return marked
+        page = expired.filter(**{f"{clock}__gte": batch[-1][1]})
+
+
 def _delete_expired_request_logs_for_org(
     org_id: str,
     cutoff: datetime,
     *,
     batch_size: int = _DEFAULT_BATCH_SIZE,
 ) -> int:
+    """Mark the org's request logs before ``cutoff`` deleted; no row is removed."""
     from agentcc.models import AgentccRequestLog
 
-    manager = (
-        getattr(AgentccRequestLog, "no_workspace_objects", None)
-        or AgentccRequestLog.objects
+    logs = AgentccRequestLog._base_manager.filter(organization_id=org_id)
+    return _mark_expired(logs, "started_at", cutoff, batch_size) + _mark_expired(
+        logs.filter(started_at__isnull=True), "created_at", cutoff, batch_size
     )
-    expired_qs = manager.filter(organization_id=org_id).filter(
-        Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
+
+
+def spend_request_logs() -> QuerySet[Any]:
+    """Every org's request logs for a sum of money: live and expired ones.
+
+    An expired log leaves the log pages, whichever job marked it deleted, but
+    what it cost was spent and must not leave a budget that counted it. The other
+    deleted rows are duplicates: the gateway resends a batch it timed out on, and
+    each resend used to be stored. A request's rows share its id and start time.
+    It counts once: by its live row, else by its oldest one.
+    """
+    from agentcc.models import AgentccRequestLog
+
+    rows = AgentccRequestLog._base_manager
+    # The start time lets the (organization, started_at) index find these rows:
+    # the index on request ids covers only live ones.
+    counted_instead = rows.filter(
+        organization_id=OuterRef("organization_id"),
+        request_id=OuterRef("request_id"),
+        started_at=OuterRef("started_at"),
+    ).filter(
+        Q(deleted=False)
+        | Q(created_at__lt=OuterRef("created_at"))
+        | Q(created_at=OuterRef("created_at"), id__lt=OuterRef("id"))
     )
-    deleted_total = 0
-    while True:
-        batch_ids = list(expired_qs.values_list("id", flat=True)[:batch_size])
-        if not batch_ids:
-            break
-        deleted_count, _ = manager.filter(id__in=batch_ids).delete()
-        deleted_total += int(deleted_count)
-        if len(batch_ids) < batch_size:
-            break
-    return deleted_total
+    return rows.filter(
+        Q(deleted=False) | Q(request_id="") | Q(~Exists(counted_instead))
+    )
 
 
 def purge_expired_request_logs(
@@ -183,10 +242,12 @@ def purge_expired_request_logs(
     now: datetime | None = None,
     batch_size: int = _DEFAULT_BATCH_SIZE,
 ) -> dict[str, dict[str, int]]:
-    """Delete gateway request logs past each org's effective retention window.
+    """Mark gateway request logs past each org's retention window deleted.
 
     Considers every organization that has either an ``AgentccOrgConfig`` or an
-    active ``OrganizationRetentionPolicy`` for ``gateway_logs``.
+    active ``OrganizationRetentionPolicy`` for ``gateway_logs``. An organization
+    that chose no window in either loses no log here, unless plan windows are
+    enforced.
     """
     from agentcc.models import AgentccOrgConfig
 
@@ -214,6 +275,7 @@ def purge_expired_request_logs(
             deleted=False,
         ).only(
             "organization_id",
+            "data_type",
             "retention_days",
             "pending_days",
             "pending_effective_at",
@@ -291,11 +353,7 @@ def _stricter_days(first: int | None, second: int | None) -> int | None:
 def _saved_gateway_retention_days(org_id: Any) -> int | None:
     """Return the org's saved OrganizationRetentionPolicy window for gateway_logs, if any."""
     try:
-        from ee.usage.services.retention_policy import get_effective_retention_days
-    except ImportError:
-        return None
-    try:
-        return _days(get_effective_retention_days(str(org_id), "gateway_logs"))
+        return resolve_org_gateway_log_policy_days(str(org_id))
     except Exception:  # noqa: BLE001 - optional ee.usage policy lookup
         return None
 
@@ -303,7 +361,7 @@ def _saved_gateway_retention_days(org_id: Any) -> int | None:
 def purge_expired_request_records(
     *, now: datetime | None = None, batch_size: int = PURGE_BATCH_SIZE
 ) -> dict[str, dict[str, int]]:
-    """Purge expired gateway request records for every org with a retention window.
+    """Mark expired gateway request records deleted for every org with a window.
 
     Continues past an org that errors and raises ``RetentionPurgeError`` at the
     end if any org failed.
@@ -364,63 +422,29 @@ def purge_org_request_records(
     now: datetime | None = None,
     batch_size: int = PURGE_BATCH_SIZE,
 ) -> dict[str, int]:
-    """Purge one organization's expired request logs, outcomes and attempts."""
+    """Mark one org's expired request logs, outcomes and attempts deleted."""
     from agentcc import models as agentcc_models
 
     current_time = now or timezone.now()
     counts = {"logs": 0, "outcomes": 0, "attempts": 0}
-    request_log_model = agentcc_models.AgentccRequestLog
     outcome_model = getattr(agentcc_models, "AgentccRequestOutcome", None)
     attempt_model = getattr(agentcc_models, "AgentccRequestAttempt", None)
 
     if policy.request_log_days is not None:
         cutoff = current_time - timedelta(days=policy.request_log_days)
-        counts["logs"] = _purge(
-            request_log_model,
-            Q(organization=org)
-            & (
-                Q(started_at__lt=cutoff)
-                | Q(started_at__isnull=True, created_at__lt=cutoff)
-            ),
-            batch_size,
+        counts["logs"] = _delete_expired_request_logs_for_org(
+            org.pk, cutoff, batch_size=batch_size
         )
         if outcome_model is not None:
-            counts["outcomes"] = _purge(
-                outcome_model,
-                Q(organization=org, occurred_at__lt=cutoff),
-                batch_size,
+            outcomes = outcome_model._base_manager.filter(organization=org)
+            counts["outcomes"] = _mark_expired(
+                outcomes, "occurred_at", cutoff, batch_size
             )
     if policy.attempt_days is not None and attempt_model is not None:
         cutoff = current_time - timedelta(days=policy.attempt_days)
-        counts["attempts"] = _purge(
-            attempt_model,
-            Q(organization=org, created_at__lt=cutoff),
-            batch_size,
-        )
+        attempts = attempt_model._base_manager.filter(organization=org)
+        counts["attempts"] = _mark_expired(attempts, "created_at", cutoff, batch_size)
     return counts
-
-
-def _purge(model: Any, condition: Q, batch_size: int) -> int:
-    """Delete the rows matching condition, batch_size primary keys at a time.
-
-    The base manager sees soft-deleted rows too, and the default ordering is
-    dropped so each batch is an index range read, not a sort.
-    """
-    deleted = 0
-    rows = model._base_manager.filter(condition).order_by()
-    while True:
-        pks = list(rows.values_list("pk", flat=True)[:batch_size])
-        if not pks:
-            return deleted
-        deleted += _delete_batch(model, pks)
-        if len(pks) < batch_size:
-            return deleted
-
-
-def _delete_batch(model: Any, pks: list[Any]) -> int:
-    """Delete one batch of model rows; returns how many of them went."""
-    _, per_model = model._base_manager.filter(pk__in=pks).only("pk").delete()
-    return int(per_model.get(model._meta.label, 0))
 
 
 _BUDGET_PERIOD_FLOOR_DAYS: dict[str, int | None] = {

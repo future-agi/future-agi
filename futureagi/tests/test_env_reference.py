@@ -396,6 +396,17 @@ def test_trace_retention_keys_are_documented_and_keep_everything() -> None:
     assert dict(env_example()[0]).get("TRACE_RETENTION_DAYS", "0") == "0"
 
 
+def test_plan_retention_windows_setting_is_documented_as_cloud_only() -> None:
+    key = "RETENTION_ENFORCE_PLAN_WINDOWS"
+    assert key in read_keys()
+    [row] = [row for row in env_reference.rows(reference()) if key in row["keys"]]
+    assert row["default"] == "`false`"
+    assert "Only has an effect on Future AGI Cloud" in row["text"]
+    assert "self-hosted install never applies a plan window" in row["text"]
+    # Off does not stop plan expiry on Cloud: another job does that.
+    assert "retention-soft-delete" in row["text"]
+
+
 def test_backend_ci_runs_when_a_file_read_here_changes() -> None:
     """A PR that edits only deploy/env-reference.toml, .env.example, the two
     scripts, a file the reference links to, or bin/dev (which

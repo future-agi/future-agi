@@ -2891,7 +2891,7 @@ call included: 1 to 5), `x-agentcc-retry-delay-ms` (0 to 60,000) and
 request's retries. They can only tighten the org's own retry settings,
 never loosen them. A malformed value gets 400 `invalid_retry_header`.
 
-**N4. Content mode and retention (API only).**
+**N4. Content mode and retention (mostly API only).**
 
 - The content mode decides what the gateway's request log keeps: `full`
   (today's behaviour, and the default), `metadata` (no request or response
@@ -2910,11 +2910,22 @@ never loosen them. A malformed value gets 400 `invalid_retry_header`.
   collector and masks known credential formats. Other sensitive content may still
   be exported. It does not change what reaches the provider or what the response
   cache stores. It is not a zero-data-retention mode.
-- `privacy.retention.request_log_days` and `privacy.retention.attempt_days`
-  (1 to 36,500) set how long request logs, outcomes and attempts are kept. A
-  daily job (`agentcc-log-retention`) deletes older rows. With no value set,
-  rows are kept, as today. Managed-credit ledger entries are never deleted.
-- There is no console page for these settings yet.
+- `privacy.retention.request_log_days` (1 to 36,500) sets how long request logs
+  stay readable. A daily job (`agentcc-log-retention`) marks older logs deleted:
+  they leave the log pages, analytics and exports, and their database rows stay.
+  A saved Data Retention policy for gateway logs does the same, and the shorter
+  of the two wins. What an expired log cost still counts toward a budget.
+- With neither value set, this job expires nothing, on Future AGI Cloud and on a
+  self-hosted install. A window that comes with a billing plan counts for this
+  job only on Future AGI Cloud with `RETENTION_ENFORCE_PLAN_WINDOWS` on, and it
+  is off by default. On Future AGI Cloud a separate daily job marks logs past the
+  plan's window deleted in the same way. Managed-credit ledger entries are never
+  deleted.
+- `privacy.retention.attempt_days` is accepted, but attempts are not stored
+  separately yet, so it has no effect.
+- The console sets `request_log_days` in the gateway's security settings
+  (**Request log retention (days)**). There is no console page for the other
+  settings yet.
 
 **N5. Policy rollouts (API only).** The org config's `routing.rollout`
 sends a percentage of traffic to a candidate routing config, sticky by

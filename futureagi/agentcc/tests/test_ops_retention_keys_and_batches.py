@@ -103,9 +103,12 @@ class TestRetentionOps:
             return_value=None,
         ):
             result = retention.purge_expired_request_records(now=now)
+            again = retention.purge_expired_request_records(now=now)
         assert result[str(organization.pk)]["logs"] == 1
-        assert not AgentccRequestLog._base_manager.filter(pk=old_log.pk).exists()
-        assert AgentccRequestLog._base_manager.filter(pk=fresh_log.pk).exists()
+        assert again[str(organization.pk)]["logs"] == 0
+        # Marked, not removed.
+        assert AgentccRequestLog._base_manager.get(pk=old_log.pk).deleted is True
+        assert AgentccRequestLog._base_manager.get(pk=fresh_log.pk).deleted is False
 
         # Verify per-org failure isolation raises RetentionPurgeError after processing others.
         other_org = Organization.objects.create(name="Retention Other Org")

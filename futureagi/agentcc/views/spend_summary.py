@@ -12,17 +12,14 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
-from agentcc.models import (
-    AgentccAPIKey,
-    AgentccRequestLog,
-    AgentccRequestMetricBucket,
-)
+from agentcc.models import AgentccAPIKey, AgentccRequestMetricBucket
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
     SpendSummaryQuerySerializer,
     SpendSummaryResponseSerializer,
 )
+from agentcc.services.retention import spend_request_logs
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -167,11 +164,7 @@ class SpendSummaryView(APIView):
             period = request.validated_query_data.get("period", "monthly")
             start = _period_start(period)
 
-            logs = AgentccRequestLog.no_workspace_objects.filter(
-                started_at__gte=start,
-                deleted=False,
-                cache_hit=False,
-            )
+            logs = spend_request_logs().filter(started_at__gte=start, cache_hit=False)
             buckets = AgentccRequestMetricBucket.no_workspace_objects.filter(
                 bucket_start__gte=start,
                 deleted=False,

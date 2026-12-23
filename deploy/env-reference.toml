@@ -2521,6 +2521,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "ClickHouse cluster whose replicas `ch_trace_retention` checks for pending mutations and free disk before each delete; the name `ch25_apply_schema --cluster` uses. Leave empty on a single node."
 
     [[part.section.row]]
+    keys = ["RETENTION_ENFORCE_PLAN_WINDOWS"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Only has an effect on Future AGI Cloud: `true` lets two daily jobs, `org-data-retention-enforcement` and `agentcc-log-retention`, also expire eval results and gateway request logs past the window that comes with an organization's plan. A self-hosted install never applies a plan window, whatever this is set to. There, and with `false`, the two jobs act only on a window an organization chose: a saved retention policy, or `privacy.retention.request_log_days` in the gateway's organization config. Expired eval results and request logs are marked deleted and disappear from the product; their database rows stay. Expired simulation recordings are different: `org-data-retention-enforcement` deletes their audio files, and only for a chosen window. On Future AGI Cloud a separate daily job, `retention-soft-delete`, marks data past the plan's window deleted whatever this is set to. Helm: `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["MINIO_ROOT_USER"]
     default = "`futureagi`"
     setups = ["S", "D", "H"]

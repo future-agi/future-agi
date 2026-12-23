@@ -312,17 +312,19 @@ class TestRetentionPolicyUpgradesAndFloors:
             "simulation_recordings": 30,
         }
 
-        # Independently upgrade traces to 90d, gateway_logs to 90d + raw_050; eval_results stays 30d
-        updated = apply_retention_change(
-            org,
-            {
-                "traces": 90,
-                "gateway_logs": 90,
-                "gateway_log_storage_mode": "raw_050",
-            },
-            actor=admin_user,
-            stored_gb_map={"traces": 60, "gateway_logs": 30, "eval_results": 10},
-        )
+        # Independently upgrade traces to 90d, gateway_logs to 90d + raw_050; eval_results stays 30d.
+        # Logs expire by the plan's 30 days here, so 90 only keeps them longer.
+        with patch.object(svc, "plan_windows_enforced", return_value=True):
+            updated = apply_retention_change(
+                org,
+                {
+                    "traces": 90,
+                    "gateway_logs": 90,
+                    "gateway_log_storage_mode": "raw_050",
+                },
+                actor=admin_user,
+                stored_gb_map={"traces": 60, "gateway_logs": 30, "eval_results": 10},
+            )
         assert updated["retention_days"]["traces"] == 90
         assert updated["retention_days"]["gateway_logs"] == 90
         assert updated["retention_days"]["eval_results"] == 30
@@ -374,10 +376,11 @@ class TestRetentionPolicyUpgradesAndFloors:
             )
         assert exc_biz_floor.value.code == "below_tier_included_floor"
 
-        # Business can extend eval_results to 365d independently
-        res = apply_retention_change(
-            biz_org, {"data_type": "eval_results", "days": 365}, stored_gb_map={}
-        )
+        # Business can extend eval_results to 365d independently (from the plan's 90)
+        with patch.object(svc, "plan_windows_enforced", return_value=True):
+            res = apply_retention_change(
+                biz_org, {"data_type": "eval_results", "days": 365}, stored_gb_map={}
+            )
         assert res["retention_days"]["eval_results"] == 365
         assert res["retention_days"]["traces"] == 90
         assert res["included_days"] == 90

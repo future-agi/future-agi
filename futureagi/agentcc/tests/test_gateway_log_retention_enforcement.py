@@ -44,10 +44,16 @@ def test_extract_privacy_request_log_days_handles_snake_and_camel_case():
 def test_resolve_org_gateway_log_retention_days_picks_stricter_window():
     now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
     policy_90 = SimpleNamespace(
-        retention_days=90, pending_days=None, pending_effective_at=None
+        data_type="gateway_logs",
+        retention_days=90,
+        pending_days=None,
+        pending_effective_at=None,
     )
     policy_30 = SimpleNamespace(
-        retention_days=30, pending_days=None, pending_effective_at=None
+        data_type="gateway_logs",
+        retention_days=30,
+        pending_days=None,
+        pending_effective_at=None,
     )
 
     with patch(
@@ -86,6 +92,7 @@ def test_resolve_org_gateway_log_retention_days_picks_stricter_window():
         )
         # Matured pending shortening takes effect
         policy_matured = SimpleNamespace(
+            data_type="gateway_logs",
             retention_days=90,
             pending_days=14,
             pending_effective_at=now - timedelta(hours=1),
@@ -101,6 +108,7 @@ def test_resolve_org_gateway_log_retention_days_picks_stricter_window():
         )
         # Unmatured pending shortening keeps active retention_days
         policy_unmatured = SimpleNamespace(
+            data_type="gateway_logs",
             retention_days=90,
             pending_days=14,
             pending_effective_at=now + timedelta(days=3),
@@ -124,12 +132,22 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
     )
     policy_org_a = SimpleNamespace(
         organization_id="org-a",
+        data_type="gateway_logs",
         retention_days=30,
         pending_days=None,
         pending_effective_at=None,
     )
     policy_org_b = SimpleNamespace(
         organization_id="org-b",
+        data_type="gateway_logs",
+        retention_days=90,
+        pending_days=14,
+        pending_effective_at=now - timedelta(days=1),
+    )
+    # The Developer plan's 14 days with no pending change were never chosen.
+    policy_org_c = SimpleNamespace(
+        organization_id="org-c",
+        data_type="gateway_logs",
         retention_days=14,
         pending_days=None,
         pending_effective_at=None,
@@ -138,7 +156,7 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
     cfg_qs = MagicMock()
     cfg_qs.only.return_value = [cfg_org_a]
     policy_qs = MagicMock()
-    policy_qs.only.return_value = [policy_org_a, policy_org_b]
+    policy_qs.only.return_value = [policy_org_a, policy_org_b, policy_org_c]
 
     seen_calls: list[tuple[str, datetime]] = []
 
@@ -258,3 +276,50 @@ def test_purge_expired_request_logs_db_active_shorter_ttl_deletes_log_over_inact
     assert result[str(org.id)] == {"request_logs": 1}
     assert not AgentccRequestLog.no_workspace_objects.filter(id=expired_log.id).exists()
     assert AgentccRequestLog.no_workspace_objects.filter(id=fresh_log.id).exists()
+    # Marked, not removed.
+    stored = AgentccRequestLog._base_manager.get(id=expired_log.id)
+    assert stored.deleted is True
+    assert stored.deleted_at is not None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("batch_size", [1, 2, 100])
+def test_expired_request_logs_are_marked_in_batches_once(batch_size):
+    """Every batch makes progress, also over equal start times and rows without
+    one, and a second run finds nothing: marked rows are never selected again."""
+    from accounts.models import Organization
+    from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org = Organization.objects.create(name="Retention Batches Org")
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        privacy={"retention": {"request_log_days": 7}},
+    )
+    same_time = now - timedelta(days=20)
+    started = [same_time, same_time, same_time, now - timedelta(days=9), None, None]
+    expired = [
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=org, request_id=f"req-expired-{index}", started_at=started_at
+        )
+        for index, started_at in enumerate(started)
+    ]
+    AgentccRequestLog.no_workspace_objects.filter(
+        organization=org, started_at__isnull=True
+    ).update(created_at=now - timedelta(days=30))
+    kept = AgentccRequestLog.no_workspace_objects.create(
+        organization=org, request_id="req-kept", started_at=now - timedelta(days=6)
+    )
+
+    first = gw_retention.purge_expired_request_logs(now=now, batch_size=batch_size)
+    rows = AgentccRequestLog._base_manager.filter(organization=org)
+    marked = dict(rows.filter(deleted=True).values_list("id", "deleted_at"))
+    second = gw_retention.purge_expired_request_logs(now=now, batch_size=batch_size)
+
+    assert first == {str(org.id): {"request_logs": len(expired)}}
+    assert set(marked) == {log.id for log in expired}
+    assert second == {str(org.id): {"request_logs": 0}}
+    assert dict(rows.filter(deleted=True).values_list("id", "deleted_at")) == marked
+    assert list(rows.filter(deleted=False).values_list("id", flat=True)) == [kept.id]

@@ -1,9 +1,16 @@
 """Enforcement of organization retention windows for eval results and simulation recordings.
 
-Reads each organization's saved ``OrganizationRetentionPolicy`` rows for
-``eval_results`` and ``simulation_recordings`` (honoring matured pending
-shortenings and plan ceilings) and purges or scrubs expired records in bounded
-batches.
+Runs on every install. Data expires by the windows organizations chose (their
+saved ``OrganizationRetentionPolicy`` rows, honoring matured pending
+shortenings), exactly as saved. Windows that come from the billing plan expire
+nothing unless ``plan_windows_enforced`` (Cloud with
+``RETENTION_ENFORCE_PLAN_WINDOWS`` on), and never delete a recording.
+
+Expired eval results are marked deleted; their rows stay. For recordings the
+stored audio is deleted and its link cleared. Both run in bounded batches.
+
+On Cloud the separate ``retention-soft-delete`` job of ``ee.cloud`` marks rows
+past the plan's window deleted, whatever that setting is.
 """
 
 from __future__ import annotations
@@ -24,7 +31,9 @@ from ee.usage.models.retention_policy import (
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services.retention_policy import (
     RecordingStorageDeleteError,
+    chosen_window_days,
     get_effective_retention_days,
+    plan_windows_enforced,
     resolve_entitlement_retention_days,
     scrub_expired_recording_urls,
 )
@@ -50,20 +59,21 @@ def _positive_int(value: Any) -> int | None:
 
 
 def _effective_days_for_policy_row(
-    row: OrganizationRetentionPolicy, *, now: datetime
+    row: OrganizationRetentionPolicy, *, now: datetime, plan_windows: bool
 ) -> int | None:
-    effective = _positive_int(
-        get_effective_retention_days(str(row.organization_id), str(row.data_type))
-    )
-    if effective is not None:
-        return effective
-    if (
-        row.pending_days is not None
-        and row.pending_effective_at is not None
-        and row.pending_effective_at <= now
-    ):
-        return _positive_int(row.pending_days)
-    return _positive_int(row.retention_days)
+    """The row's window: as saved, or clamped to the plan with ``plan_windows``.
+
+    A failed plan lookup raises, so a saved window is never cut to a guessed plan.
+    """
+    if plan_windows:
+        effective = _positive_int(
+            get_effective_retention_days(
+                str(row.organization_id), str(row.data_type), strict=True
+            )
+        )
+        if effective is not None:
+            return effective
+    return chosen_window_days(row, now)
 
 
 _RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
@@ -79,9 +89,10 @@ def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
     """Return ``{org_id: days}`` for orgs whose Cloud ``PlanEntitlement`` rows set a retention window.
 
     One authoritative window per org via ``resolve_entitlement_retention_days``.
+    Empty unless ``plan_windows_enforced``.
     """
     feature_key = _RETENTION_ENTITLEMENT_FEATURES.get(data_type)
-    if not feature_key:
+    if not feature_key or not plan_windows_enforced():
         return {}
     rows_by_org: dict[str, list[tuple[str, int | None]]] = {}
     for raw_org_id, plan, value_int in (
@@ -105,11 +116,18 @@ def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
 
 
 def active_retention_days_by_org(
-    data_type: str, *, now: datetime | None = None
+    data_type: str, *, now: datetime | None = None, chosen_only: bool = False
 ) -> dict[str, int]:
-    """Return ``{org_id: retention_days}`` combining saved policies and Cloud ``PlanEntitlement`` windows."""
+    """Return ``{org_id: retention_days}`` of the windows to enforce.
+
+    The saved policies exactly as chosen. While ``plan_windows_enforced``, and
+    unless ``chosen_only``, plan windows count too and clamp the saved ones.
+    """
     current_time = now or timezone.now()
-    windows: dict[str, int] = plan_entitlement_retention_days_by_org(data_type)
+    plan_windows = not chosen_only and plan_windows_enforced()
+    windows: dict[str, int] = (
+        plan_entitlement_retention_days_by_org(data_type) if plan_windows else {}
+    )
     rows = OrganizationRetentionPolicy.objects.filter(
         data_type=data_type,
         deleted=False,
@@ -121,7 +139,9 @@ def active_retention_days_by_org(
         "pending_effective_at",
     )
     for row in rows:
-        days = _effective_days_for_policy_row(row, now=current_time)
+        days = _effective_days_for_policy_row(
+            row, now=current_time, plan_windows=plan_windows
+        )
         if days is not None:
             org_id = str(row.organization_id)
             prev = windows.get(org_id)
@@ -134,7 +154,7 @@ def purge_expired_eval_results(
     now: datetime | None = None,
     batch_size: int = _EVAL_BATCH_SIZE,
 ) -> dict[str, dict[str, int]]:
-    """Soft-delete expired eval result rows per org ``eval_results`` retention policy."""
+    """Mark eval results past each org's ``eval_results`` window deleted."""
     from tracer.models.observation_span import EvalLogger
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
@@ -276,11 +296,12 @@ def is_owned_recording_object_key(
             f"{_CALL_RECORDING_PREFIX}/{resolved_org}/{resolved_call}/"
         ):
             return True
+        # A rehosted provider recording: the second segment is the project, the
+        # org or a placeholder, so the call's own id ties the file to this call.
         parts = object_key.split("/")
         if (
             len(parts) == 5
             and parts[0] == _CALL_RECORDING_PREFIX
-            and parts[1] == resolved_org
             and parts[3] == resolved_call
         ):
             return True
@@ -328,6 +349,21 @@ def storage_target_from_recording_url(
     return None
 
 
+def is_own_bucket_recording_url(url: str) -> bool:
+    """Whether ``url`` points into our upload bucket, even in a shape whose
+    object key we refuse to read. With no bucket configured any URL may be ours."""
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.storage_client import on_own_storage_host
+
+    if not UPLOAD_BUCKET_NAME:
+        return True
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if (parsed.scheme or "").lower() in {"s3", "gs"}:
+        return parsed.netloc.rpartition("@")[2] == UPLOAD_BUCKET_NAME
+    return on_own_storage_host(cleaned, UPLOAD_BUCKET_NAME)
+
+
 def delete_managed_recording_object(
     url: str,
     *,
@@ -337,7 +373,11 @@ def delete_managed_recording_object(
     call: Any = None,
     upload_bucket: str | None = None,
 ) -> bool:
-    """Delete a managed storage object backing ``url`` only if owned by this call/org."""
+    """Delete a managed storage object backing ``url`` only if owned by this call/org.
+
+    True when the object is gone, also when it was gone already. False when it was
+    not removed: ``url`` names no object of ours, or one we refuse as not owned.
+    """
     target = storage_target_from_recording_url(url, upload_bucket=upload_bucket)
     if target is None:
         return False
@@ -366,12 +406,8 @@ def delete_managed_recording_object(
     try:
         get_storage_client().remove_object(bucket, key)
     except Exception as exc:  # noqa: BLE001 - storage boundary; fail safe so caller retains URL for retry
-        if (
-            S3Error is not None
-            and isinstance(exc, S3Error)
-            and exc.code in {"NoSuchKey", "NoSuchBucket"}
-        ):
-            return False
+        if S3Error is not None and isinstance(exc, S3Error) and exc.code == "NoSuchKey":
+            return True
         logger.exception(
             "recording_retention_object_delete_failed",
             bucket=bucket,
@@ -395,12 +431,21 @@ def purge_expired_simulation_recordings(
     batch_size: int = _RECORDING_BATCH_SIZE,
     delete_object_fn: Callable[..., Any] | None = None,
 ) -> dict[str, dict[str, int]]:
-    """Delete stored audio and scrub expired simulation recording URLs per org policy."""
+    """Delete stored audio and clear its links past each org's chosen window.
+
+    Deleted audio cannot be restored, so only a window the org chose counts here,
+    never a plan window. The queries narrow by ``created_at``;
+    ``scrub_expired_recording_urls`` then leaves a call alone whose rerun recorded
+    newer audio. A link into our own bucket stays when its file was not removed
+    (``kept_objects``, ``failed_objects``).
+    """
     from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
 
     current_time = now or timezone.now()
     windows = active_retention_days_by_org(
-        RetentionDataTypeChoices.SIMULATION_RECORDINGS, now=current_time
+        RetentionDataTypeChoices.SIMULATION_RECORDINGS,
+        now=current_time,
+        chosen_only=True,
     )
     delete_fn = delete_object_fn or delete_managed_recording_object
     call_manager = (
@@ -418,6 +463,7 @@ def purge_expired_simulation_recordings(
         deleted_objects_total = 0
 
         failed_objects_total = 0
+        kept_objects_total = 0
 
         call_qs = call_manager.filter(
             _has_recording_url_q(),
@@ -436,11 +482,12 @@ def purge_expired_simulation_recordings(
                 break
             last_call_id = batch[-1].id
             res = scrub_expired_recording_urls(
-                batch, delete_object_fn=delete_fn, org_id=org_id
+                batch, delete_object_fn=delete_fn, org_id=org_id, cutoff=cutoff
             )
             scrubbed_total += int(res["scrubbed_rows"])
             deleted_objects_total += int(res["deleted_objects"])
             failed_objects_total += int(res.get("failed_objects", 0))
+            kept_objects_total += int(res.get("kept_objects", 0))
             fully_scrubbed_ids = [
                 row.id
                 for row in batch
@@ -471,11 +518,12 @@ def purge_expired_simulation_recordings(
                 break
             last_snapshot_id = batch[-1].id
             res = scrub_expired_recording_urls(
-                batch, delete_object_fn=delete_fn, org_id=org_id
+                batch, delete_object_fn=delete_fn, org_id=org_id, cutoff=cutoff
             )
             scrubbed_total += int(res["scrubbed_rows"])
             deleted_objects_total += int(res["deleted_objects"])
             failed_objects_total += int(res.get("failed_objects", 0))
+            kept_objects_total += int(res.get("kept_objects", 0))
             if len(batch) < batch_size:
                 break
 
@@ -485,6 +533,8 @@ def purge_expired_simulation_recordings(
         }
         if failed_objects_total:
             org_summary["failed_objects"] = failed_objects_total
+        if kept_objects_total:
+            org_summary["kept_objects"] = kept_objects_total
         summary[org_id] = org_summary
 
     return summary
@@ -495,7 +545,7 @@ def enforce_org_data_retention(
     now: datetime | None = None,
     delete_object_fn: Callable[..., Any] | None = None,
 ) -> dict[str, dict[str, dict[str, int]]]:
-    """Run org-policy retention enforcement for eval results and simulation recordings."""
+    """Run retention enforcement for eval results and simulation recordings."""
     current_time = now or timezone.now()
     return {
         "eval_results": purge_expired_eval_results(now=current_time),

@@ -170,6 +170,13 @@ TRACE_RETENTION_GRACE_DAYS = _bounded_env_int(
 # Empty on a single node; the cluster name ch25_apply_schema --cluster uses.
 TRACE_RETENTION_CH_CLUSTER = os.getenv("TRACE_RETENTION_CH_CLUSTER", "").strip()
 
+# Let the daily jobs org-data-retention-enforcement and agentcc-log-retention
+# apply windows that come from the billing plan, not only the ones an
+# organization chose. Has no effect outside Future AGI Cloud.
+RETENTION_ENFORCE_PLAN_WINDOWS = (
+    os.getenv("RETENTION_ENFORCE_PLAN_WINDOWS", "false").strip().lower() in _TRUTHY_ENV
+)
+
 # Optional ClickHouse cluster whose entries intentionally expose each physical
 # replica as one read shard. Dashboard heavy reads use it only after validating
 # the identifier in the query builder; an empty value keeps the local-table

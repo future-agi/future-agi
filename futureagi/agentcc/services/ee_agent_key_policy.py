@@ -34,9 +34,10 @@ from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditScope
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import AgentccAPIKey
 from agentcc.models.ee_agent_key_policy import AgentccEEWorkspacePolicy
 from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
+from agentcc.services.retention import spend_request_logs
 from tfc.utils.audit import log_audit
 
 EE_ACTOR = "omega-ee"
@@ -264,7 +265,8 @@ def workspace_agent_keys(org, workspace, mint_idempotency_key=None) -> list[dict
     keys = list(keys.order_by("-created_at"))  # type: ignore[assignment]
     spend = {
         row["api_key_id"]: row
-        for row in AgentccRequestLog.no_workspace_objects.filter(
+        for row in spend_request_logs()
+        .filter(
             organization=org,
             api_key_id__in=[k.gateway_key_id for k in keys],
             created_at__gte=start,

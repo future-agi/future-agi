@@ -77,7 +77,7 @@ from django.utils import timezone
 
 from accounts.models.audit_log import AuditScope
 from accounts.models.workspace import Workspace
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import AgentccAPIKey
 from agentcc.models.deployment_grant import (
     DEPLOYMENT_ID_PATTERN,
     GRANT_SCOPES,
@@ -91,6 +91,7 @@ from agentcc.services import auth_bridge, ee_agent_key_policy
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.gateway_membership import live_gateway_memberships
 from agentcc.services.org_config_writer import lock_org
+from agentcc.services.retention import spend_request_logs
 from tfc.utils.audit import log_audit
 
 logger = structlog.get_logger(__name__)
@@ -665,7 +666,8 @@ def spend_of(grants) -> dict:
         )
     rows = {
         (row["organization_id"], row["api_key_id"]): row
-        for row in AgentccRequestLog.no_workspace_objects.filter(since)
+        for row in spend_request_logs()
+        .filter(since)
         .values("organization_id", "api_key_id")
         .annotate(total=Sum("cost"), calls=Count("id"))
     }

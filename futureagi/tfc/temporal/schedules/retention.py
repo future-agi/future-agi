@@ -6,6 +6,13 @@ from tfc.temporal.schedules.config import ScheduleConfig
 logger = structlog.get_logger(__name__)
 
 
+_SKIPPED_DETAIL = (
+    "Trace and plan-window retention deletion did not run: this build has no "
+    "optional retention package. Other daily jobs apply the retention windows an "
+    "organization chose for eval results, simulation recordings and gateway logs."
+)
+
+
 @temporal_activity(time_limit=7200, queue="default")
 def soft_delete_expired_data_activity():
     try:
@@ -18,10 +25,7 @@ def soft_delete_expired_data_activity():
             "soft_delete_activity_skipped",
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
-            detail=(
-                "Retention deletion did not run; builds without the optional "
-                "retention package never delete expired data."
-            ),
+            detail=_SKIPPED_DETAIL,
         )
         return {}
 
@@ -47,10 +51,7 @@ def hard_delete_expired_data_activity():
             "hard_delete_activity_skipped",
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
-            detail=(
-                "Retention deletion did not run; builds without the optional "
-                "retention package never delete expired data."
-            ),
+            detail=_SKIPPED_DETAIL,
         )
         return {}
 

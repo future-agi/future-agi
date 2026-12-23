@@ -6,6 +6,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+from minio.error import S3Error
+
 from ee.usage.services import data_retention_enforcement as dre
 from tfc.temporal.common import registry
 from tfc.temporal.schedules import ALL_SCHEDULES
@@ -166,6 +169,7 @@ def test_purge_expired_simulation_recordings_scrubs_calls_and_snapshots():
     class _FakeRow:
         def __init__(self, row_id, rec, stereo=""):
             self.id = row_id
+            self.created_at = now - timedelta(days=30)
             self.recording_url = rec
             self.stereo_recording_url = stereo
             self.saved_fields = []
@@ -278,6 +282,15 @@ def test_delete_managed_recording_object_refuses_foreign_and_unowned_bucket_keys
             )
             is False
         )
+        # Another call's rehosted provider recording, even under this org's id
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/call-recordings/org-a/vapi/other-call/recording.wav",
+                org_id="org-a",
+                call_id="call-1",
+            )
+            is False
+        )
         # Path traversal attempt under s3://
         assert (
             dre.delete_managed_recording_object(
@@ -331,21 +344,39 @@ def test_delete_managed_recording_object_refuses_foreign_and_unowned_bucket_keys
             )
             is True
         )
+        # This call's rehosted provider recording IS deleted, whichever project or
+        # placeholder its second segment names
+        rehosted_keys = [
+            "call-recordings/project-1/vapi/call-1/vapi-id-recording.wav",
+            "call-recordings/unknown-project/bland/call-1/recording.mp3",
+        ]
+        for rehosted_key in rehosted_keys:
+            assert (
+                dre.delete_managed_recording_object(
+                    f"https://storage.googleapis.com/{bucket}/{rehosted_key}",
+                    org_id="org-a",
+                    call_id="call-1",
+                )
+                is True
+            )
 
     assert [c.args for c in storage_client.remove_object.call_args_list] == [
         (bucket, owned_alk_key),
         (bucket, owned_harness_key),
         (bucket, legacy_alk_key),
+        *((bucket, rehosted_key) for rehosted_key in rehosted_keys),
     ]
 
 
 def test_scrub_expired_recording_urls_enforces_cross_org_key_ownership():
     bucket = "fi-uploads"
     storage_client = MagicMock()
+    cutoff = datetime(2026, 12, 1, tzinfo=UTC)
 
     class _FakeCall:
         def __init__(self, row_id, rec, stereo="", metadata=None):
             self.id = row_id
+            self.created_at = cutoff - timedelta(days=1)
             self.recording_url = rec
             self.stereo_recording_url = stereo
             self.call_metadata = metadata or {}
@@ -356,10 +387,13 @@ def test_scrub_expired_recording_urls_enforces_cross_org_key_ownership():
 
     owned_key = "alk-sim/recordings/org-a/call-owned/combined/abc.wav"
     artifact_key = "alk-sim/recordings/call-owned/stereo/def.wav"
-    foreign_row = _FakeCall(
-        "call-attacker",
+    foreign_urls = (
         f"https://storage.googleapis.com/{bucket}/datasets/org-b-0000/rows/abc/photo.png",
         f"https://storage.googleapis.com/{bucket}/alk-sim/recordings/org-b-0000/call-b/combined/x.wav",
+    )
+    foreign_row = _FakeCall("call-attacker", *foreign_urls)
+    external_row = _FakeCall(
+        "call-external", "https://provider.example/recordings/r1.wav"
     )
     owned_row = _FakeCall(
         "call-owned",
@@ -379,18 +413,80 @@ def test_scrub_expired_recording_urls_enforces_cross_org_key_ownership():
         ),
     ):
         res = dre.scrub_expired_recording_urls(
-            [foreign_row, owned_row],
+            [foreign_row, owned_row, external_row],
             delete_object_fn=dre.delete_managed_recording_object,
             org_id="org-a",
+            cutoff=cutoff,
         )
 
-    # Both expired rows have their URL columns cleared, but ONLY owned recording objects are deleted.
-    assert res == {"scrubbed_rows": 2, "deleted_objects": 2}
-    assert foreign_row.recording_url == ""
-    assert foreign_row.stereo_recording_url == ""
+    # ONLY owned recording objects are deleted. A link into our bucket whose object
+    # was refused stays; a link to somebody else's storage is cleared.
+    assert res == {"scrubbed_rows": 2, "deleted_objects": 2, "kept_objects": 2}
+    assert (
+        foreign_row.recording_url,
+        foreign_row.stereo_recording_url,
+    ) == foreign_urls
+    assert foreign_row.saved_fields == []
+    assert external_row.recording_url == ""
     assert owned_row.recording_url == ""
     assert owned_row.stereo_recording_url == ""
     assert [c.args for c in storage_client.remove_object.call_args_list] == [
         (bucket, owned_key),
         (bucket, artifact_key),
     ]
+
+
+@pytest.mark.parametrize(
+    "url, ours",
+    [
+        ("s3://fi-uploads/sim/call.wav", True),
+        ("gs://fi-uploads/sim/call.wav?x=1", True),
+        ("s3://other-bucket/sim/call.wav", False),
+        ("https://storage.googleapis.com/fi-uploads/sim/call.wav?X-Sig=1", True),
+        ("https://fi-uploads.s3.us-east-1.amazonaws.com/sim/a%2Fb.wav", True),
+        ("https://attacker.example/fi-uploads/sim/call.wav", False),
+        ("https://provider.example/recordings/r1.wav", False),
+    ],
+)
+def test_own_bucket_urls_are_recognised_even_when_no_key_is_read(url, ours):
+    with patch("tfc.settings.settings.UPLOAD_BUCKET_NAME", "fi-uploads"):
+        assert dre.is_own_bucket_recording_url(url) is ours
+
+
+@pytest.mark.parametrize(
+    "code, cleared", [("NoSuchKey", True), ("NoSuchBucket", False)]
+)
+def test_link_is_cleared_for_a_missing_object_but_not_for_a_missing_bucket(
+    code, cleared
+):
+    """An object that is gone leaves a dead link to clear. A missing bucket means a
+    wrong storage setting, so nothing says the file is gone and the link stays."""
+    bucket = "fi-uploads"
+    url = f"https://storage.googleapis.com/{bucket}/alk-harness/org-a/job-9/sha256hex"
+    cutoff = datetime(2026, 12, 1, tzinfo=UTC)
+    row = SimpleNamespace(
+        id="call-1",
+        created_at=cutoff - timedelta(days=1),
+        recording_url=url,
+        save=MagicMock(),
+    )
+    storage_client = MagicMock()
+    storage_client.remove_object.side_effect = S3Error(
+        MagicMock(), code, "synthetic", "", "", ""
+    )
+
+    with (
+        patch("tfc.settings.settings.UPLOAD_BUCKET_NAME", bucket),
+        patch(
+            "tfc.utils.storage_client.get_storage_client", return_value=storage_client
+        ),
+    ):
+        res = dre.scrub_expired_recording_urls(
+            [row],
+            delete_object_fn=dre.delete_managed_recording_object,
+            org_id="org-a",
+            cutoff=cutoff,
+        )
+
+    assert row.recording_url == ("" if cleared else url)
+    assert res.get("failed_objects", 0) == (0 if cleared else 1)

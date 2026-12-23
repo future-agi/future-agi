@@ -518,8 +518,8 @@ class FeatureCategoryFilter(admin.SimpleListFilter):
 RETENTION_FEATURE_PREFIX = "retention_"
 RETENTION_ENFORCEMENT_MODULE = "ee.cloud.tasks.retention"
 RETENTION_UNENFORCED_MESSAGE = (
-    "Retention windows are not enforced in this build: automatic retention "
-    "deletion needs the private ee.cloud package (ee-billing-v2 mounted at "
+    "Plan retention windows and trace retention are not enforced in this build: "
+    "they need the private ee.cloud package (ee-billing-v2 mounted at "
     "futureagi/ee/cloud). Saving a retention_* entitlement here would not "
     "delete any data."
 )
