@@ -15,6 +15,8 @@ API_FORMAT_HELP_TEXT = (
     "self-hosted/custom providers may register adapters outside the built-in "
     "openai/anthropic/gemini/google set."
 )
+# The largest timeout or pool size a provider's integer columns hold.
+MAX_PROVIDER_LIMIT = 2_147_483_647
 PROVIDER_KEY_HELP_TEXT = "Provider key/name used by the gateway, not a database UUID."
 
 # Keep response wrappers explicit even when the envelope is just status/result:
@@ -178,6 +180,12 @@ class GatewayConfigLoggingSerializer(serializers.Serializer):
     content_mode = serializers.CharField(required=False, allow_blank=True)
 
 
+class GatewayGuardrailPipelineSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    fail_open = serializers.BooleanField(required=False)
+    mode = serializers.CharField(required=False)
+
+
 class GatewayConfigResultSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False)
     organization = serializers.UUIDField(required=False)
@@ -206,6 +214,7 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     updated_at = serializers.DateTimeField(required=False)
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
     logging = GatewayConfigLoggingSerializer(required=False)
+    guardrail_pipeline = GatewayGuardrailPipelineSerializer(required=False)
     gateway = GatewayStatusSerializer()
 
 
@@ -526,7 +535,15 @@ class GatewayProviderUpdateRequestSerializer(serializers.Serializer):
                     continue
                 if not value.is_finite():
                     continue
-            if isinstance(value, (int, float, Decimal)) and value < 0:
+            if not isinstance(value, (int, float, Decimal)):
+                continue
+            if value > MAX_PROVIDER_LIMIT:
+                return {
+                    "config": serializers.ValidationError(
+                        {key: f"Must be {MAX_PROVIDER_LIMIT} or less."}
+                    ).detail
+                }
+            if value < 0:
                 column = "default_timeout_seconds" if key == "default_timeout" else key
                 if stored is None or value != getattr(stored, column):
                     return {
@@ -787,6 +804,7 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     key_prefix = serializers.CharField(allow_blank=True)
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
+    allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     metadata = serializers.DictField()
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"

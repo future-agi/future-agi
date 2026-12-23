@@ -71,6 +71,17 @@ MIN_RATE_EFFECT = 0.02
 # A saved change may sit this far outside the window and still be its move.
 ONSET_SLACK = timedelta(days=1)
 MAX_EVENTS_LISTED = 50
+# What changed this week lists, under "Moved your numbers", the numbers that
+# moved in the days its line names (the last two weeks, as All changes
+# reads them); "M moved your numbers" counts those cards. Without a window
+# the count reads this far back.
+MOVED_SINCE = timedelta(days=14)
+# How far past the moment it starts a run's days may end (the explain
+# view's LATEST_END_AHEAD).
+END_AHEAD = timedelta(days=1)
+# Runs of one number whose onsets are this many days apart, or fewer, read
+# the same move: one found the drop at Dec 13, another at Dec 14.
+SAME_MOVE_DAYS = 1
 CAUSE_WORDS = 6
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
@@ -208,6 +219,9 @@ def cause_word(result: dict) -> str | None:
         return OVERLAP_WORD
     if kind == explain.EVAL_CHANGED:
         return _clip(headline) or None
+    if kind == explain.MIX:
+        # A new kind of request carried most of a number over every topic.
+        return NEW_REQUEST
     if family == explain.USERS:
         return NEW_REQUEST if NEW_REQUEST.lower() in headline.lower() else USERS_WORD
     if kind in (explain.CAUSE, explain.PARTIAL):
@@ -302,10 +316,31 @@ def _saved_ref(explanation, cause: str | None = None) -> dict:
     )
 
 
+# How sure, strongest first: a named cause, then changes that landed
+# together, then a change that fits only by timing.
+STRENGTH = (
+    explain.VERY_LIKELY,
+    explain.LIKELY,
+    explain.CANT_SEPARATE,
+    explain.TIMING_ONLY,
+)
+
+
+def _strength(explanation) -> int:
+    """A saved explanation's place in STRENGTH; one that found nothing to be
+    sure of comes last."""
+    confidence = shown_confidence(explanation.result or {})
+    if confidence not in STRENGTH:
+        return len(STRENGTH)
+    return STRENGTH.index(confidence)
+
+
 def _from_saved(query: dict, saved: list, topic_ids: set[str]) -> dict | None:
-    for explanation in saved:
-        if _matches(explanation, query, topic_ids):
-            return _saved_ref(explanation)
+    # The strongest answer to the query, the newest of those: a run started
+    # later that found only timing does not hide a saved cause.
+    found = [one for one in saved if _matches(one, query, topic_ids)]
+    if found:
+        return _saved_ref(min(found, key=_strength))
     if query["new_topic"]:
         # A new topic with no explanation of its own: the overall one of new
         # kinds of requests coming in names it.
@@ -687,6 +722,9 @@ def _query(raw: object) -> dict | None:
         "start": start,
         "end": end,
         "new_topic": bool(raw.get("new_topic")),
+        # Answered from the saved explanations alone: a number that held
+        # can still have one (normal ups and downs), but no move to time.
+        "saved_only": raw.get("saved_only") is True,
     }
 
 
@@ -699,6 +737,9 @@ def _cache_key(project, query: dict) -> str:
         "end": _iso(_hour_floor(query["end"])),
         "new_topic": query["new_topic"],
     }
+    # A saved-only miss is not the timed answer of the same number.
+    if query.get("saved_only"):
+        asked["saved_only"] = True
     digest = hashlib.sha256(
         json.dumps(asked, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -709,8 +750,8 @@ def _answer(
     project, queries: list[dict], now: datetime
 ) -> list[tuple[dict, list[str]]]:
     """Uncached answers, in order: a saved explanation first, else a fit by
-    timing. A topic id that is not one of the project's topics is never
-    clickable."""
+    timing (never for a saved-only query, which reads no series). A topic
+    id that is not one of the project's topics is never clickable."""
     saved = _saved(project, now)
     topics = _topics(
         project, [query["topic_id"] for query in queries if query["topic_id"]]
@@ -728,6 +769,8 @@ def _answer(
         found = _from_saved(query, saved, topic_ids)
         if found is not None:
             answers[index] = (found, [])
+        elif query.get("saved_only"):
+            answers[index] = (_ref(), [])
         else:
             timed.append(index)
     if timed:
@@ -743,8 +786,9 @@ def lookup(
     """{key: WhyRef} for every query with a key (see the module's doc).
 
     queries: ``[{"key", "metric": {"type": "topic_measure" | "system_metric" |
-    "eval_metric", "id"}, "topic_id", "lens", "start", "end", "new_topic"}]``,
-    times as datetimes or ISO strings. More than MAX_QUERIES raise
+    "eval_metric", "id"}, "topic_id", "lens", "start", "end", "new_topic",
+    "saved_only"}]``, times as datetimes or ISO strings; ``saved_only`` True
+    answers from saved explanations alone. More than MAX_QUERIES raise
     ValueError. Never calls a model; a read out of budget, or no analytics
     cluster, leaves a ref not clickable.
     """
@@ -753,7 +797,7 @@ def lookup(
         raise ValueError(f"At most {MAX_QUERIES} queries.")
     now = lanes.utc(now) if now is not None else datetime.now(UTC)
     out: dict[str, dict] = {}
-    pending: list[tuple[dict, str]] = []
+    asked: list[tuple[dict, str]] = []
     for raw in queries:
         key = str((raw or {}).get("key") or "") if isinstance(raw, dict) else ""
         if not key:
@@ -762,18 +806,25 @@ def lookup(
         if query is None:
             out[key] = _ref()
             continue
-        cache_key = _cache_key(project, query)
-        cached = cache.get(cache_key)
+        asked.append((query, _cache_key(project, query)))
+    # One cache read for every number asked and one write for the answers:
+    # the Topics list asks for up to MAX_QUERIES rows at once.
+    kept = cache.get_many([cache_key for _, cache_key in asked]) if asked else {}
+    pending: list[tuple[dict, str]] = []
+    for query, cache_key in asked:
+        cached = kept.get(cache_key)
         if isinstance(cached, dict):
-            out[key] = dict(cached)
-            continue
-        pending.append((query, cache_key))
+            out[query["key"]] = dict(cached)
+        else:
+            pending.append((query, cache_key))
     if not pending:
         return out
     answers = _answer(project, [query for query, _ in pending], now)
+    fresh: dict[str, dict] = {}
     for (query, cache_key), (ref, _fit_ids) in zip(pending, answers, strict=True):
-        cache.set(cache_key, ref, LOOKUP_CACHE_S)
+        fresh[cache_key] = ref
         out[query["key"]] = dict(ref)
+    cache.set_many(fresh, LOOKUP_CACHE_S)
     return out
 
 
@@ -842,6 +893,152 @@ def _moved(
     return moved
 
 
+def _number(value) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return math.isfinite(value)
+
+
+def _reads_move(change) -> bool:
+    """Whether a snapshot's change read a number moving: a size and the level
+    before it, not normal ups and downs."""
+    if not isinstance(change, dict) or change.get("is_noise"):
+        return False
+    onset = change.get("onset")
+    segments = change.get("segments")
+    if not isinstance(onset, dict) or not isinstance(segments, list) or not segments:
+        return False
+    first = segments[0] if isinstance(segments[0], dict) else {}
+    return _number(onset.get("delta")) and _number(first.get("mean"))
+
+
+def _names_cause(row: dict) -> bool:
+    """Whether a snapshot named a change as the cause, or a part of one: it
+    found a number that moved."""
+    if row.get("result__cause_event_id"):
+        return True
+    sources = row.get("result__sources")
+    rows = sources if isinstance(sources, list) else []
+    return any(
+        isinstance(source, dict) and source.get("state") in NAMING_STATES
+        for source in rows
+    )
+
+
+# A measure's fields that say which number it is: its kind, id, topic and
+# lens, and a saved report's run.
+NUMBER_FIELDS = ("type", "id", "topic_id", "lens", "run_id")
+
+
+def _number_key(row: dict) -> str:
+    """Which number a run explained, as What changed this week shows one
+    card a number: its measure and its scope, as the page reads it (a
+    topic's filters by their count: the explanation's detail never serves
+    their values). Runs of one number are one move when their onsets are
+    close (``_move_day``, SAME_MOVE_DAYS)."""
+    metric = row.get("request__metric")
+    metric = metric if isinstance(metric, dict) else {}
+    scope = row.get("request__scope")
+    if isinstance(scope, dict) and scope.get("topic_filters"):
+        scope = {
+            **{key: value for key, value in scope.items() if key != "topic_filters"},
+            "filter_count": len(scope["topic_filters"]),
+        }
+    return json.dumps(
+        [[metric.get(key) for key in NUMBER_FIELDS], scope],
+        sort_keys=True,
+        default=str,
+    )
+
+
+def _move_day(at: datetime) -> date:
+    """The UTC midnight nearest where a number started to move, so a run
+    around a release shipped at 23:59 and one that found the break at the
+    next midnight read the same day."""
+    return (at.astimezone(UTC) + timedelta(hours=12)).date()
+
+
+def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
+    """How many moves ``(number key, onset, cause event id)`` runs hold, as
+    What changed this week shows one card a move: one number's runs whose
+    onsets are SAME_MOVE_DAYS or fewer days apart (by nearest midnight), or
+    that name the same change as the cause, are one move, so one drop found
+    at Dec 13 by one run and at Dec 14 by another counts once. A run that
+    joins two moves (one by its day, one by its cause) makes them one. A run
+    with no time joins only by its cause."""
+    moves: dict[str, list[tuple[set[date], set[str]]]] = {}
+    for key, at, cause in found:
+        day = _move_day(at) if at is not None else None
+        held = moves.get(key, [])
+        joined = [
+            move
+            for move in held
+            if (cause and cause in move[1])
+            or (
+                day is not None
+                and any(abs((day - other).days) <= SAME_MOVE_DAYS for other in move[0])
+            )
+        ]
+        days = {day} if day is not None else set()
+        causes = {cause} if cause else set()
+        for move_days, move_causes in joined:
+            days |= move_days
+            causes |= move_causes
+        moves[key] = [move for move in held if move not in joined] + [(days, causes)]
+    return sum(len(held) for held in moves.values())
+
+
+def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
+    """How many numbers moved in the window, as What changed this week's
+    "Moved your numbers" counts its cards (``groupExplanations`` in the
+    list): the project's completed explanations of a change that started at
+    or after ``since`` (the window's start; MOVED_SINCE before ``now``
+    without one), by the onset the snapshot found, else the end of the days
+    it read, that is not normal ups and downs and that read a number moving
+    (a change with a size and a level before it) or named a cause, each
+    number's move once however many runs explained it (``count_moves``). A
+    run with no time is a move of its own. A run's days may end up to
+    END_AHEAD past when it was made, so runs made that much before ``since``
+    are read too. One read of those few fields."""
+    since = since if since is not None else now - MOVED_SINCE
+    fields = (
+        "id",
+        "result__family",
+        "result__change",
+        "result__cause_event_id",
+        "result__sources",
+        "request__window__end",
+        "request__metric",
+        "request__scope",
+    )
+    rows = (
+        WhyExplanation.no_workspace_objects.filter(
+            project=project, status=COMPLETED, created_at__gte=since - END_AHEAD
+        )
+        .order_by("-created_at")
+        .values(*fields)[:SAVED_LIMIT]
+    )
+    found: list[tuple[str, datetime | None, str | None]] = []
+    for row in rows:
+        change = row.get("result__change")
+        if row.get("result__family") == explain.NOISE:
+            continue
+        if not _reads_move(change) and not _names_cause(row):
+            continue
+        # The onset whenever the snapshot found one, as the list places a
+        # card, else the end of the days it read.
+        onset = change.get("onset") if isinstance(change, dict) else None
+        onset = onset if isinstance(onset, dict) else {}
+        at = _utc(onset.get("t")) or _utc(row.get("request__window__end"))
+        if at is not None and at < since:
+            continue
+        cause = row.get("result__cause_event_id")
+        # A run with no time is a card, and a move, of its own.
+        key = _number_key(row) if at is not None else f"run:{row['id']}"
+        found.append((key, at, str(cause) if cause else None))
+    return count_moves(found)
+
+
 def changes_summary(
     project,
     start,
@@ -855,6 +1052,12 @@ def changes_summary(
     change events in ``[start, end)``, plus ``events`` (newest first, at most
     MAX_EVENTS_LISTED, each with ``moved`` and ``explanation_id``) with
     ``include_events``. Without ``seen_at`` every change is new.
+
+    ``moved`` is the count What changed this week shows beside the changes:
+    the numbers that moved this week (``moved_numbers``), the cards its
+    "Moved your numbers" group holds, so the pill, the list's line and that
+    group say one number. Each listed event's ``moved`` says whether an
+    explanation named it, or it fits the overall move by timing.
 
     The events read is cached for SUMMARY_CACHE_S by the window's hours;
     ``seen_at`` and ``include_events`` apply after. A read out of budget, or
@@ -878,7 +1081,9 @@ def changes_summary(
     listed = kept.get("events") or []
     moved = kept.get("moved") or {}
     changes = len(listed)
-    moved_count = sum(1 for event in listed if event["id"] in moved)
+    # Read apart from the cached events, so a run that just finished counts.
+    # The numbers that moved in the same days as the changes counted.
+    moved_count = moved_numbers(project, now, since=start)
     seen = _utc(seen_at)
     fresh = changes
     if seen is not None:

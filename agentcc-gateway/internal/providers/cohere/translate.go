@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -308,7 +307,7 @@ func parseCohereError(status int, body []byte, secrets ...string) *models.APIErr
 			Status:         mapCohereStatus(status),
 			Type:           mapCohereErrorType(status),
 			Code:           fmt.Sprintf("provider_%d", status),
-			Message:        privacy.RedactCredentials(errResp.Message, common.ProviderRedacted),
+			Message:        common.RedactProviderText(errResp.Message, secrets...),
 			ProviderStatus: status,
 		}
 	}

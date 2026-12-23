@@ -153,14 +153,30 @@ ScaleLegend.propTypes = {
  * cell with fewer than 3 answered rows is hatched, one with rows still being
  * read is outlined, and one with rows whose trace had an error carries a red
  * dot. Click a cell to select its rows.
+ *
+ * `flatFew` draws a cell with too few answers flat grey ("Few"), not
+ * hatched, as the hub does.
  */
-function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
+function TimeGrid({
+  grid,
+  question,
+  answer,
+  onSelect,
+  unit,
+  sample,
+  running,
+  flatFew = false,
+}) {
   const theme = useTheme();
   const colorOf = useAnswerColor();
   const box = useRef(null);
   const width = useWidth(box);
   const plural = rowsNoun(unit, sample, 2);
   const ramp = answerRamp(colorOf(question, answer), theme.palette.mode);
+  const fewFill = alpha(theme.palette.text.disabled, 0.35);
+  // A cell with too few answers: flat grey in the hub, else the palest tint
+  // under its stripes.
+  const smallFill = flatFew ? fewFill : ramp[0];
   const peak = gridPeak(grid, answer);
   const { rows, columns, cells } = grid;
   const matchesOf = (cell) => cell?.byLabel.get(answer) || 0;
@@ -225,11 +241,12 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
       const level = cell.answered
         ? shareLevel(matchesOf(cell) / cell.answered, peak)
         : 0;
-      const fill = cell.answered ? (small ? ramp[0] : ramp[level]) : null;
+      let fill = null;
+      if (cell.answered) fill = small ? smallFill : ramp[level];
       const text = showCounts ? formatCount(cell.n) : null;
       return {
         fill,
-        hatch: small ? ramp[Math.max(level, 2)] : null,
+        hatch: small && !flatFew ? ramp[Math.max(level, 2)] : null,
         outline: cell.pending ? (cell.answered ? "solid" : "dashed") : null,
         dot: dotted(cell),
         text,
@@ -237,7 +254,18 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cells, rows, columns, answer, peak, showCounts, theme, stats, inkFor],
+    [
+      cells,
+      rows,
+      columns,
+      answer,
+      peak,
+      showCounts,
+      theme,
+      stats,
+      inkFor,
+      flatFew,
+    ],
   );
   const footer = useMemo(
     () => ({
@@ -252,14 +280,14 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
           return { fill: alpha(theme.palette.text.disabled, 0.08) };
         const small = t.answered < SMALL_N;
         const level = shareLevel(t.matches / t.answered, peak);
-        const fill = small ? ramp[0] : ramp[level];
+        const fill = small ? smallFill : ramp[level];
         const text =
           cellW >= TOTAL_FITS
             ? String(Math.round((t.matches / t.answered) * 100))
             : null;
         return {
           fill,
-          hatch: small ? ramp[Math.max(level, 2)] : null,
+          hatch: small && !flatFew ? ramp[Math.max(level, 2)] : null,
           text,
           ink: text ? inkFor(fill) : null,
         };
@@ -275,7 +303,7 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
         : "–",
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [stats, columns, peak, cellW, theme, answer, inkFor],
+    [stats, columns, peak, cellW, theme, answer, inkFor, flatFew],
   );
 
   const describe = (r, c) => {
@@ -337,16 +365,25 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
           <>
             <Box
               aria-hidden
+              data-few={flatFew ? "flat" : "hatched"}
               sx={{
                 width: 14,
                 height: 12,
                 ml: 1.5,
                 borderRadius: "2px",
-                background: `${hatch(ramp[3])}, ${ramp[0]}`,
+                background: flatFew ? fewFill : `${hatch(ramp[3])}, ${ramp[0]}`,
               }}
             />
-            <Typography variant="caption" color="text.disabled">
-              Fewer than {SMALL_N} answered
+            <Typography
+              variant="caption"
+              color="text.disabled"
+              title={
+                flatFew
+                  ? `Fewer than ${SMALL_N} answered: too few to compare`
+                  : undefined
+              }
+            >
+              {flatFew ? "Few" : `Fewer than ${SMALL_N} answered`}
             </Typography>
             {[...cells.values()].some(dotted) && (
               <>
@@ -400,6 +437,7 @@ TimeGrid.propTypes = {
   unit: PropTypes.string,
   sample: PropTypes.object,
   running: PropTypes.bool,
+  flatFew: PropTypes.bool,
 };
 
 /**
@@ -457,7 +495,9 @@ function CountGrid({ grid, onSelect, unit, sample }) {
       },
       describe: (c) =>
         `${columns[c].title}: ${formatCount(stats.colTotals[c])} ${plural}`,
-      rightText: `${formatCount(stats.all)}${stats.partial ? " shown" : ""}`,
+      rightText: stats.partial
+        ? `${formatCount(stats.all)} shown`
+        : `${formatCount(stats.all)} total`,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [stats, columns, cellW, theme, inkFor, plural],
@@ -492,7 +532,7 @@ function CountGrid({ grid, onSelect, unit, sample }) {
           rowLabel={(r) => rows[r].label}
           colLabel={(c) => (ticked(c) ? columns[c].label : "")}
           colLabelAt="top"
-          rightText={(r) => formatCount(stats.rowTotals[r])}
+          rightText={(r) => `${formatCount(stats.rowTotals[r])} total`}
           footer={footer}
           ariaLabel={`${title} by ${byWhatOf(grid)}, ${formatCount(stats.all)} ${stats.partial ? `shown of ${formatCount(overall.n)}` : "in all"}`}
         />
@@ -962,7 +1002,7 @@ export default function AskHeatmap({
   if (kind === "time") {
     const blocks = grid?.step > 1 ? ` · ${grid.step}-hour blocks` : "";
     caption = counting
-      ? `${plural[0].toUpperCase()}${plural.slice(1)} per cell${blocks} · click a cell for its ${plural}`
+      ? `${plural[0].toUpperCase()}${plural.slice(1)} per cell, darker where there are more${blocks} · hover a cell for its count · click it for its ${plural}`
       : each
         ? `One grid per answer · darker where the answer is clearly more common than usual${blocks} · click a cell for its ${plural}`
         : `Share of ${quoted(shown)} per cell${overallShare !== null ? `, ${formatShare(overallShare)} overall` : ""}${blocks} · click a cell for its ${plural}`;
@@ -1009,11 +1049,12 @@ export default function AskHeatmap({
         <TimeGrid
           grid={grid}
           question={question}
-          answer={shown}
+          answer={shown || question.labels[0] || "Yes"}
           onSelect={onSelect}
           unit={unit}
           sample={sample}
           running={running}
+          flatFew={inHub}
         />
       );
   } else if (!matrix?.rows.length || !matrix.rows.some((r) => r.answered))

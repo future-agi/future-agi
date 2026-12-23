@@ -15,9 +15,12 @@ import {
   cardDelta,
   cardTitle,
   changeRow,
+  changesLine,
   countLine,
   eventRoles,
   fetchRecentChanges,
+  movedCount,
+  noEffectChanges,
   occurrenceOf,
   readRange,
   roleOf,
@@ -577,6 +580,50 @@ describe("unnamedChanges", () => {
   });
 });
 
+describe("No effect found, and the count line", () => {
+  const events = [
+    event("cause", "prompt", "2026-12-02T00:00:00Z"),
+    event("part", "model", "2026-12-02T01:00:00Z"),
+    event("ruled-out", "kb", "2026-12-03T00:00:00Z", "Shipping FAQ"),
+    event("old-ruled-out", "kb", "2026-11-25T00:00:00Z"),
+    event("unnamed", "tool", "2026-12-03T02:00:00Z"),
+  ];
+  // The model is ruled out by one explanation and a part by another: it
+  // keeps the stronger role.
+  const roles = eventRoles([
+    saved("e1", [
+      { source: "prompt", state: "cause", event_id: "cause" },
+      { source: "model", state: "not_it", event_id: "part" },
+      { source: "kb", state: "not_it", event_id: "ruled-out" },
+      { source: "kb", state: "not_it", event_id: "old-ruled-out" },
+    ]),
+    saved("e2", [{ source: "model", state: "partly", event_id: "part" }]),
+  ]);
+
+  it("files only the week's changes every explanation ruled out", () => {
+    expect(
+      noEffectChanges(events, roles, "2026-11-30T00:00:00Z").map((e) => e.id),
+    ).toEqual(["ruled-out"]);
+    expect(noEffectChanges(null, roles, null)).toEqual([]);
+  });
+
+  it("counts the changes named as a cause or a part, once all are read", () => {
+    expect(movedCount(events, roles, true)).toBe(2);
+    expect(movedCount(events, roles, false)).toBeNull();
+  });
+
+  it("reads as the design's line over the same days as All changes", () => {
+    expect(changesLine(events, RANGE, 2)).toEqual({
+      count: "5 changes",
+      tail: ` · ${windowText(RANGE)} · 2 moved your numbers`,
+    });
+    expect(changesLine([events[0]], RANGE, null)).toEqual({
+      count: "1 change",
+      tail: ` · ${windowText(RANGE)}`,
+    });
+  });
+});
+
 describe("changeRow", () => {
   const kb = event("kb:faq", "kb", "2026-12-03T09:00:00Z", "Shipping FAQ");
 
@@ -587,6 +634,7 @@ describe("changeRow", () => {
       label: "Shipping FAQ",
       laneLabel: "Knowledge base",
       day: "Dec 3",
+      when: "Dec 3, 09:00 UTC",
       origin: "kb on spans",
       role: NOT_EXPLAINED,
       lead: false,
@@ -606,6 +654,25 @@ describe("changeRow", () => {
       role: "Part cause",
       lead: true,
       explanationId: "e",
+    });
+  });
+
+  it("calls a change the explanations ruled out what its group calls it", () => {
+    const roles = new Map([
+      ["kb:faq", { state: "not_it", word: "Not it", explanationId: "e" }],
+    ]);
+    expect(changeRow(kb, roles, true)).toMatchObject({
+      role: "No effect found",
+      lead: false,
+    });
+    // Only while the week's No effect found group lists it: from before
+    // the week, it names its lane alone.
+    expect(changeRow(kb, roles, true, "2026-12-03T00:00:00Z").role).toBe(
+      "No effect found",
+    );
+    expect(changeRow(kb, roles, true, "2026-12-04T00:00:00Z")).toMatchObject({
+      role: "",
+      laneLabel: "Knowledge base",
     });
   });
 
@@ -673,6 +740,24 @@ describe("cardDelta", () => {
       change: "↓31",
       worse: true,
     });
+  });
+
+  it("writes a rate's points as its levels read, as the explainer's title", () => {
+    // 92.1% to 60.6%: "61%" and "↓31", not the "↓32" of the 31.5 between.
+    const base = explanation().result;
+    const half = explanation({
+      result: {
+        change: {
+          ...base.change,
+          onset: { ...base.change.onset, delta: -31.5 },
+          segments: [
+            { ...base.change.segments[0], mean: 92.1 },
+            ...base.change.segments.slice(1),
+          ],
+        },
+      },
+    });
+    expect(cardDelta(half)).toMatchObject({ value: "61%", change: "↓31" });
   });
 
   it("uses the metric's unit for other numbers", () => {
@@ -879,6 +964,41 @@ describe("sparkModel", () => {
     expect(model.points.map((p) => p.x)).toEqual([0, 1 / 3, 1]);
     expect(model.onsetX).toBeCloseTo(2 / 3);
     expect(model.from).toBe(1);
+  });
+
+  it("starts an hourly stretch after the onset when data is missing before it", () => {
+    // Read hourly, with nothing for days before the onset: the change is
+    // coloured from the first hour after it, never back across the gap.
+    const hour = (day, h, value) => ({
+      t: `2026-12-${day}T${String(h).padStart(2, "0")}:00:00Z`,
+      value,
+    });
+    const model = sparkModel({
+      series: {
+        points: [
+          hour(10, 1, 2900),
+          hour(10, 2, 2950),
+          hour(16, 3, 3800),
+          hour(16, 4, 3850),
+        ],
+      },
+      change: {
+        onset: { t: "2026-12-16T02:00:00Z", delta: 880 },
+        segments: [{ mean: 2960 }],
+        is_noise: false,
+      },
+    });
+    // The line breaks over the missing days (a vertex with no value), so
+    // nothing slopes across them; the stretch starts at Dec 16, 03:00.
+    expect(model.points.map((p) => p.y === null)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    expect(model.from).toBe(3);
+    expect(model.points[model.from].x).toBeGreaterThanOrEqual(model.onsetX);
   });
 
   it("keeps the hours of an hourly series with a point a day", () => {

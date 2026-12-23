@@ -72,16 +72,24 @@ class HostBindsPolicyTests(unittest.TestCase):
     def test_every_interface_today_and_unset_writes_both(self):
         self.assertEqual(
             changes({}, {}, [app(EVERY, EVERY)]),
-            {UI: "0.0.0.0", GATEWAY: "0.0.0.0"},
+            {UI: "", GATEWAY: ""},
         )
 
-    def test_explicit_every_interface_addresses_count(self):
-        for address in ("0.0.0.0", "::"):
-            with self.subTest(address=address):
-                rows = [{"HostIp": address, "HostPort": "3000"}]
-                self.assertEqual(
-                    changes({}, {}, [app(rows, LOOPBACK)]), {UI: "0.0.0.0"}
-                )
+    def test_explicit_every_interface_addresses_preserve_stack(self):
+        for rows, expected in (
+            ([{"HostIp": "0.0.0.0", "HostPort": "3000"}], "0.0.0.0"),
+            ([{"HostIp": "::", "HostPort": "3000"}], "::"),
+            (
+                [
+                    {"HostIp": "0.0.0.0", "HostPort": "3000"},
+                    {"HostIp": "::", "HostPort": "3000"},
+                ],
+                "",
+            ),
+            ([{"HostIp": "", "HostPort": "3000"}], ""),
+        ):
+            with self.subTest(rows=rows):
+                self.assertEqual(changes({}, {}, [app(rows, LOOPBACK)]), {UI: expected})
 
     def test_loopback_today_changes_nothing_and_reads_no_config(self):
         def config():
@@ -96,24 +104,19 @@ class HostBindsPolicyTests(unittest.TestCase):
                 self.assertEqual(changes({}, {}, [app(EVERY, EVERY)], model), {})
 
     def test_a_value_in_the_env_file_is_kept(self):
-        for value in ("127.0.0.1", "0.0.0.0", "10.0.0.5"):
+        for value in ("", "127.0.0.1", "0.0.0.0", "10.0.0.5", "::"):
             with self.subTest(value=value):
                 self.assertEqual(
                     changes({UI: value}, {}, [app(EVERY, EVERY)]),
-                    {GATEWAY: "0.0.0.0"},
+                    {GATEWAY: ""},
                 )
-
-    def test_an_empty_value_counts_as_unset(self):
-        self.assertEqual(
-            changes({UI: " "}, {}, [app(EVERY, LOOPBACK)]), {UI: "0.0.0.0"}
-        )
 
     def test_a_shell_export_even_empty_is_left_to_compose(self):
         for exported in ("", "127.0.0.1"):
             with self.subTest(exported=exported):
                 self.assertEqual(
                     changes({}, {UI: exported}, [app(EVERY, EVERY)]),
-                    {GATEWAY: "0.0.0.0"},
+                    {GATEWAY: ""},
                 )
 
     def test_distributed_services(self):
@@ -122,13 +125,13 @@ class HostBindsPolicyTests(unittest.TestCase):
             {"service": "agentcc-gateway", "published": {"8080/tcp": LOOPBACK}},
             {"service": "backend", "published": {"8000/tcp": EVERY}},
         ]
-        self.assertEqual(changes({}, {}, rows), {UI: "0.0.0.0"})
+        self.assertEqual(changes({}, {}, rows), {UI: ""})
         rows[1]["published"] = {"8080/tcp": EVERY}
-        self.assertEqual(changes({}, {}, rows), {UI: "0.0.0.0", GATEWAY: "0.0.0.0"})
+        self.assertEqual(changes({}, {}, rows), {UI: "", GATEWAY: ""})
 
     def test_distributed_frontend_of_v1_68_listened_on_80(self):
         rows = [{"service": "frontend", "published": {"80/tcp": EVERY}}]
-        self.assertEqual(changes({}, {}, rows), {UI: "0.0.0.0"})
+        self.assertEqual(changes({}, {}, rows), {UI: ""})
         rows = [{"service": "frontend", "published": {"80/tcp": LOOPBACK}}]
         self.assertEqual(changes({}, {}, rows), {})
 
@@ -149,6 +152,9 @@ class HostBindsPolicyTests(unittest.TestCase):
         self.assertIn("FI_UI_BIND=0.0.0.0", text)
         self.assertIn(".env", text)
         self.assertNotIn(GATEWAY, text)
+        dual_text = host_binds.kept_text(".env", {UI: ""})
+        self.assertIn("FI_UI_BIND= (all IPv4/IPv6 interfaces)", dual_text)
+        self.assertNotIn(GATEWAY, dual_text)
 
 
 class HostBindsUpdaterTests(UpdaterCase):
@@ -180,12 +186,13 @@ class HostBindsUpdaterTests(UpdaterCase):
         self.bind({"app": {"3000/tcp": EVERY, "8080/tcp": EVERY}})
         self.apply()
         env = read_env(self.env_path)
-        self.assertEqual((env[UI], env[GATEWAY]), ("0.0.0.0", "0.0.0.0"))
+        self.assertEqual((env[UI], env[GATEWAY]), ("", ""))
         self.assertIn(
-            "FI_GATEWAY_BIND=0.0.0.0 and FI_UI_BIND=0.0.0.0", self.out.getvalue()
+            "FI_GATEWAY_BIND= (all IPv4/IPv6 interfaces) and FI_UI_BIND= (all IPv4/IPv6 interfaces)",
+            self.out.getvalue(),
         )
         events = self.events()
-        write = ("env_write", {GATEWAY: "0.0.0.0", UI: "0.0.0.0"})
+        write = ("env_write", {GATEWAY: "", UI: ""})
         self.assertLess(events.index(("backup",)), events.index(write))
         self.assertLess(events.index(write), events.index(("journal", "prepare")))
 
@@ -221,7 +228,7 @@ class HostBindsUpdaterTests(UpdaterCase):
         self.apply()
         env = read_env(self.env_path)
         self.assertNotIn(UI, env)
-        self.assertEqual(env[GATEWAY], "0.0.0.0")
+        self.assertEqual(env[GATEWAY], "")
 
     def run_apply(self, **kwargs):
         plan = self.plan()
@@ -245,7 +252,7 @@ class HostBindsUpdaterTests(UpdaterCase):
         self.bind({"app": {"3000/tcp": EVERY, "8080/tcp": EVERY}})
         self.run_apply(stage=True)
         env = read_env(self.env_path)
-        self.assertEqual((env[UI], env[GATEWAY]), ("0.0.0.0", "0.0.0.0"))
+        self.assertEqual((env[UI], env[GATEWAY]), ("", ""))
 
     def test_finishing_a_staged_update_never_writes_them(self):
         # Its env file must stay what the stage fingerprinted.
@@ -267,7 +274,7 @@ class HostBindsUpdaterTests(UpdaterCase):
         self.bind({"frontend": {"80/tcp": EVERY}, "backend": {"8000/tcp": EVERY}})
         self.apply()
         env = read_env(self.env_path)
-        self.assertEqual(env[UI], "0.0.0.0")
+        self.assertEqual(env[UI], "")
         self.assertNotIn(GATEWAY, env)
 
     def test_containers_without_bindings_change_nothing(self):
@@ -361,16 +368,32 @@ class KeepWideBindsShellTests(unittest.TestCase):
         return read_env(self.env_file)
 
     def test_standalone_on_every_interface_writes_both(self):
-        ports = {"3000/tcp": [""], "8000/tcp": [""], "8080/tcp": ["", "::"]}
+        ports = {"3000/tcp": [""], "8000/tcp": [""], "8080/tcp": ["0.0.0.0", "::"]}
         result = self.run_install(
             "SECRET_KEY=kept\n", {"c1": {"service": "app", "ports": ports}}
         )
         values = self.values()
         self.assertEqual(values["SECRET_KEY"], "kept")
-        self.assertEqual((values[UI], values[GATEWAY]), ("0.0.0.0", "0.0.0.0"))
-        self.assertIn("WARN FI_UI_BIND=0.0.0.0 written to .env", result.stdout)
-        self.assertIn("WARN FI_GATEWAY_BIND=0.0.0.0 written to .env", result.stdout)
+        self.assertEqual((values[UI], values[GATEWAY]), ("", ""))
+        self.assertIn(
+            "WARN FI_UI_BIND= (all IPv4/IPv6 interfaces) written to .env",
+            result.stdout,
+        )
+        self.assertIn(
+            "WARN FI_GATEWAY_BIND= (all IPv4/IPv6 interfaces) written to .env",
+            result.stdout,
+        )
         self.assertEqual(self.env_file.stat().st_mode & 0o777, 0o600)
+
+    def test_ipv6_only_wildcard_writes_ipv6_bind(self):
+        ports = {"3000/tcp": ["::"], "8080/tcp": ["127.0.0.1"]}
+        result = self.run_install(
+            "SECRET_KEY=kept\n", {"c1": {"service": "app", "ports": ports}}
+        )
+        values = self.values()
+        self.assertEqual(values[UI], "::")
+        self.assertNotIn(GATEWAY, values)
+        self.assertIn("WARN FI_UI_BIND=:: written to .env", result.stdout)
 
     def test_loopback_today_leaves_env_unchanged(self):
         ports = {"3000/tcp": ["127.0.0.1"], "8080/tcp": ["127.0.0.1"]}
@@ -388,10 +411,10 @@ class KeepWideBindsShellTests(unittest.TestCase):
         )
         self.assertEqual(self.env_file.read_text(), "FI_UI_BIND=127.0.0.1\n")
 
-    def test_an_empty_value_counts_as_unset(self):
+    def test_an_explicit_empty_value_for_dual_stack_is_kept(self):
         ports = {"3000/tcp": [""], "8080/tcp": ["127.0.0.1"]}
         self.run_install("FI_UI_BIND=\n", {"c1": {"service": "app", "ports": ports}})
-        self.assertEqual(self.values()[UI], "0.0.0.0")
+        self.assertEqual(self.values()[UI], "")
         self.assertNotIn(GATEWAY, self.values())
 
     def test_distributed_frontend_and_gateway(self):

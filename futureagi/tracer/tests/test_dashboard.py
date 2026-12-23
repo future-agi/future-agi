@@ -4887,12 +4887,13 @@ class TestMetricsEndpoint:
         assert payload["browse_status"] == "continuation"
         assert isinstance(payload["next_cursor"], str)
         assert payload["query_window_start"] == "2024-01-01T00:00:00+00:00"
-        call = mock_analytics_cls.return_value.execute_ch_query.call_args
+        calls = mock_analytics_cls.return_value.execute_ch_query.call_args_list
+        # The page's own read; the listed values' counts are read after it.
+        call = next(c for c in calls if "LIMIT %(result_limit)s" in c.args[0])
         assert (
             call.args[1]["window_end"] - call.args[1]["window_start"]
             == FILTER_VALUE_CURSOR_INITIAL_SEGMENT
         )
-        assert "LIMIT %(result_limit)s" in call.args[0]
 
     @pytest.mark.django_db
     @patch("tracer.views.dashboard.V2AnalyticsQueryService")
@@ -8996,6 +8997,49 @@ class TestDashboardQueryExecution:
         ]
 
     @pytest.mark.django_db
+    @patch(
+        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+        return_value={},
+    )
+    @patch("tracer.views.dashboard.V2AnalyticsQueryService")
+    @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)
+    def test_filter_values_session_leaves_out_deleted_sessions(
+        self,
+        _mock_enabled,
+        mock_analytics_cls,
+        _mock_resolve_session_fields,
+        auth_client,
+        observe_project,
+    ):
+        kept, deleted = str(uuid.uuid4()), str(uuid.uuid4())
+        mock_service = MagicMock()
+        mock_service.execute_ch_query.return_value.data = [
+            {"val": deleted},
+            {"val": kept},
+        ]
+        mock_analytics_cls.return_value = mock_service
+
+        with patch(
+            "tracer.services.attachments.session_deletion.deleted_survivor_ids",
+            return_value={deleted},
+        ) as read:
+            response = auth_client.get(
+                "/tracer/dashboard/filter_values/",
+                {
+                    "source": "traces",
+                    "metric_name": "session",
+                    "metric_type": "system_metric",
+                    "project_ids": str(observe_project.id),
+                },
+            )
+
+        assert response.status_code == 200
+        assert response.json()["result"]["values"] == [{"value": kept, "label": kept}]
+        project_ids, session_ids = read.call_args.args
+        assert [str(value) for value in project_ids] == [str(observe_project.id)]
+        assert set(session_ids) == {deleted, kept}
+
+    @pytest.mark.django_db
     @patch("tracer.views.dashboard.V2AnalyticsQueryService")
     @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)
     def test_filter_values_sessions_source_uses_span_backed_values(
@@ -12419,9 +12463,13 @@ class TestDashboardV2RewriteRouting:
             _single_metric_config(metric)
         ).build_all_queries()[0]
 
+        from tracer.services.clickhouse.query_builders.filters import (
+            thumbs_vote_sql_expr,
+        )
+
+        vote = thumbs_vote_sql_expr("annotation_ann_metric_filter_0.value")
         assert (
-            "JSONExtract(annotation_ann_metric_filter_0.value, 'value', "
-            "'Nullable(String)') IN %(ann_metric_0_val)s"
+            f"{vote} IN ('up', 'down') AND {vote} IN %(ann_metric_0_val)s"
         ) in " ".join(sql.split())
         assert params["ann_metric_0_val"] == ["up", "down"]
 
@@ -14291,7 +14339,7 @@ class TestDashboardQueryValidation:
 
         with (
             patch(
-                "tracer.views.dashboard.project_queryset_for_request",
+                "tracer.views.dashboard.project_queryset_for_stored_workspace",
                 side_effect=[
                     scoped_queryset([first_project_id, second_project_id]),
                     scoped_queryset([first_project_id]),

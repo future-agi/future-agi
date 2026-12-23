@@ -236,7 +236,7 @@ def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):
 
     chat_messages = ChatMessageModel.objects.filter(
         call_execution=call_execution, role=role, deleted=False
-    ).order_by("created_at")
+    ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
     no_of_tool_calls = 0
     tool_calls = []
@@ -259,27 +259,37 @@ def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):
     }
 
 
-def resolve_canonical_session_id(session_id: str, *, reader=None) -> str:
-    """Return the canonical remap-survivor session ID for metrics and transcripts."""
+def resolve_canonical_session_id(session_id: str, *, reader) -> str:
+    """Return the canonical remap-survivor session ID, which the metrics group by."""
     raw_id = str(session_id)
-    if reader is not None:
-        survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
-        return str(survivors.get(raw_id, raw_id))
+    survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
+    return str(survivors.get(raw_id, raw_id))
+
+
+def resolve_session_alias_ids(session_id: str) -> set[UUID]:
+    """Every ID the session's traces may carry: the given ID and those the remap
+    consolidates with it.
+
+    A Postgres trace keeps the session ID it was ingested with, so filtering by
+    one ID of the group would show only part of the session, while the metrics
+    count all of it."""
     from tracer.services.clickhouse.v2 import get_reader
 
-    with get_reader() as ch_reader:
-        survivors = ch_reader.remap_groups("trace_session_id_remap", [raw_id])
-    return str(survivors.get(raw_id, raw_id))
+    raw_id = str(UUID(session_id))
+    with get_reader() as reader:
+        survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
+    canonical_id = survivors.get(raw_id, raw_id)
+    aliases = {alias for alias, owner in survivors.items() if owner == canonical_id}
+    return {UUID(alias) for alias in {raw_id, canonical_id, *aliases}}
 
 
 def fetch_base_session_transcripts(session_id: str, *, project_id: str):
     if not session_id or not project_id:
         raise ValueError("Session and project IDs are required")
 
-    canonical_id = resolve_canonical_session_id(session_id)
     traces = Trace.objects.filter(
         project_id=UUID(project_id),
-        session_id=UUID(canonical_id),
+        session_id__in=resolve_session_alias_ids(session_id),
     ).order_by("created_at")
     base_session_transcripts = convert_trace_to_chat_messages(traces)
     return base_session_transcripts
@@ -293,7 +303,7 @@ def fetch_call_execution_transcripts(call_execution: CallExecution):
         call_execution=call_execution,
         role__in=[ChatRole.USER, ChatRole.ASSISTANT],
         deleted=False,
-    ).order_by("created_at")
+    ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     chat_messages = ChatMessageSerializer(chat_messages, many=True).data
 
     return chat_messages

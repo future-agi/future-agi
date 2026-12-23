@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  HOT_FLOOR,
   MAX_TRACE_SPANS,
   MAX_TURNS,
   PATH_TOGGLE,
   WORD_CAP,
   alignSpans,
   behaviourOf,
+  behaviourQuestion,
   changeWindowsOf,
   dumbbellOf,
   examplePairOf,
@@ -19,6 +21,7 @@ import {
   pairText,
   pathOf,
   pathWords,
+  ranElsewhere,
   restingRowWords,
   rowTitle,
   rowsOf,
@@ -28,10 +31,13 @@ import {
   shareText,
   shortText,
   showsPairs,
+  sideName,
   stepLabel,
   stepTip,
+  storyQuestions,
   traceScale,
   traceSpans,
+  valueText,
   versionSplitOf,
 } from "../whyBehaviour";
 import { countWords } from "../whyApi";
@@ -143,6 +149,49 @@ describe("rowsOf", () => {
     expect(still.some((row) => row.hot)).toBe(false);
   });
 
+  it("leaves out a row whose two sides read the same", () => {
+    const rows = rowsOf([
+      { label: "LLM calls", a: 1, b: 1, change: 0.4 },
+      { label: "Spans", a: 2.2181, b: 2.2183, change: 0.2 },
+      { label: "Tokens per call", a: 250, b: 255, change: 0.3 },
+    ]);
+    expect(rows.map((row) => row.label)).toEqual(["Tokens per call"]);
+    expect(rows[0].hot).toBe(true);
+  });
+
+  it("colours no row when the largest change is trivial", () => {
+    // A topic's rows over thousands of runs: a tool called 0.6 times in 100
+    // runs with the change and never without it is the largest change, but
+    // too small to be coloured.
+    const rows = rowsOf([
+      {
+        key: "tool:refund.create",
+        label: "refund.create",
+        a: 0,
+        b: 0.0062,
+        unit: "per run",
+        change: 0.1118,
+      },
+      {
+        key: "output_tokens",
+        label: "Tokens per call",
+        a: 250.2962,
+        b: 255.0224,
+        unit: "tokens",
+        change: 0.0825,
+      },
+    ]);
+    expect(HOT_FLOOR).toBe(0.2);
+    expect(rows.map((row) => row.key)).toEqual([
+      "tool:refund.create",
+      "output_tokens",
+    ]);
+    expect(rows.some((row) => row.hot)).toBe(false);
+    // A change of at least the floor is coloured.
+    const [small] = rowsOf([{ label: "Spans", a: 2, b: 2.5, change: 0.2 }]);
+    expect(small.hot).toBe(true);
+  });
+
   it("drops rows with no label or no values, and keeps one missing side", () => {
     const rows = rowsOf([
       null,
@@ -200,6 +249,19 @@ describe("rowsOf", () => {
     expect(pairText(rare, true)).toBe("0.92 vs 0.04");
   });
 
+  it("prints a per-run count's unit on its last value, adding no word", () => {
+    const [tool, llm, tokens, spans, errors] = rowsOf(ROWS);
+    expect(valueText(tool)).toBe("0.92 → 0.04/run");
+    expect(valueText(llm)).toBe("3.4 → 2.6/run");
+    expect(valueText(spans, true)).toBe("9.1 vs 8.2/run");
+    // A mean per call names its unit in its label; a share has its "%".
+    expect(valueText(tokens)).toBe("182 → 121");
+    expect(valueText(errors)).toBe("2.1% → 2.3%");
+    // A side with no value has no unit to print.
+    expect(valueText({ ...tool, b: null })).toBe("0.92 → –");
+    expect(countWords(valueText(tool))).toBe(countWords(pairText(tool)));
+  });
+
   it("names a per-run count's unit in its full name", () => {
     const [tool, llm, tokens, spans, errors] = rowsOf(ROWS);
     expect(rowTitle(tool)).toBe("reminder.create, calls per run");
@@ -207,6 +269,52 @@ describe("rowsOf", () => {
     expect(rowTitle(tokens)).toBe("Tokens per call");
     expect(rowTitle(spans)).toBe("Spans per run");
     expect(rowTitle(errors)).toBe("Runs with errors");
+  });
+});
+
+describe("the story's own question for Ask", () => {
+  const withRows = (rows, result = {}) =>
+    explanation({
+      result: { behaviour: behaviour({ summary: { rows } }), ...result },
+    });
+
+  it.each([
+    [ROWS[0], "Fewer reminder.create calls with Prompt v2.4?"],
+    [{ ...ROWS[1], b: 4.1 }, "More LLM calls with Prompt v2.4?"],
+    [ROWS[2], "Fewer output tokens with Prompt v2.4?"],
+    [{ ...ROWS[4], change: 0.6 }, "More errors with Prompt v2.4?"],
+  ])("asks about the coloured row %#", (row, label) => {
+    const story = behaviourQuestion(withRows([row]));
+    expect(story.key).toBe("behaviour");
+    expect(story.label).toBe(label);
+    expect(countWords(story.label)).toBeLessThanOrEqual(6);
+    expect(story.question).toMatch(/^Why do runs with Prompt v2\.4 have /);
+  });
+
+  it("asks nothing without a coloured row, a named change or an agent change", () => {
+    const trivial = [{ ...ROWS[0], change: 0.1 }];
+    expect(behaviourQuestion(withRows(trivial))).toBeNull();
+    const unknown = [{ key: "turns", label: "Turns", a: 3, b: 5, change: 2 }];
+    expect(behaviourQuestion(withRows(unknown))).toBeNull();
+    expect(
+      behaviourQuestion(withRows([ROWS[0]], { family: "measurement" })),
+    ).toBeNull();
+    expect(behaviourQuestion(null)).toBeNull();
+  });
+
+  it("puts it first in place of the general question, three at most", () => {
+    const asked = [
+      { key: "cause", question: "Did replies change after Prompt v2.4?" },
+      { key: "failures", question: "Which Prompt v2.4 traces went wrong?" },
+      { key: "where", question: "What went wrong in checkout?" },
+    ];
+    const story = { key: "behaviour", label: "x", question: "y" };
+    expect(storyQuestions(asked, story).map((item) => item.key)).toEqual([
+      "behaviour",
+      "failures",
+      "where",
+    ]);
+    expect(storyQuestions(asked, null)).toEqual(asked);
   });
 });
 
@@ -278,6 +386,16 @@ describe("shortText", () => {
   });
 });
 
+describe("sideName", () => {
+  it("names a long prompt side by its version, as the strip does", () => {
+    // "support-agent system prompt…" hid the one word that tells the
+    // sides apart.
+    expect(sideName("support-agent system prompt v2.4")).toBe("Prompt v2.4");
+    expect(sideName("Other versions")).toBe("Other versions");
+    expect(sideName("Calls to the refund lookup")).toBe("Calls to the…");
+  });
+});
+
 describe("behaviourOf", () => {
   it("reads the rows, the path and the two sides", () => {
     const model = behaviourOf({ behaviour: behaviour() });
@@ -285,6 +403,30 @@ describe("behaviourOf", () => {
     expect(model.rows).toHaveLength(5);
     expect(model.path).not.toBeNull();
     expect(model.reason).toBeNull();
+  });
+
+  it("leaves out rows of which none moved by a small effect", () => {
+    // Spans 2.242 → 2.238 a run, tokens 250.4 → 250.2: structural counts
+    // that did not move say nothing the agent does differently.
+    const flat = ROWS.map((row) => ({ ...row, change: 0.01 }));
+    const withPath = behaviourOf({
+      behaviour: behaviour({ summary: { rows: flat } }),
+    });
+    expect(withPath.rows).toEqual([]);
+    expect(withPath.path).not.toBeNull();
+    expect(withPath.reason).toBeNull();
+    // With the pairs alone left, the section draws just them.
+    const pairsOnly = behaviourOf({
+      behaviour: behaviour({
+        summary: { rows: flat, path: null, flips: FLIPS },
+      }),
+    });
+    expect(pairsOnly).toBeNull();
+    // With nothing else, it says nothing moved clearly.
+    const none = behaviourOf({
+      behaviour: behaviour({ summary: { rows: flat, path: null } }),
+    });
+    expect(none.reason).toBe("Nothing the runs do moved clearly");
   });
 
   it("names the sides plainly when the snapshot does not", () => {
@@ -301,6 +443,24 @@ describe("behaviourOf", () => {
     [{ event_id: null, summary: null, reason: "no_lead" }],
   ])("has nothing to say for %j", (part) => {
     expect(behaviourOf({ behaviour: part })).toBeNull();
+  });
+
+  it("leaves a topic release's pairs alone, with no rows owed", () => {
+    // A release is read from the topic's sessions only: no rows, no path
+    // and no reason, so the section draws just the pairs.
+    const part = {
+      event_id: "agent:1",
+      reason: null,
+      summary: {
+        rows: null,
+        path: null,
+        reason: null,
+        flips: { worse: 12, better: 2, same: 40 },
+        example_pair: null,
+      },
+    };
+    expect(behaviourOf({ behaviour: part })).toBeNull();
+    expect(flipsOf({ behaviour: part }).pairs).toBe(54);
   });
 
   it.each([
@@ -359,7 +519,7 @@ describe("the word cap", () => {
 
   it("counts the flip bar's heading and each part above zero", () => {
     const flips = flipsOf({ flips: FLIPS });
-    // "200 matched pairs", "61 worse", "4 better", "135 unchanged".
+    // "200 matched pairs", "61 worse", "4 better", "135 same".
     expect(flipWords(flips)).toBe(9);
     // "200 runs re-scored with both versions" and the same three parts.
     expect(flipWords(flips, true)).toBe(12);
@@ -541,6 +701,46 @@ describe("examplePairOf", () => {
     expect(pair.after.traceId).toBe("");
   });
 
+  it("keeps the tools each side's whole session called", () => {
+    const pair = examplePairOf({
+      example_pair: {
+        before: { ...EXAMPLE_PAIR.before, tools: ["refund.create", 3] },
+        after: EXAMPLE_PAIR.after,
+      },
+    });
+    expect(pair.before.tools).toEqual(["refund.create"]);
+    expect(pair.after.tools).toEqual([]);
+  });
+
+  it("tells a span the session ran in another exchange", () => {
+    const run = {
+      tools: ["refund.create"],
+      turns: [
+        { role: "Tool reply", text: 'refund.status {"id": 7} -> issued' },
+        { role: "Agent", text: "order.lookup is done" },
+      ],
+    };
+    expect(ranElsewhere(run, "refund.create")).toBe(true);
+    // A tool reply in the transcript names its tool first.
+    expect(ranElsewhere(run, "refund.status")).toBe(true);
+    // Words of an agent's reply do not count, nor a name it only starts.
+    expect(ranElsewhere(run, "order.lookup")).toBe(false);
+    expect(ranElsewhere(run, "refund")).toBe(false);
+    expect(ranElsewhere(null, "refund.create")).toBe(false);
+  });
+
+  it("names the person in the project's words when the pair says who", () => {
+    const pair = examplePairOf({
+      example_pair: { ...EXAMPLE_PAIR, user_word: "Caller" },
+    });
+    expect(pair.before.turns.map((turn) => turn.role)).toEqual([
+      "Caller",
+      "Tool reply",
+      "Agent",
+    ]);
+    expect(pair.after.turns[0].role).toBe("Caller");
+  });
+
   it("keeps no trace id that is not text", () => {
     const pair = examplePairOf({
       example_pair: {
@@ -672,6 +872,40 @@ describe("the example's span trees", () => {
     expect(traceSpans(null)).toEqual([]);
   });
 
+  it("compares the prompt version, release and speech model a span names", () => {
+    const stt = (model) =>
+      span("s", "stt", {
+        observation_type: "llm",
+        span_attributes: { "gen_ai.voice.stt.model": model, "tool.name": "x" },
+      });
+    const root = (version, release) =>
+      span("r", "agent.run", {
+        observation_type: "agent",
+        span_attributes: { "llm.prompt_template.version": version },
+        resource_attributes: { "service.version": release },
+      });
+    const before = traceSpans({
+      observation_spans: [node(root("v2.3", "1.8"), [node(stt("nova-3"))])],
+    });
+    const after = traceSpans({
+      observation_spans: [
+        node(root("v2.4", "1.9"), [node(stt("nova-3-medical"))]),
+      ],
+    });
+    expect(before[0].attrs).toEqual({
+      prompt_version: "v2.3",
+      "agent.version": "1.8",
+    });
+    const rows = alignSpans(before, after);
+    expect(rows[0].diffs).toEqual([
+      { key: "prompt_version", a: "v2.3", b: "v2.4" },
+      { key: "agent.version", a: "1.8", b: "1.9" },
+    ]);
+    expect(rows[1].diffs).toEqual([
+      { key: "stt.model", a: "nova-3", b: "nova-3-medical" },
+    ]);
+  });
+
   it("reads at most MAX_TRACE_SPANS spans", () => {
     const many = Array.from({ length: MAX_TRACE_SPANS + 5 }, (_, i) =>
       node(span(`s${i}`, `s${i}`)),
@@ -741,6 +975,61 @@ describe("the example's span trees", () => {
 });
 
 describe("See all", () => {
+  // The design's See all hands a topic's story to Ask too (goAsk): the
+  // topic's sessions, asked about the measure its pairs are scored on.
+  it("hands a topic's pairs over as the topic's sessions, asked about its measure", () => {
+    const base = explanation();
+    const topic = explanation({
+      request: {
+        ...base.request,
+        metric: {
+          type: "topic_measure",
+          id: "resolution_rate",
+          topic_id: "t-refund",
+          lens: "want",
+          name: "Refund status",
+        },
+      },
+    });
+    const seed = seeAllSeed(topic);
+    expect(seed.unit).toBe("sessions");
+    expect(seed.topic).toEqual({
+      lens: "want",
+      topicId: "t-refund",
+      name: "Refund status",
+    });
+    expect(seed.label).toBe("Refund status · Nov 24 – Dec 1");
+    expect(seed.window).toEqual([
+      "2026-11-24T22:00:00.000Z",
+      "2026-12-02T00:00:00.000Z",
+    ]);
+    expect(seed.split?.label).toBe("Prompt v2.4");
+    expect(seed.problem).toBe("Yes");
+    expect(seed.questions).toEqual([
+      { question: "Was this session left unresolved?", answerType: "yes_no" },
+    ]);
+    // A measure with no yes or no of its own asks the design's question.
+    const latency = {
+      ...topic,
+      request: {
+        ...topic.request,
+        metric: { ...topic.request.metric, id: "latency_p95" },
+      },
+    };
+    expect(failingQuestion(latency)).toBe(
+      "Did this session show the new behaviour?",
+    );
+    // A report sample's topic has no live topic to hand over.
+    const sample = {
+      ...topic,
+      request: {
+        ...topic.request,
+        metric: { ...topic.request.metric, run_id: "run-1" },
+      },
+    };
+    expect(seeAllSeed(sample)).toBeNull();
+  });
+
   it("asks every trace after the change about the failing behaviour", () => {
     const seed = seeAllSeed(explanation());
     expect(seed.window).toEqual([
@@ -764,6 +1053,8 @@ describe("See all", () => {
         answerType: "yes_no",
       },
     ]);
+    // Its run reads "Yes" as the answer that went wrong.
+    expect(seed.problem).toBe("Yes");
     expect(seeAllText(1234)).toBe("See all 1,234");
   });
 

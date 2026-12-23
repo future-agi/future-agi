@@ -466,6 +466,42 @@ def platform_landing_pending(
     )
 
 
+def last_post_build_check_finished_at(
+    conversation: HostedHarnessConversation,
+) -> datetime | None:
+    """When the latest completed post-build check turn finished.
+
+    A person's message queued while the check ran could not start until the check
+    ended (and, if the agent changed mid-check, its sandbox stopped), so the wait
+    clock starts no earlier than that turn's completion even after an earlier
+    queued message has already been answered.
+    """
+    check_command_ids = list(
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation_id=conversation.id,
+            role=HostedHarnessConversationMessage.Role.USER,
+            payload__from_platform=True,
+        )
+        .filter(
+            Q(payload__command_kind="post_build_check")
+            | Q(client_request_id__startswith="check-")
+        )
+        .order_by("-sequence")
+        .values_list("id", flat=True)[:5]
+    )
+    if not check_command_ids:
+        return None
+    return (
+        conversation.events.filter(
+            kind="turn_completed",
+            payload__command_message_id__in=[str(cid) for cid in check_command_ids],
+        )
+        .order_by("-sequence")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+
+
 PLATFORM_LANDING_NOT_KEPT = (
     "The build's check changed your files, but they were not published in time, so "
     "those changes were not kept. Ask again if you want them."
@@ -736,8 +772,8 @@ def recover_stalled_conversations(
         if (
             oldest is not None
             and _past_give_up(candidate, oldest, lease, now)
-            # A rebuild's own checks end it; its chat restarts meanwhile.
-            and not holds_conversation(candidate)
+            # A rebuild's own checks or a pending check publish hold abandonment.
+            and not holds_conversation(candidate, now=now)
         ):
             counts["abandoned"] += _abandon_outstanding(candidate.id)
             continue
@@ -903,6 +939,8 @@ def retire_without_saved_workspace(conversation_id) -> int:
 
 
 def _abandon_outstanding(conversation_id) -> int:
+    from simulate.services.harness_versioning.rebuild import holds_conversation
+
     with transaction.atomic():
         conversation = (
             HostedHarnessConversation.no_workspace_objects.select_for_update().get(
@@ -913,11 +951,13 @@ def _abandon_outstanding(conversation_id) -> int:
             conversation=conversation
         ).first()
         oldest = _unacked_commands(conversation).order_by("sequence").first()
+        now = timezone.now()
         if (
-            runtime_is_live(lease)
-            or runtime_start_pending(lease)
+            runtime_is_live(lease, now=now)
+            or runtime_start_pending(lease, now=now)
             or oldest is None
-            or not _past_give_up(conversation, oldest, lease, timezone.now())
+            or not _past_give_up(conversation, oldest, lease, now)
+            or holds_conversation(conversation, now=now)
         ):
             return 0
         # A turn_started event marks its command delivered; a poll after the command

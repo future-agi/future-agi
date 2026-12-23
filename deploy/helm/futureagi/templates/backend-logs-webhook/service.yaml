@@ -1,0 +1,32 @@
+{{- if .Values.backend.logsWebhook.enabled }}
+{{- $lw := .Values.backend.logsWebhook -}}
+{{- $ctx := dict "root" . "component" "backend-logs-webhook" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "futureagi.component" $ctx }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  {{- with $lw.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $lw.service.type }}
+  selector:
+    {{- include "futureagi.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $lw.service.port }}
+      targetPort: http
+      protocol: TCP
+---
+{{- if $lw.autoscaling.enabled }}
+{{ include "futureagi.hpa" (dict "root" . "component" "backend-logs-webhook" "name" (include "futureagi.component" $ctx) "autoscaling" $lw.autoscaling) }}
+---
+{{- end }}
+{{- if $lw.pdb.enabled }}
+{{ include "futureagi.pdb" (dict "root" . "component" "backend-logs-webhook" "name" (include "futureagi.component" $ctx) "pdb" $lw.pdb) }}
+{{- end }}
+{{- end }}

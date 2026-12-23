@@ -120,8 +120,11 @@ func TestBilledClaimTTLCoversMaxReuseAge(t *testing.T) {
 	if BilledClaimTTL < SeenMaxReuseAge+24*time.Hour {
 		t.Fatalf("BilledClaimTTL %s < max reuse age %s + 24h", BilledClaimTTL, SeenMaxReuseAge)
 	}
-	if got := BilledClaimKey("e1"); got != "traj:billed:v2:e1" {
-		t.Fatalf("claim key %q", got)
+	if got := BilledClaimKey("", "e1"); got != "traj:billed:v2:e1" {
+		t.Fatalf("claim key without org %q", got)
+	}
+	if got := BilledClaimKey("org-1", "e1"); got != "traj:billed:v2:org-1:e1" {
+		t.Fatalf("claim key with org %q", got)
 	}
 }
 

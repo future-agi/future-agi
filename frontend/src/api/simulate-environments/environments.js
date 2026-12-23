@@ -15,6 +15,7 @@ import {
   listHarnessEnvironments,
   deleteHarnessEnvironment,
   renameHarnessEnvironment,
+  updateHarnessEnvironmentEgressDomains,
   addSuggestedEvaluation,
   deleteAppliedEvaluation,
   setEvaluationRequirement,
@@ -194,6 +195,18 @@ export function useRenameEnvironment() {
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    },
+  });
+}
+
+export function useUpdateEnvironmentEgressDomains() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ id, allowedEgressDomains }) =>
+      updateHarnessEnvironmentEgressDomains(id, allowedEgressDomains),
+    onSuccess: (detail, { id }) => {
+      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
     },
   });
 }

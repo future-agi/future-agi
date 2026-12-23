@@ -52,6 +52,7 @@ import {
   stageMetaFor,
 } from "./checkCatalogMeta";
 import { thresholdText } from "./rule-columns";
+import { smallFieldSx } from "../../components/frame/fieldRow";
 
 const STAGE_EXPLANATION = {
   request: "Runs on the incoming request before it reaches the model.",
@@ -732,6 +733,7 @@ export default function AddCheckDialog({
           flexDirection: "column",
           overflow: "hidden",
           backgroundImage: "none",
+          ...smallFieldSx,
         },
       }}
     >

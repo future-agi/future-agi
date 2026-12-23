@@ -68,6 +68,9 @@ param(
   [switch]$NoTelemetry
 )
 
+# Disable statement tracing so .env values and generated credentials are
+# never echoed when invoked from a session with Set-PSDebug -Trace active.
+Set-PSDebug -Trace 0
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 
@@ -80,6 +83,7 @@ Set-Location $Root
 . (Join-Path $PSScriptRoot 'lib/summary.ps1')
 . (Join-Path $PSScriptRoot 'lib/build-local.ps1')
 . (Join-Path $PSScriptRoot 'lib/startup.ps1')
+. (Join-Path $PSScriptRoot 'lib/object-store.ps1')
 
 $timestamp = (Get-Date -Format 'yyyyMMdd-HHmmss')
 $LogFile = Join-Path $Root "install-$timestamp.log"
@@ -1073,6 +1077,12 @@ function Get-BoundedEnvInt {
     Die "$Var must be an integer in [$Min,$Max] (got '$raw')"
   }
   return $value
+}
+
+# ---- legacy object store check ----
+if (-not $IsDistributed) {
+  $standaloneImage = if ($appEntry) { $appEntry.Image } else { '' }
+  Assert-StandaloneLegacyObjectStore -AppImage $standaloneImage -ProjectName $projectName -RetryCommand (Get-InstallRetryCommand)
 }
 
 # ---- bring up ----

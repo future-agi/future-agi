@@ -89,6 +89,16 @@ describe("splitEligibility on picker properties", () => {
       { id: "note", name: "Note", category: "annotation", type: "text" },
       no(TEXT),
     ],
+    // A whole message is free text, though typed as a string.
+    [
+      { id: "input", name: "Input", category: "system", type: "string" },
+      no(TEXT),
+    ],
+    [
+      { id: "output", name: "Output", category: "system", type: "string" },
+      no(TEXT),
+    ],
+    [{ id: "input", name: "input", category: "attribute", type: "string" }, ok],
     [
       {
         id: "cfg-1",

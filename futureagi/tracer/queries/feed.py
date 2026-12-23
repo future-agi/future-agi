@@ -440,12 +440,17 @@ def _fetch_users_affected_batch(members: list[_MemberKey]) -> dict:
             session_to_clusters.setdefault(str(session_pk), set()).add(cid)
             sessions_by_project.setdefault(pid, set()).add(str(session_pk))
 
-    for pid, sids in sessions_by_project.items():
-        for sid, tids in _session_traces_map(list(sids), pid).items():
-            for tid in tids:
-                trace_to_clusters.setdefault(tid, set()).update(
-                    session_to_clusters[sid]
-                )
+    # Membership only: a count needs no turn order, so the root start times that
+    # _session_traces_map reads to sort by are not read here.
+    if sessions_by_project:
+        with get_reader() as reader:
+            for pid, sids in sessions_by_project.items():
+                session_traces = reader.session_trace_ids_map(pid, list(sids))
+                for sid, tids in session_traces.items():
+                    for tid in tids:
+                        trace_to_clusters.setdefault(tid, set()).update(
+                            session_to_clusters[sid]
+                        )
 
     if not trace_to_clusters:
         return {}
@@ -3842,8 +3847,19 @@ def _avg_eval_score(
     )
 
 
+# How long after it starts a trace may still arrive and count as arriving in the
+# trends window: the lag the scan sweep allows
+# (CHSpanReader._CANDIDATE_START_FLOOR).
+_TRENDS_ARRIVAL_LAG = timedelta(days=7)
+
+
 def _project_scope_total(
-    project_id: str, source: str, start, end=None, *, omega: bool = False
+    project_id: str,
+    source: str,
+    start: datetime,
+    end: datetime | None = None,
+    *,
+    omega: bool = False,
 ) -> int:
     """Total project-wide events in a window, matched to the cluster's source.
 
@@ -3859,16 +3875,24 @@ def _project_scope_total(
         # switching only this denominator to event time makes late/backfilled
         # traces produce an invalid rate. Normal trace/list/graph product windows
         # use indexed ``start_time`` instead.
+        #
+        # Arrival time prunes nothing: spans is partitioned and sorted by start
+        # time. The start-time floor keeps the read to the window's partitions;
+        # it leaves out only traces that arrived more than the lag after they
+        # started. No upper bound: a producer's clock may run ahead.
+        start_floor = start - _TRENDS_ARRIVAL_LAG
         with get_reader() as reader:
             if end is not None:
                 return reader.count_with_filters(
                     project_id=str(project_id),
                     created_at_half_open_range=(start, end),
+                    start_time_gte=start_floor,
                     roots_only=True,
                 )
             return reader.count_with_filters(
                 project_id=str(project_id),
                 created_at_gte=start,
+                start_time_gte=start_floor,
                 roots_only=True,
             )
     qs = TraceInvestigationReport.objects.filter(
