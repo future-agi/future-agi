@@ -25,7 +25,7 @@ function createApiHttpNode(overrides = {}) {
     ports: [
       {
         id: "port-in-1",
-        key: "user_id",
+        key: "custom",
         display_name: "user_id",
         direction: "input",
         data_schema: { type: "string" },
@@ -89,7 +89,8 @@ describe("parseVersionResponse — http_request nodes", () => {
     expect(ports).toHaveLength(2);
     expect(ports[0]).toMatchObject({
       id: "port-in-1",
-      key: "user_id",
+      key: "custom",
+      display_name: "user_id",
       direction: "input",
     });
     expect(ports[1]).toMatchObject({

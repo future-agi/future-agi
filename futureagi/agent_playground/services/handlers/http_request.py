@@ -83,7 +83,9 @@ class HttpRequestHandler(NodePortHandler):
     Checks the config against the template schema (types and bounds on a
     draft, the full schema otherwise), creates one input port per
     {{variable}} in the config, and output ports from FE data or the default
-    'response' port.
+    'response' port. The runner always returns an object (status_code, headers,
+    body), so an output port is stored as an object whatever type was sent: any
+    other type would mark the answer invalid and skip the next node.
     """
 
     def handle(
@@ -101,7 +103,7 @@ class HttpRequestHandler(NodePortHandler):
         create_http_input_ports(node, config, skip_validation)
 
         output_ports = [
-            p
+            {**p, "data_schema": {"type": "object"}}
             for p in data.get("ports", [])
             if p.get("direction") == PortDirection.OUTPUT
         ]
@@ -119,7 +121,7 @@ class HttpRequestHandler(NodePortHandler):
                 key=_get_port_key_for_template(node, PortDirection.OUTPUT, "response"),
                 display_name="response",
                 direction=PortDirection.OUTPUT,
-                data_schema={},
+                data_schema={"type": "object"},
             ).save(skip_validation=skip_validation)
 
 

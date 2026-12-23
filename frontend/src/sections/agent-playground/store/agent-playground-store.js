@@ -435,7 +435,11 @@ export const useAgentPlaygroundStore = create(
                 key: PORT_KEYS.RESPONSE,
                 display_name: generateOutputLabel(nodes),
                 direction: PORT_DIRECTION.OUTPUT,
-                data_schema: getPromptResponseDataSchema(config),
+                // An HTTP step returns { status_code, headers, body }.
+                data_schema:
+                  type === NODE_TYPES.HTTP_REQUEST
+                    ? { type: "object" }
+                    : getPromptResponseDataSchema(config),
                 required: true,
               },
             ];

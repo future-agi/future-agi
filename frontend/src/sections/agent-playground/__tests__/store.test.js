@@ -106,6 +106,24 @@ describe("useAgentPlaygroundStore", () => {
       expect(result.ports[0].data_schema).toEqual({ type: "string" });
     });
 
+    it("gives an HTTP step an object response port and sends it", () => {
+      const result = useAgentPlaygroundStore
+        .getState()
+        .addOptimisticNode(NODE_TYPES.HTTP_REQUEST, null, null, "tpl-http");
+
+      // The step returns an object, and the engine validates it against this.
+      expect(result.ports).toHaveLength(1);
+      expect(result.ports[0]).toMatchObject({
+        key: "response",
+        display_name: "response_1",
+        direction: "output",
+        data_schema: { type: "object" },
+      });
+      const { nodes } = useAgentPlaygroundStore.getState();
+      const [apiNode] = buildVersionPayload(nodes, []).nodes;
+      expect(apiNode.ports[0].data_schema).toEqual({ type: "object" });
+    });
+
     it("is blocked during workflow run", () => {
       useWorkflowRunStore.setState({ isRunning: true });
       const result = useAgentPlaygroundStore

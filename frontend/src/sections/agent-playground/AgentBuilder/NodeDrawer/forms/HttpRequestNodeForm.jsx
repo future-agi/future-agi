@@ -143,20 +143,27 @@ export default function HttpRequestNodeForm({ nodeId }) {
 
     const config = buildHttpConfig({ ...data, headers });
 
-    const draftResult = await ensureDraft();
-    if (draftResult === false) return;
+    const nodeUpdate = { label: data.name, config };
+    const prevData = storeState.getNodeById(nodeId)?.data;
 
     clearValidationErrorNode(nodeId);
-    updateNodeData(nodeId, { label: data.name, config });
+    // Store the edit first: a new draft is built from the store and gives every
+    // node a new id, so an edit applied afterwards would be lost.
+    updateNodeData(nodeId, nodeUpdate);
+
+    const draftResult = await ensureDraft({ skipDirtyCheck: true });
+    if (draftResult === false) {
+      if (prevData) updateNodeData(nodeId, prevData);
+      return;
+    }
 
     try {
-      await partialUpdate(nodeId, {
-        label: data.name,
-        config,
-      });
+      // A draft that was just created already contains the edit.
+      if (draftResult !== "created") await partialUpdate(nodeId, nodeUpdate);
       enqueueSnackbar("HTTP request node saved", { variant: "success" });
       clearSelectedNode();
     } catch (error) {
+      if (prevData) updateNodeData(nodeId, prevData);
       enqueueSnackbar(error?.message || "Failed to save node", {
         variant: "error",
       });

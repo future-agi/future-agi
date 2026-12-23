@@ -72,7 +72,12 @@ export default function AgentBuilder() {
   const graphId = agentId;
   const versionId = rawUrlversionId;
   const { data: versionData, isLoading: isVersionLoading } =
-    useGetVersionDetail(graphId, versionId, { staleTime: Infinity });
+    useGetVersionDetail(graphId, versionId, {
+      staleTime: Infinity,
+      // Step edits do not update this cached version, so read it again when
+      // the user comes back to this tab.
+      refetchOnMount: "always",
+    });
 
   useEffect(() => {
     if (!versionData) return;

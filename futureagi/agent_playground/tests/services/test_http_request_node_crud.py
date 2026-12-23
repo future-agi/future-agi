@@ -5,6 +5,7 @@ granular update and the version snapshot replace.
 """
 
 import uuid
+from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -12,9 +13,11 @@ from django.urls import reverse
 from rest_framework import status
 
 from agent_playground.models.choices import GraphVersionStatus, NodeType, PortDirection
+from agent_playground.models.execution_data import ExecutionData
 from agent_playground.models.node import Node
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
+from agent_playground.services.engine.runners import http_request as runner_module
 from agent_playground.services.http_request_config import (
     extract_http_variables as _extract_http_variables,
 )
@@ -24,6 +27,7 @@ from agent_playground.services.http_request_config import (
 from agent_playground.services.node_crud import create_node, update_node
 from agent_playground.templates.http_request import HTTP_REQUEST_TEMPLATE
 from agent_playground.utils.version_content import update_version_content
+from tfc.utils.ssrf_guard import SsrfResponse
 
 
 @pytest.fixture
@@ -55,6 +59,30 @@ def _http_data(**overrides):
     }
     data.update(overrides)
     return data
+
+
+def _text_port():
+    """A response port declared as text, as a client may send it."""
+    return {
+        "id": uuid.uuid4(),
+        "key": "response",
+        "display_name": "response_1",
+        "direction": PortDirection.OUTPUT,
+        "data_schema": {"type": "string"},
+    }
+
+
+def _runner_answer():
+    """The value the real runner puts on the response port."""
+    url = "https://api.example.com/users/1"
+    with patch.object(runner_module, "safe_fetch") as fetch:
+        fetch.return_value = SsrfResponse(
+            200, {"Content-Type": "application/json"}, b'{"name": "Ada"}', url
+        )
+        outputs = runner_module.HttpRequestRunner().run(
+            {"method": "GET", "url": url}, {}, {}
+        )
+    return outputs["response"]
 
 
 # The node is added before its URL is typed, so a draft accepts this.
@@ -204,6 +232,19 @@ class TestCreateHttpNode:
             node=node, direction=PortDirection.OUTPUT, deleted=False
         )
         assert [p.key for p in output_ports] == ["response"]
+        assert output_ports[0].data_schema == {"type": "object"}
+
+    def test_response_port_accepts_the_runner_answer_whatever_type_was_sent(
+        self, db, graph_version, http_template, user, organization, workspace
+    ):
+        data = _http_data(node_template_id=http_template.id, ports=[_text_port()])
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+
+        port = Port.no_workspace_objects.get(node=node, direction=PortDirection.OUTPUT)
+        assert (port.key, port.display_name) == ("response", "response_1")
+        assert port.data_schema == {"type": "object"}
+        answer = ExecutionData(port=port, payload=_runner_answer())
+        assert answer.validate_payload() == (True, None)
 
     def test_create_does_not_create_prompt_template_node(
         self, db, graph_version, http_template, user, organization, workspace
@@ -470,6 +511,30 @@ class TestHttpConfigValidatedOnEveryWritePath:
             (PortDirection.INPUT, "user_id"),
             (PortDirection.OUTPUT, "response"),
         ]
+
+    def test_version_snapshot_stores_an_object_response_port(
+        self, db, graph, graph_version, http_template, user, organization, workspace
+    ):
+        node_data = self._snapshot_node(
+            http_template, {"method": "GET", "url": "https://api.example.com/users/1"}
+        )
+        node_data["ports"] = [_text_port()]
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=[node_data],
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        port = Port.no_workspace_objects.get(
+            node_id=node_data["id"], direction=PortDirection.OUTPUT
+        )
+        assert port.data_schema == {"type": "object"}
+        answer = ExecutionData(port=port, payload=_runner_answer())
+        assert answer.validate_payload() == (True, None)
 
 
 @pytest.mark.integration

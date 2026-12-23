@@ -137,6 +137,26 @@ describe("getDefaultValues — http_request", () => {
     expect(values.retries).toBe(2);
   });
 
+  it("shows a JSON body, which is stored parsed, as JSON text", () => {
+    const body = { name: "{{name}}", tags: ["a", { id: 1 }] };
+    const values = getDefaultValues({
+      type: NODE_TYPES.HTTP_REQUEST,
+      data: {
+        label: "create_user",
+        config: { method: "POST", url: "https://api.example.com/users", body },
+      },
+    });
+    expect(values.body).toBe(JSON.stringify(body, null, 2));
+  });
+
+  it("shows an empty body for a stored null", () => {
+    const values = getDefaultValues({
+      type: NODE_TYPES.HTTP_REQUEST,
+      data: { label: "fetch_users", config: { method: "GET", body: null } },
+    });
+    expect(values.body).toBe("");
+  });
+
   it("hydrates basic auth credentials", () => {
     const values = getDefaultValues({
       type: NODE_TYPES.HTTP_REQUEST,
