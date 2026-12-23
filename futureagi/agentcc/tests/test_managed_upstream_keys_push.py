@@ -664,7 +664,7 @@ def _edit_mcp(org, user, client):
 
 KEPT_SECTIONS = {
     "managed_models": {"enabled": True, "deny_models": ["example-model"]},
-    "tools": {"policy": {"default": "allow"}},
+    "tools": {"policy": {"zdr_required": True}},
     "identity": {"require_human_sponsor": True},
 }
 
@@ -724,7 +724,10 @@ class TestUnrelatedSavesKeepTheOptIn:
 
         active = _active_config(organization)
         assert active.version == 2
-        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == KEPT_SECTIONS
+        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == {
+            **KEPT_SECTIONS,
+            "tools": {**KEPT_SECTIONS["tools"], "managed": {"enabled": True}},
+        }
 
 
 def _call(*args):

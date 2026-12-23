@@ -8,7 +8,7 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from accounts.models import Organization, User, Workspace
-from agentcc.contracts.gateway_admin import OrgConfigPayload
+from agentcc.contracts.gateway_admin import OrgConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import (
     _tool_policy_payload,
@@ -100,7 +100,7 @@ class ManagedToolsSwitchConfigPushTests(TestCase):
         assert cleaned_policy == {"deny": ["shell"]}
         assert tools_payload == {"managed": {"enabled": False}}
 
-        parsed = OrgConfigPayload.model_validate(
+        parsed = OrgConfig.model_validate(
             {
                 "tool_policy": cleaned_policy,
                 "tools": tools_payload,
