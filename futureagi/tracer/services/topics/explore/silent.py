@@ -83,6 +83,20 @@ def is_expected(topic: dict | None, signal: str) -> bool:
     return bool(topic and topic.get("expected_handoff")) and signal == "asked_human"
 
 
+def _others_label(items: list[dict], lead: dict) -> str:
+    """Heads the topics after the quiet ones; where one of them has a higher
+    rate than the answer, on fewer than MIN_N units, it says why that one is
+    not the answer."""
+    small = any(
+        r["sessions"] < MIN_N and r["signal_rate"] > lead["signal_rate"]
+        for r in items
+        if not r["silent"] and not r["expected"]
+    )
+    if small:
+        return f"{OTHERS_LABEL} · fewer than {MIN_N} is too few to call"
+    return OTHERS_LABEL
+
+
 def _silent_rows(stats_by_topic: dict, topics: dict, signal: str, averages: dict):
     return [
         tid
@@ -261,7 +275,9 @@ def shape_silent(
             ],
             "silent_count": silent_count,
             "others_label": (
-                OTHERS_LABEL if silent_count and len(items) > silent_count else None
+                _others_label(items, lead)
+                if lead and len(items) > silent_count
+                else None
             ),
         },
     )

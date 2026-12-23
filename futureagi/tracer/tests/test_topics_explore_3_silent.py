@@ -114,6 +114,22 @@ def test_silent_rows_first_expected_hand_off_last_and_the_answer():
     assert "Talk to a human" not in asked["answer"]["text"]
 
 
+def test_a_higher_rate_on_a_few_sessions_says_why_it_is_not_the_answer():
+    stats = {
+        "want": {"promo": _row(100, reasked=23), "small": _row(20, reasked=6)},
+        "short": {},
+    }
+    topics = {
+        "want": {"promo": {"name": "Promo code"}, "small": {"name": "Gift cards"}},
+        "short": {},
+    }
+    out = _shape(stats, topics, signal="reasked")
+    assert out["answer"]["text"] == "Promo code · 23% re-asked · 0 errors"
+    assert out["extra"]["others_label"] == (
+        "Other topics · fewer than 30 is too few to call"
+    )
+
+
 def test_an_expected_hand_off_never_counts_as_quiet():
     # Asking for a person on the hand-off topic is expected: it must not pick
     # the default signal, borrow rows, or hide the See link.
