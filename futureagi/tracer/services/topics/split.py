@@ -248,6 +248,9 @@ class _Read:
 class _Loaded:
     units: list = field(default_factory=list)
     truncated: bool = False
+    # As ``truncated``, of the units in no topic, which are read apart; None
+    # when they are not read.
+    rest_truncated: bool | None = None
 
 
 def _number(value) -> float | None:
@@ -1259,23 +1262,46 @@ def _live_topics(project, ids, keep=()) -> dict[str, str]:
     return out
 
 
-def _fact_topics(
-    project, *, lens: str, window, unit_ids, topic_ids, limit: int, rest=None
-) -> tuple[dict, bool]:
-    """{fact id: the live topic it counts under} for the newest ``limit``
-    assignments of the scope, and whether older ones were left out. Those
-    that started at the same instant are taken in NEWEST_FIRST's order, as
-    ``_newest`` takes them. The units in no topic, or in a hidden one, count
-    under ``rest`` (None: they are left out)."""
+def _split_scope(project, lens: str, *, window, unit_ids, topic_ids, unplaced: bool):
+    """The assignments a split reads at once: the units in a topic (a hidden
+    one too), or with ``unplaced`` those in none. Never both: they can be most
+    of a lens's units, and under one limit would take the topics' place."""
     from tracer.services.topics import store
 
-    assignments = store.assignments(
+    scope = store.assignments(
         project,
         lens,
         window=window,
         topic_ids=topic_ids,
         unit_ids=unit_ids,
-        include_other=rest is not None,
+        include_other=unplaced,
+    )
+    return scope.filter(topic__isnull=True) if unplaced else scope
+
+
+def _fact_topics(
+    project,
+    *,
+    lens: str,
+    window,
+    unit_ids,
+    topic_ids,
+    limit: int,
+    rest=None,
+    unplaced: bool = False,
+) -> tuple[dict, bool]:
+    """{fact id: the live topic it counts under} for the newest ``limit``
+    assignments of the scope (``_split_scope``), and whether older ones were
+    left out. Those that started at the same instant are taken in
+    NEWEST_FIRST's order, as ``_newest`` takes them. The units in no topic, or
+    in a hidden one, count under ``rest`` (None: they are left out)."""
+    assignments = _split_scope(
+        project,
+        lens,
+        window=window,
+        topic_ids=topic_ids,
+        unit_ids=unit_ids,
+        unplaced=unplaced,
     )
     rows = list(
         assignments.order_by(*NEWEST_FIRST).values_list(
@@ -1312,6 +1338,7 @@ def _joined_rows(
     fields,
     exprs,
     rest=None,
+    unplaced: bool = False,
 ) -> tuple[dict, list[dict]] | None:
     """The scope's units with their facts' ``fields`` and ``exprs`` (on the
     fact) in one joined read: ``({fact id: the live topic it counts
@@ -1324,13 +1351,13 @@ def _joined_rows(
 
     from tracer.services.topics import store
 
-    scope = store.assignments(
+    scope = _split_scope(
         project,
         lens,
         window=window,
         topic_ids=topic_ids,
         unit_ids=unit_ids,
-        include_other=rest is not None,
+        unplaced=unplaced,
     )
     # Counted on the assignments alone (and no further than the limit), so
     # a scope over it reads none of its facts here.
@@ -1401,6 +1428,7 @@ def _load_live(
     limit: int,
     with_attrs: bool = False,
     rest: str | None = None,
+    unplaced: bool = False,
 ) -> _Loaded:
     from django.db.models.fields.json import KeyTransform
 
@@ -1443,6 +1471,7 @@ def _load_live(
         fields=fields,
         exprs=exprs("fact__"),
         rest=rest,
+        unplaced=unplaced,
     )
     if joined is not None:
         fact_topic, rows = joined
@@ -1457,6 +1486,7 @@ def _load_live(
         topic_ids=topic_ids,
         limit=limit,
         rest=rest,
+        unplaced=unplaced,
     )
     units = []
     for chunk in _chunks(list(fact_topic), FACT_CHUNK):
@@ -1689,12 +1719,13 @@ def _grouped_live(
     measure: _Measure,
     limit: int,
     rest: str | None = None,
+    unplaced: bool = False,
 ) -> _Grouped | None:
     """The live units of the scope ``_load_live`` reads, counted by topic,
     each read's value and the measure's reading, in one grouped read for
     every property in ``reads``. None for a measure with no grouped read
-    (``_group_plan``), or without a property to read. ``rest``:
-    ``_fact_topics``."""
+    (``_group_plan``), or without a property to read. ``rest`` and
+    ``unplaced``: ``_fact_topics``."""
     from django.db import connections
     from django.db.models import F
 
@@ -1705,13 +1736,13 @@ def _grouped_live(
     width = max((len(cols) for cols in read_cols), default=0)
     if plan is None or not width:
         return None
-    scope = store.assignments(
+    scope = _split_scope(
         project,
         lens,
         window=window,
         topic_ids=topic_ids,
         unit_ids=unit_ids,
-        include_other=rest is not None,
+        unplaced=unplaced,
     )
     # Counted on the assignments alone, as the unit reads count them: a scope
     # over the limit reads only its newest assignments.
@@ -2610,35 +2641,33 @@ def split(
             from tracer.services.topics import analytics
 
             rest = analytics.catch_all(project, lens) or OTHER
-        grouped = _grouped_live(
-            project,
-            lens=lens,
-            unit=unit,
-            window=window,
-            unit_ids=unit_ids,
-            topic_ids=topic_ids,
-            reads=[read],
-            measure=measure,
-            limit=SPLIT_MAX_UNITS,
-            rest=rest,
-        )
-        if grouped is not None:
-            loaded = _Loaded(grouped.by_read[_read_id(read)], grouped.truncated)
-            value_of = _counted_value_fn(measure)
-        else:
-            loaded = _load_live(
-                project,
-                lens=lens,
-                unit=unit,
-                window=window,
-                unit_ids=unit_ids,
-                topic_ids=topic_ids,
-                read=read,
-                measure=measure,
-                limit=SPLIT_MAX_UNITS,
-                rest=rest,
+
+        def load(unplaced: bool) -> tuple[_Loaded, Callable]:
+            scope: dict[str, Any] = {
+                "lens": lens,
+                "unit": unit,
+                "window": window,
+                "unit_ids": unit_ids,
+                "topic_ids": topic_ids,
+                "measure": measure,
+                "limit": SPLIT_MAX_UNITS,
+                "rest": rest,
+                "unplaced": unplaced,
+            }
+            grouped = _grouped_live(project, reads=[read], **scope)
+            if grouped is None:
+                return _load_live(project, read=read, **scope), _value_fn(measure)
+            units = grouped.by_read[_read_id(read)]
+            return _Loaded(units, grouped.truncated), _counted_value_fn(measure)
+
+        # The topics' units are the same with and without the others beside
+        # them: each has a limit of its own.
+        loaded, value_of = load(unplaced=False)
+        if rest is not None:
+            others, _ = load(unplaced=True)
+            loaded = _Loaded(
+                [*loaded.units, *others.units], loaded.truncated, others.truncated
             )
-            value_of = _value_fn(measure)
     return _finish(
         prop_out,
         read,
@@ -2668,6 +2697,19 @@ def _prop_parts(prop: dict) -> tuple[str, str, _Read, dict]:
         "distinct": 0,
     }
     return key, label, read, prop_out
+
+
+def _cut_note(loaded: _Loaded, unit_many: str) -> str | None:
+    """What the split counts when a scope went over the limit: the newest units
+    of the topics, of those in no topic, or of each; None for all of them."""
+    many = f"{SPLIT_MAX_UNITS:,} {unit_many}"
+    if loaded.truncated and loaded.rest_truncated:
+        return f"Topics and {OTHER_LABEL}: newest {many} of each only"
+    if loaded.rest_truncated:
+        return f"{OTHER_LABEL}: newest {many} only"
+    if loaded.truncated and loaded.rest_truncated is not None:
+        return f"Topics: newest {many} only"
+    return f"Newest {many} only" if loaded.truncated else None
 
 
 def _finish(
@@ -2728,8 +2770,9 @@ def _finish(
         )
 
     notes = []
-    if loaded.truncated:
-        notes.append(f"Newest {SPLIT_MAX_UNITS:,} {unit_many} only")
+    cut = _cut_note(loaded, unit_many)
+    if cut:
+        notes.append(cut)
     if narrowed:
         notes.append(narrowed)
     if groups["note"]:

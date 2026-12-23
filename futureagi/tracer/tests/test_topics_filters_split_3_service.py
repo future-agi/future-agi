@@ -1291,6 +1291,79 @@ def test_a_split_of_the_whole_lens_counts_the_sessions_in_no_topic(
     assert row_of(result, str(own.id))["sessions"] == 172
 
 
+@pytest.mark.parametrize("one_by_one", [False, True], ids=["grouped", "one-by-one"])
+def test_sessions_in_no_topic_take_no_place_from_the_topics(
+    observe_project, monkeypatch, one_by_one
+):
+    """Each has the limit to itself: a topic's row is the same with and without
+    the sessions in no topic beside it, however many and however new they are,
+    and the note says which of the two was cut."""
+    project = observe_project
+    live(project)
+    if one_by_one:
+        monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
+    refunds = topic(project, "Refunds")
+
+    def add(n, hours, placed):
+        for i in range(n):
+            fact = live_fact(
+                project,
+                refunds,
+                attrs={"country": "US" if i % 2 else "DE"},
+                outcome="resolved" if i % 4 else "unresolved",
+                started_at=NOW - timedelta(hours=hours, minutes=i),
+            )
+            if not placed:
+                store.assign(
+                    project,
+                    "want",
+                    fact,
+                    None,
+                    assigned_by="human",
+                    taxonomy_version=1,
+                )
+
+    add(40, 48, placed=True)
+    add(60, 1, placed=False)
+
+    def split(**kwargs):
+        return split_service.split(
+            project,
+            lens="want",
+            prop={"key": "country", "type": "attribute", "value_type": "string"},
+            measure_id="resolution_rate",
+            window=WINDOW,
+            unit_ids=None,
+            topic_ids=None,
+            source="live",
+            run_id=None,
+            filters=[],
+            **kwargs,
+        )
+
+    def seen(limit):
+        monkeypatch.setattr(split_service, "SPLIT_MAX_UNITS", limit)
+        alone, both = split(), split(with_other=True)
+        assert row_of(both, str(refunds.id)) == row_of(alone, str(refunds.id))
+        return (
+            row_of(both, str(refunds.id))["sessions"],
+            both["other"]["sessions"],
+            both["sessions_total"],
+            both["note"],
+        )
+
+    assert seen(60) == (40, 60, 100, None)
+    assert seen(50) == (40, 50, 90, "Other: newest 50 sessions only")
+    assert seen(30) == (
+        30,
+        30,
+        60,
+        "Topics and Other: newest 30 sessions of each only",
+    )
+    add(30, 72, placed=True)
+    assert seen(60) == (60, 60, 120, "Topics: newest 60 sessions only")
+
+
 def thumbs_facts(project):
     """Units of two topics and three plans, four in five holding a vote:
     ``{(topic id, plan): their fact ids}``."""
