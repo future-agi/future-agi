@@ -134,3 +134,41 @@ func TestUnpricedAnswerUnderALevelThatOnlyWarns(t *testing.T) {
 	settle(p, admit(t, p, holdRulesRC("listed")), "")
 	wantSpend(t, p, 0)
 }
+
+// Future AGI credits charge nothing for a call with no price, so a budget books
+// nothing for it. Who paid is read from the attempt that answered.
+func TestUnpricedAnswerPaidWithCreditsIsBookedAtNothing(t *testing.T) {
+	const managed, own, failed, ok = models.CredentialManaged, models.CredentialBYOK, models.OutcomeError, models.OutcomeSuccess
+	for _, tc := range []struct {
+		name     string
+		mode     models.CredentialType
+		attempts []models.Attempt
+		want     float64
+	}{
+		{"credits", managed, []models.Attempt{{CredentialType: managed, Outcome: ok}}, 0},
+		{"own key", own, []models.Attempt{{CredentialType: own, Outcome: ok}}, 1},
+		{"credits with no attempt on record", managed, nil, 0},
+		{"own key with no attempt on record", own, nil, 1},
+		{"own key falls back to credits", managed, []models.Attempt{{CredentialType: own, Outcome: failed}, {CredentialType: managed, Outcome: ok}}, 0},
+		{"credits fall back to an own key", own, []models.Attempt{{CredentialType: managed, Outcome: failed}, {CredentialType: own, Outcome: ok}}, 1},
+		{"credits, the mode is of the target before", own, []models.Attempt{{CredentialType: own, Outcome: failed}, {CredentialType: managed, Outcome: ok}}, 0},
+		{"own key, the mode is of the target before", managed, []models.Attempt{{CredentialType: managed, Outcome: failed}, {CredentialType: own, Outcome: ok}}, 1},
+		{"credits after a target that was not called", managed, []models.Attempt{{CredentialType: managed, Outcome: ok}, {CredentialType: own, Outcome: models.OutcomeSkipped}}, 0},
+		{"a stream on credits that was cut", managed, []models.Attempt{{CredentialType: own, Outcome: failed}, {CredentialType: managed, Outcome: models.OutcomeCancelled}}, 0},
+		{"a stream on an own key that was cut", own, []models.Attempt{{CredentialType: managed, Outcome: failed}, {CredentialType: own, Outcome: models.OutcomeCancelled}}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+				p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 5}), fixedEstimate(1))
+				rc := admit(t, p, holdRulesRC("listed"))
+				rc.Metadata["billing_mode"] = string(tc.mode)
+				for _, a := range tc.attempts {
+					rc.AddAttempt(a)
+				}
+				settle(p, rc, "")
+				wantSpend(t, p, tc.want)
+				wantHeld(t, p, 0, nil)
+			})
+		})
+	}
+}

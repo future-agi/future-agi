@@ -165,7 +165,8 @@ func (h *Handlers) useProviderFailover(ctx context.Context, fo *routing.Failover
 // fallback chain. An auto-routed request falls back on provider-side failures
 // (including auth, billing, missing/invalid model, 429, 5xx, timeout, and open
 // circuit) even when the org configured no failover or a narrower status list:
-// its runners-up are part of the auto decision.
+// its runners-up are part of the auto decision. A run that no target had budget
+// room for moves on too: a fallback model may cost less.
 func shouldTryModelFallback(fo *routing.Failover, rc *models.RequestContext, orgCfg *tenant.OrgConfig, err error) bool {
 	if isGatewayToolRequestError(err) {
 		return false
@@ -174,6 +175,9 @@ func shouldTryModelFallback(fo *routing.Failover, rc *models.RequestContext, org
 		return trigger
 	}
 	if requestFallbackErr(rc, orgCfg, err) { // the request's own models[]
+		return true
+	}
+	if noBudgetRoom(rc, err) {
 		return true
 	}
 	if rc.Metadata["auto_model"] != "" && routing.ShouldAutoFallback(err) {

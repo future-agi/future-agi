@@ -1254,7 +1254,7 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext) {
 	if !p.unpricedWarned.first(model) {
 		return
 	}
-	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one",
+	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one or on Future AGI credits",
 		"alert", "budget_cost_source_unpriced",
 		"cost_source", string(models.CostSourceUnpriced),
 		"model", model,

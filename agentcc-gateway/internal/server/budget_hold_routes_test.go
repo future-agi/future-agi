@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/capability"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // budgetRoute is one call of a route that holds budget.
@@ -27,7 +29,7 @@ type budgetRoute struct {
 	failover func(t *testing.T, srv *Server) string
 	targets  []orgPolicyTarget
 	// fallback says that the model fallback is tried after targets with no
-	// room. A stream and Responses end there.
+	// room. Responses ends there.
 	fallback bool
 }
 
@@ -62,7 +64,7 @@ func budgetRoutes() []budgetRoute {
 	} {
 		rows = append(rows,
 			budgetRoute{name: e.name, route: "POST " + e.path, errors: e.errors, fallback: e.name != "responses", failover: post(e.path, m+e.body+`}`)},
-			budgetRoute{name: e.name + "_stream", route: "POST " + e.path, errors: e.errors, failover: post(e.path, m+e.body+`,"stream":true}`)})
+			budgetRoute{name: e.name + "_stream", route: "POST " + e.path, errors: e.errors, fallback: e.name != "responses", failover: post(e.path, m+e.body+`,"stream":true}`)})
 	}
 	const chatBody = m + `"messages":[{"role":"user","content":"hi"}]}`
 	// Tried first, a provider with no background support is what the run's error names.
@@ -232,23 +234,23 @@ func TestNoBudgetRoomIsTheAnswerOnEveryRoute(t *testing.T) {
 						}
 						return n
 					}}
-					// The providers the budget had no room for, by the call's attempts.
+					// Where the budget had no room, by the call's attempts.
 					var want []string
 					if tc.name != "at_admission" {
 						for _, target := range targets {
 							if strings.HasPrefix(target.provider, "allowed-") {
-								want = append(want, target.provider)
+								want = append(want, target.provider+" "+orgPolicyModel)
 							}
 						}
 					}
 					if tc.fallbackOf != "" {
-						want = append(want, tc.fallbackOf)
+						want = append(want, tc.fallbackOf+" fallback-model")
 					}
 					run(t, row, g, tc.dear, func(t *testing.T) {
 						var got []string
 						for _, attempt := range probe.seen() {
-							if provider, _, _ := strings.Cut(attempt, " "); strings.HasSuffix(attempt, " skipped skipped_budget") {
-								got = append(got, provider)
+							if target, ok := strings.CutSuffix(attempt, " skipped skipped_budget"); ok {
+								got = append(got, target)
 							}
 						}
 						if !slices.Equal(got, want) {
@@ -259,6 +261,85 @@ func TestNoBudgetRoomIsTheAnswerOnEveryRoute(t *testing.T) {
 			}
 		})
 	}
+}
+
+// When no target has room, a model fallback that has room is called, on a
+// stream too. The caller gets its answer, or its provider's error: a retry at
+// the budget's word would not help with that.
+func TestFallbackModelIsCalledWhenNoTargetHasRoom(t *testing.T) {
+	for _, row := range budgetRoutes() {
+		if !row.fallback {
+			continue
+		}
+		for _, status := range []int{http.StatusOK, http.StatusInternalServerError} {
+			t.Run(fmt.Sprintf("%s/fallback=%d", row.name, status), func(t *testing.T) {
+				srv, hosts, probe := newOrgPolicyFailoverGateway(t, nil, []orgPolicyTarget{{"allowed-a", http.StatusOK}, {"allowed-b", http.StatusOK}}, "allowed-fallback")
+				hosts["allowed-fallback"].status = status
+				budget := noRoomAtTargets()
+				srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), budget, probe)
+				defer holdBeside(t, budget, orgPolicyOrg)()
+
+				got := row.failover(t, srv)
+				if failed := strings.Contains(got, "fixture upstream failure"); strings.Contains(got, "budget") || failed != (status != http.StatusOK) {
+					t.Errorf("answer %s, want the fallback's %d", got, status)
+				}
+				for id, host := range hosts {
+					want := 0
+					if id == "allowed-fallback" {
+						want = 1
+					}
+					if n := len(host.calls()); n != want {
+						t.Errorf("%s got %d calls, want %d", id, n, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The same for a customer key, whose failover runs over its org's own
+// providers.
+func TestCustomerKeysFallbackModelIsCalledWhenNoTargetHasRoom(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			srv, hosts, _ := newOrgPolicyFailoverGateway(t, customerFailoverRouting(tenant.RoutingConfig{}, 2),
+				[]orgPolicyTarget{{"allowed-a", http.StatusOK}, {"allowed-b", http.StatusOK}}, "allowed-fallback")
+			org := *srv.handlers.tenantStore.Get(orgPolicyOrg)
+			for id, own := range org.Providers {
+				switch id {
+				case "allowed-a", "allowed-b":
+					own.Models = []string{orgPolicyModel}
+				case "allowed-fallback":
+					own.Models = []string{"fallback-model"}
+				}
+			}
+			srv.handlers.tenantStore.Set(orgPolicyOrg, &org)
+			full := &models.APIError{Status: http.StatusTooManyRequests, Code: "budget_throttled", RetryAfterSec: 1}
+			srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), &refuseHolds{by: map[string]*models.APIError{"allowed-a": full, "allowed-b": full}})
+
+			w := orgPolicyPost(srv, orgPolicyCustomerKey, "/v1/chat/completions", fmt.Sprintf(failoverRoutes[0].body, orgPolicyModel, stream))
+			if w.Code != http.StatusOK || len(hosts["allowed-fallback"].calls()) != 1 {
+				t.Errorf("answer %s after %d calls to the fallback, want 200 after 1", failoverAnswer(w), len(hosts["allowed-fallback"].calls()))
+			}
+			if n := len(hosts["allowed-a"].calls()) + len(hosts["allowed-b"].calls()); n != 0 {
+				t.Errorf("the targets got %d calls, want none", n)
+			}
+		})
+	}
+}
+
+// noRoomAtTargets is a budget with room, beside the call that holdBeside
+// admits, for any call but one to a failover target.
+func noRoomAtTargets() *budgetplugin.Plugin {
+	return hopBudget(orgPolicyOrg, func(a budgetplugin.Attempt) float64 {
+		switch {
+		case a.Model == "beside":
+			return 0.5
+		case a.Provider == "allowed-a", a.Provider == "allowed-b":
+			return 0.6
+		}
+		return 0.01
+	})
 }
 
 //go:embed testdata/budget-hold-route-inventory.txt

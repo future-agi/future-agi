@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -280,14 +281,59 @@ func TestHoldAttemptUnderStrictAdmission(t *testing.T) {
 		cfg.AdmissionEstimate = true
 		p := build(cfg, priceList(map[string]float64{"cheap": 0.1, "dear": 5}))
 		rc := admit(t, p, holdRulesRC("cheap"))
-		if err := moveTo(p, rc, "dear"); err == nil {
-			t.Error("a $5 call was sent on a $1 limit")
-		}
+		wantTooDear(t, moveTo(p, rc, "dear"), "worst-case cost $5.00 exceeds the $1.00 left")
 		if err := moveTo(p, rc, "in-house"); err == nil || err.Code != "budget_unenforceable" {
 			t.Errorf("a model with no price: %+v, want budget_unenforceable", err)
 		}
 		wantHeld(t, p, 0.1, nil)
 	})
+}
+
+// wantTooDear checks that a refusal says what the call costs and asks for no
+// retry: no call in flight gives back what it needs.
+func wantTooDear(t *testing.T, err *models.APIError, detail string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the move was not refused")
+	}
+	if err.Status != 429 || err.Code != "org_budget_exceeded" || err.Type != models.ErrTypeInsufficientQuota || err.RetryAfterSec != 0 {
+		t.Errorf("got %d %s/%s Retry-After %d, want 429 org_budget_exceeded with no Retry-After", err.Status, err.Type, err.Code, err.RetryAfterSec)
+	}
+	if !strings.Contains(err.Message, detail) {
+		t.Errorf("message %q, want %q in it", err.Message, detail)
+	}
+}
+
+// Under strict admission a move that is too dear alone gets the refusal of a
+// new call, and one that only waits for the calls in flight is told to retry.
+func TestHoldAttemptUnderStrictAdmissionSaysWhetherWaitingHelps(t *testing.T) {
+	prices := map[string]float64{"cheap": 0.1, "fits alone": 0.95, "dear": 5}
+	for _, tc := range []struct {
+		name    string
+		level   tenant.BudgetLevelConfig
+		tooDear string
+	}{
+		{"the level's limit", tenant.BudgetLevelConfig{Limit: 1}, "exceeds the $1.00 left"},
+		{"the model's own limit", tenant.BudgetLevelConfig{PerModel: map[string]float64{"cheap": 1, "fits alone": 1, "dear": 1}},
+			"exceeds the $1.00 left (model 'cheap' as routed per-model budget)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+				cfg := keyBudget(&tc.level)
+				cfg.AdmissionEstimate = true
+				p := build(cfg, priceList(prices))
+				rc, beside := admit(t, p, holdRulesRC("cheap")), admit(t, p, holdRulesRC("cheap"))
+				if err := moveTo(p, beside, "fits alone"); tc.level.Limit > 0 {
+					wantRetry(t, err)
+				} else if err != nil {
+					t.Fatalf("refused with nothing held for the model: %s", err.Message)
+				} else {
+					wantRetry(t, moveTo(p, rc, "fits alone"))
+				}
+				wantTooDear(t, moveTo(p, rc, "dear"), tc.tooDear)
+			})
+		})
+	}
 }
 
 // A call that ends while an attempt starts leaves no hold behind.

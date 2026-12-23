@@ -146,9 +146,10 @@ func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 // estimate of the attempt that answered, which is the last one held, as
 // attempts run one after another. It is unpricedCost for a call with no
 // estimate (a default hold is a guess), with no blocking level, or whose answer
-// has no token usage, as after a failure.
+// has no token usage, as after a failure; and for one served on Future AGI
+// credits, which charge nothing for it.
 func (p *Plugin) unpricedSpend(rc *models.RequestContext) float64 {
-	if v, ok := p.orgHolds.Load(rc); ok && chatAccountingUsage(rc) != nil {
+	if v, ok := p.orgHolds.Load(rc); ok && chatAccountingUsage(rc) != nil && !servedOnCredits(rc) {
 		res := v.(*orgBudgetReservation)
 		res.mu.Lock()
 		defer res.mu.Unlock()
@@ -157,6 +158,22 @@ func (p *Plugin) unpricedSpend(rc *models.RequestContext) float64 {
 		}
 	}
 	return unpricedCost(rc.Provider)
+}
+
+// servedOnCredits reports whether the attempt that answered rc was paid with
+// Future AGI credits: the last that succeeded, else the last that was sent. The
+// billing mode decides only when none is on record: a chain that mixes credits
+// and the org's own keys changes it on the way, also for a model it never calls.
+func servedOnCredits(rc *models.RequestContext) bool {
+	paid, answered := models.CredentialType(rc.Metadata["billing_mode"]), false
+	for _, a := range rc.AttemptsSnapshot() {
+		if a.Outcome == models.OutcomeSuccess {
+			paid, answered = a.CredentialType, true
+		} else if !answered && a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen {
+			paid = a.CredentialType
+		}
+	}
+	return paid == models.CredentialManaged
 }
 
 // roll starts the counter's current period when a new one has begun. What is
@@ -401,11 +418,39 @@ func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation,
 	if h.model != "" {
 		modelOthers[h.model] -= h.amount
 	}
-	if limit > 0 && judgeHold(limit, spend, others, amount, strict) != holdFits {
-		return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
+	if limit > 0 {
+		switch judgeHold(limit, spend, others, amount, strict) {
+		case holdFits:
+		case overWorstCase:
+			return worstCaseRefusal(rc, h, amount, limit-spend, "", now)
+		default:
+			return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
+		}
 	}
-	if modelLimit > 0 && judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict) != holdFits {
-		return holdsFullRefusal(rc, h.level, h.key, h.period, modelLimit, now)
+	if modelLimit > 0 {
+		switch judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict) {
+		case holdFits:
+		case overWorstCase:
+			// As at admission, the model named is the one the caller asked for.
+			named := " (model '" + rc.Model + "'"
+			if model != budgetpkg.CanonicalModel(rc.Model) {
+				named += " as routed"
+			}
+			return worstCaseRefusal(rc, h, amount, modelLimit-modelSpend[model], named+" per-model budget)", now)
+		default:
+			return holdsFullRefusal(rc, h.level, h.key, h.period, modelLimit, now)
+		}
 	}
 	return nil
+}
+
+// worstCaseRefusal is the refusal of a move that alone costs more than is left:
+// the one a new call gets (checkLevel). It asks for no retry, since no call in
+// flight gives back what it needs.
+func worstCaseRefusal(rc *models.RequestContext, h *orgHold, amount int64, left float64, named string, now time.Time) *models.APIError {
+	period := budgetpkg.RefusalPeriod(h.period)
+	start := budgetpkg.PeriodStart(period, now)
+	rc.Metadata["org_budget_blocked"] = "true"
+	stampRefusal(rc, budgetpkg.RefusalLevel(h.level, h.key), period, start, tenant.BudgetActionBlock)
+	return orgBudgetBlock(orgScope(h.level, h.key), worstCaseMessage(h.level, h.key, float64(amount)/1e6, left)+named, period, start, now)
 }
