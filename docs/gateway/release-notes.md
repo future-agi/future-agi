@@ -334,8 +334,10 @@ Providers.
   the refused provider came first. This holds on chat and on each endpoint
   that chooses the provider from the model, and for a fallback to a model of
   the organization's own providers. It does not hold on the gateway's own
-  providers for a scheduled replay, a conditional route or an `auto`
-  candidate: there the call keeps its 403, or `auto` leaves the candidate out.
+  providers for a scheduled replay, a conditional route, an `auto` candidate
+  or a model fallback: there the call keeps its 403, or `auto` or the fallback
+  leaves the candidate out. A routing target that sends another model than the
+  requested one also keeps its 403 when the data policy refuses that model.
 - When the rules refuse every provider of the model, the answer stays the 403
   `model_not_permitted` with the rule in `metadata.reason`.
 - A provider that the caller names, in a header or as `<provider>/<model>`, is
