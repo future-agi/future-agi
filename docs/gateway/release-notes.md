@@ -213,8 +213,8 @@ may use no target, the answer is the key's 403 in any order of the targets.
   credential pays: a video submit, a speech session on the platform's
   credential, and a chat call or a decision with a provider key in the header.
 - A speech session that is open when a rule is set continues until it ends.
-- `block_preview_in_envs` holds on chat and Messages only, their mirror copies
-  included.
+- `block_preview_in_envs` holds on chat, embeddings and rerank only, and on the
+  copies that a mirror sends.
 
 Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestOrgRulesHoldOnToolSearchEmbeddings`,
