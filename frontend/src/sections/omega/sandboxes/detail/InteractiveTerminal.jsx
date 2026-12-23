@@ -313,6 +313,7 @@ export default function InteractiveTerminal({
       setRunning(true);
       activeExecIdRef.current = null;
       stopWantedRef.current = false;
+      silence.asked();
       handle = api.exec(
         sandbox.id,
         {
@@ -348,7 +349,8 @@ export default function InteractiveTerminal({
       sseStreamRef.current = run;
       handle.done
         .then(async (result) => {
-          if (result && result.ok === false) {
+          // A connection that breaks after the end changes nothing.
+          if (result?.ok === false && !exit) {
             appendLine("stderr", result.message);
             return;
           }

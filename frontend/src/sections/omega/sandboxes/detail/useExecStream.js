@@ -56,6 +56,7 @@ export default function useExecStream(sandboxId) {
         () => giveUp("silent"),
         options.timeoutSeconds,
       );
+      silence.asked();
       handle = api.exec(
         sandboxId,
         { command, ...options },

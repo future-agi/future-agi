@@ -39,12 +39,13 @@ function shell(overrides = {}, { slow = false } = {}) {
     const run = { input };
     const done = new Promise((resolve) => {
       run.close = vi.fn(() => resolve({ closed: true }));
-      run.alive = () => act(async () => onAlive());
+      /** A sign of life; `false`: a piece of a long event. */
+      run.alive = (isSign = true) => act(async () => onAlive(isSign));
       const tell = (event, json) => act(async () => onEvent({ event, json }));
       run.print = (data) => tell("stdout", { data });
-      run.end = async (exit = {}) => {
+      run.end = async (exit = {}, connection = { ok: true }) => {
         await tell("exit", { exitCode: 0, durationMs: 8, ...exit });
-        await act(async () => resolve({ ok: true }));
+        await act(async () => resolve(connection));
       };
       run.cut = () => act(async () => resolve({ ok: true }));
     });
@@ -281,11 +282,46 @@ describe("the sandbox terminal", () => {
     await pass(100);
     expect(lost()).toBe(2);
     await last().end();
+    // The middle of a long line of output is no such sign, however often.
+    type("cat table.csv");
+    await last().alive(false);
+    await last().alive(false);
+    await last().alive(false);
+    await pass(90);
+    expect(lost()).toBe(2);
+    await last().end();
     type("sleep 50");
     await pass(115);
     expect(lost()).toBe(3);
     type("ls");
     expect(last().input.command).toBe("ls");
+  });
+
+  it("stops waiting for a sandbox that never answers", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { api, runs } = shell({}, { slow: true });
+    await openTerminal(api);
+    type("ls");
+    const field = screen.getByTestId("run-command");
+    fireEvent.change(field, { target: { value: "make test" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(runs).toHaveLength(2));
+    // Waking the sandbox takes its time.
+    await pass(200);
+    runs.forEach((run) => expect(run.close).not.toHaveBeenCalled());
+    await pass(40);
+    runs.forEach((run) => expect(run.close).toHaveBeenCalled());
+    expect(output()).toHaveTextContent("lost without a word");
+  });
+
+  it("keeps an end that came before the connection broke", async () => {
+    const { api, last } = shell();
+    await openTerminal(api);
+    type("cd src");
+    await last().end({}, { ok: false, message: "Connection lost." });
+    expect(output()).not.toHaveTextContent("Connection lost.");
+    type("ls");
+    expect(last().input.cwd).toBe("src");
   });
 
   it("ends the wait of the Single command runner in the same way", async () => {
@@ -301,6 +337,7 @@ describe("the sandbox terminal", () => {
       await last().print("12 passed");
     };
     await start();
+    await last().alive();
     await last().alive();
     await pass(38);
     expect(last().close).not.toHaveBeenCalled();

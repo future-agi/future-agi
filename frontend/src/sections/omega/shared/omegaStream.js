@@ -24,6 +24,10 @@ export { createSseParser } from "./sseParser";
 // `maxEmptyCuts` of them in a row is a broken route, not a key's expiry.
 const QUICK_CUT_MS = 2000;
 
+// A piece from the middle of a long event is no keep-alive, and several at once
+// were held back on the way.
+const ONE_KEEP_ALIVE = /^:[^\r\n]*(\r\n|\n){2}$/;
+
 const sleep = (ms, signal) =>
   new Promise((resolve) => {
     const timer = setTimeout(resolve, ms);
@@ -50,8 +54,9 @@ const streamFailure = (code) =>
  * options:
  * - onEvent({id, event, data, json}); onState(failure) for each failed or
  *   lost connection; onOpen({ attempt, mode, path }) for each connection that
- *   opened, so a consumer can reset what it shows live; onAlive() when
- *   something came that was no event (a keep-alive).
+ *   opened, so a consumer can reset what it shows live; onAlive(isSign) when
+ *   something came that ended no event. `isSign`: it was one keep-alive and
+ *   nothing else, so nothing on the way holds small pieces back.
  * - method, json, query, lastEventId, signal.
  * - resumable (default: GET only, because re-sending a POST such as sandbox
  *   exec would run it again), maxReconnects, retryDelayMs.
@@ -223,8 +228,9 @@ export function openOmegaStream(path, options = {}) {
         if (done) break;
         firstByte = true;
         const before = lastEvent;
-        parser.push(decoder.decode(value, { stream: true }));
-        if (lastEvent === before) onAlive();
+        const piece = decoder.decode(value, { stream: true });
+        parser.push(piece);
+        if (lastEvent === before) onAlive(ONE_KEEP_ALIVE.test(piece));
         lastEventId = parser.lastEventId ?? lastEventId;
       }
       parser.push(decoder.decode());
