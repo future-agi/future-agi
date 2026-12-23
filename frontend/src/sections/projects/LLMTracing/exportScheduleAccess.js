@@ -14,3 +14,10 @@ export function refusalMessage(error, fallback) {
     ? detail
     : fallback;
 }
+
+export function requestErrorMessage(error, fallback) {
+  const detail = error?.detail;
+  return error?.statusCode === 400 && typeof detail === "string" && detail
+    ? detail
+    : refusalMessage(error, fallback);
+}
