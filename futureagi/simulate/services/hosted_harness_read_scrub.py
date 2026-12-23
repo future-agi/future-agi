@@ -544,6 +544,7 @@ def scrub_value_for_read(
     ctx: ReadScrubContext | None = None,
     *,
     safe_keys: frozenset[str] = SAFE_METADATA_KEYS,
+    redact_sensitive_keys: bool = True,
     _depth: int = 0,
     _inside_safe_key: bool = False,
 ) -> Any:
@@ -561,7 +562,7 @@ def scrub_value_for_read(
     if isinstance(value, Mapping):
         cleaned: dict[Any, Any] = {}
         for key, item in value.items():
-            if _is_sensitive_key(key):
+            if redact_sensitive_keys and _is_sensitive_key(key):
                 if isinstance(item, str) and item:
                     cleaned[key] = "[REDACTED]"
                 elif isinstance(item, (Mapping, list, tuple)):
@@ -569,6 +570,7 @@ def scrub_value_for_read(
                         item,
                         ctx,
                         safe_keys=safe_keys,
+                        redact_sensitive_keys=redact_sensitive_keys,
                         _depth=_depth + 1,
                         _inside_safe_key=False,
                     )
@@ -580,6 +582,7 @@ def scrub_value_for_read(
                 item,
                 ctx,
                 safe_keys=safe_keys,
+                redact_sensitive_keys=redact_sensitive_keys,
                 _depth=_depth + 1,
                 _inside_safe_key=key_is_safe,
             )
@@ -590,6 +593,7 @@ def scrub_value_for_read(
                 item,
                 ctx,
                 safe_keys=safe_keys,
+                redact_sensitive_keys=redact_sensitive_keys,
                 _depth=_depth + 1,
                 _inside_safe_key=_inside_safe_key,
             )
@@ -601,6 +605,7 @@ def scrub_value_for_read(
                 item,
                 ctx,
                 safe_keys=safe_keys,
+                redact_sensitive_keys=redact_sensitive_keys,
                 _depth=_depth + 1,
                 _inside_safe_key=_inside_safe_key,
             )

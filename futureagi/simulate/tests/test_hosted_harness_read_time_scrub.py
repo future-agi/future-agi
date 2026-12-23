@@ -234,6 +234,7 @@ def _seed_legacy_job_records(
             "reason": f"adjustment saw {sentinel} and {benign}",
         }
     ]
+    payload["metadata"]["draft_basis"] = {"token": "a" * 32}
 
     job, _ = create_hosted_job(
         organization,
@@ -241,6 +242,12 @@ def _seed_legacy_job_records(
         idempotency_key=f"legacy-read-scrub-{uuid.uuid4().hex}",
         workspace=workspace,
     )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sbx-legacy-read-1",
+    ).attempt
+    job.refresh_from_db()
     job.state = HostedHarnessJob.State.FAILED
     job.failure = {
         "code": "agent_error",
@@ -248,12 +255,6 @@ def _seed_legacy_job_records(
         "message": f"failure saw {sentinel} and {pattern_secret} and {benign}",
     }
     job.save(update_fields=["state", "failure", "updated_at"])
-
-    attempt = register_attempt(
-        job.id,
-        endpoint_base_url="https://platform.example",
-        provider_ref="sbx-legacy-read-1",
-    ).attempt
 
     diag_key = (
         f"orgs/{organization.id}/jobs/{job.id}/attempts/{attempt.id}/diag.json.gz"
@@ -546,6 +547,7 @@ class TestHostedHarnessReadTimeScrub:
             assert sentinel not in dumped
             assert pattern_secret not in dumped
             assert benign in dumped
+            assert dto["job"]["metadata"]["draft_basis"]["token"] == "a" * 32
 
         # 2. Job retrieve & conversation history HTTP endpoints.
         job_res = auth_client.get(f"/simulate/api/harness-jobs/{seeded.job.id}/")
