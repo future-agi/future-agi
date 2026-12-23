@@ -8,6 +8,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
+import { isAsleep } from "../lib/deploymentStatus";
 import { useLogStream } from "../lib/useLogStream";
 
 const TIME_RANGES = [
@@ -39,6 +40,17 @@ function inferLogSeverity(entry) {
   if (/\bDEBUG\b/i.test(text)) return "debug";
   if (entry?.stream === "stderr") return "error";
   return "info";
+}
+
+// How the server ends a runtime log when no container is up to read.
+const NOTHING_RUNNING = "nothing is running";
+
+function runtimeEmptyText(deployment, stream) {
+  if (stream.endReason !== NOTHING_RUNNING)
+    return "The agent has printed nothing yet.";
+  return isAsleep(deployment)
+    ? "The agent is asleep. What it prints shows here once a call has woken it: press Reload then."
+    : "Nothing is running, so there is no output to read. The build log says why the last start failed.";
 }
 
 /**
@@ -175,7 +187,7 @@ export default function LogsTab({ deployment }) {
           hasActiveFilter && (stream.lines?.length ?? 0) > 0
             ? "No log lines match the active filters."
             : source === "runtime"
-              ? "The server has printed nothing yet."
+              ? runtimeEmptyText(deployment, stream)
               : "This revision has no log lines."
         }
       />

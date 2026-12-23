@@ -9,7 +9,11 @@ import { RouterLink } from "src/routes/components";
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
 
 import { deploymentPath } from "../lib/links";
-import { TRACING, tracingStateOf } from "../lib/observeState";
+import {
+  TRACING,
+  pendingTracingText,
+  tracingStateOf,
+} from "../lib/observeState";
 import DeployIcon from "./DeployIcon";
 
 /**
@@ -43,7 +47,8 @@ function observeHref(deployment, location = window.location) {
 export default function ObserveCard({ deployment }) {
   const observe = deployment?.observe;
   if (!observe) return null;
-  const isOff = tracingStateOf(deployment).state === TRACING.OFF;
+  const pending = pendingTracingText(deployment);
+  const isOff = !pending && tracingStateOf(deployment).state === TRACING.OFF;
   const href = isOff ? null : observeHref(deployment);
 
   if (href) {
@@ -80,6 +85,7 @@ export default function ObserveCard({ deployment }) {
           {observe.alertsDeferred
             ? " Its two default alerts start once your plan has room for them."
             : ""}
+          {pending ? ` ${pending}` : ""}
         </Typography>
       </Section>
     );
@@ -105,6 +111,7 @@ export default function ObserveCard({ deployment }) {
         data-link={observe.link}
       >
         {message}
+        {pending ? ` ${pending}` : ""}
       </Typography>
     </Section>
   );

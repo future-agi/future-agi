@@ -20,13 +20,12 @@ import { QuietTag } from "./components/StatusChip";
 import { RedeployDialog, RollbackDialog } from "./detail/actions";
 import { isStopped } from "./detail/actions/actionCopy";
 import DeploymentOverview from "./detail/DeploymentOverview";
+import LogsTab from "./detail/LogsTab";
 import RevisionsTab, { canRollBackTo } from "./detail/RevisionsTab";
+import { TestAgentDialog, TestAgentPanel } from "./detail/TestAgent";
 import {
   DeploymentEnvSecretsPane,
-  DeploymentLiveLogs,
   DeploymentTracesPane,
-  TestEndpointDialog,
-  TestEndpointPanel,
 } from "./detail/DeploymentLiveWorkspace";
 import {
   MISSING_ENDPOINT_URL_COPY,
@@ -42,7 +41,7 @@ import {
 
 const TAB_LABELS = {
   overview: "Overview & Metrics",
-  logs: "Live Logs",
+  logs: "Logs",
   revisions: "Revisions",
   runs: "Traces & Runs",
   settings: "Settings & Scaling",
@@ -131,14 +130,14 @@ function DetailBody({ id, tab }) {
     overview: (
       <DeploymentOverview deployment={deployment} healthProbe={healthProbe}>
         {offersTest && (
-          <TestEndpointPanel
+          <TestAgentPanel
             deployment={deployment}
             healthProbe={healthProbe}
           />
         )}
       </DeploymentOverview>
     ),
-    logs: <DeploymentLiveLogs deployment={deployment} />,
+    logs: <LogsTab deployment={deployment} />,
     revisions: <RevisionsTab deployment={deployment} />,
     runs: <DeploymentTracesPane deployment={deployment} />,
     settings: <DeploymentEnvSecretsPane deployment={deployment} />,
@@ -245,7 +244,7 @@ function DetailBody({ id, tab }) {
               startIcon={<DeployIcon name="rocket" size={15} />}
               data-testid="deployment-test-endpoint-btn"
             >
-              Test Endpoint
+              Test
             </Button>
           )}
           <Button
@@ -302,12 +301,11 @@ function DetailBody({ id, tab }) {
         {panels[current]}
       </Box>
 
-      {offersTest && (
-        <TestEndpointDialog
-          open={testOpen}
-          onClose={() => setTestOpen(false)}
+      {offersTest && testOpen && (
+        <TestAgentDialog
           deployment={deployment}
           healthProbe={healthProbe}
+          onClose={() => setTestOpen(false)}
         />
       )}
 

@@ -3,6 +3,7 @@
 // arriving are two facts: a deployment can be traced while its link to Observe
 // is still being made, is broken, or was never set up on this server.
 
+import { servingRevision } from "./deploymentStatus";
 import { observeLinkState } from "./runMetrics";
 
 export const TRACING = Object.freeze({
@@ -32,6 +33,36 @@ const LINK_STATES = {
   failing: TRACING.FAILING,
 };
 
+/** The setting the server holds, or null when it does not trace deployments. */
+export function tracingSettingOf(deployment) {
+  const observe = deployment?.observe;
+  if (typeof observe?.enabled !== "boolean") return null;
+  return {
+    enabled: observe.enabled,
+    captureContent: observe.enabled && observe.captureContent !== false,
+  };
+}
+
+/**
+ * The revision a saved change starts with, while the live one still runs with
+ * the setting it started with; null when nothing is waiting.
+ */
+function pendingRevisionOf(deployment) {
+  const from = deployment?.observe?.appliesFromRevision;
+  const live = servingRevision(deployment);
+  return Number.isSafeInteger(from) && live !== null && from > live
+    ? from
+    : null;
+}
+
+/** What is waiting, in a sentence, or null. */
+export function pendingTracingText(deployment) {
+  const from = pendingRevisionOf(deployment);
+  if (from === null) return null;
+  const word = deployment.observe.enabled ? "on" : "off";
+  return `Saved: tracing is ${word} from revision ${from}. Revision ${servingRevision(deployment)}, which is live, keeps the setting it started with. Deploy a new version to use the change now.`;
+}
+
 /** -> {state, label, projectId, projectName, reason}; label is null when unknown. */
 export function tracingStateOf(deployment) {
   const observe = deployment?.observe;
@@ -42,9 +73,13 @@ export function tracingStateOf(deployment) {
       ? TRACING.OFF
       : LINK_STATES[link.kind] ||
         (observe.enabled === true ? TRACING.NOT_LINKED : TRACING.UNKNOWN);
+  const from = pendingRevisionOf(deployment);
   return {
     state,
-    label: LABELS[state] || null,
+    label:
+      from === null
+        ? LABELS[state] || null
+        : `Tracing ${state === TRACING.OFF ? "off" : "on"} from revision ${from}`,
     projectId: link.projectId || null,
     projectName: observe?.projectName || null,
     reason: link.reason || null,

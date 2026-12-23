@@ -53,7 +53,6 @@ export const deploymentRoutes = {
   canaryRollback: (id) => `${ROOT}/${segment(id)}/canary/rollback`,
   playgroundInvoke: (id) => `${ROOT}/${segment(id)}/playground/invoke`,
   scaling: (id) => `${ROOT}/${segment(id)}/scaling`,
-  tracing: (id) => `${ROOT}/${segment(id)}/tracing`,
   observe: (id) => `${ROOT}/${segment(id)}/observe`,
 };
 
@@ -221,10 +220,12 @@ export function createDeploymentsApi({
         json: input?.bundle ? createBody(input) : input,
         headers: idempotencyKey ? keyed(idempotencyKey) : {},
       }).then((body) => body?.deployment || body),
-    logsList: (id) =>
-      omegaJson(deploymentRoutes.logs(id)).then((body) => body?.logs ?? []),
     revisionsList: (id) =>
       omegaJson(deploymentRoutes.revisions(id)).then((body) => body?.revisions ?? []),
+    /**
+     * One real run of the live revision -> {status, ms, runId, output, error}.
+     * `accessToken` only when the server holds no credential for the agent.
+     */
     invokeEndpoint: (id, payload) =>
       omegaJson(deploymentRoutes.invoke(id), {
         method: "POST",
@@ -270,14 +271,19 @@ export function createDeploymentsApi({
         headers: keyed(idempotencyKey),
       }).then((body) => body?.deployment || body);
     },
-    updateTracing: (id, tracing, { idempotencyKey } = {}) => {
+    /** -> detail; the setting starts with `observe.appliesFromRevision`. */
+    updateTracing: (
+      id,
+      { enabled, captureContent, expectedRevision },
+      { idempotencyKey } = {},
+    ) => {
       const key =
         typeof idempotencyKey === "string" && idempotencyKey.trim()
           ? idempotencyKey.trim()
           : newIdempotencyKey("observe");
       return omegaJson(deploymentRoutes.observe(id), {
         method: "PUT",
-        json: tracing,
+        json: { enabled, captureContent, expectedRevision },
         headers: keyed(key),
       }).then((body) => body?.deployment || body);
     },
