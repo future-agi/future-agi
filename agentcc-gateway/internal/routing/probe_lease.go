@@ -64,7 +64,8 @@ func (l *ProbeLease) Complete(ctx context.Context, err error) {
 	if l == nil {
 		return
 	}
-	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) ||
+	// A skipped hop sent nothing: the error it carries is another provider's.
+	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) || IsHopSkipped(err) ||
 		models.CallEndedByCaller(ctx, err) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
 		l.Abandon()
 		return
