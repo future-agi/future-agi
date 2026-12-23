@@ -780,7 +780,7 @@ export default function BudgetManager() {
         }}
         closeDisabled={deleteMutation.isPending}
         title="Delete Budget?"
-        content={`Delete "${deleteTarget?.name ?? ""}"? This will remove the budget rule and clear any pause flags.`}
+        content={`Delete "${deleteTarget?.name ?? ""}"? This will remove the budget rule. If it paused usage, usage continues unless another budget pauses it too.`}
         action={
           <LoadingButton
             size="small"

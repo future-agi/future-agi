@@ -34,12 +34,13 @@ def _monthly_closing_workflow() -> Any:
 
 @temporal_activity(time_limit=300, queue="default")
 def evaluate_budgets_catchup_activity():
-    """Evaluate all active budgets that haven't fired this period.
+    """Evaluate the active budgets that still have something to do this period.
 
     Called every 15 minutes by Temporal schedule. Catches budgets missed by consumer:
     - Consumer was down when threshold crossed
     - Budget created after usage already exceeded threshold
     - total_spend scope budgets (require BillingEngine cost calculation)
+    - A warning or pause that was in force and got lost: its Redis flag is set again
     """
     try:
         from ee.usage.models.usage import UsageBudget
@@ -68,7 +69,9 @@ def evaluate_budgets_catchup_activity():
             is_active=True,
             deleted=False,
         )
-        .exclude(last_triggered_period=period)
+        # A notify budget is done once it fired. The others hold a flag that has
+        # to stay for as long as the limit is reached.
+        .exclude(last_triggered_period=period, action="notify")
         .values_list("organization_id", "scope")
         .distinct()
     )
