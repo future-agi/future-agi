@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 import structlog
 from django.conf import settings
 
+from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.v2 import trace_writer
 from tracer.services.clickhouse.v2.adapter import (
     CH_INSERT_COLUMNS,
@@ -97,6 +98,90 @@ def live_span_counts(
         .data
     )
     return {str(row["trace_id"]): int(row["n_spans"]) for row in rows}
+
+
+def session_ids_of_traces(project_id, trace_ids) -> list[str]:
+    """The sessions the project's spans of these traces ever carried, sorted.
+
+    Deleted spans count: a tombstone is a copy of its span, so the answer is
+    the same before and after a delete, and a retried cascade reads it again.
+    So does every version of a span: one that moved to another session was
+    read as part of both.
+    """
+    ids = _ids(trace_ids)
+    if not ids:
+        return []
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            """
+        SELECT DISTINCT toString(trace_session_id) AS session_id
+        FROM spans
+        PREWHERE project_id = %(project_id)s
+        WHERE trace_id IN %(trace_ids)s
+          AND trace_session_id IS NOT NULL
+          AND trace_session_id != toUUID(%(no_session)s)
+        """,
+            {
+                "project_id": str(project_id),
+                "trace_ids": ids,
+                "no_session": NIL_UUID,
+            },
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    return sorted(str(row["session_id"]) for row in rows)
+
+
+def every_span_deleted(project_id, *, trace_ids=(), session_ids=()) -> bool:
+    """Whether ClickHouse holds spans of these traces, or of these sessions,
+    and each one is deleted.
+
+    False when it holds none: retention drops a span's rows with its text and
+    leaves no tombstone, so a unit that aged out is not one a person deleted.
+    A span belongs to the session its newest version carries.
+    """
+    traces, sessions = _ids(trace_ids), _ids(session_ids)
+    if not traces and not sessions:
+        return False
+    params: dict = {"project_id": str(project_id)}
+    if sessions:
+        params["session_ids"] = sessions
+        of_traces = """(
+                SELECT DISTINCT trace_id
+                FROM spans
+                PREWHERE project_id = %(project_id)s
+                WHERE trace_session_id IN %(session_ids)s
+            )"""
+        of_unit = "WHERE latest.2 IN %(session_ids)s"
+    else:
+        params["trace_ids"] = traces
+        of_traces, of_unit = "%(trace_ids)s", ""
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            f"""
+        SELECT count() AS n_spans, countIf(latest.1 = 0) AS n_live
+        FROM (
+            SELECT argMax(tuple(is_deleted, trace_session_id), _version) AS latest
+            FROM spans
+            PREWHERE project_id = %(project_id)s
+            WHERE trace_id IN {of_traces}
+            GROUP BY {_LIVE_IDENTITY}
+        )
+        {of_unit}
+        """,
+            params,
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    return bool(rows) and int(rows[0]["n_spans"]) > 0 and int(rows[0]["n_live"]) == 0
 
 
 def tombstone_spans(project_id, trace_ids, *, limit: int, collect=None) -> int:

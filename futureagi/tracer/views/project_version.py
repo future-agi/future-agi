@@ -61,6 +61,7 @@ from tracer.serializers.project_version import (
 )
 from tracer.services.analysis_retention import (
     fence_analysis_sources,
+    read_session_aliases,
     retire_instant_tasks_for_spans,
 )
 from tracer.services.clickhouse.v2 import get_reader, span_writer
@@ -193,6 +194,19 @@ def _soft_delete_project_version_tree(project_versions):
     project_versions = list(project_versions)
     if not project_versions:
         return []
+    # A ClickHouse read, so before the projects are locked. A trace added to
+    # another session meanwhile leaves that session to the queued retry.
+    session_ids = list(
+        Trace.no_workspace_objects.using("default")
+        .filter(
+            project_version_id__in=[version.id for version in project_versions],
+            session_id__isnull=False,
+        )
+        .order_by()
+        .values_list("session_id", flat=True)
+        .distinct()
+    )
+    session_aliases = read_session_aliases(session_ids)
 
     with transaction.atomic(using="default"):
         # Bulk requests must acquire every project fence before any child lock.
@@ -211,7 +225,7 @@ def _soft_delete_project_version_tree(project_versions):
         )
         # Reuse retirement-before-eval-sweep ordering and the same transaction;
         # capture trace/session lineage before the source rows are tombstoned.
-        _soft_delete_trace_tree(traces)
+        _soft_delete_trace_tree(traces, session_aliases=session_aliases)
         retired_trace_ids = [trace.id for trace in traces]
         # The trace tree advanced the analysis epoch of each of these projects.
         fenced_project_ids = {trace.project_id for trace in traces}

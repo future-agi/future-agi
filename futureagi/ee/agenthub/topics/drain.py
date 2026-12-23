@@ -460,7 +460,11 @@ def _sort_by_attribute(project, config, unit, batch, lenses, existing, totals):
             merged = {**(before.lens_readings or {})}
             for lens in lenses:
                 merged[lens["id"]] = attribute_lens.answer(lens, before.attrs)
-            fact = store.upsert_fact(project, unit, unit_id, lens_readings=merged)
+            fact = store.upsert_fact(
+                project, unit, unit_id, replaces=before, lens_readings=merged
+            )
+            if fact is None:
+                continue
             assign.assign_fact(project, fact, lenses)
             totals["read"] += 1
             totals["basic"] += 1
@@ -599,12 +603,15 @@ def _drain_batch(
                         **vectors[unit_id],
                     }
                     fields["embed_model"] = embed_model
-                fact = store.upsert_fact(project, unit, unit_id, **fields)
+                fact = store.upsert_fact(
+                    project, unit, unit_id, replaces=before, **fields
+                )
             else:
                 fact = store.upsert_fact(
                     project,
                     unit,
                     unit_id,
+                    replaces=existing.get(unit_id),
                     **fact_fields(
                         reading,
                         mode,
@@ -619,6 +626,9 @@ def _drain_batch(
                         now=now,
                     ),
                 )
+            if fact is None:
+                # Removed while it was read: its words are not written back.
+                continue
             assign.assign_fact(project, fact, lenses, frozen_centroids=frozen_centroids)
             if mode == read.BASIC:
                 totals["basic"] += 1
@@ -627,17 +637,18 @@ def _drain_batch(
                 model_reads += 1
             totals["read"] += 1
         billing = totals.get("_billing")
+        send_charge = None
         if billing is not None and model_reads > 0:
-            totals["billed_credits"] += float(
-                billing.charge_units(
-                    project.organization,
-                    project,
-                    model_reads,
-                    spend,
-                    batch_source_id(project.pk, reason, batch),
-                )
-                or 0.0
+            send_charge = billing.owe_units(
+                project.organization,
+                project,
+                model_reads,
+                spend,
+                batch_source_id(project.pk, reason, batch),
             )
+    # The usage meter is on the network: never while the project is locked.
+    if send_charge is not None:
+        totals["billed_credits"] += float(send_charge() or 0.0)
 
 
 def drain_units(
