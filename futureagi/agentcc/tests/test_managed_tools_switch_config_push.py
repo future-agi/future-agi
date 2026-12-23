@@ -37,9 +37,7 @@ class ManagedToolsSwitchConfigPushTests(TestCase):
         self,
     ) -> None:
         with (
-            patch(
-                "agentcc.services.managed_tool_usage.push_org_config"
-            ) as mock_push,
+            patch("agentcc.services.managed_tool_usage.push_org_config") as mock_push,
             self.captureOnCommitCallbacks(execute=True),
         ):
             cfg = apply_settings_change(
