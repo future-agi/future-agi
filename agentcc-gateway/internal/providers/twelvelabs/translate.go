@@ -258,6 +258,14 @@ type embedResponse struct {
 	TextEmbedding *struct {
 		Segments []embedSegment `json:"segments"`
 	} `json:"text_embedding,omitempty"`
+	Usage *embedUsage `json:"usage,omitempty"`
+}
+
+type embedUsage struct {
+	Tokens       int `json:"tokens,omitempty"`
+	PromptTokens int `json:"prompt_tokens,omitempty"`
+	InputTokens  int `json:"input_tokens,omitempty"`
+	TotalTokens  int `json:"total_tokens,omitempty"`
 }
 
 type embedSegment struct {
@@ -272,6 +280,34 @@ func (e *embedResponse) firstFloatVector() []float64 {
 		return nil
 	}
 	return e.TextEmbedding.Segments[0].Float
+}
+
+// tokenCount returns upstream-reported token usage when present, or a
+// deterministic rune-based estimate for responses that omit usage.
+func (e *embedResponse) tokenCount(text string) int {
+	if e.Usage != nil {
+		for _, count := range []int{
+			e.Usage.PromptTokens,
+			e.Usage.InputTokens,
+			e.Usage.Tokens,
+			e.Usage.TotalTokens,
+		} {
+			if count > 0 {
+				return count
+			}
+		}
+	}
+	return estimateEmbeddingTokens(text)
+}
+
+// estimateEmbeddingTokens returns a deterministic token estimate (ceil(runes/4),
+// minimum 1 for non-empty text) when the upstream embed response omits usage.
+func estimateEmbeddingTokens(text string) int {
+	runes := utf8.RuneCountInString(strings.TrimSpace(text))
+	if runes == 0 {
+		return 0
+	}
+	return (runes + 3) / 4
 }
 
 // parseEmbeddingInput parses an OpenAI embedding input (string or []string).
