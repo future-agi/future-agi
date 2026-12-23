@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import json
@@ -10,11 +11,14 @@ import uuid
 from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from django.conf import settings
 from django.test import override_settings
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -2644,3 +2648,275 @@ def test_reconcile_isolation_unavailable_retries_same_version_then_dispatches_qu
         str(queued_version.certification_job_id),
         PLATFORM_CALLBACK_URL,
     )
+
+
+# ---------------------------------------------------------------------------
+# 7. E2E manual-certify auto-dispatch deferral (fail-closed)
+# ---------------------------------------------------------------------------
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_dispatch_certification_on_commit_dispatches_by_default_without_e2e_manual_certify(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("ENV_TYPE", raising=False)
+    assert not hasattr(settings, "ENV_HUB_E2E_MANUAL_CERTIFY")
+    assert env_hub_certification._e2e_manual_certify_enabled() is False
+
+    organization, workspace = org_and_workspace
+    default_publisher = _create_publisher(organization, handle="manual-default-pub")
+    default_version = _create_pending_version(
+        publisher=default_publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="manual-default-env",
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        dispatch_certification_on_commit(default_version.id)
+
+    default_version.refresh_from_db()
+    assert default_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert default_version.certification_job_id is not None
+    assert dispatch_spy == [
+        (str(default_version.certification_job_id), PLATFORM_CALLBACK_URL)
+    ]
+
+    explicit_false_publisher = _create_publisher(
+        organization, handle="manual-false-pub"
+    )
+    explicit_false_version = _create_pending_version(
+        publisher=explicit_false_publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="manual-false-env",
+    )
+
+    with (
+        override_settings(
+            ENV_HUB_E2E_MANUAL_CERTIFY=False,
+            ENV_TYPE="test",
+            CLOUD_DEPLOYMENT="",
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        assert env_hub_certification._e2e_manual_certify_enabled() is False
+        dispatch_certification_on_commit(explicit_false_version.id)
+
+    explicit_false_version.refresh_from_db()
+    assert (
+        explicit_false_version.certification_status
+        == EnvHubCertification.CERTIFYING.value
+    )
+    assert explicit_false_version.certification_job_id is not None
+    assert dispatch_spy[-1] == (
+        str(explicit_false_version.certification_job_id),
+        PLATFORM_CALLBACK_URL,
+    )
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ENV_HUB_E2E_MANUAL_CERTIFY=True,
+    ENV_TYPE="test",
+    CLOUD_DEPLOYMENT="",
+)
+def test_dispatch_certification_on_commit_defers_when_e2e_manual_certify_enabled(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("ENV_TYPE", raising=False)
+    assert env_hub_certification._e2e_manual_certify_enabled() is True
+    with override_settings(ENV_TYPE="local"):
+        assert env_hub_certification._e2e_manual_certify_enabled() is True
+
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization, handle="manual-enabled-pub")
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="manual-enabled-env",
+    )
+
+    with (
+        capture_logs() as version_logs,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        dispatch_certification_on_commit(version.id)
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.PENDING.value
+    assert version.certification_job_id is None
+    assert dispatch_spy == []
+    assert HostedHarnessJob.no_workspace_objects.count() == 0
+    assert any(
+        entry.get("event")
+        == "env_hub_certification_auto_dispatch_deferred_e2e_manual"
+        and entry.get("version_id") == str(version.id)
+        for entry in version_logs
+    )
+
+    with (
+        capture_logs() as publisher_logs,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        dispatch_certification_on_commit(publisher_id=publisher.id)
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.PENDING.value
+    assert version.certification_job_id is None
+    assert dispatch_spy == []
+    assert HostedHarnessJob.no_workspace_objects.count() == 0
+    assert any(
+        entry.get("event")
+        == "env_hub_certification_auto_dispatch_deferred_e2e_manual"
+        and entry.get("publisher_id") == str(publisher.id)
+        for entry in publisher_logs
+    )
+
+
+@pytest.mark.parametrize(
+    ("flag_value", "settings_env_type", "process_env_type", "cloud_deployment"),
+    [
+        (True, "production", None, ""),
+        (True, "staging", None, ""),
+        (True, "", None, ""),
+        (True, "test", "prod", ""),
+        (True, "test", "production", ""),
+        (True, "local", "staging", ""),
+        (True, "local", " Prod ", ""),
+        (True, "test", None, "US"),
+        (True, "test", None, "eu"),
+        (True, "test", None, "DEV"),
+        ("1", "test", None, ""),
+        (1, "test", None, ""),
+    ],
+    ids=[
+        "settings_env_production",
+        "settings_env_staging",
+        "settings_env_empty",
+        "process_env_prod",
+        "process_env_production",
+        "process_env_staging",
+        "process_env_prod_padded",
+        "cloud_us",
+        "cloud_eu",
+        "cloud_dev",
+        "flag_string_truthy",
+        "flag_int_truthy",
+    ],
+)
+def test_e2e_manual_certify_fail_closed_locks_do_not_skip_dispatch(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+    flag_value: Any,
+    settings_env_type: str,
+    process_env_type: str | None,
+    cloud_deployment: str,
+) -> None:
+    if process_env_type is None:
+        monkeypatch.delenv("ENV_TYPE", raising=False)
+    else:
+        monkeypatch.setenv("ENV_TYPE", process_env_type)
+
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name=f"manual-locked-{uuid.uuid4().hex[:6]}",
+    )
+
+    with (
+        override_settings(
+            ENV_HUB_PRIVATE_PUBLISH=True,
+            HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+            ENV_HUB_E2E_MANUAL_CERTIFY=flag_value,
+            ENV_TYPE=settings_env_type,
+            CLOUD_DEPLOYMENT=cloud_deployment,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        assert env_hub_certification._e2e_manual_certify_enabled() is False
+        dispatch_certification_on_commit(version.id)
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert version.certification_job_id is not None
+    assert dispatch_spy == [(str(version.certification_job_id), PLATFORM_CALLBACK_URL)]
+
+
+def test_e2e_manual_certify_setting_defined_only_in_settings_e2e() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    production_settings_path = (
+        repo_root / "futureagi" / "tfc" / "settings" / "settings.py"
+    )
+    production_source = production_settings_path.read_text(encoding="utf-8")
+    assert "ENV_HUB_E2E_MANUAL_CERTIFY" not in production_source
+
+    e2e_settings_path = repo_root / "e2e" / "stack" / "backend" / "settings_e2e.py"
+    e2e_module = ast.parse(
+        e2e_settings_path.read_text(encoding="utf-8"),
+        filename=str(e2e_settings_path),
+    )
+    assignments = [
+        node
+        for node in e2e_module.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "ENV_HUB_E2E_MANUAL_CERTIFY"
+            for target in node.targets
+        )
+    ]
+    assert len(assignments) == 1
+
+    compiled_expression = compile(
+        ast.fix_missing_locations(ast.Expression(body=assignments[0].value)),
+        str(e2e_settings_path),
+        "eval",
+    )
+
+    def _evaluate(environ: dict[str, str]) -> Any:
+        return eval(
+            compiled_expression,
+            {"__builtins__": {}},
+            {"os": SimpleNamespace(environ=environ)},
+        )
+
+    for falsy_environ in (
+        {},
+        {"ENV_HUB_E2E_MANUAL_CERTIFY": ""},
+        {"ENV_HUB_E2E_MANUAL_CERTIFY": "false"},
+        {"ENV_HUB_E2E_MANUAL_CERTIFY": "0"},
+    ):
+        assert _evaluate(falsy_environ) is False
+
+    for truthy_environ in (
+        {"ENV_HUB_E2E_MANUAL_CERTIFY": "1"},
+        {"ENV_HUB_E2E_MANUAL_CERTIFY": "true"},
+        {"ENV_HUB_E2E_MANUAL_CERTIFY": " True "},
+        {"ENV_HUB_E2E_MANUAL_CERTIFY": "yes"},
+        {"ENV_HUB_E2E_MANUAL_CERTIFY": "on"},
+    ):
+        assert _evaluate(truthy_environ) is True

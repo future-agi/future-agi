@@ -106,6 +106,13 @@ _capability_service._check_self_hosted_ee = _e2e_check_self_hosted_ee
 # TOPICS_FAULT_SWITCH=1.
 TOPICS_FAULT_SWITCH = os.environ.get("TOPICS_FAULT_SWITCH", "").strip() == "1"
 
+# Environment Hub manual-certify switch: off by default and unknown to
+# production settings; auto-dispatch stays fail-closed unless unlocked in E2E.
+ENV_HUB_E2E_MANUAL_CERTIFY = (
+    os.environ.get("ENV_HUB_E2E_MANUAL_CERTIFY", "").strip().lower()
+    in ("1", "true", "yes", "on")
+)
+
 # Google fixture endpoints exist only in this E2E image. Production settings
 # and accepted Google issuer policy are unchanged. The callback module imports
 # these legacy constants directly from tfc.settings.settings.

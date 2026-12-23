@@ -57,6 +57,7 @@ from simulate.services.hosted_harness_key_retirement import (
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.hosted_sandbox import SANDBOX_ISOLATION_UNAVAILABLE
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -97,6 +98,12 @@ _PUBLIC_SUITE_ARCHIVE_NAMES: tuple[str, ...] = (
     "public-suite.tar.gz",
 )
 _DISALLOWED_CERTIFIED_CHECK_STATUSES = frozenset({"failed", "unmeasured", "error"})
+_E2E_MANUAL_CERTIFY_OPEN_ENV_TYPES: tuple[str, ...] = ("local", "test")
+_E2E_MANUAL_CERTIFY_CLOSED_ENV_TYPES: tuple[str, ...] = (
+    "prod",
+    "production",
+    "staging",
+)
 
 _SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 
@@ -154,6 +161,21 @@ class CertificationErrorCode(StrEnum):
 def private_publish_enabled() -> bool:
     """Return whether Environment Hub private publishing is enabled."""
     return bool(getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False))
+
+
+def _e2e_manual_certify_enabled() -> bool:
+    """Return whether E2E manual certification deferral is unlocked."""
+    if getattr(settings, "ENV_HUB_E2E_MANUAL_CERTIFY", False) is not True:
+        return False
+    env_type = str(getattr(settings, "ENV_TYPE", "") or "").strip().lower()
+    if env_type not in _E2E_MANUAL_CERTIFY_OPEN_ENV_TYPES:
+        return False
+    if (
+        os.environ.get("ENV_TYPE", "").strip().lower()
+        in _E2E_MANUAL_CERTIFY_CLOSED_ENV_TYPES
+    ):
+        return False
+    return not is_cloud_env(str(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""))
 
 
 def env_hub_certify_ttl_seconds() -> int:
@@ -537,6 +559,19 @@ def dispatch_certification_on_commit(
 
     def _dispatch() -> None:
         if not private_publish_enabled():
+            return
+        if _e2e_manual_certify_enabled():
+            logger.info(
+                "env_hub_certification_auto_dispatch_deferred_e2e_manual",
+                version_id=(
+                    str(target_version_id) if target_version_id is not None else None
+                ),
+                publisher_id=(
+                    str(target_publisher_id)
+                    if target_publisher_id is not None
+                    else None
+                ),
+            )
             return
         resolved_version_id = target_version_id
         if resolved_version_id is None and target_publisher_id is not None:
