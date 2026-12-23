@@ -59,6 +59,7 @@ import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCust
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import SalesPlanCard from "./SalesPlanCard";
+import PlanSetupNotice from "./PlanSetupNotice";
 import {
   ENTERPRISE_SALES_URL,
   findCatalogPlan,
@@ -166,6 +167,7 @@ function TierCard({
   pricingV2,
   isCurrent,
   onUpgrade,
+  isWaiting = false,
   signupCreditEligible = true,
 }) {
   const isFree = tier.key === "free" || tier.key === "developer";
@@ -203,6 +205,7 @@ function TierCard({
         <Button
           variant="outlined"
           fullWidth
+          disabled={isWaiting}
           onClick={() => onUpgrade(tier.key)}
         >
           Switch to Developer
@@ -212,6 +215,7 @@ function TierCard({
         <Button
           variant="contained"
           fullWidth
+          disabled={isWaiting}
           onClick={() => onUpgrade(tier.key)}
         >
           Upgrade to PAYG
@@ -233,6 +237,7 @@ TierCard.propTypes = {
   }).isRequired,
   isCurrent: PropTypes.bool,
   onUpgrade: PropTypes.func.isRequired,
+  isWaiting: PropTypes.bool,
   pricingV2: PropTypes.object,
   signupCreditEligible: PropTypes.bool,
 };
@@ -278,6 +283,7 @@ function V2PlanCard({
   isAnnual,
   currentRank,
   onUpgrade,
+  isWaiting = false,
   signupCreditEligible = true,
 }) {
   const name = plan?.display_name || tier.display_name || tier.key;
@@ -342,13 +348,23 @@ function V2PlanCard({
     );
   } else if (isDeveloper || isLower) {
     action = (
-      <Button variant="outlined" fullWidth onClick={() => onUpgrade(tier.key)}>
+      <Button
+        variant="outlined"
+        fullWidth
+        disabled={isWaiting}
+        onClick={() => onUpgrade(tier.key)}
+      >
         Switch to {name}
       </Button>
     );
   } else {
     action = (
-      <Button variant="contained" fullWidth onClick={() => onUpgrade(tier.key)}>
+      <Button
+        variant="contained"
+        fullWidth
+        disabled={isWaiting}
+        onClick={() => onUpgrade(tier.key)}
+      >
         Upgrade to {name}
       </Button>
     );
@@ -404,6 +420,7 @@ V2PlanCard.propTypes = {
   isAnnual: PropTypes.bool,
   currentRank: PropTypes.number,
   onUpgrade: PropTypes.func.isRequired,
+  isWaiting: PropTypes.bool,
   signupCreditEligible: PropTypes.bool,
 };
 
@@ -1158,6 +1175,8 @@ export default function PricingPage() {
     error: null,
     unavailable: false,
   });
+  // After the card page: null, "waiting" for the new plan, or "late".
+  const [planSetup, setPlanSetup] = useState(null);
   const [downgradeOpen, setDowngradeOpen] = useState(false);
 
   const fetchPlanPreview = useCallback(async (targetPlan, interval) => {
@@ -1215,21 +1234,23 @@ export default function PricingPage() {
     const MAX_PENDING_POLL_ATTEMPTS = 15;
     const PENDING_POLL_INTERVAL_MS = 2000;
 
-    const pollUntilTeamActive = async (attempt = 0) => {
+    const pollUntilPlanActive = async (expectedPlan, attempt = 0) => {
       if (cancelled) return;
       try {
         const pollRes = await axios.get(endpoints.settings.v2.plansAndAddons);
         if (cancelled) return;
         const planData = pollRes?.data?.result ?? pollRes?.data;
         const v2Plan = String(planData?.plan_v2 || "").toLowerCase();
-        if (v2Plan === "team") {
-          queryClient.setQueryData(PLANS_QUERY_KEY, planData);
+        if (v2Plan === expectedPlan) {
+          // The query keeps the whole reply; its reader selects data.result.
+          queryClient.setQueryData(PLANS_QUERY_KEY, pollRes);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
+          setPlanSetup(null);
           return;
         }
       } catch {
@@ -1237,19 +1258,24 @@ export default function PricingPage() {
       }
       if (!cancelled && attempt + 1 < MAX_PENDING_POLL_ATTEMPTS) {
         pollTimer = setTimeout(
-          () => pollUntilTeamActive(attempt + 1),
+          () => pollUntilPlanActive(expectedPlan, attempt + 1),
           PENDING_POLL_INTERVAL_MS,
         );
+      } else if (!cancelled) {
+        setPlanSetup("late");
       }
     };
 
     if (upgrade === "success" && sessionId) {
+      let isStillPending = false;
+      setPlanSetup("waiting");
       axios
         .put(endpoints.settings.v2.upgradeToPayg, { session_id: sessionId })
         .then((res) => {
           if (cancelled) return;
           const result = res?.data?.result;
           if (res?.status === 202 || result?.status === "pending") {
+            isStillPending = true;
             enqueueSnackbar(
               result?.message ||
                 "Plan upgrade is activating — refreshing your plan status.",
@@ -1260,7 +1286,7 @@ export default function PricingPage() {
               queryKey: ["v2-billing-overview"],
             });
             pollTimer = setTimeout(
-              () => pollUntilTeamActive(0),
+              () => pollUntilPlanActive(result?.plan || "team"),
               PENDING_POLL_INTERVAL_MS,
             );
             return;
@@ -1273,15 +1299,23 @@ export default function PricingPage() {
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
         })
         .catch((err) => {
+          setPlanSetup(null);
           if (cancelled) return;
           enqueueSnackbar(
             err?.response?.data?.result || "Failed to confirm upgrade",
             { variant: "error" },
           );
         })
-        .finally(() => {
+        .finally(async () => {
           // Clean URL params
           window.history.replaceState({}, "", window.location.pathname);
+          if (cancelled || isStillPending) return;
+          // The waiting line goes when the page shows the answer.
+          await queryClient.invalidateQueries(
+            { queryKey: PLANS_QUERY_KEY },
+            { cancelRefetch: false },
+          );
+          if (!cancelled) setPlanSetup(null);
         });
     } else if (upgrade === "cancelled") {
       enqueueSnackbar("Upgrade cancelled", { variant: "info" });
@@ -1550,9 +1584,14 @@ export default function PricingPage() {
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
   );
 
+  const planSetupNotice = planSetup && (
+    <PlanSetupNotice isLate={planSetup === "late"} />
+  );
+
   if (isLoading) {
     return (
       <Box p={3}>
+        {planSetupNotice}
         <Skeleton variant="text" width={300} height={40} />
         <Stack direction="row" spacing={2} mt={3}>
           <Skeleton variant="rounded" height={250} sx={{ flex: 1 }} />
@@ -1689,6 +1728,8 @@ export default function PricingPage() {
           compact
         />
       )}
+
+      {planSetupNotice}
 
       {planChangeLocked && (
         <Alert severity="info" sx={{ mb: 3 }}>
@@ -2001,6 +2042,7 @@ export default function PricingPage() {
                     isAnnual={isAnnual}
                     currentRank={currentPlanRank}
                     onUpgrade={handleUpgrade}
+                    isWaiting={planSetup !== null}
                     signupCreditEligible={
                       data?.signup_credit_eligible !== false
                     }
@@ -2014,6 +2056,7 @@ export default function PricingPage() {
                   pricingV2={data?.pricing_v2}
                   isCurrent={isActiveTier}
                   onUpgrade={handleUpgrade}
+                  isWaiting={planSetup !== null}
                   signupCreditEligible={data?.signup_credit_eligible !== false}
                 />
               );
