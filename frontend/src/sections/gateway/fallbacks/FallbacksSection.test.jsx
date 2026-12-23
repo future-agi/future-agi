@@ -389,6 +389,32 @@ describe("FallbacksSection", () => {
       });
     });
 
+    it("shows and resets to the failover codes the gateway runs when none are set", async () => {
+      mockSaveRouting.mockResolvedValue({});
+      hookReturn = {
+        ...hookReturn,
+        routing: { ...DEFAULT_ROUTING, failover: { enabled: true } },
+      };
+      render(<FallbacksSection />);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Provider failover" }),
+      );
+      const failover = within(screen.getByTestId("fallbacks-section-failover"));
+      const defaults = [401, 402, 403, 404, 429, 500, 502, 503, 504];
+      defaults.forEach((code) =>
+        expect(failover.getByText(`${code}`)).toBeInTheDocument(),
+      );
+      await userEvent.click(
+        failover.getByRole("button", { name: "Reset defaults" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: /Save & apply/ }),
+      );
+      expect(mockSaveRouting.mock.calls[0][0].failover.on_status_codes).toEqual(
+        defaults,
+      );
+    });
+
     it("reads each switch as the gateway runs it", () => {
       render(<FallbacksSection />);
       const sw = (name) => screen.getByRole("checkbox", { name });
