@@ -846,7 +846,7 @@ def _discussion_payload(item, request, *, is_reviewer, comment=None, thread=None
         item,
         request.user,
         is_reviewer=is_reviewer,
-    ).filter(action=QueueItemReviewComment.ACTION_COMMENT)
+    )
     threads = _visible_review_threads(item, request.user, is_reviewer=is_reviewer)
     context = {"request": request}
     payload = {
