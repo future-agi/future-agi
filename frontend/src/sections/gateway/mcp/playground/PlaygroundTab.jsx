@@ -64,7 +64,7 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 import RuntimeNotice from "../runtimeNotice";
 import { MCP_PREVIOUS_RESULT } from "../runtimeStrings";
 import { startingArguments, toolFacts, toolSchema } from "./toolFacts";
-import { didNotRun, RUN_UNCONFIRMED } from "./toolRun";
+import { didNotRun, NOT_SENT_CODES, RUN_UNCONFIRMED } from "./toolRun";
 import { forgetCarriedRun, hasCarriedRun, readCarriedRun } from "./carriedRun";
 import {
   connectorHref,
@@ -935,9 +935,11 @@ const PlaygroundRunner = ({
                 >
                   {resultCopied ? "Copied JSON" : "Copy result JSON"}
                 </Button>
-                <PageLink to={`${paths.dashboard.gateway.mcp}?tab=calls`}>
-                  View in Tool calls
-                </PageLink>
+                {!NOT_SENT_CODES.has(result.error?.code) && (
+                  <PageLink to={`${paths.dashboard.gateway.mcp}?tab=calls`}>
+                    View in Tool calls
+                  </PageLink>
+                )}
               </Box>
             </>
           )}

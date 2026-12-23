@@ -6,6 +6,20 @@ export const RUN_UNCONFIRMED = {
   error: "The tool may still have run. Check before you try again.",
 };
 
+// The refusals that come before the call is sent to the gateway, so Tool calls
+// has no row for them. A call that the gateway refused has one.
+export const NOT_SENT_CODES: ReadonlySet<unknown> = new Set([
+  "permission_denied",
+  "mcp_off_for_organization",
+  "gateway_mcp_disabled",
+  "gateway_not_org_scoped",
+  "gateway_unreachable",
+  "mcp_tool_not_found",
+  "mcp_tool_ambiguous",
+  "mcp_connector_rules_missing",
+  "mcp_run_not_recorded",
+]);
+
 type RequestError = {
   statusCode?: number;
   code?: unknown;

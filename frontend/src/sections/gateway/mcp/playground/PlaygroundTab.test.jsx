@@ -412,6 +412,30 @@ describe("PlaygroundTab", () => {
     expect(document.body.textContent).not.toContain("Network Error");
   });
 
+  it.each([
+    ["no link", "an older gateway", 400, "gateway_not_org_scoped", 0],
+    ["no link", "a gateway that is away", 503, "gateway_unreachable", 0],
+    ["no link", "an unknown tool", 404, "mcp_tool_not_found", 0],
+    ["a link", "an access rule", 403, "mcp_access_denied", 1],
+    ["a link", "a guardrail", 403, "mcp_call_blocked", 1],
+    ["a link", "another gateway refusal", 409, "mcp_run_refused", 1],
+  ])(
+    "shows %s to Tool calls after a refusal by %s",
+    (_link, _by, statusCode, code, links) => {
+      testMutate.mockImplementation((_vars, { onError }) =>
+        onError({ statusCode, code, message: "The tool did not run." }),
+      );
+      renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
+        route: "/?tool=crm-tools__find_account",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Run" }));
+      expect(screen.getByText("The tool did not run.")).toBeInTheDocument();
+      expect(
+        screen.queryAllByRole("link", { name: "View in Tool calls" }),
+      ).toHaveLength(links);
+    },
+  );
+
   it("does not promise arguments from a schema the tools API does not send", () => {
     renderMcp(<PlaygroundTab gatewayId="gw-1" />);
     expect(document.body.textContent).not.toMatch(/pre-filled|input schema/i);
