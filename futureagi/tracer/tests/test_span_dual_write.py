@@ -597,9 +597,15 @@ def test_a_clickhouse_failure_is_logged_without_content_and_not_raised(
     assert "private prompt text" not in json.dumps(logs, default=str)
 
 
-def test_the_shared_writer_client_has_no_session(monkeypatch):
+@pytest.mark.parametrize(
+    "module", ["trace_writer", "curated_writer", "saved_tags_writer"]
+)
+def test_the_shared_writer_client_has_no_session(monkeypatch, module):
+    import importlib
+
     import clickhouse_connect
 
+    writer = importlib.import_module(f"tracer.services.clickhouse.v2.{module}")
     client = object()
     calls: list[dict] = []
 
@@ -614,10 +620,14 @@ def test_the_shared_writer_client_has_no_session(monkeypatch):
         "password": "",
         "database": "default",
     }
-    monkeypatch.setattr(trace_writer, "_client", None)
-    monkeypatch.setattr(trace_writer, "get_v2_config", lambda: config)
+    # The saved-tags writer keeps its client in a dict, the others in a global.
+    if module == "saved_tags_writer":
+        monkeypatch.setattr(writer, "_client_cache", {})
+    else:
+        monkeypatch.setattr(writer, "_client", None)
+    monkeypatch.setattr(writer, "get_v2_config", lambda: config)
     monkeypatch.setattr(clickhouse_connect, "get_client", get_client)
-    assert trace_writer._get_client() is client
+    assert writer._get_client() is client
     (kwargs,) = calls
     assert kwargs["autogenerate_session_id"] is False
 

@@ -1065,10 +1065,25 @@ def _normalize_trace_tags(raw_tags: Any) -> list[str]:
     return out
 
 
-def _merge_trace_tags(existing: Any, incoming: Any) -> list[str]:
-    """Merge existing and incoming trace tags preserving order without duplicates."""
-    merged = _normalize_trace_tags(existing)
-    seen = set(merged)
+def _merge_trace_tags(existing: Any, incoming: Any) -> list[Any]:
+    """Merge existing and incoming trace tags preserving order without duplicates.
+
+    An existing ``{"name", "color"}`` object, a tag saved with its colour, is
+    kept as it is and counts as its name.
+    """
+    merged: list[Any] = []
+    seen: set[str] = set()
+    items = existing if isinstance(existing, list) else _normalize_trace_tags(existing)
+    for item in items:
+        named: list[tuple[str, Any]]
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            named = [(item["name"], item)]
+        else:
+            named = [(tag, tag) for tag in _normalize_trace_tags([item])]
+        for name, tag in named:
+            if name not in seen:
+                seen.add(name)
+                merged.append(tag)
     for tag in _normalize_trace_tags(incoming):
         if tag not in seen:
             seen.add(tag)

@@ -381,7 +381,11 @@ def test_interactive_tools_keep_creation_and_latest_selection(
         {"trace_id": tid, "span_id": "shared-span"}, ctx
     )
     assert not read.is_error and "Own evidence" in read.content
-    reader.list_by_trace.assert_called_once_with(tid, project_id=str(project.pk))
+    reader.get.assert_called_once_with(
+        "shared-span", project_id=str(project.pk), trace_id=tid
+    )
+    # One span is read, never the whole trace.
+    reader.list_by_trace.assert_not_called()
     finding = registry.get("submit_trace_finding").run(finding_params(tid), ctx)
     assert not finding.is_error and finding.data["analysis_id"] != str(first.pk)
     scores = registry.get("submit_trace_scores").run(score_params(tid), ctx)
@@ -560,9 +564,12 @@ def test_paid_override_revocation_does_not_admit_background_context(
 
 
 @pytest.mark.django_db
-def test_child_only_trace_does_not_enable_foreground_score(
+def test_child_only_trace_is_scored_only_in_the_project_that_holds_it(
     observe_project, user, scoring_followups
 ):
+    """A trace with no stored root (its root still runs, or its caller is not
+    traced) opens on the trace page, so its analysis can be scored too. A
+    trace id that no span of the caller's projects carries is still unknown."""
     from ai_tools.tools.tracing.submit_trace_scores import SubmitTraceScoresTool
     from tracer.tests._ch_seed import delete_ch_spans, seed_ch_spans
 
@@ -570,6 +577,8 @@ def test_child_only_trace_does_not_enable_foreground_score(
     project = observe_project
     ctx = ToolContext(user, project.organization, project.workspace)
     row = TraceErrorAnalysis.objects.create(project=project, trace_id=tid)
+    absent = str(uuid4())
+    absent_row = TraceErrorAnalysis.objects.create(project=project, trace_id=absent)
     try:
         assert (
             seed_ch_spans(
@@ -588,19 +597,27 @@ def test_child_only_trace_does_not_enable_foreground_score(
             == 1
         )
         result = SubmitTraceScoresTool().run(
-            score_params(tid) | {"analysis_id": str(row.pk)}, ctx
+            score_params(absent) | {"analysis_id": str(absent_row.pk)}, ctx
         )
         assert result.is_error and result.error_code == "NOT_FOUND"
-        row.refresh_from_db()
-        assert row.overall_score is None
+        absent_row.refresh_from_db()
+        assert absent_row.overall_score is None
         for call in scoring_followups:
             call.assert_not_called()
+
+        result = SubmitTraceScoresTool().run(
+            score_params(tid) | {"analysis_id": str(row.pk)}, ctx
+        )
+        assert not result.is_error, result.content
+        row.refresh_from_db()
+        assert row.overall_score == 2.0
+        scoring_followups[1].assert_called_once_with(tid, project_id=str(project.pk))
     finally:
         from tracer.tests._falcon_analysis import clear_owned_falcon_redis_state
 
         delete_ch_spans([sid], project_ids=[project.pk])
         clear_owned_falcon_redis_state(
-            org_ids=[project.organization_id], trace_ids=[tid]
+            org_ids=[project.organization_id], trace_ids=[tid, absent]
         )
 
 

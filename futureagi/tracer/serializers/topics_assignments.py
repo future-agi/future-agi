@@ -25,7 +25,7 @@ MAX_LOOKUP_LENSES = 20
 TOPIC_PARAM_CHARS = 128
 TOPIC_PARAM_HELP = (
     "A topic from Insights › Topics as <lens>:<topic id>: the list shows that "
-    "topic's newest 10,000 units in its window."
+    "topic's newest 1,500 units in its window."
 )
 
 

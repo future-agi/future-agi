@@ -3,7 +3,7 @@ import concurrent.futures
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -215,6 +215,7 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailReadUnavailable,
     read_trace_detail,
 )
+from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.eval_tiles import (
     build_eval_rollup,
@@ -2589,6 +2590,28 @@ def _serve_span_tree_without_attachments(nodes) -> None:
             stack.extend(children)
 
 
+def _compared_eval_names(
+    row: Mapping[str, Any], recorded_choices: set[str]
+) -> Iterator[tuple[str, str, str | None]]:
+    """``(key, name, choice)`` of each metric one eval config shows in the
+    trace comparison: one per recorded choice of a choices eval, one with no
+    choice for any other. ``row`` holds the config's fields as
+    ``compare_traces`` reads them."""
+    config_id = str(row["custom_eval_config_id"])
+    name = row["custom_eval_config__name"]
+    choices = row["custom_eval_config__eval_template__choices"]
+    template_config = row["custom_eval_config__eval_template__config"] or {}
+    if (
+        choices
+        and template_config.get("output", "score") == EvalOutputType.CHOICES.value
+    ):
+        for choice in choices:
+            if choice in recorded_choices:
+                yield f"{config_id}**{choice}", f"{name} - {choice}", choice
+    else:
+        yield config_id, name, None
+
+
 class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet):
     workspace_independent_actions = frozenset({"get_properties"})
     # Re-authorizes every attachment for the viewer's live application session.
@@ -2605,12 +2628,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             row["project"] = serializer.instance.project
         try:
             scrub_pii_in_trace_rows([row])
-            serializer.save(**row)
+            trace = serializer.save(**row)
         except (OperationalError, InterfaceError):
             raise
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_write_failed", error_type=type(exc).__name__)
             raise APIException("The trace could not be stored.") from None
+        mirror_traces_on_commit([trace.id])
 
     def perform_create(self, serializer):
         self._save_trace(serializer)
@@ -3370,6 +3394,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if trace is not None:
                 trace.tags = tags
                 trace.save(update_fields=["tags", "updated_at"])
+                mirror_traces_on_commit([trace.id])
             write_saved_tags(
                 project_id=project.id,
                 entity_type=ENTITY_TRACE,
@@ -3391,7 +3416,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
     def _update_tags_postgres_only(self, request, **kwargs):
         """The trace tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
-        Postgres row only, with no saved-tags read or write."""
+        Postgres row and its ClickHouse copy, which the trace list reads tags
+        from, with no saved-tags read or write."""
         try:
             trace_id = kwargs.get("pk")
             traces = self.get_queryset().using("default").select_related("project")
@@ -3400,6 +3426,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             scrub_pii_in_trace_rows([row])
             trace.tags = row["tags"]
             trace.save(update_fields=["tags", "updated_at"])
+            mirror_traces_on_commit([trace.id])
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
@@ -4018,6 +4045,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         "Workspace access is not permitted"
                     )
                 added_traces = Trace.objects.bulk_create(traces)
+                mirror_traces_on_commit([trace.id for trace in added_traces])
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
@@ -4083,9 +4111,32 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
             project_version_ids = requested_ids
 
-            # Get all traces for the project versions in a single query
+            # Group the traces of the project versions by input. Only the
+            # identity of each trace is read here: one input is served per
+            # request, so only its traces are loaded below.
+            input_grouped_traces: dict[str, dict[str, Any]] = {}
+            for trace_id, trace_input, version_id in Trace.objects.filter(
+                project_version_id__in=project_version_ids
+            ).values_list("id", "input", "project_version_id"):
+                input_grouped_traces.setdefault(str(trace_input), {})[
+                    str(version_id)
+                ] = trace_id
+
+            # Only include inputs that have traces for all requested project versions
+            trace_comparisons = [
+                traces_by_version
+                for traces_by_version in input_grouped_traces.values()
+                if all(
+                    version_id in traces_by_version
+                    for version_id in project_version_ids
+                )
+            ]
+            if len(trace_comparisons) <= index:
+                index = 0
+            compared_trace_ids = trace_comparisons[index] if trace_comparisons else {}
+
             traces = (
-                Trace.objects.filter(project_version_id__in=project_version_ids)
+                Trace.objects.filter(id__in=list(compared_trace_ids.values()))
                 .select_related("project_version")
                 .annotate(
                     node_type=Subquery(
@@ -4108,21 +4159,26 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
             )
 
-            # Group traces by input
-            input_grouped_traces = {}
-            for trace in traces:
-                if str(trace.input) not in input_grouped_traces:
-                    input_grouped_traces[str(trace.input)] = {}
-                input_grouped_traces[str(trace.input)][
-                    str(trace.project_version_id)
-                ] = trace
+            version_evals = EvalLogger.objects.filter(
+                trace_id__in=Trace.objects.filter(
+                    project_version_id__in=project_version_ids
+                ).values("id")
+            )
+            # Every list value recorded in the versions compared: a choice no
+            # trace of this input got is still shown, scored 0.
+            recorded_choices = {
+                element
+                for sublist in version_evals.filter(output_str_list__isnull=False)
+                .order_by()
+                .values_list("output_str_list", flat=True)
+                .distinct()
+                for element in sublist
+            }
 
             # Get eval metrics in a single query
             eval_metrics = (
                 EvalLogger.objects.filter(
-                    trace_id__in=Trace.objects.filter(
-                        project_version_id__in=project_version_ids
-                    ).values("id")
+                    trace_id__in=list(compared_trace_ids.values())
                 )
                 .values(
                     "trace_id",
@@ -4162,18 +4218,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                                     2,
                                 )
                             )
-                            for value in {
-                                element
-                                for sublist in EvalLogger.objects.filter(
-                                    trace_id__in=Trace.objects.filter(
-                                        project_version_id__in=project_version_ids
-                                    ).values("id"),
-                                    output_str_list__isnull=False,
-                                )
-                                .values_list("output_str_list", flat=True)
-                                .distinct()
-                                for element in sublist
-                            }
+                            for value in recorded_choices
                         }
                     ),
                     total_evaluations=models.Count("id"),
@@ -4186,110 +4231,74 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
             )
 
-            total_eval_configs = {}
+            # The eval configs of every trace of the versions, not only of the
+            # traces compared.
+            choice_names = {f"{value}" for value in recorded_choices}
+            total_eval_configs = {
+                key: name
+                for eval_config in version_evals.order_by()
+                .values(
+                    "custom_eval_config_id",
+                    "custom_eval_config__name",
+                    "custom_eval_config__eval_template__choices",
+                    "custom_eval_config__eval_template__config",
+                )
+                .distinct()
+                for key, name, _ in _compared_eval_names(eval_config, choice_names)
+            }
+
             # Convert eval metrics to nested dictionary
             eval_metrics_by_trace: dict[Any, Any] = {}
             for metric in eval_metrics:
-                trace_id = str(metric["trace_id"])
-                if trace_id not in eval_metrics_by_trace:
-                    eval_metrics_by_trace[trace_id] = {}
-
-                choices = (
-                    metric["custom_eval_config__eval_template__choices"]
-                    if metric["custom_eval_config__eval_template__choices"]
-                    else None
+                trace_evals = eval_metrics_by_trace.setdefault(
+                    str(metric["trace_id"]), {}
                 )
-                eval_template_output_type = (
-                    metric["custom_eval_config__eval_template__config"].get(
-                        "output", "score"
-                    )
-                    if metric["custom_eval_config__eval_template__config"]
-                    else "score"
+                for key, name, choice in _compared_eval_names(metric, choice_names):
+                    if choice is not None:
+                        score = metric["str_list_score"][choice]["score"]
+                    elif metric["avg_float_score"] is not None:
+                        score = metric["avg_float_score"]
+                    else:
+                        score = metric["bool_pass_rate"]
+                    trace_evals[key] = {"score": score, "name": name}
+
+            # Create the trace comparison served
+            traces_by_id: dict[Any, Any] = {trace.id: trace for trace in traces}
+            comparison: dict[str, Any] = {}
+            for project_version_id in project_version_ids:
+                if project_version_id not in compared_trace_ids:
+                    continue
+                trace = traces_by_id[compared_trace_ids[project_version_id]]
+                trace_data = TraceSerializer(trace).data
+
+                # Add project version name
+                trace_data["project_version_name"] = trace.project_version.name
+
+                # Add eval metrics
+                trace_data["evals_metrics"] = eval_metrics_by_trace.get(
+                    str(trace.id), {}
                 )
 
-                if (
-                    choices
-                    and eval_template_output_type == EvalOutputType.CHOICES.value
-                ):
-                    for choice in choices:
-                        if choice in metric["str_list_score"]:
-                            score = metric["str_list_score"][choice]["score"]
-                            eval_metrics_by_trace[trace_id][
-                                str(metric["custom_eval_config_id"]) + "**" + choice
-                            ] = {
-                                "score": score,
-                                "name": metric["custom_eval_config__name"]
-                                + " - "
-                                + choice,
-                            }
-                            if (
-                                str(metric["custom_eval_config_id"]) + "**" + choice
-                                not in total_eval_configs
-                            ):
-                                total_eval_configs[
-                                    str(metric["custom_eval_config_id"]) + "**" + choice
-                                ] = metric["custom_eval_config__name"] + " - " + choice
-                else:
-                    score = (
-                        metric["avg_float_score"]
-                        if metric["avg_float_score"] is not None
-                        else metric["bool_pass_rate"]
-                    )
-                    eval_metrics_by_trace[trace_id][
-                        str(metric["custom_eval_config_id"])
-                    ] = {"score": score, "name": metric["custom_eval_config__name"]}
-                    if str(metric["custom_eval_config_id"]) not in total_eval_configs:
-                        total_eval_configs[str(metric["custom_eval_config_id"])] = (
-                            metric["custom_eval_config__name"]
-                        )
+                # Add system metrics
+                trace_data["system_metrics"] = {
+                    "avg_latency_ms": trace.avg_latency or 0,
+                    "avg_cost": trace.avg_cost or 0,
+                }
 
-            # Create trace comparisons
-            trace_comparisons = []
-            for _input_value, traces_by_version in input_grouped_traces.items():
-                # Only include inputs that have traces for all requested project versions
-                if all(
-                    str(version_id) in traces_by_version
-                    for version_id in project_version_ids
-                ):
-                    comparison_obj = {}
-                    for project_version_id in project_version_ids:
-                        trace = traces_by_version[str(project_version_id)]
-                        trace_data = TraceSerializer(trace).data
+                # Add node type
+                trace_data["node_type"] = trace.node_type or "chain"
 
-                        # Add project version name
-                        trace_data["project_version_name"] = trace.project_version.name
+                # Add observation spans
+                trace_data["observation_spans"] = get_observation_spans(
+                    {
+                        "project_id": trace_data["project"],
+                        "project_version_id": trace_data["project_version"],
+                        "trace_id": trace_data["id"],
+                    }
+                )
 
-                        # Add eval metrics
-                        trace_data["evals_metrics"] = eval_metrics_by_trace.get(
-                            str(trace.id), {}
-                        )
+                comparison[project_version_id] = trace_data
 
-                        # Add system metrics
-                        trace_data["system_metrics"] = {
-                            "avg_latency_ms": trace.avg_latency or 0,
-                            "avg_cost": trace.avg_cost or 0,
-                        }
-
-                        # Add node type
-                        trace_data["node_type"] = trace.node_type or "chain"
-
-                        # Add observation spans
-                        trace_data["observation_spans"] = get_observation_spans(
-                            {
-                                "project_id": trace_data["project"],
-                                "project_version_id": trace_data["project_version"],
-                                "trace_id": trace_data["id"],
-                            }
-                        )
-
-                        comparison_obj[str(project_version_id)] = trace_data
-
-                    trace_comparisons.append(comparison_obj)
-
-            if len(trace_comparisons) <= index:
-                index = 0
-
-            comparison = {} if len(trace_comparisons) == 0 else trace_comparisons[index]
             # Each trace of the comparison served is served as the trace row
             # list serves a row: in strict mode, with no URL at all, where its
             # trace is linked, by any span of it, to a simulation call whose
@@ -5058,7 +5067,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Voice call details are temporarily unavailable. Please retry.",
+                (
+                    # As for the trace detail: a retry can never open this call.
+                    TRACE_DETAIL_SPAN_LIMIT_MESSAGE
+                    if e.code == "span_limit_exceeded"
+                    else "Voice call details are temporarily unavailable. Please retry."
+                ),
                 code="service_unavailable",
             )
         except RecordingLookupUnavailable as exc:
@@ -9529,6 +9543,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 instance.metadata = strict_mode_value(instance.metadata)
                 instance.error = strict_mode_value(instance.error)
                 instance.save(update_fields=["input", "output", "metadata", "error"])
+                # The ClickHouse copy was written with the values just replaced.
+                mirror_traces_on_commit([instance.id])
             if isinstance(response.data, dict):
                 strict_mode_payload(response.data)
         elif isinstance(response.data, dict):

@@ -21,6 +21,7 @@ from ai_tools.base import ToolContext
 from ai_tools.registry import registry
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tests.fixtures import make_project, make_trace, make_trace_error_analysis
+from ai_tools.tools.tracing.explore_trace import EXPLORE_TRACE_MAX_SPANS
 from tracer.models.trace_error_analysis import TraceErrorAnalysis, TraceErrorDetail
 from tracer.tests._falcon_analysis import finding_params, install_reader, score_params
 
@@ -134,6 +135,7 @@ def test_trace_in_another_workspace_answers_like_an_unknown_id(
     expected = replace(unknown, content=unknown.content.replace(unknown_id, trace_id))
     assert hidden == expected
     reader.list_by_trace.assert_not_called()
+    reader.get.assert_not_called()
     if tool_name not in {
         "submit_trace_scores",
         "explore_trace_legacy",
@@ -177,9 +179,16 @@ def test_trace_in_the_callers_workspace_still_works(
         assert result.data["status"] == "accepted"
         analysis = TraceErrorAnalysis.objects.get(id=result.data["analysis_id"])
         assert analysis.project_id == target.project_id
-    if tool_name in ("read_trace_span", "explore_trace_legacy"):
+    if tool_name == "read_trace_span":
+        reader.get.assert_called_once_with(
+            "shared-span", project_id=str(target.project_id), trace_id=trace_id
+        )
+        reader.list_by_trace.assert_not_called()
+    elif tool_name == "explore_trace_legacy":
         reader.list_by_trace.assert_called_once_with(
-            trace_id, project_id=str(target.project_id)
+            trace_id,
+            project_id=str(target.project_id),
+            limit=EXPLORE_TRACE_MAX_SPANS + 1,
         )
 
 

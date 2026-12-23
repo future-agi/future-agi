@@ -9,7 +9,7 @@ the System fields an organization's projects share.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from django.core.cache import cache
@@ -164,6 +164,31 @@ def test_a_large_answer_is_not_cached(reads):
     scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
     scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
     assert len(reads["picks"]) == 2
+
+
+def test_every_match_is_given_or_the_filters_are_refused(reads, monkeypatch):
+    monkeypatch.setattr(scope, "MAX_MATCHED", 3)
+    reads["ids"] = ["t-1", "t-2", "t-3"]
+    found = scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert found == {"t-1", "t-2", "t-3"}
+    # One more than the most is asked for, so a cut answer is known as one.
+    assert reads["picks"][0]["n"] == 4
+
+    cache.clear()
+    reads["ids"] = ["t-1", "t-2", "t-3", "t-4"]
+    with pytest.raises(scope.ScopeUnavailable) as raised:
+        scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert str(raised.value) == scope.TOO_MANY
+    # Explore asks for narrower filters only on a TimeoutError.
+    assert isinstance(raised.value, TimeoutError)
+
+
+def test_a_caller_with_its_own_limit_is_given_that_many(reads, monkeypatch):
+    monkeypatch.setattr(scope, "MAX_MATCHED", 1)
+    reads["ids"] = ["t-1", "t-2"]
+    found = scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW, limit=2)
+    assert found == {"t-1", "t-2"}
+    assert reads["picks"][0]["n"] == 2
 
 
 def test_filters_the_server_cannot_read_are_unavailable(monkeypatch):
@@ -330,3 +355,36 @@ def test_no_rows_or_no_projects_give_no_fields(org_rows):
     assert scope.org_filter_fields([], WINDOW) == []
     # No projects: nothing is read.
     assert len(org_rows["asked"]) == 1
+
+
+# The driver writes an aware time in the server's own zone, with no zone in the
+# text, and ClickHouse reads that text as UTC: an aware bound would move the
+# window on a server that isn't in UTC.
+def test_the_org_values_window_is_the_same_whatever_the_server_s_zone(monkeypatch):
+    from types import SimpleNamespace
+
+    from clickhouse_driver import Client
+
+    from tracer.services.clickhouse.v2 import query_service
+
+    client = Client("localhost")
+    # Never connected, so it is told the server's zone.
+    client.connection.context.server_info = SimpleNamespace(
+        get_timezone=lambda: "Asia/Kolkata"
+    )
+    sent = []
+
+    class Service:
+        def execute_ch_query(self, sql, params, **kwargs):
+            sent.append(
+                client.substitute_params(sql, params, client.connection.context)
+            )
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    for window in (WINDOW, tuple(value.astimezone(ist) for value in WINDOW)):
+        scope._read_org_system_values(["a"], window)
+    assert len(sent) == 2 and sent[0] == sent[1]
+    assert "start_time >= '2026-12-01 09:30:15'" in sent[0]
+    assert "start_time < '2026-12-08 09:30:45'" in sent[0]

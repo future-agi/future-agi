@@ -10,6 +10,8 @@ import { notify } from "src/sections/common/ux/toast";
 import { useChangeSetStore } from "../Versions/changeSetStore";
 import { usePendingChangesGate } from "../Versions/PendingChangesGate";
 import { writeExperimentRows } from "../Versions/experimentRowsUrl";
+import { findAddRowOp } from "../Versions/pendingRows";
+import { usesClassicDatasetWrites } from "../dataAccessGate";
 import { cellOf, isUserColumn, rowAsJson, rowNumberOf } from "./rowModel";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
 import {
@@ -89,16 +91,22 @@ export default function useRowActions({
     enqueueSnackbar(`Copied ${label} as JSON`, { variant: "success" });
   }, [columns, row, label]);
 
-  // L1 (the capability contract): on the real backend the row is copied and
-  // deleted at once (duplicate-rows, delete_row); nothing is pending.
+  // L1 (the capability contract): with no change-set the row is deleted at
+  // once (delete_row); otherwise the delete waits for Save version.
   const classic = gridWritesClassic();
+  // The copy follows the write mode of field edits: where those save at once,
+  // a copy that is still pending can't take one. A row that is itself pending
+  // has no server row to copy, so its copy is pending too.
+  const copiesNow =
+    usesClassicDatasetWrites(classic, endpoints) &&
+    !findAddRowOp(changeSet?.ops, rowId);
   const afterWrite = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: rowViewKeys.all(datasetId) });
     refreshGrid?.();
   }, [queryClient, datasetId, refreshGrid]);
 
   const duplicate = useCallback(() => {
-    if (classic) {
+    if (copiesNow) {
       duplicateRowsClassic({ datasetId, rowIds: [rowId] }).then(
         () => {
           afterWrite();
@@ -128,7 +136,7 @@ export default function useRowActions({
         variant: "success",
       },
     );
-  }, [columns, row, rowId, label, changeSet, classic, datasetId, afterWrite]);
+  }, [columns, row, rowId, label, changeSet, copiesNow, datasetId, afterWrite]);
 
   // RV#42: the caller confirms first; Undo (10 s) takes back only the
   // delete, never the row's other pending edits.

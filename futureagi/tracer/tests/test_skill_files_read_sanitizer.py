@@ -1052,7 +1052,7 @@ def test_read_trace_span_tool_does_not_return_file_evidence(project, monkeypatch
 
     span = _evidence_span()
     reader = MagicMock()
-    reader.list_by_trace.return_value = [span]
+    reader.get.return_value = span
     manager = MagicMock()
     manager.__enter__.return_value = reader
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: manager)

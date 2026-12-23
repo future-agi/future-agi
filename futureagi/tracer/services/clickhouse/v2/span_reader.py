@@ -1532,9 +1532,12 @@ class CHSpanReader:
         *,
         project_id: str | None = None,
         project_ids: Iterable[str] | None = None,
+        trace_id: str | None = None,
     ) -> CHSpan | None:
         """Equivalent to ObservationSpan.objects.get(id=span_id), returns None
         if absent (matches the pattern most callers wrap with try/except).
+        ``trace_id`` (optional) reads only that trace's copy: two traces of a
+        project can hold the same span id.
 
         ``project_id`` scopes to one tenant. ``project_ids`` restricts the
         read to a caller's projects. One of them is required
@@ -1563,6 +1566,9 @@ class CHSpanReader:
             if not params["pids"]:
                 return None
             where.append("project_id IN %(pids)s")
+        if trace_id:
+            where.append("trace_id = %(trace_id)s")
+            params["trace_id"] = str(trace_id)
         rows = self._client.query(
             _dedup_sql(
                 " AND ".join(where),
@@ -1703,6 +1709,7 @@ class CHSpanReader:
         include_heavy: bool = True,
         project_id: str | None = None,
         project_ids: Iterable[str] | None = None,
+        limit: int | None = None,
     ) -> list[CHSpan]:
         """Equivalent to ObservationSpan.objects.filter(trace=trace, deleted=False).
 
@@ -1716,12 +1723,16 @@ class CHSpanReader:
         span_events / resource_attrs) come back as '' — opt out when only
         scalar columns are needed (e.g. the lean-first eval path).
 
+        ``limit`` (optional) returns at most that many spans, the earliest in
+        that order. It bounds the rows returned, not the rows scanned.
+
         ``trace_id`` sits below the primary-key prefix, so this prunes only via
         the ``idx_trace_id`` bloom — off under FINAL on CH 25.3 by default,
         leaving a full merge that OOMs on a fat (voice) trace's spans. Re-enable
         skip indexes (``trace_id`` is a stable sorting-key column, so safe).
 
-        Each span is returned once per project (``_newest_copies``).
+        Each span is returned once per project (``_newest_copies``), so fewer
+        than ``limit`` spans come back only where the trace holds no more.
         """
         pids = _scope_project_ids(project_ids)
         _require_scope("list_by_trace", project_id=project_id, project_ids=pids)
@@ -1737,10 +1748,13 @@ class CHSpanReader:
         if pids is not None:
             where.append("project_id IN %(pids)s")
             params["pids"] = pids
+        if limit is not None:
+            params["limit"] = int(limit)
         rows = self._client.query(
             f"SELECT {select} FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            "ORDER BY start_time, id",
+            "ORDER BY start_time, id"
+            + (" LIMIT %(limit)s" if limit is not None else ""),
             parameters=params,
             settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
@@ -1750,6 +1764,7 @@ class CHSpanReader:
                 where,
                 params,
                 include_heavy=include_heavy,
+                limit=limit,
             ),
             scope=_ReadScope.of(project_id=project_id, project_ids=pids),
         )
@@ -1761,6 +1776,7 @@ class CHSpanReader:
         params: dict[str, Any],
         *,
         include_heavy: bool,
+        limit: int | None = None,
     ) -> list[CHSpan]:
         """``spans`` with each span id once per project, its newest live copy.
 
@@ -1770,6 +1786,9 @@ class CHSpanReader:
         and in the batches ``list_by_ids`` uses: a trace written under two
         services repeats every id, and the ids are inlined into the statement.
         A read with no repeated id sends nothing more.
+
+        ``limit`` is the bound ``spans`` was read under. Where copies filled
+        it, the spans they kept out are read too, up to ``limit`` in all.
         """
         seen: set[tuple[str, str]] = set()
         repeated: set[tuple[str, str]] = set()
@@ -1778,6 +1797,19 @@ class CHSpanReader:
             (repeated if key in seen else seen).add(key)
         if not repeated:
             return spans
+        if limit is not None and len(spans) >= int(limit):
+            # A second copy took a place under the limit, so spans past it may
+            # be missing and an overflow would go unseen. LIMIT 1 BY sorts
+            # every matching row, so only this case sends it, for the ids
+            # alone. The ids it adds are read below, as the repeated ones are.
+            rows = self._client.query(
+                "SELECT toString(project_id), id FROM spans FINAL "
+                f"WHERE {' AND '.join(where)} "
+                "ORDER BY start_time, id LIMIT 1 BY project_id, id LIMIT %(limit)s",
+                parameters=params,
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            repeated |= {(str(pid), str(span_id)) for pid, span_id in rows} - seen
         sql = _dedup_sql(
             " AND ".join([*where, "id IN %(repeated_ids)s"]),
             "ORDER BY _dedup_version DESC, start_time DESC"

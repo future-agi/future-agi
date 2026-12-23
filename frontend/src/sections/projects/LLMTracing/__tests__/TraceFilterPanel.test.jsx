@@ -2442,6 +2442,22 @@ describe("getTraceFilterFields (TH-4571)", () => {
     expect(fromNull).toEqual(fromUnknown);
   });
 
+  it("offers for Tag only the operators the server has for a tag", () => {
+    for (const tab of ["trace", "spans", null]) {
+      const property = toStaticFilterProperty(
+        getTraceFilterFields(tab).find((field) => field.value === "tag"),
+      );
+      expect(property.operators).toEqual([
+        "in",
+        "not_in",
+        "contains",
+        "not_contains",
+        "is_null",
+        "is_not_null",
+      ]);
+    }
+  });
+
   it("uses canonical voice-call fields without remapping global OTel status", () => {
     const fields = getTraceFilterFields("voiceCalls");
 

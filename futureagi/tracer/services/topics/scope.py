@@ -40,9 +40,14 @@ DATE_COLUMNS = ("created_at", "start_time")
 # asks the same question of several Topics endpoints at once.
 CACHE_MAX_IDS = 20000
 CACHE_SECONDS = 300
+# The most units a page's filters may keep: the pages send every id to
+# Postgres. Filters keeping more are refused (TOO_MANY), never sampled, since
+# the pages count the ids as every match.
+MAX_MATCHED = 50000
 NIL_UUID = "00000000-0000-0000-0000-000000000000"
 FILTERS_UNREADABLE = "filters_unreadable"
 TOO_SLOW = "These filters took too long to read. Narrow them and try again."
+TOO_MANY = "These filters keep too many units to count. Narrow them or the dates."
 BAD_UNIT = "Topics reads sessions or traces."
 CANT_READ = "These filters can't be read on the server."
 
@@ -133,6 +138,12 @@ class ScopeUnavailable(ValueError):
     (``unavailable_response``) with this message."""
 
 
+class TooManyUnits(ScopeUnavailable, TimeoutError):
+    """Filters that keep more than MAX_MATCHED units. A TimeoutError too:
+    Explore answers one by asking for narrower filters, and would fail on any
+    other ScopeUnavailable."""
+
+
 # ─── Units a set of filters keeps ────────────────────────────────────────────
 def _is_date_item(item: dict) -> bool:
     """A date range among the filters: the Topics window decides time."""
@@ -188,17 +199,19 @@ def matching_unit_ids(
     unit: str,
     filters: list[dict],
     window: Window,
-    limit: int = 50000,
+    limit: int | None = None,
 ) -> set[str] | None:
     """The ids of the units ``filters`` keep in ``window``, or None when no
     filter narrows (a date range among them doesn't: the window decides
     time). Read with the Observe list builders, so a session matches when
-    any trace or call in it matches. More than ``limit`` matches give the
-    builders' fixed hash sample of ``limit`` ids.
+    any trace or call in it matches. Every match is returned, so the counts
+    drawn from them are exact; a caller that refuses more than some number
+    of units passes ``limit``, one more than that, and gets no more than the
+    builders' fixed hash sample of that many ids: never a population.
 
     The window is widened to whole minutes, so a page's requests share one
-    read. Raises ScopeUnavailable when the filters can't be read or take too
-    long."""
+    read. Raises ScopeUnavailable when the filters can't be read, take too
+    long, or keep more than MAX_MATCHED units."""
     narrowing = [
         item
         for item in (filters or [])
@@ -209,7 +222,9 @@ def matching_unit_ids(
     if unit not in UNITS:
         raise ScopeUnavailable(BAD_UNIT)
     start, end = _floor_minute(window[0]), _ceil_minute(window[1])
-    key = _cache_key(project_id, unit, narrowing, start, end, limit)
+    # One more than the most a page takes tells "too many" from all.
+    most = int(limit) if limit else MAX_MATCHED + 1
+    key = _cache_key(project_id, unit, narrowing, start, end, most)
     # A cache outage only costs a read.
     try:
         hit = cache.get(key)
@@ -226,7 +241,7 @@ def matching_unit_ids(
     try:
         pinned, _, _ = rows_service._frozen_filters(wire, rows_service.ROW_TYPE[unit])
         picked = rows_service.pick_rows(
-            str(project_id), unit, pinned, n=int(limit), after=None
+            str(project_id), unit, pinned, n=most, after=None
         )
     except rows_service.PopulationUnavailable as exc:
         raise ScopeUnavailable(str(exc)) from exc
@@ -239,6 +254,8 @@ def matching_unit_ids(
             raise ScopeUnavailable(TOO_SLOW) from exc
         raise
 
+    if not limit and len(picked) > MAX_MATCHED:
+        raise TooManyUnits(TOO_MANY)
     ids = {_canonical(unit, row_id) for row_id, _ in picked if row_id}
     if len(ids) <= CACHE_MAX_IDS:
         try:
@@ -407,7 +424,9 @@ def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict
     from tracer.services.clickhouse.read_budget import is_read_budget_error
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
-    start, end = (_utc(value) for value in window)
+    # Without a zone: ClickHouse reads the literal in the column's own zone,
+    # UTC, while the driver writes an aware time in the server's.
+    start, end = (_utc(value).replace(tzinfo=None) for value in window)
     params = {
         "project_ids": tuple(str(pid) for pid in project_ids),
         "window_start": start,

@@ -176,13 +176,16 @@ const ChatDetailDrawerV2 = ({
       // Only imagine views reorder here. Reassign just the position slots
       // those views already occupy (in the new order) and leave every other
       // view's stored position untouched, so trace views in ObserveTabBar
-      // keep their order.
-      const orderedSet = new Set(orderedIds);
+      // keep their order. An unsaved tab can be among the dragged ones; it has
+      // no record to order.
+      const savedIds = new Set(customViews.map((v) => v.id));
+      const moved = orderedIds.filter((id) => savedIds.has(id));
+      const orderedSet = new Set(moved);
       const slots = customViews
         .filter((v) => orderedSet.has(v.id))
         .map((v) => v.position)
         .sort((a, b) => (a ?? 0) - (b ?? 0));
-      const order = orderedIds.map((id, i) => ({
+      const order = moved.map((id, i) => ({
         id,
         position: slots[i] ?? i,
       }));

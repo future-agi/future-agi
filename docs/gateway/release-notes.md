@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Request metadata: names up to 64 characters, values up to 8 KiB
+
+- A metadata name longer than 64 characters, or a value larger than 8 KiB,
+  answers 400 `invalid_metadata`, in the `x-agentcc-metadata` header and in
+  the body's `metadata` field. A value that is not a string counts by the
+  size of its JSON text. The limit of 64 names in all is as before.
+- The agent context object under `metadata.agent` or `metadata.omega` is not
+  held to the value limit.
+
+Proof: `internal/server`
+`TestEnforceCallerMetadataLimits_KeyLengthAndValueSize`.
+
+**Who notices:** a caller that sends a longer name, or a whole document as a
+metadata value. **What to do:** shorten the name, and send long content in the
+request itself.
+
 ### Org rate limits: embeddings counted, the user header everywhere, token limits admit by estimate
 
 These changes to the org config's `rate_limiting` (Org Config > Rate

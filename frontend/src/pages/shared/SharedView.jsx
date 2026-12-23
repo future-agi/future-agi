@@ -58,6 +58,7 @@ const SHARED_LINK_ERROR_COPY = {
   403: "Ask the person who shared this to add your email.",
   404: "This link doesn't exist or the item was deleted.",
   410: "This link was revoked or has expired.",
+  413: "This trace has more spans than a shared link can open.",
 };
 
 export default function SharedView() {
@@ -191,6 +192,7 @@ export default function SharedView() {
                 401: "Sign in required",
                 403: "Access denied",
                 410: "Link expired",
+                413: "Trace too large",
                 404: "Link not found",
               }[status] || "Something went wrong"
             }

@@ -1617,8 +1617,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "trace_count_state_source": filed(
             PROJECT_SET,
             why=(
-                "hourly trace-count states of the dashboard's project ids: the "
-                "rollup for whole hours, root spans for the partial edge hours"
+                "hourly trace-count states of the dashboard's or the trace list's "
+                "project ids: the rollup for whole hours, root spans for the "
+                "partial edge hours"
             ),
         ),
     },
@@ -2400,7 +2401,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             BY_ID_ALONE,
             why=(
                 "reads again, within the caller's own where clause, the span ids "
-                "that came back more than once in the rows list_by_trace read"
+                "that came back more than once in the rows list_by_trace read, and "
+                "the ids of the same trace those copies kept out of its limit"
             ),
         ),
         "CHSpanReader._roots_resolved": filed(

@@ -30,8 +30,12 @@ from tracer.serializers.topics_assignments import (
 )
 from tracer.serializers.trace import TraceObserveListQuerySerializer
 from tracer.serializers.trace_session import TraceSessionListQuerySerializer
+from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    _CLICKHOUSE_MAX_QUERY_SIZE_BYTES,
+)
 from tracer.services.topics import observe_filter, store
 from tracer.tests import _topics
+from tracer.tests.test_bounded_trace_filter_reads import _render_driver_sql
 
 TOPIC = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e"
 PROJECT = str(uuid.uuid4())
@@ -261,3 +265,101 @@ def test_with_topics_off_the_session_list_reads_as_before(observe_project):
     assert response.status_code == 200
     assert captured["filters"] == []
     assert "topic_filter" not in response.data["result"]["metadata"]
+
+
+# ─── A full topic fits the statements the lists send ────────────────────────
+def _full_topic(column):
+    """A week of a list, narrowed to the most ids a topic gives it."""
+    end = timezone.now()
+    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
+    return [
+        {
+            "column_id": "created_at",
+            "filter_config": {
+                "filter_type": "datetime",
+                "filter_op": "between",
+                "filter_value": [
+                    (end - timedelta(days=7)).isoformat(),
+                    end.isoformat(),
+                ],
+            },
+        },
+        {
+            "column_id": column,
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": ids,
+            },
+        },
+    ]
+
+
+def _sent_bytes(sql, params):
+    """The statement's size once the driver has written its values into it."""
+    return len(_render_driver_sql(sql, params).encode())
+
+
+# Each id is 36 characters in quotes, so a statement holding them all is longer.
+FULL_TOPIC_BYTES = observe_filter.MAX_IDS * 38
+
+
+def test_a_full_topic_fits_the_session_list_s_statements():
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SessionListQueryBuilderV2,
+    )
+
+    builder = SessionListQueryBuilderV2(
+        project_id=PROJECT, filters=_full_topic("session_id"), page_size=25
+    )
+    for statement in (
+        builder.build_candidate_page_query(),
+        builder.build_candidate_count_query(),
+    ):
+        size = _sent_bytes(*statement)
+        assert FULL_TOPIC_BYTES < size < _CLICKHOUSE_MAX_QUERY_SIZE_BYTES
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("column", ["session_id", "trace_id"])
+def test_a_full_topic_fits_the_trace_list_s_statements(column):
+    """By session in a sessions project, by trace in one read by traces."""
+    from tracer.selectors.trace_filter_reads import (
+        _MAX_CANDIDATES,
+        read_bounded_filter_page,
+    )
+    from tracer.services.clickhouse.query_service import QueryResult
+    from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+        ObserveTraceListQueryBuilderV2,
+    )
+
+    sizes: list[int] = []
+
+    class Recorder:
+        """Answers every statement with no rows, and keeps its size."""
+
+        def execute_ch_query(self, query, params=None, **_options):
+            sizes.append(_sent_bytes(query, params or {}))
+            return QueryResult(
+                data=[], row_count=0, backend_used="clickhouse", query_time_ms=1.0
+            )
+
+    filters = _full_topic(column)
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=PROJECT, filters=filters, page_size=25
+    )
+    read_bounded_filter_page(
+        builder=builder,
+        analytics=Recorder(),
+        filters=filters,
+        key_field="trace_id",
+        page_number=0,
+        page_size=25,
+        deadline_ms=60_000,
+    )
+    assert FULL_TOPIC_BYTES < max(sizes) < _CLICKHOUSE_MAX_QUERY_SIZE_BYTES
+    # No candidate was found, so none was checked. The statement that checks
+    # them holds the largest batch of them as well as the topic's ids.
+    candidates = [str(uuid.uuid4()) for _ in range(_MAX_CANDIDATES)]
+    size = _sent_bytes(*builder.build_filter_match_query(candidates))
+    assert FULL_TOPIC_BYTES < size < _CLICKHOUSE_MAX_QUERY_SIZE_BYTES

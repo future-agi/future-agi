@@ -176,7 +176,7 @@ def test_tracing_span_active_interactive_member_succeeds(active_context, monkeyp
     # Only ClickHouse transport is replaced; the PostgreSQL trace scope is real.
     reader = MagicMock()
     reader.__enter__.return_value = reader
-    reader.list_by_trace.return_value = [span]
+    reader.get.return_value = span
     monkeypatch.setattr(
         "tracer.services.clickhouse.v2.get_reader", Mock(return_value=reader)
     )
@@ -185,9 +185,10 @@ def test_tracing_span_active_interactive_member_succeeds(active_context, monkeyp
         ReadTraceSpanTool(),
         {"trace_id": str(trace.pk), "span_id": span.id},
     )
-    reader.list_by_trace.assert_called_once_with(
-        str(trace.pk), project_id=str(trace.project_id)
+    reader.get.assert_called_once_with(
+        span.id, project_id=str(trace.project_id), trace_id=str(trace.pk)
     )
+    reader.list_by_trace.assert_not_called()
     assert result.data["span_id"] == span.id
     assert result.data["name"] == "Accessible span"
     assert "Authorized trace output" in result.content

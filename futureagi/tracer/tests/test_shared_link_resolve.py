@@ -1153,13 +1153,13 @@ def test_restricted_trace_link_matches_the_viewer_email_case_insensitively(
     ]
 
 
-def _seed_collector_span(project, trace_id):
+def _seed_collector_span(project, trace_id, *, root_id=None, observation_type="agent"):
     """A root span that only ClickHouse holds, as the collector writes it."""
     from types import SimpleNamespace
 
     from tracer.tests._ch_seed import seed_ch_span
 
-    root_id = f"span_{uuid.uuid4().hex[:16]}"
+    root_id = root_id or f"span_{uuid.uuid4().hex[:16]}"
     started = timezone.now() - timedelta(seconds=5)
     seed_ch_span(
         SimpleNamespace(
@@ -1169,7 +1169,7 @@ def _seed_collector_span(project, trace_id):
             project=project,
             parent_span_id=None,
             name="collector root",
-            observation_type="agent",
+            observation_type=observation_type,
             status="OK",
             start_time=started,
             end_time=timezone.now(),
@@ -1318,6 +1318,86 @@ def test_shared_collector_trace_is_gone_not_broken_while_clickhouse_is_down(
     assert SharedLink.objects.filter(id=link["id"]).exists()
     recovered = api_client.get(f"/tracer/shared/{link['token']}/")
     assert recovered.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_shared_trace_read_is_bounded_and_says_why_it_is_refused(
+    api_client, auth_client, project, monkeypatch
+):
+    """An anonymous open is one statement with a server time limit and a row
+    limit. A trace past either is refused with its own status, never as a
+    trace that no longer exists."""
+    from clickhouse_driver.errors import ErrorCodes, ServerException
+
+    from tracer.services.clickhouse import application_read_policy
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TRACE_DETAIL_DEADLINE_MS,
+    )
+    from tracer.views import shared_link
+
+    trace_id = str(uuid.uuid4())
+    for _ in range(3):
+        _seed_collector_span(project, trace_id)
+    link = _share_trace(auth_client, trace_id).json()["result"]
+    path = f"/tracer/shared/{link['token']}/"
+    read = CHSpanReader.list_by_trace
+    sent = []
+
+    def recorded(self, *args, **kwargs):
+        settings = application_read_policy.application_read_settings()
+        sent.append((kwargs["limit"], settings["max_execution_time"]))
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(CHSpanReader, "list_by_trace", recorded)
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 3)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    assert resolved.json()["data"]["summary"]["total_spans"] == 3
+    ((limit, max_execution_time),) = sent
+    assert limit == 4
+    assert 0 < max_execution_time <= TRACE_DETAIL_DEADLINE_MS / 1000
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 2)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    assert resolved.json()["code"] == "trace_too_large"
+    assert "observation_spans" not in resolved.content.decode()
+
+    def stopped(self, *args, **kwargs):
+        raise ServerException("too slow", ErrorCodes.TIMEOUT_EXCEEDED)
+
+    monkeypatch.setattr(CHSpanReader, "list_by_trace", stopped)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert resolved.json()["code"] == "service_unavailable"
+
+
+@pytest.mark.django_db
+def test_shared_trace_bound_counts_spans_and_not_their_stored_copies(
+    api_client, auth_client, project, monkeypatch
+):
+    """A span stored under two sort keys is two rows of its trace. The second
+    row neither counts toward the bound nor hides that the trace is over it."""
+    from tracer.views import shared_link
+
+    trace_id = str(uuid.uuid4())
+    twice = _seed_collector_span(project, trace_id)
+    _seed_collector_span(project, trace_id, root_id=twice, observation_type="llm")
+    for _ in range(2):
+        _seed_collector_span(project, trace_id)
+    link = _share_trace(auth_client, trace_id).json()["result"]
+    path = f"/tracer/shared/{link['token']}/"
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 3)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    assert resolved.json()["data"]["summary"]["total_spans"] == 3
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 2)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    assert resolved.json()["code"] == "trace_too_large"
 
 
 @pytest.mark.django_db

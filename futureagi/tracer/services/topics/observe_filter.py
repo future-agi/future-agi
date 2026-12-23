@@ -30,8 +30,11 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 TOPIC_PARAM = "topic"
-# The most unit ids one filter carries (CONTRACT C1: "Newest 10,000 shown").
-MAX_IDS = 10000
+# The most unit ids one filter carries: the topic's newest, and the meta says
+# when it has more (``truncated``). ClickHouse parses at most 256 KiB of a
+# statement, and the lists write the ids into it up to three times at about 40
+# bytes each, so 1,500 leave room for the rest of the statement.
+MAX_IDS = 1500
 # An empty topic matches nothing rather than everything.
 NIL_ID = "00000000-0000-0000-0000-000000000000"
 LENS_CHARS = 64

@@ -228,7 +228,21 @@ const BASE_TRACE_FILTER_FIELDS = [
   { value: "provider", label: "Provider", type: "string" },
   { value: "environment", label: "Environment", type: "string" },
   { value: "release", label: "Release", type: "string" },
-  { value: "tag", label: "Tag", type: "string" },
+  {
+    value: "tag",
+    label: "Tag",
+    type: "string",
+    // A trace holds a list of tags and the server matches whole tags in it, so
+    // it has no "starts with" or "ends with" for them.
+    operators: [
+      "in",
+      "not_in",
+      "contains",
+      "not_contains",
+      "is_null",
+      "is_not_null",
+    ],
+  },
 ];
 
 // Users discover custom attributes through the trace catalog, but these row

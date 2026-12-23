@@ -955,9 +955,10 @@ const RowView = ({ grid, suppressed = false }) => {
         open={confirmDelete}
         title={n ? `Delete Row ${n}?` : "Delete this row?"}
         body={
-          classic
+          // The delete's own write mode (useRowActions), not the fields'.
+          gridWritesClassic()
             ? `${n ? `Row ${n}` : "This row"} is deleted from the dataset now. This can't be undone.`
-            : `Row ${n ?? ""} is removed from the dataset when you save the next version. Older versions and the experiments that ran on them keep it. You can undo for 10 seconds.`
+            : `${n ? `Row ${n}` : "This row"} is removed from the dataset when you save the next version. Older versions and the experiments that ran on them keep it. You can undo for 10 seconds.`
         }
         confirmLabel="Delete row"
         cancelLabel="Keep row"

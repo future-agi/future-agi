@@ -271,17 +271,32 @@ const EditAgentDetails = ({
     [knowledgeBaseList],
   );
 
+  // True while the form itself keeps import off because the API key or the
+  // assistant id was emptied.
+  const offForEmptyField = useRef(false);
   useEffect(() => {
     // A code agent has no key or assistant id to wait for.
     if (isSourceAgent) return;
     // Import that is already on keeps running on this deployment, so saving
     // the form must not turn it off; only turning it on is unavailable.
     const savedOn = control?._defaultValues?.observabilityEnabled === true;
+    const fieldEmpty = !apiKey || !assistantId;
+    if (observabilityEnabled) {
+      offForEmptyField.current = fieldEmpty;
+      if (fieldEmpty || (voiceProviderImportUnavailable && !savedOn)) {
+        setValue("observabilityEnabled", false);
+      }
+      return;
+    }
+    // Where import can't be turned on, the checkbox is disabled: replacing
+    // the key must give a saved import back, or the save would end it.
     if (
-      observabilityEnabled &&
-      (!apiKey || !assistantId || (voiceProviderImportUnavailable && !savedOn))
+      offForEmptyField.current &&
+      !fieldEmpty &&
+      savedOn &&
+      voiceProviderImportUnavailable
     ) {
-      setValue("observabilityEnabled", false);
+      setValue("observabilityEnabled", true);
     }
   }, [
     apiKey,

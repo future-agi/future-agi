@@ -176,7 +176,12 @@ class TraceExplorerTool(BaseTool):
 
         # Live DB actions — work without pre-loaded spans
         if params.action == "list_trace_spans":
-            return self._list_trace_spans(params.query, params.limit, context=context)
+            return self._list_trace_spans(
+                params.query,
+                params.limit,
+                context=context,
+                project_id=data.get("project_id") if isinstance(data, dict) else None,
+            )
 
         # DB-backed fallback: lets session-level evals drill into specific
         # spans by id when no spans are pre-loaded in the in-memory context.
@@ -810,11 +815,19 @@ class TraceExplorerTool(BaseTool):
             data={"matches": len(matches), "field": field, "value": value},
         )
 
-    def _list_trace_spans(self, trace_id, limit, context: ToolContext | None = None):
+    def _list_trace_spans(
+        self,
+        trace_id,
+        limit,
+        context: ToolContext | None = None,
+        project_id: str | None = None,
+    ):
         """Fetch spans for a specific trace from DB on demand.
 
         Useful when exploring session context — the agent sees trace
         summaries and drills into a specific trace to see its spans.
+        ``project_id`` is the project of that session, where the context names
+        one: its copy of the trace is listed.
 
         Data isolation: scoped by project → organization via tool or request context.
         """
@@ -842,9 +855,10 @@ class TraceExplorerTool(BaseTool):
             # orders by start_time, id; we hydrate to dicts in the same
             # shape Django's .values() produced so the tree-building
             # downstream is unchanged. Org-tenant scope: the read is pinned to
-            # the caller's scoped projects (the same trace id can exist in
-            # another organization or workspace), and each span's project is
-            # checked again below.
+            # one of the caller's scoped projects (the same trace id can exist
+            # in another organization or workspace, or in two of the caller's
+            # projects, whose spans are not one trace), and each span's project
+            # is checked again below.
             project_qs = _scoped_projects_queryset(org, context=context)
             org_project_id_list = [
                 str(p) for p in project_qs.values_list("id", flat=True)
@@ -854,10 +868,30 @@ class TraceExplorerTool(BaseTool):
                     content=f"No spans found for trace `{trace_id}`.",
                     data={"span_count": 0},
                 )
+            max_shown = limit * 10
+            ch_spans_raw: list[Any] = []
+            # Every span of the trace, with no content, where some are not shown.
+            # A span stored twice is listed twice.
+            all_spans: list[Any] = []
             with get_reader() as reader:
-                ch_spans_raw = reader.list_by_trace(
-                    str(trace_id), project_ids=org_project_id_list
-                )
+                held_by: str | None = None
+                if project_id and str(project_id) in org_project_id_list:
+                    held_by = reader.newest_trace_project(
+                        str(trace_id), [str(project_id)]
+                    )
+                if held_by is None:
+                    # The copy the trace page opens.
+                    held_by = reader.newest_trace_project(
+                        str(trace_id), org_project_id_list
+                    )
+                if held_by is not None:
+                    ch_spans_raw = reader.list_by_trace(
+                        str(trace_id), project_id=held_by, limit=max_shown
+                    )
+                    if len(ch_spans_raw) >= max_shown:
+                        all_spans = reader.scalar_metrics_by_trace_ids(
+                            [str(trace_id)], project_id=held_by
+                        )
             if ch_spans_raw:
                 project_ids = {s.project_id for s in ch_spans_raw if s.project_id}
                 if project_ids:
@@ -868,14 +902,13 @@ class TraceExplorerTool(BaseTool):
                     ch_spans_raw = [
                         s for s in ch_spans_raw if s.project_id in org_project_ids
                     ]
-            selected = ch_spans_raw[: limit * 10]
             spans: list[dict[str, Any]] = []
-            if selected:
+            if ch_spans_raw:
                 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
                 entries: list[Any] = []
                 raw_spans: list[tuple[dict[str, Any], Any]] = []
-                for s in selected:
+                for s in ch_spans_raw:
                     full = CHSpanReader.to_django_dict(s)
                     attrs = full["span_attributes"]
                     entries.append(
@@ -916,9 +949,12 @@ class TraceExplorerTool(BaseTool):
                 )
             # Trace-wide totals come from every eligible span, not the
             # display cap, so a hidden error never reads as zero errors.
-            total_count = len(ch_spans_raw)
-            error_count = sum(1 for s in ch_spans_raw if s.status == "ERROR")
-            omitted = ch_spans_raw[len(spans) :]
+            shown = {s.id for s in ch_spans_raw}
+            omitted = list({s.id: s for s in all_spans if s.id not in shown}.values())
+            total_count = len(ch_spans_raw) + len(omitted)
+            error_count = sum(
+                1 for s in [*ch_spans_raw, *omitted] if s.status == "ERROR"
+            )
             omitted_error_ids = [str(s.id) for s in omitted if s.status == "ERROR"]
 
             # Build a tree view

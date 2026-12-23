@@ -52,7 +52,7 @@ def test_read_trace_span_frames_all_sections_and_preserves_verbatim_text() -> No
     )
     fake_trace = SimpleNamespace(id=trace_id, project_id=project_id)
     fake_reader = MagicMock()
-    fake_reader.__enter__.return_value.list_by_trace.return_value = [fake_span]
+    fake_reader.__enter__.return_value.get.return_value = fake_span
     ctx = ToolContext(
         user=SimpleNamespace(id=uuid.uuid4(), email="tester@example.com"),
         organization=SimpleNamespace(id=uuid.uuid4(), name="Org"),

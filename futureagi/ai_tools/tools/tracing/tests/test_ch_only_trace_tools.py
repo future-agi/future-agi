@@ -62,14 +62,24 @@ def _fake_reader(
             return {trace_str: (span_id, proj_str)}
         return {}
 
-    def _list_by_trace(tid, project_id=None):
+    def _newest_project(tid, project_ids):
+        return proj_str if tid == trace_str and proj_str in project_ids else None
+
+    def _list_by_trace(tid, project_id=None, limit=None):
         if str(tid) == trace_str and str(project_id) == proj_str:
-            return [span]
+            return [span][:limit]
         return []
 
+    def _get(sid, *, project_id, trace_id):
+        asked = (sid, project_id, trace_id)
+        return span if asked == (span_id, proj_str, trace_str) else None
+
     reader = MagicMock()
-    reader.__enter__.return_value.root_ids_by_trace_ids.side_effect = _root_ids
-    reader.__enter__.return_value.list_by_trace.side_effect = _list_by_trace
+    store = reader.__enter__.return_value
+    store.root_ids_by_trace_ids.side_effect = _root_ids
+    store.newest_trace_project.side_effect = _newest_project
+    store.list_by_trace.side_effect = _list_by_trace
+    store.get.side_effect = _get
     return reader
 
 

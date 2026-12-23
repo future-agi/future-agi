@@ -1,7 +1,14 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { FormProvider, useForm } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -86,6 +93,7 @@ function EditAgentHarness({
   apiKey = "synthetic-vapi-key",
   assistantId = "asst_123",
   observabilityEnabled = false,
+  onForm,
 }) {
   const methods = useForm({
     defaultValues: {
@@ -102,6 +110,7 @@ function EditAgentHarness({
       headers: [],
     },
   });
+  onForm?.(methods);
   return (
     <FormProvider {...methods}>
       <EditAgentDetails
@@ -124,6 +133,7 @@ EditAgentHarness.propTypes = {
   apiKey: PropTypes.string,
   assistantId: PropTypes.string,
   observabilityEnabled: PropTypes.bool,
+  onForm: PropTypes.func,
 };
 
 function getObservabilityCheckbox() {
@@ -222,6 +232,57 @@ describe("EditAgentDetails observability capability gate", () => {
     const checkbox = getObservabilityCheckbox();
     expect(checkbox).toBeDisabled();
     expect(checkbox).not.toBeChecked();
+  });
+
+  it.each([
+    ["apiKey", "rotated-vapi-key"],
+    ["assistantId", "asst_456"],
+  ])(
+    "turns saved observability back ON when %s is emptied and entered again while capability is OFF",
+    async (field, value) => {
+      let form;
+      render(
+        <Providers>
+          <EditAgentHarness
+            observabilityEnabled={true}
+            onForm={(methods) => {
+              form = methods;
+            }}
+          />
+        </Providers>,
+      );
+      const saved = screen.getByTestId("observability-value");
+      expect(saved).toHaveTextContent("true");
+
+      act(() => form.setValue(field, ""));
+      await waitFor(() => expect(saved).toHaveTextContent("false"));
+
+      act(() => form.setValue(field, value));
+      await waitFor(() => expect(saved).toHaveTextContent("true"));
+      expect(getObservabilityCheckbox()).toBeChecked();
+    },
+  );
+
+  it("leaves observability OFF after the server refused it, so the rest of the form can be saved", async () => {
+    let form;
+    render(
+      <Providers>
+        <EditAgentHarness
+          observabilityEnabled={true}
+          onForm={(methods) => {
+            form = methods;
+          }}
+        />
+      </Providers>,
+    );
+    const saved = screen.getByTestId("observability-value");
+    expect(saved).toHaveTextContent("true");
+
+    // useAgentSubmit does this on an observability_prerequisite_missing refusal.
+    act(() => form.setValue("observabilityEnabled", false));
+    await waitFor(() => expect(saved).toHaveTextContent("false"));
+    act(() => form.setValue("apiKey", "rotated-vapi-key"));
+    expect(saved).toHaveTextContent("false");
   });
 
   it("fails closed when capabilities cannot be loaded", () => {

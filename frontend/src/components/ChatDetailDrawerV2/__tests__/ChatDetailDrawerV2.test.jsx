@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   savedViews: [],
   toolbarProps: vi.fn(),
   imagineProps: vi.fn(),
+  reorder: vi.fn(),
 }));
 
 vi.mock("src/components/traceDetail/DrawerToolbar", () => ({
@@ -49,7 +50,7 @@ vi.mock("src/components/share-dialog", () => ({
 vi.mock("src/api/project/saved-views", () => ({
   useGetSavedViews: () => ({ data: { custom_views: mocks.savedViews } }),
   useDeleteSavedView: () => ({ mutate: vi.fn() }),
-  useReorderSavedViews: () => ({ mutate: vi.fn() }),
+  useReorderSavedViews: () => ({ mutate: mocks.reorder }),
 }));
 
 vi.mock("src/components/imagine/useImagineStore", () => ({
@@ -144,5 +145,40 @@ describe("ChatDetailDrawerV2 Imagine views", () => {
     expect(imagine.savedViewId).toBe("view-new");
     expect(imagine.readOnly).toBe(true);
     expect(imagine.savedConversationId).toBe("conv-1");
+  });
+
+  it("reorders only the saved views when an unsaved tab is open", () => {
+    mocks.savedViews = [
+      { id: "errors", name: "Errors", tab_type: "traces", position: 1 },
+      { id: "latency", name: "Latency", tab_type: "imagine", position: 2 },
+      { id: "slow", name: "Slow traces", tab_type: "traces", position: 3 },
+      { id: "topics", name: "Topics", tab_type: "imagine", position: 4 },
+    ];
+    mocks.reorder.mockClear();
+    renderWithClient(
+      <ChatDetailDrawerV2
+        data={{ module: "project", id: "trace-1", project_id: "project-1" }}
+        onClose={vi.fn()}
+      />,
+    );
+    act(() => mocks.toolbarProps.mock.lastCall[0].onCreateImagineTab());
+
+    const { tabs, onReorderTabs } = mocks.toolbarProps.mock.lastCall[0];
+    expect(tabs.map((tab) => tab.id)).toEqual([
+      "chat",
+      "latency",
+      "topics",
+      "__new_imagine__",
+    ]);
+    act(() => onReorderTabs(["topics", "__new_imagine__", "latency"]));
+
+    // The two views swap the places they had; the trace views keep theirs.
+    expect(mocks.reorder).toHaveBeenCalledWith({
+      project_id: "project-1",
+      order: [
+        { id: "topics", position: 2 },
+        { id: "latency", position: 4 },
+      ],
+    });
   });
 });
