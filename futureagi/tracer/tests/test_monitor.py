@@ -687,6 +687,76 @@ class TestUserAlertMonitorListAPI:
         )
         assert response.status_code == status.HTTP_200_OK
 
+    def test_list_monitors_batches_trends_without_n_plus_one_or_log_prefetch(
+        self, auth_client, organization, workspace, observe_project, user
+    ):
+        """list_monitors runs one grouped 7-day trend query with no unbounded log
+        prefetch, so query count stays constant as monitor count grows."""
+        from datetime import timedelta
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        now = timezone.now()
+
+        def _make_monitor(idx: int) -> UserAlertMonitor:
+            monitor = UserAlertMonitor.objects.create(
+                name=f"Batched Trend Monitor {idx}",
+                metric_type="latency",
+                threshold_type="static",
+                threshold_operator="greater_than",
+                critical_threshold_value=100.0,
+                project=observe_project,
+                organization=organization,
+                workspace=workspace,
+                created_by=user,
+            )
+            recent = UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                organization=organization,
+                workspace=workspace,
+                message="recent",
+                type="critical",
+            )
+            old = UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                organization=organization,
+                workspace=workspace,
+                message="old",
+                type="critical",
+            )
+            UserAlertMonitorLog.objects.filter(pk=recent.pk).update(
+                created_at=now - timedelta(hours=6)
+            )
+            UserAlertMonitorLog.objects.filter(pk=old.pk).update(
+                created_at=now - timedelta(days=30)
+            )
+            return monitor
+
+        m0 = _make_monitor(0)
+        _make_monitor(1)
+        with CaptureQueriesContext(connection) as ctx_two:
+            resp_two = auth_client.get(
+                "/tracer/user-alerts/list_monitors/",
+                {"project_id": str(observe_project.id), "page_size": 30},
+            )
+        assert resp_two.status_code == status.HTTP_200_OK
+
+        for idx in range(2, 5):
+            _make_monitor(idx)
+        with CaptureQueriesContext(connection) as ctx_five:
+            resp_five = auth_client.get(
+                "/tracer/user-alerts/list_monitors/",
+                {"project_id": str(observe_project.id), "page_size": 30},
+            )
+        assert resp_five.status_code == status.HTTP_200_OK
+        assert len(ctx_five) == len(ctx_two)
+
+        rows_by_id = {row["id"]: row for row in get_result(resp_five)["table"]}
+        m0_trends = rows_by_id[str(m0.id)]["trends"]
+        assert sum(b["count"] for b in m0_trends) == 1
+
     def test_list_monitors_score_eval_hides_stale_choice_suffix(
         self, auth_client, organization, workspace, observe_project
     ):
