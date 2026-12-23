@@ -7,6 +7,7 @@ becomes `check_error`.
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -24,6 +25,8 @@ MAX_ATTEMPTS = 3
 PREFIX = "/omega-hub/internal/checker/jobs"
 CODE_HASHES_CACHE = "omega_hub:code_hashes"  # == cache_keys.CODE_HASHES
 REPORT_SCHEMA = "omega-hub-check-report/v1"
+# What Postgres refuses in text and JSON: NUL, and half of a UTF-16 pair (a text cut inside an emoji).
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
 
 
 def _urls(job_id) -> dict:
@@ -295,6 +298,21 @@ def heartbeat(job_id, checker_id: str) -> dict:
     return {"leaseExpiresAt": job.lease_expires_at.isoformat()}
 
 
+def _storable(value):
+    """`value` with each character the database refuses shown as U+FFFD.
+
+    The report and the manifest repeat what an upload says. Refusing to store one such character
+    would answer the checker with a 500, run the same checks three times and end in `check_error`.
+    """
+    if isinstance(value, str):
+        return _UNSTORABLE.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [_storable(item) for item in value]
+    if isinstance(value, dict):
+        return {_storable(key): _storable(item) for key, item in value.items()}
+    return value
+
+
 def _blocked(report: dict) -> bool:
     for step in report.get("steps", []):
         if step.get("status") == "fail":
@@ -335,6 +353,7 @@ def result(
 ) -> dict:
     job = _leased(job_id, checker_id)
     _validate_report(report, job)
+    report = _storable(report)
     submission = job.submission
     if report["outcome"] == "error":
         _fail_attempt(
@@ -384,7 +403,7 @@ def result(
         if not storage.get_store().exists(key):
             storage.put_bytes(key, bundle, sha)
         job.canonical_bundle_key = key
-        submission.manifest = manifest
+        submission.manifest = _storable(manifest)
         submission.name = (
             manifest.get("id") if isinstance(manifest.get("id"), str) else None
         )

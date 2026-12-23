@@ -27,6 +27,9 @@ const extOf = (name) => {
   return dot > 0 ? base.slice(dot) : "";
 };
 
+/** Whether a file is a picture by its name; `opaqueReason` holds its bytes to that name. */
+export const isPicture = (name) => extOf(name) in IMAGES;
+
 /** Why a file is opaque, or null when it is UTF-8 text or a real image (Hermes rule 17, C4). */
 export function opaqueReason(name, data) {
   const ext = extOf(name);

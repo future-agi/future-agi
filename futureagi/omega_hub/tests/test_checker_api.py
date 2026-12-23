@@ -111,6 +111,54 @@ def test_an_error_result_requeues(world):
     assert Submission.objects.get(pk=sub_id).status == "checking"
 
 
+def test_a_report_with_characters_the_database_refuses_is_kept(world):
+    """A picture read as text brings NUL characters; a text cut inside an emoji ends in half a pair."""
+    sub_id, files = queued(world)
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    diff = {
+        "previous": "0.9.0",
+        "files": {"added": ["chart.png"], "removed": [], "changed": []},
+        "manifest": [{"field": "title", "before": "a\x00b", "after": "ok"}],
+        "highlights": ["cut here \ud83d"],
+        "text": {"chart.png": "+1: \x00\x00IHDR", "whole \U0001f600": "+1: \U0001f600"},
+    }
+    report, bundle = build_report(job, files, diff=diff)
+    response = post_result(checker, job, report, bundle)
+    assert response.status_code == 200
+    assert Submission.objects.get(pk=sub_id).status == "in_review"
+    stored = CheckJob.objects.get(pk=job["job"]).report
+    kept = next(step for step in stored["steps"] if step["id"] == "diff")["diff"]
+    assert kept["text"] == {
+        "chart.png": "+1: \ufffd\ufffdIHDR",
+        "whole \U0001f600": "+1: \U0001f600",
+    }
+    assert kept["manifest"][0]["before"] == "a\ufffdb"
+    assert kept["highlights"] == ["cut here \ufffd"]
+
+
+def test_a_manifest_with_characters_the_database_refuses_is_kept(world):
+    files = entry_files("first-agent", manifest={"notes_for_tests": "a\x00b \ud83d"})
+    sub_id = submit(token_client(world.token_a), "future-agi", files).json()["id"]
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    report, bundle = build_report(job, files)
+    assert post_result(checker, job, report, bundle).status_code == 200
+    submission = Submission.objects.get(pk=sub_id)
+    assert submission.status == "in_review"
+    assert submission.manifest["notes_for_tests"] == "a\ufffdb \ufffd"
+
+
+def test_an_error_text_with_characters_the_database_refuses_requeues(world):
+    _, files = queued(world)
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    report, _ = build_report(job, files, outcome="error")
+    report["error"] = "the runner said \x00"
+    assert post_result(checker, job, report, None).status_code == 200
+    assert CheckJob.objects.get(pk=job["job"]).status == "queued"
+
+
 def test_a_newer_upload_supersedes_the_older_one(world):
     old_id, files = queued(world)
     new_id, _ = queued(world)
