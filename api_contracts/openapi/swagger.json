@@ -184659,6 +184659,7 @@
                 "status",
                 "allowed_models",
                 "allowed_providers",
+                "allowed_ips",
                 "metadata",
                 "metadata_enforcement",
                 "last_used_at",
@@ -184730,6 +184731,13 @@
                     }
                 },
                 "allowed_providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "allowed_ips": {
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -184889,6 +184897,14 @@
                     "title": "Allowed providers",
                     "type": "object"
                 },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
                 "metadata": {
                     "title": "Metadata",
                     "type": "object"
@@ -185019,6 +185035,13 @@
                     }
                 },
                 "providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "allowed_ips": {
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -185243,6 +185266,14 @@
                     "title": "Allowed providers",
                     "type": "object"
                 },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
                 "metadata": {
                     "title": "Metadata",
                     "type": "object"
@@ -185418,6 +185449,14 @@
                 "allowed_providers": {
                     "title": "Allowed providers",
                     "type": "object"
+                },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 },
                 "metadata": {
                     "title": "Metadata",
@@ -185599,6 +185638,14 @@
                 "allowed_providers": {
                     "title": "Allowed providers",
                     "type": "object"
+                },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 },
                 "metadata": {
                     "title": "Metadata",
