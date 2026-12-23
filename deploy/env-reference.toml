@@ -1541,7 +1541,7 @@ sends and when (nothing when it is off), and how to see what your install sent:
     keys = ["FUTURE_AGI_DEPLOYMENT_TYPE"]
     default = { "S D" = "`docker`", H = "detected: `kubernetes`" }
     setups = ["S", "D", "H"]
-    text = "Reported as `deployment_type` in telemetry. Unset, it is detected: `kubernetes`, `docker` or `bare_metal`."
+    text = "Reported as `deployment_type` in telemetry. Unset, it is detected: `ci` (a CI variable such as `CI` is set), `kubernetes`, `docker` or `bare_metal`. Set to `docker` or `kubernetes` while a CI variable is set, it is reported as `ci`; any other value is reported as set. The compose files do not pass CI variables into the app container, so a CI job that runs a compose stack should set this to `ci`."
     tag = "telemetry"
 
   [[part.section]]
@@ -2985,6 +2985,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`60s` (Helm: `60s`, from `agentccGateway.config.control_plane.sync_interval`)"
     setups = ["S", "D", "H"]
     text = "A Go duration (`60s`, `5m`): the gateway also re-reads keys and org settings from the app this often, so a gateway that started before the app (Distributed on a slow host) or several gateway replicas catch up. A gateway from before this setting ignores it and syncs only on start: its `control plane sync enabled` log line shows an `interval` of `0s`. Helm sets it in the gateway's config file, which every gateway reads."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_ORG_SYNC_MAX_BYTES"]
+    default = "empty (500 MiB); Helm: `agentccGateway.config.control_plane.org_sync_max_bytes`"
+    setups = ["S", "D", "H"]
+    text = "The most bytes of org settings the gateway reads in one load, all organizations together. Above it the gateway logs the error `the org configs are too large to load` and keeps the settings it has; a gateway that has just started stays not ready. A warning is logged from 100 MiB. Raise it together with the gateway's memory. `0` or less means the default."
 
     [[part.section.row]]
     keys = ["GATEWAY_POOL_STORE_PATH"]

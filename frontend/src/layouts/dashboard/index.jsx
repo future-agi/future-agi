@@ -211,6 +211,9 @@ export default function DashboardLayout({ children }) {
         tabIndex={-1}
         sx={{ height: 0, flexShrink: 0, outline: "none" }}
       />
+      {/* Notices scroll with the page: above this region, whose height is the
+          window's, they would push its end out of reach. */}
+      <TwoFactorBanner />
       <HostUpdateNotice />
       <PaymentNotice />
       {children}
@@ -253,7 +256,6 @@ export default function DashboardLayout({ children }) {
             }
           />
         )}
-        <TwoFactorBanner />
         <NoWorkspaceAccessBanner />
         {!isPrototypeMode() && <CreateWorkspaceModal />}
         <ShowComponent condition={isSOSMode}>

@@ -357,6 +357,23 @@ describe("VoiceRightPanel", () => {
     expect(screen.queryByText("Add Label")).toBeNull();
   });
 
+  it("drops the lifecycle Status chip when the host hides it", () => {
+    const call = {
+      id: "call-1",
+      module: "simulate",
+      call_type: "voice",
+      status: "completed",
+      transcript: [],
+    };
+    const { unmount } = renderWithQueryClient(<VoiceRightPanel data={call} />);
+    expect(screen.getByText("Status : completed")).toBeInTheDocument();
+    unmount();
+
+    renderWithQueryClient(<VoiceRightPanel data={call} hideStatusChip />);
+    expect(screen.queryByText(/^Status :/)).toBeNull();
+    expect(screen.getByText("Type : voice")).toBeInTheDocument();
+  });
+
   it("shows the Scenario tab for a call with a persona but no scenario columns", () => {
     renderWithQueryClient(
       <VoiceRightPanel
