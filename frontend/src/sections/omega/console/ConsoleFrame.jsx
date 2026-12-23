@@ -21,11 +21,14 @@ import {
 } from "src/sections/omega/shell/console-inbox";
 import { maybeNotifyInbox } from "src/sections/omega/shell/console-notify";
 
+import { explainConsoleNoHello } from "./console-answer";
 import { useConsoleChrome } from "./console-chrome-link";
 import {
   CONSOLE_BASE_PATH,
+  CONSOLE_KEY_CHECK_TIMEOUT_MS,
   CONSOLE_NO_KEY_TIMEOUT_MS,
   CONSOLE_ROUTE_MODE,
+  CONSOLE_SLOW_AFTER_MS,
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
@@ -208,6 +211,13 @@ export default function ConsoleFrame({
         // "open it directly" link (an empty string turns it off).
         openHref=""
         noKeyTimeoutMs={CONSOLE_NO_KEY_TIMEOUT_MS}
+        // A slow line or a busy server is a wait, not a broken installation:
+        // the panel says so and keeps going. A frame left with an error page
+        // is loaded once more, and so is one that found no Console, when the
+        // Console is back.
+        keyCheckTimeoutMs={CONSOLE_KEY_CHECK_TIMEOUT_MS}
+        explainNoHello={explainConsoleNoHello}
+        slowAfterMs={CONSOLE_SLOW_AFTER_MS}
         // Handing the key over proves nothing: the Console may turn it down
         // or never answer. It is connected only once its gate says "ready";
         // until then the panel stays pending, then shows why it is not.
