@@ -230,6 +230,10 @@ test('a reading session makes one model call on the run token it was handed, and
     [{ sandboxId: box.id, labels: { 'futureagi.agent_scan': 'scan-one' }, keyKind: 'run-token', status: 200 }]);
   const replay = await post('/model-calls/replay', { sandboxId: box.id });
   assert.equal(replay.status, 401);
+  // Non-scale E2E tests (reading-model-token) replay after DELETE /api/sandbox/:id.
+  await fetch(`${base}/api/sandbox/${box.id}`, { method: 'DELETE' });
+  const replayAfterDelete = await post('/model-calls/replay', { sandboxId: box.id });
+  assert.equal(replayAfterDelete.status, 401);
   const served = JSON.stringify([modelCalls, (await (await fetch(`${base}/journal`)).json()), replay]);
   assert.ok(!served.includes(runToken), 'the run token is never served back');
 });
@@ -669,6 +673,86 @@ test('Daytona keeps signed-preview-url disabled outside scale mode', async (t) =
   })).json();
   const resp = await fetch(`${base}/api/sandbox/${box.id}/ports/8788/signed-preview-url`);
   assert.equal(resp.status, 404);
+});
+
+test('Daytona scale mode cancels pending timers and prunes sessions, uploads, and modelGrants on DELETE', async (t) => {
+  const callbackPaths = [];
+  const http = await import('node:http');
+  const platform = http.createServer(async (req, res) => {
+    for await (const _chunk of req) { /* drain */ }
+    callbackPaths.push(req.url);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ accepted: true }));
+  });
+  platform.listen(0, '127.0.0.1');
+  await once(platform, 'listening');
+  t.after(() => platform.close());
+
+  const { base } = await startMockDaytona(t, {
+    MOCK_DAYTONA_SCALE_MODE: '1',
+    MOCK_DAYTONA_BOOT_MIN_MS: '120',
+    MOCK_DAYTONA_BOOT_MAX_MS: '120',
+    PLATFORM_URL: `http://127.0.0.1:${platform.address().port}`,
+  });
+  const post = async (path, data) => (await fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  })).json();
+
+  const jobId = '77777777-7777-4777-8777-777777777777';
+  const attemptId = '88888888-8888-4888-8888-888888888888';
+  const box = await post('/api/sandbox', { labels: { 'futureagi.job': jobId } });
+
+  const form = new FormData();
+  form.append('files[0].path', '/work/.futureagi-command-id');
+  form.append('files[0].file', new Blob(['cmd-retained']), '.futureagi-command-id');
+  form.append('files[1].path', '/run/futureagi/simulator-secrets.json');
+  form.append('files[1].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: 'fagi_ep_rd_scale-prune',
+    ALK_HARNESS_MODEL: 'claude-fixture',
+  })]), 'simulator-secrets.json');
+  form.append('files[2].path', '/work/job.json');
+  form.append('files[2].file', new Blob([JSON.stringify({
+    job_id: jobId,
+    metadata: { provided_bundle: true, execution_manifest: [{ execution_key: 'k1', scenario_id: jobId }] },
+  })]), 'job.json');
+  form.append('files[3].path', '/run/futureagi/capabilities.json');
+  form.append('files[3].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.attempt-capability.v1',
+    job_id: jobId,
+    attempt_id: attemptId,
+    attempt_number: 1,
+    fence: 'fence-cancel',
+    token: 'tok-cancel',
+    endpoints: {
+      events: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/events/`,
+      results: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/results/`,
+      artifacts: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/artifacts/`,
+    },
+  })]), 'capabilities.json');
+  assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
+
+  // Start two delayed async execs on the same sandbox, then DELETE before boot delay elapses.
+  await post(`/toolbox/${box.id}/process/session`, { sessionId: 'alk-harness' });
+  await post(`/toolbox/${box.id}/process/session/alk-harness/exec`, { command: 'run-1', runAsync: true });
+  await post(`/toolbox/${box.id}/process/session/alk-harness/exec`, { command: 'run-2', runAsync: true });
+  assert.equal((await fetch(`${base}/api/sandbox/${box.id}`, { method: 'DELETE' })).status, 200);
+
+  await delay(200);
+  assert.deepEqual(callbackPaths, [], 'cancelled timers must emit zero post-delete callbacks');
+
+  const sessionResp = await fetch(`${base}/toolbox/${box.id}/process/session/alk-harness`);
+  assert.equal(sessionResp.status, 404, 'sessions must be pruned on DELETE');
+
+  const headResp = await post(`/toolbox/${box.id}/process/execute`, {
+    command: `test -f '/work/.futureagi-command-id' || { echo futureagi-path-absent; exit 1;; }; head -c 1024 '/work/.futureagi-command-id' >"$t"`,
+  });
+  assert.equal(headResp.exitCode, 1, 'uploads must be pruned on DELETE');
+
+  const replayResp = await fetch(`${base}/model-calls/replay`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sandboxId: box.id }),
+  });
+  assert.equal(replayResp.status, 404, 'scale mode must prune modelGrants on DELETE');
 });
 
 test('Daytona scale mode serves signed preview URL and HTTPS ORS endpoints with X-Mock-Delay-Ms', async (t) => {

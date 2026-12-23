@@ -274,3 +274,36 @@ test('scale error injection returns mock_injected_429 and mock_injected_500 erro
     { latencyMinMs: 50, latencyMaxMs: 50, errorRate429: 0, errorRate500: 0, seed: '0' },
   );
 });
+
+test('scale delayed response timer is cancelled immediately on premature client close', async (t) => {
+  const mod = await import(serverURL.href);
+  t.after(() => mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 0, errorRate500: 0, seed: '0' }));
+  mod.configureScale({ latencyMinMs: 5000, latencyMaxMs: 5000, errorRate429: 0, errorRate500: 0, seed: 'abort-close' });
+
+  const req = Object.assign(new EventEmitter(), {
+    method: 'POST',
+    url: '/v1/chat/completions',
+    headers: {},
+  });
+  let wroteHead = false;
+  let ended = false;
+  const res = Object.assign(new EventEmitter(), {
+    writableEnded: false,
+    destroyed: false,
+    writeHead() { wroteHead = true; },
+    write() {},
+    end() { ended = true; this.writableEnded = true; },
+    destroy() { this.destroyed = true; },
+  });
+
+  const startedAt = Date.now();
+  handleRequest(req, res);
+  req.emit('data', Buffer.from(JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'abort me' }] })));
+  req.emit('end');
+  res.emit('close');
+  // Yield once to verify no synchronous/microtask response fired and no 5s timer blocks exit.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(wroteHead, false);
+  assert.equal(ended, false);
+  assert.ok(Date.now() - startedAt < 2000, 'closed response must clear pending delay timer promptly');
+});

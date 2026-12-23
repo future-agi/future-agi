@@ -698,7 +698,7 @@ const server = http.createServer(async (req, res) => {
       scaleJobs.delete(id);
       scaleCapabilities.delete(id);
       bundleSandboxes.delete(id);
-      modelGrants.delete(id);
+      if (SCALE_MODE) modelGrants.delete(id);
       const prefix = `${id}:`;
       for (const k of [...sessions.keys()]) {
         if (k.startsWith(prefix)) sessions.delete(k);
