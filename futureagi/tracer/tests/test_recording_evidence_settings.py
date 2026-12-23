@@ -250,3 +250,100 @@ def test_neutral_effective_settings_allow_clean_evidence_read() -> None:
         )
         == frozenset()
     )
+
+
+def test_evidence_execute_fails_closed_when_setting_columns_absent(monkeypatch) -> None:
+    project, trace = str(uuid.uuid4()), str(uuid.uuid4())
+
+    class _BareClient:
+        server_enforced_readonly = False
+
+        def execute_read(self, sql, params, *, timeout_ms, settings):
+            return (
+                [(project, trace, 1)],
+                [
+                    ("ev_project_id", "String"),
+                    ("ev_trace_id", "String"),
+                    ("ev_rows", "UInt64"),
+                ],
+                None,
+            )
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+        lambda: _BareClient(),
+    )
+    with pytest.raises(TraceEvidenceUnavailable):
+        simulation_recordings.evidence_execute(
+            probe_statement(),
+            {
+                "ev_projects": (project,),
+                "ev_traces": (trace,),
+                "ev_pairs": ((project, trace),),
+            },
+            probe_statement_settings(1),
+            WALL_MS,
+        )
+
+
+def test_evidence_execute_verifies_settings_on_empty_result(monkeypatch) -> None:
+    project, trace = str(uuid.uuid4()), str(uuid.uuid4())
+    calls: list[str] = []
+
+    class _EmptyThenFilteredClient:
+        server_enforced_readonly = False
+
+        def execute_read(self, sql, params, *, timeout_ms, settings):
+            calls.append(sql)
+            if len(calls) == 1:
+                return [], [("ev_project_id", "String")], None
+            neutral = _neutral_settings_row()
+            neutral["ev_table_filters"] = "{'futureagi.spans':'1 = 0'}"
+            cols = [(name, "String") for name in neutral]
+            return [tuple(neutral.values())], cols, None
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+        lambda: _EmptyThenFilteredClient(),
+    )
+    with pytest.raises(TraceEvidenceUnavailable):
+        simulation_recordings.evidence_execute(
+            resource_mark_statement(),
+            {
+                "ev_projects": (project,),
+                "ev_traces": (trace,),
+                "ev_pairs": ((project, trace),),
+            },
+            probe_statement_settings(1),
+            WALL_MS,
+        )
+    assert len(calls) == 2
+    assert "additional_table_filters" in calls[1]
+
+
+def test_session_evidence_run_raises_unavailable_on_unsafe_settings() -> None:
+    from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
+        _run,
+    )
+
+    def execute(_sql, _params, _settings, _timeout_ms):
+        row = {
+            "ev_session": "s1",
+            "ev_bucket": 0,
+            "ev_cell_rows": 1,
+            "ev_cell_max_rows": 1,
+            "ev_cell_traces": 1,
+            **_neutral_settings_row(),
+        }
+        row["ev_table_filters"] = "{'futureagi.spans':'1 = 0'}"
+        return [row]
+
+    with pytest.raises(TraceEvidenceUnavailable):
+        _run(
+            "SELECT 1",
+            {},
+            probe_statement_settings(1),
+            execute=execute,
+            deadline=ReadDeadline.start(WALL_MS),
+            kind="session_probe",
+        )

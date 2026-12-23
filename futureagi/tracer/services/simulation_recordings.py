@@ -1223,8 +1223,31 @@ def evidence_execute(
         rows, columns, _ = client.execute_read(
             statement, params, timeout_ms=timeout_ms, settings=settings
         )
-    names = [column[0] if isinstance(column, tuple) else column for column in columns]
-    return [dict(zip(names, row, strict=False)) for row in rows]
+        names = [
+            column[0] if isinstance(column, tuple) else column for column in columns
+        ]
+        result = [dict(zip(names, row, strict=False)) for row in rows]
+        if result:
+            for row_dict in result:
+                _require_row_settings_safe(row_dict, require_present=True)
+            return result
+        check_sql = (
+            f"SELECT {_statement_setting_scalar_columns_sql()}\n"
+            f"{_settings_clause(settings)}"
+        )
+        check_rows, check_cols, _ = client.execute_read(
+            check_sql, {}, timeout_ms=timeout_ms, settings=settings
+        )
+    check_names = [
+        column[0] if isinstance(column, tuple) else column for column in check_cols
+    ]
+    if not check_rows:
+        raise TraceEvidenceUnavailable("trace evidence setting check returned no rows")
+    for check_row in check_rows:
+        _require_row_settings_safe(
+            dict(zip(check_names, check_row, strict=False)), require_present=True
+        )
+    return result
 
 
 # --- Evidence SQL, generated from the link resolver's constants ------------------
@@ -1924,7 +1947,7 @@ _KEY_COLUMNS = "toString(project_id) AS ev_project_id, trace_id AS ev_trace_id"
 
 def _statement_setting_columns_sql() -> str:
     """Effective overflow and row-visibility setting columns reported by every
-    evidence statement (``PROBE_OVERFLOW_SETTINGS`` and
+    grouped evidence statement (``PROBE_OVERFLOW_SETTINGS`` and
     ``PROBE_ROW_SETTINGS``)."""
     modes = (
         f"any(getSetting({_sql_text(setting)})) AS {name}"
@@ -1933,6 +1956,17 @@ def _statement_setting_columns_sql() -> str:
     row_settings = (
         f"any({expression}) AS {name}" for name, expression in PROBE_ROW_SETTINGS
     )
+    return ", ".join((*modes, *row_settings))
+
+
+def _statement_setting_scalar_columns_sql() -> str:
+    """Scalar form of ``_statement_setting_columns_sql`` for non-grouped
+    evidence statements and empty-result setting verification."""
+    modes = (
+        f"getSetting({_sql_text(setting)}) AS {name}"
+        for name, setting in PROBE_OVERFLOW_SETTINGS
+    )
+    row_settings = (f"{expression} AS {name}" for name, expression in PROBE_ROW_SETTINGS)
     return ", ".join((*modes, *row_settings))
 
 
@@ -2564,21 +2598,22 @@ _EFFECTIVE_SETTING_COLUMNS: frozenset[str] = frozenset(
 )
 
 
-def _require_row_settings_safe(row: Mapping[str, Any]) -> None:
+def _require_row_settings_safe(
+    row: Mapping[str, Any], *, require_present: bool = False
+) -> None:
     """Raise ``TraceEvidenceUnavailable`` when a statement row reports an
     overflow mode other than ``throw`` or a row-hiding setting (``final``,
     ``additional_table_filters``, ``limit``, ``offset``,
-    ``additional_result_filter``), or omits any of those columns once setting
-    reporting is present on the row."""
-    if not any(name in row for name in _EFFECTIVE_SETTING_COLUMNS):
+    ``additional_result_filter``), or omits any of those columns."""
+    if not require_present and not any(
+        name in row for name in _EFFECTIVE_SETTING_COLUMNS
+    ):
         return
     try:
         unsafe = _probe_may_stop_early(row) or _probe_rows_hidden(row)
     except KeyError as exc:
         logger.warning("trace_evidence_setting_column_missing", column=str(exc))
-        raise TraceEvidenceUnavailable(
-            "trace evidence setting column missing"
-        ) from exc
+        raise TraceEvidenceUnavailable("trace evidence setting column missing") from exc
     if unsafe:
         logger.warning("trace_evidence_unsafe_server_settings")
         raise TraceEvidenceUnavailable(

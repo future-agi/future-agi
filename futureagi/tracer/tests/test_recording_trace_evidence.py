@@ -814,16 +814,41 @@ class _Driver:
 
     def execute(self, query, params, *, with_column_types, settings):
         self.sent.append((query, params, settings))
+        setting_cols = [
+            *(
+                (name, "String")
+                for name, _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS
+            ),
+            ("ev_final", "UInt8"),
+            ("ev_table_filters", "String"),
+            ("ev_limit", "UInt64"),
+            ("ev_offset", "UInt64"),
+            ("ev_result_filter", "String"),
+        ]
+        setting_vals = (
+            *("throw" for _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS),
+            0,
+            "{}",
+            0,
+            0,
+            "",
+        )
         if "AS ev_rows" in query:
-            columns = [("ev_project_id", "String"), ("ev_trace_id", "String")]
-            return [(self.project, self.trace, 3)], [*columns, ("ev_rows", "UInt64")]
+            columns = [
+                ("ev_project_id", "String"),
+                ("ev_trace_id", "String"),
+                ("ev_rows", "UInt64"),
+                *setting_cols,
+            ]
+            return [(self.project, self.trace, 3, *setting_vals)], columns
         columns = [
             ("ev_project_id", "String"),
             ("ev_trace_id", "String"),
             ("evidence_rows", "UInt64"),
             ("evidence", "Array(String)"),
+            *setting_cols,
         ]
-        return [(self.project, self.trace, 0, [])], columns
+        return [(self.project, self.trace, 0, [], *setting_vals)], columns
 
 
 def _clause(statement):
