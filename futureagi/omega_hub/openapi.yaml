@@ -1613,7 +1613,7 @@ paths:
             format: uuid
   /omega-hub/v1/review/appeals:
     post:
-      summary: Record an emailed appeal's outcome (not by the original decider)
+      summary: Record an emailed appeal's outcome (not by the original decider); the answer says what a granted one still needs
       tags: *id003
       security:
         - bearerJwt: []

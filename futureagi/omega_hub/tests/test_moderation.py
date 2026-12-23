@@ -306,6 +306,51 @@ def test_the_maintainer_who_decided_cannot_record_the_appeal(world):
         format="json",
     )
     assert other.status_code == 201 and other.json()["action"] == "appeal.upheld"
+    assert (other.json()["state"], other.json()["nextStep"]) == ("unranked", None)
+
+
+def _appeal(client, target_type, target_id, outcome="granted"):
+    data = {"targetType": target_type, "targetId": str(target_id), "outcome": outcome}
+    response = client.post(
+        "/omega-hub/v1/review/appeals", {**data, "note": "A mistake."}, format="json"
+    )
+    assert response.status_code == 201, response.content
+    return response.json()["state"], response.json()["nextStep"]
+
+
+def test_a_granted_appeal_says_what_is_still_to_do(world):
+    """Recording it changes nothing by itself, so the answer names the state and the next step."""
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    entry = Entry.objects.select_related("publisher").get()
+    page = "/omega-hub/v1/review/entries/c-test/notes-plugin"
+    note = {"note": "It sends mail."}
+
+    world.b.post(
+        f"{page}/unrank", {**note, "reason": "misleading listing"}, format="json"
+    )
+    assert _appeal(world.a, "entry", entry.pk) == (
+        "unranked",
+        "Rank the entry again on its page.",
+    )
+    world.b.post(
+        f"{page}/remove", {**note, "category": "breaks Hub rules"}, format="json"
+    )
+    removed = ("removed", "Restore the entry on its page.")
+    assert _appeal(world.a, "entry", entry.pk) == removed
+    assert _appeal(world.a, "entry", entry.pk, "upheld") == ("removed", None)
+    assert Entry.objects.get().status == "removed"
+    assert world.a.post(f"{page}/restore", note, format="json").status_code == 200
+    state, step = _appeal(world.a, "entry", entry.pk)
+    assert state != "removed" and step != removed[1]
+
+    publisher = "/omega-hub/v1/review/publishers/c-test"
+    world.b.post(f"{publisher}/suspend", note, format="json")
+    assert _appeal(world.a, "publisher", entry.publisher_id) == (
+        "suspended",
+        "Unsuspend the publisher on the Publishers page.",
+    )
+    world.a.post(f"{publisher}/unsuspend", note, format="json")
+    assert _appeal(world.a, "publisher", entry.publisher_id) == ("active", None)
 
 
 def test_suspension_removes_entries_and_revokes_tokens(world):
