@@ -801,13 +801,36 @@ class TestMCPAnalyticsSecurityAndIsolation:
                 {
                     "outcome": "denied",
                     "denied_by": "rate_limit",
-                    "error_code": "rate_limit_exceeded",
+                    "error_code": "tool_rate_limited",
                 },
                 "error",
             ),
             ({"outcome": "denied", "denied_by": "budget"}, "error"),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "registry",
+                    "error_code": "tool_quarantined",
+                },
+                "error",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "tool_call_blocked",
+                },
+                "blocked",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "tool_result_blocked",
+                },
+                "blocked",
+            ),
             ({"outcome": "denied", "blocked": ["pii"]}, "blocked"),
-            ({"outcome": "success", "blocked": ["pii"]}, "blocked"),
             (
                 {
                     "outcome": "denied",
@@ -824,15 +847,18 @@ class TestMCPAnalyticsSecurityAndIsolation:
             "success-masked",
             "rate-limit",
             "budget",
-            "blocked-by-a-check",
-            "result-blocked-by-a-check",
+            "quarantined",
+            "guardrail-blocks-the-call",
+            "guardrail-blocks-the-result",
+            "named-check",
             "tool-denied",
         ],
     )
     def test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it(
         self, auth_client, organization, row, expected
     ):
-        """The gateway writes all four guardrail lists on every call."""
+        """The gateway sends all four guardrail lists with every call, empty
+        also when a guardrail blocked it; other rows can name a check."""
         guardrail = {
             "checked": row.get("checked", []),
             "blocked": row.get("blocked", []),

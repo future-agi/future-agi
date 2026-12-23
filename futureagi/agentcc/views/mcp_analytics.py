@@ -452,8 +452,9 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         ),
     )
 
-    # The gateway writes "blocked" as the list of checks that blocked the call,
-    # empty when none did. Where the key is there, it decides.
+    # The gateway sends the guardrail lists with every call, and leaves them
+    # empty also when it blocked the call: denied_by names what refused it. So
+    # an object with an empty "blocked" says nothing.
     guardrail_flagged_q = (
         Q(_gr_action__in=_GUARDRAIL_BLOCK_ACTIONS)
         | (
