@@ -366,7 +366,9 @@ Proof: `agentcc/tests/test_gateway_client_broken_connection.py`.
 restarts; a person who deletes a key or a workspace then, who is told that the
 gateway call failed instead of getting a server error; a reader of the list of
 decision models, who gets 503 instead of 500. **What to do:** delete again when
-the gateway is back; nothing is deleted before that. Nothing else to do.
+the gateway is back. The platform still shows the key or the workspace until
+then, and the gateway may already refuse the key, or some keys of the
+workspace.
 
 ### Guardrail checks fail closed by default
 
