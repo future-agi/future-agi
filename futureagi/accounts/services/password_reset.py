@@ -23,6 +23,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.services.invite_identity import resolve_account_by_email
 from accounts.services.token_service import retire_password_reset_links
 from analytics.utils import (
     MixpanelEvents,
@@ -49,6 +50,8 @@ class IssuedLink(NamedTuple):
     uid: str
     token: str
     link_id: UUID
+    # The account's stored address, which can differ from the entered one.
+    email: str
 
 
 def _failure_reason(exc: Exception, default: str) -> str:
@@ -106,9 +109,10 @@ def issue_password_reset(
     with transaction.atomic():
         # Serialize issuance with other resets and password changes, including
         # the first reset when there is no token row to lock yet.
+        # The address resolves as it does at sign-in, in any letter case.
         try:
             user = User.objects.select_for_update(no_key=True).get(
-                email=email, is_active=True
+                pk=resolve_account_by_email(email).pk, is_active=True
             )
         except User.DoesNotExist:
             return None
@@ -133,7 +137,10 @@ def issue_password_reset(
                 }
             )
             link = IssuedLink(
-                urlsafe_base64_encode(force_bytes(user.pk)), token, access.pk
+                urlsafe_base64_encode(force_bytes(user.pk)),
+                token,
+                access.pk,
+                user.email,
             )
 
     # One product event per request: a retried attempt does not send another.
@@ -205,7 +212,7 @@ def send_password_reset_email(email: str, requested_at: str) -> None:
                 "app_url": settings.APP_URL,
                 "ssl": ssl,
             },
-            [email],
+            [link.email],
         )
         _mark_delivered(link)
         delivered = True

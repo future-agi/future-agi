@@ -1283,15 +1283,16 @@ def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None,
     reject_unknown_fields=True,
 )
 def initiate_password_reset(request):
-    email = request.validated_data.get("email")
-    if not email:
+    # The entered spelling tells apart accounts that differ only in letter case.
+    raw_email = request.validated_data.get("email")
+    if not raw_email:
         return _gm.bad_request("Email is required.")
-    email = email.lower()
+    email = raw_email.lower()
     address = "this address"
     if is_oss():
         if oss_reset_link_in_response():
             # The self-hosted opt-in needs the actual link in this response.
-            issued = issue_password_reset(email)
+            issued = issue_password_reset(raw_email)
             if issued is None:
                 return _gm.bad_request(f"No account found for {email}.")
             return _gm.success_response(
@@ -1325,7 +1326,7 @@ def initiate_password_reset(request):
 
     # Do not look up the account here. The worker decides whether to send.
     try:
-        enqueue_password_reset(email)
+        enqueue_password_reset(raw_email)
     except PasswordResetUnavailable:
         return _gm.custom_error_response(
             status.HTTP_503_SERVICE_UNAVAILABLE,
