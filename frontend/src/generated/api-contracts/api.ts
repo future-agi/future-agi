@@ -169574,7 +169574,8 @@ export const getTracerTopicsOverviewListUrl = (
  * A lens's topics over the window: each topic's units, outcomes and
 measure with its change against the compare, plus Other, totals and
 the filters in words. ``source=insights_report`` reads a finished
-report run's kept units instead (no compare).
+report run's kept units instead (no compare). While the project's
+first sort runs, the counts are the ones so far and are compared with
  */
 export const tracerTopicsOverviewList = async (
   params: TracerTopicsOverviewListParams,

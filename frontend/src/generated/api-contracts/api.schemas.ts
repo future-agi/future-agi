@@ -84822,6 +84822,7 @@ export interface TopicConfigV2Api {
   environment: string;
   reading_model: TopicConfigV2ApiReadingModel;
   reading_mode: TopicConfigV2ApiReadingMode;
+  agent_description: string;
   backfill: TopicBackfillApi;
   topics_per_lens: TopicConfigV2ApiTopicsPerLens;
   pipeline: TopicPipelineApi;
@@ -84960,6 +84961,8 @@ export interface TopicConfigUpdateV2Api {
   environment?: string;
   reading_model?: TopicConfigUpdateV2ApiReadingModel;
   reading_mode?: TopicConfigUpdateV2ApiReadingMode;
+  /** @maxLength 500 */
+  agent_description?: string;
   /** @minimum 0 */
   credit_cap?: number;
 }
@@ -87062,6 +87065,7 @@ export interface TopicSetupPreviewV2Api {
   error: string;
   kind: TopicSetupPreviewV2ApiKind;
   daily: TopicDailyCountApi[];
+  judged: boolean;
   first_finding: TopicFirstFindingApi;
   error_code?: string;
 }

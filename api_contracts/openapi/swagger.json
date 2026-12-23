@@ -153020,7 +153020,7 @@
         "/tracer/topics/overview/": {
             "get": {
                 "operationId": "tracer_topics_overview_list",
-                "description": "A lens's topics over the window: each topic's units, outcomes and\nmeasure with its change against the compare, plus Other, totals and\nthe filters in words. ``source=insights_report`` reads a finished\nreport run's kept units instead (no compare).",
+                "description": "A lens's topics over the window: each topic's units, outcomes and\nmeasure with its change against the compare, plus Other, totals and\nthe filters in words. ``source=insights_report`` reads a finished\nreport run's kept units instead (no compare). While the project's\nfirst sort runs, the counts are the ones so far and are compared with",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -391475,6 +391475,7 @@
                 "environment",
                 "reading_model",
                 "reading_mode",
+                "agent_description",
                 "backfill",
                 "topics_per_lens",
                 "pipeline"
@@ -391652,6 +391653,10 @@
                         "model",
                         "basic"
                     ]
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string"
                 },
                 "backfill": {
                     "$ref": "#/definitions/TopicBackfill"
@@ -391893,6 +391898,11 @@
                         "model",
                         "basic"
                     ]
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string",
+                    "maxLength": 500
                 },
                 "credit_cap": {
                     "title": "Credit cap",
@@ -397838,6 +397848,7 @@
                 "error",
                 "kind",
                 "daily",
+                "judged",
                 "first_finding"
             ],
             "type": "object",
@@ -397887,6 +397898,10 @@
                     "items": {
                         "$ref": "#/definitions/TopicDailyCount"
                     }
+                },
+                "judged": {
+                    "title": "Judged",
+                    "type": "boolean"
                 },
                 "first_finding": {
                     "$ref": "#/definitions/TopicFirstFinding"
