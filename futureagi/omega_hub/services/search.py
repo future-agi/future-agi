@@ -109,8 +109,8 @@ def _query(q: str) -> SearchQuery:
 def browse(params: dict) -> tuple[Listing, str, dict]:
     """(entries, the order applied, how many of each kind): the order is one of SORTS, or "relevance"
     for a text search. The numbers per kind leave the chosen kind out, so every kind shows its own."""
-    sort = params.get("sort") or None
-    if sort is not None and sort not in SORTS:
+    wanted = params.get("sort") or None
+    if wanted is not None and wanted not in SORTS:
         raise HubError("OMEGA_HUB_INVALID", 400, f"sort is one of: {', '.join(SORTS)}")
     entries = _filtered(params)
     every_kind = _filtered({**params, "kind": None}).order_by().values_list("kind")
@@ -118,18 +118,19 @@ def browse(params: dict) -> tuple[Listing, str, dict]:
     chosen = params.get("kind")
     total = kinds.get(chosen, 0) if chosen else sum(kinds.values())
     q = _words(params)
+    sort: str = wanted or "trending"
     if q:
         sort = "relevance"
         entries = entries.alias(rank=SearchRank(TEXT, _query(q)))
     elif sort == "installs":
         entries = entries.alias(score=_score(counts.downloads_by_entry(30)))
-    elif sort in (None, "trending"):
+    elif sort == "trending":
         entries = entries.alias(score=_score(counts.trending_scores()))
         # A browse that names no sort (HUB-24) opens on Trending once any of these entries has a
         # Trending score above zero, and on New until then: Trending over all-zero counts is an
         # arbitrary order (launch day shows every count as zero).
-        if sort is None:
-            sort = "trending" if entries.filter(score__gt=0).exists() else "new"
+        if wanted is None and not entries.filter(score__gt=0).exists():
+            sort = "new"
     ids = entries.order_by(*ORDERS[sort]).values_list("pk", flat=True)
     return (
         Listing(total, lambda start, stop: _in_order(_base(), list(ids[start:stop]))),
@@ -169,15 +170,15 @@ def publisher_totals(publishers) -> dict:
     listed = {
         row["publisher_id"]: row
         for row in entries.values("publisher_id").annotate(
-            n=Count("pk"), likes=Sum("like_count", filter=Q(ranked=True))
+            n=Count("pk"), liked=Sum("like_count", filter=Q(ranked=True))
         )
     }
     installs = counts.downloads_by_publisher(30, entries.filter(ranked=True))
-    none = {"n": 0, "likes": 0}
+    none = {"n": 0, "liked": 0}
     return {
         pk: {
             "entryCount": listed.get(pk, none)["n"],
-            "likes": listed.get(pk, none)["likes"] or 0,
+            "likes": listed.get(pk, none)["liked"] or 0,
             "installs30d": installs.get(pk, 0),
         }
         for pk in ids
