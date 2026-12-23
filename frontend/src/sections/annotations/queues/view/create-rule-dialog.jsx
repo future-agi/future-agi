@@ -107,9 +107,26 @@ export function RuleScopePicker({
   const queueDatasetId = getQueueScopeId(queue, "dataset");
   const queueProjectId = getQueueScopeId(queue, "project");
   const queueAgentId = getQueueScopeId(queue, "agent_definition");
+  const effectiveAgentDefinitionId =
+    resolveRuleScopeId(queue, queueAgentId, scope.project_id) || "";
   const defaultQueueHelperText = queue?.is_default
     ? "Default queues auto-receive direct annotations; this rule can target any source."
     : undefined;
+
+  const [agentSearchInput, setAgentSearchInput] = useState("");
+  const [debouncedAgentSearch, setDebouncedAgentSearch] = useState("");
+  const [selectedAgentOption, setSelectedAgentOption] = useState(null);
+
+  useEffect(() => {
+    if (!needsAgentDefinition) return undefined;
+    const trimmed = agentSearchInput.trim();
+    if (!trimmed) {
+      setDebouncedAgentSearch("");
+      return undefined;
+    }
+    const timer = setTimeout(() => setDebouncedAgentSearch(trimmed), 250);
+    return () => clearTimeout(timer);
+  }, [agentSearchInput, needsAgentDefinition]);
 
   const { data: datasets = [], isLoading: datasetsLoading } = useQuery({
     queryKey: ["datasets-list-simple"],
@@ -131,17 +148,49 @@ export function RuleScopePicker({
     staleTime: 1000 * 60 * 5,
   });
 
-  const { data: agentDefinitions = [], isLoading: agentDefinitionsLoading } =
-    useQuery({
-      queryKey: ["agent-definitions-list-for-automation-rules"],
-      queryFn: () =>
-        axios.get(endpoints.agentDefinitions.list, {
-          params: { limit: 100 },
-        }),
-      select: (d) => d.data?.results || d.data?.result?.results || [],
-      enabled: needsAgentDefinition,
-      staleTime: 1000 * 60 * 5,
-    });
+  const {
+    data: agentDefinitions = [],
+    isLoading: agentDefinitionsLoading,
+    isFetching: agentDefinitionsFetching,
+  } = useQuery({
+    queryKey: [
+      "agent-definitions-list-for-automation-rules",
+      debouncedAgentSearch,
+      effectiveAgentDefinitionId,
+    ],
+    queryFn: () => {
+      const params = { limit: 100 };
+      if (debouncedAgentSearch) params.search = debouncedAgentSearch;
+      if (effectiveAgentDefinitionId) {
+        params.agent_definition_id = effectiveAgentDefinitionId;
+      }
+      return axios.get(endpoints.agentDefinitions.list, { params });
+    },
+    select: (d) => d.data?.results || d.data?.result?.results || [],
+    enabled: needsAgentDefinition,
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const resolvedAgentValue = useMemo(
+    () =>
+      agentDefinitions.find(
+        (agent) => agent.id === effectiveAgentDefinitionId,
+      ) ||
+      (selectedAgentOption?.id === effectiveAgentDefinitionId
+        ? selectedAgentOption
+        : null),
+    [agentDefinitions, effectiveAgentDefinitionId, selectedAgentOption],
+  );
+
+  const agentOptions = useMemo(() => {
+    if (
+      resolvedAgentValue &&
+      !agentDefinitions.some((agent) => agent.id === resolvedAgentValue.id)
+    ) {
+      return [resolvedAgentValue, ...agentDefinitions];
+    }
+    return agentDefinitions;
+  }, [agentDefinitions, resolvedAgentValue]);
 
   if (needsDataset) {
     const effectiveDatasetId =
@@ -232,29 +281,31 @@ export function RuleScopePicker({
   }
 
   if (needsAgentDefinition) {
-    const effectiveAgentDefinitionId =
-      resolveRuleScopeId(queue, queueAgentId, scope.project_id) || "";
     const isQueueScoped = isQueueScopeLocked(queue, queueAgentId);
+    const agentBusy = agentDefinitionsLoading || agentDefinitionsFetching;
     return (
       <Autocomplete
         size="small"
-        options={agentDefinitions}
-        loading={agentDefinitionsLoading}
+        options={agentOptions}
+        filterOptions={(options) => options}
+        loading={agentBusy}
         disabled={isQueueScoped}
         noOptionsText={
-          agentDefinitionsLoading
-            ? "Loading agent definitions..."
-            : "No agent definitions"
+          agentBusy ? "Loading agent definitions..." : "No agent definitions"
         }
         getOptionLabel={(agent) => agent?.agent_name || agent?.name || ""}
-        value={
-          agentDefinitions.find(
-            (agent) => agent.id === effectiveAgentDefinitionId,
-          ) || null
-        }
+        value={resolvedAgentValue}
         isOptionEqualToValue={(option, value) => option?.id === value?.id}
+        onInputChange={(_, newInputValue, reason) => {
+          if (reason === "input") {
+            setAgentSearchInput(newInputValue);
+          } else if (reason === "clear" || reason === "reset") {
+            setAgentSearchInput("");
+          }
+        }}
         onChange={(_, agent) => {
           onInteraction?.();
+          setSelectedAgentOption(agent || null);
           setScope((prev) => ({
             ...prev,
             project_id: agent?.id || "",
