@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from typing import Any, ClassVar
 from unittest import mock
@@ -593,10 +594,9 @@ class TestResourceSamplerMath(unittest.TestCase):
             self.assertIn("host /proc metrics", str(caught.exception))
 
         # Case 5: background loop wakes promptly on set_in_hold(True) and stop().
-        import threading
-
         with tempfile.TemporaryDirectory() as tmp:
             proc_root = _make_proc(pathlib.Path(tmp))
+            initial_sampled = threading.Event()
             hold_sampled = threading.Event()
             sampler_ref: list[resources.ResourceSampler] = []
 
@@ -604,12 +604,19 @@ class TestResourceSamplerMath(unittest.TestCase):
                 if argv[:2] == ["docker", "ps"]:
                     return 0, "cid1\n"
                 if argv[:2] == ["docker", "inspect"]:
-                    if sampler_ref and sampler_ref[0]._in_hold:
-                        hold_sampled.set()
                     return 0, inspect_payload
                 if "psql" in argv:
                     return 0, "10,2\n"
                 return 0, ""
+
+            def wake_clock() -> float:
+                if sampler_ref:
+                    s = sampler_ref[0]
+                    if s.container_reads_ok >= 1:
+                        initial_sampled.set()
+                    if s.hold_container_reads_ok >= 1:
+                        hold_sampled.set()
+                return 10.0
 
             sampler = resources.ResourceSampler(
                 compose_project="proj",
@@ -617,19 +624,31 @@ class TestResourceSamplerMath(unittest.TestCase):
                 interval_seconds=60.0,
                 runner=wake_docker,
                 proc_root=proc_root,
-                clock=lambda: 10.0,
+                clock=wake_clock,
             )
             sampler_ref.append(sampler)
+            stopped = False
             sampler.start()
-            sampler.set_in_hold(True)
-            self.assertTrue(
-                hold_sampled.wait(timeout=3.0),
-                "set_in_hold(True) must wake background sampler loop promptly",
-            )
-            sampler.set_in_hold(False)
-            doc = sampler.stop(final_sample=True)
+            try:
+                self.assertTrue(
+                    initial_sampled.wait(timeout=3.0),
+                    "initial background sample must complete before hold starts",
+                )
+                sampler.set_in_hold(True)
+                self.assertTrue(
+                    hold_sampled.wait(timeout=3.0),
+                    "set_in_hold(True) must wake background sampler loop promptly",
+                )
+                sampler.set_in_hold(False)
+                doc = sampler.stop(final_sample=True)
+                stopped = True
+            finally:
+                if not stopped:
+                    sampler.stop(final_sample=False, require_reads=False)
             scale_inputs.validate_resources(doc)
             self.assertGreaterEqual(sampler.hold_container_reads_ok, 1)
+            self.assertGreaterEqual(sampler.hold_pg_reads_ok, 1)
+            self.assertGreaterEqual(sampler.hold_host_reads_ok, 1)
 
         # Case 6: healthy hold tolerating 1 transient blip (9/10 = 90% in hold + final ok) passes.
         with tempfile.TemporaryDirectory() as tmp:
