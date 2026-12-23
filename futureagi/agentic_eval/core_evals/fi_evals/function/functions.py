@@ -4550,15 +4550,9 @@ def regex_pii_detection(text, detect_types=None, **kwargs):
         ),
     }
 
-    if detect_types:
-        if isinstance(detect_types, str):
-            try:
-                detect_types = json.loads(detect_types)
-            except (json.JSONDecodeError, ValueError):
-                detect_types = [t.strip() for t in detect_types.split(",")]
-        active_patterns = {k: v for k, v in patterns.items() if k in detect_types}
-    else:
-        active_patterns = patterns
+    active_patterns, error = _select_detect_types(detect_types, patterns)
+    if error:
+        return error
 
     found = []
     for pii_type, (pattern, label) in active_patterns.items():
