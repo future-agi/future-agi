@@ -5,6 +5,15 @@ import logger from "src/utils/logger";
  * Debounce calls per key. flush(key) awaits pending/in-flight work and rejects
  * on failure; a failed call stays queued, so the next flush retries it unless a
  * newer call has replaced it.
+ *
+ * @template {unknown[]} Args
+ * @param {(...args: Args) => unknown} mutationFn
+ * @param {number} [delay]
+ * @param {(args: Args) => unknown} [keySelector]
+ * @returns {((...args: Args) => void) & {
+ *   flush: (key: unknown) => Promise<unknown>,
+ *   isPending: (key: unknown) => boolean,
+ * }}
  */
 export const useDebouncedFunction = (
   mutationFn,

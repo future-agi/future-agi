@@ -13,7 +13,7 @@ import {
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import ObserveProjectPicker, {
   type ObserveProjectOption,
-} from "src/sections/agent-playground/connected/detail/ObserveProjectPicker";
+} from "src/sections/common/agents/ObserveProjectPicker";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import DraftSettings from "./DraftSettings";
 import ObservePicker from "./ObservePicker";
@@ -200,7 +200,8 @@ export default function ObservePanel({
       </Box>
     );
 
-  if (!project) return <NotLinkedProject agent={detail} environmentId={env.id} />;
+  if (!project)
+    return <NotLinkedProject agent={detail} environmentId={env.id} />;
 
   const hosted = detail.agentKind === "hosted";
   const voice =

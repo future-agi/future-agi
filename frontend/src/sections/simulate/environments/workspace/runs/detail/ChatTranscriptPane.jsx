@@ -7,12 +7,11 @@ import {
   Stack,
   Typography,
   Tab,
-  TextField,
-  InputAdornment,
   useMediaQuery,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import Iconify from "src/components/iconify";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import CallParticipants from "src/components/VoiceDetailDrawerV2/CallParticipants";
@@ -411,23 +410,12 @@ export default function ChatTranscriptPane({
         spacing={1}
         sx={{ px: 2, py: 1.25 }}
       >
-        <TextField
-          size="small"
+        <DebouncedSearchField
           fullWidth
-          placeholder="Search transcript"
+          label="Search transcript"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <Iconify
-                  icon="solar:magnifer-linear"
-                  width={13}
-                  sx={{ color: "text.subtitle" }}
-                />
-              </InputAdornment>
-            ),
-          }}
+          onSearch={setQuery}
+          iconProps={{ width: 13, sx: { color: "text.subtitle" } }}
         />
         <SegmentedTabs
           value={activeFilter}

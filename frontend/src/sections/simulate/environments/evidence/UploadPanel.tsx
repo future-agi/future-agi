@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ComponentType, ReactNode } from "react";
 import {
   Alert,
   Box,
@@ -21,7 +20,7 @@ import {
 import Iconify from "src/components/iconify";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
-import { Upload as UploadJs } from "src/components/upload";
+import { Upload } from "src/components/upload";
 import {
   MAX_TRANSCRIPTS,
   MAX_TRANSCRIPT_CHARS,
@@ -60,21 +59,6 @@ const FILE_ACCEPT = {
 interface Rejected {
   file: File;
 }
-
-// The drop zone is JS: these are the props this panel gives it.
-const Upload = UploadJs as unknown as ComponentType<{
-  multiple?: boolean;
-  hidePreview?: boolean;
-  showIllustration?: boolean;
-  showDropRejection?: boolean;
-  accept: Record<string, string[]>;
-  onDrop: (accepted: File[], rejected: Rejected[]) => void;
-  uploadIcon: ReactNode;
-  heading: string;
-  description: string[];
-  actionButton: ReactNode;
-  sx?: object;
-}>;
 
 // Upload transcript or file: transcripts become an import of their own; a
 // CSV or JSON of rows becomes a dataset, and the dataset panel takes over.
@@ -315,7 +299,8 @@ function TranscriptMode({
               </Stack>
             ))}
             <Box>
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {

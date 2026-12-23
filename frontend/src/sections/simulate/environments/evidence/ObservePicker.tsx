@@ -45,7 +45,7 @@ import {
 } from "src/api/simulate-environments/evidenceReview";
 import { useImportedEvidenceSources } from "src/api/simulate-environments/evidenceSources";
 import { observeHref } from "./evidence.constants";
-import DebouncedSearchField from "./DebouncedSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import PanelFooter from "./PanelFooter";
 import type {
   ObserveKind,

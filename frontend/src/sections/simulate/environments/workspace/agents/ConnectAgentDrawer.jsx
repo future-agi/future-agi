@@ -21,7 +21,7 @@ import {
   Typography,
 } from "@mui/material";
 import FormProvider from "src/components/hook-form";
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import { useAgentDetail, useAgentVersion } from "src/api/agents/agentDetail";
 import ContentSkeleton from "src/components/content-skeleton";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
@@ -41,7 +41,6 @@ import SyncVersionButton from "./SyncVersionButton";
 import { useConnectedAgentsInfinite } from "src/api/agents/connectedAgents";
 import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { useInView } from "src/hooks/use-in-view";
-import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import ConnectSection from "../../buildDrawer/ConnectSection";
 import {
@@ -91,7 +90,8 @@ const LIVE_CODE = new Set(["github", "upload"]);
 const LIVE_SOURCE = { github: "github", upload: "archive" };
 const liveFlowOf = (item, modality) => {
   if (
-    (item?.setup?.panel === "hosted" || item?.setup?.panel === "chat_endpoint") &&
+    (item?.setup?.panel === "hosted" ||
+      item?.setup?.panel === "chat_endpoint") &&
     LIVE_PLATFORMS[item.id]
   )
     return { kind: "platform", platform: LIVE_PLATFORMS[item.id] };
@@ -250,8 +250,7 @@ const LIST_MAX_HEIGHT = 440;
 function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   const word = TYPE_WORD[modality];
   const reduce = usePrefersReducedMotion();
-  const [query, setQuery] = useState("");
-  const search = useDebounce(query.trim(), 300);
+  const [search, setSearch] = useState("");
   const { data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } =
     useConnectedAgentsInfinite({
       pageSize: PAGE_SIZE,
@@ -342,12 +341,10 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
               ? "Or pick one you've connected"
               : `Or pick one you've connected · ${count}`}
           </Typography>
-          {(query || total > SEARCH_FROM) && (
-            <FormSearchField
-              size="small"
-              placeholder="Search"
-              searchQuery={query}
-              onChange={(event) => setQuery(event.target.value)}
+          {(search || total > SEARCH_FROM) && (
+            <DebouncedSearchField
+              label="Search"
+              onSearch={(text) => setSearch(text.trim())}
               sx={{ width: 180 }}
             />
           )}
@@ -460,8 +457,8 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
           </Box>
         ) : (
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {query
-              ? `No ${word} agent matches "${query.trim()}".`
+            {search
+              ? `No ${word} agent matches "${search}".`
               : `No ${word} agents are connected yet.`}
           </Typography>
         )}
@@ -852,7 +849,8 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                         severity="error"
                         sx={T12}
                         action={
-                          <Button variant="outlined"
+                          <Button
+                            variant="outlined"
                             size="small"
                             color="inherit"
                             onClick={() => fitQuery.retry()}

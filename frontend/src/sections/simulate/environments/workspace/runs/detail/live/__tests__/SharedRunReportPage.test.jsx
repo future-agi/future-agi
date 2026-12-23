@@ -230,7 +230,7 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
       { target: { value: "nonexistent-scenario" } },
     );
     expect(
-      screen.getByText(RUN_SHARE_COPY.report.trials.noMatchTitle),
+      await screen.findByText(RUN_SHARE_COPY.report.trials.noMatchTitle),
     ).toBeInTheDocument();
 
     await user.click(

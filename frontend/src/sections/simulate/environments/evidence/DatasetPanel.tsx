@@ -39,7 +39,7 @@ import type {
 import { useImportedDatasetRows } from "src/api/simulate-environments/evidenceSources";
 import type { ImportedSourcesResponse } from "src/api/simulate-environments/evidenceSources";
 import { focusRing } from "../buildDrawer/drawerStyles";
-import DebouncedSearchField from "./DebouncedSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import DraftSettings from "./DraftSettings";
 import PanelFooter from "./PanelFooter";
 import PanelHeader from "./PanelHeader";
@@ -655,7 +655,12 @@ function RowsPicker({
           <Alert
             severity="warning"
             action={
-              <Button variant="outlined" color="inherit" size="small" onClick={heldRead.retry}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={heldRead.retry}
+              >
                 {DATASET_COPY.retry}
               </Button>
             }

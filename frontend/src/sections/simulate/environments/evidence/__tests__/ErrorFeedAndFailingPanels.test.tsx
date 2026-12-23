@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { onlineManager } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { EVIDENCE_REQUEST_TIMEOUT_MS } from "src/api/simulate-environments/evidenceImports";
@@ -529,6 +530,9 @@ describe("FailingCasesPanel", () => {
       screen.getByPlaceholderText("Search by scenario or failed check…"),
       { target: { value: "nonexistent-filter" } },
     );
+    expect(
+      await screen.findByText("No failing cases match your search."),
+    ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "Continue with 1 failing case" }),
     );
@@ -544,6 +548,37 @@ describe("FailingCasesPanel", () => {
       }),
       undefined,
     );
+  });
+
+  it("selects only what the typed search matches when Select all is clicked right away", async () => {
+    const [refund] = FAILING_RESPONSE.cases;
+    serve(axios, {
+      [`GET ${FC_URL}`]: {
+        ...FAILING_RESPONSE,
+        cases: [
+          refund,
+          { ...refund, scenario_key: "late", scenario: "Late delivery" },
+        ],
+      },
+    });
+    renderWithQuery(
+      <FailingCasesPanel
+        env={ENV}
+        onCreated={vi.fn()}
+        onSelectSource={vi.fn()}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.type(
+      await screen.findByPlaceholderText("Search by scenario or failed check…"),
+      "late",
+    );
+    await user.click(screen.getByRole("button", { name: "Select all" }));
+    expect(
+      screen.getByRole("button", { name: "Continue with 1 failing case" }),
+    ).toBeEnabled();
   });
 
   it("forwards signal and timeout, clears skeleton on timeout, and recovers on Retry", async () => {

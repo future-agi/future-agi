@@ -370,6 +370,9 @@ export default function ChatCallDrawer({
         >
           <IconButton
             size="small"
+            aria-label={
+              hasVisualReplay ? "Copy trial id" : "Copy conversation id"
+            }
             onClick={() => navigator.clipboard?.writeText(task.id)}
           >
             <Iconify

@@ -15,14 +15,12 @@ import {
   Typography,
   useMediaQuery,
 } from "@mui/material";
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import Iconify from "src/components/iconify";
 import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
-import { useDebounce } from "src/hooks/use-debounce";
 import { MONO } from "../world/world.constants";
 import { OVERVIEW_COPY, startingTable } from "./overview.constants";
 
-const SEARCH_DEBOUNCE_MS = 300;
 // Cells are monospace and capped at this many characters, so a longer value is
 // exactly the one the ellipsis cuts.
 const CELL_CHARS = 40;
@@ -47,24 +45,20 @@ const fullText = (value) =>
     ? JSON.stringify(value, null, 2)
     : String(value);
 
-// Keystrokes stay in here: only the debounced query reaches the parent, so the
-// rows don't re-render on every key.
 export function DebouncedSearch({ label, onQuery, onStep }) {
-  const [search, setSearch] = useState("");
-  const query = useDebounce(search, SEARCH_DEBOUNCE_MS).trim().toLowerCase();
-  useEffect(() => onQuery(query), [query, onQuery]);
+  // A space typed after the words is the same query: the current match stays.
+  const asked = useRef("");
   return (
-    <FormSearchField
-      placeholder={label}
-      searchQuery={search}
-      onChange={(event) => setSearch(event.target.value)}
-      inputProps={{ "aria-label": label }}
-      sx={{ flex: 1, maxWidth: 280 }}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        onStep(event.shiftKey ? -1 : 1);
+    <DebouncedSearchField
+      label={label}
+      onSearch={(text) => {
+        const query = text.trim().toLowerCase();
+        if (query === asked.current) return;
+        asked.current = query;
+        onQuery(query);
       }}
+      onEnter={(event) => onStep(event.shiftKey ? -1 : 1)}
+      sx={{ flex: 1, maxWidth: 280 }}
     />
   );
 }
