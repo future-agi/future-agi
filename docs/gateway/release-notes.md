@@ -317,10 +317,12 @@ Embeddings traffic now counts against the organization's limits.
   what was spent before.
 - A slow answer is used, and a read that fails is tried again, with longer
   waits, while the organization has a budget. Until one succeeds, calls are
-  not refused for spend that the gateway did not record itself.
+  not refused for spend that the gateway did not record itself. A control
+  plane that is older than this release is asked only once per change.
 - Without Redis, a budget that is changed to a longer period also counts the
   earlier spend of that period.
-- Budgets for teams and tags still start from zero.
+- Budgets for teams and tags still start from zero, and so does a key budget
+  that names the key by its ID or prefix instead of its name.
 
 Proof: `TestOrgReseedAsksForTheChangedOrgOnly`, `TestOrgReseedUsesASlowAnswer`,
 `TestOrgReseedRetriesOnlyThePeriodThatFailed`,
@@ -329,7 +331,8 @@ Proof: `TestOrgReseedAsksForTheChangedOrgOnly`, `TestOrgReseedUsesASlowAnswer`,
 `TestOrgReseedFallsBackOnceForAControlPlaneWithoutOrgID`.
 
 **Who notices:** an organization that sets a budget below what it already spent
-this period: its calls are now refused within seconds. **What to do:** nothing.
+this period: its calls are now refused once the spend is read, normally within
+seconds. **What to do:** nothing.
 
 ### Model Hub provider and BYOK keys are encrypted at rest by default
 
