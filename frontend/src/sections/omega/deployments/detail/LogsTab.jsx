@@ -62,8 +62,8 @@ export default function LogsTab({ deployment }) {
   const [source, setSource] = useState(
     deployment.liveRevision ? "runtime" : "build",
   );
-  const latest =
-    deployment.operation?.revision ?? deployment.revisions[0]?.revision;
+  const revisions = deployment.revisions || [];
+  const latest = deployment.operation?.revision ?? revisions[0]?.revision;
   const [revision, setRevision] = useState(latest);
   const [timeRange, setTimeRange] = useState("all");
   const [severity, setSeverity] = useState("all");
@@ -127,7 +127,7 @@ export default function LogsTab({ deployment }) {
             }}
             sx={{ minWidth: 150 }}
           >
-            {deployment.revisions.map((r) => (
+            {revisions.map((r) => (
               <MenuItem key={r.revision} value={r.revision}>
                 Revision {r.revision}
               </MenuItem>

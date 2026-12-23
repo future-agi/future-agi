@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,11 +29,12 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 
 const at = () => `/dashboard/deployments/${ID}`;
 
-function TestPanel(props) {
-  const { deployment } = props;
+function TestPanel({ deployment }) {
   const run = useTestRun(deployment.id, deployment.test);
   return <TestAgentPanel deployment={deployment} run={run} />;
 }
+
+TestPanel.propTypes = { deployment: PropTypes.object.isRequired };
 
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
