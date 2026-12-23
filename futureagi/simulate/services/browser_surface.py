@@ -2427,6 +2427,8 @@ def _resolve_materialized_scenario_corpus_episode(
         if ev_kind != "checkpoint" or not isinstance(ev.get("passed"), bool):
             continue
         ev_name = _non_empty_text(ev.get("name"))
+        if ev_name and ev_name.strip().lower() == "subject":
+            continue
         if first_checkpoint_passed is None:
             first_checkpoint_passed = ev["passed"]
         if first_checkpoint_name is None and ev_name:
@@ -2455,7 +2457,7 @@ def _resolve_materialized_scenario_corpus_episode(
             episode["passed"] = True
         elif outcome in {"failed", "fail", "error"}:
             episode["passed"] = False
-        elif first_checkpoint_passed is not None:
+        elif metric_verifier_id is None and first_checkpoint_passed is not None:
             episode["passed"] = first_checkpoint_passed
 
     return episode

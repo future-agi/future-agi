@@ -404,6 +404,19 @@ def _documents(
             "design_documents_duplicate_name",
             f"documents share a name: {', '.join(repeated)}; rename one and upload it again",
         )
+    if allow_duplicate_names:
+        media_names = [
+            one.name
+            for one in documents
+            if str(one.content_type or "").startswith(("audio/", "image/"))
+        ]
+        if repeated_media := sorted(
+            {name for name in media_names if media_names.count(name) > 1}
+        ):
+            raise _error(
+                "design_documents_duplicate_name",
+                f"media documents share a name: {', '.join(repeated_media)}; rename one and upload it again",
+            )
     if sum(one.size for one in documents) > DESIGN_DOCUMENTS_MAX_BYTES:
         raise _error(
             "design_invalid", "a design's documents may total at most 200 MiB", 413
@@ -622,7 +635,12 @@ def design_payload(
     return cast(dict[str, Any], json.loads(json.dumps(payload, default=str)))
 
 
-def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
+def continued_payload(
+    organization,
+    job: HostedHarnessJob,
+    *,
+    document_ids: list[Any] | None = None,
+) -> dict[str, Any]:
     """A new design that resumes `job` from its last checkpoint, with the same request."""
     design = design_of(job)
     if design is None or job.organization_id != organization.id:
@@ -642,6 +660,41 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
             "design_not_continuable", "this design has no saved checkpoint", 409
         )
     template = design.get("template")
+    existing_docs = list(design.get("documents") or [])
+    new_docs: list[dict[str, Any]] = []
+    if document_ids:
+        existing_ids = {str(one.get("id")) for one in existing_docs if one.get("id")}
+        existing_names = {
+            str(one.get("name")) for one in existing_docs if one.get("name")
+        }
+        existing_bytes = sum(int(one.get("size") or 0) for one in existing_docs)
+        added_ids = [str(one) for one in document_ids if str(one) not in existing_ids]
+        if added_ids:
+            loaded = _documents(
+                organization, added_ids, workspace_id=job.workspace_id
+            )
+            if len(existing_docs) + len(loaded) > DESIGN_DOCUMENTS_MAX:
+                raise _error(
+                    "design_invalid",
+                    f"a design takes at most {DESIGN_DOCUMENTS_MAX} documents",
+                )
+            if repeated := sorted(
+                {one.name for one in loaded if one.name in existing_names}
+            ):
+                raise _error(
+                    "design_documents_duplicate_name",
+                    f"documents share a name: {', '.join(repeated)}; rename one and upload it again",
+                )
+            if (
+                existing_bytes + sum(one.size for one in loaded)
+                > DESIGN_DOCUMENTS_MAX_BYTES
+            ):
+                raise _error(
+                    "design_invalid",
+                    "a design's documents may total at most 200 MiB",
+                    413,
+                )
+            new_docs = [serialize_document(one) for one in loaded]
     payload = design_payload(
         organization,
         name=str((job.payload.get("metadata") or {}).get("name") or design["name"]),
@@ -657,7 +710,7 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         workspace_id=job.workspace_id,
         resume_from=job,
     )
-    payload["metadata"]["design"]["documents"] = design.get("documents") or []
+    payload["metadata"]["design"]["documents"] = existing_docs + new_docs
     if design.get("personal_data_mode"):
         payload["metadata"]["design"]["personal_data_mode"] = design[
             "personal_data_mode"

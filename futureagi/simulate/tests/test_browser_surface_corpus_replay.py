@@ -551,3 +551,43 @@ def test_materialized_scenario_verifier_and_passed_precedence_not_hijacked_by_su
     ce3 = ev3["corpus_episode"]
     assert ce3["verifier_id"] == "only_check"
     assert ce3["passed"] is True
+
+    # 4. P2-28: When a verifier metric exists and outcome is absent, an unrelated sub-goal
+    #    or `subject` checkpoint must NEVER set `passed`.
+    metric_with_unrelated_checkpoint = SimpleNamespace(
+        _state=object(),
+        id=uuid4(),
+        hosted_harness_execution=SimpleNamespace(job_id=job.id),
+        call_metadata={
+            "harness_scenario_key": "test.invoice.42",
+            "harness_evaluations": [
+                {"kind": "checkpoint", "name": "subject", "passed": True},
+                {"kind": "checkpoint", "name": "sub_goal_format", "passed": True},
+                {"kind": "metric", "name": "ocr_cer_score", "score": 0.2},
+            ],
+        },
+    )
+    ev4 = build_visual_evidence(metric_with_unrelated_checkpoint)
+    assert ev4 is not None
+    ce4 = ev4["corpus_episode"]
+    assert ce4["verifier_id"] == "ocr_cer"
+    assert ce4["score"] == pytest.approx(0.2)
+    assert ce4.get("passed") is None
+
+    # 5. P2-28: `subject` checkpoint is skipped even when no verifier metric is present.
+    subject_only_call = SimpleNamespace(
+        _state=object(),
+        id=uuid4(),
+        hosted_harness_execution=SimpleNamespace(job_id=job.id),
+        call_metadata={
+            "harness_scenario_key": "test.invoice.42",
+            "harness_evaluations": [
+                {"kind": "checkpoint", "name": "subject", "passed": True},
+            ],
+        },
+    )
+    ev5 = build_visual_evidence(subject_only_call)
+    assert ev5 is not None
+    ce5 = ev5["corpus_episode"]
+    assert ce5.get("verifier_id") is None
+    assert ce5.get("passed") is None

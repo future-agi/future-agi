@@ -722,3 +722,68 @@ class TestHostedAgentAttachInPlace:
         assert replay.status_code == 201, replay.content
         assert replay.json() == body
         assert _environments(organization) == before + 1
+
+    def test_p1_12_refuses_voice_and_undecided_targets_for_hosted_agent_in_place(
+        self, auth_client, organization, workspace, suite
+    ):
+        from simulate.models import AgentDefinition
+
+        voice_built = _built(organization, suite, modality="voice", key="voice-onto")
+        voice_built.workspace = workspace
+        voice_built.save(update_fields=["workspace"])
+        defs_before = AgentDefinition.no_workspace_objects.filter(
+            organization=organization
+        ).count()
+
+        refused_voice = self._post(
+            auth_client,
+            key="attach-voice-1",
+            environment_id=str(voice_built.id),
+            suite_id=str(suite.id),
+        )
+        assert refused_voice.status_code == 409, refused_voice.content
+        assert refused_voice.json()["error"] == "agent_type_mismatch"
+        assert (
+            AgentDefinition.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == defs_before
+        )
+
+        undecided_built = _built(
+            organization, suite, modality=None, key="undecided-onto"
+        )
+        undecided_built.workspace = workspace
+        undecided_built.save(update_fields=["workspace"])
+        refused_undecided = self._post(
+            auth_client,
+            key="attach-undecided-1",
+            environment_id=str(undecided_built.id),
+            suite_id=str(suite.id),
+        )
+        assert refused_undecided.status_code == 409, refused_undecided.content
+        assert refused_undecided.json()["error"] == "agent_type_undecided"
+
+    def test_p2_26_hosted_agent_idempotency_is_cleared_by_later_agent_connect(
+        self, auth_client, organization, workspace, suite
+    ):
+        built = _built(organization, suite, modality="chat", key="clear-idemp")
+        built.workspace = workspace
+        built.save(update_fields=["workspace"])
+
+        first = self._post(
+            auth_client,
+            key="k1",
+            environment_id=str(built.id),
+            suite_id=str(suite.id),
+        )
+        assert first.status_code == 201, first.content
+        built.refresh_from_db()
+        assert (
+            built.payload["metadata"]["hosted_agent_idempotency"]["key"] == "hosted-k1"
+        )
+
+        # Connecting a different agent onto the same environment must clear hosted_agent_idempotency.
+        _connect(organization, workspace, suite, built, _version(organization), "agent_other")
+        built.refresh_from_db()
+        assert "hosted_agent_idempotency" not in built.payload["metadata"]

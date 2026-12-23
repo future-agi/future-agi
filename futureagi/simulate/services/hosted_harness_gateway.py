@@ -200,7 +200,11 @@ from simulate.services.hosted_sandbox import (
     renew_active_sandbox_lease,
 )
 from simulate.services.hosted_sandbox.base import SandboxProviderRetryableError
-from simulate.services.hosted_sandbox.e2b import import_oci_image_template
+from simulate.services.hosted_sandbox.e2b import (
+    configured_e2b_lease_ttl,
+    get_sandbox_lease_expiry,
+    import_oci_image_template,
+)
 from simulate.services.hosted_sandbox.guest_files import (
     AUTHORING_ARCHIVE_MAX_BYTES,
     capped_file_head,
@@ -6862,7 +6866,15 @@ def _requires_strict_process_isolation(
         return False
 
     candidate_maps: list[Mapping[str, Any]] = [metadata]
-    for nested_key in ("design", "release", "suite", "run_manifest", "release_composition"):
+    for nested_key in (
+        "design",
+        "release",
+        "suite",
+        "run_manifest",
+        "release_composition",
+        "code_agent",
+        "adaptation",
+    ):
         nested = metadata.get(nested_key)
         if isinstance(nested, Mapping):
             candidate_maps.append(nested)
@@ -6872,23 +6884,115 @@ def _requires_strict_process_isolation(
                     item for item in suites if isinstance(item, Mapping)
                 )
 
-    for scope in candidate_maps:
+    def _scope_requires_isolation(scope: Mapping[str, Any]) -> bool:
         if (
             bool(scope.get("materialized_suite"))
+            or bool(scope.get("materialized"))
             or bool(scope.get("has_private_ground_truth"))
             or bool(scope.get("private_ground_truth"))
             or bool(scope.get("synthetic_modality"))
             or bool(scope.get("is_synthetic_modality"))
             or bool(scope.get("is_synthetic"))
+            or bool(scope.get("corpus"))
         ):
             return True
-        for modality_key in ("input_modality", "modality", "detected_input_modality"):
+        if str(scope.get("source") or "").strip().lower() == "public_benchmark":
+            return True
+        for modality_key in (
+            "input_modality",
+            "modality",
+            "detected_input_modality",
+            "channel",
+        ):
             raw_mod = scope.get(modality_key)
             if (
                 isinstance(raw_mod, str)
                 and raw_mod.strip().lower() in _SYNTHETIC_MODALITY_NAMES
             ):
                 return True
+        nested_meta = scope.get("metadata")
+        if isinstance(nested_meta, Mapping) and _scope_requires_isolation(nested_meta):
+            return True
+        return False
+
+    for scope in candidate_maps:
+        if _scope_requires_isolation(scope):
+            return True
+
+    # Derive strict isolation from real persisted release/environment/scenario rows so
+    # production runs never rely solely on ad-hoc metadata flags.
+    env_job = getattr(job, "environment", None)
+    if env_job is not None:
+        env_payload = getattr(env_job, "payload", None)
+        if isinstance(env_payload, Mapping):
+            env_meta = env_payload.get("metadata")
+            if isinstance(env_meta, Mapping):
+                if _scope_requires_isolation(env_meta):
+                    return True
+                env_design = env_meta.get("design")
+                if isinstance(env_design, Mapping) and _scope_requires_isolation(
+                    env_design
+                ):
+                    return True
+
+    suite_digests: set[str] = set()
+    for container_key in ("release_composition", "run_manifest", "adaptation"):
+        block = metadata.get(container_key)
+        if isinstance(block, Mapping):
+            suite_ref = block.get("suite")
+            if isinstance(suite_ref, Mapping):
+                digest = str(suite_ref.get("digest") or "").strip()
+                if digest:
+                    suite_digests.add(digest)
+
+    if suite_digests:
+        try:
+            from simulate.models import HarnessSuiteRelease
+
+            suite_rows = (
+                HarnessSuiteRelease.no_workspace_objects.filter(
+                    digest__in=suite_digests
+                )
+                .select_related("environment")
+                .only("splits", "manifest", "environment__manifest")
+            )
+            for suite_row in suite_rows:
+                if isinstance(suite_row.splits, Mapping) and suite_row.splits:
+                    return True
+                if isinstance(suite_row.manifest, Mapping) and _scope_requires_isolation(
+                    suite_row.manifest
+                ):
+                    return True
+                env_rel = getattr(suite_row, "environment", None)
+                env_manifest = getattr(env_rel, "manifest", None)
+                if isinstance(env_manifest, Mapping) and _scope_requires_isolation(
+                    env_manifest
+                ):
+                    return True
+        except Exception:  # noqa: BLE001 - unit tests with non-DB stubs fall through
+            pass
+
+    if isinstance(job, HostedHarnessJob) and getattr(job, "pk", None):
+        try:
+            from django.db.models import Q
+
+            from simulate.models import HostedHarnessScenario
+
+            job_ids = [job.pk]
+            env_id = getattr(job, "environment_id", None)
+            if env_id:
+                job_ids.append(env_id)
+            if (
+                HostedHarnessScenario.no_workspace_objects.filter(
+                    job_id__in=job_ids,
+                    deleted=False,
+                )
+                .filter(Q(ground_truth_digest__gt="") | Q(media_kind__gt=""))
+                .exists()
+            ):
+                return True
+        except Exception:  # noqa: BLE001 - non-DB test stubs
+            pass
 
     return False
 
@@ -6937,36 +7041,96 @@ def _destroy_container_agent_sandbox(provider: Any, sandbox: Any) -> None:
         )
 
 
-def _record_container_agent_companion(attempt_id: Any, sandbox_id: str) -> None:
-    if not attempt_id or not sandbox_id:
+def _record_container_agent_companion(attempt_or_id: Any, sandbox_id: str) -> None:
+    attempt_id = getattr(attempt_or_id, "id", attempt_or_id)
+    cleaned_sandbox_id = str(sandbox_id or "").strip()
+    if not attempt_id or not cleaned_sandbox_id:
         return
+    try:
+        attempt_obj = (
+            attempt_or_id
+            if isinstance(attempt_or_id, HostedHarnessAttempt)
+            else HostedHarnessAttempt.no_workspace_objects.filter(pk=attempt_id).first()
+        )
+        if attempt_obj is not None:
+            runtime_meta = (
+                dict(attempt_obj.sandbox_runtime)
+                if isinstance(attempt_obj.sandbox_runtime, Mapping)
+                else {}
+            )
+            runtime_meta["container_agent_sandbox_id"] = cleaned_sandbox_id
+            attempt_obj.sandbox_runtime = runtime_meta
+            HostedHarnessAttempt.no_workspace_objects.filter(pk=attempt_obj.pk).update(
+                sandbox_runtime=runtime_meta,
+                updated_at=timezone.now(),
+            )
+    except Exception:  # noqa: BLE001 - best-effort durable companion record
+        logger.warning(
+            "container_agent_companion_db_write_failed attempt=%s sandbox_id=%s",
+            attempt_id,
+            cleaned_sandbox_id,
+            exc_info=True,
+        )
     try:
         cache.set(
             f"{_CONTAINER_AGENT_COMPANION_CACHE_PREFIX}{attempt_id}",
-            str(sandbox_id),
+            cleaned_sandbox_id,
             timeout=_CONTAINER_AGENT_COMPANION_TTL_SECONDS,
         )
-    except Exception:  # noqa: BLE001 - companion tracking is fail-open
-        return
+    except Exception:  # noqa: BLE001 - companion cache tracking is fail-open
+        logger.warning(
+            "container_agent_companion_cache_write_failed attempt=%s sandbox_id=%s",
+            attempt_id,
+            cleaned_sandbox_id,
+            exc_info=True,
+        )
 
 
-def _cleanup_container_agent_companion(provider: Any, attempt_id: Any) -> None:
+def _get_container_agent_companion_ref(attempt_or_id: Any) -> str | None:
+    attempt_id = getattr(attempt_or_id, "id", attempt_or_id)
+    if not attempt_id:
+        return None
+    runtime_meta = getattr(attempt_or_id, "sandbox_runtime", None)
+    if isinstance(runtime_meta, Mapping):
+        ref = str(runtime_meta.get("container_agent_sandbox_id") or "").strip()
+        if ref:
+            return ref
+    try:
+        db_runtime = (
+            HostedHarnessAttempt.no_workspace_objects.filter(pk=attempt_id)
+            .values_list("sandbox_runtime", flat=True)
+            .first()
+        )
+        if isinstance(db_runtime, Mapping):
+            ref = str(db_runtime.get("container_agent_sandbox_id") or "").strip()
+            if ref:
+                return ref
+    except Exception:  # noqa: BLE001 - fall back to cache when DB unavailable
+        pass
+    try:
+        cached = cache.get(f"{_CONTAINER_AGENT_COMPANION_CACHE_PREFIX}{attempt_id}")
+    except Exception:  # noqa: BLE001
+        cached = None
+    if isinstance(cached, str) and cached.strip():
+        return cached.strip()
+    return None
+
+
+def _cleanup_container_agent_companion(provider: Any, attempt_or_id: Any) -> None:
+    attempt_id = getattr(attempt_or_id, "id", attempt_or_id)
     if not attempt_id:
         return
+    companion_ref = _get_container_agent_companion_ref(attempt_or_id)
     cache_key = f"{_CONTAINER_AGENT_COMPANION_CACHE_PREFIX}{attempt_id}"
-    try:
-        companion_ref = cache.get(cache_key)
-    except Exception:  # noqa: BLE001
-        companion_ref = None
-    if not isinstance(companion_ref, str) or not companion_ref.strip():
-        return
     try:
         cache.delete(cache_key)
     except Exception:  # noqa: BLE001
         pass
+    if not companion_ref:
+        return
     try:
         companion_sandbox = provider.get(
-            companion_ref.strip(),
+            companion_ref,
             request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
         )
     except SandboxNotFoundError:
@@ -6983,9 +7147,36 @@ def _cleanup_container_agent_companion(provider: Any, attempt_id: Any) -> None:
 
 
 def _extract_container_agent_launch_config(
-    payload: Mapping[str, Any],
+    job_or_payload: Any,
+    *,
+    organization_id: Any = None,
+    workspace_id: Any = None,
 ) -> tuple[str, dict[str, Any], Mapping[str, str] | None] | None:
-    """Return ``(image_digest_ref, agent_contract, registry_creds)`` for agent container jobs."""
+    """Return ``(image_digest_ref, agent_contract, None)`` for verified agent container jobs.
+
+    Security (P0-1 / P1-17):
+    - Container-agent launch config is derived ONLY from a tenant-scoped
+      ``HarnessImageWorldInspection`` database row referenced by
+      ``metadata.design.container_image.inspection_id``.
+    - Arbitrary client-supplied ``metadata.container_image`` / ``source`` refs and
+      ``metadata.container_image_registry_auth`` credentials are NEVER read or trusted.
+    - Re-validates ``validate_pinned_image_ref`` and ``_assert_registry_host_public`` on
+      the DB-persisted pinned digest before launching Sandbox B.
+    """
+    payload = getattr(job_or_payload, "payload", None)
+    if not isinstance(payload, Mapping):
+        payload = job_or_payload if isinstance(job_or_payload, Mapping) else {}
+    resolved_org_id = (
+        organization_id
+        if organization_id is not None
+        else getattr(job_or_payload, "organization_id", None)
+    )
+    resolved_ws_id = (
+        workspace_id
+        if workspace_id is not None
+        else getattr(job_or_payload, "workspace_id", None)
+    )
+
     metadata = payload.get("metadata")
     if not isinstance(metadata, Mapping):
         return None
@@ -6999,22 +7190,90 @@ def _extract_container_agent_launch_config(
         and isinstance(design_meta.get("container_image"), Mapping)
         else {}
     )
-    top_ci = (
-        metadata.get("container_image")
-        if isinstance(metadata.get("container_image"), Mapping)
-        else {}
+    raw_inspection_id = design_ci.get("inspection_id")
+    try:
+        inspection_uuid = uuid.UUID(str(raw_inspection_id or "").strip())
+    except (TypeError, ValueError):
+        raise HostedHarnessError(
+            "container_agent_inspection_missing",
+            "Container agent job is missing a valid container image inspection reference.",
+            status_code=422,
+        ) from None
+
+    if resolved_org_id is None:
+        raise HostedHarnessError(
+            "container_agent_inspection_missing",
+            "Container agent job is missing organization scope for image verification.",
+            status_code=422,
+        )
+
+    from simulate.models import HarnessImageWorldInspection
+    from simulate.selectors.agent_environments import in_scope
+    from simulate.services.harness_image_worlds import (
+        SUPPORTED_AGENT_CONTRACT_PROTOCOLS,
+        TRUSTED_PROBE_SOURCES,
+        _all_reviews_approved,
+        _assert_registry_host_public,
+        _inspection_used_registry_auth,
+        _select_top_contract_candidate,
+        extract_agent_contract_candidates,
+        extract_inspection_purpose,
+        extract_selected_agent_contract,
+        validate_pinned_image_ref,
     )
-    source = (
-        payload.get("source") if isinstance(payload.get("source"), Mapping) else {}
+
+    inspection_qs = HarnessImageWorldInspection.no_workspace_objects.filter(
+        id=inspection_uuid,
+        organization_id=resolved_org_id,
+        deleted=False,
+    )
+    if resolved_ws_id is not None:
+        inspection_qs = inspection_qs.filter(in_scope(resolved_ws_id))
+    else:
+        inspection_qs = inspection_qs.filter(workspace_id__isnull=True)
+    inspection = inspection_qs.first()
+    if inspection is None:
+        raise HostedHarnessError(
+            "container_agent_inspection_not_found",
+            "Verified container image inspection not found for this organization and workspace.",
+            status_code=404,
+        )
+    if extract_inspection_purpose(inspection) != "agent":
+        raise HostedHarnessError(
+            "container_agent_purpose_mismatch",
+            "Container image inspection is not configured for agent execution.",
+            status_code=422,
+        )
+    if inspection.probe_source not in TRUSTED_PROBE_SOURCES:
+        raise HostedHarnessError(
+            "fixture_build_refused",
+            "Fixture container image inspections cannot launch isolated agent sandboxes.",
+            status_code=409,
+        )
+    if not _all_reviews_approved(inspection):
+        raise HostedHarnessError(
+            "review_incomplete",
+            "Container image inspection must be reviewed before launching an agent sandbox.",
+            status_code=409,
+        )
+    if _inspection_used_registry_auth(inspection):
+        raise HostedHarnessError(
+            "private_registry_agent_unsupported",
+            "Private-registry container images requiring registry authentication are not supported in agent mode.",
+            status_code=422,
+        )
+
+    alk_meta = (
+        inspection.alk_inspection
+        if isinstance(inspection.alk_inspection, Mapping)
+        else {}
     )
     image_digest_ref = ""
     for candidate in (
-        design_ci.get("resolved_image_digest"),
-        design_ci.get("image_ref"),
-        top_ci.get("resolved_image_digest"),
-        top_ci.get("image_ref"),
-        source.get("image_digest_ref"),
-        source.get("image_ref"),
+        alk_meta.get("resolved_image_digest"),
+        inspection.resolved_image_digest,
+        alk_meta.get("image_ref"),
+        inspection.image_ref,
     ):
         if isinstance(candidate, str) and candidate.strip():
             image_digest_ref = candidate.strip()
@@ -7022,15 +7281,35 @@ def _extract_container_agent_launch_config(
     if not image_digest_ref:
         raise HostedHarnessError(
             "container_agent_image_missing",
-            "Container agent job is missing its pinned image reference.",
+            "Container agent inspection is missing its pinned image reference.",
             status_code=422,
         )
 
-    raw_contract = metadata.get("agent_contract")
-    agent_contract = dict(raw_contract) if isinstance(raw_contract, Mapping) else {}
-    raw_creds = metadata.get("container_image_registry_auth")
-    registry_creds = raw_creds if isinstance(raw_creds, Mapping) else None
-    return image_digest_ref, agent_contract, registry_creds
+    image_digest_ref = validate_pinned_image_ref(image_digest_ref, allow_tag=False)
+    _assert_registry_host_public(image_digest_ref)
+
+    selected_contract = extract_selected_agent_contract(inspection)
+    if (
+        selected_contract is not None
+        and selected_contract.get("protocol") not in SUPPORTED_AGENT_CONTRACT_PROTOCOLS
+    ):
+        selected_contract = None
+    if selected_contract is None:
+        selected_contract = _select_top_contract_candidate(
+            extract_agent_contract_candidates(inspection),
+            supported_only=True,
+        )
+    if selected_contract is None:
+        raise HostedHarnessError(
+            "agent_contract_unsupported",
+            (
+                "Container agent inspection does not have a supported HTTP agent contract; "
+                f"expected one of: {', '.join(SUPPORTED_AGENT_CONTRACT_PROTOCOLS)}."
+            ),
+            status_code=422,
+        )
+
+    return image_digest_ref, dict(selected_contract), None
 
 
 @contextmanager
@@ -7047,6 +7326,7 @@ def provision_container_agent_sandbox(
     cpu_count: int = 2,
     memory_mb: int = 2048,
     destroy_on_exit: bool = True,
+    organization_id: Any = None,
 ) -> Iterator[ContainerAgentConnection]:
     """Orchestrate Sandbox B (isolated customer OCI agent) ahead of controller Sandbox A.
 
@@ -7123,6 +7403,7 @@ def provision_container_agent_sandbox(
         cpu_count=cpu_count,
         memory_mb=memory_mb,
         api_key=getattr(provider, "api_key", None),
+        organization_id=organization_id,
     )
 
     sandbox_b, raw_agent_host, raw_traffic_token = create_agent_sandbox(
@@ -9435,7 +9716,7 @@ class HostedHarnessGateway:
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
             container_agent_conn: ContainerAgentConnection | None = None
-            container_agent_cfg = _extract_container_agent_launch_config(payload)
+            container_agent_cfg = _extract_container_agent_launch_config(job)
             if container_agent_cfg is not None:
                 (
                     agent_image_digest_ref,
@@ -9458,6 +9739,7 @@ class HostedHarnessGateway:
                     registry_creds=agent_registry_creds,
                     lease_ttl=ttl_seconds,
                     destroy_on_exit=False,
+                    organization_id=getattr(job, "organization_id", None),
                 ) as provisioned_agent_conn:
                     container_agent_conn = provisioned_agent_conn
                 if container_agent_stack is not None:
@@ -10662,7 +10944,7 @@ class HostedHarnessGateway:
             def _handoff_container_agent() -> None:
                 if container_agent_conn is not None:
                     _record_container_agent_companion(
-                        attempt.id, str(container_agent_conn.sandbox.id)
+                        attempt, str(container_agent_conn.sandbox.id)
                     )
                     if container_agent_stack is not None:
                         container_agent_stack.pop_all()
@@ -12421,6 +12703,7 @@ class HostedHarnessGateway:
             question_renewed = self._sync_build_questions(attempt, sandbox)
             if not question_renewed:
                 renew_active_sandbox_lease(self.client, sandbox)
+            self._renew_container_agent_companion_lease(attempt)
         final = command.exit_code is not None
         diagnostics_throttled = bool(
             not final
@@ -12463,6 +12746,52 @@ class HostedHarnessGateway:
                 observation["process_logs"],
             )
         return observation
+
+    def _renew_container_agent_companion_lease(
+        self, attempt: HostedHarnessAttempt
+    ) -> bool:
+        """Renew companion Sandbox B's lease alongside Sandbox A during active polls."""
+        companion_ref = _get_container_agent_companion_ref(attempt)
+        if not companion_ref:
+            return False
+        if not getattr(self.client, "supports_lease_renewal", True):
+            return False
+        if not callable(getattr(self.client, "renew_ttl", None)):
+            return False
+        lease_ttl = configured_e2b_lease_ttl()
+        margin = max(1, lease_ttl // 2)
+        known_expiry = get_sandbox_lease_expiry(companion_ref)
+        if known_expiry is not None:
+            now = timezone.now()
+            remaining = (known_expiry - now).total_seconds()
+            if remaining >= lease_ttl or remaining > margin:
+                return False
+        try:
+            companion_sandbox = self.client.get(
+                companion_ref,
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+        except SandboxNotFoundError:
+            logger.warning(
+                "container_agent_companion_missing_during_renewal attempt=%s provider_ref=%s",
+                attempt.id,
+                companion_ref,
+            )
+            return False
+        except Exception:  # noqa: BLE001 - transient companion lookup must not fail poll
+            logger.warning(
+                "container_agent_companion_renewal_lookup_failed attempt=%s provider_ref=%s",
+                attempt.id,
+                companion_ref,
+                exc_info=True,
+            )
+            return False
+        return renew_active_sandbox_lease(
+            self.client,
+            companion_sandbox,
+            ttl_seconds=lease_ttl,
+            sandbox_lease_expires_at=known_expiry,
+        )
 
     def _sync_build_questions(
         self, attempt: HostedHarnessAttempt, sandbox: Any
@@ -16068,7 +16397,7 @@ class HostedHarnessGateway:
                     absent = True
         if after_provider_cleanup is not None:
             after_provider_cleanup()
-        _cleanup_container_agent_companion(self.client, attempt.id)
+        _cleanup_container_agent_companion(self.client, attempt)
         _revoke_sandbox_credentials(f"job-{attempt.job_id}")
         job = record_cleanup(
             attempt.id,

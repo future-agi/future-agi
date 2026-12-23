@@ -238,3 +238,105 @@ def test_design_launch_media_only_without_receipt_stages_all_documents_and_keeps
     members = _tar_members(uploads[harness_designs.DOCUMENTS_ARCHIVE])
     assert list(members.keys()) == ["invoice_only.png"]
     assert members["invoice_only.png"] == _MINIMAL_PNG
+
+
+@pytest.mark.django_db
+def test_p1_13_continued_payload_persists_and_stages_additional_document_ids(
+    organization, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from simulate.models import HostedHarnessConversation
+    from simulate.serializers.harness_release import (
+        HarnessDesignContinueRequestSerializer,
+    )
+
+    _stub_private_storage(monkeypatch)
+    first_png = harness_designs.store_design_document(
+        organization, None, None, name="first_sample.png", body=_MINIMAL_PNG
+    )
+    second_png = harness_designs.store_design_document(
+        organization, None, None, name="second_sample.png", body=_MINIMAL_PNG
+    )
+
+    # Serializer accepts optional document_ids cleanly.
+    ser = HarnessDesignContinueRequestSerializer(
+        data={
+            "idempotency_key": "continue-with-docs-1",
+            "document_ids": [str(second_png.id)],
+        }
+    )
+    assert ser.is_valid(), ser.errors
+    assert ser.validated_data["document_ids"] == [second_png.id]
+
+    payload = harness_designs.design_payload(
+        organization,
+        name="Synthetic OCR Continue",
+        requirements="Match sample invoice layouts.",
+        modality="ocr_document",
+        document_ids=[str(first_png.id)],
+        personal_data_mode="none",
+    )
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"continue-doc-{uuid4().hex[:8]}",
+    )
+    job.state = HostedHarnessJob.State.FAILED
+    job.failure = {"code": "design_waiting"}
+    job.save(update_fields=["state", "failure"])
+    HostedHarnessConversation.no_workspace_objects.update_or_create(
+        job=job,
+        defaults={
+            "organization": organization,
+            "latest_workspace_object_key": "checkpoints/design-1.tar.gz",
+        },
+    )
+
+    next_payload = harness_designs.continued_payload(
+        organization,
+        job,
+        document_ids=[str(second_png.id)],
+    )
+    doc_names = [d["name"] for d in next_payload["metadata"]["design"]["documents"]]
+    assert doc_names == ["first_sample.png", "second_sample.png"]
+
+    empty_checkpoint = io.BytesIO()
+    with tarfile.open(fileobj=empty_checkpoint, mode="w:gz"):
+        pass
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_conversation.load_workspace_archive",
+        lambda _conv: empty_checkpoint.getvalue(),
+    )
+    next_job = HostedHarnessJob(organization=organization, payload=next_payload)
+    launch = harness_designs.design_launch_for(next_job)
+    assert launch is not None
+    uploads = dict(launch.uploads)
+    members = _tar_members(uploads[harness_designs.DOCUMENTS_ARCHIVE])
+    assert sorted(members.keys()) == ["first_sample.png", "second_sample.png"]
+
+
+@pytest.mark.django_db
+def test_p2_32_duplicate_media_names_with_source_selection_rejected_at_create(
+    organization, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    _stub_private_storage(monkeypatch)
+    img1 = harness_designs.store_design_document(
+        organization, None, None, name="dup_invoice.png", body=_MINIMAL_PNG
+    )
+    img2 = harness_designs.store_design_document(
+        organization, None, None, name="dup_invoice.png", body=_MINIMAL_PNG
+    )
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_designs.design_payload(
+            organization,
+            name="Dup Media Design",
+            requirements="Extract fields.",
+            modality="ocr_document",
+            source_selection={
+                "document_ids": [str(img1.id), str(img2.id)],
+                "document_purposes": {},
+                "knowledge_base": [],
+            },
+        )
+    assert exc_info.value.code == "design_documents_duplicate_name"

@@ -148,7 +148,11 @@ function findBenchmarkWorld(worlds, release) {
 
 // Mounted only while the benchmark drawer is open so releases are fetched lazily
 // and OverviewPanel stays safe for non-benchmark callers without a QueryClient.
-function BenchmarkUseAgentDrawerBody({ release, onBusyChange }) {
+function BenchmarkUseAgentDrawerBody({
+  release,
+  environmentId = null,
+  onBusyChange,
+}) {
   const { worlds, isLoading, error, refetch } = useReadyEnvironments({
     enabled: true,
   });
@@ -208,12 +212,14 @@ function BenchmarkUseAgentDrawerBody({ release, onBusyChange }) {
     <ReadyEnvironmentPanel
       key={`${world.id}:${world.suite?.id || ""}:start`}
       item={worldItem(world, "start")}
+      environmentId={environmentId}
       onBusyChange={onBusyChange}
     />
   );
 }
 BenchmarkUseAgentDrawerBody.propTypes = {
   release: PropTypes.object.isRequired,
+  environmentId: PropTypes.string,
   onBusyChange: PropTypes.func,
 };
 
@@ -853,6 +859,7 @@ export default function OverviewPanel({
               {useAgentShown && (
                 <BenchmarkUseAgentDrawerBody
                   release={benchmarkRelease}
+                  environmentId={env?.fromDesign ? env.id : null}
                   onBusyChange={setUseAgentBusy}
                 />
               )}

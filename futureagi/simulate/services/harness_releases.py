@@ -1723,7 +1723,7 @@ def create_composition(
 # What a composition writes onto the environment it is connected to, at the top of its payload
 # and in its metadata; an earlier agent's is replaced, never kept.
 _COMPOSED_FIELDS = ("agent", "source", "runtime", "artifacts", "scenario_count")
-_COMPOSED_METADATA = ("release_composition", CODE_AGENT)
+_COMPOSED_METADATA = ("release_composition", CODE_AGENT, "hosted_agent_idempotency")
 
 
 def _compose_onto(
@@ -2008,6 +2008,7 @@ def create_hosted_agent_composition(
                     409,
                 )
             return target_row
+        _check_hosted_agent_target_type(target_row)
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
     _refuse_corpus_composition(suite)
@@ -2696,20 +2697,52 @@ def connect_target(
     return suite
 
 
-def _check_target_type(target: HostedHarnessJob, agent_version: AgentVersion) -> None:
-    """A Build from scratch environment takes agents of its type, and none until it is decided."""
-    from simulate.constants.harness_environment import AGENT_TYPE_CHAT
-    from simulate.models.agent_definition import AgentTypeChoices
+def _target_modality(target: HostedHarnessJob) -> str | None:
+    """Return the decided modality for a Build-from-scratch target, including synthetic modalities."""
     from simulate.services.harness_environment import agent_type
 
-    decided = agent_type(target)
+    design = ((target.payload or {}).get("metadata") or {}).get("design")
+    if isinstance(design, Mapping):
+        raw = str(design.get("modality") or "").strip().lower()
+        if raw in SYNTHETIC_MODALITIES:
+            return raw
+    return agent_type(target)
+
+
+def _check_hosted_agent_target_type(target: HostedHarnessJob) -> None:
+    """Enforce modality compatibility for attaching a text hosted agent onto a target environment."""
+    from simulate.constants.harness_environment import AGENT_TYPE_CHAT
+
+    decided = _target_modality(target)
     if not decided:
         raise _error(
             "agent_type_undecided",
             "this environment's agent type is not decided yet, so no agent can be connected",
             409,
         )
-    wanted = AgentTypeChoices.TEXT if decided == AGENT_TYPE_CHAT else decided
+    if decided not in (AGENT_TYPE_CHAT, *SYNTHETIC_MODALITIES):
+        raise _error(
+            "agent_type_mismatch", f"this environment tests {decided} agents", 409
+        )
+
+
+def _check_target_type(target: HostedHarnessJob, agent_version: AgentVersion) -> None:
+    """A Build from scratch environment takes agents of its type, and none until it is decided."""
+    from simulate.constants.harness_environment import AGENT_TYPE_CHAT
+    from simulate.models.agent_definition import AgentTypeChoices
+
+    decided = _target_modality(target)
+    if not decided:
+        raise _error(
+            "agent_type_undecided",
+            "this environment's agent type is not decided yet, so no agent can be connected",
+            409,
+        )
+    wanted = (
+        AgentTypeChoices.TEXT
+        if decided in (AGENT_TYPE_CHAT, *SYNTHETIC_MODALITIES)
+        else decided
+    )
     if agent_version.agent_definition.agent_type != wanted:
         raise _error(
             "agent_type_mismatch", f"this environment tests {decided} agents", 409

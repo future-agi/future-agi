@@ -5366,7 +5366,11 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         try:
-            payload = continued_payload(organization, job)
+            payload = continued_payload(
+                organization,
+                job,
+                document_ids=request.validated_data.get("document_ids"),
+            )
             claimed_inspection = reclaim_image_world_build(job)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)

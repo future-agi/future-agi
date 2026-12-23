@@ -458,6 +458,13 @@ class HarnessDesignRequestSerializer(serializers.Serializer):
 
 class HarnessDesignContinueRequestSerializer(serializers.Serializer):
     idempotency_key = serializers.CharField(max_length=255)
+    document_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_empty=True,
+        max_length=100,
+        help_text="Optional additional uploaded design document IDs to attach when continuing a design.",
+    )
 
 
 class HarnessDesignDocumentResponseSerializer(serializers.Serializer):

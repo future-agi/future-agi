@@ -386,7 +386,24 @@ def test_agent_purpose_build_persists_contract_and_modality_metadata(
         "confidence": 0.92,
     }
 
-    # Build succeeds in agent mode without requiring world-schema review ticks.
+    # P2-31: Agent mode MUST still require review approval before building.
+    unreviewed_resp = client.post(
+        f"{BASE}/{inspection_id}/build/",
+        {
+            "name": "invoice_agent_eval",
+            "purpose": "agent",
+            "agent_contract": selected_contract,
+            "input_modality": "ocr_document",
+        },
+        format="json",
+    )
+    assert unreviewed_resp.status_code == 409, unreviewed_resp.data
+    assert unreviewed_resp.json()["error"] == "review_incomplete"
+
+    row = HarnessImageWorldInspection.no_workspace_objects.get(id=inspection_id)
+    for sec in REVIEW_SECTIONS:
+        review_image_world(row, section=sec, approved=True)
+
     build_resp = client.post(
         f"{BASE}/{inspection_id}/build/",
         {
@@ -452,6 +469,8 @@ def test_agent_build_auto_selects_top_confidence_candidate_when_omitted(
     row = inspect_image_world(
         org, ws, user, image_ref=PINNED_IMAGE, runtime="auto", purpose="agent"
     )
+    for sec in REVIEW_SECTIONS:
+        review_image_world(row, section=sec, approved=True)
     build = claim_image_world_build(row)
     assert build.payload is not None
     meta = build.payload["metadata"]
@@ -512,3 +531,177 @@ def test_service_validate_purpose_and_modality_errors():
         harness_image_worlds.validate_input_modality("hologram")
     assert mod_exc.value.status_code == 400
     assert mod_exc.value.code == "input_modality_invalid"
+
+
+def test_p1_16_agent_mode_filters_cli_subprocess_and_refuses_cli_only_with_422(
+    org_ctx, monkeypatch
+):
+    org, ws, user, client = org_ctx
+    cli_high_conf = [
+        {
+            "protocol": "cli_subprocess",
+            "method": "POST",
+            "path": None,
+            "port": None,
+            "field_name": None,
+            "content_type": None,
+            "detected_input_modality": "text",
+            "command": ["python", "/app/cli.py"],
+            "confidence": 0.98,
+            "evidence": ["Entrypoint CLI"],
+        },
+        {
+            "protocol": "http_json",
+            "method": "POST",
+            "path": "/predict",
+            "port": 8080,
+            "field_name": "text",
+            "content_type": "application/json",
+            "detected_input_modality": "text",
+            "command": [],
+            "confidence": 0.72,
+            "evidence": ["POST /predict"],
+        },
+    ]
+    monkeypatch.setattr(
+        harness_image_worlds,
+        "_validate_staged_inspection_schema",
+        lambda _staged, *, image_ref, runtime: "sha256:" + "8" * 64,
+    )
+    monkeypatch.setattr(
+        harness_image_worlds,
+        "_alk_inspect",
+        lambda image_ref, runtime, **kwargs: _make_alk_payload(
+            image_ref=PINNED_IMAGE,
+            runtime="sqlite_rest",
+            purpose="agent",
+            candidates=cli_high_conf,
+            with_tables=False,
+        ),
+    )
+
+    row = inspect_image_world(
+        org, ws, user, image_ref=PINNED_IMAGE, runtime="auto", purpose="agent"
+    )
+    for sec in REVIEW_SECTIONS:
+        review_image_world(row, section=sec, approved=True)
+
+    # Auto-selection skips higher-confidence cli_subprocess and selects http_json!
+    build = claim_image_world_build(row)
+    assert build.payload is not None
+    assert build.payload["metadata"]["agent_contract"]["protocol"] == "http_json"
+
+    # Explicit cli_subprocess override -> 422 agent_contract_unsupported.
+    row2 = inspect_image_world(
+        org, ws, user, image_ref=PINNED_IMAGE, runtime="auto", purpose="agent"
+    )
+    for sec in REVIEW_SECTIONS:
+        review_image_world(row2, section=sec, approved=True)
+    with pytest.raises(HostedHarnessError) as exc_explicit:
+        claim_image_world_build(row2, agent_contract=cli_high_conf[0])
+    assert exc_explicit.value.status_code == 422
+    assert exc_explicit.value.code == "agent_contract_unsupported"
+
+    # CLI-only image -> 422 agent_contract_unsupported at claim time.
+    monkeypatch.setattr(
+        harness_image_worlds,
+        "_alk_inspect",
+        lambda image_ref, runtime, **kwargs: _make_alk_payload(
+            image_ref=PINNED_IMAGE,
+            runtime="sqlite_rest",
+            purpose="agent",
+            candidates=[cli_high_conf[0]],
+            with_tables=False,
+        ),
+    )
+    row3 = inspect_image_world(
+        org, ws, user, image_ref=PINNED_IMAGE, runtime="auto", purpose="agent"
+    )
+    for sec in REVIEW_SECTIONS:
+        review_image_world(row3, section=sec, approved=True)
+    with pytest.raises(HostedHarnessError) as exc_cli_only:
+        claim_image_world_build(row3)
+    assert exc_cli_only.value.status_code == 422
+    assert exc_cli_only.value.code == "agent_contract_unsupported"
+
+
+def test_p1_17_private_registry_agent_rejected_fail_closed(org_ctx, monkeypatch):
+    org, ws, user, client = org_ctx
+
+    # 1. Supplying registry_auth in agent mode -> 422 private_registry_agent_unsupported.
+    with pytest.raises(HostedHarnessError) as exc_auth:
+        inspect_image_world(
+            org,
+            ws,
+            user,
+            image_ref=PINNED_IMAGE,
+            runtime="auto",
+            purpose="agent",
+            registry_auth={"username": "robot", "token": "ghp_secret"},
+        )
+    assert exc_auth.value.status_code == 422
+    assert exc_auth.value.code == "private_registry_agent_unsupported"
+
+    # 2. Registry returning private_registry_auth_required in agent mode -> 422 private_registry_agent_unsupported.
+    def _raise_private(*_a, **_kw):
+        raise HostedHarnessError(
+            "private_registry_auth_required", "auth required", status_code=422
+        )
+
+    monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _raise_private)
+    with pytest.raises(HostedHarnessError) as exc_priv:
+        inspect_image_world(
+            org, ws, user, image_ref=PINNED_IMAGE, runtime="auto", purpose="agent"
+        )
+    assert exc_priv.value.status_code == 422
+    assert exc_priv.value.code == "private_registry_agent_unsupported"
+
+    # 3. Inspecting in world mode with registry_auth then flipping to purpose="agent" on build -> 422!
+    monkeypatch.setattr(
+        harness_image_worlds,
+        "_alk_inspect",
+        lambda image_ref, runtime, **kwargs: _make_alk_payload(
+            image_ref=PINNED_IMAGE,
+            runtime="sqlite_rest",
+            purpose="world",
+            candidates=SAMPLE_CANDIDATES,
+        ),
+    )
+    world_row = inspect_image_world(
+        org,
+        ws,
+        user,
+        image_ref=PINNED_IMAGE,
+        runtime="auto",
+        purpose="world",
+        registry_auth={"username": "robot", "token": "ghp_secret"},
+    )
+    for sec in REVIEW_SECTIONS:
+        review_image_world(world_row, section=sec, approved=True)
+    with pytest.raises(HostedHarnessError) as exc_flip:
+        claim_image_world_build(world_row, purpose="agent")
+    assert exc_flip.value.status_code == 422
+    assert exc_flip.value.code == "private_registry_agent_unsupported"
+
+
+def test_p2_31_world_inspection_cannot_bypass_reviews_via_agent_purpose_override(
+    org_ctx, monkeypatch
+):
+    org, ws, user, _client = org_ctx
+    monkeypatch.setattr(
+        harness_image_worlds,
+        "_alk_inspect",
+        lambda image_ref, runtime, **kwargs: _make_alk_payload(
+            image_ref=WORLD_IMAGE,
+            runtime="sqlite_rest",
+            purpose="world",
+            candidates=SAMPLE_CANDIDATES,
+        ),
+    )
+    world_row = inspect_image_world(
+        org, ws, user, image_ref=WORLD_IMAGE, runtime="auto", purpose="world"
+    )
+    with pytest.raises(HostedHarnessError) as exc_rev:
+        claim_image_world_build(world_row, purpose="agent")
+    assert exc_rev.value.status_code == 409
+    assert exc_rev.value.code == "review_incomplete"

@@ -1716,22 +1716,10 @@ export default function EnvironmentWorkspace() {
       const names = files.map((file) => file.name).join(", ");
       let continued = null;
       if (documentIds.length) {
-        try {
-          continued = await continueHarnessDesign(envId, {
-            idempotency_key: harnessIdempotencyKey(),
-            document_ids: documentIds,
-          });
-        } catch (continueErr) {
-          const status =
-            continueErr?.statusCode ?? continueErr?.response?.status;
-          const code =
-            continueErr?.code ||
-            continueErr?.error ||
-            continueErr?.response?.data?.code;
-          if (status !== 409 && code !== "design_not_continuable") {
-            throw continueErr;
-          }
-        }
+        continued = await continueHarnessDesign(envId, {
+          idempotency_key: harnessIdempotencyKey(),
+          document_ids: documentIds,
+        });
       }
       if (continued?.job?.job_id && continued.job.job_id !== envId) {
         queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });

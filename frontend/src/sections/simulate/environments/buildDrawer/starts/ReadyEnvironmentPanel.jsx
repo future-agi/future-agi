@@ -612,7 +612,9 @@ function UseTab({ world, environmentId = null, onBusyChange, onOtherWorld }) {
               }
               subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent, or connect one here.`}
             />
-            {modality !== "voice" && suites.length > 0 && (
+            {modality !== "voice" &&
+              (suites.length > 0 ||
+                Boolean(environmentId || world?.environmentId)) && (
               <Stack
                 direction="row"
                 alignItems="center"

@@ -153,6 +153,18 @@ def collect_active_provider_refs() -> set[str]:
         for ref in qs:
             if ref:
                 refs.add(str(ref))
+    for runtime_meta in (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            state__in=active_attempt_states,
+            sandbox_runtime__has_key="container_agent_sandbox_id",
+        ).values_list("sandbox_runtime", flat=True)
+    ):
+        if isinstance(runtime_meta, Mapping):
+            companion_ref = str(
+                runtime_meta.get("container_agent_sandbox_id") or ""
+            ).strip()
+            if companion_ref:
+                refs.add(companion_ref)
     return refs
 
 

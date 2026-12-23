@@ -305,8 +305,11 @@ export function HostedAgentDialog({
     setError("");
     try {
       const created = await createHarnessHostedAgent({
-        ...(suiteId ? { suite_id: suiteId } : {}),
-        ...(environmentId ? { environment_id: environmentId } : {}),
+        ...(environmentId
+          ? { environment_id: environmentId }
+          : suiteId
+            ? { suite_id: suiteId }
+            : {}),
         name: name.trim(),
         instructions: instructions.trim(),
         model: model.trim(),
@@ -314,6 +317,9 @@ export function HostedAgentDialog({
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       if (environmentId) {
+        queryClient.invalidateQueries({
+          queryKey: ["harness-job", environmentId],
+        });
         inFlightRef.current = false;
         setSubmitting(false);
         onClose();
@@ -340,19 +346,21 @@ export function HostedAgentDialog({
       onSubmit={submit}
     >
       <Stack spacing={2}>
-        <TextField
-          select
-          size="small"
-          label="Scenario suite"
-          value={suiteId}
-          onChange={(event) => setSuiteId(event.target.value)}
-        >
-          {suites.map((suite) => (
-            <MenuItem key={suite.id} value={suite.id}>
-              {suite.name} · {suite.scenario_count} scenarios
-            </MenuItem>
-          ))}
-        </TextField>
+        {!environmentId && (
+          <TextField
+            select
+            size="small"
+            label="Scenario suite"
+            value={suiteId}
+            onChange={(event) => setSuiteId(event.target.value)}
+          >
+            {suites.map((suite) => (
+              <MenuItem key={suite.id} value={suite.id}>
+                {suite.name} · {suite.scenario_count} scenarios
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
         <TextField
           size="small"
           multiline

@@ -96,14 +96,31 @@ def _oci_template_cache_key(
     cpu_count: int,
     memory_mb: int,
     envs: Mapping[str, str] | None,
+    organization_id: Any = None,
+    username: str | None = None,
+    password: str | None = None,
 ) -> str:
     normalized = image_reference.strip()
     match = _OCI_DIGEST_RE.search(normalized.lower())
     identity = match.group(1) if match else normalized
+    org_scope = (
+        str(organization_id).strip()
+        if organization_id is not None and str(organization_id).strip()
+        else "unscoped"
+    )
+    if username or password:
+        cred_fingerprint = hashlib.sha256(
+            f"{username or ''}\x00{password or ''}".encode()
+        ).hexdigest()
+    else:
+        cred_fingerprint = "public"
     env_items = (
         sorted((str(k), str(v)) for k, v in envs.items()) if envs else []
     )
-    material = f"{identity}|{template_name}|{cpu_count}|{memory_mb}|{env_items!r}"
+    material = (
+        f"{org_scope}|{cred_fingerprint}|{identity}|{template_name}|"
+        f"{cpu_count}|{memory_mb}|{env_items!r}"
+    )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
@@ -132,6 +149,7 @@ def import_oci_image_template(
     memory_mb: int = 2048,
     envs: Mapping[str, str] | None = None,
     api_key: str | None = None,
+    organization_id: Any = None,
 ) -> str:
     """Import an OCI container image into an E2B template and return ``<name>:<build_id>``.
 
@@ -162,6 +180,9 @@ def import_oci_image_template(
         cpu_count=resolved_cpu,
         memory_mb=resolved_memory,
         envs=envs,
+        organization_id=organization_id,
+        username=username,
+        password=password,
     )
     with _OCI_TEMPLATE_CACHE_LOCK:
         cached = _OCI_TEMPLATE_CACHE.get(cache_key)

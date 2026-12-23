@@ -114,7 +114,7 @@ describe("ReleaseGallery build dialogs double-click protection", () => {
     });
   });
 
-  it("sends environment_id, closes without navigating, and stays on the current page when attaching in place", async () => {
+  it("sends environment_id without suite_id, closes without navigating, and stays on the current page when attaching in place", async () => {
     const onClose = vi.fn();
     mocks.createHarnessHostedAgent.mockResolvedValueOnce({
       id: "env-design-1",
@@ -130,6 +130,8 @@ describe("ReleaseGallery build dialogs double-click protection", () => {
       />,
     );
 
+    expect(screen.queryByLabelText("Scenario suite")).toBeNull();
+
     fireEvent.change(screen.getByLabelText("Instructions"), {
       target: { value: "Extract totals from every invoice." },
     });
@@ -139,12 +141,13 @@ describe("ReleaseGallery build dialogs double-click protection", () => {
     await waitFor(() => {
       expect(mocks.createHarnessHostedAgent).toHaveBeenCalledWith(
         expect.objectContaining({
-          suite_id: "suite-1",
           environment_id: "env-design-1",
           instructions: "Extract totals from every invoice.",
         }),
       );
     });
+    const sentPayload = mocks.createHarnessHostedAgent.mock.calls[0][0];
+    expect(sentPayload).not.toHaveProperty("suite_id");
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mocks.navigate).not.toHaveBeenCalled();
   });

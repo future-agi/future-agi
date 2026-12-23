@@ -88627,6 +88627,7 @@ export const SimulateAgentsConnectCreateResponse = zod.object({
 
 export const SimulateAgentsConnectAvailabilityListResponse = zod.object({
   reading_enabled: zod.boolean().optional(),
+  github_app_configured: zod.boolean().optional(),
   hosted_runner_ready: zod.boolean().optional(),
   hosted_runner_blockers: zod
     .array(
@@ -91258,6 +91259,8 @@ export const SimulateApiAgentFixIssuesReadParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemSimulatedDefault =
+  false;
 export const simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiAgentFixIssuesReadResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -91412,6 +91415,14 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
           "duplicate",
         ]),
         reason: zod.string(),
+        simulated: zod
+          .boolean()
+          .default(
+            simulateApiAgentFixIssuesReadResponseEvidenceImportCasesItemSimulatedDefault,
+          )
+          .describe(
+            "True when this case came from a simulated conversation rather than production traffic.",
+          ),
         source_available: zod
           .boolean()
           .describe(
@@ -91830,6 +91841,8 @@ export const SimulateApiAgentFixIssuesStopParams = zod.object({
 
 export const SimulateApiAgentFixIssuesStopBody = zod.object({});
 
+export const simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemSimulatedDefault =
+  false;
 export const simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiAgentFixIssuesStopResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -91984,6 +91997,14 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
           "duplicate",
         ]),
         reason: zod.string(),
+        simulated: zod
+          .boolean()
+          .default(
+            simulateApiAgentFixIssuesStopResponseEvidenceImportCasesItemSimulatedDefault,
+          )
+          .describe(
+            "True when this case came from a simulated conversation rather than production traffic.",
+          ),
         source_available: zod
           .boolean()
           .describe(
@@ -98544,6 +98565,8 @@ export const SimulateApiHarnessEnvironmentDesignsContinueDesignParams =
 
 export const simulateApiHarnessEnvironmentDesignsContinueDesignBodyIdempotencyKeyMax = 255;
 
+export const simulateApiHarnessEnvironmentDesignsContinueDesignBodyDocumentIdsMax = 100;
+
 export const SimulateApiHarnessEnvironmentDesignsContinueDesignBody =
   zod.object({
     idempotency_key: zod
@@ -98551,6 +98574,13 @@ export const SimulateApiHarnessEnvironmentDesignsContinueDesignBody =
       .min(1)
       .max(
         simulateApiHarnessEnvironmentDesignsContinueDesignBodyIdempotencyKeyMax,
+      ),
+    document_ids: zod
+      .array(zod.guid())
+      .max(simulateApiHarnessEnvironmentDesignsContinueDesignBodyDocumentIdsMax)
+      .optional()
+      .describe(
+        "Optional additional uploaded design document IDs to attach when continuing a design.",
       ),
   });
 
@@ -115902,6 +115932,8 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportParams = zod.object({
   import_id: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemSimulatedDefault =
+  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportResponseRedactionFindingsItemIndexMin = 0;
@@ -115969,6 +116001,14 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportResponse = zod.object({
         "duplicate",
       ]),
       reason: zod.string(),
+      simulated: zod
+        .boolean()
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportResponseCasesItemSimulatedDefault,
+        )
+        .describe(
+          "True when this case came from a simulated conversation rather than production traffic.",
+        ),
       source_available: zod
         .boolean()
         .describe(
@@ -116264,6 +116304,8 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBody =
       ),
   });
 
+export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemSimulatedDefault =
+  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportRedactionFindingsItemIndexMin = 0;
@@ -116340,6 +116382,14 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesRespon
             "duplicate",
           ]),
           reason: zod.string(),
+          simulated: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesResponseEvidenceImportCasesItemSimulatedDefault,
+            )
+            .describe(
+              "True when this case came from a simulated conversation rather than production traffic.",
+            ),
           source_available: zod
             .boolean()
             .describe(
@@ -116581,6 +116631,8 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseParams =
     case_id: zod.string(),
   });
 
+export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseSimulatedDefault =
+  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseAlsoFromMin = 0;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseReproductionTrialsMin = 0;
@@ -116615,6 +116667,14 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
       "duplicate",
     ]),
     reason: zod.string(),
+    simulated: zod
+      .boolean()
+      .default(
+        simulateApiHarnessEnvironmentsEvidenceImportCaseResponseSimulatedDefault,
+      )
+      .describe(
+        "True when this case came from a simulated conversation rather than production traffic.",
+      ),
     source_available: zod
       .boolean()
       .describe(
@@ -127178,7 +127238,16 @@ export const simulateApiHarnessHostedAgentsCreateBodyIdempotencyKeyMax = 255;
 export const simulateApiHarnessHostedAgentsCreateBodyParallelismMax = 8;
 
 export const SimulateApiHarnessHostedAgentsCreateBody = zod.object({
-  suite_id: zod.guid(),
+  suite_id: zod
+    .guid()
+    .optional()
+    .describe("The ready environment's suite. Optional with environment_id."),
+  environment_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Attach our hosted agent onto this finished Build from scratch environment instead of making a new one; it binds to the suite that environment runs, and replaces an agent connected before.",
+    ),
   name: zod
     .string()
     .min(1)
@@ -127209,6 +127278,10 @@ export const SimulateApiHarnessImageWorldsListResponse = zod.object({
       name: zod.string().min(1),
       image_ref: zod.string().min(1),
       runtime: zod.string().min(1),
+      purpose: zod.string().optional(),
+      agent_contract_candidates: zod.array(zod.looseObject({})).optional(),
+      agent_contract: zod.looseObject({}).optional(),
+      input_modality: zod.string().optional(),
       probe_source: zod.string(),
       resolved_image_digest: zod.string(),
       status: zod.string().optional(),
@@ -127242,6 +127315,7 @@ export const simulateApiHarnessImageWorldsInspectBodyNameMax = 128;
 export const simulateApiHarnessImageWorldsInspectBodyNameRegExp = new RegExp(
   "^[a-z][a-z0-9_]*$",
 );
+export const simulateApiHarnessImageWorldsInspectBodyPurposeDefault = `world`;
 export const simulateApiHarnessImageWorldsInspectBodyRegistryAuthUsernameDefault = ``;
 export const simulateApiHarnessImageWorldsInspectBodyRegistryAuthUsernameMax = 256;
 
@@ -127263,8 +127337,9 @@ export const SimulateApiHarnessImageWorldsInspectBody = zod.object({
   runtime: zod
     .string()
     .max(simulateApiHarnessImageWorldsInspectBodyRuntimeMax)
+    .optional()
     .describe(
-      "Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).",
+      "Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp). Optional when purpose='agent'.",
     ),
   name: zod
     .string()
@@ -127273,6 +127348,25 @@ export const SimulateApiHarnessImageWorldsInspectBody = zod.object({
     .regex(simulateApiHarnessImageWorldsInspectBodyNameRegExp)
     .optional()
     .describe("Optional release slug matching ^[a-z][a-z0-9_]*$."),
+  purpose: zod
+    .enum(["world", "agent"])
+    .default(simulateApiHarnessImageWorldsInspectBodyPurposeDefault)
+    .describe(
+      "Container image purpose: 'world' (default, simulate the world this image serves) or 'agent' (test the agent in this image).",
+    ),
+  input_modality: zod
+    .enum([
+      "auto",
+      "text",
+      "ocr_document",
+      "speech_asr",
+      "multimodal_vqa",
+      "procedural_sim",
+    ])
+    .optional()
+    .describe(
+      "Optional agent input modality hint/override when purpose is 'agent' (auto, text, ocr_document, speech_asr, multimodal_vqa, procedural_sim).",
+    ),
   registry_auth: zod
     .object({
       username: zod
@@ -127320,6 +127414,10 @@ export const SimulateApiHarnessImageWorldsReadResponse = zod.object({
   name: zod.string().min(1),
   image_ref: zod.string().min(1),
   runtime: zod.string().min(1),
+  purpose: zod.string().optional(),
+  agent_contract_candidates: zod.array(zod.looseObject({})).optional(),
+  agent_contract: zod.looseObject({}).optional(),
+  input_modality: zod.string().optional(),
   probe_source: zod.string(),
   resolved_image_digest: zod.string(),
   status: zod.string().optional(),
@@ -127351,6 +127449,31 @@ export const simulateApiHarnessImageWorldsBuildBodyNameMax = 128;
 export const simulateApiHarnessImageWorldsBuildBodyNameRegExp = new RegExp(
   "^[a-z][a-z0-9_]*$",
 );
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractMethodDefault = `POST`;
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractMethodMax = 16;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractPathMax = 512;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractPortMax = 65535;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractFieldNameMax = 128;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractContentTypeMax = 128;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractDetectedInputModalityMax = 64;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractCommandItemMax = 512;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractCommandDefault =
+  [];
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractConfidenceDefault = 0;
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractConfidenceMin = 0;
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractConfidenceMax = 1;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractEvidenceItemMax = 512;
+
+export const simulateApiHarnessImageWorldsBuildBodyAgentContractEvidenceDefault =
+  [];
 
 export const SimulateApiHarnessImageWorldsBuildBody = zod.object({
   name: zod
@@ -127360,6 +127483,99 @@ export const SimulateApiHarnessImageWorldsBuildBody = zod.object({
     .regex(simulateApiHarnessImageWorldsBuildBodyNameRegExp)
     .optional()
     .describe("Optional release slug matching ^[a-z][a-z0-9_]*$."),
+  purpose: zod
+    .enum(["world", "agent"])
+    .optional()
+    .describe(
+      "Optional build purpose ('world' or 'agent'). Defaults to the inspected image's purpose.",
+    ),
+  agent_contract: zod
+    .object({
+      protocol: zod.enum([
+        "http_multipart",
+        "http_json",
+        "http_alk_invoke",
+        "cli_subprocess",
+        "subprocess",
+      ]),
+      method: zod
+        .string()
+        .max(simulateApiHarnessImageWorldsBuildBodyAgentContractMethodMax)
+        .default(
+          simulateApiHarnessImageWorldsBuildBodyAgentContractMethodDefault,
+        ),
+      path: zod
+        .string()
+        .max(simulateApiHarnessImageWorldsBuildBodyAgentContractPathMax)
+        .optional(),
+      port: zod
+        .number()
+        .min(1)
+        .max(simulateApiHarnessImageWorldsBuildBodyAgentContractPortMax)
+        .optional(),
+      field_name: zod
+        .string()
+        .max(simulateApiHarnessImageWorldsBuildBodyAgentContractFieldNameMax)
+        .optional(),
+      content_type: zod
+        .string()
+        .max(simulateApiHarnessImageWorldsBuildBodyAgentContractContentTypeMax)
+        .optional(),
+      detected_input_modality: zod
+        .string()
+        .max(
+          simulateApiHarnessImageWorldsBuildBodyAgentContractDetectedInputModalityMax,
+        )
+        .optional(),
+      command: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessImageWorldsBuildBodyAgentContractCommandItemMax,
+            ),
+        )
+        .default(
+          simulateApiHarnessImageWorldsBuildBodyAgentContractCommandDefault,
+        ),
+      confidence: zod
+        .number()
+        .min(simulateApiHarnessImageWorldsBuildBodyAgentContractConfidenceMin)
+        .max(simulateApiHarnessImageWorldsBuildBodyAgentContractConfidenceMax)
+        .default(
+          simulateApiHarnessImageWorldsBuildBodyAgentContractConfidenceDefault,
+        ),
+      evidence: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessImageWorldsBuildBodyAgentContractEvidenceItemMax,
+            ),
+        )
+        .default(
+          simulateApiHarnessImageWorldsBuildBodyAgentContractEvidenceDefault,
+        ),
+    })
+    .optional()
+    .describe(
+      "Selected invocation contract candidate when purpose is 'agent'.",
+    ),
+  input_modality: zod
+    .enum([
+      "auto",
+      "text",
+      "ocr_document",
+      "speech_asr",
+      "multimodal_vqa",
+      "procedural_sim",
+    ])
+    .optional()
+    .describe(
+      "Optional agent input modality ('auto', 'text', 'ocr_document', 'speech_asr', 'multimodal_vqa', 'procedural_sim').",
+    ),
 });
 
 export const SimulateApiHarnessImageWorldsProveParams = zod.object({
@@ -127373,6 +127589,10 @@ export const SimulateApiHarnessImageWorldsProveResponse = zod.object({
   name: zod.string().min(1),
   image_ref: zod.string().min(1),
   runtime: zod.string().min(1),
+  purpose: zod.string().optional(),
+  agent_contract_candidates: zod.array(zod.looseObject({})).optional(),
+  agent_contract: zod.looseObject({}).optional(),
+  input_modality: zod.string().optional(),
   probe_source: zod.string(),
   resolved_image_digest: zod.string(),
   status: zod.string().optional(),
@@ -127438,6 +127658,10 @@ export const SimulateApiHarnessImageWorldsReviewResponse = zod.object({
   name: zod.string().min(1),
   image_ref: zod.string().min(1),
   runtime: zod.string().min(1),
+  purpose: zod.string().optional(),
+  agent_contract_candidates: zod.array(zod.looseObject({})).optional(),
+  agent_contract: zod.looseObject({}).optional(),
+  input_modality: zod.string().optional(),
   probe_source: zod.string(),
   resolved_image_digest: zod.string(),
   status: zod.string().optional(),
@@ -127784,11 +128008,17 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       scenario_id: zod.guid(),
       name: zod.string(),
       instruction: zod.string().optional(),
+      brief: zod.string().optional(),
       use_case: zod.string().optional(),
       call_execution_id: zod.guid().optional(),
       status: zod.string().min(1).optional(),
       surface_kind: zod.string().optional(),
       surface_task: zod.looseObject({}).optional(),
+      media_preview_url: zod.string().optional(),
+      media_kind: zod.string().optional(),
+      materialization_spec: zod.looseObject({}).optional(),
+      ground_truth_digest: zod.string().optional(),
+      split: zod.string().optional(),
     }),
   ),
   receipts: zod.array(zod.looseObject({})),
@@ -128628,6 +128858,19 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
     .min(1)
     .max(simulateApiHarnessJobsCreateBodyPlatformRunIdMax)
     .optional(),
+  input_modality: zod
+    .enum([
+      "auto",
+      "text",
+      "ocr_document",
+      "speech_asr",
+      "multimodal_vqa",
+      "procedural_sim",
+    ])
+    .optional()
+    .describe(
+      "Optional agent input modality override. 'auto' (or omitted) lets preflight and authoring detect the input modality from the source repository.",
+    ),
   metadata: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .default(simulateApiHarnessJobsCreateBodyMetadataDefault),
@@ -129265,6 +129508,19 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
     .min(1)
     .max(simulateApiHarnessJobsPreflightBodyPlatformRunIdMax)
     .optional(),
+  input_modality: zod
+    .enum([
+      "auto",
+      "text",
+      "ocr_document",
+      "speech_asr",
+      "multimodal_vqa",
+      "procedural_sim",
+    ])
+    .optional()
+    .describe(
+      "Optional agent input modality override. 'auto' (or omitted) lets preflight and authoring detect the input modality from the source repository.",
+    ),
   metadata: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .default(simulateApiHarnessJobsPreflightBodyMetadataDefault),
@@ -129619,6 +129875,15 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
         .min(simulateApiHarnessJobsPreflightResponsePrebuildGateElapsedMsMin)
         .optional(),
     })
+    .optional(),
+  detected_input_modality: zod
+    .enum([
+      "text",
+      "ocr_document",
+      "speech_asr",
+      "multimodal_vqa",
+      "procedural_sim",
+    ])
     .optional(),
   checks: zod.array(
     zod.object({
@@ -130110,11 +130375,17 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       scenario_id: zod.guid(),
       name: zod.string(),
       instruction: zod.string().optional(),
+      brief: zod.string().optional(),
       use_case: zod.string().optional(),
       call_execution_id: zod.guid().optional(),
       status: zod.string().min(1).optional(),
       surface_kind: zod.string().optional(),
       surface_task: zod.looseObject({}).optional(),
+      media_preview_url: zod.string().optional(),
+      media_kind: zod.string().optional(),
+      materialization_spec: zod.looseObject({}).optional(),
+      ground_truth_digest: zod.string().optional(),
+      split: zod.string().optional(),
     }),
   ),
   receipts: zod.array(zod.looseObject({})),
@@ -130771,11 +131042,17 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       scenario_id: zod.guid(),
       name: zod.string(),
       instruction: zod.string().optional(),
+      brief: zod.string().optional(),
       use_case: zod.string().optional(),
       call_execution_id: zod.guid().optional(),
       status: zod.string().min(1).optional(),
       surface_kind: zod.string().optional(),
       surface_task: zod.looseObject({}).optional(),
+      media_preview_url: zod.string().optional(),
+      media_kind: zod.string().optional(),
+      materialization_spec: zod.looseObject({}).optional(),
+      ground_truth_digest: zod.string().optional(),
+      split: zod.string().optional(),
     }),
   ),
   receipts: zod.array(zod.looseObject({})),
@@ -131838,6 +132115,7 @@ export const SimulateApiHarnessJobsScenariosResponse = zod.object({
       name: zod.string(),
       use_case: zod.string(),
       instruction: zod.string(),
+      brief: zod.string().optional(),
       branch: zod.string(),
       tests: zod.string(),
       persona: zod.object({
@@ -132025,6 +132303,11 @@ export const SimulateApiHarnessJobsScenariosResponse = zod.object({
       max_turns: zod.number(),
       surface_kind: zod.string().optional(),
       surface_task: zod.looseObject({}).optional(),
+      media_preview_url: zod.string().optional(),
+      media_kind: zod.string().optional(),
+      materialization_spec: zod.looseObject({}).optional(),
+      ground_truth_digest: zod.string().optional(),
+      split: zod.string().optional(),
       status: zod
         .string()
         .min(1)

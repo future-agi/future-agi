@@ -657,6 +657,46 @@ class TestTwoSandboxOrchestration:
     def test_gateway_launch_wires_two_sandboxes_and_cleans_companion_on_failure_and_delete(
         self, organization, monkeypatch
     ):
+        import hashlib
+
+        from django.core.cache import cache
+
+        from simulate.models import HarnessImageWorldInspection
+        from simulate.services.harness_image_worlds import (
+            REVIEW_SECTIONS,
+            staged_inspection_bytes,
+        )
+        from simulate.services.hosted_sandbox.orphan_reconciler import (
+            collect_active_provider_refs,
+        )
+
+        inspection = HarnessImageWorldInspection.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="invoice_ocr_agent",
+            image_ref=PINNED_AGENT_IMAGE,
+            runtime=HarnessImageWorldInspection.Runtime.SQLITE_REST,
+            probe_source="oci_registry",
+            resolved_image_digest=PINNED_AGENT_IMAGE,
+            status=HarnessImageWorldInspection.Status.BUILDING,
+            reviews=dict.fromkeys(REVIEW_SECTIONS, True),
+            alk_inspection={
+                "image_ref": PINNED_AGENT_IMAGE,
+                "resolved_image_digest": PINNED_AGENT_IMAGE,
+                "purpose": "agent",
+                "agent_contract_candidates": [SAMPLE_AGENT_CONTRACT],
+                "_platform_agent_mode": {
+                    "purpose": "agent",
+                    "agent_contract": SAMPLE_AGENT_CONTRACT,
+                    "input_modality": "ocr_document",
+                },
+            },
+        )
+        inspection_sha = hashlib.sha256(staged_inspection_bytes(inspection)).hexdigest()
+        monkeypatch.setattr(
+            harness_image_worlds, "_assert_registry_host_public", lambda _ref: None
+        )
+
         def _agent_container_payload() -> dict[str, Any]:
             payload = hosted_job_payload()
             payload["source"] = {
@@ -667,11 +707,16 @@ class TestTwoSandboxOrchestration:
             payload["metadata"] = {
                 **(payload.get("metadata") or {}),
                 "container_image_purpose": "agent",
-                "agent_contract": SAMPLE_AGENT_CONTRACT,
                 "input_modality": "ocr_document",
-                "container_image": {
-                    "image_ref": PINNED_AGENT_IMAGE,
-                    "resolved_image_digest": PINNED_AGENT_IMAGE,
+                "design": {
+                    "name": "invoice_ocr_agent",
+                    "modality": "ocr_document",
+                    "container_image": {
+                        "inspection_id": str(inspection.id),
+                        "sha256": inspection_sha,
+                        "image_ref": PINNED_AGENT_IMAGE,
+                        "resolved_image_digest": PINNED_AGENT_IMAGE,
+                    },
                 },
             }
             return payload
@@ -681,10 +726,16 @@ class TestTwoSandboxOrchestration:
             lambda _cid, _base_url: None,
         )
 
+        imported_kwargs: list[dict[str, Any]] = []
+
+        def _fake_import(_ref: str, **kw: Any) -> str:
+            imported_kwargs.append(dict(kw))
+            return "alk-agent-bbbb:bld-77"
+
         monkeypatch.setattr(
             hosted_harness_gateway,
             "import_oci_image_template",
-            lambda _ref, **_kw: "alk-agent-bbbb:bld-77",
+            _fake_import,
         )
         monkeypatch.setattr(
             hosted_harness_gateway,
@@ -711,8 +762,8 @@ class TestTwoSandboxOrchestration:
         )
 
         # Case 1: Happy path -> Sandbox B boots BEFORE Sandbox A, host added to Sandbox A
-        # allowed_domains, env vars injected into controller Sandbox A, and companion cleaned
-        # up when _delete_and_record runs.
+        # allowed_domains, env vars injected into controller Sandbox A, companion persisted on
+        # attempt row + protected in orphan reconciler, and cleaned up even if cache is evicted.
         job_ok, _ = create_hosted_job(
             organization,
             _agent_container_payload(),
@@ -734,13 +785,23 @@ class TestTwoSandboxOrchestration:
 
         assert attempt_ok.state == HostedHarnessAttempt.State.RUNNING
         assert provider_ok.events == ["create_sandbox_b", "create_sandbox_a"]
+        assert imported_kwargs[0]["organization_id"] == organization.id
+        assert imported_kwargs[0]["username"] is None
+        assert imported_kwargs[0]["password"] is None
         assert "8080-sbx-b-1.e2b.app" in provider_ok.controller_specs[0].allowed_domains
         req_env = provider_ok.controller_sandbox.session_request_box["request"].env
         assert req_env["ALK_CONTAINER_AGENT_URL"] == "https://8080-sbx-b-1.e2b.app"
         assert req_env["ALK_CONTAINER_AGENT_TRAFFIC_TOKEN"] == "tok-sbx-b-1"
         assert json.loads(req_env["ALK_CONTAINER_AGENT_CONTRACT_JSON"]) == SAMPLE_AGENT_CONTRACT
+        # Companion Sandbox B ID is durably persisted on attempt.sandbox_runtime AND active refs.
+        attempt_ok.refresh_from_db()
+        assert attempt_ok.sandbox_runtime.get("container_agent_sandbox_id") == "sbx-b-1"
+        assert "sbx-b-1" in collect_active_provider_refs()
         # Sandbox B stays alive while attempt is running.
         assert provider_ok.deleted_ids == []
+
+        # Evict cache to prove cleanup relies on durable attempt DB state, not cache alone.
+        cache.delete(f"hosted_sandbox:container_agent_companion:{attempt_ok.id}")
 
         # Deleting the attempt tears down BOTH Sandbox A and companion Sandbox B.
         gw_ok._delete_and_record(attempt_ok)
@@ -774,6 +835,286 @@ class TestTwoSandboxOrchestration:
             "delete:sbx-b-1",
         ]
         assert provider_fail.deleted_ids == ["sbx-b-1"]
+
+    @pytest.mark.django_db
+    def test_p0_1_metadata_reserved_keys_and_tenant_scoped_inspection_launch_config(
+        self, organization, monkeypatch
+    ):
+        from accounts.models import Organization
+        from simulate.models import HarnessImageWorldInspection
+        from simulate.serializers.harness_job import HarnessJobCreateSerializer
+        from simulate.services.harness_image_worlds import REVIEW_SECTIONS
+        from simulate.services.hosted_harness_gateway import (
+            _extract_container_agent_launch_config,
+        )
+
+        # 1. Reserved keys are rejected by HarnessJobCreateSerializer.validate_metadata.
+        for key, val in (
+            ("container_image_purpose", "agent"),
+            ("container_image", {"image_ref": PINNED_AGENT_IMAGE}),
+            ("agent_contract", SAMPLE_AGENT_CONTRACT),
+            ("container_image_registry_auth", {"username": "u", "password": "secret"}),
+        ):
+            payload = hosted_job_payload()
+            payload["metadata"] = {**(payload.get("metadata") or {}), key: val}
+            ser = HarnessJobCreateSerializer(data=payload)
+            assert not ser.is_valid(), f"Expected reserved key {key!r} to be rejected"
+            assert "metadata" in ser.errors
+
+        # 2. Gateway refuses missing inspection_id, cross-tenant inspection, unreviewed, or world purpose.
+        other_org = Organization.objects.create(name=f"OtherOrg-{uuid.uuid4().hex[:6]}")
+        other_inspection = HarnessImageWorldInspection.no_workspace_objects.create(
+            organization=other_org,
+            workspace=None,
+            name="other_org_agent",
+            image_ref=PINNED_AGENT_IMAGE,
+            runtime=HarnessImageWorldInspection.Runtime.SQLITE_REST,
+            probe_source="oci_registry",
+            resolved_image_digest=PINNED_AGENT_IMAGE,
+            status=HarnessImageWorldInspection.Status.INSPECTED,
+            reviews=dict.fromkeys(REVIEW_SECTIONS, True),
+            alk_inspection={
+                "image_ref": PINNED_AGENT_IMAGE,
+                "resolved_image_digest": PINNED_AGENT_IMAGE,
+                "purpose": "agent",
+                "agent_contract_candidates": [SAMPLE_AGENT_CONTRACT],
+            },
+        )
+        # Missing inspection_id -> 422
+        with pytest.raises(HostedHarnessError) as exc_missing:
+            _extract_container_agent_launch_config(
+                SimpleNamespace(
+                    organization_id=organization.id,
+                    workspace_id=None,
+                    payload={
+                        "metadata": {
+                            "container_image_purpose": "agent",
+                            "container_image": {"image_ref": PINNED_AGENT_IMAGE},
+                            "container_image_registry_auth": {"username": "x", "token": "y"},
+                        }
+                    },
+                )
+            )
+        assert exc_missing.value.code == "container_agent_inspection_missing"
+
+        # Cross-tenant inspection_id -> 404
+        with pytest.raises(HostedHarnessError) as exc_cross:
+            _extract_container_agent_launch_config(
+                SimpleNamespace(
+                    organization_id=organization.id,
+                    workspace_id=None,
+                    payload={
+                        "metadata": {
+                            "container_image_purpose": "agent",
+                            "design": {
+                                "container_image": {"inspection_id": str(other_inspection.id)}
+                            },
+                        }
+                    },
+                )
+            )
+        assert exc_cross.value.code == "container_agent_inspection_not_found"
+
+        # Valid org inspection ignores metadata container_image_registry_auth and uses DB digest.
+        own_inspection = HarnessImageWorldInspection.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="own_agent",
+            image_ref=PINNED_AGENT_IMAGE,
+            runtime=HarnessImageWorldInspection.Runtime.SQLITE_REST,
+            probe_source="oci_registry",
+            resolved_image_digest=PINNED_AGENT_IMAGE,
+            status=HarnessImageWorldInspection.Status.INSPECTED,
+            reviews=dict.fromkeys(REVIEW_SECTIONS, True),
+            alk_inspection={
+                "image_ref": PINNED_AGENT_IMAGE,
+                "resolved_image_digest": PINNED_AGENT_IMAGE,
+                "purpose": "agent",
+                "agent_contract_candidates": [SAMPLE_AGENT_CONTRACT],
+            },
+        )
+        monkeypatch.setattr(
+            harness_image_worlds, "_assert_registry_host_public", lambda _ref: None
+        )
+        ref, contract, creds = _extract_container_agent_launch_config(
+            SimpleNamespace(
+                organization_id=organization.id,
+                workspace_id=None,
+                payload={
+                    "metadata": {
+                        "container_image_purpose": "agent",
+                        "container_image": {"image_ref": "evil.example/pwn@sha256:" + "f" * 64},
+                        "container_image_registry_auth": {"username": "u", "token": "secret"},
+                        "design": {
+                            "container_image": {"inspection_id": str(own_inspection.id)}
+                        },
+                    }
+                },
+            )
+        )
+        assert ref == PINNED_AGENT_IMAGE
+        assert contract["protocol"] == "http_multipart"
+        assert creds is None
+
+    def test_p0_1_oci_template_cache_isolated_by_organization_and_credentials(
+        self, settings, monkeypatch
+    ):
+        clear_oci_image_template_cache()
+        try:
+            _configure_e2b_settings(settings)
+            build_calls: list[dict[str, Any]] = []
+
+            class FakeTemplate:
+                def from_image(self, image_ref: str, **kwargs: Any) -> FakeTemplate:
+                    return self
+
+                @staticmethod
+                def build(template: Any, **kwargs: Any) -> Any:
+                    idx = len(build_calls) + 1
+                    build_calls.append({"template": template, **kwargs})
+                    return SimpleNamespace(name=kwargs["name"], build_id=f"bld-{idx}")
+
+            _install_fake_e2b_sdk(
+                monkeypatch,
+                sandbox_factory=lambda **_kw: _FakeRawE2BSandbox(),
+                template_cls=FakeTemplate,
+            )
+
+            ref_org1 = import_oci_image_template(
+                PINNED_AGENT_IMAGE, organization_id="org-1", username="u1", password="p1"
+            )
+            ref_org2 = import_oci_image_template(
+                PINNED_AGENT_IMAGE, organization_id="org-2", username="u1", password="p1"
+            )
+            ref_org1_other_creds = import_oci_image_template(
+                PINNED_AGENT_IMAGE, organization_id="org-1", username="u1", password="p2"
+            )
+            ref_org1_hit = import_oci_image_template(
+                PINNED_AGENT_IMAGE, organization_id="org-1", username="u1", password="p1"
+            )
+
+            assert ref_org1 != ref_org2
+            assert ref_org1 != ref_org1_other_creds
+            assert ref_org1 == ref_org1_hit
+            assert len(build_calls) == 3
+        finally:
+            clear_oci_image_template_cache()
+
+    @pytest.mark.django_db
+    def test_p1_15_companion_sandbox_b_lease_renewed_in_poll_loop(
+        self, organization, monkeypatch
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.services.hosted_sandbox.e2b import (
+            clear_sandbox_lease_expiry,
+            record_sandbox_lease_expiry,
+        )
+
+        job, _ = create_hosted_job(
+            organization,
+            hosted_job_payload(),
+            idempotency_key=f"renew-b-{uuid.uuid4().hex[:8]}",
+        )
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash="t" * 64,
+            fence_hash="f" * 64,
+            expires_at=datetime.now(UTC) + timedelta(hours=2),
+            state=HostedHarnessAttempt.State.RUNNING,
+            provider_ref="sbx-a-renew",
+            sandbox_runtime={"container_agent_sandbox_id": "sbx-b-renew"},
+        )
+        renewed_ids: list[tuple[str, int]] = []
+        sbx_b = SimpleNamespace(id="sbx-b-renew")
+
+        class _RenewProvider:
+            supports_lease_renewal = True
+
+            def get(self, sandbox_id: str, **_kw: Any) -> Any:
+                assert sandbox_id == "sbx-b-renew"
+                return sbx_b
+
+            def renew_ttl(self, sandbox: Any, ttl_seconds: int) -> None:
+                renewed_ids.append((sandbox.id, ttl_seconds))
+
+        gw = object.__new__(HostedHarnessGateway)
+        gw.client = _RenewProvider()
+
+        clear_sandbox_lease_expiry("sbx-b-renew")
+        # Near expiry (2 minutes remaining < 15 min margin) -> MUST renew Sandbox B!
+        record_sandbox_lease_expiry(
+            "sbx-b-renew", datetime.now(UTC) + timedelta(minutes=2)
+        )
+        assert gw._renew_container_agent_companion_lease(attempt) is True
+        assert len(renewed_ids) == 1
+        assert renewed_ids[0][0] == "sbx-b-renew"
+        assert renewed_ids[0][1] == 1800
+
+        # Freshly renewed (>15 min remaining) -> throttled (no redundant renew).
+        assert gw._renew_container_agent_companion_lease(attempt) is False
+        assert len(renewed_ids) == 1
+
+    @pytest.mark.django_db
+    def test_p2_30_strict_isolation_derived_from_real_suite_release_and_scenarios(
+        self, organization, settings
+    ):
+        from simulate.models import (
+            HarnessEnvironmentRelease,
+            HarnessSuiteRelease,
+            HostedHarnessScenario,
+        )
+
+        settings.RL_SESSION_REQUIRE_ISOLATION = False
+        steps = (
+            SandboxCommandStep("python -m fi.alk.harness.hosted_entrypoint", harness=True),
+        )
+        env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+            organization=organization,
+            digest="sha256:" + "1" * 64,
+            name="ocr_env_rel",
+            object_key="releases/env/1.tar.gz",
+            manifest={"name": "ocr_env_rel", "metadata": {"modality": "ocr_document"}},
+            tools=[],
+        )
+        suite_rel = HarnessSuiteRelease.no_workspace_objects.create(
+            organization=organization,
+            digest="sha256:" + "2" * 64,
+            name="ocr_suite_rel",
+            environment=env_rel,
+            object_key="releases/suite/2.tar.gz",
+            manifest={"name": "ocr_suite_rel", "scenarios": []},
+            personas=[],
+            splits={"train": ["s1"], "test": ["s2"]},
+        )
+        payload = hosted_job_payload()
+        payload["source"] = {"kind": "archive"}
+        payload["metadata"] = {
+            "code_agent": {"start": "python agent.py"},
+            "release_composition": {
+                "suite": {"digest": suite_rel.digest, "name": suite_rel.name}
+            },
+        }
+        job, _ = create_hosted_job(
+            organization, payload, idempotency_key=f"iso-real-{uuid.uuid4().hex[:8]}"
+        )
+        assert _requires_strict_process_isolation(job, steps) is True
+
+        # Also holds via persisted HostedHarnessScenario.ground_truth_digest with no suite splits.
+        payload2 = hosted_job_payload()
+        payload2["source"] = {"kind": "github"}
+        payload2["metadata"] = {"code_agent": {"start": "python agent.py"}}
+        job2, _ = create_hosted_job(
+            organization, payload2, idempotency_key=f"iso-scen-{uuid.uuid4().hex[:8]}"
+        )
+        assert _requires_strict_process_isolation(job2, steps) is False
+        HostedHarnessScenario.no_workspace_objects.create(
+            job=job2,
+            scenario_key="test.inv.1",
+            ground_truth_digest="sha256:" + "9" * 64,
+        )
+        assert _requires_strict_process_isolation(job2, steps) is True
 
 
 # ---------------------------------------------------------------------------

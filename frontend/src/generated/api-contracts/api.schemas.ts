@@ -43940,6 +43940,7 @@ export interface HostedRunnerBlockerApi {
 
 export interface AgentConnectAvailabilityResponseApi {
   readonly reading_enabled?: boolean;
+  readonly github_app_configured?: boolean;
   readonly hosted_runner_ready?: boolean;
   readonly hosted_runner_blockers?: readonly HostedRunnerBlockerApi[];
 }
@@ -44911,6 +44912,8 @@ export interface EvidenceImportCaseApi {
   name: string;
   status: EvidenceImportCaseApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -47341,18 +47344,26 @@ export interface HarnessStageOutputApi {
 
 export type HarnessScenarioApiSurfaceTask = { [key: string]: unknown };
 
+export type HarnessScenarioApiMaterializationSpec = { [key: string]: unknown };
+
 export interface HarnessScenarioApi {
   /** @minLength 1 */
   scenario_key: string;
   scenario_id: string;
   name: string;
   instruction?: string;
+  readonly brief?: string;
   use_case?: string;
   call_execution_id?: string;
   /** @minLength 1 */
   status?: string;
   readonly surface_kind?: string;
   readonly surface_task?: HarnessScenarioApiSurfaceTask;
+  readonly media_preview_url?: string;
+  readonly media_kind?: string;
+  readonly materialization_spec?: HarnessScenarioApiMaterializationSpec;
+  readonly ground_truth_digest?: string;
+  readonly split?: string;
 }
 
 export interface HarnessPlatformApi {
@@ -48589,6 +48600,11 @@ export interface HarnessDesignContinueRequestApi {
    * @maxLength 255
    */
   idempotency_key: string;
+  /**
+   * Optional additional uploaded design document IDs to attach when continuing a design.
+   * @maxItems 100
+   */
+  document_ids?: string[];
 }
 
 export type HarnessEnvironmentApiAgentType =
@@ -55253,6 +55269,8 @@ export interface EvidenceImportCaseDetailApi {
   name: string;
   status: EvidenceImportCaseDetailApiStatus;
   reason: string;
+  /** True when this case came from a simulated conversation rather than production traffic. */
+  simulated?: boolean;
   /** False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored. */
   source_available: boolean;
   /** The drafted scenario's key, once drafted. */
@@ -57753,7 +57771,10 @@ export const HarnessHostedAgentRequestApiModel = {
 } as const;
 
 export interface HarnessHostedAgentRequestApi {
-  suite_id: string;
+  /** The ready environment's suite. Optional with environment_id. */
+  suite_id?: string;
+  /** Attach our hosted agent onto this finished Build from scratch environment instead of making a new one; it binds to the suite that environment runs, and replaces an agent connected before. */
+  environment_id?: string;
   /**
    * @minLength 1
    * @maxLength 255
@@ -57783,6 +57804,14 @@ export interface HarnessHostedAgentResponseApi {
   id: string;
   agent_version_id: string;
 }
+
+export type HarnessImageWorldResponseApiAgentContractCandidatesItem = {
+  [key: string]: unknown;
+};
+
+export type HarnessImageWorldResponseApiAgentContract = {
+  [key: string]: unknown;
+};
 
 export type HarnessImageWorldResponseApiTablesItem = { [key: string]: string };
 
@@ -57820,6 +57849,10 @@ export interface HarnessImageWorldResponseApi {
   image_ref: string;
   /** @minLength 1 */
   runtime: string;
+  readonly purpose?: string;
+  readonly agent_contract_candidates?: readonly HarnessImageWorldResponseApiAgentContractCandidatesItem[];
+  readonly agent_contract?: HarnessImageWorldResponseApiAgentContract;
+  readonly input_modality?: string;
   probe_source: string;
   resolved_image_digest: string;
   readonly status?: string;
@@ -57847,6 +57880,32 @@ export interface HarnessImageWorldListResponseApi {
 }
 
 /**
+ * Container image purpose: 'world' (default, simulate the world this image serves) or 'agent' (test the agent in this image).
+ */
+export type HarnessImageWorldInspectRequestApiPurpose =
+  (typeof HarnessImageWorldInspectRequestApiPurpose)[keyof typeof HarnessImageWorldInspectRequestApiPurpose];
+
+export const HarnessImageWorldInspectRequestApiPurpose = {
+  world: "world",
+  agent: "agent",
+} as const;
+
+/**
+ * Optional agent input modality hint/override when purpose is 'agent' (auto, text, ocr_document, speech_asr, multimodal_vqa, procedural_sim).
+ */
+export type HarnessImageWorldInspectRequestApiInputModality =
+  (typeof HarnessImageWorldInspectRequestApiInputModality)[keyof typeof HarnessImageWorldInspectRequestApiInputModality];
+
+export const HarnessImageWorldInspectRequestApiInputModality = {
+  auto: "auto",
+  text: "text",
+  ocr_document: "ocr_document",
+  speech_asr: "speech_asr",
+  multimodal_vqa: "multimodal_vqa",
+  procedural_sim: "procedural_sim",
+} as const;
+
+/**
  * Optional ephemeral read-only registry credentials.
  */
 export interface HarnessImageWorldRegistryAuthApi {
@@ -57866,10 +57925,10 @@ export interface HarnessImageWorldInspectRequestApi {
    */
   image_ref: string;
   /**
-   * Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).
+   * Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp). Optional when purpose='agent'.
    * @maxLength 64
    */
-  runtime: string;
+  runtime?: string;
   /**
    * Optional release slug matching ^[a-z][a-z0-9_]*$.
    * @minLength 1
@@ -57877,6 +57936,10 @@ export interface HarnessImageWorldInspectRequestApi {
    * @pattern ^[a-z][a-z0-9_]*$
    */
   name?: string;
+  /** Container image purpose: 'world' (default, simulate the world this image serves) or 'agent' (test the agent in this image). */
+  purpose?: HarnessImageWorldInspectRequestApiPurpose;
+  /** Optional agent input modality hint/override when purpose is 'agent' (auto, text, ocr_document, speech_asr, multimodal_vqa, procedural_sim). */
+  input_modality?: HarnessImageWorldInspectRequestApiInputModality;
   registry_auth?: HarnessImageWorldRegistryAuthApi;
   /**
    * Optional customer-supplied OpenAPI spec (JSON or YAML string); marked 'supplied' in review and sealed metadata.
@@ -57895,6 +57958,72 @@ export interface HarnessImageWorldInspectRequestApi {
   schema_sql?: string;
 }
 
+/**
+ * Optional build purpose ('world' or 'agent'). Defaults to the inspected image's purpose.
+ */
+export type HarnessImageWorldBuildRequestApiPurpose =
+  (typeof HarnessImageWorldBuildRequestApiPurpose)[keyof typeof HarnessImageWorldBuildRequestApiPurpose];
+
+export const HarnessImageWorldBuildRequestApiPurpose = {
+  world: "world",
+  agent: "agent",
+} as const;
+
+/**
+ * Optional agent input modality ('auto', 'text', 'ocr_document', 'speech_asr', 'multimodal_vqa', 'procedural_sim').
+ */
+export type HarnessImageWorldBuildRequestApiInputModality =
+  (typeof HarnessImageWorldBuildRequestApiInputModality)[keyof typeof HarnessImageWorldBuildRequestApiInputModality];
+
+export const HarnessImageWorldBuildRequestApiInputModality = {
+  auto: "auto",
+  text: "text",
+  ocr_document: "ocr_document",
+  speech_asr: "speech_asr",
+  multimodal_vqa: "multimodal_vqa",
+  procedural_sim: "procedural_sim",
+} as const;
+
+export type HarnessImageAgentContractApiProtocol =
+  (typeof HarnessImageAgentContractApiProtocol)[keyof typeof HarnessImageAgentContractApiProtocol];
+
+export const HarnessImageAgentContractApiProtocol = {
+  http_multipart: "http_multipart",
+  http_json: "http_json",
+  http_alk_invoke: "http_alk_invoke",
+  cli_subprocess: "cli_subprocess",
+  subprocess: "subprocess",
+} as const;
+
+/**
+ * Selected invocation contract candidate when purpose is 'agent'.
+ */
+export interface HarnessImageAgentContractApi {
+  protocol: HarnessImageAgentContractApiProtocol;
+  /** @maxLength 16 */
+  method?: string;
+  /** @maxLength 512 */
+  path?: string;
+  /**
+   * @minimum 1
+   * @maximum 65535
+   */
+  port?: number;
+  /** @maxLength 128 */
+  field_name?: string;
+  /** @maxLength 128 */
+  content_type?: string;
+  /** @maxLength 64 */
+  detected_input_modality?: string;
+  command?: string[];
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  confidence?: number;
+  evidence?: string[];
+}
+
 export interface HarnessImageWorldBuildRequestApi {
   /**
    * Optional release slug matching ^[a-z][a-z0-9_]*$.
@@ -57903,6 +58032,11 @@ export interface HarnessImageWorldBuildRequestApi {
    * @pattern ^[a-z][a-z0-9_]*$
    */
   name?: string;
+  /** Optional build purpose ('world' or 'agent'). Defaults to the inspected image's purpose. */
+  purpose?: HarnessImageWorldBuildRequestApiPurpose;
+  agent_contract?: HarnessImageAgentContractApi;
+  /** Optional agent input modality ('auto', 'text', 'ocr_document', 'speech_asr', 'multimodal_vqa', 'procedural_sim'). */
+  input_modality?: HarnessImageWorldBuildRequestApiInputModality;
 }
 
 export interface HarnessImageWorldPublishRequestApi {
@@ -57944,6 +58078,21 @@ export type HarnessJobCreateApiSchemaVersion =
 
 export const HarnessJobCreateApiSchemaVersion = {
   "futureagiharness-jobv1": "futureagi.harness-job.v1",
+} as const;
+
+/**
+ * Optional agent input modality override. 'auto' (or omitted) lets preflight and authoring detect the input modality from the source repository.
+ */
+export type HarnessJobCreateApiInputModality =
+  (typeof HarnessJobCreateApiInputModality)[keyof typeof HarnessJobCreateApiInputModality];
+
+export const HarnessJobCreateApiInputModality = {
+  auto: "auto",
+  text: "text",
+  ocr_document: "ocr_document",
+  speech_asr: "speech_asr",
+  multimodal_vqa: "multimodal_vqa",
+  procedural_sim: "procedural_sim",
 } as const;
 
 export type HarnessJobCreateApiMetadata = {
@@ -58225,6 +58374,8 @@ export interface HarnessJobCreateApi {
    * @maxLength 255
    */
   platform_run_id?: string;
+  /** Optional agent input modality override. 'auto' (or omitted) lets preflight and authoring detect the input modality from the source repository. */
+  input_modality?: HarnessJobCreateApiInputModality;
   metadata?: HarnessJobCreateApiMetadata;
   /** Agent credential values by name; stored with the environment's first agent version, never echoed. */
   credential_values?: HarnessJobCreateApiCredentialValues;
@@ -58255,6 +58406,21 @@ export type HarnessPreflightApiSchemaVersion =
 
 export const HarnessPreflightApiSchemaVersion = {
   "futureagiharness-jobv1": "futureagi.harness-job.v1",
+} as const;
+
+/**
+ * Optional agent input modality override. 'auto' (or omitted) lets preflight and authoring detect the input modality from the source repository.
+ */
+export type HarnessPreflightApiInputModality =
+  (typeof HarnessPreflightApiInputModality)[keyof typeof HarnessPreflightApiInputModality];
+
+export const HarnessPreflightApiInputModality = {
+  auto: "auto",
+  text: "text",
+  ocr_document: "ocr_document",
+  speech_asr: "speech_asr",
+  multimodal_vqa: "multimodal_vqa",
+  procedural_sim: "procedural_sim",
 } as const;
 
 export type HarnessPreflightApiMetadata = {
@@ -58293,6 +58459,8 @@ export interface HarnessPreflightApi {
    * @maxLength 255
    */
   platform_run_id?: string;
+  /** Optional agent input modality override. 'auto' (or omitted) lets preflight and authoring detect the input modality from the source repository. */
+  input_modality?: HarnessPreflightApiInputModality;
   metadata?: HarnessPreflightApiMetadata;
   /** Target-provider values to verify live; used for this check only. */
   credential_values?: HarnessPreflightApiCredentialValues;
@@ -58323,6 +58491,17 @@ export const HarnessPreflightResponseApiVerdict = {
   pass: "pass",
   warn: "warn",
   block: "block",
+} as const;
+
+export type HarnessPreflightResponseApiDetectedInputModality =
+  (typeof HarnessPreflightResponseApiDetectedInputModality)[keyof typeof HarnessPreflightResponseApiDetectedInputModality];
+
+export const HarnessPreflightResponseApiDetectedInputModality = {
+  text: "text",
+  ocr_document: "ocr_document",
+  speech_asr: "speech_asr",
+  multimodal_vqa: "multimodal_vqa",
+  procedural_sim: "procedural_sim",
 } as const;
 
 export type HarnessPreflightResponseApiResourceProfile = {
@@ -58552,6 +58731,7 @@ export interface HarnessPreflightResponseApi {
   info_notes?: HarnessPreflightIssueApi[];
   missing_env_prompt?: HarnessPreflightMissingEnvPromptApi;
   prebuild_gate?: HarnessPreflightPrebuildGateApi;
+  detected_input_modality?: HarnessPreflightResponseApiDetectedInputModality;
   checks: HarnessPreflightCheckApi[];
   credentials: HarnessPreflightCredentialsApi;
   parallelism_enabled: boolean;
@@ -58964,6 +59144,10 @@ export interface HarnessScenarioNamedSuiteRefApi {
 
 export type HarnessScenarioRowApiSurfaceTask = { [key: string]: unknown };
 
+export type HarnessScenarioRowApiMaterializationSpec = {
+  [key: string]: unknown;
+};
+
 export interface HarnessScenarioRowApi {
   source_citations?: HarnessScenarioSourceCitationApi[];
   evidence_origin?: HarnessScenarioEvidenceOriginApi;
@@ -58975,6 +59159,7 @@ export interface HarnessScenarioRowApi {
   name: string;
   use_case: string;
   instruction: string;
+  readonly brief?: string;
   branch: string;
   tests: string;
   persona: HarnessScenarioPersonaApi;
@@ -58989,6 +59174,11 @@ export interface HarnessScenarioRowApi {
   max_turns: number;
   readonly surface_kind?: string;
   readonly surface_task?: HarnessScenarioRowApiSurfaceTask;
+  readonly media_preview_url?: string;
+  readonly media_kind?: string;
+  readonly materialization_spec?: HarnessScenarioRowApiMaterializationSpec;
+  readonly ground_truth_digest?: string;
+  readonly split?: string;
   /**
    * Where it got to: `authored` before any call ran, else its call's status.
    * @minLength 1
@@ -101378,7 +101568,7 @@ export type SimulateApiCallExecutionsListParams = {
 };
 
 export type SimulateApiHarnessEnvironmentDesignsDocumentsBody = {
-  /** One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or MD. */
+  /** One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT, MD, PNG, JPG, JPEG, WAV, MP3 or M4A. */
   file: Blob;
 };
 

@@ -25,6 +25,7 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useAgentDetail, useAgentVersion } from "src/api/agents/agentDetail";
 import ContentSkeleton from "src/components/content-skeleton";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { HostedAgentDialog } from "src/pages/dashboard/harness/ReleaseGallery";
 import {
   cancelHarnessJob,
   harnessIdempotencyKey,
@@ -590,6 +591,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
   const connect = useConnectAgentInPlace();
   // { jobId, agent, approved } once Use X here has started a connect.
   const [connection, setConnection] = useState(null);
+  const [hostedDialogOpen, setHostedDialogOpen] = useState(false);
   // One key per attempt: sending the same pick again is the same connection.
   const [key, setKey] = useState(harnessIdempotencyKey);
   // A refusal is about the pick it was sent with.
@@ -830,6 +832,51 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                     onConnectNew={() => setConnecting({})}
                   />
                 </FormProvider>
+                {modality !== "voice" && env?.id && (
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    spacing={1}
+                    sx={{
+                      mt: 2,
+                      px: 1.5,
+                      py: 1,
+                      borderRadius: 1,
+                      border: "1px solid",
+                      borderColor: "divider",
+                    }}
+                  >
+                    <Typography sx={{ ...T12, color: "text.secondary" }}>
+                      No external endpoint? Run a Playground / hosted chat agent
+                      directly against this environment.
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      onClick={() => setHostedDialogOpen(true)}
+                      sx={{ ...BTN_SX, flexShrink: 0 }}
+                    >
+                      Run Playground agent
+                    </Button>
+                  </Stack>
+                )}
+                {hostedDialogOpen && (
+                  <HostedAgentDialog
+                    release={{
+                      name: env.name || "Environment",
+                      suites: suiteId
+                        ? [{ id: suiteId, name: env.name || "Suite", scenario_count: 0 }]
+                        : [],
+                    }}
+                    environmentId={env.id}
+                    open={hostedDialogOpen}
+                    onClose={() => {
+                      setHostedDialogOpen(false);
+                    }}
+                  />
+                )}
                 <Collapse
                   in={Boolean(fitVersionId)}
                   timeout={reduce ? 0 : "auto"}

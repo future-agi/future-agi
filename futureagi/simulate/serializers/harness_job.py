@@ -1220,6 +1220,11 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             # Written by builds and default moves; they name each pair's kept archive.
             "default_pairs",
             "default_pair_sealed",
+            # Written only by verified container-image build services; never client-supplied.
+            "container_image_purpose",
+            "container_image",
+            "agent_contract",
+            "container_image_registry_auth",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(

@@ -70,10 +70,14 @@ CONTAINER_IMAGE_INPUT_MODALITIES: tuple[str, ...] = (
     "procedural_sim",
 )
 
-AGENT_CONTRACT_PROTOCOLS: tuple[str, ...] = (
+SUPPORTED_AGENT_CONTRACT_PROTOCOLS: tuple[str, ...] = (
+    "http_alk_invoke",
     "http_multipart",
     "http_json",
-    "http_alk_invoke",
+)
+
+AGENT_CONTRACT_PROTOCOLS: tuple[str, ...] = (
+    *SUPPORTED_AGENT_CONTRACT_PROTOCOLS,
     "cli_subprocess",
     "subprocess",
 )
@@ -1017,11 +1021,32 @@ def extract_input_modality(inspection: HarnessImageWorldInspection) -> str | Non
 
 def _select_top_contract_candidate(
     candidates: Sequence[Mapping[str, Any]],
+    *,
+    supported_only: bool = False,
 ) -> dict[str, Any] | None:
-    if not candidates:
+    pool = (
+        [
+            item
+            for item in candidates
+            if str(item.get("protocol") or "").strip()
+            in SUPPORTED_AGENT_CONTRACT_PROTOCOLS
+        ]
+        if supported_only
+        else list(candidates)
+    )
+    if not pool:
         return None
-    best = max(candidates, key=lambda item: float(item.get("confidence", 0.0) or 0.0))
+    best = max(pool, key=lambda item: float(item.get("confidence", 0.0) or 0.0))
     return dict(best)
+
+
+def _inspection_used_registry_auth(inspection: HarnessImageWorldInspection) -> bool:
+    raw_alk = getattr(inspection, "alk_inspection", None)
+    if isinstance(raw_alk, Mapping):
+        platform_meta = raw_alk.get(_PLATFORM_AGENT_MODE_KEY)
+        if isinstance(platform_meta, Mapping):
+            return bool(platform_meta.get("used_registry_auth"))
+    return False
 
 
 def _default_name_for_image(image_ref: str) -> str:
@@ -1965,6 +1990,12 @@ def inspect_image_world(
     """
     validated_purpose = validate_purpose(purpose)
     validated_input_modality = validate_input_modality(input_modality)
+    if validated_purpose == "agent" and registry_auth is not None:
+        raise HostedHarnessError(
+            "private_registry_agent_unsupported",
+            "Private-registry container images requiring registry authentication are not supported in agent mode. Publish the image to a public registry or use world mode.",
+            status_code=422,
+        )
     validated_ref = validate_pinned_image_ref(image_ref, allow_tag=True)
     validated_runtime = validate_runtime(runtime, allow_auto=True)
     resolved_name = validate_release_name(
@@ -1989,8 +2020,17 @@ def inspect_image_world(
         result = _alk_inspect(validated_ref, validated_runtime, **inspect_kwargs)
     except HostedHarnessError as exc:
         if secret_values:
-            raise _scrub_error(exc, secret_values) from exc
-        raise
+            exc = _scrub_error(exc, secret_values)
+        if (
+            validated_purpose == "agent"
+            and exc.code == "private_registry_auth_required"
+        ):
+            raise HostedHarnessError(
+                "private_registry_agent_unsupported",
+                "Private-registry container images requiring registry authentication are not supported in agent mode. Publish the image to a public registry or use world mode.",
+                status_code=422,
+            ) from exc
+        raise exc from exc
 
     raw_resolved_ref = str(_get(result, "image_ref") or validated_ref)
     persisted_ref = validate_pinned_image_ref(raw_resolved_ref, allow_tag=False)
@@ -2022,11 +2062,14 @@ def inspect_image_world(
         alk_payload["purpose"] = validated_purpose
     if candidates or validated_purpose == "agent":
         alk_payload["agent_contract_candidates"] = candidates
+    platform_agent_meta: dict[str, Any] = {}
     if validated_purpose == "agent" and validated_input_modality is not None:
-        alk_payload[_PLATFORM_AGENT_MODE_KEY] = {
-            "purpose": validated_purpose,
-            "input_modality": validated_input_modality,
-        }
+        platform_agent_meta["purpose"] = validated_purpose
+        platform_agent_meta["input_modality"] = validated_input_modality
+    if registry_auth is not None:
+        platform_agent_meta["used_registry_auth"] = True
+    if platform_agent_meta:
+        alk_payload[_PLATFORM_AGENT_MODE_KEY] = platform_agent_meta
 
     return HarnessImageWorldInspection.no_workspace_objects.create(
         organization=organization,
@@ -2618,7 +2661,13 @@ def claim_image_world_build(
         effective_purpose = (
             validated_override_purpose or extract_inspection_purpose(locked)
         )
-        if effective_purpose == DEFAULT_PURPOSE and not _all_reviews_approved(locked):
+        if effective_purpose == "agent" and _inspection_used_registry_auth(locked):
+            raise HostedHarnessError(
+                "private_registry_agent_unsupported",
+                "Private-registry container images requiring registry authentication are not supported in agent mode.",
+                status_code=422,
+            )
+        if not _all_reviews_approved(locked):
             raise HostedHarnessError(
                 "review_incomplete",
                 "Tick Looks right on Tables, Tools, Personal data and Relationships first.",
@@ -2680,7 +2729,13 @@ def claim_image_world_build(
         effective_purpose = (
             validated_override_purpose or extract_inspection_purpose(locked)
         )
-        if effective_purpose == DEFAULT_PURPOSE and not _all_reviews_approved(locked):
+        if effective_purpose == "agent" and _inspection_used_registry_auth(locked):
+            raise HostedHarnessError(
+                "private_registry_agent_unsupported",
+                "Private-registry container images requiring registry authentication are not supported in agent mode.",
+                status_code=422,
+            )
+        if not _all_reviews_approved(locked):
             raise HostedHarnessError(
                 "review_incomplete",
                 "Tick Looks right on Tables, Tools, Personal data and Relationships first.",
@@ -2727,13 +2782,44 @@ def claim_image_world_build(
         selected_contract: dict[str, Any] | None = None
         effective_input_modality: str | None = None
         if effective_purpose == "agent":
+            if (
+                normalized_override_contract is not None
+                and normalized_override_contract.get("protocol")
+                not in SUPPORTED_AGENT_CONTRACT_PROTOCOLS
+            ):
+                raise HostedHarnessError(
+                    "agent_contract_unsupported",
+                    (
+                        f"Agent contract protocol {normalized_override_contract.get('protocol')!r} "
+                        "is not supported for isolated container-agent execution; expected one of: "
+                        f"{', '.join(SUPPORTED_AGENT_CONTRACT_PROTOCOLS)}."
+                    ),
+                    status_code=422,
+                )
+            persisted_selected = extract_selected_agent_contract(locked)
+            if (
+                persisted_selected is not None
+                and persisted_selected.get("protocol")
+                not in SUPPORTED_AGENT_CONTRACT_PROTOCOLS
+            ):
+                persisted_selected = None
             selected_contract = (
                 normalized_override_contract
-                or extract_selected_agent_contract(locked)
+                or persisted_selected
                 or _select_top_contract_candidate(
-                    extract_agent_contract_candidates(locked)
+                    extract_agent_contract_candidates(locked),
+                    supported_only=True,
                 )
             )
+            if selected_contract is None:
+                raise HostedHarnessError(
+                    "agent_contract_unsupported",
+                    (
+                        "No supported HTTP agent contract was detected for this container image; "
+                        f"expected one of: {', '.join(SUPPORTED_AGENT_CONTRACT_PROTOCOLS)}."
+                    ),
+                    status_code=422,
+                )
             effective_input_modality = (
                 validated_override_modality
                 or extract_input_modality(locked)
