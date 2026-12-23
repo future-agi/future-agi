@@ -53,7 +53,11 @@
 # to install-*.log.
 # ============================================================================
 
+set +xv
 set -eEuo pipefail
+# Prevent command tracing (xtrace/verbose) from echoing .env values or
+# generated credentials in this shell or child bash processes.
+export -n SHELLOPTS 2>/dev/null || true
 
 # These standalone host-only actions precede logging, Docker probes and .env
 # handling. They never install/recreate a stack or modify an existing directory.
@@ -1951,20 +1955,40 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
   fi
   ch_pass=$(env_value CH_PASSWORD "")
   ch_base_args=(clickhouse-client)
-  [[ -n "$ch_pass" ]] && ch_base_args+=(--password "$ch_pass")
-  existing_count=$($DC exec -T clickhouse "${ch_base_args[@]}" \
-    --param_u "$sql_wb_user" \
-    --query "SELECT count() FROM system.users WHERE name = {u:String}" 2>/dev/null | tr -d '[:space:]' || true)
-  if [[ "$existing_count" =~ ^[1-9][0-9]*$ ]]; then
+  # Empty when CH_PASSWORD is, so expand it as ${a[@]+"${a[@]}"}: with `set -u`,
+  # bash before 4.4 (macOS has 3.2) fails on "${a[@]}" of an empty array.
+  ch_env_args=()
+  if [[ -n "$ch_pass" ]]; then
+    ch_env_args=(-e "CLICKHOUSE_PASSWORD=${ch_pass}")
+  fi
+  ch_user_exists() {
+    local count=""
+    count=$($DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" \
+      --param_u "$sql_wb_user" \
+      --query "SELECT count() FROM system.users WHERE name = {u:String}" 2>/dev/null | tr -d '[:space:]' || true)
+    [[ "$count" =~ ^[1-9][0-9]*$ ]]
+  }
+  if ch_user_exists; then
     ok "ClickHouse SQL Workbench principal ($sql_wb_user) already provisioned"
   else
-    sql_ddl=$($DC exec -T -e "SQL_WORKBENCH_CH_USER=${sql_wb_user}" -e "SQL_WORKBENCH_CH_PASSWORD=${sql_wb_pass}" \
+    # App startup / Django settings may log to stdout as well as stderr. Keep
+    # stderr out of the DDL stream and extract only the delimited SQL lines
+    # emitted by provision_sql_service so ClickHouse never receives log lines.
+    sql_ddl_raw=$($DC exec -T -e "SQL_WORKBENCH_CH_USER=${sql_wb_user}" -e "SQL_WORKBENCH_CH_PASSWORD=${sql_wb_pass}" \
       "$APP_SVC" python manage.py provision_sql_service \
-      --principal "$sql_wb_user" --client-cidr "$sql_client_cidr" 2>&1)
+      --principal "$sql_wb_user" --client-cidr "$sql_client_cidr" 2>/dev/null)
     sql_ddl_rc=$?
+    sql_ddl=$(printf '%s\n' "$sql_ddl_raw" | awk '
+      /^-- Application service principal only\./ { emit = 1; print; next }
+      emit && /;$/ { print }
+    ')
     if (( sql_ddl_rc == 0 )) && [[ -n "$sql_ddl" ]]; then
-      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
-        ok "Provisioned ClickHouse SQL Workbench principal ($sql_wb_user)"
+      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
+        if ch_user_exists; then
+          ok "Provisioned ClickHouse SQL Workbench principal ($sql_wb_user)"
+        else
+          warn "SQL Workbench ClickHouse provisioning ran without error, but principal ($sql_wb_user) was not found in system.users; SQL Workbench queries may require manual provisioning."
+        fi
       else
         warn "SQL Workbench ClickHouse provisioning returned non-zero (continuing): $(printf '%s' "$sql_apply_out" | tail -3)"
       fi
@@ -1972,6 +1996,7 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
       warn "Could not generate SQL Workbench DDL (exit $sql_ddl_rc); SQL Workbench queries may require manual provisioning."
     fi
   fi
+  unset sql_ddl_raw sql_ddl sql_wb_pass ch_pass ch_env_args
   trap 'on_err $LINENO' ERR
   set -eE
 fi

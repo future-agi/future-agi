@@ -428,7 +428,17 @@ def test_github_primary_verified_address_is_exempt(waitlist_on, providers, monke
     def get(url, **kwargs):
         providers.calls.append(("GET", url))
         if url == f"{GITHUB_API}/user":
-            return _Reply(200, {"email": None, "name": "Synthetic", "login": "s"})
+            import zlib
+
+            return _Reply(
+                200,
+                {
+                    "id": zlib.crc32(email.encode()) + 1,
+                    "email": None,
+                    "name": "Synthetic",
+                    "login": "s",
+                },
+            )
         if url == f"{GITHUB_API}/user/emails":
             return _Reply(200, [{"email": email, "primary": True, "verified": True}])
         return original(url, **kwargs)

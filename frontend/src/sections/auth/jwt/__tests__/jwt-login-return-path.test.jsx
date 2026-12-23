@@ -301,6 +301,52 @@ describe("login return path", () => {
       expect(mocks.push).toHaveBeenCalledWith("/auth/jwt/org-removed");
       expect(mocks.login).not.toHaveBeenCalled();
     });
+
+    it("returns to the accept-existing page after passkey sign-in when requires_org_setup is true", async () => {
+      mocks.post
+        .mockResolvedValueOnce({
+          status: 200,
+          data: { challenge: "challenge-value", session_id: "session-1" },
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          data: { access: "access-token", requires_org_setup: true },
+        });
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(EXISTING_INVITE_PATH)}`,
+      );
+      await signIn("passkey");
+
+      await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith(EXISTING_INVITE_PATH);
+      expect(localStorage.getItem("redirectUrl")).toBeNull();
+    });
+
+    it("preserves the accept-existing return path when sign-in requires two-factor verification", async () => {
+      mocks.post.mockResolvedValueOnce({
+        status: 200,
+        data: {
+          requires_two_factor: true,
+          challenge_token: "challenge-token-1",
+          methods: ["totp", "passkey"],
+        },
+      });
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(EXISTING_INVITE_PATH)}`,
+      );
+      await signIn();
+
+      await waitFor(() =>
+        expect(window.location.pathname).toBe("/auth/jwt/two-factor"),
+      );
+      expect(localStorage.getItem("redirectUrl")).toBe(EXISTING_INVITE_PATH);
+      expect(mocks.login).not.toHaveBeenCalled();
+    });
   });
 });
 

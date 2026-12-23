@@ -1375,6 +1375,194 @@
             },
             "parameters": []
         },
+        "/accounts/credentials-since-invite/": {
+            "get": {
+                "operationId": "accounts_credentials-since-invite_list",
+                "description": "GET /accounts/credentials-since-invite/",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialsSinceInviteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/accounts/credentials-since-invite/revoke-all/": {
+            "post": {
+                "operationId": "accounts_credentials-since-invite_revoke-all_create",
+                "description": "POST /accounts/credentials-since-invite/revoke-all/",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountsEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialRevokeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/accounts/credentials-since-invite/revoke/": {
+            "post": {
+                "operationId": "accounts_credentials-since-invite_revoke_create",
+                "description": "POST /accounts/credentials-since-invite/revoke/",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CredentialRevokeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialRevokeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/delete-users/": {
             "delete": {
                 "operationId": "accounts_delete-users_delete",
@@ -21820,7 +22008,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
                         }
                     }
                 ],
@@ -21828,7 +22016,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
                         }
                     },
                     "default": {
@@ -21840,7 +22028,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": []
         },
@@ -21911,7 +22100,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     }
                 ],
@@ -21919,7 +22108,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     },
                     "default": {
@@ -21931,7 +22120,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "patch": {
                 "operationId": "agentcc_provider-credentials_partial_update",
@@ -21942,7 +22132,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     }
                 ],
@@ -21950,7 +22140,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     },
                     "default": {
@@ -21962,7 +22152,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "delete": {
                 "operationId": "agentcc_provider-credentials_delete",
@@ -24979,6 +25170,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -25016,6 +25213,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "500": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -175876,6 +176079,106 @@
                 }
             }
         },
+        "CredentialSinceInvite": {
+            "required": [
+                "id",
+                "kind",
+                "name",
+                "label",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "api_key",
+                        "mcp_grant"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "CredentialsSinceInviteResponse": {
+            "required": [
+                "since",
+                "mailbox_confirmed",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "since": {
+                    "title": "Since",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "mailbox_confirmed": {
+                    "title": "Mailbox confirmed",
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CredentialSinceInvite"
+                    }
+                }
+            }
+        },
+        "CredentialRevokeResponse": {
+            "required": [
+                "revoked"
+            ],
+            "type": "object",
+            "properties": {
+                "revoked": {
+                    "title": "Revoked",
+                    "type": "integer"
+                }
+            }
+        },
+        "CredentialRevokeRequest": {
+            "required": [
+                "kind",
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "api_key",
+                        "mcp_grant"
+                    ]
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "UserIdsRequest": {
             "required": [
                 "user_ids"
@@ -184356,6 +184659,7 @@
                 "status",
                 "allowed_models",
                 "allowed_providers",
+                "allowed_ips",
                 "metadata",
                 "metadata_enforcement",
                 "last_used_at",
@@ -184427,6 +184731,13 @@
                     }
                 },
                 "allowed_providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "allowed_ips": {
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -184586,6 +184897,14 @@
                     "title": "Allowed providers",
                     "type": "object"
                 },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
                 "metadata": {
                     "title": "Metadata",
                     "type": "object"
@@ -184716,6 +185035,13 @@
                     }
                 },
                 "providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "allowed_ips": {
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -184940,6 +185266,14 @@
                     "title": "Allowed providers",
                     "type": "object"
                 },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
                 "metadata": {
                     "title": "Metadata",
                     "type": "object"
@@ -185115,6 +185449,14 @@
                 "allowed_providers": {
                     "title": "Allowed providers",
                     "type": "object"
+                },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 },
                 "metadata": {
                     "title": "Metadata",
@@ -185296,6 +185638,14 @@
                 "allowed_providers": {
                     "title": "Allowed providers",
                     "type": "object"
+                },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 },
                 "metadata": {
                     "title": "Metadata",
@@ -197233,6 +197583,155 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "AgentccProviderCredentialCreate": {
+            "required": [
+                "provider_name",
+                "credentials"
+            ],
+            "type": "object",
+            "properties": {
+                "provider_name": {
+                    "title": "Provider name",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "format": "uri",
+                    "default": "",
+                    "maxLength": 500,
+                    "minLength": 1
+                },
+                "api_format": {
+                    "title": "Api format",
+                    "type": "string",
+                    "default": "openai",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "models_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "default_timeout_seconds": {
+                    "title": "Default timeout seconds",
+                    "type": "integer",
+                    "default": 60,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "max_concurrent": {
+                    "title": "Max concurrent",
+                    "type": "integer",
+                    "default": 100,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "conn_pool_size": {
+                    "title": "Conn pool size",
+                    "type": "integer",
+                    "default": 100,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "extra_config": {
+                    "title": "Extra config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "AgentccProviderCredentialUpdate": {
+            "type": "object",
+            "properties": {
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 500
+                },
+                "api_format": {
+                    "title": "Api format",
+                    "type": "string",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "models_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "default_timeout_seconds": {
+                    "title": "Default timeout seconds",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "max_concurrent": {
+                    "title": "Max concurrent",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "conn_pool_size": {
+                    "title": "Conn pool size",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "extra_config": {
+                    "title": "Extra config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean"
                 }
             }
         },
@@ -402726,6 +403225,39 @@
                 }
             }
         },
+        "TraceListAggregates": {
+            "required": [
+                "total_traces",
+                "total_cost",
+                "avg_cost",
+                "avg_tokens",
+                "avg_latency"
+            ],
+            "type": "object",
+            "properties": {
+                "total_traces": {
+                    "title": "Total traces",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "type": "number"
+                },
+                "avg_cost": {
+                    "title": "Avg cost",
+                    "type": "number"
+                },
+                "avg_tokens": {
+                    "title": "Avg tokens",
+                    "type": "number"
+                },
+                "avg_latency": {
+                    "title": "Avg latency",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "TracePrototypeListResult": {
             "required": [
                 "column_config",
@@ -402742,6 +403274,9 @@
                 },
                 "metadata": {
                     "$ref": "#/definitions/TraceObserveListMetadata"
+                },
+                "aggregates": {
+                    "$ref": "#/definitions/TraceListAggregates"
                 },
                 "table": {
                     "type": "array",
