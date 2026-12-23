@@ -12,8 +12,9 @@ only by EE's per-org service credential (never a person's session).
   another input is 422 ``idempotency_key_reused``. The answer is read from
   the stored row.
 - Revoke: revokes the grant's gateway key through the normal path; the
-  gateway's key sync picks it up within 60 seconds. Revoking or rotating the
-  parent revokes its grants in the same transaction (``revoke_grants_of``).
+  gateway's key sync picks it up within 60 seconds. Revoking the parent
+  revokes its grants in the same transaction (``revoke_grants_of``). Rotating
+  its secret ends them together with the old secret (``secret_rotated``).
 - Expiry: a grant never outlives its parent. An earlier expiry on the parent
   shortens its live grants in the same transaction (``key_expiry_changed``).
 - Grants do not count toward ``agent_key_cap_reached`` (FA-4 adds their caps)
@@ -21,12 +22,9 @@ only by EE's per-org service credential (never a person's session).
 
 Known limits:
 
-- These bypass the cascade in this module, so the grants of the parent stay live
-  until they expire: a status edit or a delete in Django admin, a revoke that
-  starts on the gateway and arrives through the key sync, the console's "rotate
-  secret" of a parent, and any bulk ``QuerySet.update()`` of a key, a grant or a
-  workspace. Callers that bulk-update call ``revoke_org_grants`` /
-  ``revoke_workspace_grants`` themselves.
+- A bulk ``QuerySet.update()`` of a key, a grant or a workspace does not run this
+  cascade: the caller calls ``revoke_org_grants`` / ``revoke_workspace_grants``
+  itself.
 - ``spend_cap_micros`` is optional: absent, it is the workspace's cap, and a
   larger value is lowered to that cap.
 - The views do not use ``@validated_request``; ``parse_request`` and
@@ -60,14 +58,15 @@ takes 2, then 4, then 5. The parent revoke and rotation take 3, then 4, then 5
 (``key_expiry_changed``; an edit of a grant key takes 4 then 5). EE's DELETE (``revoke``), the credential
 revoke and retire cascades (``revoke_org_grants``, 1, 4, 5) and the console
 revoke of a grant key (``lock_grant_of`` first, then the key's row:
-``auth_bridge.revoke_key`` and ``retire_key``, and ``retirement_733``) take 4
-then 5.
+``auth_bridge.revoke_key`` and ``retire_key``, the key sync, Django admin and
+``retirement_733``) take 4 then 5.
 """
 
 import hashlib
 import hmac
 import json
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -95,6 +94,7 @@ from agentcc.models.mcp_service_provisioning import (
 from agentcc.services import auth_bridge, ee_agent_key_policy
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.gateway_membership import live_gateway_memberships
+from agentcc.services.key_notices import GATEWAY_KEY_NOTICE_TIMEOUT
 from agentcc.services.org_config_writer import lock_org
 from tfc.utils.audit import log_audit
 
@@ -112,6 +112,11 @@ MAX_SPEND_CAP_MICROS = 2**63 - 1
 # not expired.
 GRANT_CAP_PER_DEPLOYMENT = 16
 GRANT_POOL_PER_ORG = 256
+# After a commit, the revokes of ended grants are sent one by one for at most
+# this long, plus the call that is out (GATEWAY_KEY_NOTICE_TIMEOUT): the request
+# behind them may hold a secret that is shown once. ``key_notices.sweep`` sends
+# the rest.
+REVOKE_SEND_SECONDS = 5
 MICROS_PER_USD = 1_000_000
 HEADER = "Idempotency-Key"
 GATEWAY_SCOPES = [GRANT_SCOPES]
@@ -875,15 +880,15 @@ def _mark_revoked(grant: AgentccDeploymentGrant, reason: str) -> None:
 
 
 def revoke_grants_of(
-    parent: AgentccAPIKey, reason: str = REASON_PARENT_REVOKED
+    parent: AgentccAPIKey, reason: str = REASON_PARENT_REVOKED, **filters
 ) -> list[str]:
-    """Revoke every live grant of ``parent`` (F8): call in the transaction
-    that revokes or rotates the parent. Marks the grants' keys revoked here,
-    and pushes each to the gateway once that transaction commits. Returns the
-    revoked grants' gateway key ids."""
-    ids = _revoke_live(reason, parent_key=parent)
+    """Revoke every live grant of ``parent`` (F8), or those that match
+    ``filters``: call in the transaction that revokes or rotates the parent.
+    Marks the grants' keys revoked here, and pushes each to the gateway once
+    that transaction commits. Returns the revoked grants' gateway key ids."""
+    ids = _revoke_live(reason, parent_key=parent, **filters)
     if ids:
-        transaction.on_commit(lambda: [_revoke_on_gateway(i) for i in ids], robust=True)
+        transaction.on_commit(lambda: _send_revokes(ids), robust=True)
     return ids
 
 
@@ -906,15 +911,35 @@ def key_expiry_changed(key: AgentccAPIKey) -> None:
     if ``key`` is itself a grant's key, that grant's row says the same. An
     expiry only ever moves earlier here. The gateway reads the changed keys on
     its next key sync."""
-    if key.expires_at is None:
+    if key.expires_at is not None:
+        _end_grants_by(key.expires_at, key, Q(parent_key=key) | Q(api_key=key))
+
+
+def secret_rotated(key: AgentccAPIKey, last_rotation) -> None:
+    """Call in the transaction that rotated ``key``'s secret: a grant ends with
+    the secret that was current when it was made. The grants made since
+    ``last_rotation`` (None: the first) end with the secret just replaced, at
+    the end of its grace period; those made before it end now, as that older
+    secret does. With no grace period all end now."""
+    if not key.previous_key_hash:
+        revoke_grants_of(key)
         return
+    # This first: it locks every live grant in the lock order.
+    _end_grants_by(key.previous_key_expires_at, key, Q(parent_key=key))
+    if last_rotation is not None:
+        revoke_grants_of(key, created_at__lt=last_rotation)
+
+
+def _end_grants_by(latest, key: AgentccAPIKey, which: Q) -> None:
+    """Move the expiry of the live grants ``which`` names, and of their keys,
+    to ``latest`` where it is later."""
     grants = (
         AgentccDeploymentGrant.objects.select_for_update()
-        .filter(Q(parent_key=key) | Q(api_key=key), revoked_at__isnull=True)
+        .filter(which, revoked_at__isnull=True)
         .order_by("pk")
     )
     for grant in grants:
-        ends = min(grant.expires_at, key.expires_at)
+        ends = min(grant.expires_at, latest)
         if grant.expires_at != ends:
             grant.expires_at = ends
             grant.save(update_fields=["expires_at"])
@@ -937,9 +962,7 @@ def revoke_workspace_grants(workspace) -> list[str]:
         )
         ids = _revoke_live(REASON_WORKSPACE_INACTIVE, workspace=workspace)
         if ids:
-            transaction.on_commit(
-                lambda: [_revoke_on_gateway(i) for i in ids], robust=True
-            )
+            transaction.on_commit(lambda: _send_revokes(ids), robust=True)
     return ids
 
 
@@ -988,10 +1011,24 @@ def is_grant_key(key: AgentccAPIKey) -> bool:
     return AgentccDeploymentGrant.objects.filter(api_key_id=key.pk).exists()
 
 
-def _revoke_on_gateway(gateway_key_id: str) -> bool:
-    """True once the gateway holds no live key of that id (a 404 counts)."""
+def _send_revokes(gateway_key_ids: list[str]) -> None:
+    """Send the revokes until ``REVOKE_SEND_SECONDS`` have passed."""
+    started = time.monotonic()
+    for sent, gateway_key_id in enumerate(gateway_key_ids):
+        if time.monotonic() - started >= REVOKE_SEND_SECONDS:
+            logger.warning(
+                "ee_deployment_grant_revokes_left_to_the_sweep",
+                left=len(gateway_key_ids) - sent,
+            )
+            return
+        _revoke_on_gateway(gateway_key_id, timeout=GATEWAY_KEY_NOTICE_TIMEOUT)
+
+
+def _revoke_on_gateway(gateway_key_id: str, timeout: float | None = None) -> bool:
+    """True once the gateway holds no live key of that id (a 404 counts).
+    ``timeout`` is in seconds, the client's own when not given."""
     try:
-        get_gateway_client().revoke_key(gateway_key_id)
+        get_gateway_client().revoke_key(gateway_key_id, timeout=timeout)
     except GatewayClientError as exc:
         if exc.status_code == 404:
             return True
