@@ -5780,6 +5780,8 @@ export interface GatewayConfigPatchRequestApi {
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
   managed_models?: GatewayConfigPatchRequestApiManagedModels;
+  /** @minimum 1 */
+  expected_version?: number;
   /** @maxLength 500 */
   change_description?: string;
 }
@@ -8697,6 +8699,13 @@ export interface AgentccOrgConfigApi {
   change_description?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface OrgConfigListResponseApi {
+  status: boolean;
+  result: AgentccOrgConfigApi[];
+  /** The before_version of the next page. Sent only with limit, while older versions remain. */
+  next_before_version?: number;
 }
 
 export type OrgConfigBulkItemApiProviders = {
@@ -22159,12 +22168,29 @@ export interface UserEvalUpdateRequestApi {
   pinned_version_id?: string;
 }
 
+export interface DatasetDetailsResultApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  tags: string[];
+}
+
+export interface DatasetDetailsResponseApi {
+  status: boolean;
+  result: DatasetDetailsResultApi;
+}
+
 export type DatasetBehaviorRequestApiColumnConfig = { [key: string]: unknown };
 
 export type DatasetBehaviorRequestApiDatasetConfig = { [key: string]: unknown };
 
 export interface DatasetBehaviorRequestApi {
   dataset_name?: string;
+  /** @maxLength 500 */
+  description?: string;
+  /** @maxItems 20 */
+  tags?: string[];
   column_order?: string[];
   column_config?: DatasetBehaviorRequestApiColumnConfig;
   dataset_config?: DatasetBehaviorRequestApiDatasetConfig;
@@ -62934,6 +62960,7 @@ export interface RlUiRunListApi {
   count: number;
   /** The named runs only: ``count`` without the untagged bucket. */
   named_count: number;
+  environment_name?: string | null;
   page: number;
   page_size: number;
   results: RlUiRunRowApi[];
@@ -63102,7 +63129,8 @@ export interface RlUiSupportApi {
 }
 
 export interface RlUiWorkspaceRunRowApi {
-  environment_id: string;
+  environment_id: string | null;
+  suite_release_id?: string | null;
   /** @minLength 1 */
   environment_name: string;
   active_lock: RlUiLockRefApi | null;
@@ -97222,20 +97250,16 @@ export type AgentccMcpVendorConnectionsDeleteParams = {
 
 export type AgentccOrgConfigsListParams = {
   /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
+   * Most versions to return in one page, newest first. Without it, every version is returned in one answer.
+   * @minimum 1
+   * @maximum 100
    */
   limit?: number;
-};
-
-export type AgentccOrgConfigsList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccOrgConfigApi[];
+  /**
+   * Return the versions older than this one: the next_before_version of the page before. Needs limit.
+   * @minimum 1
+   */
+  before_version?: number;
 };
 
 export type AgentccOrgConfigsActiveParams = {

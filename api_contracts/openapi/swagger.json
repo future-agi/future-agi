@@ -15867,6 +15867,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -21555,53 +21561,38 @@
         "/agentcc/org-configs/": {
             "get": {
                 "operationId": "agentcc_org-configs_list",
-                "description": "Per-org gateway configuration management. Configs are versioned and immutable.",
+                "summary": "List the organization's config versions, newest first.",
+                "description": "With ``limit`` the versions come in pages. While older versions remain,\n``next_before_version`` is the ``before_version`` of the next page.",
                 "parameters": [
-                    {
-                        "name": "page",
-                        "in": "query",
-                        "description": "A page number within the paginated result set.",
-                        "required": false,
-                        "type": "integer"
-                    },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Number of results to return per page.",
+                        "description": "Most versions to return in one page, newest first. Without it, every version is returned in one answer.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "before_version",
+                        "in": "query",
+                        "description": "Return the versions older than this one: the next_before_version of the page before. Needs limit.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccOrgConfig"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/OrgConfigListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
                     "default": {
@@ -21613,7 +21604,9 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "agentcc_org-configs_create",
@@ -49105,6 +49098,59 @@
             ]
         },
         "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": {
+            "get": {
+                "operationId": "model-hub_develops_edit_dataset_behavior_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetDetailsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
             "put": {
                 "operationId": "model-hub_develops_edit_dataset_behavior_update",
                 "description": "",
@@ -190451,6 +190497,11 @@
                         "description": "Any valid JSON value."
                     }
                 },
+                "expected_version": {
+                    "title": "Expected version",
+                    "type": "integer",
+                    "minimum": 1
+                },
                 "change_description": {
                     "title": "Change description",
                     "type": "string",
@@ -197454,6 +197505,30 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "OrgConfigListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccOrgConfig"
+                    }
+                },
+                "next_before_version": {
+                    "title": "Next before version",
+                    "description": "The before_version of the next page. Sent only with limit, while older versions remain.",
+                    "type": "integer"
                 }
             }
         },
@@ -239221,12 +239296,74 @@
                 }
             }
         },
+        "DatasetDetailsResult": {
+            "required": [
+                "id",
+                "name",
+                "description",
+                "tags"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DatasetDetailsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetDetailsResult"
+                }
+            }
+        },
         "DatasetBehaviorRequest": {
             "type": "object",
             "properties": {
                 "dataset_name": {
                     "title": "Dataset name",
                     "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$",
+                        "minLength": 1
+                    },
+                    "maxItems": 20
                 },
                 "column_order": {
                     "type": "array",
@@ -340432,6 +340569,13 @@
                     "description": "The named runs only: ``count`` without the untagged bucket.",
                     "type": "integer"
                 },
+                "environment_name": {
+                    "title": "Environment name",
+                    "description": "Display name of the target environment or ready release.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "page": {
                     "title": "Page",
                     "type": "integer"
@@ -341099,7 +341243,14 @@
                 "environment_id": {
                     "title": "Environment id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_release_id": {
+                    "title": "Suite release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "environment_name": {
                     "title": "Environment name",
