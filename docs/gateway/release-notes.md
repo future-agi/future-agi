@@ -7,6 +7,24 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A webhook says when the cost of a request is not known
+
+- `cost` in the payload of a gateway webhook is now `null` when no price is
+  known for the model. Before, it was `0.0`, the same as for a request that cost
+  nothing.
+- When the gateway had no price and the backend's own catalogue has one, the
+  payload now has the cost that the request log shows. Before, it was `0.0`.
+- A request that cost nothing, such as a refused one or one answered from the
+  cache, still has `0.0`.
+
+Proof: `test_an_unknown_cost_is_null`,
+`test_a_request_that_cost_nothing_is_zero`,
+`test_a_known_cost_is_the_one_of_the_request_log`.
+
+**Who notices:** receivers that calculate with `cost`, when a model has no
+price. **What to do:** treat `null` as "not known", or set a price for the model
+in the gateway's settings.
+
 ### Some refusals change their status and code
 
 - A model id in another letter case than the one your provider lists answers 404
@@ -275,6 +293,46 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
 
+### Provider lock and data policy: a call goes to a provider they allow
+
+- When several providers list a model and the organization's rules refuse one
+  of them, the call goes to one that they allow. Before, it got a 403 when
+  the refused provider came first. This holds on chat and on each endpoint
+  that chooses the provider from the model, and for a fallback to a model of
+  the organization's own providers. It does not hold on the gateway's own
+  providers for a scheduled replay, a conditional route, an `auto` candidate
+  or a model fallback: there the call keeps its 403, or `auto` or the fallback
+  leaves the candidate out. A routing target that sends another model than the
+  requested one also keeps its 403 when the data policy refuses that model.
+- When the rules refuse every provider of the model, the answer stays the 403
+  `model_not_permitted` with the rule in `metadata.reason`.
+- A provider that the caller names, in a header or as `<provider>/<model>`, is
+  still refused and never replaced.
+- Refused providers leave before the routing strategy runs. Round robin gives
+  the allowed targets equal turns, and weights share the traffic among them.
+- A call never moves from the organization's own key to Future AGI credits
+  because of this.
+- A key with a model list can use a failover target that sends the requested
+  model under its other name (`<model>` or `<provider>/<model>`), on chat and
+  Responses. Before, the target was refused. Roles and budgets still judge it.
+
+Proof: `internal/server` `TestACallGoesToTheProviderTheOrgRulesAllow`,
+`TestAProviderTheCallerNamesIsNotReplaced`,
+`TestARuleGivesAnInternalKeyNoOtherProvider`,
+`TestAFallbackFromCreditsGoesToTheOwnProviderTheRulesAllow`,
+`TestARefusalOutlivesAProviderThatCannotBeBuilt`,
+`TestAStickySessionStaysOnlyOnAProviderTheRulesAllow`,
+`TestAModelFallbackGoesToTheProviderTheOrgRulesAllow`,
+`TestTheRoutingStrategyRunsAmongTheAllowedProviders`,
+`TestARefusedOwnProviderIsNotReplacedByCredits`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverHoldsTheOtherNameToRolesAndBudgets`.
+
+**Who notices:** an organization with a provider lock or a data policy that
+has a model on more than one provider. Calls that got a 403 are now served,
+and paid, at the allowed provider. **What to do:** nothing. To keep a model
+off a provider that the rules allow, remove it from that provider's list.
+
 ### Provider lock and data policy: they hold on every endpoint that calls a provider
 
 An organization's `routing.provider_lock` and `routing.data_policy` applied
@@ -387,8 +445,7 @@ and other runs of the platform are held to the rules too. A key with its
 own provider list, in chat over the organization's own providers with a
 strategy or failover, gets fewer 503 answers. **What to do:** before the
 upgrade, check that the lock allows each provider these calls use.
-Remove a model from the providers that the lock denies, so that routing picks
-an allowed one. Before a rule refuses `openai`, note the ids of the
+Before a rule refuses `openai`, note the ids of the
 assistants, threads and vector stores you have there: you need them to delete
 these later.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
@@ -481,6 +538,23 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 **Who notices:** an organization with a slow alert webhook: its requests are
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
+
+### Helm: a stopping gateway pod gets up to 85 seconds
+
+`agentccGateway.terminationGracePeriodSeconds` is now 85, not 45. With 45, a
+gateway with slow requests, a slow Redis or a slow app could be killed before it
+had settled credits and sent its request logs. The value is the preStop wait
+(10 s), plus `server.shutdown_timeout` (30 s), plus 45 s: up to 7 s to end the
+requests that are still open, up to 28 s for credits, logs and traces, and 10 s
+of room. It is only an upper limit: the pod ends as soon as the gateway is done.
+
+Proof: `gateway_grace_failures` in
+`deploy/helm/futureagi/hack/rendered_checks.py`, on each rendered value set.
+
+**Who notices:** whoever runs the gateway with the Helm chart. In the worst case
+a rollout or the drain of a node waits 40 seconds longer for a gateway pod.
+**What to do:** nothing with the default. If you set your own value, it stays:
+keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
 
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
@@ -752,6 +826,38 @@ Proof: `TestMemoryStoresEvictByBytes`,
 replies take more than the default: it keeps fewer of them, so it has fewer
 hits. **What to do:** nothing, or set the limits to the memory you want to
 give the cache.
+
+### A limit refusal says which limit it is, also with a guardrail
+
+- With an enforced guardrail on a key, a request that a gateway limit refused
+  answered the generic `request_failed` "Request failed before inspected content
+  could be released". It now answers the limit's own code, type and message:
+  organization, team, user, key and tag budgets, the daily model-spend cap, rate
+  limits, the request quota and a paused organization, key credits, Future AGI
+  credits, the spend guard, and an agent key's budget. The HTTP status does not
+  change.
+- A budget refusal carries `error.refusal`, `error.cause` and `error.next` in the
+  OpenAI format, as it does without a guardrail. Its message is the cause and the
+  next step, with the reset time when it is known. It does not name the budget
+  level or the model.
+- A rate limit carries `Retry-After` and its `x-ratelimit-*` headers again. The
+  `x-agentcc-ratelimit-scope` header and `error.metadata` stay left out, because
+  they can name the user or the model of the request.
+- `/v1beta` `generateContent` on a model of another provider follows the same
+  rule as every other endpoint. With an output guardrail, a limit refusal
+  answered 403 `output_guardrail_unsupported`. With an input guardrail, an error
+  message could name the requested model.
+- An error that comes from a provider stays generic, whatever code it carries.
+
+Proof: `TestGatewayLimitIsNamedUnderAnEnforcedGuardrail`,
+`TestInspectedLimitRefusalRequiresTheGatewaysMark`,
+`TestProviderErrorThatLooksLikeAGatewayLimitStaysHidden`,
+`TestRateLimitRefusalIsReleasedWithoutTheRequestsNames`.
+
+**Who notices:** a client of a key with an enforced guardrail that matches
+`request_failed` on a 402 or 429. **What to do:** match the limit's code, such as
+`org_budget_exceeded` or `rate_limit_exceeded`, and wait for `Retry-After` when
+it is there.
 
 ### A budget block answers 429 insufficient_quota, not rate_limit_error
 
@@ -1025,6 +1131,29 @@ or credits are exhausted) or `provider_auth` (a provider 401 or 403). Codes,
 types and statuses are unchanged; a plain rate limit and the gateway's own
 refusals carry none. A stream that fails after it started carries the same
 metadata in its error event.
+
+### Org config loads: a failed page is asked for again, and a size limit
+
+- When the control plane does not answer one page of the org configs in time, or
+  answers it with a 5xx or 429, the gateway asks for that page again, up to
+  three times. Before, it started again at the first page.
+- All org configs of one load together may have 500 MiB. The setting is
+  `control_plane.org_sync_max_bytes` (`AGENTCC_ORG_SYNC_MAX_BYTES`). Above it
+  the gateway keeps the configs it has, and no organization is dropped. A
+  gateway that has just started does not get ready: `/readyz` answers 503 with
+  `waiting for the first org config load from the control plane`.
+- The startup sync and the periodic sync no longer load the same org configs
+  one directly after the other.
+
+Proof: `internal/tenant` `TestOrgSync_*`,
+`TestRunControlPlaneSync_LoadsTheOrgConfigsOnce`, `internal/config`
+`TestControlPlaneConfig_EffectiveOrgSyncMaxBytes`.
+
+**Who notices:** an operator whose org configs together come near 500 MiB. The
+warning `the org configs are very large` comes first, at 100 MiB. **What to
+do:** look for the ERROR line `the org configs are too large to load`, which
+names the size, the limit and the setting. Then raise the setting together with
+the gateway's memory, or make the configs smaller.
 
 ### MCP tool-span content capture
 

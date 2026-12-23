@@ -1873,6 +1873,13 @@ type ControlPlaneConfig struct {
 	// A longer window also keeps a key the app deleted before any sync listed
 	// it for longer. 0 means DefaultKeySyncGrace.
 	KeySyncGrace time.Duration `yaml:"key_sync_grace" json:"key_sync_grace"`
+
+	// OrgSyncMaxBytes is the most bytes of org configs the gateway reads in
+	// one load. A load above it fails as a whole: the gateway keeps the
+	// configs it has, and one that has just started does not get ready. Raise
+	// it, with the gateway's memory, before the configs of all orgs together
+	// reach it. 0 or less means DefaultOrgSyncMaxBytes.
+	OrgSyncMaxBytes int `yaml:"org_sync_max_bytes" json:"org_sync_max_bytes"`
 }
 
 // LogsWebhookBase is the base URL request logs are posted to: the dedicated
@@ -1916,6 +1923,19 @@ func (c ControlPlaneConfig) EffectiveKeySyncGrace() time.Duration {
 		return c.KeySyncGrace
 	}
 	return DefaultKeySyncGrace
+}
+
+// DefaultOrgSyncMaxBytes is the most bytes of one org config load when none is
+// configured: 50 full pages, five times the size that logs a warning.
+const DefaultOrgSyncMaxBytes = 500 << 20
+
+// EffectiveOrgSyncMaxBytes returns OrgSyncMaxBytes when set, else
+// DefaultOrgSyncMaxBytes.
+func (c ControlPlaneConfig) EffectiveOrgSyncMaxBytes() int {
+	if c.OrgSyncMaxBytes > 0 {
+		return c.OrgSyncMaxBytes
+	}
+	return DefaultOrgSyncMaxBytes
 }
 
 // EnvAllowPrivateProviderURLs names the env var behind
@@ -2634,6 +2654,7 @@ func loadFromEnv(cfg *Config) {
 			cfg.ControlPlane.KeySyncGrace = d
 		}
 	}
+	envInt("AGENTCC_ORG_SYNC_MAX_BYTES", &cfg.ControlPlane.OrgSyncMaxBytes)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
 	}

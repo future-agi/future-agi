@@ -178,13 +178,18 @@ def test_choice_percentages_divide_by_completed_rows(settings, logger_table):
 
     settings.CH25_EVAL_LOGGER_TABLE = logger_table
     completed = eval_completed_predicate(logger_table)
+    answered = (
+        f"{completed} AND (notEmpty(JSONExtract(output_str_list, 'Array(String)')) "
+        "OR output_str IN (%(choice_0)s, %(choice_1)s))"
+    )
 
     query, _ = _raw_builder("CHOICES").build()
     normalized = " ".join(query.split())
 
-    assert normalized.count(f"countIf({completed} AND (has(") == 2
+    assert f"countIf({answered}) AS answered_count" in normalized
+    assert normalized.count(f"countIf({answered} AND (has(") == 2
     for index in range(2):
-        divided = f"/ greatest(countIf({completed}), 1) AS `choice_{index}`"
+        divided = f"/ nullIf(answered_count, 0) AS `choice_{index}`"
         assert divided in normalized
 
 

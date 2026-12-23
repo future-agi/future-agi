@@ -170,7 +170,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
-		if orgProvider, providerID, host, _ := h.orgProviderFor(orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
+		if orgProvider, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
@@ -182,7 +182,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	if !orgModelResolved {
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProvider(ctx, rc, req.Model)
+		provider, upstreamModel, err = h.resolveProvider(ctx, rc, orgCfg, req.Model)
 		if err != nil {
 			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
