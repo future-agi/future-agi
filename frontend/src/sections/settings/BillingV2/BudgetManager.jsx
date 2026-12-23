@@ -216,6 +216,12 @@ const TOTAL_SPEND_COUNTS =
 const totalSpendNotEnforcedText = (action) =>
   action === "pause" ? TOTAL_SPEND_NOT_PAUSED : TOTAL_SPEND_NOT_RAISED;
 
+// A reached budget gets its time at once, and its month only when its e-mails
+// are handed over. Both are in UTC.
+const reachedIn = (budget, period) =>
+  budget.last_triggered_period === period ||
+  Boolean(budget.last_triggered_at?.startsWith(period));
+
 // Why the server refused a budget, where it says so.
 const refusalText = (error, fallback) => {
   const reason = error?.response?.data?.result;
@@ -533,7 +539,7 @@ export default function BudgetManager() {
             const stillPausing =
               notCompared &&
               budget.action === "pause" &&
-              budget.last_triggered_period === thisPeriod;
+              reachedIn(budget, thisPeriod);
             const pauseNotOffered =
               !isOff &&
               !notCompared &&

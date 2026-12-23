@@ -238,6 +238,23 @@ describe("a saved budget", () => {
     expect(await row("notice")).toHaveTextContent(NOT_COMPARED);
   });
 
+  it("says so too while its e-mails are not handed over yet", async () => {
+    mount({
+      budgets: [
+        budget("ai_credits", {
+          counted: false,
+          last_triggered_period: null,
+          last_triggered_at: new Date().toISOString(),
+        }),
+      ],
+      scopes: SCOPES,
+    });
+
+    const saved = await row("ai_credits");
+    expect(saved).toHaveTextContent("Reached this month");
+    expect(saved).not.toHaveTextContent("not compared");
+  });
+
   it("claims nothing when its usage is counted, or when that is not known", async () => {
     mount({
       budgets: [
