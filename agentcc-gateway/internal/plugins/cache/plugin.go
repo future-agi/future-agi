@@ -444,6 +444,9 @@ func cacheNamespace(rc *models.RequestContext) string {
 		// a NUL byte, so no client-chosen namespace can name it.
 		ns += "\x00completion_suffix"
 	}
+	if rc.Metadata[completionDefaultLimitMetadata] != "" {
+		ns += "\x00completion_default_limit"
+	}
 	return ns
 }
 
@@ -451,6 +454,11 @@ func cacheNamespace(rc *models.RequestContext) string {
 // suffix (set by the handler; the HTTP metadata parser reserves the cache_
 // prefix, so callers cannot forge it).
 const completionSuffixMetadata = "cache_native_suffix"
+
+// completionDefaultLimitMetadata marks, in the same way, a native
+// /v1/completions request without max_tokens. The provider's default for that
+// endpoint can be a few tokens, where chat has none.
+const completionDefaultLimitMetadata = "cache_native_default_limit"
 
 // keyPoliciesMetadata holds the key-policy fingerprint the request's cache key
 // was built with.
@@ -535,11 +543,17 @@ func namespaceWithKeyPolicies(ns, fp string) string {
 
 // routing is what decides who answers a request, and how, without being in the
 // request body: the gateway takes the caller's routing fields out of it
-// (reqopts.Parse), and a lock, a rule and the fallback policy never were in it.
+// (reqopts.Parse) and the provider out of the model name, and a lock, a rule and
+// the fallback policy never were in it.
 // TestCacheKeyDecidesEveryRoutingOption says why the other options are left out.
 type routing struct {
+	// The model as the caller named it, when the provider gets another name:
+	// "a/m" and "b/m" are both sent as m, to different providers.
+	NamedModel     string
 	LockedProvider string
-	RuledProvider  string // chosen by a conditional route, which can match on a label
+	// Chosen by a conditional route, which can match on a label, or by the
+	// header that names the provider of a key sent with the request.
+	ChosenProvider string
 	Provider       *models.ProviderPrefs
 	Models         []string
 	FallbackPolicy *models.RequestFallbackPolicy
@@ -567,8 +581,12 @@ func namespaceWithRouting(ns string, rc *models.RequestContext) string {
 	if rc.Metadata["provider_locked"] == "true" {
 		r.LockedProvider = rc.Metadata["provider_lock_target"]
 	}
-	if rc.Metadata["routing_rule"] != "" {
-		r.RuledProvider = rc.Provider
+	sentKey := rc.Metadata["key_auth_platform_byok"] == "true" && rc.Metadata["org_provider"] == "true"
+	if rc.Metadata["routing_rule"] != "" || sentKey {
+		r.ChosenProvider = rc.Provider
+	}
+	if rc.Request != nil && rc.Model != rc.Request.Model {
+		r.NamedModel = rc.Model
 	}
 	if r.Provider != nil && reflect.ValueOf(*r.Provider).IsZero() {
 		r.Provider = nil // "provider": {} asks for nothing

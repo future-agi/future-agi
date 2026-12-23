@@ -237,6 +237,26 @@ func TestChatCacheHitFromNativeCompletion(t *testing.T) {
 	}
 }
 
+// Without max_tokens the provider applies its default for the endpoint, which
+// can be a few tokens on /v1/completions. Neither endpoint gets the other's
+// answer then, and each still hits its own.
+func TestNativeCompletionWithoutALimitIsKeptFromChat(t *testing.T) {
+	const completion = `{"model":"gpt-4o","prompt":"cached prompt","temperature":0,"n":2}`
+	const chat = `{"model":"gpt-4o","messages":[{"role":"user","content":"cached prompt"}],"temperature":0,"n":2}`
+	type step struct{ path, body string }
+	native, canonical := step{"/v1/completions", completion}, step{"/v1/chat/completions", chat}
+	for _, order := range [][2]step{{native, canonical}, {canonical, native}} {
+		srv, calls := newCompletionCacheGateway(t)
+		for i, want := range []string{"miss", "miss", "hit_exact", "hit_exact"} {
+			s := order[i%2]
+			assertCompletionCacheHeaders(t, postCompletionCache(t, srv, s.path, s.body, nil), want)
+		}
+		if got := calls.Load(); got != 2 {
+			t.Errorf("%s first: %d provider calls, want 2", order[0].path, got)
+		}
+	}
+}
+
 func TestNativeCompletionCacheRoundTripLogprobs(t *testing.T) {
 	logprobs := json.RawMessage(`{"tokens":["answer"],"token_logprobs":[-0.25]}`)
 	want := &models.CompletionResponse{

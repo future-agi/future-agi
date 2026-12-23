@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -290,6 +291,127 @@ func twoProviderCacheServer(t *testing.T, change func(*config.Config), redisClie
 	return srv, calls
 }
 
+// A caller can name the provider before the model. The provider gets the bare
+// name, but each request gets the answer of the provider that it names, on
+// every endpoint that the cache covers.
+func TestResponseCacheKeepsNamedProvidersApart(t *testing.T) {
+	chat := func(model, prompt string) (string, string) {
+		return "/v1/chat/completions", `{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"` + prompt + `"}]}`
+	}
+	for _, owner := range []string{"gateway", "organization"} {
+		t.Run("providers of the "+owner, func(t *testing.T) {
+			srv, calls := twoProviderCacheServer(t, func(cfg *config.Config) {
+				cfg.OrgProviders.AllowPrivateURLs = true
+				if owner == "organization" {
+					cfg.Auth.Keys[0].KeyType = "byok"
+				}
+			})
+			if owner == "organization" {
+				org := *srv.handlers.tenantStore.Get("org-cache")
+				org.Providers = map[string]*tenant.ProviderConfig{}
+				for _, name := range []string{"a", "b"} {
+					org.Providers[name] = &tenant.ProviderConfig{Enabled: true, APIKey: "org-" + name, Models: []string{"gpt-5.5"}}
+				}
+				srv.handlers.tenantStore.Set("org-cache", &org)
+			}
+			for i, step := range []struct{ model, prompt, cache, answer string }{
+				{"a/gpt-5.5", "hello", "miss", "from-a"},
+				{"b/gpt-5.5", "hello.", "miss", "from-b"},
+				{"b/gpt-5.5", "hello", "hit_semantic", "from-b"},
+				{"a/gpt-5.5", "hello", "hit_exact", "from-a"},
+				{"gpt-5.5", "hello", "miss", "from-"},
+				{"gpt-5.5", "hello", "hit_exact", "from-"},
+			} {
+				path, body := chat(step.model, step.prompt)
+				if status, answer := cacheAsk(t, srv, path, body); status != step.cache || !strings.Contains(answer, step.answer) {
+					t.Errorf("request %d %+v: %q %s", i+1, step, status, answer)
+				}
+			}
+			if got := calls.Load(); got != 3 {
+				t.Errorf("%d provider calls, want 3", got)
+			}
+			for _, name := range []string{"a", "b"} {
+				for path, body := range map[string]string{
+					"/v1/completions": `{"model":"` + name + `/gpt-5.5","max_tokens":16,"prompt":"hello"}`,
+					"/v1/messages":    `{"model":"` + name + `/gpt-5.5","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`,
+					"/v1beta/models/gpt-5.5:generateContent?provider=" + name: `{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":16}}`,
+				} {
+					if status, answer := cacheAsk(t, srv, path, body); !strings.Contains(answer, "from-"+name) {
+						t.Errorf("%s for %s: %q %s", path, name, status, answer)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The same when one of the two is a connected account of the organization.
+func TestResponseCacheKeepsAConnectedAccountApart(t *testing.T) {
+	const model = "llama-3.3-70b"
+	srv, _ := twoProviderCacheServer(t, func(cfg *config.Config) {
+		cfg.OrgProviders.AllowPrivateURLs = true
+		cfg.Auth.Keys[0].KeyType = "byok"
+		cfg.Providers["groq"] = cfg.Providers["a"]
+	})
+	org := *srv.handlers.tenantStore.Get("org-cache")
+	org.Providers = map[string]*tenant.ProviderConfig{"b": {Enabled: true, APIKey: "org-b", Models: []string{model}}}
+	srv.handlers.tenantStore.Set("org-cache", &org)
+	if _, err := srv.accountPoolMgr.CreateAccount(accountpool.Caller{WorkspaceID: "org-cache", UserID: "admin", IsAdmin: true}, accountpool.CreateAccountRequest{
+		Provider: "groq", Label: "groq", AuthType: accountpool.AuthTypeOAuth2, Scope: accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "pool-groq", Models: []string{model},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i, step := range []struct{ provider, prompt, cache, answer string }{
+		{"groq", "hello", "miss", "from-a"}, {"b", "hello.", "miss", "from-b"},
+		{"b", "hello", "hit_semantic", "from-b"}, {"groq", "hello", "hit_exact", "from-a"},
+	} {
+		body := `{"model":"` + step.provider + `/` + model + `","messages":[{"role":"user","content":"` + step.prompt + `"}]}`
+		if status, answer := cacheAsk(t, srv, "/v1/chat/completions", body); status != step.cache || !strings.Contains(answer, step.answer) {
+			t.Errorf("request %d %+v: %q %s", i+1, step, status, answer)
+		}
+	}
+}
+
+// The platform sends a provider key with a request and can name its provider in
+// a header, with a bare model name.
+func TestResponseCacheKeepsTheProviderOfASentKeyApart(t *testing.T) {
+	srv, _ := twoProviderCacheServer(t, func(cfg *config.Config) {
+		cfg.OrgProviders.AllowPrivateURLs = true
+		cfg.Auth.Keys[0].KeyType = "byok"
+		cfg.Auth.Keys[0].Metadata["auth_platform_byok"] = "true"
+	})
+	for i, step := range []struct{ provider, cache string }{{"a", "miss"}, {"b", "miss"}, {"a", "hit_exact"}, {"b", "hit_exact"}} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer sk-agentcc-cached")
+		req.Header.Set(models.ProviderKeyHeader, "sent-key")
+		req.Header.Set(platformProviderHintHeader, step.provider)
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		if got := w.Header().Get("x-agentcc-cache"); got != step.cache || !strings.Contains(w.Body.String(), "from-"+step.provider) {
+			t.Errorf("request %d %+v: %d %q %s", i+1, step, w.Code, got, w.Body)
+		}
+	}
+}
+
+// An alias of an access group and the model that it stands for are one request.
+func TestResponseCacheSharesAnAliasWithItsModel(t *testing.T) {
+	srv, calls := twoProviderCacheServer(t, func(cfg *config.Config) {
+		cfg.Auth.Keys[0].Metadata["access_groups"] = "team"
+		cfg.Routing.AccessGroups = config.AccessGroupsConfig{"team": {Models: []string{"gpt-5.5"}, Aliases: map[string]string{"fast": "gpt-5.5"}}}
+	})
+	for i, model := range []string{"fast", "gpt-5.5", "fast"} {
+		status, _ := cacheAsk(t, srv, "/v1/chat/completions", `{"model":"`+model+`","messages":[{"role":"user","content":"hello"}]}`)
+		if want := []string{"miss", "hit_exact", "hit_exact"}[i]; status != want {
+			t.Errorf("%s: %q, want %s", model, status, want)
+		}
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("%d provider calls, want 1", got)
+	}
+}
+
 // Load balancing between two providers is not the caller's choice: the answer
 // of either one is served to the next identical request.
 func TestResponseCacheHitsAcrossBalancedProviders(t *testing.T) {
@@ -369,7 +491,8 @@ func TestResponseCacheKeepsLocksAndRulesApart(t *testing.T) {
 }
 
 // A queued job that is kept in Redis has its lock only in the metadata it was
-// stored with. It still gets the answer of the locked provider.
+// stored with. It still gets the answer of the locked provider, and so does a
+// job that names its provider in the model.
 func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
@@ -389,8 +512,9 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 	if status, answer := cacheAsk(t, srv, "/v1/chat/completions", body); status != "miss" || !strings.Contains(answer, "from-a") {
 		t.Fatalf("setup: %q %s, want a miss answered by a", status, answer)
 	}
-	for _, tc := range []struct{ lock, cache, answer string }{
-		{"b", "miss", "from-b"}, {"b", "hit_exact", "from-b"}, {"", "hit_exact", "from-a"},
+	for _, tc := range []struct{ model, lock, cache, answer string }{
+		{"gpt-5.5", "b", "miss", "from-b"}, {"gpt-5.5", "b", "hit_exact", "from-b"}, {"gpt-5.5", "", "hit_exact", "from-a"},
+		{"b/gpt-5.5", "", "miss", "from-b"}, {"b/gpt-5.5", "", "hit_exact", "from-b"},
 	} {
 		metadata := map[string]string{"org_id": "org-cache", "key_org_id": "org-cache", "key_type": "internal"}
 		if tc.lock != "" {
@@ -400,6 +524,7 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &req); err != nil {
 			t.Fatal(err)
 		}
+		req.Model = tc.model
 		job := &async.Job{
 			ID: async.GenerateJobID(), Status: async.StatusQueued, OrgID: "org-cache", EndpointType: "chat",
 			Request: &req, Metadata: metadata, CreatedAt: time.Now(), TTL: time.Minute, ExpiresAt: time.Now().Add(time.Hour),
@@ -415,7 +540,7 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 		}
 		answer, _ := json.Marshal(done)
 		if done == nil || done.Status != async.StatusCompleted || done.Metadata["cache_status"] != tc.cache || !strings.Contains(string(answer), tc.answer) {
-			t.Errorf("job with lock %q: %s, want %s %s", tc.lock, answer, tc.cache, tc.answer)
+			t.Errorf("job %+v: %s", tc, answer)
 		}
 	}
 	// The request itself, with the same lock, makes the same key as its job.

@@ -293,6 +293,10 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	if req.Suffix != "" {
 		rc.Metadata["cache_native_suffix"] = "1"
 	}
+	// Without max_tokens the endpoint's own default applies, not chat's.
+	if req.MaxTokens == nil {
+		rc.Metadata["cache_native_default_limit"] = "1"
+	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse

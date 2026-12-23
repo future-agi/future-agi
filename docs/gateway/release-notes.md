@@ -331,7 +331,8 @@ rolling back to such a release, set it and run
   such as `reasoning_effort`, `top_k`, `stop`, `presence_penalty`,
   `frequency_penalty` and `logit_bias`, so a request could get the answer to one
   that differed only in those. A field the gateway does not know counts too, and
-  so do `provider`, `models`, `route`, `plugins`, `transforms`, a provider lock
+  so do a provider named in the model (`a/gpt-5.5` and `b/gpt-5.5`), `provider`,
+  `models`, `route`, `plugins`, `transforms`, a provider lock
   (`x-agentcc-provider-lock`), the provider that a conditional route chose and
   the `fallback` section of `x-agentcc-config`.
   Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and
@@ -353,6 +354,8 @@ rolling back to such a release, set it and run
 - `/v1/completions` and `/v1/chat/completions` still share an entry when the
   prompt is the only message and the settings are equal. Each gets the answer in
   the shape of its own endpoint, also through an OpenAI-compatible provider.
+  There, a completion without `max_tokens` shares no entry with chat, because the
+  provider's default limit for that endpoint can be a few tokens.
 - Entries stored before the upgrade are not read, except under a caller's own
   key. They expire as before.
 - Known limit: when an organization changes the default output limit of a model,
@@ -368,6 +371,11 @@ Proof: `TestResponseCacheKeyCoversEverySetting`,
 `TestBackendMatrix_OldEntryIsNeverServed`,
 `TestRemoteBackendsCheckTheEntryTheyGet`, `TestOldKeyIsNeverRead`,
 `TestSemanticCacheOrgThresholdHasNoEffect`, `TestResponseCacheKeepsProvidersApart`,
+`TestResponseCacheKeepsNamedProvidersApart`,
+`TestResponseCacheKeepsAConnectedAccountApart`,
+`TestResponseCacheKeepsTheProviderOfASentKeyApart`,
+`TestResponseCacheSharesAnAliasWithItsModel`,
+`TestNativeCompletionWithoutALimitIsKeptFromChat`,
 `TestResponseCacheKeepsLocksAndRulesApart`,
 `TestResponseCacheKeepsTheLockOfAQueuedJob`,
 `TestResponseCacheKeepsCompletionPromptListsApart`,
