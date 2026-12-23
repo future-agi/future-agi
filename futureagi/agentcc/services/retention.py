@@ -7,18 +7,22 @@ applying the stricter window whenever both are configured.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import structlog
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
 logger = structlog.get_logger(__name__)
 
 _DEFAULT_BATCH_SIZE = 5000
+_LEDGER_UPSERT_CHUNK_SIZE = 500
 
 
 def _positive_int(value: Any) -> int | None:
@@ -151,6 +155,142 @@ def resolve_org_gateway_log_retention_days(
     return min(candidates) if candidates else None
 
 
+def _rollup_locked_request_log_rows(locked_rows: list[tuple[Any, ...]]) -> None:
+    """Upsert billable spend from locked expired logs into ``AgentccSpendLedger``.
+
+    Caller MUST hold an active ``transaction.atomic()`` covering both this
+    upsert and the deletion of the locked ``AgentccRequestLog`` rows so spend is
+    neither lost nor double-counted across crashes or concurrent purge runs.
+    """
+    from agentcc.models import AgentccSpendLedger
+
+    totals: dict[tuple[Any, ...], list[Any]] = {}
+    for (
+        _pk,
+        org_id,
+        started_at,
+        deleted,
+        cache_hit,
+        raw_api_key_id,
+        metadata,
+        raw_user_id,
+        raw_model,
+        raw_cost,
+    ) in locked_rows:
+        if deleted or cache_hit or started_at is None or raw_cost is None:
+            continue
+        cost = Decimal(raw_cost)
+        if cost <= 0:
+            continue
+        spend_date = (
+            started_at.astimezone(UTC).date()
+            if started_at.tzinfo is not None
+            else started_at.date()
+        )
+        api_key_id = str(raw_api_key_id or "")[:255]
+        raw_key_name = (
+            metadata.get("auth_key_name") if isinstance(metadata, Mapping) else None
+        )
+        key_name = (
+            raw_key_name[:255]
+            if isinstance(raw_key_name, str) and raw_key_name
+            else ""
+        )
+        user_id = str(raw_user_id or "")[:255]
+        model = str(raw_model or "")[:255]
+        key = (org_id, spend_date, api_key_id, key_name, user_id, model)
+        acc = totals.get(key)
+        if acc is None:
+            totals[key] = [cost, 1]
+        else:
+            acc[0] += cost
+            acc[1] += 1
+
+    if not totals:
+        return
+
+    table = AgentccSpendLedger._meta.db_table
+    now = timezone.now()
+    columns = (
+        "id, created_at, updated_at, deleted, organization_id, spend_date, "
+        "api_key_id, key_name, user_id, model, request_count, cost"
+    )
+    items = list(totals.items())
+    with connection.cursor() as cursor:
+        for offset in range(0, len(items), _LEDGER_UPSERT_CHUNK_SIZE):
+            chunk = items[offset : offset + _LEDGER_UPSERT_CHUNK_SIZE]
+            placeholders: list[str] = []
+            params: list[Any] = []
+            for (
+                org_id,
+                spend_date,
+                api_key_id,
+                key_name,
+                user_id,
+                model,
+            ), (cost_total, req_count) in chunk:
+                placeholders.append("(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)")
+                params.extend(
+                    [
+                        uuid.uuid4(),
+                        now,
+                        now,
+                        False,
+                        org_id,
+                        spend_date,
+                        api_key_id,
+                        key_name,
+                        user_id,
+                        model,
+                        req_count,
+                        cost_total,
+                    ]
+                )
+            sql = (
+                f"INSERT INTO {table} AS t ({columns}) VALUES {', '.join(placeholders)} "  # noqa: S608 - table and columns are internal constants
+                "ON CONFLICT (organization_id, spend_date, api_key_id, key_name, user_id, model) "
+                "DO UPDATE SET "
+                "request_count = t.request_count + EXCLUDED.request_count, "
+                "cost = t.cost + EXCLUDED.cost, "
+                "updated_at = EXCLUDED.updated_at"
+            )
+            cursor.execute(sql, params)
+
+
+def _rollup_and_delete_request_log_batch(batch_ids: list[Any], *, manager: Any) -> int:
+    """Roll up billable spend from expired request logs and delete them atomically."""
+    if not batch_ids:
+        return 0
+    from agentcc.models import AgentccRequestLog
+
+    with transaction.atomic():
+        # Lock only rows still present, without sorting (ORDER BY would scan
+        # retained logs and breaks retention ordering guarantees).
+        locked_rows = list(
+            AgentccRequestLog._base_manager.select_for_update(skip_locked=True)
+            .filter(pk__in=batch_ids)
+            .order_by()
+            .values_list(
+                "pk",
+                "organization_id",
+                "started_at",
+                "deleted",
+                "cache_hit",
+                "api_key_id",
+                "metadata",
+                "user_id",
+                "model",
+                "cost",
+            )
+        )
+        if not locked_rows:
+            return 0
+        locked_pks = [row[0] for row in locked_rows]
+        _rollup_locked_request_log_rows(locked_rows)
+        _, per_model = manager.filter(pk__in=locked_pks).only("pk").delete()
+        return int(per_model.get(AgentccRequestLog._meta.label, 0))
+
+
 def _delete_expired_request_logs_for_org(
     org_id: str,
     cutoff: datetime,
@@ -177,9 +317,9 @@ def _delete_expired_request_logs_for_org(
         batch_ids = list(expired_qs.values_list("id", flat=True)[:batch_size])
         if not batch_ids:
             break
-        deleted_count, _ = manager.filter(id__in=batch_ids).delete()
-        deleted_total += int(deleted_count)
-        if len(batch_ids) < batch_size:
+        deleted_count = _rollup_and_delete_request_log_batch(batch_ids, manager=manager)
+        deleted_total += deleted_count
+        if deleted_count == 0 or len(batch_ids) < batch_size:
             break
     # An outcome event ages out with the request log it describes. The count
     # returned stays the request logs alone.
@@ -388,7 +528,7 @@ def purge_org_request_records(
 
     if policy.request_log_days is not None:
         cutoff = current_time - timedelta(days=policy.request_log_days)
-        counts["logs"] = _purge(
+        counts["logs"] = _purge_request_logs(
             request_log_model,
             Q(organization=org)
             & (
@@ -411,6 +551,22 @@ def purge_org_request_records(
             batch_size,
         )
     return counts
+
+
+def _purge_request_logs(model: Any, condition: Q, batch_size: int) -> int:
+    """Roll up billable spend and delete expired request logs batch by batch."""
+    deleted = 0
+    rows = model._base_manager.filter(condition).order_by()
+    while True:
+        pks = list(rows.values_list("pk", flat=True)[:batch_size])
+        if not pks:
+            return deleted
+        batch_deleted = _rollup_and_delete_request_log_batch(
+            pks, manager=model._base_manager
+        )
+        deleted += batch_deleted
+        if batch_deleted == 0 or len(pks) < batch_size:
+            return deleted
 
 
 def _purge(model: Any, condition: Q, batch_size: int) -> int:
