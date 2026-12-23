@@ -481,6 +481,20 @@ def _queue_item_is_assigned_to_user(item, user):
     )
 
 
+def _can_take_unassigned_default_items(queue, user):
+    """Annotators and managers of a default queue may work on unassigned items.
+
+    Default queue items are created unassigned and people join as annotators
+    from the source page. Users without a current queue role get nothing here.
+    """
+    if not getattr(queue, "is_default", False):
+        return False
+    if not is_current_queue_scope_member(queue, user):
+        return False
+    allowed = {AnnotatorRole.ANNOTATOR.value, AnnotatorRole.MANAGER.value}
+    return bool(allowed.intersection(annotation_queue_effective_roles(queue, user)))
+
+
 def _manual_assignment_denial_reason(queue, item, user):
     if getattr(queue, "auto_assign", False):
         if not _queue_item_has_assignments(item):
@@ -502,6 +516,8 @@ def _manual_assignment_denial_reason(queue, item, user):
     # "assigned to another" guard so we never steal someone else's item, and no
     # longer gated on the queue being assignment-free.
     if _is_queue_manager(queue, user):
+        return None
+    if _can_take_unassigned_default_items(queue, user):
         return None
     return "This item must be assigned before it can be annotated."
 
@@ -7286,17 +7302,20 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         if user and queue and not is_review_mode:
             has_queue_assignments = _queue_has_any_item_assignments(queue_id)
             is_queue_manager = _is_queue_manager(queue, user)
+            takes_unassigned = _can_take_unassigned_default_items(queue, user)
             should_scope_by_assignment = (
                 has_queue_assignments and not is_queue_manager
                 if queue.auto_assign
-                else (not is_queue_manager or has_queue_assignments)
+                else (
+                    not (is_queue_manager or takes_unassigned) or has_queue_assignments
+                )
             )
 
         if user and queue and not is_review_mode and should_scope_by_assignment:
             base_qs = _queue_item_user_scope(
                 base_qs,
                 user,
-                include_unassigned=False,
+                include_unassigned=takes_unassigned,
             )
         if user and not is_reviewer and review_status != "pending_review":
             base_qs = _scope_targeted_rework_items(base_qs, user)
@@ -7999,19 +8018,20 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 user=request.user,
                 is_reviewer=is_review_navigation,
             )
+            takes_unassigned = _can_take_unassigned_default_items(queue, request.user)
             if (
                 queue
                 and not queue.auto_assign
                 and not is_review_navigation
                 and (
-                    not _is_queue_manager(queue, request.user)
+                    not (takes_unassigned or _is_queue_manager(queue, request.user))
                     or _queue_has_any_item_assignments(queue_id)
                 )
             ):
                 prev_qs = _queue_item_user_scope(
                     prev_qs,
                     request.user,
-                    include_unassigned=False,
+                    include_unassigned=takes_unassigned,
                 )
             if not is_reviewer and review_status != "pending_review":
                 prev_qs = _scope_targeted_rework_items(prev_qs, request.user)
@@ -8241,8 +8261,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         notes_user_id = viewing_annotator_id or request.user.pk
         existing_notes = _existing_item_note_for_user(item, notes_user_id)
 
-        # Use assigned workload when the viewer has one. Managers without an
-        # assigned workload keep the full queue view for review/navigation.
+        # Use assigned workload when the viewer has one. Managers and default
+        # queue members without one keep the full queue view.
+        takes_unassigned = _can_take_unassigned_default_items(queue, request.user)
         progress_qs = scoped_items
         scoped_progress_qs = _queue_item_user_scope(
             progress_qs,
@@ -8252,7 +8273,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         if (
             viewing_annotator_id
             or scoped_progress_qs.exists()
-            or not _is_queue_manager(queue, request.user)
+            or not (takes_unassigned or _is_queue_manager(queue, request.user))
         ):
             progress_qs = scoped_progress_qs
         agg = progress_qs.aggregate(
@@ -8300,14 +8321,17 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         if (
             is_review_detail
             or _is_queue_manager(queue, request.user)
-            or (queue.auto_assign and not _queue_has_any_item_assignments(queue_id))
+            or (
+                (queue.auto_assign or takes_unassigned)
+                and not _queue_has_any_item_assignments(queue_id)
+            )
         ):
             annotatable_qs = scoped_items
         else:
             annotatable_qs = _queue_item_user_scope(
                 scoped_items,
                 request.user,
-                include_unassigned=False,
+                include_unassigned=takes_unassigned,
             )
         if not include_completed:
             annotatable_qs = annotatable_qs.filter(

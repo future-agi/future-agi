@@ -794,8 +794,15 @@ export default function QueueDetailView() {
               onRemove={isManager ? handleRemove : undefined}
               onItemClick={(item) => {
                 const assignedUsers = item?.assigned_users || [];
+                // Default queue items start unassigned, so its annotators may
+                // take any item that nobody is assigned to.
+                const isOpenDefaultItem =
+                  queue?.is_default &&
+                  canAnnotateQueue &&
+                  assignedUsers.length === 0;
                 const assignedToOther =
                   queue?.auto_assign === false &&
+                  !isOpenDefaultItem &&
                   !assignedUsers?.some((a) => String(a.id) === currentUserId);
                 if (assignedToOther && !canViewSubmissions && !isManager) {
                   enqueueSnackbar(

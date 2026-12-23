@@ -1,12 +1,15 @@
 import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, userEvent, within } from "src/utils/test-utils";
+import { enqueueSnackbar } from "src/components/snackbar";
 import QueueDetailView from "../queue-detail-view";
 
 const mocks = vi.hoisted(() => ({
   assignItems: vi.fn(),
   assignPending: false,
   annotators: null,
+  assignedUsers: [],
+  isDefaultQueue: false,
   navigate: vi.fn(),
   viewerRoles: ["manager"],
   queryClient: {
@@ -65,7 +68,9 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
       id: "queue-1",
       name: "Bulk Queue",
       status: "active",
-      viewer_role: mocks.viewerRoles[0],
+      auto_assign: false,
+      is_default: mocks.isDefaultQueue,
+      viewer_role: mocks.viewerRoles[0] ?? null,
       viewer_roles: mocks.viewerRoles,
       annotators: mocks.annotators ?? [
         {
@@ -100,6 +105,7 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
           status: "pending",
           review_status: "pending_review",
           source_type: "trace",
+          assigned_users: mocks.assignedUsers,
           created_at: "2026-01-01T00:00:00Z",
         },
       ],
@@ -128,8 +134,11 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
 }));
 
 vi.mock("../../items/queue-items-table", () => ({
-  default: ({ onSelectToggle }) => (
+  default: ({ data, onItemClick, onSelectToggle }) => (
     <div>
+      <button type="button" onClick={() => onItemClick(data[0])}>
+        Open first item
+      </button>
       <label htmlFor="select-item-1">Item 1</label>
       <input
         id="select-item-1"
@@ -169,11 +178,65 @@ vi.mock("../automation-rules-tab", () => ({
   default: () => null,
 }));
 
+describe("QueueDetailView item click for a viewer who is not a manager", () => {
+  const someoneElse = {
+    id: "annotator-1",
+    name: "Alice",
+    email: "alice@example.com",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.annotators = [];
+    mocks.assignedUsers = [];
+    mocks.isDefaultQueue = false;
+    mocks.viewerRoles = ["annotator"];
+  });
+
+  const openFirstItem = async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+    await user.click(screen.getByRole("button", { name: "Open first item" }));
+  };
+
+  it("opens an unassigned item of a default queue for an annotator", async () => {
+    mocks.isDefaultQueue = true;
+
+    await openFirstItem();
+
+    expect(mocks.navigate).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/annotations/queues/queue-1/annotate?itemId=item-1&mode=annotate",
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an unassigned item of a queue that is not default", false, true, []],
+    ["a default queue item held by someone else", true, true, [someoneElse]],
+    ["a default queue item when they have no queue role", true, false, []],
+  ])("refuses %s", async (_case, isDefault, isAnnotator, assignedUsers) => {
+    mocks.isDefaultQueue = isDefault;
+    mocks.viewerRoles = isAnnotator ? ["annotator"] : [];
+    mocks.assignedUsers = assignedUsers;
+
+    await openFirstItem();
+
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "You cannot annotate items that are not assigned to you",
+      { variant: "warning" },
+    );
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+});
+
 describe("QueueDetailView bulk assignment", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.assignPending = false;
     mocks.annotators = null;
+    mocks.assignedUsers = [];
+    mocks.isDefaultQueue = false;
     mocks.viewerRoles = ["manager"];
     mocks.assignItems.mockImplementation((_payload, options) => {
       options?.onSuccess?.();
