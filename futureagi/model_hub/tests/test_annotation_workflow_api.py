@@ -2004,9 +2004,7 @@ class TestReviewItem:
         assert disc_resp.status_code == status.HTTP_200_OK
         disc_comments = _result(disc_resp)["review_comments"]
         assert [c["id"] for c in disc_comments] == detail_ids
-        label_row = next(
-            c for c in disc_comments if c["id"] == str(targeted_second.id)
-        )
+        label_row = next(c for c in disc_comments if c["id"] == str(targeted_second.id))
         assert label_row["action"] == QueueItemReviewComment.ACTION_REQUEST_CHANGES
         assert label_row["thread_status"] == QueueItemReviewThread.STATUS_OPEN
         assert label_row["blocking"] is True
