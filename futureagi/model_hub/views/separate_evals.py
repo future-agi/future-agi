@@ -9693,6 +9693,106 @@ class EvalPlayGroundAPIView(APIView):
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
 
+            from tracer.services.tool_call_loop_input import (
+                is_tool_call_loop_eval,
+                trace_tool_call_input,
+            )
+
+            if is_tool_call_loop_eval(eval_template) and _trace_id:
+                from tracer.models.project import Project
+                from tracer.models.trace import Trace
+                from tracer.services.clickhouse.v2 import get_reader
+                from tracer.services.clickhouse.v2.eval_loader import (
+                    EvalTelemetryReadError,
+                    eval_read_source,
+                    get_trace,
+                )
+
+                # Observe preview uses the same authoritative store as the
+                # trace-task engine, including traces that have no PG row.
+                try:
+                    with eval_read_source("clickhouse"):
+                        active_project_ids = [
+                            str(p)
+                            for p in Project.objects.filter(
+                                organization=org
+                            ).values_list("id", flat=True)
+                        ]
+                        loop_project_id = ""
+                        if active_project_ids:
+                            pg_pid = (
+                                Trace.objects.filter(
+                                    id=_trace_id,
+                                    project_id__in=active_project_ids,
+                                )
+                                .values_list("project_id", flat=True)
+                                .first()
+                            )
+                            if pg_pid:
+                                loop_project_id = str(pg_pid)
+                            else:
+                                with get_reader() as _loop_reader:
+                                    loop_project_id = (
+                                        _loop_reader.newest_trace_project(
+                                            str(_trace_id), active_project_ids
+                                        )
+                                        or ""
+                                    )
+                        if not loop_project_id:
+                            deleted_project_ids = [
+                                str(p)
+                                for p in Project.all_objects.filter(
+                                    organization=org, deleted=True
+                                ).values_list("id", flat=True)
+                            ]
+                            if deleted_project_ids:
+                                del_pg_pid = (
+                                    Trace.objects.filter(
+                                        id=_trace_id,
+                                        project_id__in=deleted_project_ids,
+                                    )
+                                    .values_list("project_id", flat=True)
+                                    .first()
+                                )
+                                if del_pg_pid:
+                                    loop_project_id = str(del_pg_pid)
+                                else:
+                                    with get_reader() as _loop_reader:
+                                        loop_project_id = (
+                                            _loop_reader.newest_trace_project(
+                                                str(_trace_id), deleted_project_ids
+                                            )
+                                            or ""
+                                        )
+                        loop_trace = get_trace(
+                            str(_trace_id), project_id=loop_project_id
+                        )
+                        if not Project.objects.filter(
+                            id=loop_trace.project_id, organization=org
+                        ).exists():
+                            return self._gm.bad_request(
+                                "The selected trace is unavailable."
+                            )
+                        mapping = trace_tool_call_input(
+                            loop_trace, eval_template, runtime_config
+                        )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
+                except (EvalTelemetryReadError, Trace.DoesNotExist):
+                    logger.warning("tool_call_loop_preview_telemetry_unavailable")
+                    return self._gm.bad_request(
+                        "Tool-call telemetry could not be loaded. Please retry."
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("tool_call_loop_preview_failed")
+                    return self._gm.bad_request(
+                        "Tool-call telemetry could not be loaded. Please retry."
+                    )
+            elif is_tool_call_loop_eval(eval_template) and "output" not in mapping:
+                return self._gm.bad_request(
+                    "Select a trace with recorded tool calls to run this evaluation."
+                )
+
             # Data Injection asks for trace or session context, but the row
             # under test sent only a span (or only a trace). Derive the
             # missing ids from the stored span/trace, inside the caller's

@@ -17,7 +17,7 @@ import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/us
 import {
   authFailMessage,
   handleAuthFailClose,
-  handleWsErrorFrame,
+  handleDirectPromptTerminal,
   runPromptOverSocket,
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
@@ -137,6 +137,7 @@ export default function ImprovePromptDrawer({
         cancelRunRef.current = cancelCurrentRun;
         const resetImprovementState = () => {
           clearGenerationTimeout();
+          if (promptHistory.length) setCurrentPrompt(promptHistory.length - 1);
           setIsImprovingPrompt(false);
           setLoadingStage("");
           setStreamedText("");
@@ -199,8 +200,9 @@ export default function ImprovePromptDrawer({
             const wsData = data;
             // Surface top-level BE error frames (permission, workspace, etc.)
             // before the type filter so the spinner doesn't hang on 4003/4004.
-            const handled = handleWsErrorFrame({
+            const handled = handleDirectPromptTerminal({
               wsData,
+              expectedType: "improve_prompt",
               isSettled,
               markSettled,
               cleanup: () => {
@@ -210,6 +212,7 @@ export default function ImprovePromptDrawer({
                     wsData?.message ||
                     "Failed to improve prompt",
                 );
+                closeRequestSocket();
               },
               reject,
               defaultMessage: "Failed to improve prompt",
@@ -223,12 +226,6 @@ export default function ImprovePromptDrawer({
               setLoadingStage(current_activity);
             }
             const status = generatePromptData?.status;
-            if (status === "error") {
-              failImprovement(
-                generatePromptData?.error || "Failed to improve prompt",
-              );
-              return;
-            }
             if (
               status === "running" &&
               current_activity === "generate_refined_prompt"

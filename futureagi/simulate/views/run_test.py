@@ -189,6 +189,7 @@ from simulate.services.agent_definition import resolve_api_key_for_version
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
+    public_provider_call_data,
 )
 from simulate.services.call_rerun import (
     EVAL_ONLY_CLAIM_KEY,
@@ -3531,6 +3532,14 @@ class TestExecutionDetailView(APIView):
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
+            # A soft-deleted template still backs this run's column, and an
+            # Admin/Owner on a non-default workspace still reads the
+            # organization's legacy no-workspace templates; other workspaces'
+            # and organizations' templates stay hidden.
+            has_global_access = bool(
+                hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(user_organization)
+            )
             visible_template_ids = visible_eval_template_ids(
                 [
                     config.eval_template_id
@@ -3539,9 +3548,9 @@ class TestExecutionDetailView(APIView):
                 ],
                 user_organization.id,
                 getattr(request, "workspace", None),
-                has_global_workspace_access=bool(
-                    getattr(request, "has_global_workspace_access", False)
-                ),
+                has_global_workspace_access=has_global_access,
+                include_deleted=True,
+                include_legacy_org_level=True,
             )
             # The live-only view. The list builds a fresh column order; the map
             # is only what grouping is handed, an argument it accepts and never
@@ -4545,7 +4554,7 @@ class CallExecutionDetailView(APIView):
             # collapsed raw_log tree. `include_call_logs=False` skips the
             # blocking GET against `artifact.logUrl`; CallExecutionLogsView
             # handles that asynchronously via the ingest task.
-            pcd = call_execution.provider_call_data or {}
+            pcd = public_provider_call_data(call_execution.provider_call_data or {})
             vapi_data = pcd.get("vapi") if isinstance(pcd.get("vapi"), dict) else None
             if vapi_data:
                 from tracer.utils.vapi import _extract_eval_attributes

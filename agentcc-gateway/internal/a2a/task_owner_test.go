@@ -90,35 +90,36 @@ func TestCancelOfAnotherOrgsRunningTaskLeavesItRunning(t *testing.T) {
 	defer cancel()
 	s.taskCancels.Store(task.ID, cancel)
 
-	for _, caller := range []string{"key-b/org-b", "key-ops/"} {
+	// Another key in the same org must NOT cancel it either; only the creating key may.
+	for _, caller := range []string{"key-b/org-b", "key-ops/", "key-a2/org-a"} {
 		resp := taskCallAs(t, s, caller, MethodTasksCancel, task.ID)
 		if resp.Error == nil || resp.Error.Message != "task not found" {
 			t.Fatalf("tasks/cancel as %s: want task not found, got %+v", caller, resp)
 		}
 		if ctx.Err() != nil {
-			t.Fatalf("tasks/cancel as %s cancelled org-a's running task", caller)
+			t.Fatalf("tasks/cancel as %s cancelled key-a's running task", caller)
 		}
 		// The store keeps its own copy of every task, so read the stored one.
-		stored, ok := s.tasks.GetForOrg(task.ID, "org-a")
+		stored, ok := s.tasks.GetForCaller(task.ID, Caller{KeyID: "key-a", OrgID: "org-a"})
 		if !ok || stored.Status.State != TaskStatusWorking {
-			t.Fatalf("tasks/cancel as %s changed org-a's task (found %v, state %+v)", caller, ok, stored)
+			t.Fatalf("tasks/cancel as %s changed key-a's task (found %v, state %+v)", caller, ok, stored)
 		}
 	}
 
-	// A key of the same org may cancel it.
-	resp := taskCallAs(t, s, "key-a2/org-a", MethodTasksCancel, task.ID)
+	// Only the creating key may cancel it.
+	resp := taskCallAs(t, s, "key-a/org-a", MethodTasksCancel, task.ID)
 	if resp.Error != nil {
-		t.Fatalf("tasks/cancel by org-a's second key: %s", resp.Error.Message)
+		t.Fatalf("tasks/cancel by creating key: %s", resp.Error.Message)
 	}
 	if ctx.Err() == nil {
-		t.Fatal("tasks/cancel by org-a's second key did not cancel the running task")
+		t.Fatal("tasks/cancel by creating key did not cancel the running task")
 	}
-	if stored, ok := s.tasks.GetForOrg(task.ID, "org-a"); !ok || stored.Status.State != TaskStatusCanceled {
-		t.Fatalf("tasks/cancel by org-a's second key left the stored task as %+v", stored)
+	if stored, ok := s.tasks.GetForCaller(task.ID, Caller{KeyID: "key-a", OrgID: "org-a"}); !ok || stored.Status.State != TaskStatusCanceled {
+		t.Fatalf("tasks/cancel by creating key left the stored task as %+v", stored)
 	}
 }
 
-func TestTasksAreScopedToTheCreatorsOrg(t *testing.T) {
+func TestTasksAreScopedToTheCreatingKey(t *testing.T) {
 	s := newOwnedA2AServer(t)
 	orgTask := sendAs(t, s, "key-a/org-a")
 	noOrgTask := sendAs(t, s, "key-ops/")
@@ -129,10 +130,11 @@ func TestTasksAreScopedToTheCreatorsOrg(t *testing.T) {
 		found  bool
 	}{
 		{"key-a/org-a", orgTask.ID, true},
-		{"key-a2/org-a", orgTask.ID, true},
+		{"key-a2/org-a", orgTask.ID, false},
 		{"key-b/org-b", orgTask.ID, false},
 		{"key-ops/", orgTask.ID, false},
-		{"key-ops2/", noOrgTask.ID, true},
+		{"key-ops/", noOrgTask.ID, true},
+		{"key-ops2/", noOrgTask.ID, false},
 		{"key-a/org-a", noOrgTask.ID, false},
 	}
 	for _, c := range cases {
@@ -142,6 +144,17 @@ func TestTasksAreScopedToTheCreatorsOrg(t *testing.T) {
 		}
 		if !c.found && (resp.Error == nil || resp.Error.Message != "task not found") {
 			t.Errorf("tasks/get %s as %s: want task not found, got %+v", c.taskID, c.caller, resp)
+		}
+	}
+}
+
+func TestTaskSnakeCaseIDFallbackRemoved(t *testing.T) {
+	s := newOwnedA2AServer(t)
+	sent := sendAs(t, s, "key-a/org-a")
+	for _, method := range []string{MethodTasksGet, MethodTasksCancel} {
+		resp := decodeA2AResponse(t, postAs(t, s, "key-a/org-a", fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":%q,"params":{"task_id":%q}}`, method, sent.ID)))
+		if resp.Error == nil || resp.Error.Message != "task not found" {
+			t.Errorf("%s with snake_case task_id: want task not found, got %+v", method, resp)
 		}
 	}
 }
