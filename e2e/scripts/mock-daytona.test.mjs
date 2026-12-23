@@ -703,8 +703,8 @@ test('Daytona scale mode cancels pending timers and prunes sessions, uploads, an
   const box = await post('/api/sandbox', { labels: { 'futureagi.job': jobId } });
 
   const form = new FormData();
-  form.append('files[0].path', '/work/.futureagi-command-id');
-  form.append('files[0].file', new Blob(['cmd-retained']), '.futureagi-command-id');
+  form.append('files[0].path', '/run/futureagi/entrypoint-command-id');
+  form.append('files[0].file', new Blob(['cmd-retained']), 'entrypoint-command-id');
   form.append('files[1].path', '/run/futureagi/simulator-secrets.json');
   form.append('files[1].file', new Blob([JSON.stringify({
     AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
@@ -732,6 +732,11 @@ test('Daytona scale mode cancels pending timers and prunes sessions, uploads, an
   })]), 'capabilities.json');
   assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
 
+  // Verify COMMAND_ID_FILE is present in uploads before DELETE.
+  const headCmd = `test -f '/run/futureagi/entrypoint-command-id' || { echo futureagi-path-absent; exit 1;; }; head -c 1024 '/run/futureagi/entrypoint-command-id' >"$t"`;
+  const headBefore = await post(`/toolbox/${box.id}/process/execute`, { command: headCmd });
+  assert.equal(headBefore.exitCode, 0, 'COMMAND_ID_FILE must be stored in uploads before DELETE');
+
   // Start two delayed async execs on the same sandbox, then DELETE before boot delay elapses.
   await post(`/toolbox/${box.id}/process/session`, { sessionId: 'alk-harness' });
   await post(`/toolbox/${box.id}/process/session/alk-harness/exec`, { command: 'run-1', runAsync: true });
@@ -744,9 +749,7 @@ test('Daytona scale mode cancels pending timers and prunes sessions, uploads, an
   const sessionResp = await fetch(`${base}/toolbox/${box.id}/process/session/alk-harness`);
   assert.equal(sessionResp.status, 404, 'sessions must be pruned on DELETE');
 
-  const headResp = await post(`/toolbox/${box.id}/process/execute`, {
-    command: `test -f '/work/.futureagi-command-id' || { echo futureagi-path-absent; exit 1;; }; head -c 1024 '/work/.futureagi-command-id' >"$t"`,
-  });
+  const headResp = await post(`/toolbox/${box.id}/process/execute`, { command: headCmd });
   assert.equal(headResp.exitCode, 1, 'uploads must be pruned on DELETE');
 
   const replayResp = await fetch(`${base}/model-calls/replay`, {

@@ -279,6 +279,7 @@ test('scale delayed response timer is cancelled immediately on premature client 
   const mod = await import(serverURL.href);
   t.after(() => mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 0, errorRate500: 0, seed: '0' }));
   mod.configureScale({ latencyMinMs: 5000, latencyMaxMs: 5000, errorRate429: 0, errorRate500: 0, seed: 'abort-close' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
 
   const req = Object.assign(new EventEmitter(), {
     method: 'POST',
@@ -296,14 +297,12 @@ test('scale delayed response timer is cancelled immediately on premature client 
     destroy() { this.destroyed = true; },
   });
 
-  const startedAt = Date.now();
   handleRequest(req, res);
   req.emit('data', Buffer.from(JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'abort me' }] })));
   req.emit('end');
   res.emit('close');
-  // Yield once to verify no synchronous/microtask response fired and no 5s timer blocks exit.
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Advance past the 5000ms delay: an uncancelled timer would fire respond() here.
+  t.mock.timers.tick(5000);
   assert.equal(wroteHead, false);
   assert.equal(ended, false);
-  assert.ok(Date.now() - startedAt < 2000, 'closed response must clear pending delay timer promptly');
 });
