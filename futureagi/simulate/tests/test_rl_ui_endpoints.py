@@ -600,6 +600,7 @@ def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
     assert set(runs_body.keys()) == {
         "count",
         "named_count",
+        "environment_name",
         "page",
         "page_size",
         "results",
@@ -607,6 +608,7 @@ def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
     assert runs_body == {
         "count": 0,
         "named_count": 0,
+        "environment_name": "retail",
         "page": 1,
         "page_size": 50,
         "results": [],
@@ -2328,7 +2330,14 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
     }
 
     with_run = rows[str(env.id)]
-    assert set(with_run) == {"environment_id", "environment_name", "active_lock", "run"}
+    assert set(with_run) == {
+        "environment_id",
+        "suite_release_id",
+        "environment_name",
+        "active_lock",
+        "run",
+    }
+    assert with_run["suite_release_id"] is None
     assert with_run["environment_name"] == environment_name(env)
     assert with_run["active_lock"] == _lock_ref(lock)
     assert with_run["run"]["run_ref"] == f"tr_{run.id}"
@@ -2346,6 +2355,7 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
     # Never locked: one row with neither a lock nor a run, so the screen can say "not locked".
     assert rows[str(never.id)] == {
         "environment_id": str(never.id),
+        "suite_release_id": None,
         "environment_name": environment_name(never),
         "active_lock": None,
         "run": None,
@@ -3053,3 +3063,339 @@ def test_attempts_and_attempt_detail_serialize_weighted_reward_and_null(
         )
         assert detail_body["weighted_reward"] == exp_block
         assert detail_body["weighted_reward_definition"] == exp_def
+
+
+def _ready_suite(slug, title, ch, *, org=None, byo_user=None):
+    from simulate.models import (
+        HarnessCorpusSource,
+        HarnessEnvironmentRelease,
+        HarnessSuiteRelease,
+    )
+    from simulate.tests.test_rl_ready_releases import _manifest
+
+    kw = {"organization": org, "object_key": f"ready/{slug}"}
+    env = HarnessEnvironmentRelease.no_workspace_objects.create(
+        **kw,
+        name=slug,
+        digest=f"sha256:{ch * 63}1",
+        manifest={"name": slug, "metadata": {"catalogue": {"title": title}}},
+    )
+    sn = f"{slug}_base"
+    corpus = {
+        "snapshot": f"sha256:{ch * 64}",
+        "groups": [
+            {"key": "g0", "split": "train", "count": 10},
+            {"key": "g1", "split": "test", "count": 10},
+        ],
+        "blind": [f"{ch * 12}.test.g1.{i}" for i in range(4)],
+        "license": {"spdx": "CC-BY-NC-4.0", "commercial_use": False},
+    }
+    man = (
+        {"name": sn, "source": "corpus", "corpus": corpus}
+        if byo_user
+        else {"name": sn, **_manifest(20)}
+    )
+    suite = HarnessSuiteRelease.no_workspace_objects.create(
+        **kw, environment=env, name=sn, digest=f"sha256:{ch * 63}2", manifest=man
+    )
+    if byo_user:
+        HarnessCorpusSource.no_workspace_objects.create(
+            organization=org,
+            suite=suite,
+            provider=HarnessCorpusSource.Provider.S3,
+            bucket=f"b-{slug}",
+            license_spdx="CC-BY-NC-4.0",
+            commercial_use=False,
+            license_sha256=ch * 64,
+            acknowledged_by=byo_user,
+            acknowledged_at=timezone.now(),
+        )
+    return suite
+
+
+def _ready_entry(
+    suite,
+    ws,
+    key,
+    name=None,
+    *,
+    at=None,
+    null_rel=False,
+    target_key=None,
+    state=RlSession.State.CLOSED,
+    split="train",
+    task=None,
+):
+    now, tr = at or timezone.now(), None
+    if name is not None:
+        tr = RlTrainingRun.no_workspace_objects.create(
+            organization=ws.organization,
+            workspace=ws,
+            suite_release=None if null_rel else suite,
+            target_key=target_key or f"release:{suite.id}",
+            name=name,
+            trains=RlTrainingRun.Trains.MODEL,
+            api_key=key,
+            state=RlTrainingRun.State.FINISHED,
+            finished_at=now,
+        )
+        if at is not None:
+            RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(created_at=at)
+        if suite is None or target_key:
+            return tr
+    done = state == RlSession.State.CLOSED
+    s = RlSession.no_workspace_objects.create(
+        organization=ws.organization,
+        workspace=ws,
+        environment_release=suite.environment,
+        suite_release=suite,
+        api_key=key,
+        sandbox_token=f"tok-{uuid.uuid4().hex[:8]}",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task=task or rl_sessions.Playable.of_release(suite).train_tasks()[0],
+        split=split,
+        training_run=tr,
+        round=1 if tr else None,
+        state=state,
+        finished_at=now if done else None,
+        reward=1.0 if done else None,
+        grading={"graded": True, "ended": "end_conversation"} if done else None,
+    )
+    if at is not None:
+        RlSession.no_workspace_objects.filter(id=s.id).update(created_at=at)
+    return tr or s
+
+
+def test_workspace_runs_ready_listing_recovery_and_detail(
+    signed_in_client, user, workspace
+):
+    from simulate.serializers.rl_ui import RlUiWorkspaceRunListSerializer
+
+    cli, now = signed_in_client, timezone.now()
+    retail, unused = (
+        _ready_suite("retail", "Retail", "1"),
+        _ready_suite("airline", "Airline", "2"),
+    )
+    key = _key(workspace.organization, workspace, user, kind="rl_trainer")
+    ra = _ready_entry(retail, workspace, key, "a", at=now - timedelta(hours=2))
+    rb = _ready_entry(retail, workspace, key, "b", at=now - timedelta(minutes=10))
+    rec = _ready_entry(
+        retail, workspace, key, "rec", at=now - timedelta(hours=1), null_rel=True
+    )
+    bad = _ready_entry(
+        None, workspace, key, "bad", null_rel=True, target_key="release:bad"
+    )
+    _ready_entry(retail, workspace, key, at=now - timedelta(hours=3))
+
+    body = cli.get(WORKSPACE_RUNS).json()
+    assert RlUiWorkspaceRunListSerializer(data=body).is_valid(raise_exception=True)
+    assert [r["run"]["run_ref"] for r in body["results"]] == [
+        f"tr_{rb.id}",
+        f"tr_{rec.id}",
+        f"tr_{ra.id}",
+        "untagged",
+    ]
+    assert all(
+        r["environment_id"] is None
+        and r["suite_release_id"] == str(retail.id)
+        and r["environment_name"] == "Retail"
+        for r in body["results"]
+    )
+    dumped = json.dumps(body)
+    assert str(unused.id) not in dumped and str(bad.id) not in dumped
+
+    base = f"/simulate/api/rl-ui/ready/{retail.id}"
+    own = cli.get(f"{base}/runs/").json()
+    assert own["environment_name"] == "Retail"
+    assert sorted(
+        [r["run"] for r in body["results"]], key=itemgetter("run_ref")
+    ) == sorted(own["results"], key=itemgetter("run_ref"))
+    assert cli.get(f"{base}/runs/tr_{rec.id}/").status_code == 200
+    assert cli.get(f"{base}/attempts/?run=tr_{rec.id}").json()["count"] == 1
+    assert (
+        len(cli.get(f"{base}/compare/?runs=tr_{ra.id},tr_{rb.id}").json()["runs"]) == 2
+    )
+
+
+def test_workspace_runs_mix_built_and_ready_with_fixed_query_count(
+    signed_in_client, user, workspace, lock
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    cli, org, env, now = (
+        signed_in_client,
+        workspace.organization,
+        lock.environment,
+        timezone.now(),
+    )
+    key = _key(org, workspace, user, kind="rl_trainer")
+    built_run = _training_run(env, key, "built")
+    RlTrainingRun.no_workspace_objects.filter(id=built_run.id).update(
+        created_at=now - timedelta(hours=1)
+    )
+    _make_session(lock, api_key=key, training_run=built_run, round_num=1)
+    suites = [_ready_suite(f"suite_{i}", f"S{i}", str(i + 3)) for i in range(5)]
+
+    def add(s, mins):
+        t = now - timedelta(minutes=mins)
+        tr = _ready_entry(s, workspace, key, f"run-{s.name}", at=t)
+        _ready_entry(s, workspace, key, at=t - timedelta(minutes=1))
+        RlEvaluation.no_workspace_objects.create(
+            organization=org,
+            workspace=workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="c1",
+            env_name=rl_sessions.ready_name(s),
+            suite_release=s,
+            target_key=f"release:{s.id}",
+            api_key=key,
+            policy_base_url="https://ckpt.example.invalid/v1",
+            trials=1,
+            test_tasks=5,
+            training_run=tr,
+            request_digest=f"ho-{s.id.hex[:8]}",
+        )
+        return tr
+
+    def qcount(qs):
+        assert cli.get(WORKSPACE_RUNS + qs).status_code == 200
+        with CaptureQueriesContext(connection) as cap:
+            res = cli.get(WORKSPACE_RUNS + qs).json()["results"]
+        return len(cap.captured_queries) - 2 * sum(
+            1 for r in res if r["run"] and r["run"]["held_out"]
+        )
+
+    first_tr = add(suites[0], 10)
+    one = qcount("?page_size=200")
+    for i in range(1, 5):
+        add(suites[i], 10 + i * 5)
+    assert qcount("?page_size=200") == one and qcount("?page_size=2") == one
+    body = cli.get(f"{WORKSPACE_RUNS}?page_size=200").json()
+    assert (
+        body["count"] == 11
+        and body["results"][0]["run"]["run_ref"] == f"tr_{first_tr.id}"
+    )
+    built = [r for r in body["results"] if r["environment_id"]]
+    assert [r["run"]["run_ref"] for r in built] == [f"tr_{built_run.id}"] and built[0][
+        "suite_release_id"
+    ] is None
+
+
+def test_workspace_runs_ready_isolation_visibility_byo_and_fail_closed(
+    signed_in_client, user, workspace, lock, settings
+):
+    from types import SimpleNamespace
+
+    from rest_framework.test import APIClient
+
+    from accounts.tests.test_rbac_regressions import _viewer_client
+    from simulate.services.rl_ui_runs import _ready_workspace_rows, list_workspace_runs
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    cli, org = signed_in_client, workspace.organization
+
+    def rget(c, s, p):
+        return c.get(f"/simulate/api/rl-ui/ready/{s.id}/{p}")
+
+    def rrefs(c):
+        return [
+            r["run"]["run_ref"]
+            for r in c.get(WORKSPACE_RUNS).json()["results"]
+            if r["suite_release_id"]
+        ]
+
+    retail, withheld = (
+        _ready_suite("retail_iso", "Retail Iso", "a"),
+        _ready_suite("hidden_iso", "Hidden Iso", "b"),
+    )
+    settings.RL_READY_WITHHELD = ("hidden_iso",)
+    ka = _key(org, workspace, user, kind="rl_trainer")
+    ra, rw = (
+        _ready_entry(retail, workspace, ka, "ws-a"),
+        _ready_entry(withheld, workspace, ka, "w"),
+    )
+    ws_b = _other_workspace(user, org)
+    rb = _ready_entry(retail, ws_b, _key(org, ws_b, user, kind="rl_trainer"), "ws-b")
+    ou, ows = _other_organization()
+    ro = _ready_entry(
+        retail, ows, _key(ows.organization, ows, ou, kind="rl_trainer"), "org-b"
+    )
+
+    assert (
+        rrefs(cli) == [f"tr_{ra.id}"]
+        and rget(cli, withheld, "runs/").status_code == 404
+    )
+    _ready_entry(withheld, workspace, ka, state=RlSession.State.READY, split="test")
+    assert rget(cli, withheld, "runs/").status_code == 200 and f"tr_{rw.id}" in rrefs(
+        cli
+    )
+
+    cli_b = password_sign_in(user, ws_b)
+    assert (
+        rrefs(cli_b) == [f"tr_{rb.id}"]
+        and rget(cli_b, retail, f"attempts/?run=tr_{ra.id}").status_code == 404
+    )
+    assert rrefs(password_sign_in(ou, ows)) == [f"tr_{ro.id}"]
+    assert f"tr_{ra.id}" in rrefs(_viewer_client(org, workspace))
+
+    clear_workspace_context()
+    org_cli = APIClient()
+    org_cli.force_authenticate(user=user)
+    assert rrefs(org_cli) == []
+    OrgApiKey.no_workspace_objects.filter(id=ka.id).update(
+        simulation_environment_id=lock.environment_id
+    )
+    ka.refresh_from_db()
+    assert (
+        _ready_workspace_rows(
+            SimpleNamespace(
+                headers={}, organization=org, workspace=workspace, org_api_key=ka
+            ),
+            org,
+            workspace,
+        )
+        == []
+    )
+    assert (
+        list_workspace_runs(
+            SimpleNamespace(
+                headers={},
+                organization=None,
+                workspace=None,
+                user=user,
+                _authenticated_request_scope=True,
+            )
+        )["count"]
+        == 0
+    )
+
+    own_byo = _ready_suite("own_byo", "Own BYO", "e", org=org, byo_user=user)
+    oth_byo = _ready_suite("oth_byo", "Oth BYO", "f", org=ows.organization, byo_user=ou)
+    own_tr = _ready_entry(
+        own_byo,
+        workspace,
+        _key(org, workspace, user, kind="rl_trainer"),
+        "own",
+        task=f"{'e' * 12}.train.g0.0",
+    )
+    oth_tr = _ready_entry(
+        oth_byo,
+        ows,
+        _key(ows.organization, ows, ou, kind="rl_trainer"),
+        "oth",
+        task=f"{'f' * 12}.train.g0.0",
+    )
+    settings.RL_BYO_CORPORA = True
+    assert f"tr_{own_tr.id}" in rrefs(cli) and f"tr_{oth_tr.id}" not in rrefs(cli)
+    assert (
+        rget(cli, own_byo, f"runs/tr_{own_tr.id}/").status_code == 200
+        and rget(cli, oth_byo, f"runs/tr_{oth_tr.id}/").status_code == 404
+    )
+    settings.RL_BYO_CORPORA = False
+    assert (
+        f"tr_{own_tr.id}" not in rrefs(cli)
+        and rget(cli, own_byo, f"runs/tr_{own_tr.id}/").status_code == 404
+    )
