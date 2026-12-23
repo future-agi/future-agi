@@ -1241,7 +1241,7 @@ paths:
               $ref: "#/components/schemas/Decision"
   /omega-hub/v1/review/submissions/{submissionId}/recheck:
     post:
-      summary: Queue a new check job (in_review or check_error)
+      summary: Queue a new check job (in_review or check_error); 503 while no checker is running
       tags: *id003
       security:
         - bearerJwt: []

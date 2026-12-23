@@ -33,6 +33,9 @@ export const useReviewQueue = (params, enabled = true) =>
 export const useReviewSubmission = (id, enabled = true) =>
   useRead(reviewKeys.submission(id), () => hubGet(R.submission(id)), {
     enabled: Boolean(enabled && id),
+    // With no checker running the recheck is off: ask until one runs again.
+    refetchInterval: (query) =>
+      query.state.data?.checkerRunning === false ? 30000 : false,
   });
 
 export const useReviewDiff = (id, enabled = true) =>

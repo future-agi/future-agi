@@ -432,7 +432,10 @@ export default function HubReviewPage() {
   // Read the way the Publish page reads it (OMEGA_PART HUB_PUBLISH). The
   // recheck stays off until the answer says a checker runs.
   const uploads = useUploadsChecked();
-  const noChecker = uploads === "unchecked";
+  // A server can be set up for a checker that has gone silent: the submission
+  // then says so itself (checkerRunning, omega_hub/api/review_views.py).
+  const row = review.data;
+  const noChecker = uploads === "unchecked" || row?.checkerRunning === false;
   // While this server runs no Hub checker, nothing claims a check job: a
   // recheck would move the submission to Received for good, and a received,
   // checking or check_error one cannot move (omega_hub/services/checks.py).
@@ -440,7 +443,6 @@ export default function HubReviewPage() {
   // says it in the words for the person signed in, on this server
   // (noCheckerStatus): both from lib/uploadsChecked.js.
   const audience = useUploadsOffAudience();
-  const row = review.data;
   const back = { href: hubPaths.review, label: "Review queue" };
   const ref = row
     ? `${row.publisher}/${row.name || row.hints?.name || "…"}${row.version ? `@${row.version}` : ""}`

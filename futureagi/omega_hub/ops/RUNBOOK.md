@@ -143,7 +143,8 @@ never restarted (services/omega-hub-checker/README.md).
 5. An abandoned job's lease is reaped within five minutes of expiring; it is requeued, and after
    three attempts the submission becomes `check_error` and the maintainers get an email. While no
    checker is alive, its submission stays `checking` and says the checks stopped because no Hub
-   checker is running.
+   checker is running. "Run the checks again" is off for maintainers until a checker is alive
+   (503 `OMEGA_HUB_CHECKER_NOT_RUNNING`).
 
 ## Email delivery failure
 

@@ -13,7 +13,7 @@ from django.utils import timezone
 from omega_hub import rules
 from omega_hub.errors import HubError
 from omega_hub.models import CheckJob, Submission
-from omega_hub.services import audit, disclosure, notify
+from omega_hub.services import audit, checker_presence, disclosure, notify
 from omega_hub.services.checks import latest_job
 from omega_hub.services.publish import flag_ids, publish
 from omega_hub.services.states import _APPROVE_TOKEN, move
@@ -240,12 +240,16 @@ def decide(
 
 @transaction.atomic
 def recheck(user, submission: Submission) -> Submission:
+    """Queue the checks again. Refused while no checker is alive: the submission would leave
+    review for `received`, where nobody can decide it, and wait there for a checker."""
     submission = Submission.objects.select_for_update().get(pk=submission.pk)
     if submission.status not in (
         Submission.Status.IN_REVIEW,
         Submission.Status.CHECK_ERROR,
     ):
         raise HubError("OMEGA_HUB_BAD_STATE", 409)
+    if not checker_presence.alive():
+        raise HubError("OMEGA_HUB_CHECKER_NOT_RUNNING", 503)
     move(
         submission,
         Submission.Status.RECEIVED,

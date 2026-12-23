@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -58,13 +58,14 @@ const reviewRow = (status) => ({
 });
 
 function serveReview(status, parts, extra = []) {
+  // The first route that matches answers, so `extra` can replace one.
   respond([
+    ...extra,
     ["get", CAPABILITIES, capabilitiesAnswer({ parts })],
     ["get", "/omega-hub/v1/me", meMaintainer],
     ["get", "/omega-hub/v1/rules", rules],
     ["get", REVIEW, reviewRow(status)],
     ["get", `${REVIEW}/diff`, { diff: null }],
-    ...extra,
   ]);
 }
 
@@ -124,6 +125,31 @@ describe("Review page with no Hub checker running", () => {
       expect(button).toHaveAttribute("aria-disabled", "true");
     },
   );
+});
+
+describe("Review page while the Hub checker this server is set up for is silent", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("'Run the checks again' is off, says why and sends nothing, and comes on once a checker runs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let checkerRunning = false;
+    serveReview("in_review", CHECKER, [
+      ["get", REVIEW, () => ({ ...reviewRow("in_review"), checkerRunning })],
+    ]);
+    openReview();
+    expect(await screen.findByText(RECHECK_LINE)).toBeInTheDocument();
+    const button = await findRecheck();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAccessibleDescription(RECHECK_LINE);
+    fireEvent.click(button);
+    await settle();
+    expect(posts()).toEqual([]);
+    checkerRunning = true;
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    expect(button).toBeEnabled();
+    expect(screen.queryByText(RECHECK_LINE)).toBeNull();
+  });
 });
 
 describe("With a Hub checker running", () => {

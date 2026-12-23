@@ -1,13 +1,16 @@
 """Decision rules (SPEC §5.4) and the rules file (§6.8)."""
 
 import json
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 
 from omega_hub import rules
-from omega_hub.models import Submission, Version
+from omega_hub.models import CheckerPresence, Submission, Version
 from omega_hub.tests.helpers import (
     approve_payload,
+    checker_client,
     entry_files,
     run_checks,
     submit,
@@ -258,3 +261,22 @@ def test_recheck_queues_a_new_job(world):
     response = world.b.post(f"/omega-hub/v1/review/submissions/{sub_id}/recheck")
     assert response.status_code == 200 and response.json()["status"] == "received"
     assert Submission.objects.get(pk=sub_id).check_jobs.count() == 2
+
+
+def test_recheck_waits_for_a_running_checker(world):
+    """With a silent checker a passed submission stays in review, where it can be decided."""
+    sub_id, _ = in_review(world)
+    page = f"/omega-hub/v1/review/submissions/{sub_id}"
+    CheckerPresence.objects.update(last_seen_at=timezone.now() - timedelta(minutes=10))
+    assert world.b.get(page).json()["checkerRunning"] is False
+    refused = world.b.post(f"{page}/recheck")
+    assert refused.status_code == 503, refused.content
+    error = refused.json()["error"]
+    assert error["code"] == "OMEGA_HUB_CHECKER_NOT_RUNNING"
+    assert error["message"].startswith("No Hub checker is running")
+    submission = Submission.objects.get(pk=sub_id)
+    assert submission.status == "in_review"
+    assert submission.check_jobs.count() == 1
+    checker_client().post("/omega-hub/internal/checker/claim")
+    assert world.b.get(page).json()["checkerRunning"] is True
+    assert world.b.post(f"{page}/recheck").status_code == 200
