@@ -315,13 +315,17 @@ Embeddings traffic now counts against the organization's limits.
   organization only. It read the summary of every organization, and on a large
   install this took longer than its 5 seconds, so the budget did not count
   what was spent before.
-- A slow answer is used, and a read that fails is tried again until it
-  succeeds. Until then, calls are not refused for spend that the gateway did
-  not record itself.
+- A slow answer is used, and a read that fails is tried again, with longer
+  waits, while the organization has a budget. Until one succeeds, calls are
+  not refused for spend that the gateway did not record itself.
+- Without Redis, a budget that is changed to a longer period also counts the
+  earlier spend of that period.
+- Budgets for teams and tags still start from zero.
 
 Proof: `TestOrgReseedAsksForTheChangedOrgOnly`, `TestOrgReseedUsesASlowAnswer`,
 `TestOrgReseedRetriesOnlyThePeriodThatFailed`,
-`TestOrgReseedRefusedReadIsRetriedSlowlyAndLoggedOnce`,
+`TestOrgReseedRetriesSlowlyAndLogsAFailureOnce`,
+`TestReseedOrg_LongerPeriodCountsItsEarlierSpend`,
 `TestOrgReseedFallsBackOnceForAControlPlaneWithoutOrgID`.
 
 **Who notices:** an organization that sets a budget below what it already spent

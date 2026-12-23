@@ -196,7 +196,8 @@ func TestOrgReseedFailureKeepsWhatTheGatewayCounted(t *testing.T) {
 	g := newReseedGateway(t, plane)
 	g.plugin.SeedOrgSpend(reseedOrg, budgetplugin.OrgSpendSummary{TotalSpend: 6})
 	g.setBudget("monthly")
-	waitFor(t, "the failed read", 2*time.Second, func() bool { return len(plane.asked()) == 1 })
+	// The second read starts after the first has failed.
+	waitFor(t, "the second read", 5*time.Second, func() bool { return len(plane.asked()) == 2 })
 	if !g.blocked() {
 		t.Fatal("a failed read forgot the spend the gateway had counted")
 	}
@@ -267,40 +268,52 @@ func TestOrgReseedStopsWhenTheOrgHasNoBudgetLeft(t *testing.T) {
 	}
 }
 
-// A control plane that refuses the request is asked again slowly, and any
-// failure is logged once for as long as it stays the same.
-func TestOrgReseedRefusedReadIsRetriedSlowlyAndLoggedOnce(t *testing.T) {
+// Any failure is tried again with growing waits, and is logged once for as long
+// as it stays the same.
+func TestOrgReseedRetriesSlowlyAndLogsAFailureOnce(t *testing.T) {
 	logs := &msgCapture{}
 	prev := slog.Default()
 	slog.SetDefault(slog.New(logs))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	planes := map[int]*reseedPlane{}
-	gateways := map[int]*reseedGateway{}
 	for _, status := range []int{401, 403, 404, 429, 503} {
 		planes[status] = newReseedPlane(t, func(w http.ResponseWriter, _ url.Values) bool {
 			http.Error(w, "no", status)
 			return true
 		})
-		gateways[status] = newReseedGateway(t, planes[status])
-		gateways[status].setBudget("monthly")
+		newReseedGateway(t, planes[status]).setBudget("monthly")
 	}
-	for _, status := range []int{429, 503} {
-		waitFor(t, "the second read after the first wait", 5*time.Second, func() bool { return len(planes[status].asked()) >= 2 })
-	}
-	time.Sleep(200 * time.Millisecond)
-	for _, status := range []int{401, 403, 404} {
-		if n := len(planes[status].asked()); n != 1 {
-			t.Errorf("%d reads after a %d, want 1 until the long wait ends", n, status)
+	// Tries after 0, 2 and 5 seconds; the next is after 9.5.
+	time.Sleep(7 * time.Second)
+	for status, plane := range planes {
+		if n := len(plane.asked()); n != 3 {
+			t.Errorf("%d reads in 7 seconds of a %d, want 3", n, status)
 		}
-		// A config change does not wait for it, and logs no second line.
-		gateways[status].setBudget("monthly")
-		waitFor(t, "the read after a config change", 2*time.Second, func() bool { return len(planes[status].asked()) == 2 })
 	}
-	time.Sleep(50 * time.Millisecond)
-	if n := logs.count("WARN org budget reseed failed"); n != 5 {
-		t.Errorf("%d warnings for 5 organizations that each failed twice the same way, want 5", n)
+	if n := logs.count("WARN org budget reseed failed"); n != len(planes) {
+		t.Errorf("%d warnings for %d organizations that each failed the same way, want one each", n, len(planes))
 	}
+}
+
+// A control plane without org_id can only be asked for every org. That read is
+// bounded and not repeated.
+func TestOrgReseedDoesNotRepeatTheReadOfEveryOrg(t *testing.T) {
+	release := make(chan struct{})
+	plane := newReseedPlane(t, func(w http.ResponseWriter, q url.Values) bool {
+		if q.Has("org_id") {
+			http.Error(w, `{"org_id":["Unknown field."]}`, http.StatusBadRequest)
+			return true
+		}
+		<-release
+		return false
+	})
+	t.Cleanup(func() { close(release) })
+	g := newReseedGateway(t, plane)
+	g.setBudget("monthly")
+	waitFor(t, "the end of the run", 7*time.Second, g.idle)
+	wantAsked(t, plane, "monthly org", "monthly paged")
+	g.wantAdmitted()
 }
 
 // The recorded spend is a floor: it neither lowers what the gateway counted

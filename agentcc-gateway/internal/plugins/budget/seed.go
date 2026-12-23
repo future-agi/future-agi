@@ -455,7 +455,9 @@ func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend 
 	defer bc.mu.Unlock()
 
 	start := budgetpkg.PeriodStart(period, now)
-	if bc.periodStart.After(start) {
+	// Compared in the seed's period: a counter that counted a shorter one, before
+	// the budget's period was changed, started later without being past it.
+	if budgetpkg.PeriodStart(period, bc.periodStart).After(start) {
 		return // a live request already advanced this counter past the snapshot
 	}
 	if bc.periodStart.Before(start) {
@@ -466,6 +468,7 @@ func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend 
 	if bc.modelSpend == nil {
 		bc.modelSpend = make(map[string]float64)
 	}
+	bc.periodStart = start
 	bc.totalSpend = max(bc.totalSpend, totalSpend)
 	for m, s := range modelSpend {
 		bc.modelSpend[m] = max(bc.modelSpend[m], s)

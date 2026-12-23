@@ -184,14 +184,29 @@ var spendSummaryUnpaged sync.Map
 // SyncOrgSpendFromControlPlane reads the current-period spend of one org: the
 // answer names that org, or no org when it has no spend. It is one request
 // under one page's bounds. A control plane that predates org_id refuses it
-// with 400; the summary of every org is then read once instead.
+// with 400; the summary of every org is then read instead, within
+// orgSpendFallbackTimeout, and a failure of that read is an
+// ErrOrgSpendUnsupported.
 func SyncOrgSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period, orgID string) (*SpendSummary, error) {
 	summary, err := fetchUnpagedSpendSummary(ctx, baseURL, adminToken, period, orgID)
-	if refusedQuery(err) {
-		return SyncSpendFromControlPlane(ctx, baseURL, adminToken, period)
+	if !refusedQuery(err) {
+		return summary, err
 	}
-	return summary, err
+	ctx, cancel := context.WithTimeout(ctx, orgSpendFallbackTimeout)
+	defer cancel()
+	if summary, err = SyncSpendFromControlPlane(ctx, baseURL, adminToken, period); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrOrgSpendUnsupported, err)
+	}
+	return summary, nil
 }
+
+// ErrOrgSpendUnsupported is a failed read of one org's spend from a control
+// plane that can only be asked for every org. It is too costly to repeat for
+// each org.
+var ErrOrgSpendUnsupported = errors.New("spend sync: the control plane does not take org_id")
+
+// orgSpendFallbackTimeout bounds the read of every org's spend for one org.
+const orgSpendFallbackTimeout = 5 * time.Second
 
 // refusedQuery is a 400 answer: on the first request of a read, a control
 // plane that does not take page_size or org_id.

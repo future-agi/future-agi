@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 
@@ -16,9 +16,10 @@ import (
 // that changes many orgs at once does not ask for all of them together.
 const orgReseedReads = 4
 
-// orgReseedRefusedRetry is the wait after a read the control plane refused
-// (refusedForGood).
-const orgReseedRefusedRetry = 5 * time.Minute
+// orgReseedMaxBackoff is the longest wait between two tries. It is longer than
+// the start-up seed's, which holds calls until it succeeds: orgs whose read
+// always fails or times out must leave the slots to the others.
+const orgReseedMaxBackoff = 5 * time.Minute
 
 // orgReseeder reads an org's recorded spend again after its config changed, so
 // a budget set in the middle of a period counts what the org spent before it.
@@ -26,10 +27,10 @@ const orgReseedRefusedRetry = 5 * time.Minute
 // It runs in the background, one run per org. Unlike the start-up seed it
 // holds no call: until the spend is read, a budget is checked against what the
 // gateway itself has counted, and a failed read leaves those counters as they
-// are. Like the start-up seed it keeps trying, on the same schedule and under
-// the same read bounds, until every budget period of the org is read, the org
-// has no budget left or the gateway shuts down. Only a read the control plane
-// refused waits longer (orgReseedRefusedRetry).
+// are. It tries again, with growing waits, until every budget period of the org
+// is read, the org has no budget left or the gateway shuts down. Only a control
+// plane that cannot be asked for one org is not asked again
+// (tenant.ErrOrgSpendUnsupported).
 type orgReseeder struct {
 	ctx    context.Context
 	url    string
@@ -82,21 +83,22 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 	done := map[string]bool{}
 	backoff := seedFirstBackoff
 	for {
-		failed, refused := false, true
+		failed := false
 		r.plugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
 			if done[period] {
 				return nil
 			}
 			summary, err := r.read(orgID, period)
 			if err != nil {
-				failed = true
-				refused = refused && refusedForGood(err)
+				retry := !errors.Is(err, tenant.ErrOrgSpendUnsupported)
+				failed = failed || retry
+				done[period] = !retry
 				_, status := seedErrorClass(err)
 				reason := seedFailureReason(err)
 				if state := fmt.Sprint(reason, status); logged[period] != state && r.ctx.Err() == nil {
 					logged[period] = state
-					slog.Warn("org budget reseed failed; retrying; until then its budgets count only the spend the gateway recorded itself",
-						"org_id", orgID, "period", period, "reason", reason, "status", status)
+					slog.Warn("org budget reseed failed; until one succeeds its budgets count only the spend the gateway recorded itself",
+						"org_id", orgID, "period", period, "reason", reason, "status", status, "retrying", retry)
 				}
 				return nil
 			}
@@ -107,11 +109,7 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 		if !failed {
 			return false
 		}
-		pause := backoff
-		if refused {
-			pause = orgReseedRefusedRetry
-		}
-		wait := time.NewTimer(pause)
+		wait := time.NewTimer(backoff)
 		select {
 		case <-wait.C:
 		case <-changed:
@@ -121,15 +119,8 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 			wait.Stop()
 			return false
 		}
-		backoff = nextSeedBackoff(backoff)
+		backoff = min(backoff*3/2, orgReseedMaxBackoff)
 	}
-}
-
-// refusedForGood reports a 4xx answer that the same request will get again:
-// the token, the path or the query is wrong. A timeout or a rate limit is not.
-func refusedForGood(err error) bool {
-	_, status := seedErrorClass(err)
-	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
 }
 
 func (r *orgReseeder) read(orgID, period string) (*tenant.SpendSummary, error) {
@@ -139,9 +130,7 @@ func (r *orgReseeder) read(orgID, period string) (*tenant.SpendSummary, error) {
 	case <-r.ctx.Done():
 		return nil, r.ctx.Err()
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, seedAttemptTimeout)
-	defer cancel()
-	return tenant.SyncOrgSpendFromControlPlane(ctx, r.url, r.token, period, orgID)
+	return tenant.SyncOrgSpendFromControlPlane(r.ctx, r.url, r.token, period, orgID)
 }
 
 // finish ends the org's run, unless its config changed since the run last
