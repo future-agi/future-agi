@@ -44,6 +44,9 @@ services:
     # image you can pull instead (deploy/README.md). Paths are relative to the
     # repository root, the directory of the first -f file.
     image: ${OMEGA_GATEWAY_IMAGE:-futureagi/omega-gateway:local}
+    # An image that is only on this machine is used as it is: without this,
+    # `docker compose pull` asks a registry for it and fails.
+    pull_policy: missing
     build:
       context: ./services/omega-gateway
       dockerfile: Dockerfile
@@ -215,6 +218,7 @@ services:
     # recommended pinned by `@sha256:...` digest). Alternatively set
     # `OMEGA_CONSOLE_STATIC_DIR` to bind-mount a local build directly.
     image: ${OMEGA_CONSOLE_STATIC_IMAGE:-futureagi/omega-console-static:local}
+    pull_policy: missing
     profiles: ["omega-console-bundle"]
     depends_on:
       omega-console-volume-init:
@@ -237,6 +241,7 @@ services:
     # after building a local image (`futureagi/omega-ee:local`) or setting
     # `OMEGA_EE_IMAGE` to a published/pinned registry image.
     image: ${OMEGA_EE_IMAGE:-futureagi/omega-ee:local}
+    pull_policy: missing
     profiles: ["omega-ee"]
     env_file:
       - path: .env

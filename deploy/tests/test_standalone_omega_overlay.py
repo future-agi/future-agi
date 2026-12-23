@@ -452,5 +452,41 @@ class KeyCopyTests(unittest.TestCase):
                 self.assertIn("deploy/README.md", result.stdout + result.stderr)
 
 
+@unittest.skipUnless(_docker_ready(), "needs a running Docker")
+class ImagePullTests(unittest.TestCase):
+    """`docker compose pull` with Omega images built on this machine."""
+
+    def test_an_image_that_is_only_on_this_machine_is_used_as_it_is(self) -> None:
+        tag = f"omega-only-here-{uuid.uuid4().hex[:10]}:1"
+        subprocess.run(
+            ["docker", "import", "-", tag],
+            input=bytes(10240),  # an empty tar archive
+            capture_output=True,
+            check=True,
+        )
+        self.addCleanup(
+            subprocess.run,
+            ["docker", "image", "rm", tag],
+            capture_output=True,
+            check=False,
+        )
+        services = ("omega-gateway", "omega-console-bundle", "omega-ee")
+        settings = HOST_FILES | {
+            "OMEGA_GATEWAY_IMAGE": tag,
+            "OMEGA_CONSOLE_STATIC_IMAGE": tag,
+            "OMEGA_EE_IMAGE": tag,
+        }
+        for files, _, _ in STACKS:
+            with (
+                self.subTest(files=files),
+                tempfile.TemporaryDirectory(prefix="omega-pull-") as tmp,
+            ):
+                (Path(tmp) / ".env").write_text(
+                    "".join(f"{key}={value}\n" for key, value in settings.items())
+                )
+                result = _compose(Path(tmp), files, "pull", *services)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
