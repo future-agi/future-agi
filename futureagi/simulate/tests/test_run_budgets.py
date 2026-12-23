@@ -1768,6 +1768,34 @@ class TestCostSerializersPolicyRBACAndOSS:
             member_client.stop_workspace_injection()
             ws_admin_client.stop_workspace_injection()
 
+    def test_run_policy_api_reads_and_saves_in_dollar_credits(
+        self, auth_client, user, workspace, cloud_billing
+    ):
+        """A row still in $0.01 credits shows the ceiling runs are held to, and a
+        ceiling saved over it is stored in $1.00 credits."""
+        policy = SimulationRunPolicy.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            max_run_credits=1500,
+            credit_unit_migrated=False,
+            updated_by=user,
+        )
+        shown = auth_client.get("/simulate/api/run-policy/")
+        assert shown.status_code == 200, shown.content
+        assert Decimal(str(shown.json()["max_run_credits"])) == Decimal("15")
+
+        saved = auth_client.put(
+            "/simulate/api/run-policy/", {"max_run_credits": 20}, format="json"
+        )
+        assert saved.status_code == 200, saved.content
+        assert Decimal(str(saved.json()["max_run_credits"])) == Decimal("20")
+        policy.refresh_from_db()
+        assert policy.credit_unit_migrated is True
+        assert harness_usage.workspace_max_run_credits(workspace.id) == Decimal("20")
+
+        reread = auth_client.get("/simulate/api/run-policy/")
+        assert Decimal(str(reread.json()["max_run_credits"])) == Decimal("20")
+
     def test_oss_refuses_limits_and_reports_billing_off(
         self,
         auth_client,
