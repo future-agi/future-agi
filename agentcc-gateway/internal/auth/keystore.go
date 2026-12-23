@@ -205,7 +205,8 @@ type KeyStore struct {
 	retiredHashes map[string]string
 	counter       int
 	delegation    delegatedEligibility
-	revocation    *keyRevocationCheck // guarded by mu; nil only in single-instance mode
+	revocation    *keyRevocationCheck                                     // guarded by mu; nil only in single-instance mode
+	sharedLookup  func(ctx context.Context, hash string) (*APIKey, error) // guarded by mu; nil in single-instance mode
 
 	// syncGrace is how long a key Create made survives key syncs whose list
 	// lacks it (see SetSyncGrace). Guarded by mu.
@@ -549,16 +550,68 @@ func (ks *KeyStore) LookupActive(rawKey string) (*APIKey, map[string]string) {
 	return ks.activeWithRevocation(HashKey(rawKey), false)
 }
 
+// SetSharedKeyLookup installs a shared-store fallback called when a key hash is
+// not yet in this replica's local map (for example, a key just minted on
+// another replica). Nil leaves single-instance local-only lookup in place.
+func (ks *KeyStore) SetSharedKeyLookup(fn func(ctx context.Context, hash string) (*APIKey, error)) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.sharedLookup = fn
+}
+
+// lookupOrFetch resolves hash locally, falling back to sharedLookup on miss so
+// a key created on another replica is immediately visible here without waiting
+// for periodic control-plane sync. Locally revoked or blocked keys are never
+// replaced.
+func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
+	ks.mu.RLock()
+	if key := ks.lookupLocked(hash); key != nil {
+		ks.mu.RUnlock()
+		return key
+	}
+	lookup := ks.sharedLookup
+	ks.mu.RUnlock()
+	if lookup == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	fetched, err := lookup(fetchCtx, hash)
+	cancel()
+	if err != nil || fetched == nil || fetched.ID == "" || fetched.KeyHash != hash {
+		return nil
+	}
+
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	if existing := ks.lookupLocked(hash); existing != nil {
+		return existing
+	}
+	if ks.blockedHashes[hash] {
+		return nil
+	}
+	if existingByID := ks.byID[fetched.ID]; existingByID != nil {
+		return nil
+	}
+	if fetched.mintedAt.IsZero() {
+		fetched.mintedAt = ks.clock()
+	}
+	if fetched.ExpiresAt != nil && fetched.createdExpiresAt == nil {
+		exp := *fetched.ExpiresAt
+		fetched.createdExpiresAt = &exp
+	}
+	ks.markAddedLocked(fetched)
+	ks.byHash[hash] = fetched
+	ks.byID[fetched.ID] = fetched
+	return fetched
+}
+
 // Lookup finds a canonical key by its raw value without updating last-used
 // metadata. Use Snapshot or a locked accessor before reading mutable fields.
 func (ks *KeyStore) Lookup(rawKey string) *APIKey {
-	hash := HashKey(rawKey)
-
-	ks.mu.RLock()
-	key := ks.lookupLocked(hash)
-	ks.mu.RUnlock()
-
-	return key
+	return ks.lookupOrFetch(context.Background(), HashKey(rawKey))
 }
 
 // Get returns the canonical key by ID, including its live credit balance.

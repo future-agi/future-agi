@@ -307,6 +307,14 @@ func (s *Server) SetKeyRevocationPublisher(pub KeyRevocationPublisher) {
 	}
 }
 
+// SetSharedCreatedKeyStore attaches a shared store for newly created keys so
+// keys minted on one replica can immediately authenticate on another.
+func (s *Server) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
+	if s.keyHandlers != nil {
+		s.keyHandlers.SetSharedCreatedKeyStore(store)
+	}
+}
+
 // New creates a new gateway server.
 func New(cfg *config.Config, configPath string, registry *providers.Registry, engine *pipeline.Engine, keyStore *auth.KeyStore, guardrailEngine *guardrails.Engine, policyStore *policy.Store, metricsRegistry *metrics.Registry, modelDBPtr *atomic.Pointer[modeldb.ModelDB], tenantStore *tenant.Store, onOrgConfigChange func(string), redisClients ...*redisstate.Client) *Server {
 	return NewWithStartupContext(context.Background(), cfg, configPath, registry, engine, keyStore, guardrailEngine, policyStore, metricsRegistry, modelDBPtr, tenantStore, onOrgConfigChange, redisClients...)
@@ -969,6 +977,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
 		s.keyHandlers.SetAdminAuth(s.matchAdminBearer)
 		s.keyHandlers.authoringMeterReady = cfg.Auth.Enabled && redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != ""
+		if stateRedis != nil {
+			sharedKeys := redisstate.NewSharedKeyStore(stateRedis, redisPrefix+"created_key:")
+			keyStore.SetSharedKeyLookup(sharedKeys.Lookup)
+			s.keyHandlers.SetSharedCreatedKeyStore(sharedKeys)
+		}
 		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		adminRouter.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)

@@ -43,12 +43,20 @@ type keyRevocationUnheldPublisher interface {
 	TombstoneUnheldKeyID(ctx context.Context, keyID string) error
 }
 
+// SharedCreatedKeyStore replicates newly created key metadata across replicas
+// so a key minted on one replica can immediately authenticate on another.
+type SharedCreatedKeyStore interface {
+	Save(ctx context.Context, key *auth.APIKey) error
+	Delete(ctx context.Context, keyHash string) error
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
 	adminToken          string
 	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
+	sharedCreatedKeys   SharedCreatedKeyStore  // nil = single-instance mode
 	spend               *keyscope.Spend        // the keyscope plugin's; nil = budgets not wired
 	authoringMeterReady bool
 }
@@ -99,6 +107,12 @@ func (h *KeyHandlers) SetAdminAuth(check adminBearerCheck) {
 // SetRevocationPublisher attaches a pub/sub broadcaster for multi-replica revocation.
 func (h *KeyHandlers) SetRevocationPublisher(pub KeyRevocationPublisher) {
 	h.revocationPublisher = pub
+}
+
+// SetSharedCreatedKeyStore attaches a shared store for newly minted keys so
+// every replica can authenticate them immediately.
+func (h *KeyHandlers) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
+	h.sharedCreatedKeys = store
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
@@ -227,9 +241,15 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	key = h.keyStore.Snapshot(key)
+	if h.sharedCreatedKeys != nil {
+		if err := h.sharedCreatedKeys.Save(r.Context(), key); err != nil {
+			slog.Warn("shared created key save failed", "key_id", key.ID, "error", err)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	key = h.keyStore.Snapshot(key)
 	resp := map[string]interface{}{
 		"id":                   key.ID,
 		"key":                  rawKey, // Full key shown only on creation.
@@ -384,6 +404,14 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	revoked, keyHash, prevHash := h.keyStore.RevokeWithIdentities(keyID)
+	if h.sharedCreatedKeys != nil {
+		if keyHash != "" {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), keyHash)
+		}
+		if prevHash != "" {
+			_ = h.sharedCreatedKeys.Delete(r.Context(), prevHash)
+		}
+	}
 
 	// A replica that does not hold the key has no credential identity to persist.
 	// It writes the key ID to the durable ID tombstone set every replica reads at
