@@ -2,11 +2,6 @@
 # caller can execute. New or stale rows fail TestEveryProviderRouteIsHeldToTheOrgRules.
 
 # The org's provider lock and data policy are checked before the provider is called.
-checked DELETE /v1/assistants/{assistant_id}
-checked DELETE /v1/threads/{thread_id}
-checked DELETE /v1/threads/{thread_id}/messages/{message_id}
-checked DELETE /v1/vector_stores/{vector_store_id}
-checked DELETE /v1/vector_stores/{vector_store_id}/files/{file_id}
 checked GET /cartesia/stt/turns/websocket
 checked GET /cartesia/stt/websocket
 checked GET /cartesia/tts/websocket
@@ -49,7 +44,6 @@ checked POST /v1/threads/{thread_id}/messages
 checked POST /v1/threads/{thread_id}/messages/{message_id}
 checked POST /v1/threads/{thread_id}/runs
 checked POST /v1/threads/{thread_id}/runs/{run_id}
-checked POST /v1/threads/{thread_id}/runs/{run_id}/cancel
 checked POST /v1/threads/{thread_id}/runs/{run_id}/submit_tool_outputs
 checked POST /v1/vector_stores
 checked POST /v1/vector_stores/{vector_store_id}
@@ -59,6 +53,15 @@ checked POST /v1/vector_stores/{vector_store_id}/search
 checked POST /v1/videos
 checked POST /v1beta/models/{model_action}
 checked POST /v1beta/models/{provider}/{model_action}
+
+# Only removes an object that the provider keeps, or stops a run (removingOperations).
+# The org's rules let it pass. The key's own limits hold.
+only-removes DELETE /v1/assistants/{assistant_id}
+only-removes DELETE /v1/threads/{thread_id}
+only-removes DELETE /v1/threads/{thread_id}/messages/{message_id}
+only-removes DELETE /v1/vector_stores/{vector_store_id}
+only-removes DELETE /v1/vector_stores/{vector_store_id}/files/{file_id}
+only-removes POST /v1/threads/{thread_id}/runs/{run_id}/cancel
 
 # Runs its model calls through a checked route: chat (batches, scheduled jobs,
 # A2A, delegated chat) or embeddings (MCP tool search).

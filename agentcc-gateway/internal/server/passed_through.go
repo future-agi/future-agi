@@ -63,6 +63,25 @@ func (h *Handlers) setupPassedThroughRC(r *http.Request, endpoint, operation str
 	return rc
 }
 
+// removingOperations are the calls that only remove an object the provider
+// keeps for the org, or stop a run. They send the provider no content, so the
+// org's provider lock and data policy let them pass (orgPolicyRefusal): an org
+// that refuses a provider can still take its data out of it. The key's own
+// limits hold on them as on every other call.
+var removingOperations = map[string]bool{
+	"assistants.delete":          true,
+	"threads.delete":             true,
+	"threads.messages.delete":    true,
+	"threads.runs.cancel":        true,
+	"vector_stores.delete":       true,
+	"vector_stores.files.delete": true,
+}
+
+// onlyRemoves reports whether rc is one of removingOperations.
+func onlyRemoves(rc *models.RequestContext) bool {
+	return removingOperations[rc.Metadata[rc.EndpointType+"_operation"]]
+}
+
 // passedThroughCall serves a request passed through: body is what to send,
 // the request's body after the checks on it rewrote it. It reports the
 // status the client is answered with, or the error it is refused with.

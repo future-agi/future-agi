@@ -151,8 +151,8 @@ to chat completions and Messages only. They now also apply to:
   provider of a model fallback on completions and the Gemini routes.
 - The failover of a scheduled chat job. Such a job can now fail when the
   rules allow none of the providers left to try.
-- Assistants, threads and vector stores, on every call: a list, a read, a
-  cancel and a delete too, because OpenAI keeps these objects.
+- Assistants, threads and vector stores, a list and a read too, because
+  OpenAI keeps these objects. A delete, and the cancel of a run, still pass.
 - A chat call with a provider key in the header. The platform makes these for
   an organization, for example in an evaluation.
 - `/v1/decisions` and `/v1/systemone`. A call with an internal key is held to
@@ -203,8 +203,10 @@ may use no target, the answer is the key's 403 in any order of the targets.
 - A video job keeps the provider it was accepted for. A rule that is set
   later does not stop it. Its status, cancel and delete keep working. A
   repeat of the submit is refused.
-- An organization whose rules refuse `openai` can no longer list or delete the
-  assistants, threads and vector stores it has there through the gateway.
+- An organization whose rules refuse `openai` can no longer list or read the
+  assistants, threads and vector stores it has there through the gateway. It
+  can still delete them by id and cancel a run. The limits of the key hold on
+  these calls as before.
 - `zdr`, `data_collection` and `allowed_regions` read the settings of the
   organization's own provider with that name. An organization that has one of
   these rules and no settings for the provider now gets the 403 where another
@@ -242,8 +244,9 @@ own provider list, in chat over the organization's own providers with a
 strategy or failover, gets fewer 503 answers. **What to do:** before the
 upgrade, check that the lock allows each provider these calls use.
 Remove a model from the providers that the lock denies, so that routing picks
-an allowed one. Delete the assistants, threads and vector stores you no longer
-need before a rule refuses `openai`.
+an allowed one. Before a rule refuses `openai`, note the ids of the
+assistants, threads and vector stores you have there: you need them to delete
+these later.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
 `zdr_attested`. For `allowed_regions`, set its `data_region`.
 

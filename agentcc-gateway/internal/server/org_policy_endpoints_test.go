@@ -97,6 +97,9 @@ type orgPolicyEndpoint struct {
 	// provider is the one provider the endpoint can call, for an endpoint
 	// that names it itself; "" is orgPolicyProvider.
 	provider string
+	// removes is a call that only removes an object or stops a run, which the
+	// org's rules let pass.
+	removes bool
 	// headerKey sends the call with a provider key in the header.
 	headerKey bool
 	// unserved is the status of an allowed call that calls no provider before
@@ -214,6 +217,7 @@ func orgPolicyStoredObjectEndpoints() []orgPolicyEndpoint {
 		endpoints = append(endpoints, orgPolicyEndpoint{
 			name: strings.NewReplacer(" /v1/", "_", "/", "_", "{", "", "}", "").Replace(o.route), route: o.route,
 			path: path, body: o.body, provider: openAIProviderID,
+			removes: strings.HasPrefix(o.route, "DELETE ") || strings.HasSuffix(o.route, "/cancel"),
 		})
 	}
 	return endpoints
@@ -435,6 +439,7 @@ func (e orgPolicyEndpoint) expectServed(t *testing.T, w *httptest.ResponseRecord
 // The organization's provider lock and data policy hold on every endpoint
 // that calls a provider: a provider they refuse is never called, and the
 // caller gets chat's refusal. A provider the same rule allows serves the call.
+// A call that only removes an object or stops a run is served in both cases.
 func TestOrgRulesHoldOnEveryEndpoint(t *testing.T) {
 	for _, e := range orgPolicyEndpoints() {
 		t.Run(e.name, func(t *testing.T) {
@@ -447,6 +452,10 @@ func TestOrgRulesHoldOnEveryEndpoint(t *testing.T) {
 				t.Run(rule.name+"/refused", func(t *testing.T) {
 					srv, calls := e.gateway(t, rule.refuse)
 					w := e.call(srv)
+					if e.removes {
+						e.expectServed(t, w, calls.Load())
+						return
+					}
 					if n := calls.Load(); n != 0 {
 						t.Errorf("the refused provider got %d calls", n)
 					}
@@ -515,7 +524,7 @@ func TestOrgRulesHoldOnToolSearchEmbeddings(t *testing.T) {
 var orgPolicyRouteInventory string
 
 // Every route a caller can execute is classed by how the org's rules hold on
-// it, and every "checked" route has a case in orgPolicyEndpoints. A new route
+// it, and every "checked" or "only-removes" route has a case in orgPolicyEndpoints. A new route
 // fails here until it is classed, and a new provider endpoint until its case
 // passes TestOrgRulesHoldOnEveryEndpoint. The admin, public and discovery
 // routes of cap-route-inventory.txt carry no model call of a caller.
@@ -533,7 +542,7 @@ func TestEveryProviderRouteIsHeldToTheOrgRules(t *testing.T) {
 		switch ticket, gap := strings.CutPrefix(class, notCovered); {
 		case gap && !strings.HasPrefix(ticket, "TH-"):
 			t.Errorf("%s is not covered yet and names no ticket", route)
-		case !gap && class != "checked" && class != "inherits" && class != "internal-keys" && class != "no-model-call":
+		case !gap && class != "checked" && class != "only-removes" && class != "inherits" && class != "internal-keys" && class != "no-model-call":
 			t.Fatalf("unknown class %s", class)
 		}
 		classes[route] = class
@@ -541,13 +550,17 @@ func TestEveryProviderRouteIsHeldToTheOrgRules(t *testing.T) {
 	cases := map[string]bool{}
 	for _, e := range orgPolicyEndpoints() {
 		cases[e.route] = true
-		if classes[e.route] != "checked" {
+		want := "checked"
+		if e.removes {
+			want = "only-removes"
+		}
+		if classes[e.route] != want {
 			t.Errorf("%s has a case but is classed %q", e.route, classes[e.route])
 		}
 	}
 	for route, class := range classes {
-		if class == "checked" && !cases[route] {
-			t.Errorf("checked route without a case: %s", route)
+		if (class == "checked" || class == "only-removes") && !cases[route] {
+			t.Errorf("%s route without a case: %s", class, route)
 		}
 	}
 	callerless := capRouteClasses(t)

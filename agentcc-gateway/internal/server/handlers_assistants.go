@@ -87,7 +87,8 @@ func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.Request
 // (assistantsModel; chat's answer for a model no provider serves), its
 // allowed providers (keyProviderACL), its allowed models and access groups
 // (keyModelACL), then the org's rules on the provider (orgPolicyRefusal),
-// which a request that names no model is held to as well.
+// which a request that names no model is held to as well, unless it only
+// removes an object or stops a run.
 func (h *Handlers) resolveAssistantsProvider(ctx context.Context, rc *models.RequestContext) (providers.AssistantsProvider, error) {
 	applyLicenseInternalGroup(ctx, rc)
 	if apiErr := h.keyAccessGroups(rc); apiErr != nil {
