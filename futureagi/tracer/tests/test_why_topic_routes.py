@@ -121,8 +121,8 @@ def test_why_refs_never_invent_a_topic_or_unavailable_change(
 def test_changes_summary_counts_the_numbers_that_moved_this_week(
     editor, observe_project, monkeypatch
 ):
-    """The pill's "M moved your numbers" is What changed this week's "Moved
-    your numbers" group: the week's completed explanations of a number that
+    """The pill's "M moved your numbers" is What changed's "Moved your
+    numbers" group: the window's completed explanations of a number that
     moved, not normal ups and downs and not one that read no number."""
     now = timezone.now()
     monkeypatch.setattr(
@@ -394,8 +394,8 @@ def test_the_moved_count_follows_the_lists_rules(observe_project):
 
 
 def test_runs_of_one_number_are_one_move_by_day_or_by_cause():
-    """As What changed this week shows one card a move: one number's runs a
-    day apart, or naming the same cause, are one move."""
+    """As What changed shows one card a move: one number's runs a day apart,
+    or naming the same cause, are one move."""
     from tracer.services.why import lookup
 
     dec16 = datetime(2026, 12, 16, tzinfo=UTC)

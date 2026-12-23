@@ -83,6 +83,7 @@ import {
   useAlertEvals,
 } from "./whyAlerts";
 import { unfilteredChipTip } from "./whyEntry";
+import { CHANGES_TITLE } from "./whatChanged";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import { rescoreOffer, rescoreToggle, withOriginalScores } from "./whyRescore";
 import { shareText, subjectHint } from "./whyList";
@@ -152,9 +153,6 @@ import {
 const PREVIEWS = ["loading", "error", "empty", "notfound"];
 
 const NOT_LICENSED = "Insights is not in your organization's plan or license";
-
-// The project's list of saved changes, as its page is titled.
-const CHANGES_TITLE = "What changed this week";
 
 // The ⋯ menu's way to record a change the lanes can't see.
 const MARK_CHANGE = "Mark a change";
@@ -826,7 +824,7 @@ function NotInProject({ observeId, projectName }) {
             color="inherit"
             size="small"
           >
-            See what changed this week
+            See what changed
           </Button>
         }
       />
@@ -1822,7 +1820,7 @@ export default function WhyPage() {
           onFocusLead={focusLead}
           releases={releases}
           // The project's changes of the last two weeks: "All changes (N)"
-          // lists the same changes What changed this week counts.
+          // lists the same changes What changed counts.
           changesOf={elsewhere ? null : projectId}
           actions={heroActions}
           voice={workspace?.project?.source === SIMULATOR_SOURCE}

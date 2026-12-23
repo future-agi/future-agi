@@ -178,7 +178,9 @@ describe("the Reports tab's change badge", () => {
       "/dashboard/insights/p1/reports/why",
     );
     fireEvent.mouseOver(badge());
-    expect(await screen.findByText("7 changes this week")).toBeInTheDocument();
+    expect(
+      await screen.findByText("7 changes in the last 14 days"),
+    ).toBeInTheDocument();
   });
 
   it("says change, not changes, for one", async () => {
@@ -186,30 +188,34 @@ describe("the Reports tab's change badge", () => {
     renderFrame();
     expect(badge()).toHaveTextContent("1 new");
     fireEvent.mouseOver(badge());
-    expect(await screen.findByText("1 change this week")).toBeInTheDocument();
+    expect(
+      await screen.findByText("1 change in the last 14 days"),
+    ).toBeInTheDocument();
   });
 
-  // The design's badge counts the week's changes on every screen; how many
-  // are new since the list was last opened is the tooltip's to say.
-  it("counts the week's changes and says in its tooltip how many are new", async () => {
+  it("calls new only the changes since the list was last opened", async () => {
     state.count = 7;
     state.fresh = 2;
     state.seen = "2026-12-15T09:00:00.000Z";
     renderFrame();
-    expect(badge()).toHaveTextContent("7 new");
+    expect(badge()).toHaveTextContent(/^2 new$/);
     fireEvent.mouseOver(badge());
-    const words = "7 changes this week · 2 new since you last looked";
+    const words = "7 changes in the last 14 days · 2 new since you last looked";
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
-  it("stays once every change has been seen, with the week's count", async () => {
+  // The design's badge stays on every screen: with nothing new it says how
+  // many changes there are.
+  it("stays once every change has been seen, and calls none new", async () => {
     state.count = 7;
     state.fresh = 0;
     state.seen = "2026-12-18T09:00:00.000Z";
     renderFrame();
-    expect(badge()).toHaveTextContent("7 new");
+    expect(badge()).toHaveTextContent(/^7 changes$/);
     fireEvent.mouseOver(badge());
-    expect(await screen.findByText("7 changes this week")).toBeInTheDocument();
+    expect(
+      await screen.findByText("7 changes in the last 14 days"),
+    ).toBeInTheDocument();
   });
 
   it.each([
@@ -654,13 +660,13 @@ describe("the header's inert scope controls", () => {
     expect(screen.queryByText("Date range")).toBeNull();
   });
 
-  // The changes list reads this week against last; an explanation reads the
+  // The changes list reads the last two weeks; an explanation reads the
   // change it explains.
   it.each([
     [
       "the changes list",
       "/dashboard/insights/p1/reports/why",
-      "This week against last",
+      "The last 14 days",
     ],
     [
       "an explanation",

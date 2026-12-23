@@ -5,8 +5,9 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { liveTopicHref } from "../explore/live/liveModel";
-import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
 import {
+  CHANGES_TITLE,
+  CHANGE_COUNT_STALE_MS,
   allChangesWindow,
   laneWords,
   partialParts,
@@ -373,7 +374,7 @@ export const changesSummaryKeys = {
   ],
 };
 
-// When this browser last opened a project's What changed this week, kept
+// When this browser last opened a project's What changed, kept
 // per project, so the Reports tab's badge counts the changes new since
 // then ("3 new"), as the design words it. A browser that never opened it,
 // or keeps nothing, counts every change as new.
@@ -422,7 +423,7 @@ export function useChangesSeen(projectId) {
 /**
  * The two weeks' changes as the server counts them: `{ changes, moved,
  * text, tooltip }` (GET /tracer/why/changes-summary/), the same fourteen
- * days What changed this week lists. The path is resolved inside the read,
+ * days What changed lists. The path is resolved inside the read,
  * so a path missing from the generated contract fails the read instead of
  * the render.
  */
@@ -494,7 +495,7 @@ export function pillText(summary) {
 
 /**
  * The pill's tooltip: "4 changes detected · 1 moved your numbers. Opens
- * What changed this week." The server's words when it gives them.
+ * What changed." The server's words when it gives them.
  */
 export function pillTip(summary) {
   const text = pillText(summary);
@@ -503,5 +504,5 @@ export function pillTip(summary) {
     ? ` · ${summary.moved} moved your numbers`
     : "";
   const head = summary.tooltip || `${text} detected${moved}`;
-  return `${head}. Opens What changed this week.`;
+  return `${head}. Opens ${CHANGES_TITLE}.`;
 }

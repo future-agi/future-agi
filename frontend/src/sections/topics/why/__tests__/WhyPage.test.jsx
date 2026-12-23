@@ -720,9 +720,10 @@ describe("The verdict", () => {
     ).toBeInTheDocument();
     // The chip is the points alone, as the design writes it: "61% ↓31".
     expect(screen.getByTestId("why-delta")).toHaveTextContent(/^61%↓31$/);
-    expect(
-      screen.getByRole("link", { name: "What changed this week" }),
-    ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
+    expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.whyList("p1"),
+    );
   });
 
   it("reads the title's numbers over the last 7 days when Compare asks", () => {
@@ -1867,14 +1868,14 @@ describe("The breadcrumb", () => {
   it("starts at Reports and names the project's changes, with the question under it", () => {
     renderPage();
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(crumbs()).toEqual(["Reports", "What changed this week"]);
+    expect(crumbs()).toEqual(["Reports", "What changed"]);
     // The tab the page sits under, as the design's first crumb.
     expect(within(nav).getByRole("link", { name: "Reports" })).toHaveAttribute(
       "href",
       paths.dashboard.insightsHub.tab("p1", "reports"),
     );
     const changes = within(nav).getByRole("link", {
-      name: "What changed this week",
+      name: "What changed",
     });
     expect(changes).toHaveAttribute(
       "href",
@@ -1918,9 +1919,7 @@ describe("The breadcrumb", () => {
       start: "2026-11-18T00:00:00+00:00",
       end: "2026-12-02T00:00:00+00:00",
     });
-    expect(
-      screen.queryByRole("link", { name: "What changed this week" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "What changed" })).toBeNull();
   });
 
   it("keeps a report sample's topic crumb on its saved run", () => {
@@ -1935,12 +1934,13 @@ describe("The breadcrumb", () => {
   it("returns a weekly card to its project list and shows a compact question", () => {
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
     // The list first, then the number it explains, as its card names it.
-    expect(crumbs()).toEqual(["What changed this week", "Task completion"]);
+    expect(crumbs()).toEqual(["What changed", "Task completion"]);
     expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Task completion" })).toBeNull();
-    expect(
-      screen.getByRole("link", { name: "What changed this week" }),
-    ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
+    expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/reports/why",
+    );
     // The page's sections title themselves at level 2 too, so the question
     // is found by its name.
     const question = screen.getByRole("heading", {
@@ -1956,22 +1956,23 @@ describe("The breadcrumb", () => {
   it("returns a topic's weekly card to the project's changes, then names the topic", () => {
     state.query = loaded(topicExplanation());
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
-    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(crumbs()).toEqual(["What changed", "Refund status"]);
     // The card's own question, its levels in the heading's name.
     const question = screen.getByRole("heading", {
       level: 2,
       name: "Why did Refund status drop from 92% to 61%?",
     });
     expect(question).toHaveTextContent(/^Why did Refund status drop\?$/);
-    expect(
-      screen.getByRole("link", { name: "What changed this week" }),
-    ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
+    expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.whyList("p1"),
+    );
     expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
   });
 
   it("starts at the screen that opened it (ask)", () => {
     renderPage({ pathname: URL, state: { from: "ask" } });
-    expect(crumbs()).toEqual(["Ask", "What changed this week"]);
+    expect(crumbs()).toEqual(["Ask", "What changed"]);
     const back = screen.getByRole("link", { name: "Ask" });
     expect(back).toHaveAttribute("href", "/dashboard/insights/p1/ask");
     expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
@@ -2017,9 +2018,9 @@ describe("The breadcrumb", () => {
     "starts at Reports from a screen it has no crumb for (%s)",
     (from) => {
       renderPage({ pathname: URL, state: { from } });
-      expect(crumbs()).toEqual(["Reports", "What changed this week"]);
+      expect(crumbs()).toEqual(["Reports", "What changed"]);
       const changes = screen.getByRole("link", {
-        name: "What changed this week",
+        name: "What changed",
       });
       expect(changes).toHaveAttribute(
         "href",
@@ -2079,7 +2080,7 @@ describe("The breadcrumb", () => {
     state.topicsConfig = LIVE_TOPICS;
     state.query = loaded(topicExplanation());
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
-    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(crumbs()).toEqual(["What changed", "Refund status"]);
     expect(screen.queryByText("What users want")).toBeNull();
   });
 
@@ -2119,7 +2120,7 @@ describe("The breadcrumb", () => {
       pathname: URL,
       state: { from: "observe-graph", sourceProjectId: "p1" },
     });
-    expect(crumbs()).toEqual(["Observe", "What changed this week"]);
+    expect(crumbs()).toEqual(["Observe", "What changed"]);
     const back = screen.getByRole("link", { name: "Back to Observe" });
     expect(back).toHaveTextContent(/^Observe$/);
     expect(back).toHaveAttribute("href", paths.dashboard.observe);
@@ -2130,7 +2131,7 @@ describe("The breadcrumb", () => {
       pathname: URL,
       state: { from: "observe-graph", sourceProjectId: "p9" },
     });
-    expect(crumbs()).toEqual(["Reports", "What changed this week"]);
+    expect(crumbs()).toEqual(["Reports", "What changed"]);
     expect(screen.queryByRole("link", { name: "Back to Observe" })).toBeNull();
   });
 
@@ -3067,7 +3068,7 @@ describe("States", () => {
       },
     });
     // The first crumb is where it was opened from, so it never changes.
-    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(crumbs()).toEqual(["What changed", "Refund status"]);
     expect(screen.queryByText("Reports")).toBeNull();
     expect(screen.queryByTestId("why-crumb-loading")).toBeNull();
     // The page never guesses whether the number dropped or rose.
@@ -3080,11 +3081,11 @@ describe("States", () => {
     const opened = { pathname: URL, state: { from: "weekly-changes" } };
     state.query = reading();
     const { rerender } = renderPage(opened);
-    expect(crumbs()[0]).toBe("What changed this week");
+    expect(crumbs()[0]).toBe("What changed");
     expect(screen.getByTestId("why-crumb-loading")).toBeInTheDocument();
     state.query = loaded(explanation());
     rerender(pageTree(opened));
-    expect(crumbs()).toEqual(["What changed this week", "Task completion"]);
+    expect(crumbs()).toEqual(["What changed", "Task completion"]);
   });
 
   it("shows the crumbs and the loader, reads nothing and stays off the 404, while the flag is pending", () => {
@@ -3211,7 +3212,7 @@ describe("States", () => {
         within(panel).getByText("This explanation is not in Acme support"),
       ).toBeInTheDocument();
       expect(
-        within(panel).getByRole("link", { name: "See what changed this week" }),
+        within(panel).getByRole("link", { name: "See what changed" }),
       ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
       // The design's title, its one line, and its button (whypage.js
@@ -3300,9 +3301,10 @@ describe("States", () => {
 
   it("moves a link with another project to the explanation's own project", () => {
     renderPage("/dashboard/insights/p2/reports/why/e1");
-    expect(
-      screen.getByRole("link", { name: "What changed this week" }),
-    ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
+    expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/reports/why",
+    );
     const views = vi
       .mocked(trackEvent)
       .mock.calls.filter(([name]) => name === Events.whyExplainerViewed);

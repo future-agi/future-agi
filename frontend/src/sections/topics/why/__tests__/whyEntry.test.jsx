@@ -217,7 +217,7 @@ describe("the changes pill", () => {
     // The tooltip's words, on the pill while the tooltip is closed.
     expect(pill).toHaveAttribute(
       "title",
-      "4 changes detected · 1 moved your numbers. Opens What changed this week.",
+      "4 changes detected · 1 moved your numbers. Opens What changed.",
     );
     fireEvent.click(pill);
     expect(screen.getByTestId("landed")).toHaveTextContent(
@@ -237,7 +237,7 @@ describe("the changes pill", () => {
   it("words the pill and its tooltip without the server's text too", () => {
     expect(pillText({ changes: 1 })).toBe("1 change");
     expect(pillTip({ changes: 2, moved: 0, tooltip: "" })).toBe(
-      "2 changes detected · 0 moved your numbers. Opens What changed this week.",
+      "2 changes detected · 0 moved your numbers. Opens What changed.",
     );
     expect(pillTip({ changes: 0 })).toBe("");
   });

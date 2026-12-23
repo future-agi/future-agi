@@ -384,7 +384,7 @@ const LABEL_MOVE = /^prompt:label-/;
 
 /**
  * The project's changes of the last two weeks (`events`, the events read
- * What changed this week lists), as "All changes (N)" lists them on every
+ * What changed lists), as "All changes (N)" lists them on every
  * explainer, in the order they landed: `{ id, key, kind, label, when, day,
  * state, origin }`. `state` is what this run found about the change, read
  * under the id it saved the change at: the change's own, the same change
@@ -593,7 +593,7 @@ const scrollToRow = (row) =>
 // the run found about it. A change with a cause row on the page goes there;
 // any other says what it is in a toast.
 function ChangeRow({ change, onOpen = null }) {
-  // The lane by its full name, as What changed this week's list names it.
+  // The lane by its full name, as What changed's list names it.
   const lane = LANE_LABEL[change.kind];
   const toast = () =>
     enqueueSnackbar(
@@ -705,7 +705,7 @@ ChangeRow.propTypes = {
 const OWN_CHANGES = "Changes this explanation found";
 
 // "All changes (N)" at the marker row's right end, under the plot's: every
-// change of the project's last two weeks (the list What changed this week
+// change of the project's last two weeks (the list What changed
 // counts), or, until that is read, every change the explanation collected,
 // in a popover. With `short` the two weeks could not be read: the list is
 // the explanation's own, says so, and is not counted as all changes. A

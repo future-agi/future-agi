@@ -3,7 +3,6 @@ import { boundedReader } from "../boundedReader";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
 import {
   LANE_LABEL,
   LANE_WORD,
@@ -31,7 +30,7 @@ import {
   windowText,
 } from "./whyApi";
 
-// What "What changed this week" adds to the saved explanations: every change
+// What "What changed" adds to the saved explanations: every change
 // event of the last two weeks, the role a saved explanation gave each one,
 // and the numbers a card draws from its explanation's snapshot. The list
 // row is a summary with no snapshot, so the snapshot of each completed
@@ -41,9 +40,16 @@ import {
 // reads only a literal there.
 
 export const ALL_CHANGES_DAYS = 14;
+/** Those days, as the page and the counts that open it say them. */
+export const LAST_DAYS = `last ${ALL_CHANGES_DAYS} days`;
+/** The page's name, wherever something opens it or saves to it. */
+export const CHANGES_TITLE = "What changed";
+// How long the changes read, their count and a saved snapshot are kept
+// before they are read again.
+export const CHANGE_COUNT_STALE_MS = 10 * 60 * 1000;
 export const NOT_EXPLAINED = "Not explained";
-// A change the explanations checked and ruled out, as What changed this
-// week groups and names it.
+// A change the explanations checked and ruled out, as What changed groups
+// and names it.
 export const NO_EFFECT_FOUND = "No effect found";
 
 const HOUR_MS = 3600 * 1000;
@@ -89,17 +95,14 @@ export function readRange(range, now = Date.now()) {
   return { ...range, end: new Date(latest).toISOString() };
 }
 
-const WEEK_WORD = "This week";
-
 /**
- * The page's count line, "This week · 9 changes · Nov 30 – Dec 6", without
- * the count when there is none to show.
+ * The page's line until its changes are read, or when they can't be: "Last
+ * 14 days · Nov 23 – Dec 6". It gives no count, as none is known.
  */
-export function countLine(count, range) {
-  const changes = Number.isFinite(count)
-    ? `${count} change${count === 1 ? "" : "s"}`
-    : "";
-  return [WEEK_WORD, changes, windowText(range)].filter(Boolean).join(" · ");
+export function daysLine(range) {
+  return [`Last ${ALL_CHANGES_DAYS} days`, windowText(range)]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 const hasId = (value) =>
@@ -562,11 +565,23 @@ export function changeDetails(change) {
     .join(" · ");
 }
 
-/** The changes from `since` on that no saved explanation names. */
-export function unnamedChanges(events, roles, since) {
+// What a saved explanation finds of a change that its own card, or the No
+// effect found group, then shows.
+const SHOWN_STATES = new Set([STATE.CAUSE, STATE.PARTLY, STATE.NOT_IT]);
+
+/**
+ * The changes from `since` on that no saved explanation ties to a number:
+ * none names it, or those that do found that it came after the number moved,
+ * or did not check it. With the changes the cards name and the ones ruled
+ * out, they are every change the page counts, but for one that may be a
+ * card's own under another id (UNKNOWN_ROLE).
+ */
+export function looseChanges(events, roles, since) {
   const from = timeOf(since);
-  return (Array.isArray(events) ? events : []).filter((event) => {
-    if (!hasId(event) || roleOf(roles, event) !== null) return false;
+  return listOf(events).filter((event) => {
+    if (!hasId(event)) return false;
+    const role = roleOf(roles, event);
+    if (role === UNKNOWN_ROLE || SHOWN_STATES.has(role?.state)) return false;
     const at = timeOf(event.at);
     return at !== null && (from === null || at >= from);
   });
@@ -590,8 +605,8 @@ function roleWord(event, role, settled, since) {
  * One change as the page shows it: `{ id, lane, label, laneLabel, day,
  * origin, role, lead, explanationId }`. `role` is the word the explanation
  * that names it gave it, "Not explained" once every snapshot was read and
- * none names it, else "". A ruled-out change from before `since` (the
- * week's No effect found group) has no word. A release the explanation
+ * none names it, else "". A ruled-out change from before `since` (where the
+ * No effect found group starts) has no word. A release the explanation
  * folded into a prompt version or model takes that change's lane, as the
  * explanation shows it.
  */

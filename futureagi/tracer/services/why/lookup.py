@@ -86,7 +86,7 @@ MIN_RATE_EFFECT = 0.02
 # A saved change may sit this far outside the window and still be its move.
 ONSET_SLACK = timedelta(days=1)
 MAX_EVENTS_LISTED = 50
-# What changed this week lists, under "Moved your numbers", the numbers that
+# What changed lists, under "Moved your numbers", the numbers that
 # moved in the days its line names (the last two weeks, as All changes
 # reads them); "M moved your numbers" counts those cards. Without a window
 # the count reads this far back.
@@ -1091,7 +1091,7 @@ NUMBER_FIELDS = ("type", "id", "topic_id", "lens", "run_id")
 
 
 def _number_key(row: dict) -> str:
-    """Which number a run explained, as What changed this week shows one
+    """Which number a run explained, as What changed shows one
     card a number: its measure and its scope, as the page reads it (a
     topic's filters by their count: the explanation's detail never serves
     their values). Runs of one number are one move when their onsets are
@@ -1120,7 +1120,7 @@ def _move_day(at: datetime) -> date:
 
 def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
     """How many moves ``(number key, onset, cause event id)`` runs hold, as
-    What changed this week shows one card a move: one number's runs whose
+    What changed shows one card a move: one number's runs whose
     onsets are SAME_MOVE_DAYS or fewer days apart (by nearest midnight), or
     that name the same change as the cause, are one move, so one drop found
     at Dec 13 by one run and at Dec 14 by another counts once. A run that
@@ -1149,7 +1149,7 @@ def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
 
 
 def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
-    """How many numbers moved in the window, as What changed this week's
+    """How many numbers moved in the window, as What changed's
     "Moved your numbers" counts its cards (``groupExplanations`` in the
     list): the project's completed explanations of a change that started at
     or after ``since`` (the window's start; MOVED_SINCE before ``now``
@@ -1216,8 +1216,8 @@ def changes_summary(
     ``unchecked`` names the parts of a lane the count leaves out, and the
     tooltip says so.
 
-    ``moved`` is the count What changed this week shows beside the changes:
-    the numbers that moved this week (``moved_numbers``), the cards its
+    ``moved`` is the count What changed shows beside the changes:
+    the numbers that moved in those days (``moved_numbers``), the cards its
     "Moved your numbers" group holds, so the pill, the list's line and that
     group say one number. Each listed event's ``moved`` says whether an
     explanation named it, or it fits the overall move by timing.

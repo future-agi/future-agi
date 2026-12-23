@@ -81,7 +81,7 @@ beforeEach(() => {
 });
 
 describe("Save", () => {
-  it("keeps the explanation in What changed this week, then reads Saved", async () => {
+  it("keeps the explanation in What changed, then reads Saved", async () => {
     vi.mocked(axios.post).mockResolvedValue({
       data: { result: { id: "e1", saved_at: SAVED_AT } },
     });
@@ -98,7 +98,7 @@ describe("Save", () => {
     expect(button()).toHaveAttribute("aria-pressed", "true");
     // Where it went, and when its numbers are from.
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Saved to What changed this week. Numbers as of Dec 2, 00:00 UTC.",
+      "Saved to What changed. Numbers as of Dec 2, 00:00 UTC.",
       { variant: "success", action: expect.any(Function) },
     );
     expect(onChanged).toHaveBeenCalledTimes(1);
@@ -122,7 +122,7 @@ describe("Save", () => {
     ]);
   });
 
-  it("offers Open in the saved toast, which goes to What changed this week", async () => {
+  it("offers Open in the saved toast, which goes to What changed", async () => {
     vi.mocked(axios.post).mockResolvedValue({
       data: { result: { id: "e1", saved_at: SAVED_AT } },
     });

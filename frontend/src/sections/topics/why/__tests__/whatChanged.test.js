@@ -16,10 +16,11 @@ import {
   cardTitle,
   changeRow,
   changesLine,
-  countLine,
+  daysLine,
   eventRoles,
   fetchRecentChanges,
   fetchRecentRead,
+  looseChanges,
   movedCount,
   noEffectChanges,
   occurrenceOf,
@@ -29,7 +30,6 @@ import {
   readRange,
   roleOf,
   sparkModel,
-  unnamedChanges,
 } from "../whatChanged";
 import { windowText } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
@@ -128,23 +128,11 @@ describe("readRange", () => {
   });
 });
 
-describe("countLine", () => {
-  const week = {
-    start: "2026-11-30T11:00:00.000Z",
-    end: "2026-12-07T11:00:00.000Z",
-  };
-
-  it("says how many changes this week, and on which days", () => {
-    expect(countLine(9, week)).toBe("This week · 9 changes · Nov 30 – Dec 7");
-    expect(countLine(1, week)).toBe("This week · 1 change · Nov 30 – Dec 7");
-    expect(countLine(0, week)).toBe("This week · 0 changes · Nov 30 – Dec 7");
-  });
-
-  it("gives the week and its days alone without a count", () => {
-    expect(countLine(null, week)).toBe("This week · Nov 30 – Dec 7");
-    expect(countLine(undefined, week)).toBe("This week · Nov 30 – Dec 7");
-    expect(countLine(3, null)).toBe("This week · 3 changes");
-    expect(countLine(null, null)).toBe("This week");
+describe("daysLine", () => {
+  it("names the fourteen days with no count of their changes", () => {
+    const days = allChangesWindow(Date.parse("2026-12-07T10:20:00Z"));
+    expect(daysLine(days)).toBe("Last 14 days · Nov 24 – Dec 7");
+    expect(daysLine(null)).toBe("Last 14 days");
   });
 });
 
@@ -425,7 +413,7 @@ describe("eventRoles", () => {
       lead: false,
       explanationId: null,
     });
-    expect(unnamedChanges([unsure], roles, null)).toEqual([]);
+    expect(looseChanges([unsure], roles, null)).toEqual([]);
     // After the window, or on another version, no explanation read it.
     expect(
       roleOf(roles, change("prompt-version-24", "2026-12-03T10:00:00Z")),
@@ -558,7 +546,7 @@ describe("eventRoles", () => {
       lead: true,
       explanationId: "e1",
     });
-    expect(unnamedChanges([listed], roles, null)).toEqual([]);
+    expect(looseChanges([listed], roles, null)).toEqual([]);
     // Read over another window, seen at another minute: the same release.
     const again = {
       ...listed,
@@ -600,7 +588,7 @@ describe("eventRoles", () => {
       role: "Cause",
       lead: true,
     });
-    expect(unnamedChanges([listed], roles, null)).toEqual([]);
+    expect(looseChanges([listed], roles, null)).toEqual([]);
     // Another name, more than a day away, or not from release markers: a
     // change of its own, which nothing named.
     const apart = [
@@ -634,7 +622,7 @@ describe("eventRoles", () => {
   });
 });
 
-describe("unnamedChanges", () => {
+describe("looseChanges", () => {
   const events = [
     event("old", "prompt", "2026-11-25T00:00:00Z"),
     event("named", "prompt", "2026-12-02T00:00:00Z"),
@@ -645,16 +633,31 @@ describe("unnamedChanges", () => {
 
   it("keeps the changes since the start that nothing names", () => {
     expect(
-      unnamedChanges(events, roles, "2026-11-30T11:00:00Z").map((e) => e.id),
+      looseChanges(events, roles, "2026-11-30T11:00:00Z").map((e) => e.id),
     ).toEqual(["kb"]);
   });
 
+  it("keeps the ones an explanation names as no cause of its number", () => {
+    const states = { after: "after", "not-tested": "not_tested" };
+    const shown = { cause: "cause", part: "partly", "ruled-out": "not_it" };
+    const all = { ...states, ...shown };
+    const listed = Object.keys(all).map((id) =>
+      event(id, "model", "2026-12-02T00:00:00Z"),
+    );
+    const found = new Map(
+      Object.entries(all).map(([id, state]) => [id, { state }]),
+    );
+    expect(looseChanges(listed, found, null).map((e) => e.id)).toEqual(
+      Object.keys(states),
+    );
+  });
+
   it("takes every dated change without a start", () => {
-    expect(unnamedChanges(events, roles, null).map((e) => e.id)).toEqual([
+    expect(looseChanges(events, roles, null).map((e) => e.id)).toEqual([
       "old",
       "kb",
     ]);
-    expect(unnamedChanges(null, roles, null)).toEqual([]);
+    expect(looseChanges(null, roles, null)).toEqual([]);
   });
 });
 

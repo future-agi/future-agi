@@ -762,7 +762,7 @@ describe("All changes", () => {
     const rows = within(dialog).getAllByTestId("why-all-changes-row");
     expect(rows).toHaveLength(5);
     expect(rows[2]).toHaveTextContent("Prompt v2.4");
-    // Each lane by its full name, as What changed this week's list says it.
+    // Each lane by its full name, as What changed's list says it.
     expect(rows[2]).toHaveTextContent("Prompts · Cause");
     expect(rows[2]).toHaveTextContent("Nov 24");
     expect(rows[0]).toHaveTextContent("Docs index");
@@ -812,7 +812,7 @@ describe("All changes", () => {
 });
 
 describe("All changes from the project's two weeks", () => {
-  // The events read What changed this week lists: the version the run named
+  // The events read What changed lists: the version the run named
   // as the cause, seen at another id; a label moved onto it; a change the
   // run never saw.
   const VERSION = "prompt:3f1c9a52-0000-4000-8000-000000000024:20261124T2300";

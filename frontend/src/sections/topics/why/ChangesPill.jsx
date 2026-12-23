@@ -8,7 +8,7 @@ import { pillText, pillTip, useChangesSummary } from "./whyEntry";
 
 // "4 changes" beside Topics' live status: the two weeks' changes, with a
 // warning dot, and in its tooltip how many moved a number. It opens What
-// changed this week. Nothing while the count is not known, or with none.
+// changed. Nothing while the count is not known, or with none.
 
 export default function ChangesPill({ projectId }) {
   const { summary } = useChangesSummary(projectId);
