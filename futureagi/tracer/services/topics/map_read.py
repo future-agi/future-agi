@@ -140,7 +140,7 @@ FRESH_STAMP = "fresh"
 STORING_S = 10
 # The stored build's shape: a server that reads another shape must not find
 # this one under its key, nor this server that one.
-BUILDS_PREFIX = "topics-map:v2"
+BUILDS_PREFIX = "topics-map:v3"
 # This week's units by topic and subtopic, kept with a build for a topic
 # page's subtopics (``_focus``) and taken off every answer (``map_model``).
 SUBTOPIC_COUNTS = "_subtopic_counts"
@@ -2366,11 +2366,17 @@ def _build(
     def read_pairs() -> None:
         got["pairs"] = _pair_counts(project, lens, (this_start, end), paired_lenses)
 
-    analytics.prefetch([read_counts, read_pairs])
-    if "counts" not in got:
-        read_counts()
-    if "pairs" not in got:
-        read_pairs()
+    def read_fell_short() -> None:
+        # From the hour counts, as the Topics list: a few hundred rows.
+        got["fell_short"] = analytics.fell_short(project, unit, (this_start, end))
+
+    reads = {"counts": read_counts, "pairs": read_pairs}
+    if lens == "short":
+        reads["fell_short"] = read_fell_short
+    analytics.prefetch(list(reads.values()))
+    for part, read_part in reads.items():
+        if part not in got:
+            read_part()
     counts, total_all, subs = got["counts"]
     pair_rows = got["pairs"]
     for t in tops:
@@ -2584,10 +2590,14 @@ def _build(
         unit_label=unit_words(project, unit),
     )
     if lens == "short":
+        # The map draws the ones a topic holds; its line counts them all.
+        wrong = max(total, got["fell_short"])
         meta["caption"] = (
             f"Only {meta['unit_label']['many']} where something went wrong · "
-            f"{_fmt(total)} of {_fmt(total_all)}"
+            f"{_fmt(wrong)} of {_fmt(total_all)}"
         )
+        if wrong > total:
+            meta["caption"] += f" · {_fmt(wrong - total)} in no topic, not drawn"
     if unit_ids is not None:
         meta["matched"] = base.filter(
             started_at__gte=this_start, unit_id__in=list(unit_ids)

@@ -778,7 +778,7 @@ def test_a_build_is_kept_apart_from_the_shape_before_it(live_project):
     ``topics-map:<project>``: neither reads the other's."""
     key = map_read._cache_key(live_project, "want", "v1", NOW)
     assert not key.startswith(f"topics-map:{live_project.id}")
-    assert key.startswith("topics-map:v2:")
+    assert key.startswith("topics-map:v3:")
 
 
 def test_a_read_after_an_edit_never_gets_the_last_build(

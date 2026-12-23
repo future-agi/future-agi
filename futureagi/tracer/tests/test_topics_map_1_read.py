@@ -623,7 +623,7 @@ def test_short_drops_other_and_builds_the_caption(live_project, no_map_lobes):
     wrong = topic(live_project, "Said done while pending", lens="short")
     layout(live_project, "short")
     group(live_project, "short", wrong, 5, prefix="s", outcomes=("unresolved",))
-    group(live_project, "short", None, 10, prefix="fine")
+    said_fine(group(live_project, "short", None, 10, prefix="fine"))
 
     result = model_for(live_project, "short")
 
@@ -636,6 +636,58 @@ def test_short_drops_other_and_builds_the_caption(live_project, no_map_lobes):
         result["meta"]["caption"]
         == "Only sessions where something went wrong · 5 of 15"
     )
+
+
+def said_fine(facts, answers=("", "none", "None")):
+    """The reading found nothing wrong in these, in each of the words a stored
+    one says it."""
+    for i, f in enumerate(facts):
+        f.lens_readings = {"short": {"answer": answers[i % len(answers)]}}
+        f.save(update_fields=["lens_readings"])
+
+
+@pytest.mark.django_db
+def test_short_counts_the_shortfalls_in_no_topic(live_project, no_map_lobes):
+    """On real sessions the line said 157 went wrong where 384 had: those like
+    none of the topics were left out without a word, and a report on the same
+    week showed twice the failures."""
+    from tracer.services.topics import analytics
+    from tracer.tests._topics import topic
+
+    wrong = topic(live_project, "Said done while pending", lens="short")
+    layout(live_project, "short")
+    group(live_project, "short", wrong, 5, prefix="s", outcomes=("unresolved",))
+    said_fine(
+        group(live_project, "short", None, 3, prefix="odd"), ("Gave a wrong date",)
+    )
+    said_fine(group(live_project, "short", None, 7, prefix="fine"))
+    # The week before is no part of the week's line.
+    said_fine(
+        group(live_project, "short", None, 4, prefix="old", days_ago=9),
+        ("Gave a wrong date",),
+    )
+
+    result = model_for(live_project, "short")
+
+    assert result["meta"]["total"] == 5
+    assert (
+        result["meta"]["caption"]
+        == "Only sessions where something went wrong · 8 of 15 · 3 in no topic, not drawn"
+    )
+    # As the Topics list counts them: its topics' sessions and its Other's.
+    listed = analytics.overview(
+        live_project,
+        "short",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="ended_badly",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+    rows = sum(row["sessions"] for row in listed["topics"])
+    assert (rows, listed["other"]["sessions"]) == (5, 3)
+    assert listed["no_problem"]["sessions"] == 7
 
 
 @pytest.mark.django_db

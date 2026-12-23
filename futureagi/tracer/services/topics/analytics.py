@@ -2629,6 +2629,26 @@ def unit_counts(project, unit: str, window, unit_ids) -> dict:
     return hour_counts.added(row, rest.order_by().aggregate(**counts))
 
 
+def fell_short(project, unit: str, window) -> int:
+    """The window's units the reading found something wrong in: all but those
+    with no problem, in a topic of Where it falls short or in none, as the
+    Topics list's rows and its Other add up to. Read as ``unit_counts``."""
+    facts = _store().facts(project, unit=unit, window=window)
+    counts = {
+        "_units": Count("id"),
+        "_clean": measures.count_if(measures.no_problem_q()),
+    }
+    found = _hours(project, hour_counts.EVERY_UNIT, window, None)
+    if found is None:
+        row = facts.order_by().aggregate(**counts)
+    else:
+        row = _counted_totals(project, "short", unit, found)
+        if found.stretches:
+            rest = facts.filter(hour_counts.uncounted(found))
+            row = hour_counts.added(row, rest.order_by().aggregate(**counts))
+    return max(0, int(row["_units"] or 0) - int(row["_clean"] or 0))
+
+
 def _fact_totals(
     facts,
     agg_measure: str | None,

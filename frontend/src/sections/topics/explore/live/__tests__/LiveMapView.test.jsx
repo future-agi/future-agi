@@ -293,6 +293,23 @@ describe("live conversation map", () => {
     expect(within(panel).queryByText("Map only")).toBeNull();
   });
 
+  // Where AI falls short draws only sessions a topic holds: the server's share
+  // is of those, and the panel called it a share of all sessions.
+  it("takes a shortfall's share of every session, as its table does", () => {
+    const meta = { ...payload.meta, lens: "short", total_all: 100000 };
+    const clusters = payload.clusters.map((c) => ({ ...c, share: 0.72 }));
+    const short = semanticCloud({ ...payload, meta, clusters }, 7);
+    view({ model: short, shown: short.groups.map((g) => g.topic) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+    );
+    expect(
+      within(
+        screen.getByRole("complementary", { name: "Cluster details" }),
+      ).getByText("sessions", { exact: false }),
+    ).toHaveAttribute("title", "9% of all sessions this week");
+  });
+
   it("offers no topic page for a group of What the AI did", () => {
     const meta = { ...payload.meta, lens: "did" };
     const did = semanticCloud({ ...payload, meta }, 7);
