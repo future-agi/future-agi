@@ -840,10 +840,11 @@ func main() {
 		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
 		targets := shutdownDrainTargets{
-			stopServer:      srv.Shutdown,
-			drainMCPCredits: wiring.mcpCreditsDrain,
-			closeLogging:    loggingPlugin.CloseContext,
-			droppedLogs:     loggingPlugin.Dropped,
+			stopServer:                 srv.Shutdown,
+			drainMCPCredits:            wiring.mcpCreditsDrain,
+			drainCapabilitySettlements: wiring.capabilitySettlementsDrain,
+			closeLogging:               loggingPlugin.CloseContext,
+			droppedLogs:                loggingPlugin.Dropped,
 		}
 		if wiring.creditsPlugin != nil {
 			targets.drainCredits = wiring.creditsPlugin.Drain

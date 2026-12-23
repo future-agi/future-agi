@@ -2,8 +2,8 @@
 
 New gateway admin endpoints get a module in this package (for example
 ``credits.py``) built on ``GatewayAdminClient`` instead of growing
-``gateway_client.py``. The base URL, admin token, timeout and error mapping are
-the ones ``gateway_client.GatewayClient`` already uses.
+``gateway_client.py``. The base and admin URLs, admin token, timeout and error
+mapping are the ones ``gateway_client.GatewayClient`` already uses.
 """
 
 from collections.abc import Mapping
@@ -23,6 +23,7 @@ class GatewayAdminClient(gateway_client.GatewayClient):
                 if admin_token is None
                 else admin_token
             ),
+            admin_base_url=base_url or gateway_client.AGENTCC_ADMIN_URL or None,
         )
 
     def request(

@@ -443,9 +443,9 @@ def matching_unit_ids(
     filter narrows (a date range among them doesn't: the window decides
     time). Read with the Observe list builders, so a session matches when
     any trace or call in it matches. Every match is read, so the counts
-    drawn from them are exact; a caller that only draws a sample (the map's
-    dots) passes ``limit`` and gets the builders' fixed hash sample of that
-    many ids.
+    drawn from them are exact; a caller that refuses more than some number
+    of units passes ``limit``, one more than that, and gets no more than the
+    builders' fixed hash sample of that many ids: never a population.
 
     The window is widened to whole minutes, so a page's requests share one
     read, and a request asking while another reads the same waits for its
@@ -859,7 +859,9 @@ def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict
     from tracer.services.clickhouse.read_budget import is_read_budget_error
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
-    start, end = (_utc(value) for value in window)
+    # Without a zone: ClickHouse reads the literal in the column's own zone,
+    # UTC, while the driver writes an aware time in the server's.
+    start, end = (_utc(value).replace(tzinfo=None) for value in window)
     params = {
         "project_ids": tuple(str(pid) for pid in project_ids),
         "window_start": start,
