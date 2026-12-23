@@ -68,6 +68,7 @@ from agentcc.services.attribution_enrichment import (
     user_info_for,
 )
 from agentcc.services.percentile import OrderedPercentile
+from agentcc.services.read_time_limit import limit_read_time
 from tfc.utils.api_contracts import validated_request
 
 _RECENT_CALLS_LIMIT = 50
@@ -631,6 +632,7 @@ class MCPAnalyticsView(APIView):
             403: MCPAnalyticsErrorResponseSerializer,
         },
     )
+    @limit_read_time(answer=_error_response)
     def get(self, request, gateway_id: str | None = None):
         org, err_resp = _resolve_verified_org(request)
         if err_resp is not None or org is None:
