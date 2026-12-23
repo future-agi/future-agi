@@ -214,7 +214,9 @@ describe("A redeploy keeps every setting the person does not change", () => {
     expect(line("kept")).toBe("Kept: FOO");
     expect(line("removed")).toBe("Removed: OLD");
     // Its traces keep going to its own project; no other one is named.
-    expect(review()).toHaveTextContent("On → deploy/greeter · stays as it is");
+    expect(review()).toHaveTextContent(
+      "On → deploy/greeter · without inputs and outputs · stays as it is",
+    );
 
     const body = await deploy(engine);
     expect(body.env).toEqual({ STORE_REGION: "us-east", ADDED: "1" });

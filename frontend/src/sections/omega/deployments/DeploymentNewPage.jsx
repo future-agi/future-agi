@@ -43,8 +43,9 @@ import {
   recordEdits,
   redeployBase,
 } from "./lib/redeploy";
-import { normalizeTracing } from "./lib/scalingTracing";
+import { replicaCapOf } from "./lib/scalingTracing";
 import { settingsProblems } from "./lib/settingsForm";
+import { useDeploymentLimits } from "./lib/useDeploymentLimits";
 import { useDeploymentPlan } from "./lib/useDeploymentPlan";
 import {
   CreateError,
@@ -107,6 +108,11 @@ function useRedeployTarget(linked, name) {
 function Wizard({ linked = null, initialBundle = null }) {
   const navigate = useNavigate();
   const workspacePlan = useDeploymentPlan();
+  const { maxReplicas: replicaLimit, envTotalBytes } = useDeploymentLimits();
+  const replicaCap = useMemo(
+    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
+    [replicaLimit, workspacePlan],
+  );
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [edits, setEdits] = useHubDraftState("wizard.edits", () =>
@@ -126,8 +132,8 @@ function Wizard({ linked = null, initialBundle = null }) {
   const reviewing = step === 2 && reviewed !== null;
   const base = reviewing ? reviewed.base : current;
   const settings = useMemo(
-    () => formSettings(edits, base, workspacePlan),
-    [edits, base, workspacePlan],
+    () => formSettings(edits, base, replicaCap),
+    [edits, base, replicaCap],
   );
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
@@ -137,10 +143,12 @@ function Wizard({ linked = null, initialBundle = null }) {
     () =>
       settingsProblems({
         ...settings,
-        plan: workspacePlan,
+        planCap: replicaCap.cap,
+        capFrom: replicaCap.from,
         existingMaxReplicas,
+        envTotalBytes,
       }),
-    [settings, workspacePlan, existingMaxReplicas],
+    [settings, replicaCap, existingMaxReplicas, envTotalBytes],
   );
   const input = useMemo(
     () => deployInput({ bundle, settings, checks }),
@@ -167,38 +175,17 @@ function Wizard({ linked = null, initialBundle = null }) {
     create.reset();
   };
 
-  const togglePreflightTracing = (enabled) => {
-    const tracing = normalizeTracing(settings.tracing);
-    const fallbackName = settings.name
-      ? `deploy-${settings.name}`
-      : tracing.projectName;
-    change({
-      ...settings,
-      tracing: {
-        ...tracing,
-        enabled: Boolean(enabled),
-        projectName: enabled
-          ? tracing.projectName || fallbackName
-          : tracing.projectName,
-      },
-    });
-  };
+  const togglePreflightTracing = (enabled) =>
+    change({ ...settings, tracing: { ...settings.tracing, enabled } });
 
   const chooseBundle = (next) => {
     setBundle(next);
     create.reset();
-    if (next && !settings.name) {
-      const name = deploymentNameFrom(next.manifest.name);
+    if (next && !settings.name)
       setEdits((previous) => ({
         ...previous,
-        name,
-        ...(previous.tracing?.enabled && !previous.tracing.projectName && name
-          ? {
-              tracing: { ...previous.tracing, projectName: `deploy-${name}` },
-            }
-          : {}),
+        name: deploymentNameFrom(next.manifest.name),
       }));
-    }
   };
 
   // What the review was read from is no longer what runs: another deploy or a
@@ -253,6 +240,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             value={settings}
             checks={checks}
             plan={workspacePlan}
+            replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
             nameLocked={Boolean(linked)}
             existing={existing}
@@ -286,7 +274,10 @@ function Wizard({ linked = null, initialBundle = null }) {
                   Settings to see what it runs with now, then deploy.
                 </Alert>
               )}
-              <CreateError error={create.error} />
+              <CreateError
+                error={create.error}
+                names={[...Object.keys(checks.env), ...settings.secretRefs]}
+              />
             </Box>
           ))}
       </Box>

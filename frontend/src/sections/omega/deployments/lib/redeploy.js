@@ -11,7 +11,7 @@ import { observeSettingOf } from "../api/deploymentsApi";
 import { liveRevisionOf } from "./format";
 import {
   DEFAULT_TRACING,
-  defaultScalingForPlan,
+  defaultScalingFor,
   normalizeScaling,
   normalizeTracing,
 } from "./scalingTracing";
@@ -75,22 +75,32 @@ function tracingFromBase(base) {
   };
 }
 
-/** The values of an untouched form. */
-function startOf(base, plan) {
+/**
+ * The values of an untouched form. `replicaCap` is `replicaCapOf`'s answer;
+ * `scaling` is null on a server where scaling is not set up.
+ */
+function startOf(base, replicaCap) {
+  const byDefault = defaultScalingFor(replicaCap);
   if (!base)
     return {
-      scaling: defaultScalingForPlan(plan),
+      scaling: byDefault,
       tracing: { ...DEFAULT_TRACING },
       studio: false,
+      savedScaling: byDefault,
+      // With no limit to go by, the form shows what the server does by itself.
+      serverDefault: replicaCap.cap === null,
     };
-  const saved = base.scaling ? normalizeScaling(base.scaling) : null;
-  const scaling = saved || defaultScalingForPlan(plan);
+  const saved =
+    base.scaling && !replicaCap.off ? normalizeScaling(base.scaling) : null;
+  const scaling = saved || byDefault;
   const studio =
-    typeof base.studio === "boolean" ? base.studio : scaling.minReplicas >= 1;
+    typeof base.studio === "boolean"
+      ? base.studio
+      : !scaling || scaling.minReplicas >= 1;
   // Studio runs on replica 0, so a deployment that serves it without a warm
   // replica starts with one: EE refuses the pair (409 studio_unreachable).
   const warm =
-    studio && scaling.minReplicas < 1
+    studio && scaling?.minReplicas < 1
       ? {
           ...scaling,
           minReplicas: 1,
@@ -123,8 +133,8 @@ function variablesOf(base, edits) {
  * empty form when the name is new). A field nobody touched always shows, and
  * sends, what the deployment has.
  */
-export function formSettings(edits, base, plan) {
-  const start = startOf(base, plan);
+export function formSettings(edits, base, replicaCap) {
+  const start = startOf(base, replicaCap);
   const picked = new Set(base?.secretRefs);
   for (const [name, on] of Object.entries(edits.secrets)) {
     if (on) picked.add(name);
@@ -176,6 +186,7 @@ const limits = ({ minReplicas, maxReplicas }) => [minReplicas, maxReplicas];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const scalingChanged = ({ scaling, start }) =>
+  Boolean(scaling) &&
   !same(limits(normalizeScaling(scaling)), limits(start.savedScaling));
 const tracingChanged = ({ tracing, start }) =>
   !same(observeSettingOf(tracing), observeSettingOf(start.tracing));
@@ -187,19 +198,19 @@ const tracingChanged = ({ tracing, start }) =>
  * the page only guessed.
  */
 export function deployInput({ bundle, settings, checks }) {
-  const { base, name, secretRefs, studio, scaling, tracing } = settings;
+  const { base, start, name, secretRefs, studio, scaling, tracing } = settings;
   const input = { name, bundle, env: checks.env, secretRefs, studio };
-  if (!base)
+  if (!base) {
+    // The server's own default is left out: one with scaling off refuses the
+    // field, and a small one a maximum it cannot give.
+    const sends =
+      scaling && (!start?.serverDefault || scalingChanged(settings));
     return {
       ...input,
-      ...(scaling ? { scaling: normalizeScaling(scaling) } : {}),
-      ...(tracing
-        ? {
-            observe: observeSettingOf(tracing),
-            tracing: normalizeTracing(tracing),
-          }
-        : {}),
+      ...(sends ? { scaling: normalizeScaling(scaling) } : {}),
+      ...(tracing ? { observe: observeSettingOf(tracing) } : {}),
     };
+  }
   return {
     ...input,
     ...(base.keepsEnv ? { keepEnv: checks.keepEnv } : {}),
@@ -234,7 +245,7 @@ export function redeployChanges(settings, checks) {
       removed: base.secretRefs.filter((name) => !picked.includes(name)),
     },
     scaling: {
-      known: Boolean(base.scaling),
+      known: Boolean(base.scaling && settings.scaling),
       changed: scalingChanged(settings),
       before: start.savedScaling,
     },

@@ -5,7 +5,7 @@ import {
 } from "src/sections/omega/shared";
 
 import { toBase64 } from "../lib/bundle";
-import { autoInjectedOtlpVars, normalizeTracing } from "../lib/scalingTracing";
+import { normalizeTracing } from "../lib/scalingTracing";
 import { newIdempotencyKey } from "./idempotency";
 
 /**
@@ -141,8 +141,8 @@ function serializeObserve(observe, tracing) {
  * - `scaling` UI state maps to `scale: { min, max }` (no `scaling` root key).
  * - `tracing` / `observe` maps to create-time `observe: { enabled, captureContent }`
  *   (no `tracing` root key) so revision 1 starts with the setting shown in Review.
- *   When tracing is enabled it also sets the `FI_*` OTLP env vars the relay leaves
- *   to the deployment (omitting `FI_PROJECT_NAME`, which the relay injects).
+ *   EE sends the traces to the deployment's own project and wires that itself,
+ *   so nothing about it goes into `env`.
  * - `keepEnv` names variables of an existing deployment that keep their value;
  *   sent only to an engine that offers it (lib/redeploy.js), as is `size`.
  */
@@ -159,15 +159,6 @@ export function createBody({
   observe,
   tracing,
 }) {
-  const mergedEnv = { ...env };
-  for (const { key, value } of autoInjectedOtlpVars(tracing)) {
-    // FI_PROJECT_NAME is reserved by EE's Observe relay injector on create;
-    // the relay derives and injects it for the deployment.
-    if (key === "FI_PROJECT_NAME") continue;
-    if (!Object.prototype.hasOwnProperty.call(mergedEnv, key)) {
-      mergedEnv[key] = value;
-    }
-  }
   const normalizedScale = serializeScale(scale, scaling);
   const normalizedObserve = serializeObserve(observe, tracing);
 
@@ -182,7 +173,7 @@ export function createBody({
       size: bundle.size,
       data: toBase64(bundle.archive),
     },
-    env: mergedEnv,
+    env: { ...env },
     ...(keepEnv ? { keepEnv: [...keepEnv].sort() } : {}),
     secretRefs: [...secretRefs].sort(),
     serve: { studio: studio !== false },
@@ -216,6 +207,9 @@ export function createDeploymentsApi({
       omegaJson(deploymentRoutes.list()).then((body) =>
         requireList(body, "deployments"),
       ),
+    /** -> what the server allows (lib/useDeploymentLimits.js); {} on an older one */
+    limits: () =>
+      omegaJson(deploymentRoutes.list()).then((body) => body?.limits || {}),
     /** -> detail (revisions newest first, history, health) */
     get: (id) =>
       omegaJson(deploymentRoutes.one(id)).then((body) => body?.deployment || body),
