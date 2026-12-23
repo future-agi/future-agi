@@ -351,6 +351,10 @@ def import_readable(
     seen = frozenset(preview_required_held_back(environment).seen_keys)
     keys = _shown_keys(environment, evidence_import, seen, traces)
 
+    if keys is None:
+        # A completely hidden or empty import exposes nothing, even from the suite.
+        return seen
+
     # Marked only now, as before: first every case it may read, then the cases the
     # read shows.
     def _mark() -> Readable:
@@ -360,7 +364,9 @@ def import_readable(
             if marked != seen:
                 # Changed since the preview, by another call: followed again with the
                 # cases marked; a refusal now rolls the marking back.
-                marked_keys = _shown_keys(environment, evidence_import, marked, traces)
+                marked_keys = (
+                    _shown_keys(environment, evidence_import, marked, traces) or []
+                )
             return frozenset(require_held_back(environment, marked_keys).seen_keys)
 
     return retry_on_deadlock(_mark)
@@ -390,10 +396,10 @@ def _shown_keys(
     evidence_import: EvidenceImport,
     readable: Readable,
     traces: SessionTraces,
-) -> list[str]:
-    """The scenario keys of the cases of ``evidence_import`` not added yet that a
-    coding agent reading ``readable`` is shown, with every case not added yet holding
-    the same evidence as one of them. Reads only; asks Observe through ``traces``."""
+) -> list[str] | None:
+    """None if nothing is shown. Otherwise return keys of pending cases
+    shown to the agent and those holding the same evidence. An empty list
+    means the visible cases have already been added."""
     # A case tied to a held-back one (a variant of its source, a repeat, a case
     # merged into it, the same source or conversation, or one of its traces read
     # under another kind) is never shown, so it is never marked either: marking it
@@ -403,6 +409,8 @@ def _shown_keys(
     shown = tied_case_ids(
         environment.id, evidence_import.cases.all(), apart=hidden, traces=traces
     )
+    if not shown:
+        return None
     pending = EvidenceImportCase.no_workspace_objects.filter(id__in=shown).exclude(
         status=EvidenceImportCase.Status.ADDED
     )

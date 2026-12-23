@@ -1131,6 +1131,7 @@ class CHSpanReader:
         remap_table: str,
         ids: list[str],
         project_id: str,
+        first_per_trace: bool = False,
         since: datetime | None = None,
         until: datetime | None = None,
     ) -> list[CHSpan]:
@@ -1186,7 +1187,11 @@ class CHSpanReader:
                     f"trace_id IN (SELECT trace_id FROM spans WHERE {candidates})",
                 ]
             ),
-            "",
+            # Choose across all live roots before filtering by session. A later
+            # root may belong to another session (or another alias batch).
+            "ORDER BY trace_id, start_time, id LIMIT 1 BY trace_id"
+            if first_per_trace
+            else "",
             include_heavy=False,
             latest_where=" AND ".join(exact),
         )
@@ -2234,7 +2239,7 @@ class CHSpanReader:
         )
 
     def roots_by_session_ids(
-        self, session_ids: list[str], *, project_id: str
+        self, session_ids: list[str], *, project_id: str, first_per_trace: bool = False
     ) -> list[CHSpan]:
         """Lean root spans of every trace in the given sessions, oldest first:
         one read for N session transcripts (Insights, Instant eval).
@@ -2242,8 +2247,10 @@ class CHSpanReader:
 
         Remap-aware: a straddler's old- and new-id roots and a consolidated
         group's roots all come back under the session id asked for, and each
-        root's user is resolved to its survivor."""
+        root's user is resolved to its survivor. Evidence imports request
+        only the first live root per trace, as trace_units does."""
         roots = self._roots_resolved(
+            first_per_trace=first_per_trace,
             column="trace_session_id",
             remap_table="trace_session_id_remap",
             ids=session_ids,

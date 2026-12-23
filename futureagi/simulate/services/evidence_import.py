@@ -44,6 +44,7 @@ from simulate.selectors.evidence_import import (
     ROW_NOT_FOUND,
     SOURCE_NOT_FOUND,
     VARIANTS,
+    SessionTraces,
     content_digest,
     current_evidence,
     evidence_digest,
@@ -190,6 +191,7 @@ def create_evidence_import(
     source_issue=None,
     evidence: dict[str, SourceEvidence] | None = None,
     settings: ImportSettings | None = None,
+    traces: SessionTraces | None = None,
     selection: dict | None = None,
     repeat_reads: RepeatReads | None = None,
 ) -> tuple[EvidenceImport, dict[str, SourceEvidence]]:
@@ -217,7 +219,18 @@ def create_evidence_import(
             evidence=evidence,
         )
     with transaction.atomic():
-        environment = lock_import_environment(environment.id)
+        environment = _lock_for_create(environment.id, traces)
+        excluded = (
+            traces.hidden_aliases(environment, project.id, source_ids)
+            if traces is not None and source_kind == "session"
+            else set()
+        )
+        if excluded and source_issue is not None:
+            raise HostedHarnessError(
+                "issue_epoch_nothing_readable",
+                "Some picked traces could not be read. Swap them for others.",
+                status_code=422,
+            )
         evidence_import = EvidenceImport.objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
@@ -237,6 +250,7 @@ def create_evidence_import(
                 if position < DRAFT_BATCH
                 else _unread(evidence_import, position, source_id)
                 for position, source_id in enumerate(source_ids)
+                if source_id not in excluded
             ],
             reads=repeat_reads,
         )
@@ -252,6 +266,7 @@ def create_error_feed_import(
     user,
     reproduce: bool = True,
     settings: ImportSettings | None = None,
+    traces: SessionTraces | None = None,
 ) -> tuple[EvidenceImport, dict[str, SourceEvidence]]:
     """Freeze situations/traces picked from Error Feed issues on ``project``.
     Stores per-case ``source_issue`` and ``source_unit`` so one import can span
@@ -312,7 +327,16 @@ def create_error_feed_import(
         evidence=evidence,
     )
     with transaction.atomic():
-        environment = lock_import_environment(environment.id)
+        environment = _lock_for_create(environment.id, traces)
+        excluded = (
+            traces.hidden_aliases(
+                environment,
+                project.id,
+                [pick.source_id for pick in unique_picks if pick.unit == "session"],
+            )
+            if traces is not None
+            else set()
+        )
         evidence_import = EvidenceImport.objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
@@ -327,17 +351,20 @@ def create_error_feed_import(
         )
         cases: list[EvidenceImportCase] = []
         for position, pick in enumerate(unique_picks):
+            if pick.source_id in excluded:
+                continue
             issue = issues_by_cid[pick.cluster_id]
             if position < DRAFT_BATCH:
-                case = _case(
-                    evidence_import,
-                    position,
-                    pick.source_id,
-                    evidence.get(pick.source_id),
+                case = EvidenceImportCase(
+                    evidence_import=evidence_import,
+                    position=position,
+                    source_id=pick.source_id,
+                    source_unit=pick.unit,
                 )
+                read_into(evidence_import, case, evidence.get(pick.source_id))
             else:
                 case = _unread(evidence_import, position, pick.source_id)
-            case.source_unit = pick.unit
+                case.source_unit = pick.unit
             case.source_issue_id = issue.id
             case.source_ref = issue.cluster_id[:SOURCE_REF_CHARS]
             cases.append(case)
@@ -354,6 +381,7 @@ def create_failing_case_import(
     variations_per_case: int = FAILING_CASE_VARIATIONS,
     reproduce: bool = True,
     settings: ImportSettings | None = None,
+    traces: SessionTraces | None = None,
 ) -> tuple[EvidenceImport, dict[str, SourceEvidence]]:
     """Freeze failing/flaky cases from one completed run of ``environment`` to
     draft ``variations_per_case`` variations per picked case, followed by an
@@ -416,7 +444,7 @@ def create_failing_case_import(
     fields = (settings or ImportSettings()).fields()
     fields["goal"] = EvidenceImport.Goal.VARIANTS
     with transaction.atomic():
-        environment = lock_import_environment(environment.id)
+        environment = _lock_for_create(environment.id, traces)
         evidence_import = EvidenceImport.objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
@@ -529,6 +557,7 @@ def read_batch(
             "reason",
             "digest",
             "content_digest",
+            "paired_source_ids",
             "parts",
             "duplicate_of",
             "updated_at",
@@ -600,6 +629,7 @@ def create_dataset_import(
     user,
     all_rows: bool = False,
     settings: ImportSettings | None = None,
+    traces: SessionTraces | None = None,
 ) -> tuple[EvidenceImport, dict[str, SourceEvidence]]:
     """Freeze ``row_ids`` of ``dataset`` (with ``all_rows``, every row but them)
     as an import for ``environment``, read through ``columns``, the first batch
@@ -631,7 +661,7 @@ def create_dataset_import(
         evidence=evidence,
     )
     with transaction.atomic():
-        environment = lock_import_environment(environment.id)
+        environment = _lock_for_create(environment.id, traces)
         evidence_import = EvidenceImport.objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
@@ -708,6 +738,7 @@ def create_transcript_import(
     production: bool,
     user,
     settings: ImportSettings | None = None,
+    traces: SessionTraces | None = None,
 ) -> EvidenceImport:
     """Store ``transcripts`` as an import for ``environment``, one case each.
     Only their redacted text is stored, cut to the import's size, and it lives
@@ -735,7 +766,7 @@ def create_transcript_import(
         ],
     )
     with transaction.atomic():
-        environment = lock_import_environment(environment.id)
+        environment = _lock_for_create(environment.id, traces)
         evidence_import = EvidenceImport.objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
@@ -834,9 +865,21 @@ def read_into(
         case.reason = missing
         case.parts = {}
         return
+    unit = case.source_unit or evidence_import.source_kind
+    if unit == EvidenceImport.SourceKind.SESSION:
+        case.paired_source_ids = list(evidence.trace_ids)
+    elif unit in ("call", "trace") and evidence.session_id:
+        case.paired_source_ids = [evidence.session_id]
     case.digest = evidence_digest(evidence)
     case.content_digest = content_digest(evidence)
     case.parts = evidence_parts(evidence_import, evidence)
+
+
+def _lock_for_create(environment_id, traces: SessionTraces | None) -> HostedHarnessJob:
+    environment = lock_import_environment(environment_id)
+    if traces is not None:
+        traces.confirm()
+    return environment
 
 
 def lock_import_environment(environment_id) -> HostedHarnessJob:

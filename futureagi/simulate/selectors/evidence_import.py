@@ -695,10 +695,25 @@ def import_evidence(
     ``source_ids``). Nothing, once the project is deleted."""
     if project.deleted:
         return {}
-    return _shared(
-        observe_evidence(project, source_kind, source_ids),
-        shared_by or len(source_ids),
-    )
+    try:
+        found = observe_evidence(project, source_kind, source_ids)
+    except Exception as exc:  # noqa: BLE001 - the session reader also resolves remaps
+        if source_kind != "session":
+            raise
+        from simulate.services.hosted_harness import HostedHarnessError
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        if isinstance(exc, TrajectoryHydrationUnavailable):
+            raise
+        logger.exception("evidence_sessions_unreadable", project_id=str(project.id))
+        raise HostedHarnessError(
+            "evidence_sources_unreadable",
+            "Could not read sessions from Observe; try again",
+            status_code=503,
+        ) from exc
+    return _shared(found, shared_by or len(source_ids))
 
 
 def import_rows(
@@ -1016,6 +1031,7 @@ def evidence_digest(evidence: SourceEvidence) -> str:
     # Provenance classification is metadata about how a call was generated, not
     # part of the source content; excluding it keeps pre-#14598 stored digests valid.
     held.pop("simulated", None)
+    held.pop("session_id", None)
     body = json.dumps(held, sort_keys=True, default=str)
     return hashlib.sha256(body.encode()).hexdigest()
 
@@ -1298,9 +1314,8 @@ def tied_case_ids(
       other's source, and their digests differ.
 
     Never passes through a case in ``apart``. Read from the database, so a case the
-    caller leaves out of its own list is still followed, and from Observe only to
-    tell which session a call or trace is in, when the environment holds the cases
-    of both kinds in one project. Refused (503) when Observe cannot say: a smaller
+    caller leaves out of its own list is still followed. Observe resolves session
+    aliases, and supplements stored pairs when both kinds exist in a project. Refused (503) when Observe cannot say: a smaller
     set would let a read show a case it should hide. ``traces``: what Observe said
     earlier in the same request, for this environment; a project it was asked about
     is not asked again. A call that marks or stores anything asks it first
@@ -1408,25 +1423,24 @@ _TRACE_KINDS = (EvidenceImport.SourceKind.CALL, EvidenceImport.SourceKind.TRACE)
 
 
 class SessionTraces:
-    """Which Observe cases of an environment read one trace under two kinds: a
-    session's case, and the case of a call or trace in that session imported on its
-    own. Observe is asked which session each such trace is in once per project, and
-    only when the environment holds a session's case and a call's or trace's case of
-    that project, whatever their status or import. One is kept for a request, so
-    every read it makes is told the same, and Observe is asked once."""
+    """Request-local session identities and live plus recorded trace pairings.
+    Group membership is resolved in batches, separately for each project.
+    """
 
     def __init__(self, environment_id) -> None:
         self.environment_id = environment_id
-        # (trace, session) of each such pair, as their cases name them, by project.
+        self._owners: dict[UUID, dict[str, str]] = {}
+        self._aliases: dict[UUID, dict[str, str]] = {}
+        # A trace is paired with a survivor once, regardless of alias count.
         self._pairs: dict[UUID, set[tuple[str, str]]] = {}
         # (traces, sessions) covered by each preloaded project entry so a source
         # added concurrently after ``preload`` is still checked.
         self._preloaded: dict[UUID, tuple[frozenset[str], frozenset[str]]] = {}
+        self._confirmed = False
+        self._recorded: set[UUID] = set()
 
     def tied(self, found: list[tuple]) -> Q:
-        """The cases reading a trace of a case in ``found`` (rows of _TIE_FIELDS)
-        under the other kind: for a session's case, those of its calls and traces;
-        for a call's or trace's case, those of its session. Empty when none does."""
+        """Match session aliases and their individual calls and traces by project."""
         sessions: dict[UUID, set[str]] = defaultdict(set)
         traces: dict[UUID, set[str]] = defaultdict(set)
         for row in found:
@@ -1441,12 +1455,13 @@ class SessionTraces:
         same = Q()
         for project_id in sessions.keys() | traces.keys():
             pairs = self._of(project_id)
-            in_sessions = {
-                trace for trace, session in pairs if session in sessions[project_id]
-            }
-            of_traces = {
-                session for trace, session in pairs if trace in traces[project_id]
-            }
+            owners = self._owners[project_id]
+            selected = {owners[sid] for sid in sessions[project_id] if sid in owners}
+            in_sessions = {trace for trace, owner in pairs if owner in selected}
+            selected.update(
+                owner for trace, owner in pairs if trace in traces[project_id]
+            )
+            of_traces = {sid for sid, owner in owners.items() if owner in selected}
             if in_sessions:
                 same |= Q(
                     evidence_import__project_id=project_id,
@@ -1471,30 +1486,23 @@ class SessionTraces:
                 )
         return same
 
-    def preload(
-        self,
-        *,
-        project_id: UUID | None = None,
-        sessions: Iterable[str] = (),
-        traces: Iterable[str] = (),
-    ) -> None:
-        """Ask Observe, outside any environment row lock, for every project that
-        will hold both session and trace/call cases once an incoming import
-        (``project_id``, ``sessions``, ``traces``) is stored. Caches each
-        project's pairs so a later ``import_readable`` reads nothing from
-        Observe under a lock and an unreachable Observe refuses before anything
-        is stored."""
-        held = (
-            EvidenceImportCase.no_workspace_objects.filter(
-                evidence_import__environment_id=self.environment_id,
-                evidence_import__project_id__isnull=False,
-                evidence_import__source_kind__in=(
-                    EvidenceImport.SourceKind.SESSION,
-                    *_TRACE_KINDS,
-                    EvidenceImport.SourceKind.ERROR_FEED,
-                ),
-            )
-            .order_by()
+    def _cases(self, project_id: UUID | None = None):
+        cases = EvidenceImportCase.no_workspace_objects.filter(
+            evidence_import__environment_id=self.environment_id,
+            evidence_import__project_id__isnull=False,
+            evidence_import__source_kind__in=(
+                EvidenceImport.SourceKind.SESSION,
+                *_TRACE_KINDS,
+                EvidenceImport.SourceKind.ERROR_FEED,
+            ),
+        )
+        if project_id is not None:
+            cases = cases.filter(evidence_import__project_id=project_id)
+        return cases.order_by()
+
+    def _sources(self, project_id: UUID | None = None):
+        rows = (
+            self._cases(project_id)
             .values_list(
                 "evidence_import__project_id",
                 "evidence_import__source_kind",
@@ -1503,44 +1511,114 @@ class SessionTraces:
             )
             .distinct()
         )
-        sessions_by_project: dict[UUID, set[str]] = defaultdict(set)
-        traces_by_project: dict[UUID, set[str]] = defaultdict(set)
-        for pid, kind, source_unit, source_id in held:
-            if (
-                _observe_unit(kind, source_unit or "")
-                == EvidenceImport.SourceKind.SESSION
-            ):
-                sessions_by_project[pid].add(source_id)
-            else:
-                traces_by_project[pid].add(source_id)
-        if project_id is not None:
-            sessions_by_project[project_id].update(sessions)
-            traces_by_project[project_id].update(traces)
-        for pid in sessions_by_project.keys() | traces_by_project.keys():
-            pid_traces = frozenset(traces_by_project[pid])
-            pid_sessions = frozenset(sessions_by_project[pid])
-            covered = self._preloaded.get(pid)
-            if (
-                covered is not None
-                and pid in self._pairs
-                and pid_traces <= covered[0]
-                and pid_sessions <= covered[1]
-            ):
-                continue
-            self._pairs[pid] = self._query_pairs(pid, pid_traces, pid_sessions)
-            self._preloaded[pid] = (pid_traces, pid_sessions)
+        for pid, kind, unit, source in rows.iterator():
+            yield (
+                pid,
+                _observe_unit(kind, unit) == EvidenceImport.SourceKind.SESSION,
+                source,
+            )
 
-    def _query_pairs(
-        self, project_id: UUID, traces: frozenset[str], sessions: frozenset[str]
-    ) -> set[tuple[str, str]]:
-        if not (sessions and traces):
+    def confirm(self) -> None:
+        """Under the environment lock, before writing, check the source snapshot.
+        A concurrent import may have introduced a new source. Refuse for retry
+        instead of calling Observe under the lock or after commit.
+        """
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        for pid, is_session, source in self._sources():
+            covered = self._preloaded.get(pid)
+            if not covered or source not in covered[1 if is_session else 0]:
+                raise HostedHarnessError(
+                    "evidence_sources_unreadable",
+                    "Imported sources changed; try again",
+                    status_code=503,
+                )
+        self._confirmed = True
+
+    def preload(
+        self,
+        *,
+        project_id: UUID | None = None,
+        sessions: Iterable[str] = (),
+        traces: Iterable[str] = (),
+    ) -> None:
+        """Resolve existing and incoming sources before locking or storing anything."""
+        by_project: dict[UUID, set[str]] = defaultdict(set)
+        trace_ids: dict[UUID, set[str]] = defaultdict(set)
+        for pid, is_session, source in self._sources():
+            if is_session:
+                by_project[pid].add(source)
+            else:
+                trace_ids[pid].add(source)
+        if project_id is not None:
+            by_project[project_id].update(sessions)
+            trace_ids[project_id].update(traces)
+        for pid in by_project.keys() | trace_ids.keys():
+            self._resolve(pid, trace_ids[pid], by_project[pid])
+            self._preloaded[pid] = (
+                frozenset(trace_ids[pid]),
+                frozenset(by_project[pid]),
+            )
+
+    def hidden_aliases(
+        self, environment: HostedHarnessJob, project_id: UUID, incoming: list[str]
+    ) -> set[str]:
+        """Skip an alternative id of an already hidden session on restricted creates.
+        Re-importing the original id still keeps the existing private case history.
+        """
+        from simulate.services.harness_verify import preview_required_held_back
+
+        owners = self._owners[project_id]
+        if not incoming or len(set(owners.values())) == len(owners):
             return set()
+        readable = frozenset(preview_required_held_back(environment).seen_keys)
+        hidden = unreadable_case_ids(self.environment_id, readable, traces=self)
+        # The response must include pairings captured by this import too.
+        self._recorded.discard(project_id)
+        sources = EvidenceImportCase.no_workspace_objects.filter(
+            Q(evidence_import__source_kind=EvidenceImport.SourceKind.SESSION)
+            | Q(
+                evidence_import__source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+                source_unit="session",
+            ),
+            id__in=hidden,
+            evidence_import__project_id=project_id,
+        ).values_list("source_id", flat=True)
+        held: dict[str, set[str]] = defaultdict(set)
+        for source in sources:
+            held[owners[source]].add(source)
+        return {
+            source
+            for source in incoming
+            if (group := held.get(owners[source]))
+            and (len(group) > 1 or source not in group)
+        }
+
+    def _resolve(self, project_id: UUID, traces: set[str], sessions: set[str]) -> None:
+        covered = self._preloaded.get(project_id)
+        if covered and traces <= covered[0] and sessions <= covered[1]:
+            return
         try:
-            return traces_in_sessions(str(project_id), sorted(traces), sorted(sessions))
+            from tracer.selectors.observe_evidence import session_survivors
+
+            owners, aliases = (
+                session_survivors(sorted(sessions)) if sessions else ({}, {})
+            )
+            self._owners[project_id] = owners
+            self._aliases[project_id] = aliases
+            self._pairs[project_id] = (
+                traces_in_sessions(
+                    str(project_id),
+                    sorted(traces),
+                    {owner: owner for owner in owners.values()},
+                )
+                if sessions and traces
+                else set()
+            )
         except Exception as exc:  # noqa: BLE001 - Observe lookup errors map to 503
             from simulate.services.hosted_harness import HostedHarnessError
 
-            logger.warning(
+            logger.exception(
                 "evidence_trace_sessions_unreadable",
                 environment_id=str(self.environment_id),
                 error_type=type(exc).__name__,
@@ -1552,48 +1630,65 @@ class SessionTraces:
             ) from exc
 
     def _of(self, project_id: UUID) -> set[tuple[str, str]]:
-        """Each call or trace of a case of ``project_id`` in the environment that is
-        in the session of another of its cases, with that session; none without
-        cases of both kinds."""
-        if project_id in self._pairs and project_id not in self._preloaded:
+        """Supplement the live pairs with the identities captured at first read."""
+        if project_id in self._recorded:
             return self._pairs[project_id]
-        held = (
-            EvidenceImportCase.no_workspace_objects.filter(
-                evidence_import__environment_id=self.environment_id,
-                evidence_import__project_id=project_id,
-                evidence_import__source_kind__in=(
-                    EvidenceImport.SourceKind.SESSION,
-                    *_TRACE_KINDS,
-                    EvidenceImport.SourceKind.ERROR_FEED,
-                ),
-            )
-            .order_by()
-            .values_list("evidence_import__source_kind", "source_unit", "source_id")
-            .distinct()
-        )
-        sessions: set[str] = set()
-        traces: set[str] = set()
-        for kind, source_unit, source_id in held:
-            if (
-                _observe_unit(kind, source_unit or "")
-                == EvidenceImport.SourceKind.SESSION
-            ):
-                sessions.add(source_id)
-            else:
-                traces.add(source_id)
-        trace_set = frozenset(traces)
-        session_set = frozenset(sessions)
-        covered = self._preloaded.pop(project_id, None)
-        if (
-            covered is not None
-            and project_id in self._pairs
-            and trace_set <= covered[0]
-            and session_set <= covered[1]
-        ):
-            return self._pairs[project_id]
-        pairs = self._query_pairs(project_id, trace_set, session_set)
-        self._pairs[project_id] = pairs
+        if self._confirmed:
+            # Only sources present at the locked check belong to this snapshot.
+            if project_id not in self._preloaded:
+                self._owners[project_id] = {}
+                return set()
+            trace_ids, _ = self._preloaded[project_id]
+        else:
+            sessions: set[str] = set()
+            traces: set[str] = set()
+            for _, is_session, source in self._sources(project_id):
+                (sessions if is_session else traces).add(source)
+            self._resolve(project_id, traces, sessions)
+            trace_ids = frozenset(traces)
+        pairs = self._pairs[project_id]
+        owners = self._owners[project_id]
+        if owners and trace_ids:
+            self._add_recorded(project_id, trace_ids, pairs)
+        self._recorded.add(project_id)
         return pairs
+
+    def _add_recorded(
+        self, project_id: UUID, trace_ids: frozenset[str], pairs: set[tuple[str, str]]
+    ) -> None:
+        from tracer.selectors.observe_evidence import canonical_observe_id
+
+        # Keep only pairs of imported ids. A session may have many other traces.
+        given: dict[str, list[str]] = defaultdict(list)
+        for trace in trace_ids:
+            given[canonical_observe_id(trace)].append(trace)
+        owners = self._owners[project_id]
+        aliases = self._aliases[project_id]
+        rows = (
+            self._cases(project_id)
+            .filter(paired_source_ids__isnull=False)
+            .values_list(
+                "evidence_import__source_kind",
+                "source_unit",
+                "source_id",
+                "paired_source_ids",
+            )
+        )
+        for kind, unit, source, paired in rows.iterator(chunk_size=100):
+            if _observe_unit(kind, unit) == EvidenceImport.SourceKind.SESSION:
+                if source in owners:
+                    pairs.update(
+                        (trace, owners[source])
+                        for raw in paired
+                        for trace in given.get(canonical_observe_id(raw), ())
+                    )
+            else:
+                for session in paired:
+                    if owner := aliases.get(canonical_observe_id(session)):
+                        pairs.update(
+                            (trace, owner)
+                            for trace in given.get(canonical_observe_id(source), ())
+                        )
 
 
 def _provenance(

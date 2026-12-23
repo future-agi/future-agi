@@ -2387,7 +2387,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         """Freeze Observe sessions or calls or dataset rows, or store transcripts
         a person added, as evidence for this environment's tests; returns what
         each holds and lacks, and what redaction replaces. Nothing is drafted or
-        run."""
+        run. Coding agents skip held-back session aliases. If Observe cannot
+        resolve session identities or trace membership, return 503 before storing."""
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
@@ -2438,6 +2439,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 production=body.get("production", False),
                 user=request.user,
                 settings=settings,
+                traces=preload_traces,
             )
             return evidence_import, None
         if body["source_kind"] == EvidenceImport.SourceKind.DATASET:
@@ -2459,6 +2461,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 all_rows=body["selected_all_rows"],
                 user=request.user,
                 settings=settings,
+                traces=preload_traces,
             )
         if body["source_kind"] == EvidenceImport.SourceKind.FAILING_CASE:
             run_job = (
@@ -2486,6 +2489,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 variations_per_case=body.get("variations_per_case", 3),
                 reproduce=body.get("reproduce", True),
                 settings=settings,
+                traces=preload_traces,
             )
         if body["source_kind"] == EvidenceImport.SourceKind.ERROR_FEED:
             check_ee_feature(EEFeature.ERROR_FEED, org_id=str(job.organization_id))
@@ -2520,6 +2524,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 user=request.user,
                 reproduce=body.get("reproduce", True),
                 settings=settings,
+                traces=preload_traces,
             )
         project = evidence_project(
             project_queryset_for_request(request), job, body["project_id"]
@@ -2552,6 +2557,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             source_ids=source_ids,
             user=request.user,
             settings=settings,
+            traces=preload_traces,
             selection=selection,
         )
 
@@ -2563,7 +2569,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @evidence_imports.mapping.get
     def list_evidence_imports(self, request, pk=None):
         """This environment's imports a person can still finish, newest first.
-        Read from what each import stores: no source is read again."""
+        Content comes from stored cases. For coding agents Observe resolves
+        session identities and trace membership before any case is marked."""
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
@@ -2590,7 +2597,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     )
     def evidence_import(self, request, pk=None, import_id=None):
         """One evidence import, read from Observe again: a source deleted since
-        reads as unavailable, and a changed one says so."""
+        reads as unavailable, and a changed one says so. Coding agents cannot
+        read held-back conversations through another session id or trace."""
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
@@ -2740,7 +2748,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     )
     def evidence_import_review(self, request, pk=None, import_id=None):
         """An import as its review and its drafting progress read it: from the
-        database only, with no source read, so it can be asked every few seconds."""
+        stored cases. Coding agents also require Observe to resolve session
+        identities and trace membership or the read returns 503."""
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:

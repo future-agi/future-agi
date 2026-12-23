@@ -116,6 +116,23 @@ def project(observe_project):
 
 @pytest.mark.django_db
 class TestSessions:
+    @pytest.mark.parametrize("kind", ["session", "trace"])
+    def test_multiple_roots_use_the_first_root_like_trace_units(self, project, kind):
+        trace, session = _id(), _id()
+        key = session if kind == "session" else trace
+        roots = [
+            _root(trace, session=session, input="First question"),
+            _root(
+                trace,
+                session=session,
+                input="Later question",
+                at=T0 + timedelta(seconds=1),
+            ),
+        ]
+        found, _ = _read(project, kind, [key], roots)
+        assert found[key].turns[0].text == "First question"
+        assert found[key].session_id == session
+
     def test_one_exchange_per_trace_oldest_first(self, project):
         session, first, second = _id(), _id(), _id()
         roots = [
@@ -152,7 +169,7 @@ class TestSessions:
         assert evidence.started_at == T0
         assert evidence.tool_calls == ()
         reader.roots_by_session_ids.assert_called_once_with(
-            [session], project_id=str(project.id)
+            [session], project_id=str(project.id), first_per_trace=True
         )
 
     def test_keyed_by_the_id_as_asked(self, project):
@@ -1142,3 +1159,15 @@ class TestTracesInSessions:
 
         assert pairs == set()
         reader.trace_units.assert_not_called()
+
+    def test_pairing_batches_are_project_scoped(self):
+        ids = [_id() for _ in range(2001)]
+        _, reader = self._ask({}, {}, ids, [_id()])
+        assert [call.args[0] for call in reader.trace_units.call_args_list] == [
+            ids[:2000],
+            ids[2000:],
+        ]
+        assert all(
+            call.kwargs == {"project_id": "p"}
+            for call in reader.trace_units.call_args_list
+        )

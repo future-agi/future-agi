@@ -9,6 +9,7 @@ import math
 import os
 import tarfile
 from contextlib import ExitStack, nullcontext
+from dataclasses import replace
 from datetime import UTC, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -5711,6 +5712,73 @@ class TestAnImportOfTheSourceOfAHeldBackCase:
 
         self._imported_again_is_left_out(user, workspace, environment, project, found)
 
+    def test_consolidated_sessions_with_changed_text_are_not_imported(
+        self, user, workspace, environment, project
+    ):
+        old, alias, survivor, other = (str(uuid4()) for _ in range(4))
+        first = self._persons(
+            user, environment, project, {old: _session(old, "Original")}
+        )
+        _added_as_held(first.cases.get())
+        environment.refresh_from_db()
+        before = held_back(environment)
+        found = {
+            alias: _session(alias, self.SAID),
+            survivor: _session(survivor, "Updated again"),
+        }
+        with patch(
+            "tracer.services.clickhouse.v2.span_reader.CHSpanReader.remap_groups",
+            return_value={old: survivor, alias: survivor, survivor: survivor},
+        ) as lookup:
+            body = self._signed_in(user, workspace, environment, project, found)
+            assert body["cases"] == []
+            assert self.SAID not in json.dumps(body, default=str)
+            assert not EvidenceImportCase.no_workspace_objects.filter(
+                evidence_import_id=body["id"]
+            ).exists()
+            environment.refresh_from_db()
+            assert held_back(environment) == before
+            lookup.assert_called_once()
+            elsewhere = _observe_project(user, workspace, "Billing agent")
+            found[other] = _session(other, "Another conversation")
+            visible = self._signed_in(user, workspace, environment, elsewhere, found)
+            assert len(visible["cases"]) == 3
+
+    @pytest.mark.parametrize("phase", ["preload", "source"])
+    def test_consolidated_lookup_failure_precedes_writes(
+        self, user, workspace, environment, project, phase
+    ):
+        source = str(uuid4())
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.span_reader.CHSpanReader.remap_groups",
+                side_effect=(
+                    [RuntimeError("unavailable")]
+                    if phase == "preload"
+                    else [{}, RuntimeError("unavailable")]
+                ),
+            ),
+            CaptureQueriesContext(connection) as queries,
+            pytest.raises(APIExecutionError) as refused,
+        ):
+            _tool(
+                user,
+                workspace,
+                "create_evidence_import",
+                _grant(),
+                id=str(environment.id),
+                project_id=str(project.id),
+                source_kind="session",
+                ids=[source],
+            )
+        assert refused.value.status_code == 503
+        assert "evidence_sources_unreadable" in json.dumps(refused.value.data)
+        assert not [
+            q["sql"]
+            for q in queries
+            if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))
+        ]
+
     def test_after_the_session_changed_since_its_case_was_added(
         self, user, workspace, environment, project
     ):
@@ -5991,6 +6059,130 @@ class TestATraceOfAHeldBackSession:
 
         with _in_sessions({ids.first: ids.session}):
             self._left_out(user, workspace, environment, project, "session", found)
+
+    @pytest.mark.parametrize("stored_on", ["session", "trace"])
+    def test_deleted_root_keeps_the_pair_read_at_import(
+        self, user, workspace, environment, project, ids, stored_on
+    ):
+        session = _exchanges(ids.session, self.FIRST, self.SECOND)
+        trace = _exchanges(ids.first, self.FIRST)
+        if stored_on == "session":
+            session = replace(session, trace_ids=(ids.first.upper(), ids.second))
+        else:
+            trace = replace(trace, session_id=ids.session)
+        held = self._persons(
+            user, environment, project, "session", {ids.session: session}
+        )
+        _added_as_held(held.cases.get())
+        found = {ids.first: trace}
+        made = self._persons(user, environment, project, "trace", found)
+        with _in_sessions({}) as lookup:
+            shown = self._read(user, workspace, environment, made.id, _grant(), found)
+        assert shown["cases"] == []
+        assert lookup.call_count <= 1
+        environment.refresh_from_db()
+        assert (
+            scenario_key_for(made.cases.get()) not in held_back(environment).seen_keys
+        )
+
+    def test_mixed_error_feed_uses_the_new_pair_after_alias_filtering(
+        self, user, environment, project, ids
+    ):
+        from simulate.selectors.agent_fix_outside import import_readable
+        from simulate.selectors.evidence_import import SessionTraces, import_bundle
+        from simulate.services.evidence_import import (
+            ErrorFeedPick,
+            create_error_feed_import,
+        )
+        from simulate.tests.test_agent_fix_issue import _issue
+
+        issue = _issue(project)
+        self._held_session(user, environment, project, ids)
+        alias = str(uuid4())
+        found = {
+            alias: _exchanges(alias, "Changed session"),
+            ids.first: replace(
+                _exchanges(ids.first, "Changed trace"), session_id=alias
+            ),
+        }
+        traces = SessionTraces(environment.id)
+        environment.refresh_from_db()
+        before = held_back(environment)
+        with (
+            patch(
+                "simulate.selectors.agent_fix_outside.coding_agent_reader",
+                return_value=True,
+            ),
+            patch(
+                "tracer.services.clickhouse.v2.span_reader.CHSpanReader.remap_groups",
+                return_value=dict.fromkeys([ids.session, alias], ids.session),
+            ),
+            _in_sessions({}) as pairs,
+            _observe(found),
+        ):
+            traces.preload(project_id=project.id, sessions=[alias], traces=[ids.first])
+            made, evidence = create_error_feed_import(
+                environment=environment,
+                project=project,
+                user=user,
+                traces=traces,
+                picks=[
+                    ErrorFeedPick(issue.cluster_id, alias, "session"),
+                    ErrorFeedPick(issue.cluster_id, ids.first, "trace"),
+                ],
+            )
+            assert made.cases.get().source_id == ids.first
+            readable = import_readable(None, environment, made, traces=traces)
+            assert not import_bundle(
+                made, evidence, readable=readable, traces=traces
+            ).cases
+            pairs.assert_called_once()
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
+    @pytest.mark.parametrize("review", [False, True])
+    def test_consolidated_read_shares_one_lookup_across_cases(
+        self, user, workspace, environment, project, ids, review
+    ):
+        from simulate.selectors.agent_fix_outside import import_readable
+        from simulate.selectors.evidence_import import SessionTraces, import_bundle
+        from simulate.selectors.evidence_review import import_review
+
+        self._held_session(user, environment, project, ids)
+        aliases = [str(uuid4()) for _ in range(4)]
+        found = {
+            key: _exchanges(key, f"Changed text {i}") for i, key in enumerate(aliases)
+        }
+        made = self._persons(user, environment, project, "session", found)
+        trace = {ids.first: _exchanges(ids.first, "One exchange")}
+        self._persons(user, environment, project, "trace", trace)
+        environment.refresh_from_db()
+        before = held_back(environment)
+        traces = SessionTraces(environment.id)
+        with (
+            patch(
+                "simulate.selectors.agent_fix_outside.coding_agent_reader",
+                return_value=True,
+            ),
+            patch(
+                "tracer.services.clickhouse.v2.span_reader.CHSpanReader.remap_groups",
+                return_value=dict.fromkeys([ids.session, *aliases], ids.session),
+            ) as remaps,
+            _in_sessions({ids.first: ids.session}) as pairs,
+        ):
+            readable = import_readable(None, environment, made, traces=traces)
+            if review:
+                result = import_review(
+                    made, epoch_blocker=None, readable=readable, traces=traces
+                )
+                assert result["cases"] == []
+            else:
+                bundle = import_bundle(made, found, readable=readable, traces=traces)
+                assert not bundle.cases
+            pairs.assert_called_once()
+            remaps.assert_called_once()
+        environment.refresh_from_db()
+        assert held_back(environment) == before
 
     def test_a_trace_of_another_session_or_of_none_stays_shown(
         self, user, workspace, environment, project, ids

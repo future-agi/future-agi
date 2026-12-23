@@ -575,13 +575,14 @@ def test_an_observe_sources_fingerprint_is_the_one_it_was_imported_with():
     before = {
         field: value
         for field, value in asdict(evidence).items()
-        if field not in ("expected", "expected_truncated", "simulated")
+        if field not in ("expected", "expected_truncated", "simulated", "session_id")
     }
     stored = hashlib.sha256(
         json.dumps(before, sort_keys=True, default=str).encode()
     ).hexdigest()
 
     assert evidence_digest(evidence) == stored
+    assert evidence_digest(replace(evidence, session_id=SESSION)) == stored
     # An expected outcome is part of what a row holds: changing it is a change.
     assert evidence_digest(replace(evidence, expected="Refuse.")) != stored
 
