@@ -35,8 +35,13 @@ import {
 } from "./suiteSchedules.copy";
 
 function errorMessage(error: unknown, fallback: string): string {
-  const data = (error as { response?: { data?: Record<string, unknown> } })
-    ?.response?.data;
+  // The API client rejects with the response body itself, plus statusCode.
+  const failure = error as {
+    message?: unknown;
+    detail?: unknown;
+    response?: { data?: Record<string, unknown> };
+  } | null;
+  const data = failure?.response?.data ?? failure;
   const message = data?.message ?? data?.detail;
   return typeof message === "string" && message ? message : fallback;
 }

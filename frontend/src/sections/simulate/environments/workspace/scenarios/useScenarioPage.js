@@ -56,7 +56,7 @@ export default function useScenarioPage({
   const previous =
     query.isError &&
     !query.data &&
-    query.error?.response?.status !== 404 &&
+    (query.error?.statusCode ?? query.error?.response?.status) !== 404 &&
     lastPage.current?.jobId === jobId
       ? lastPage.current
       : null;
