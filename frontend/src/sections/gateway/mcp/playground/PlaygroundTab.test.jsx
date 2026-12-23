@@ -43,10 +43,16 @@ vi.mock("../hooks/useMCPConfig", () => ({
     useTools(...args);
     return query;
   },
-  useTestMCPTool: () => ({ mutate: testMutate, isPending: open.run }),
+  useTestMCPTool: (options) => {
+    useTestTool(options);
+    return { mutate: testMutate, isPending: open.run };
+  },
 }));
 // Whether a run waits for its answer.
-const { open } = vi.hoisted(() => ({ open: { run: false } }));
+const { open, useTestTool } = vi.hoisted(() => ({
+  open: { run: false },
+  useTestTool: vi.fn(),
+}));
 
 // Running a tool is Owner or Admin only (useGatewayAdmin); these cases act
 // as an Admin unless they set another level.
@@ -398,9 +404,13 @@ describe("PlaygroundTab", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(screen.getByText("Run not confirmed")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
       "The tool may still have run. Check before you try again.",
     );
+    expect(alert.className).toMatch(/warning/i);
+    // The app's own toast for a failed request stays away.
+    expect(useTestTool).toHaveBeenCalledWith({ meta: { errorHandled: true } });
     expect(screen.queryByText("Error")).toBeNull();
     expect(document.body.textContent).not.toContain("Network Error");
   });
@@ -446,7 +456,7 @@ describe("PlaygroundTab", () => {
     );
   });
 
-  it("names the operator guard on the result and says the org's MCP guardrails are not applied", async () => {
+  it("names the operator guard on the result and does not deny the org's MCP guardrails", async () => {
     testMutate.mockImplementation((_vars, { onSuccess }) =>
       onSuccess({
         content: [{ type: "text", text: "2 articles" }],
@@ -465,11 +475,9 @@ describe("PlaygroundTab", () => {
     expect(pre.nextSibling).toHaveTextContent("pass");
     const post = screen.getByText("Operator guard, post");
     expect(post.nextSibling).toHaveTextContent("pass");
-    expect(
-      screen.getByText(
-        /organization's MCP guardrails are not applied on this gateway/i,
-      ),
-    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(
+      /guardrails are not applied/i,
+    );
     expect(document.body.textContent).not.toMatch(/Pre-check|Post-check/);
   });
 

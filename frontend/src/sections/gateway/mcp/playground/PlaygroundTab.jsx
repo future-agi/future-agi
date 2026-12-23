@@ -325,7 +325,9 @@ const PlaygroundRunner = ({
     isFetching,
     refetch,
   } = useMCPTools(gatewayId, { enabled: active && !runtimeOff });
-  const testMutation = useTestMCPTool();
+  // The result below words each failure: no toast beside it, which would call a
+  // run that may have happened a failure.
+  const testMutation = useTestMCPTool({ meta: { errorHandled: true } });
   const [selectedTool, setSelectedTool] = useState(
     () => searchParams.get("tool") || null,
   );
@@ -882,13 +884,14 @@ const PlaygroundRunner = ({
                   },
                 ]}
               />
-              <Typography typography="s2" color="text.secondary">
-                {
-                  "The guard checks are the gateway operator's. The organization's MCP guardrails are not applied on this gateway."
-                }
-              </Typography>
               {result.error && (
-                <Alert severity="error">{errorText(result.error)}</Alert>
+                <Alert
+                  severity={
+                    result.code === RUN_UNCONFIRMED.code ? "warning" : "error"
+                  }
+                >
+                  {errorText(result.error)}
+                </Alert>
               )}
               {(result.content || []).map((part, index) => (
                 <JsonBlock
