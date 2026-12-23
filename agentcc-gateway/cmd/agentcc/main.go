@@ -1862,10 +1862,11 @@ func orgSectionsEnforced(plugins []pipeline.Plugin, cfg *config.Config) []string
 
 // warnUnbuiltOptions logs one startup warning naming each configured option
 // this build does not act on: an audit sink of type file or webhook (only the
-// stdout sink is written) and cluster.redis_url (cluster membership is
-// per node and the URL is never read). Those configs still start; the
-// warning names the option, never its value (a sink URL or a Redis URL can
-// carry a credential).
+// stdout sink is written), cluster.redis_url (cluster membership is per node
+// and the URL is never read) and the ones config.UnappliedSettings names.
+// Those configs still start; the warning names the option, never its value (a
+// sink URL or a Redis URL can carry a credential). The ones that limit or
+// protect something never get here: config.Validate refuses them.
 func warnUnbuiltOptions(cfg *config.Config) {
 	var unused []string
 	for i, sink := range cfg.Audit.Sinks {
@@ -1876,6 +1877,7 @@ func warnUnbuiltOptions(cfg *config.Config) {
 	if cfg.Cluster.RedisURL != "" {
 		unused = append(unused, "cluster.redis_url (cluster membership is per node; the URL is not read)")
 	}
+	unused = append(unused, cfg.UnappliedSettings()...)
 	if len(unused) > 0 {
 		slog.Warn("configured options not used by this build", "options", unused)
 	}

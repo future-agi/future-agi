@@ -49,7 +49,38 @@ check that the values are the ones you want, before you upgrade.
 
 Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
 `TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
-`TestFairUseLimitsWired`, `TestFairUseDefaults`
+`TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,
+`TestFairUseDefaults`
+
+### The gateway does not start with a protection it cannot apply
+
+- Some settings were read, checked and then used by nothing. The ones that
+  limit, protect or admit something now stop the gateway at start. The message
+  names every one of them that your config sets, and the setting that works
+  where there is one:
+  - `security.admin_listen_addr`: `admin.listen_addr` moves the admin routes.
+  - `security.trusted_hosts`: check the host in the proxy in front.
+  - `runs.envelopes.*`: an organization's `routing.agents.envelopes` limits its
+    runs.
+  - `identity.chain_max_hops`: `mcp.max_agent_depth` limits nested agent calls
+    over MCP.
+  - `logging.request_logging.exclude_paths`: `logging.request_logging.enabled`
+    turns the log off, and `privacy.default_content_mode` says what it keeps.
+  - `runtime_tokens.enabled: true`.
+  - `cache.azure_blob.sas_token` with no connection string, for an enabled
+    Azure cache. That gateway did not start before either.
+- The other settings that nothing uses still start the gateway, and one startup
+  warning (`configured options not used by this build`) names them.
+- `mcp.ratelimit.replicas` was one of them and now applies: without Redis each
+  of several gateways applies its share of the fair use limits.
+
+**Who notices:** a gateway whose config sets one of the listed settings to
+something other than its default. **What to do:** remove it before you upgrade,
+and set the one that works where there is one.
+
+Proof: `TestUnappliedProtectionRefused`,
+`TestUnappliedProtectionsNamedTogether`, `TestUnappliedDefaultsStart`,
+`TestUnappliedSettingsNamed`, `TestR7UnbuiltOptionsWarning`
 
 ### Batches and the tool catalogue: answers that match what happened
 
@@ -4327,9 +4358,17 @@ neither served nor named is dropped, as before.
   managed spend does not reach the billing ledger yet.
 - **Managed tools.** `tools.enabled` defaults to false, and a managed tool
   call answers 503 `managed_capability_unavailable`.
-- **Settings that nothing reads yet.** `security.*`,
-  `telemetry.overhead_header`, `responses.hollow.*`, `runtime_tokens.*` and
-  `managed.upstream_key_mode` are parsed and have no effect.
+- **Settings that nothing uses yet.** Four `security` settings
+  (`admin_listen_addr`, `trusted_hosts`, `scrub_response_headers`,
+  `request_shield`), `runs.envelopes.*`, `identity.*`, `generations.ttl`,
+  `runtime_tokens.*`, `responses.hollow.*`, `telemetry.overhead_header`,
+  `otel.propagate_for_agents`, `logging.request_logging.exclude_paths`,
+  `managed.upstream_key_mode`, and under `mcp`: `approvals.default_ttl`,
+  `callback_max_calls`, `oauth.callback_issuer`, `oauth.callback_signing_key`,
+  `oauth_adapters.*`, `metrics.tool_labels` and `shaping.*`. Their defaults
+  have no effect either: there is no request shield, no scrubbing of response
+  headers and no host check. The gateway does not start with one that asks for
+  a protection, and names the others in one startup warning.
 - **Audit sinks other than stdout, and `cluster.redis_url`.** The audit log
   is written to stdout only (JSON lines; ship them to a SIEM with your log
   collector). An `audit.sinks` entry of type `file` or `webhook` is

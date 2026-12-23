@@ -3,17 +3,66 @@ package mcp
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/contracts/schematest"
-	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
+
+// fairUseCounts counts in one minute that never ends. The gateway's own
+// limiter is tested with its wiring (cmd/agentcc): importing it here would
+// load the price table into every helper process of this package's tests.
+type fairUseCounts struct {
+	FairUseCounters
+	mu      sync.Mutex
+	calls   map[string]int64
+	running map[string]int64
+}
+
+func (c *fairUseCounts) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDecision {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, check := range checks {
+		if c.calls[check.Key] >= check.Limit {
+			checks[i].ResetSeconds = 60
+			return redisstate.LimitDecision{Refused: i}
+		}
+	}
+	for _, check := range checks {
+		c.calls[check.Key] += check.Cost
+	}
+	return redisstate.LimitDecision{Allowed: true, Refused: -1}
+}
+
+func (c *fairUseCounts) AcquireN(checks []redisstate.LeaseCheck, _ string, _ time.Duration) redisstate.LeaseDecision {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, check := range checks {
+		if c.running[check.Key] >= check.Limit {
+			return redisstate.LeaseDecision{Refused: i}
+		}
+	}
+	for _, check := range checks {
+		c.running[check.Key]++
+	}
+	return redisstate.LeaseDecision{Allowed: true, Refused: -1}
+}
+
+func (c *fairUseCounts) RenewN([]string, string, time.Duration, bool) {}
+
+func (c *fairUseCounts) ReleaseN(keys []string, _ string, _ bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, key := range keys {
+		c.running[key]--
+	}
+}
 
 func newFairUse(t *testing.T, limits FairUseLimits, next RateLimiter) *FairUse {
 	t.Helper()
-	counters := ratelimitplugin.NewRateLimiter()
-	t.Cleanup(counters.Stop)
-	return NewFairUse(limits, counters, next)
+	return NewFairUse(limits, &fairUseCounts{calls: map[string]int64{}, running: map[string]int64{}}, next)
 }
 
 func fairUseCall(org, key string) *CallContext {

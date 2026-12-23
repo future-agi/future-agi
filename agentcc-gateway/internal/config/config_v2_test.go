@@ -99,7 +99,6 @@ managed:
 catalog:
   blocked_models: ["x/y"]
 runtime_tokens:
-  enabled: true
   issuer: https://runtime.example
   public_keys:
     - kid: k1
@@ -132,7 +131,7 @@ otel:
 	if !reflect.DeepEqual(c.Catalog.BlockedModels, []string{"x/y"}) || c.Catalog.HistorySize != 50 {
 		t.Errorf("catalog = %+v", c.Catalog)
 	}
-	if !c.RuntimeTokens.Enabled || c.RuntimeTokens.Audience != "futureagi-agentcc-gateway" || c.RuntimeTokens.MaxTTL != 15*time.Minute {
+	if c.RuntimeTokens.Issuer != "https://runtime.example" || len(c.RuntimeTokens.PublicKeys) != 1 || c.RuntimeTokens.Audience != "futureagi-agentcc-gateway" || c.RuntimeTokens.MaxTTL != 15*time.Minute {
 		t.Errorf("runtime_tokens = %+v", c.RuntimeTokens)
 	}
 	if c.Privacy.DefaultContentMode != "metadata" || !c.OTel.PropagateForAgents {

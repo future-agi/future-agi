@@ -13,7 +13,8 @@ import (
 // refuse rather than falling back to independent replica-local counters.
 // The provider does nothing unless a virtual server has configured limits.
 // The operator's fair use limits (mcp.fair_use) stand in front of it when one
-// is set. They keep working without Redis, each replica counting for itself.
+// is set. Without Redis each replica counts for itself, so each applies its
+// share of them (mcp.ratelimit.replicas).
 func initMCPBudget(d *wiringDeps, deps *mcp.Deps) error {
 	if d.cfg == nil || !d.cfg.MCP.Enabled {
 		return nil
@@ -21,7 +22,7 @@ func initMCPBudget(d *wiringDeps, deps *mcp.Deps) error {
 	limits := mcp.NewToolLimits(redisstate.NewToolCallBudgetStore(d.redis))
 	deps.RateLimiter = limits
 	deps.ToolBudget = limits
-	if fair := fairUseLimits(d.cfg.MCP.FairUse); fair.Set() {
+	if fair := fairUseLimits(d.cfg.MCP, d.redis != nil); fair.Set() {
 		local := ratelimitplugin.NewRateLimiter()
 		var counters mcp.FairUseCounters = local
 		if d.redis != nil {
@@ -34,6 +35,12 @@ func initMCPBudget(d *wiringDeps, deps *mcp.Deps) error {
 	return nil
 }
 
-func fairUseLimits(c config.MCPFairUseConfig) mcp.FairUseLimits {
-	return mcp.FairUseLimits{OrgRPM: c.OrgRPM, KeyRPM: c.KeyRPM, MaxConcurrent: c.MaxConcurrent}
+func fairUseLimits(c config.MCPConfig, shared bool) mcp.FairUseLimits {
+	share := func(limit int) int {
+		if shared || limit <= 0 || c.RateLimit.Replicas <= 1 {
+			return limit
+		}
+		return max(limit/c.RateLimit.Replicas, 1)
+	}
+	return mcp.FairUseLimits{OrgRPM: share(c.FairUse.OrgRPM), KeyRPM: share(c.FairUse.KeyRPM), MaxConcurrent: share(c.FairUse.MaxConcurrent)}
 }

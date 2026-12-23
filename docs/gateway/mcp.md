@@ -175,8 +175,9 @@ mcp:
   is refused with `tool_rate_limited` before it reaches the tool server. The
   limits an organization sets on its own virtual servers apply as well, so it
   can lower these limits and never raise them. With Redis the replicas share
-  the counters; without Redis, or while it does not answer, each replica
-  counts for itself.
+  the counters. Without Redis each replica counts for itself, so set
+  `mcp.ratelimit.replicas` to how many run and each applies its share. While
+  Redis does not answer, each replica applies the whole limit.
 - **Upstream addresses.** An upstream on a loopback, private, link-local or
   cloud-metadata address is refused (`egress_refused`) unless
   `mcp.egress.private_allow` lists it. A cloud-metadata address is refused

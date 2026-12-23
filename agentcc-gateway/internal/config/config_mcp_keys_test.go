@@ -524,12 +524,12 @@ otel:
 	if !c.Budgets.Hold.Enabled || c.Responses.Hollow.Mode != "shadow" || c.Runs.Envelopes.MaxTreeDepth != 8 || !c.Telemetry.OverheadHeader {
 		t.Errorf("an old file lost the P defaults: hold %+v hollow %+v", c.Budgets.Hold, c.Responses.Hollow)
 	}
-	c, err = loadYAML(t, "budgets:\n  hold:\n    unpriced: refuse\nresponses:\n  hollow:\n    mode: retry\nsecurity:\n  admin_listen_addr: 127.0.0.1:9091\n  trusted_hosts: [gw.example]\n")
+	c, err = loadYAML(t, "budgets:\n  hold:\n    unpriced: refuse\nresponses:\n  hollow:\n    mode: retry\nsecurity:\n  internal_listen_addr: 127.0.0.1:9091\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Budgets.Hold.Unpriced != "refuse" || !c.Budgets.Hold.Enabled || c.Responses.Hollow.Mode != "retry" || c.Responses.Hollow.BYOK != "flag" ||
-		c.Security.AdminListenAddr != "127.0.0.1:9091" || !c.Security.RequestShield {
+		c.Security.InternalListenAddr != "127.0.0.1:9091" || !c.Security.RequestShield {
 		t.Errorf("P keys from YAML: hold %+v hollow %+v security %+v", c.Budgets.Hold, c.Responses.Hollow, c.Security)
 	}
 
