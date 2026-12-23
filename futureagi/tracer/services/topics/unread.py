@@ -21,7 +21,7 @@ from django.db import transaction
 
 KEY = "unread"
 # How long after its nth failed reading a unit is tried again; after the last
-# of them it is left, still noted as unread.
+# of them it is left, still noted as unread, until the user writes again.
 WAITS = (
     timedelta(minutes=5),
     timedelta(hours=1),
@@ -29,8 +29,9 @@ WAITS = (
     timedelta(hours=24),
 )
 TRIES = len(WAITS) + 1
-# The note is part of the project's settings row, so it stays small. A unit
-# that doesn't fit is reported as failed, which holds the sweep where it is.
+# The note is part of the project's settings row, so it stays small. One with no
+# try left makes room for a new one; a unit that doesn't fit even so is reported
+# as failed, which holds the sweep where it is.
 MAX_UNITS = 1000
 
 
@@ -65,12 +66,15 @@ def due(config, now: datetime, limit: int) -> list[str]:
 
 
 def waiting(config, now: datetime) -> set[str]:
-    """The noted units whose next try is still to come."""
+    """The noted units whose next try is still to come. One with no try left
+    waits for nothing: the user writing again has it read as any other."""
     held = noted(getattr(config, "backfill_progress", None))
     return {
         str(unit_id)
         for unit_id, entry in held.items()
-        if (after := _after(entry)) is not None and after > now
+        if _tries(entry) < TRIES
+        and (after := _after(entry)) is not None
+        and after > now
     }
 
 
@@ -96,10 +100,15 @@ def settle(config, *, failed, through, now: datetime) -> list[str]:
         note = {u: e for u, e in noted(progress).items() if u not in through}
         no_room = []
         for unit_id in failed:
-            tries = _tries(note.get(unit_id)) + 1
+            # One read again after its last try, since the user wrote again,
+            # starts over.
+            tries = _tries(note.get(unit_id)) % TRIES + 1
             if unit_id not in note and len(note) >= MAX_UNITS:
-                no_room.append(unit_id)
-                continue
+                spent = [u for u, e in note.items() if _tries(e) >= TRIES]
+                if not spent:
+                    no_room.append(unit_id)
+                    continue
+                del note[min(spent, key=lambda u: str(note[u].get("after")))]
             wait = WAITS[min(tries, len(WAITS)) - 1]
             note[unit_id] = {"tries": tries, "after": (now + wait).isoformat()}
         if note:

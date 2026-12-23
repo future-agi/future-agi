@@ -518,6 +518,14 @@ def test_a_unit_no_model_can_read_is_not_paid_for_without_end(project, config, w
     # Still said to be unread.
     assert set(unread.noted(config.backfill_progress)) == {"s1"}
 
+    # The user writing again is not held back by it, and starts it over.
+    now = timezone.now()
+    assert unread.waiting(config, now) == set()
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    config.refresh_from_db()
+    assert unread.noted(config.backfill_progress)["s1"]["tries"] == 1
+    assert unread.waiting(config, now) == {"s1"}
+
 
 @pytest.mark.django_db
 def test_a_noted_unit_with_nothing_to_read_leaves_the_note(project, config, world):
@@ -554,6 +562,16 @@ def test_a_full_note_says_which_units_it_could_not_take(project, config, world):
     world.fail = {"s1"}
     result = drain.drain_units(str(project.id), ["s1"], reason="live")
     assert result["failed"] == 1 and "noted" not in result
+    # The one that has waited longest with no try left makes room for it.
+    config.refresh_from_db()
+    for minutes, spent in ((1, "u7"), (2, "u5")):
+        for _ in range(unread.TRIES - 1):
+            at = now + timedelta(minutes=minutes)
+            unread.settle(config, failed=[spent], through=[], now=at)
+    assert unread.settle(config, failed=["x"], through=[], now=now) == []
+    held = unread.noted(config.backfill_progress)
+    assert len(held) == unread.MAX_UNITS
+    assert {"x", "u5"} <= set(held) and "u7" not in held
 
 
 # ─── A new grouping on a live project ────────────────────────────────────────
