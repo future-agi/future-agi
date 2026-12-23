@@ -1048,6 +1048,7 @@ describe("FixFinishedView", () => {
   });
 
   it.each([
+    ["a ready epoch's Ship", "fix-ready-archive", {}, /^Ship /],
     ["a failed epoch's Retry", "fix-failed", {}, /^Retry Epoch/],
     ["a stopped epoch's rerun", "fix-stopped", {}, "Run Epoch again"],
     [

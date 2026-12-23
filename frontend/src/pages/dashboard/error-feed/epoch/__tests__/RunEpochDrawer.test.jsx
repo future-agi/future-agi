@@ -3,16 +3,17 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import {
   SimulateApiAgentFixIssuesCreateBody,
   SimulateApiAgentFixIssuesRunBody,
 } from "src/generated/api-contracts/api.zod";
 
 // The real endpoints (contracted paths) over a fake transport.
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, default: { get: api.get, post: api.post } };
+  return { ...actual, default: { get: api.get, post: api.post, put: api.put } };
 });
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -1041,5 +1042,118 @@ describe("RunEpochDrawer: T24 linked agent, diagnosis override, fit warnings, an
     } finally {
       reviewJob.diagnosis_override = prevJob;
     }
+  });
+
+  describe("Viewer read-only drawer locks", () => {
+    const withViewer = async (fn) => {
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: false,
+        canRun: false,
+      });
+      api.post.mockClear();
+      api.put.mockClear();
+      try {
+        await fn();
+      } finally {
+        vi.mocked(useSimulationAccess).mockReturnValue({
+          canEdit: true,
+          canRun: true,
+        });
+      }
+    };
+
+    it("shows drafted scenarios in review while locking Discard and Run Epoch", async () => {
+      await withViewer(async () => {
+        jobs = listed(reviewJob);
+        renderDrawer();
+        const runBtn = await screen.findByTestId("epoch-run");
+        expect(runBtn).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
+        expect(api.post).not.toHaveBeenCalled();
+      });
+    });
+
+    it("shows baseline progress when measuring while locking Stop with viewer.stop copy", async () => {
+      await withViewer(async () => {
+        const measuringJob = {
+          ...reviewJob,
+          phase: "measuring",
+          baseline: { completed_count: 1, scenarios: 3, failed_count: 1 },
+        };
+        jobs = listed(measuringJob);
+        detail = () => Promise.resolve({ data: measuringJob });
+        renderDrawer();
+        expect(
+          await screen.findByText(/Ran 1 of 3 scenarios on the current version/),
+        ).toBeInTheDocument();
+        const stopBtn = screen.getByRole("button", { name: "Stop" });
+        expect(stopBtn).toBeDisabled();
+        await userEvent.setup().hover(stopBtn.parentElement);
+        expect(
+          await screen.findByText("You don't have permission to stop runs."),
+        ).toBeInTheDocument();
+        expect(api.post).not.toHaveBeenCalled();
+      });
+    });
+
+    it("locks Draft scenarios and plan Link agent for a Viewer with no job", async () => {
+      await withViewer(async () => {
+        plans.none = {
+          ...plan({ id: ENV, name: "Support line" }),
+          project_linked: false,
+        };
+        renderDrawer();
+        expect(await screen.findByTestId("epoch-draft-scenarios")).toBeDisabled();
+        const linkBtn = screen.getByTestId("epoch-plan-link-agent");
+        expect(linkBtn).toBeDisabled();
+        expect(api.put).not.toHaveBeenCalled();
+      });
+    });
+
+    it("locks Link agent in NoEnvironment and picker banner for a Viewer", async () => {
+      await withViewer(async () => {
+        plans.none = {
+          ...plan(null),
+          project_linked: false,
+          blocked: { code: "environment_none", message: "No environments" },
+        };
+        renderDrawer();
+        expect(
+          await screen.findByTestId("epoch-no-env-link-agent"),
+        ).toBeDisabled();
+        expect(api.put).not.toHaveBeenCalled();
+
+        cleanup();
+        plans.none = {
+          ...plan(null),
+          project_linked: false,
+        };
+        renderDrawer();
+        expect(
+          await screen.findByTestId("epoch-picker-link-agent"),
+        ).toBeDisabled();
+        expect(api.put).not.toHaveBeenCalled();
+      });
+    });
+
+    it("locks Link agent after clicking Run Epoch again from an ended job", async () => {
+      await withViewer(async () => {
+        const endedJob = { ...reviewJob, phase: "ended", ending: "stopped" };
+        jobs = listed(endedJob);
+        detail = () => Promise.resolve({ data: endedJob });
+        plans.none = {
+          ...plan({ id: ENV, name: "Support line" }),
+          project_linked: false,
+        };
+        const user = userEvent.setup();
+        renderDrawer();
+        await user.click(
+          await screen.findByRole("button", { name: "Run Epoch again" }),
+        );
+        expect(await screen.findByTestId("epoch-plan-link-agent")).toBeDisabled();
+        expect(screen.getByTestId("epoch-draft-scenarios")).toBeDisabled();
+        expect(api.put).not.toHaveBeenCalled();
+      });
+    });
   });
 });
