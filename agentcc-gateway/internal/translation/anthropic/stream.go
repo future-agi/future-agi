@@ -36,8 +36,9 @@ type streamState struct {
 	toolOrder         []int
 	toolBytes         int
 	pendingStopReason string
-	pendingUsage      *models.Usage
-	startStatedCache  bool
+	pendingUsage           *models.Usage
+	startStatedCache       bool
+	startStatedCacheWrite  bool
 	// toolNameMapping maps truncated tool name → original name, populated
 	// when the caller used WithMapping. Applied on tool_use content_block_start
 	// emission so the SDK sees the original name the client sent.
@@ -152,10 +153,19 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 	// can be partial or superseded. Only canonical EOF seals the final report.
 	// If a later chunk restates prompt tokens with zero cached tokens, clear
 	// any earlier cached token count so it is not double-counted.
-	if chunk.Usage != nil && chunk.Usage.PromptTokens > 0 && chunk.Usage.CachedTokens() == 0 && state.pendingUsage != nil && state.pendingUsage.CachedTokens() > 0 {
+	if chunk.Usage != nil && chunk.Usage.PromptTokens > 0 && state.pendingUsage != nil {
+		clearRead := chunk.Usage.CachedTokens() == 0 && state.pendingUsage.CachedTokens() > 0
+		clearWrite := chunk.Usage.PromptDetails.CacheWriteTokens == 0 && state.pendingUsage.PromptDetails.CacheWriteTokens > 0
 		merged := models.MergeUsage(state.pendingUsage, chunk.Usage)
-		merged.PromptDetails.CachedTokens = 0
-		merged.PromptTokensDetails = nil
+		if clearRead {
+			merged.PromptDetails.CachedTokens = 0
+		}
+		if clearWrite {
+			merged.PromptDetails.CacheWriteTokens = 0
+		}
+		if clearRead || clearWrite {
+			merged.PromptTokensDetails = nil
+		}
 		state.pendingUsage = merged
 	} else {
 		state.pendingUsage = models.MergeUsage(state.pendingUsage, chunk.Usage)
@@ -175,6 +185,7 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 		}
 		startUsage := dialectUsage(start)
 		state.startStatedCache = startUsage.CacheReadInputTokens != nil
+		state.startStatedCacheWrite = startUsage.CacheCreationInputTokens != nil
 		emit(ctx, events, sseFrame("message_start", MessageStartEvent{
 			Type: "message_start",
 			Message: MessageStartMsg{
@@ -266,6 +277,10 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 	if state.startStatedCache && deltaUsage.CacheReadInputTokens == nil {
 		zero := 0
 		deltaUsage.CacheReadInputTokens = &zero
+	}
+	if state.startStatedCacheWrite && deltaUsage.CacheCreationInputTokens == nil {
+		zero := 0
+		deltaUsage.CacheCreationInputTokens = &zero
 	}
 	emit(ctx, events, sseFrame("message_delta", MessageDeltaEvent{
 		Type: "message_delta",
