@@ -357,8 +357,8 @@ func TestDirectQualifiedFreeEmbeddingIgnoresBareNonTokenRate(t *testing.T) {
 	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
 	rc := embeddingRC("gigachat/Embeddings", "gigachat", &models.EmbeddingRequest{Model: "gigachat/Embeddings"})
 	p.ProcessResponse(context.Background(), rc)
-	if cost, present := rc.Metadata["cost"]; present || rc.Metadata["cost_source"] != string(models.CostSourceModelDB) {
-		t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, models.CostSourceModelDB)
+	if cost, present := rc.Metadata["cost"]; present || rc.Metadata["cost_source"] != "catalogue" {
+		t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, "catalogue")
 	}
 }
 
@@ -401,13 +401,13 @@ func TestAzureDeploymentFreeProvenance(t *testing.T) {
 			name:      "qualified-azure-zero-override",
 			served:    "team-embed",
 			overrides: map[string]modeldb.ModelOverride{"azure/team-embed": {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}},
-			want:      string(models.CostSourceModelDB),
+			want:      "catalogue",
 		},
 		{
 			name:      "bare-azure-zero-override",
 			served:    "team-embed",
 			overrides: map[string]modeldb.ModelOverride{"team-embed": {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}},
-			want:      string(models.CostSourceModelDB),
+			want:      "catalogue",
 		},
 		{
 			name:      "unrelated-vendor-bare-free-collision",
