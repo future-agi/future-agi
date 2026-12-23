@@ -312,7 +312,12 @@ function Wizard({ linked = null, initialBundle = null }) {
               size="small"
               disabled={!canContinue}
               onClick={() => {
-                if (step === 1) setReviewed(now);
+                // A review opened again asks for a new answer: an earlier
+                // refusal was for the request as it was then.
+                if (step === 1) {
+                  setReviewed(now);
+                  create.reset();
+                }
                 setStep(step + 1);
               }}
               data-testid="wizard-continue"

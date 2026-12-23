@@ -288,6 +288,7 @@ describe("How many replicas the form allows", () => {
     expect(await screen.findByTestId("scaling-off")).toBeInTheDocument();
 
     await userEvent.click(next());
+    expect(screen.queryByTestId("deploy-error")).toBeNull();
     await userEvent.click(screen.getByTestId("deploy-submit"));
     await waitFor(() => expect(engine.creates).toHaveLength(2));
     expect(engine.creates[1]).not.toHaveProperty("scale");
