@@ -28,7 +28,9 @@ func legacyFunctionServer(t *testing.T, contentType, respond string) (*Server, *
 	sent := &[]string{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		*sent = append(*sent, string(body))
+		if r.Method == http.MethodPost { // not the connectivity check
+			*sent = append(*sent, string(body))
+		}
 		w.Header().Set("Content-Type", contentType)
 		io.WriteString(w, respond)
 	}))
