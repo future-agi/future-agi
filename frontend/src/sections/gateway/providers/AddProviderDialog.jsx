@@ -36,7 +36,11 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
-import { FIELD_LABEL_OFFSET, atFieldSx } from "../components/frame/fieldRow";
+import {
+  FIELD_LABEL_OFFSET,
+  atFieldSx,
+  smallFieldSx,
+} from "../components/frame/fieldRow";
 import { maskedKey } from "./maskedKey";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -1606,7 +1610,7 @@ const AddProviderDialog = ({
         open={open}
         onClose={handleClose}
         maxWidth={false}
-        PaperProps={{ sx: { maxWidth: 720 } }}
+        PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
         fullWidth
       >
         {/* MUI names the dialog by this title; the Close button sits outside
