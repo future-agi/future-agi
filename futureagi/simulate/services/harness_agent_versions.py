@@ -4239,19 +4239,25 @@ def retry_preflight(version: AgentVersion) -> bool:
             )
         # A stuck check is dated from its restart, not from when it was first asked.
         runtime.check_started_at = timezone.now()
-        update_fields = ["preflight_status", "check_started_at", "updated_at"]
+        runtime.preflighted_at = None
+        update_fields = [
+            "preflight_status",
+            "check_started_at",
+            "preflighted_at",
+            "updated_at",
+        ]
         if runtime.preflight_status == Status.FAILED:
             runtime.preflight_status = Status.PENDING
             duplicate = _live_duplicate(runtime)
             if duplicate is not None:
                 raise _duplicate(duplicate)
-            if isinstance(runtime.preflight_report, Mapping):
-                runtime.preflight_report = {
-                    name: value
-                    for name, value in runtime.preflight_report.items()
-                    if name not in _ATTEMPT_REPORT_KEYS
-                }
-                update_fields.append("preflight_report")
+        if isinstance(runtime.preflight_report, Mapping):
+            runtime.preflight_report = {
+                name: value
+                for name, value in runtime.preflight_report.items()
+                if name not in _ATTEMPT_REPORT_KEYS
+            }
+            update_fields.append("preflight_report")
         try:
             with transaction.atomic():
                 runtime.save(update_fields=update_fields)

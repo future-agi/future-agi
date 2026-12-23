@@ -366,10 +366,10 @@ function SandboxLine({
     .join(" · ");
 
   const timeRange =
-    sb.startedAt != null && sb.endedAt != null
-      ? `${formatClock(sb.startedAt)} → ${formatClock(sb.endedAt)}`
-      : sb.startedAt != null && live
-        ? `${formatClock(sb.startedAt)} → now`
+    sb.startedAt != null && live
+      ? `${formatClock(sb.startedAt)} → now`
+      : sb.startedAt != null && sb.endedAt != null
+        ? `${formatClock(sb.startedAt)} → ${formatClock(sb.endedAt)}`
         : sb.startedAt != null
           ? formatClock(sb.startedAt)
           : null;

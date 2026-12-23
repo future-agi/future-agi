@@ -1474,6 +1474,21 @@ describe("LogsDrawer", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onClose.mock.calls[0][1]).toBe("escapeKeyDown");
   });
+
+  it("shows a live '→ now' range even if a stale endedAt timestamp is present", () => {
+    const staleEndedAt = BASE_START - 60_000;
+    const log = makeSampleLog({
+      live: true,
+      outcome: "running",
+      sandbox: {
+        ...makeSampleLog().sandbox,
+        startedAt: BASE_START,
+        endedAt: staleEndedAt,
+      },
+    });
+    render(<LogViewer log={log} />);
+    expect(screen.getByText(/→ now/)).toBeInTheDocument();
+  });
 });
 
 describe("useLogClock", () => {
