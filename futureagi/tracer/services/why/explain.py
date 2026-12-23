@@ -350,6 +350,41 @@ def _weight(cmp: dict) -> float:
     return n_with / (n_with + n_without)
 
 
+# Two stretches of days ran a change alike when its share of the sessions in
+# one is within this share of the larger of the two: 80% and 76%, or 5% and
+# 4.6%. It cannot be what sets them apart then, whatever its own gap.
+SAME_SHARE = 0.1
+
+
+def _shares(cmp: dict | None) -> tuple[float, float] | None:
+    """The share of the sessions that ran a change in each of the two
+    stretches of days a question compares (the comparison's ``shares``);
+    None when they were not read."""
+    found = (cmp or {}).get("shares") or {}
+    before, after = found.get("before"), found.get("after")
+    if not _finite(before) or not _finite(after):
+        return None
+    if not (0.0 <= before <= 1.0 and 0.0 <= after <= 1.0):
+        return None
+    return float(before), float(after)
+
+
+def _in_both(cmp: dict | None) -> bool:
+    """Whether both stretches ran the change, and about as much."""
+    found = _shares(cmp)
+    if found is None or not min(found):
+        return False
+    return abs(found[1] - found[0]) <= SAME_SHARE * max(found)
+
+
+def _alike(cmp: dict, units: str) -> dict:
+    """Why a change both stretches ran is not it, for its lane's row."""
+    before, after = (_in_unit(100 * share, "%") for share in _shares(cmp) or (0, 0))
+    if before == after:
+        return {"reason": f"Ran in {before} of {units} in both periods"}
+    return {"reason": f"Ran in {before} of {units} before and {after} after"}
+
+
 def _read(cmp: dict | None, delta: float) -> str:
     """PARTLY when the comparison separates the groups the way the metric
     moved, NOT_IT when it rules the change out, otherwise NOT_TESTED."""
@@ -420,6 +455,7 @@ def _tangled(
     comparisons: dict,
     loose=NOT_GROUPED_KINDS,
     near: datetime | None = None,
+    stretch: bool = False,
 ) -> list[dict]:
     """Uncompared changes on two or more lanes, each less than an hour after
     the one before: no sessions ran with one and not the other. On one lane
@@ -432,7 +468,18 @@ def _tangled(
     after ``near`` (the start of the bucket before the onset's), as two
     changes in the hour cost rose do. A run that landed earlier, with the
     number holding level in the buckets after it, is not what moved it: its
-    changes fit by timing only. With no ``near`` every run counts."""
+    changes fit by timing only. With no ``near`` every run counts.
+
+    Two stretches of days (``stretch``) have no break to reach: a run counts
+    when the sessions say how much more the second one ran it (``_shares`` of
+    any of its changes), so one that ran through both is never given their
+    whole difference."""
+
+    def reached(run: list[dict]) -> bool:
+        if stretch:
+            return any(_shares(comparisons.get(event["id"])) for event in run)
+        return near is None or lanes.utc(run[-1]["at"]) >= near
+
     uncompared = [
         event
         for event in fits
@@ -443,8 +490,7 @@ def _tangled(
     return [
         event
         for run in _together(uncompared)
-        if len({e["kind"] for e in run}) >= 2
-        and (near is None or lanes.utc(run[-1]["at"]) >= near)
+        if len({e["kind"] for e in run}) >= 2 and reached(run)
         for event in run
     ]
 
@@ -456,6 +502,7 @@ def _decide(
     loose=NOT_GROUPED_KINDS,
     compared: bool = True,
     near: datetime | None = None,
+    stretch: bool = False,
 ) -> tuple[str, str | None, dict[str, str], dict[str, float]]:
     """``(kind, cause id, roles, parts)`` from the changes that fit by
     timing. Roles map event ids to lane states; parts map each change whose
@@ -464,7 +511,12 @@ def _decide(
     Changes on the ``loose`` lanes never count as landed together. Without
     ``compared`` no same-days comparison was read, so changes that landed
     together fit by timing only: they are not read as one change. Changes
-    that landed together before ``near`` fit by timing only (``_tangled``)."""
+    that landed together before ``near`` fit by timing only (``_tangled``).
+
+    Between two stretches of days (``stretch``) a change may have run in both,
+    so its part is the gap times how much more of the sessions ran it in the
+    second (``_shares``). One both ran alike, or whose part points the other
+    way, is ruled out; one whose shares were not read stays not tested."""
     roles: dict[str, str] = {}
     parts: dict[str, float] = {}
     # In time, then lane, order, so parts that tie go to the first of them
@@ -473,12 +525,22 @@ def _decide(
         cmp = comparisons.get(event["id"])
         roles[event["id"]] = _read(cmp, delta)
         gap = _gap(cmp)
+        if stretch and _in_both(cmp):
+            roles[event["id"]] = NOT_IT
+            continue
         if roles[event["id"]] == PARTLY and cmp is not None and gap is not None:
             # The gap between the groups times the with group's share of the
             # metric. A gap is only set when both sides have sessions, so the
             # fallback never divides by zero.
-            part = gap * _weight(cmp)
-            if part:
+            weight = _weight(cmp)
+            if stretch:
+                ran = _shares(cmp)
+                if ran is None:
+                    roles[event["id"]] = NOT_TESTED
+                    continue
+                weight = ran[1] - ran[0]
+            part = gap * weight
+            if part * delta > 0:
                 parts[event["id"]] = part
             else:
                 # A change that holds none of the metric explains none of it,
@@ -496,7 +558,9 @@ def _decide(
         if cause:
             roles[cause] = CAUSE
         return (CAUSE if cause else PARTIAL), cause, roles, parts
-    tangled = _tangled(fits, roles, comparisons, loose, near) if compared else []
+    tangled: list[dict] = []
+    if compared:
+        tangled = _tangled(fits, roles, comparisons, loose, near, stretch)
     if tangled:
         roles.update({event["id"]: PARTLY for event in tangled})
         return OVERLAP, None, roles, parts
@@ -962,10 +1026,12 @@ def _verdict(
     band_method="",
     bucket="hour",
     stretch=None,
+    both=frozenset(),
 ) -> dict:
     """A headline of at most ten words with the numbers, and one sentence.
     Changes that landed together are named run by run. ``idle`` holds the
-    changes ruled out because they hold none of the metric; ``quiet`` is the
+    changes ruled out because they hold none of the metric, ``both`` those
+    ruled out because two compared stretches ran them alike; ``quiet`` is the
     sentence when no change fits by timing. Normal ups and downs inside a
     range the run read name the day and the range (``band_method`` says how
     it was read, ``unit`` writes its limits)."""
@@ -1042,6 +1108,14 @@ def _verdict(
                 f"{_landed_by(open_leads, at, started, stretch)}; we have no "
                 f"clear same-days comparison for {it} yet."
             )
+        elif fits and all(event["id"] in both for event in fits):
+            many = len(_names(fits)) > 1
+            it, they = ("them", "they do") if many else ("it", "it does")
+            sentence = (
+                f"{_labels(fits)} landed {IN_STRETCH}, but about the same share "
+                f"of sessions ran {it} in both periods, so {they} not explain "
+                f"the {move}."
+            )
         elif fits:
             # A change that holds none of the metric may still show a gap.
             it = "them" if len(_names(fits)) > 1 else "it"
@@ -1096,12 +1170,24 @@ def _waterfall(change, kind, delta, leads, parts, rows) -> list[dict]:
 
 
 def _checks(
-    kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit="", stretch=None
+    kind,
+    fits,
+    leads,
+    roles,
+    lead_cmp,
+    band,
+    at,
+    delta,
+    idle,
+    unit="",
+    stretch=None,
+    both=frozenset(),
 ) -> list[dict]:
     """Timing, the same-days comparison, and replay (not built yet). ``band``
     is the last point against the normal band, when there is a band; ``idle``
-    holds the changes ruled out because they hold none of the metric. The
-    groups' levels are written in ``unit`` when it is known."""
+    holds the changes ruled out because they hold none of the metric, ``both``
+    those two compared stretches ran alike. The groups' levels are written in
+    ``unit`` when it is known."""
     same = "Same days, side by side"
     if kind == NOISE:
         state, text = FAIL, "It stays within its normal ups and downs."
@@ -1154,11 +1240,16 @@ def _checks(
         texts: list[str] = []
         if unsettled:
             texts.append(f"No clear comparison yet for {_labels(unsettled)}.")
+        alike = [event for event in ruled if event["id"] in both]
+        ruled = [event for event in ruled if event["id"] not in both]
         if ruled:
             move = "drop" if delta < 0 else "rise"
             text = f"On the same days, sessions that had {_labels(ruled)} do not"
-            shown = "explain" if idle else "show"
+            shown = "explain" if any(e["id"] in idle for e in ruled) else "show"
             texts.append(f"{text} {shown} the {move}.")
+        if alike:
+            text = f"About the same share of sessions ran {_labels(alike)} in both"
+            texts.append(f"{text} periods.")
         state = NOT_APPLICABLE if unsettled else FAIL
         same_days = (same, state, " ".join(texts))
     else:
@@ -1211,7 +1302,10 @@ def explain(
     that separates the groups explains its gap times the comparison's
     ``share`` of the metric; without a usable ``share``, the with group's
     share of both groups' sessions stands in. A part of zero (a ``share`` of
-    0) explains none of the change, so that change is ``not_it``.
+    0) explains none of the change, so that change is ``not_it``. Between two
+    stretches it explains its gap times how much more of the sessions ran it
+    in the second (``shares``, ``{before, after}``), as it may have run in
+    both; one both ran alike is ``not_it``, and its row says so.
 
     ``bucket`` is ``hour`` or ``day``; ``metric`` names the metric in the text;
     ``latest``, the last value, is read against the normal band when there is
@@ -1284,7 +1378,7 @@ def explain(
             # Two stretches of days have no break to reach.
             near = None if stretch else bucket_end(at, bucket) - 2 * STEP[bucket]
             kind, cause, roles, parts = _decide(
-                fits, comparisons, delta, loose, compared, near
+                fits, comparisons, delta, loose, compared, near, stretch is not None
             )
             later = sorted((e for e in events if shipped_at(e) >= late), key=_order)
             for event in events:
@@ -1328,6 +1422,11 @@ def explain(
     if not noise and delta and lead is not None and lead_cmp is not None:
         if lead["kind"] in HELD_BY:
             reasons = _held_tools(fits, roles, comparisons, lead, lead_cmp, delta)
+    # Changes both of two compared stretches ran, about as much.
+    both: set[str] = set()
+    if stretch and not noise:
+        both = {e["id"] for e in fits if _in_both(comparisons.get(e["id"]))}
+        reasons.update({key: _alike(comparisons[key], units) for key in both})
     strong = bool(lead_cmp and (lead_cmp.get("balance") or {}).get("balanced"))
     if kind == NOISE:
         # A last point outside the band is not ordinary ups and downs, so no
@@ -1385,13 +1484,25 @@ def explain(
         band_method=str((change.get("normal_band") or {}).get("method") or ""),
         bucket=bucket,
         stretch=stretch,
+        both=both,
     )
     if users is not None and isinstance(mix, dict):
         verdict = _users_verdict(users, mix, leads, unit)
         checks = _users_checks(users, mix, at, metric, unit)
     else:
         checks = _checks(
-            kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit, stretch
+            kind,
+            fits,
+            leads,
+            roles,
+            lead_cmp,
+            band,
+            at,
+            delta,
+            idle,
+            unit,
+            stretch,
+            both,
         )
     if noise and stretch:
         # Read by the two levels and their sessions, not by a normal range.

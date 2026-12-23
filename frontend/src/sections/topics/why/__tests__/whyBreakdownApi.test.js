@@ -1507,6 +1507,18 @@ describe("ruledOutRows", () => {
     expect(countWords(row.reason)).toBeLessThanOrEqual(10);
   });
 
+  it("says that both of two compared stretches ran a change, not that it shows no drop", () => {
+    const base = explanation().result;
+    const reason = "Ran in 80% of sessions in both periods";
+    const [row] = ruledOutRows({
+      ...base,
+      sources: base.sources.map((source) =>
+        source.source === "model" ? { ...source, reason } : source,
+      ),
+    });
+    expect(row).toMatchObject({ lane: "model", state: "not_it", reason });
+  });
+
   it("lists a change that came after with no change saved, by its lane", () => {
     // The fixture's Evals lane came after, with no event id.
     const base = explanation().result;

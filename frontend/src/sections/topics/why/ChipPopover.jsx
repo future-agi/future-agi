@@ -841,7 +841,9 @@ export default function ChipPopover({
           <Typography variant="s3" sx={{ color: "text.tertiary" }}>
             {unconnected
               ? "No data source is connected for this yet."
-              : [source.word, origin].filter(Boolean).join(" · ")}
+              : [source.word, source.lane !== "tool" && source.reason, origin]
+                  .filter(Boolean)
+                  .join(" · ")}
           </Typography>
           {unconnected && (
             <Connect

@@ -592,6 +592,62 @@ def auto_split(project, metric, before, after, skip=frozenset()) -> dict:
     }
 
 
+def _values_of(project, event, peers) -> tuple[set[str], set[str] | None] | None:
+    """The values of the change's lane a session holds when it ran the
+    change, and when it ran what the change is set against (None: any
+    other). None when the change is neither a prompt version (by id), a
+    model nor a named release."""
+    kind = event["kind"]
+    if kind == PROMPT:
+        return prompt_values(project, str(event["ref"]), peers or [])
+    if kind == MODEL:
+        return model_values(str(event["ref"])), None
+    if kind == AGENT:
+        got = release_values(event)
+        return (got, None) if got else None
+    return None
+
+
+def shares(project, metric, sides, changes) -> dict[str, dict[str, float]]:
+    """``{event id: {before, after}}``: the share of the topic's sessions
+    that ran each of ``changes`` in the two stretches of days ``sides``
+    compares (``(start, end)`` each), out of every session the measure
+    counts there. A change explains of the gap between the two only what it
+    ran more in the second than in the first. One read for all of them; {}
+    when a stretch counts no session."""
+    ran = []
+    for event in changes:
+        values = _values_of(project, event, [])
+        if values is not None:
+            ran.append((str(event["id"]), event["kind"], sorted(values[0])))
+    if not ran:
+        return {}
+    counts = {}
+    for name, (start, end) in zip(("before", "after"), sides, strict=True):
+        inside = Q(started_at__gte=start, started_at__lt=end)
+        counts[name] = Count("reading", filter=inside)
+        for index, (_, kind, got) in enumerate(ran):
+            had = inside & Q(**{f"ran_{kind}__in": got})
+            counts[f"{name}_{index}"] = Count("reading", filter=had)
+    row = (
+        topic_series._facts(project, metric, sides[0][0], sides[1][1])
+        .annotate(
+            reading=_reading(metric),
+            **{
+                f"ran_{kind}": KeyTextTransform(KEYS[kind], "attrs")
+                for kind in {kind for _, kind, _ in ran}
+            },
+        )
+        .aggregate(**counts)
+    )
+    if not (row["before"] and row["after"]):
+        return {}
+    return {
+        key: {name: row[f"{name}_{i}"] / row[name] for name in ("before", "after")}
+        for i, (key, _, _) in enumerate(ran)
+    }
+
+
 def compare_change(project, metric, start, end, event, peers=None) -> dict | None:
     """``compare.compare``'s result for one change inside the topic over
     ``[start, end)``: ``{with, without, effect, p, share, balance,
@@ -602,19 +658,10 @@ def compare_change(project, metric, start, end, event, peers=None) -> dict | Non
     template. None when the change is neither a prompt version (by id), a
     model nor a named release."""
     kind = event["kind"]
-    if kind == PROMPT:
-        values = prompt_values(project, str(event["ref"]), peers or [])
-        if values is None:
-            return None
-        got, other = values
-    elif kind == MODEL:
-        got, other = model_values(str(event["ref"])), None
-    elif kind == AGENT:
-        got, other = release_values(event), None
-        if not got:
-            return None
-    else:
+    values = _values_of(project, event, peers)
+    if values is None:
         return None
+    got, other = values
     cells = _cells(project, metric, start, end, kind, got, other)
     found = compare.summarise(metric, cells, kind, [compare.DAY, other_lane(kind)])
     found["unit"] = topic_series.unit_of(metric)

@@ -3419,7 +3419,10 @@ export function ruledOutRows(result, sources = stripSources(result)) {
           // A tool change ruled out says why: the sessions that held.
           reason = source.reason ?? null;
         } else {
-          reason = notItReason(result, source.eventId, source.lane);
+          // One that both of two compared stretches ran says so: its groups
+          // do differ on the same days.
+          reason =
+            source.reason ?? notItReason(result, source.eventId, source.lane);
         }
         return {
           lane: source.lane,

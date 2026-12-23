@@ -1473,3 +1473,97 @@ def test_a_prompt_version_shipped_by_a_release_lands_when_the_release_did():
     after = ONSET + 30 * MINUTE
     result = explain.explain(change(), sources(), [shipped(after)], comparisons)
     assert "landed Nov 24, 22:10 UTC, just before" in result["verdict"]["sentence"]
+
+
+# ─── Two stretches of days set against each other ────────────────────────────
+STRETCH = (ONSET - 7 * DAY, ONSET + 7 * DAY)
+# Shipped on the first day of the earlier week, so both weeks ran it.
+EARLY = event("prompt", ONSET - 6 * DAY, "Prompt v2")
+# A tool that broke in the later week, which nothing compares.
+BROKE = event("tool", ONSET + 4 * DAY, "Search errors up")
+
+
+def across(events, comparisons, delta=-16.0):
+    """A question that sets a week against the one before it."""
+    return explain.explain(
+        change(delta, before=66.0),
+        sources(),
+        events,
+        comparisons,
+        bucket="day",
+        metric="resolution",
+        unit="%",
+        stretch=STRETCH,
+    )
+
+
+def ran(before, after, effect=-30.0, **given):
+    """A same-days comparison with the share of each week that ran it."""
+    shares = {"before": before, "after": after}
+    return compared(effect, share=0.8, shares=shares, **given)
+
+
+def test_a_change_both_weeks_ran_alike_does_not_explain_what_sets_them_apart():
+    """A version four in five sessions ran in both weeks reads 30 points
+    worse on the same days, and so did it the week before: the drop between
+    them came from something else, the tool that broke in the later one."""
+    result = across([EARLY, BROKE], {EARLY["id"]: ran(0.8, 0.8)})
+    assert states(result) == strip(prompt=explain.NOT_IT, tool=explain.NOT_TESTED)
+    assert result["cause_event_id"] is None
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["verdict"]["sentence"].startswith("Search errors up landed")
+    assert [step["kind"] for step in result["waterfall"]] == ["anchor", "rest", "anchor"]
+    row = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert row["reason"] == "Ran in 80% of sessions in both periods"
+
+    alone = across([EARLY], {EARLY["id"]: ran(0.8, 0.76)})
+    assert alone["verdict"]["sentence"] == (
+        "Prompt v2 landed within the days compared, but about the same share of "
+        "sessions ran it in both periods, so it does not explain the drop."
+    )
+    assert check(alone, "same_days")["text"] == (
+        "About the same share of sessions ran Prompt v2 in both periods."
+    )
+    row = next(row for row in alone["sources"] if row["source"] == "prompt")
+    assert row["reason"] == "Ran in 80% of sessions before and 76% after"
+
+
+def test_a_change_explains_what_the_later_week_ran_more_of_it():
+    """30 points worse, on half of the later week's sessions more than of the
+    earlier one's: 15 of the 16 points, not 24 cut down to all 16."""
+    result = across([EARLY], {EARLY["id"]: ran(0.3, 0.8)})
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-15.0)
+    assert adds_up(result)
+    # New in the later week: its whole share.
+    fresh = across([EARLY], {EARLY["id"]: ran(0.0, 0.5)})
+    assert fresh["waterfall"][1]["d"] == pytest.approx(-15.0)
+
+
+def test_a_change_the_later_week_ran_less_of_does_not_explain_a_drop():
+    result = across([EARLY], {EARLY["id"]: ran(0.8, 0.3)})
+    assert states(result)["prompt"] == explain.NOT_IT
+    assert result["cause_event_id"] is None
+
+
+def test_a_change_with_no_share_of_each_week_stays_not_tested():
+    result = across([EARLY], {EARLY["id"]: compared(-30.0, share=0.8)})
+    assert states(result)["prompt"] == explain.NOT_TESTED
+    assert result["verdict"]["kind"] == explain.TIMING
+
+
+def test_changes_that_landed_together_explain_only_what_the_later_week_ran_more():
+    """A version and a model that came in at once have no sessions with one
+    and not the other. They are the change only where the later week ran more
+    of them, never when both weeks did alike or it was not read."""
+    model = event("model", EARLY["at"] + 5 * MINUTE, "openai/gpt-5.1-mini")
+
+    def together(shares):
+        alone = {"with": {"value": 50.0, "n": 900}, "without": {"n": 0}, "p": None}
+        read = {**alone, "shares": shares} if shares else alone
+        found = {EARLY["id"]: read, model["id"]: read}
+        return across([EARLY, model], found)["verdict"]["kind"]
+
+    assert together({"before": 0.4, "after": 1.0}) == explain.OVERLAP
+    assert together({"before": 1.0, "after": 1.0}) == explain.UNKNOWN
+    assert together(None) == explain.TIMING

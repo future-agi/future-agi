@@ -671,6 +671,16 @@ def _compared_stretch(explanation) -> tuple[datetime, datetime] | None:
     return start, end
 
 
+def _compared_sides(explanation):
+    """The two stretches of days ``_compared_stretch`` holds, ``(start, end)``
+    each, the earlier first; None for any other question."""
+    stretch = _compared_stretch(explanation)
+    if stretch is None:
+        return None
+    split = _at(explanation.request["split_at"])
+    return (stretch[0], split), (split, stretch[1])
+
+
 def _topic_change(explanation, metric, start, at, end, closed) -> dict:
     """The change between ``[start, at)`` and ``[at, end)`` over a topic's
     sessions: each side's level over all of them, the change the topic's page
@@ -1096,7 +1106,30 @@ def _topic_reads(explanation, metric, picked, at, window):
             skipped[event["id"]] = NOT_FOUND
         else:
             comparisons[event["id"]] = read
+    compared = [event for event in picked if event["id"] in comparisons]
+    for key, ran in _stretch_shares(explanation, metric, compared).items():
+        comparisons[key]["shares"] = ran
     return comparisons, skipped
+
+
+def _stretch_shares(explanation, metric, compared) -> dict[str, dict]:
+    """How much of each compared stretch of days ran each change
+    (``topic_compare.shares``), which says what it explains of the gap
+    between them; {} for any other question, or when it can't be read."""
+    from tracer.services.why import topic_compare
+
+    sides = _compared_sides(explanation)
+    if sides is None or not compared:
+        return {}
+    try:
+        return topic_compare.shares(explanation.project, metric, sides, compared)
+    except ValueError:
+        # A filtered topic whose sessions could not all be resolved.
+        return {}
+    except Exception as exc:
+        if not _unavailable(exc):
+            raise
+        return {}
 
 
 def _project_reads(explanation, metric, module, picked, at, window):

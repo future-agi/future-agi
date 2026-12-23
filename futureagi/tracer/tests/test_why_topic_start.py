@@ -402,6 +402,47 @@ def test_a_topics_month_is_set_against_the_month_before(
     assert _start(auth_client, longer).status_code == 400
 
 
+def _arrival(name, at):
+    """A model new on the spans at ``at``."""
+    ramp = [{"t": at, "share": 0.8}]
+    origin = "from span attribute model"
+    return lanes.event("model", name, at, name, origin, name, ramp=ramp)
+
+
+def test_a_model_both_weeks_ran_is_not_the_drop_between_them(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Four in five sessions ran the new model in both weeks, and it resolves
+    fewer than the old one on every day. Five days ago it got worse still:
+    the two weeks are set apart by that, not by the model coming in."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    for ago in range(1, 14):
+        for i in range(50):
+            new = i % 5 > 0
+            usual, worse = (7, 3) if new else (10, 10)
+            good = i % 10 < (worse if ago < 6 else usual)
+            _seeded(
+                observe_project,
+                subject,
+                now + timedelta(minutes=i),
+                [(ago, 1, int(good))],
+                lambda at, new=new: "new" if new else "old",
+            )
+    arrival = _arrival("new", now - timedelta(days=13, hours=2))
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch, [arrival])
+
+    assert result["change"]["onset"]["direction"] == "down"
+    compared = result["comparisons"][arrival["id"]]
+    assert compared["effect"] < 0 and compared["p"] < 0.01
+    assert compared["shares"] == pytest.approx({"before": 0.8, "after": 0.8})
+    assert result["cause_event_id"] is None
+    lane = next(row for row in result["sources"] if row["source"] == "model")
+    assert lane["state"] == "not_it"
+    assert lane["reason"] == "Ran in 80% of sessions in both periods"
+
+
 def test_a_viewer_cannot_ask_a_topic_again(
     organization, workspace, observe_project, subject
 ):
