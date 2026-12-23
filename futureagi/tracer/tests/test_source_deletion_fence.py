@@ -441,6 +441,32 @@ def test_a_collector_delete_keeps_what_a_task_that_goes_on_stored_since(
     assert (before.deleted, since.deleted) == (True, False)
 
 
+def test_a_late_collector_delete_tells_the_runs_that_ended_since_by_their_age(
+    source, delete_collector_trace
+):
+    """Another delete has ended two Ask runs by the time this one takes the
+    project, and both hold a result newer than this deletion. The run made
+    before it read the spans it deleted; the one made since read the trace
+    sent again, and keeps its result."""
+    older, _, _ = instant(source.project, timezone.now())
+    cutoff = timezone.now()
+    newer, _, _ = instant(source.project, timezone.now())
+    results = [
+        _failing_eval(source.config, source.span, str(task.id))
+        for task in (older, newer)
+    ]
+    for task in (older, newer):
+        retention._retire_instant_task(
+            task.id, organization_id=source.project.organization_id
+        )
+
+    delete_collector_trace(cutoff=cutoff)
+
+    for result in results:
+        result.refresh_from_db()
+    assert [result.deleted for result in results] == [True, False]
+
+
 @pytest.mark.parametrize("edge", ["trace", "version"])
 def test_lost_worker_recovery_releases_entry_before_answer_copy(
     source, monkeypatch, edge

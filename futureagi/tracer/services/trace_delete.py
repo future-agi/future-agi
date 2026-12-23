@@ -209,9 +209,10 @@ def _retire_ch_only_dependents(
 
     ``cutoff`` (the deletion time, once the spans are gone) limits the cascade
     to rows created at or before it, so a retry never retires what a re-sent
-    trace wrote after the deletion; the results of an Ask run ended here go
-    whenever they were stored. ``span_ids`` are the spans of these traces: a
-    score kept on a span (its trace left empty) is retired with them.
+    trace wrote after the deletion; the results of an Ask run made by then go
+    whenever they were stored, once it has ended, here or before. ``span_ids``
+    are the spans of these traces: a score kept on a span (its trace left
+    empty) is retired with them.
 
     What was read from the traces' sessions goes too, as in the Postgres soft
     delete, in a step of its own (``retire_sessions_of_ch_traces``) once
@@ -241,11 +242,11 @@ def _retire_ch_only_dependents(
             .filter(pk=project.id)
             .values_list("pk", flat=True)
         )
-        # Before the retirement: it marks tasks deleted, and those are not
-        # listed here any more.
+        # Deleted tasks too: an Ask run ended by an earlier delete, or earlier
+        # in this one, still has its results on the traces deleted only now.
         task_ids = [
             str(task_id)
-            for task_id in EvalTask.no_workspace_objects.filter(
+            for task_id in EvalTask._base_manager.filter(
                 project_id=project.id
             ).values_list("id", flat=True)
         ]
@@ -257,8 +258,12 @@ def _retire_ch_only_dependents(
             trace_id__in=ch_ids, eval_task_id__in=task_ids
         )
         if cutoff is not None:
-            # However new, what a run ended here stored is of the old spans.
-            ended = EvalTask._base_manager.filter(id__in=task_ids, deleted=True)
+            # However new, what a run that has ended stored is of the old spans.
+            # Only a task that goes on, or one made since, can have read the
+            # trace sent again.
+            ended = EvalTask._base_manager.filter(
+                id__in=task_ids, deleted=True, created_at__lte=cutoff
+            )
             ended_ids = [str(pk) for pk in ended.values_list("id", flat=True)]
             results = results.filter(
                 Q(created_at__lte=cutoff) | Q(eval_task_id__in=ended_ids)

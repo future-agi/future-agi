@@ -22,6 +22,7 @@ from tfc.temporal.common.registry import TEMPORAL_ACTIVITY_MODULES
 from tfc.temporal.drop_in.workflow import TaskRunnerInput, _resolve_retry_policy
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.insights import InsightRun
+from tracer.models.instant_eval import InstantEvalRow
 from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.observe_comment import ObserveComment
 from tracer.models.topics import (
@@ -332,6 +333,49 @@ def test_a_deleted_trace_keeps_older_ask_runs_that_name_other_units(
 
     assert _gone(named) == {True}
     assert _gone(others) == {False}
+
+
+@pytest.mark.parametrize("way", ["one-request", "two-requests", "chunks"])
+def test_a_run_that_has_ended_leaves_no_result_on_a_trace_deleted_after_it(
+    observe_project, custom_eval_config, delete, monkeypatch, way
+):
+    """One finished Ask run read two traces. The first one deleted ends it;
+    its result on the other goes with that trace, whether they are deleted
+    in one request, one of them stored in Postgres, or in two, or as a
+    session of more traces than one chunk takes."""
+    session = TraceSession.objects.create(project=observe_project)
+    first = "postgres" if way == "one-request" else "clickhouse"
+    trace_ids = [
+        _stored(observe_project, session, where) for where in (first, "clickhouse")
+    ]
+    task = _asked(observe_project, "traces", trace_ids[0], str(session.id))
+    InstantEvalRow.objects.create(
+        task=task, row_id=trace_ids[1], unit="traces", time=timezone.now()
+    )
+    results = [
+        EvalLogger.objects.create(
+            trace_id=trace_id,
+            observation_span_id=uuid.uuid4().hex[:16],
+            custom_eval_config=custom_eval_config,
+            target_type=EvalTargetType.TRACE,
+            output_float=0.2,
+            eval_task_id=str(task.id),
+        )
+        for trace_id in trace_ids
+    ]
+
+    if way == "chunks":
+        monkeypatch.setattr("tracer.views.public_query.CHUNK", 1)
+        delete("public-thread", str(session.id), trace_ids)
+    elif way == "two-requests":
+        delete("public-traces", str(session.id), trace_ids[:1])
+        assert _gone([task, results[0]]) == {True}
+        assert _gone(results[1:]) == {False}
+        delete("public-traces", str(session.id), trace_ids[1:])
+    else:
+        delete("public-traces", str(session.id), trace_ids)
+
+    assert _gone([task, *results]) == {True}
 
 
 WAITS_FOR_CLICKHOUSE = (
