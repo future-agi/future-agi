@@ -493,15 +493,16 @@ def base_suite_of(suites: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     """Select the release's primary base suite, matching `readyEnvironments.js`."""
     if not suites:
         return None
-    for suite in suites:
+    latest = list(reversed(suites))
+    for suite in latest:
         if str(suite.get("name") or "").endswith("_base"):
             return dict(suite)
-    for suite in suites:
+    for suite in latest:
         scenario_count = int(suite.get("scenario_count") or 0)
         origins = suite.get("origins") or {}
         if origins.get("base") == scenario_count:
             return dict(suite)
-    return dict(suites[0])
+    return dict(latest[0])
 
 
 def serialize_releases(
@@ -523,7 +524,9 @@ def serialize_releases(
 
     locks = {
         lock.suite_id: lock_summary(lock)
-        for lock in HarnessReleaseLock._base_manager.filter(suite__environment__in=envs)
+        for lock in HarnessReleaseLock._base_manager.filter(
+            suite__environment__in=envs, deleted=False
+        )
     }
     from simulate.services.public_benchmarks import (
         benchmark_release_summary_for_release,

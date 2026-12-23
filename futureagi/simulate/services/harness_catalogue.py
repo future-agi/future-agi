@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -412,16 +413,9 @@ def _release_entry_key(release: dict[str, Any], manifest: dict[str, Any]) -> str
     return f"release:{release['digest']}"
 
 
-def _derive_splits_and_rl_access(
-    manifest: dict[str, Any], *, can_run: bool
-) -> tuple[list[str], dict[str, int], str]:
-    """Read explicitly recorded split counts from the sealed manifest; never fabricate splits."""
-    metadata = manifest.get("metadata") or {}
-    catalogue = metadata.get("catalogue") or {}
-    raw_split_counts = catalogue.get("split_counts") or metadata.get("split_counts")
-
+def _parse_split_counts(raw_split_counts: Any) -> dict[str, int]:
     split_counts: dict[str, int] = {}
-    if isinstance(raw_split_counts, dict):
+    if isinstance(raw_split_counts, Mapping):
         for split in SPLIT_LABELS:
             raw_value = raw_split_counts.get(split)
             if isinstance(raw_value, bool) or raw_value is None:
@@ -432,11 +426,33 @@ def _derive_splits_and_rl_access(
                 continue
             if parsed > 0:
                 split_counts[split] = parsed
+    return split_counts
+
+
+def _derive_splits_and_rl_access(
+    manifest: dict[str, Any],
+    *,
+    can_run: bool,
+    release_lock: Mapping[str, Any] | None = None,
+    evaluation_only: bool = False,
+) -> tuple[list[str], dict[str, int], str]:
+    """Read split counts from the sealed manifest, falling back to the published release lock."""
+    metadata = manifest.get("metadata") or {}
+    catalogue = metadata.get("catalogue") or {}
+    raw_split_counts = catalogue.get("split_counts") or metadata.get("split_counts")
+
+    split_counts = _parse_split_counts(raw_split_counts)
+    if not split_counts and isinstance(release_lock, Mapping):
+        split_counts = _parse_split_counts(release_lock)
 
     if split_counts:
         splits = list(split_counts.keys())
         if can_run:
-            rl_access = "rl_ready" if "train" in split_counts else "eval_only"
+            rl_access = (
+                "rl_ready"
+                if "train" in split_counts and not evaluation_only
+                else "eval_only"
+            )
         else:
             rl_access = "not_runnable"
         return splits, split_counts, rl_access
@@ -562,10 +578,6 @@ def _serialize_release_entry(
     else:
         category = "general"
 
-    splits, split_counts, rl_access = _derive_splits_and_rl_access(
-        manifest, can_run=can_run
-    )
-
     version = metadata.get("version") or manifest.get("version")
     release_version = (
         str(version) if version else str(release["digest"]).removeprefix("sha256:")[:12]
@@ -619,6 +631,19 @@ def _serialize_release_entry(
                 "module": None,
                 "attribution": None,
             }
+
+    evaluation_only = bool(
+        (base_suite or {}).get("evaluation_only")
+        or (catalog_meta or {}).get("evaluation_only")
+        or benchmark_release.get("test_only")
+    )
+    release_lock = base_suite.get("lock") if base_suite is not None else None
+    splits, split_counts, rl_access = _derive_splits_and_rl_access(
+        manifest,
+        can_run=can_run,
+        release_lock=release_lock,
+        evaluation_only=evaluation_only,
+    )
 
     return {
         "id": str(release["id"]),
