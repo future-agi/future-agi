@@ -76287,6 +76287,180 @@ export const ModelHubSkillsReviewInboxSeenCreateBody = zod.object({
   revision: zod.number().min(1),
 });
 
+/**
+ * Search the skills library. Takes the filters and paging of GET /model-hub/skills/ plus typed text (search, content_search) in the JSON body, so that text never enters a URL. Returns the same page.
+ */
+export const modelHubSkillsSearchCreateBodyPageDefault = 1;
+
+export const modelHubSkillsSearchCreateBodyPageSizeDefault = 25;
+export const modelHubSkillsSearchCreateBodyPageSizeMax = 100;
+
+export const modelHubSkillsSearchCreateBodyTagMax = 20;
+
+export const modelHubSkillsSearchCreateBodyLabelMax = 20;
+
+export const modelHubSkillsSearchCreateBodySortDefault = `updated`;
+export const modelHubSkillsSearchCreateBodyOrderDefault = `desc`;
+export const modelHubSkillsSearchCreateBodyContentSearchMin = 3;
+export const modelHubSkillsSearchCreateBodyContentSearchMax = 128;
+
+export const modelHubSkillsSearchCreateBodyNoRuntimeLoadDaysMax = 30;
+
+export const modelHubSkillsSearchCreateBodyFrontmatterKeyMax = 128;
+
+export const modelHubSkillsSearchCreateBodyFrontmatterKeyRegExp = new RegExp(
+  "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+);
+export const modelHubSkillsSearchCreateBodyFrontmatterValueMax = 200;
+
+export const ModelHubSkillsSearchCreateBody = zod.object({
+  page: zod.number().min(1).default(modelHubSkillsSearchCreateBodyPageDefault),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubSkillsSearchCreateBodyPageSizeMax)
+    .default(modelHubSkillsSearchCreateBodyPageSizeDefault),
+  search: zod.string().optional(),
+  tag: zod
+    .array(zod.string())
+    .max(modelHubSkillsSearchCreateBodyTagMax)
+    .optional()
+    .describe(
+      "One tag or several (repeated query key or a list); any matches.",
+    ),
+  label: zod
+    .array(zod.string())
+    .max(modelHubSkillsSearchCreateBodyLabelMax)
+    .optional()
+    .describe(
+      "One label or several (repeated query key or a list); any matches.",
+    ),
+  sort: zod
+    .enum(["updated", "name", "created"])
+    .default(modelHubSkillsSearchCreateBodySortDefault),
+  order: zod
+    .enum(["asc", "desc"])
+    .default(modelHubSkillsSearchCreateBodyOrderDefault),
+  content_search: zod
+    .string()
+    .min(modelHubSkillsSearchCreateBodyContentSearchMin)
+    .max(modelHubSkillsSearchCreateBodyContentSearchMax)
+    .optional()
+    .describe(
+      "Literal text in eligible latest-version files. Narrow large searches with other filters.",
+    ),
+  latest_test_failed: zod.boolean().optional(),
+  no_runtime_load_days: zod
+    .number()
+    .min(1)
+    .max(modelHubSkillsSearchCreateBodyNoRuntimeLoadDaysMax)
+    .optional()
+    .describe(
+      "Recording-capable published skills with no verified load in the preceding N days.",
+    ),
+  regressed_after_last_label_move: zod.boolean().optional(),
+  used_by_agent_id: zod.guid().optional(),
+  frontmatter_key: zod
+    .string()
+    .max(modelHubSkillsSearchCreateBodyFrontmatterKeyMax)
+    .regex(modelHubSkillsSearchCreateBodyFrontmatterKeyRegExp)
+    .optional()
+    .describe(
+      "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
+    ),
+  frontmatter_op: zod
+    .enum([
+      "equals",
+      "contains",
+      "starts_with",
+      "ends_with",
+      "is_set",
+      "not_equals",
+      "not_contains",
+      "is_not_set",
+    ])
+    .optional()
+    .describe(
+      "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+    ),
+  frontmatter_value: zod
+    .string()
+    .max(modelHubSkillsSearchCreateBodyFrontmatterValueMax)
+    .optional()
+    .describe(
+      "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+    ),
+});
+
+export const modelHubSkillsSearchCreateResponseResultResultsItemContentMatchesItemSnippetMax = 160;
+
+export const modelHubSkillsSearchCreateResponseResultContentSearchWithheldMin = 0;
+
+export const ModelHubSkillsSearchCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    count: zod.number(),
+    page: zod.number(),
+    page_size: zod.number(),
+    total_pages: zod.number(),
+    results: zod.array(
+      zod.object({
+        release_revision: zod.number(),
+        protected_label_names: zod.array(zod.string().min(1)),
+        id: zod.guid(),
+        name: zod.string().min(1),
+        description: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        latest_version: zod.number().nullish(),
+        labels: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            version: zod.number(),
+          }),
+        ),
+        has_draft: zod.boolean().optional(),
+        updated_at: zod.iso.datetime({ offset: true }),
+        updated_by: zod.union([
+          zod.object({
+            id: zod.guid(),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        created_at: zod.iso.datetime({ offset: true }),
+        fetches_7d: zod.number().optional(),
+        file_count: zod.number().nullish(),
+        used_by: zod.number().optional(),
+        content_matches: zod
+          .array(
+            zod.object({
+              path: zod.string().min(1),
+              version: zod.number(),
+              snippet: zod
+                .string()
+                .min(1)
+                .max(
+                  modelHubSkillsSearchCreateResponseResultResultsItemContentMatchesItemSnippetMax,
+                ),
+            }),
+          )
+          .optional(),
+      }),
+    ),
+    stats: zod.object({
+      total: zod.number(),
+      in_production: zod.number(),
+      fetches_7d: zod.number(),
+      my_drafts: zod.number(),
+    }),
+    content_search_incomplete: zod.boolean().optional(),
+    content_search_withheld: zod
+      .number()
+      .min(modelHubSkillsSearchCreateResponseResultContentSearchWithheldMin)
+      .optional(),
+  }),
+});
+
 export const modelHubSkillsSpendPolicyListResponseResultRevisionMin = 0;
 
 export const modelHubSkillsSpendPolicyListResponseResultActiveSendersMin = 0;
@@ -160318,6 +160492,9 @@ export const tracerDashboardQueryBodyBreakdownsItemSourceDefault = `traces`;
 export const tracerDashboardQueryBodyBreakdownsItemAttributeTypeDefault = `string`;
 export const tracerDashboardQueryBodyBreakdownsItemDataTypeDefault = `string`;
 export const tracerDashboardQueryBodyBreakdownsDefault = [];
+export const tracerDashboardQueryBodyGroupByLimitDefault = 5;
+export const tracerDashboardQueryBodyGroupByLimitMax = 10;
+
 export const tracerDashboardQueryBodyAllowSampledDefault = false;
 
 export const TracerDashboardQueryBody = zod.object({
@@ -160622,6 +160799,17 @@ export const TracerDashboardQueryBody = zod.object({
       }),
     )
     .default(tracerDashboardQueryBodyBreakdownsDefault),
+  group_by: zod
+    .object({
+      type: zod.enum(["attribute", "tag"]),
+      key: zod.string().min(1),
+      limit: zod
+        .number()
+        .min(1)
+        .max(tracerDashboardQueryBodyGroupByLimitMax)
+        .default(tracerDashboardQueryBodyGroupByLimitDefault),
+    })
+    .optional(),
   allow_sampled: zod
     .boolean()
     .default(tracerDashboardQueryBodyAllowSampledDefault)
@@ -161446,6 +161634,9 @@ export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsItemAttr
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsItemDataTypeDefault = `string`;
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsDefault =
   [];
+export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitDefault = 5;
+export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitMax = 10;
+
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigAllowSampledDefault =
   false;
 export const tracerDashboardWidgetsPreviewQueryBodyAllowSampledDefault = false;
@@ -161795,6 +161986,19 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
       .default(
         tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsDefault,
       ),
+    group_by: zod
+      .object({
+        type: zod.enum(["attribute", "tag"]),
+        key: zod.string().min(1),
+        limit: zod
+          .number()
+          .min(1)
+          .max(tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitMax)
+          .default(
+            tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitDefault,
+          ),
+      })
+      .optional(),
     allow_sampled: zod
       .boolean()
       .default(
