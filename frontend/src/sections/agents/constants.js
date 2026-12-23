@@ -1,4 +1,18 @@
-import { AGENT_TYPES } from "src/utils/agentTypes";
+import {
+  AGENT_TYPES,
+  VOICE_TRANSPORT,
+  isLiveKitProvider,
+} from "src/api/agents/agentConstants";
+
+export {
+  AGENT_PROMPT_MAX_CHARS,
+  AGENT_TYPES,
+  VOICE_CHAT_PROVIDERS,
+  VOICE_TRANSPORT,
+  connectPromptError,
+  isLiveKitProvider,
+  promptLength,
+} from "src/api/agents/agentConstants";
 
 export const AGENT_TAB_IDS = {
   AGENT_CONFIGURATION: "AgentConfiguration",
@@ -27,29 +41,6 @@ export const PROVIDER_CHOICES = {
   RETELL: "retell",
   VAPI: "vapi",
   LIVEKIT_BRIDGE: "livekit_bridge",
-};
-
-/** Returns true for any LiveKit-based provider. */
-export const isLiveKitProvider = (provider) =>
-  provider === "livekit_bridge" || provider === "livekit";
-
-// The longest prompt a LiveKit or phone agent can be built with; the server
-// refuses a longer one.
-export const AGENT_PROMPT_MAX_CHARS = 65536;
-
-/**
- * A prompt's length as the server counts it: in characters (code points), so
- * an emoji counts once, not as the two UTF-16 units of `String.length`.
- */
-export const promptLength = (prompt) => Array.from(String(prompt ?? "")).length;
-
-/** Why a LiveKit or phone agent's prompt can't be saved, or null when it can. */
-export const connectPromptError = (prompt) => {
-  const text = String(prompt ?? "").trim();
-  if (!text) return "Add the agent's prompt";
-  if (promptLength(text) > AGENT_PROMPT_MAX_CHARS)
-    return `The prompt can be at most ${AGENT_PROMPT_MAX_CHARS.toLocaleString("en-US")} characters`;
-  return null;
 };
 
 /**
@@ -106,12 +97,6 @@ export const TARGET_SPEAKS_FIRST_COPY = {
     "Turn on if your agent greets first. The simulator waits for it before replying.",
   tooltip:
     "When on, the simulator waits for your agent's greeting. When off, the simulator opens the conversation.",
-};
-
-/** How a voice test call reaches the agent. */
-export const VOICE_TRANSPORT = {
-  WEBRTC: "webrtc",
-  TELEPHONY: "telephony",
 };
 
 /**
@@ -175,17 +160,6 @@ export const callStatusCellStyle = {
     icon: "/assets/icons/ic_failed.svg",
   },
 };
-
-export { AGENT_TYPES };
-
-export const VOICE_CHAT_PROVIDERS = [
-  { label: "Vapi", value: "vapi" },
-  { label: "Retell", value: "retell" },
-  { label: "Bland.ai", value: "bland" },
-  { label: "LiveKit", value: "livekit_bridge" },
-  // { label: "ElevenLabs", value: "elevenlabs" },
-  { label: "Others", value: "others" },
-];
 
 export const AUTH_METHODS = [{ label: "API Key", value: "api_key" }];
 

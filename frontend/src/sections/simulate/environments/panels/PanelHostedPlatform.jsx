@@ -17,11 +17,11 @@ import { parseGitHubInput } from "src/utils/githubRepository";
 import { useConnectedAgent } from "src/api/agents/agentConnect";
 import { useDebounce } from "src/hooks/use-debounce";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
-import { connectorLabel } from "src/sections/agent-playground/connect/frameworkLabels";
+import { connectorLabel } from "src/sections/common/agents/frameworkLabels";
 import { readBuildDraft, saveBuildDraft } from "../buildDrawer/buildDraft";
 import { Box, Button, Collapse, Link, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { AGENT_TYPES } from "src/sections/agents/constants";
+import { AGENT_TYPES } from "src/api/agents/agentConstants";
 import Field from "../components/Field";
 import Label from "../components/Label";
 import ChipCard from "../components/ChipCard";
@@ -37,7 +37,7 @@ import {
 } from "../components/phoneNumber";
 import { livekitUrlErrorOf } from "../components/livekitUrl";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
-import { PREFLIGHT_FIELD } from "./preflightChecks";
+import { PREFLIGHT_FIELD } from "src/sections/common/agents/preflightChecks";
 import KeysNotChecked from "../components/KeysNotChecked";
 import DisabledReason from "../components/DisabledReason";
 import {

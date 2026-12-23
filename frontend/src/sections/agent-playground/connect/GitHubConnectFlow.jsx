@@ -44,7 +44,7 @@ import { parseGitHubInput } from "src/utils/githubRepository";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
-import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
+import { PREFLIGHT_FIELD } from "src/sections/common/agents/preflightChecks";
 import RunWithAlk from "src/sections/simulate/environments/buildDrawer/forms/shared/RunWithAlk";
 import { alkRepoPath } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import {
@@ -61,19 +61,23 @@ import KeysNotChecked from "src/sections/simulate/environments/components/KeysNo
 import {
   DISABLED_FALLBACK,
   NAME_FIRST_REASON,
-} from "src/sections/simulate/environments/panels/preflightCopy";
+} from "src/sections/common/agents/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
-import EntryPicker from "./EntryPicker";
+import EntryPicker from "src/sections/common/agents/EntryPicker";
 import {
   REPO_ENTRY_HELP,
   entryError,
   entryOptionsOf,
   pickedEntry,
-} from "./entryFile";
+} from "src/sections/common/agents/entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { githubSource } from "./githubSource";
-import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/common/agents/envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -371,7 +375,11 @@ function PickFromGitHub({
         </Box>
         <Box
           data-testid="github-branch-picker"
-          sx={{ width: { xs: "100%", sm: 280, md: 320 }, minWidth: 0, flexShrink: 0 }}
+          sx={{
+            width: { xs: "100%", sm: 280, md: 320 },
+            minWidth: 0,
+            flexShrink: 0,
+          }}
         >
           <Stack
             direction="row"
@@ -552,7 +560,11 @@ function PasteLink({
         </Box>
         <Box
           data-testid="github-link-branch-picker"
-          sx={{ width: { xs: "100%", sm: 280, md: 320 }, minWidth: 0, flexShrink: 0 }}
+          sx={{
+            width: { xs: "100%", sm: 280, md: 320 },
+            minWidth: 0,
+            flexShrink: 0,
+          }}
         >
           <Field
             label="Branch or tag"

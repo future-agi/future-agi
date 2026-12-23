@@ -9,7 +9,7 @@ import {
   RawObserveProject,
   mapObserveProjectOptions,
   observeProjectGroupLabel,
-} from "./autoTracerCatalog";
+} from "./observeProjectOptions";
 
 export type { LinkedAgentSummary, ObserveProjectOption, RawObserveProject };
 

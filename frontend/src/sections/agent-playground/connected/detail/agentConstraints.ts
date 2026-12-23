@@ -1,4 +1,4 @@
-import { sourceLabel } from "../connectedAgentLabels";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 
 export type EpochSurfaceId = "prompt" | "tools" | "settings" | "code";
 export type EpochModelMode = "locked" | "approved";
@@ -429,10 +429,10 @@ export function extractCatalogModelsByProvider(
         typeof item.providers === "string"
           ? item.providers.trim()
           : Array.isArray(item.providers)
-            ? (item.providers.find(
+            ? item.providers.find(
                 (p): p is string =>
                   typeof p === "string" && p.trim().length > 0,
-              ) ?? "")
+              ) ?? ""
             : "";
       const explicitProvider =
         rawProviders ||

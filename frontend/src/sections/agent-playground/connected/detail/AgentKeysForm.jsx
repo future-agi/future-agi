@@ -22,7 +22,7 @@ import { changeBody, rejectedOnSave, stillRejected } from "./agentValues";
 import {
   choiceKey,
   missingChoiceText,
-} from "src/sections/agent-playground/connect/envChoices";
+} from "src/sections/common/agents/envChoices";
 
 const CHECK_LIMIT_MS = 3 * 60 * 1000;
 const CHECK_OUTCOMES = ["pending", "passed", "failed"];

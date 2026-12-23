@@ -33,7 +33,7 @@ import {
   tracingProjectLabel,
   usedInLabel,
   versionsParts,
-} from "./connectedAgentLabels";
+} from "src/sections/common/agents/connectedAgentLabels";
 import { observeProjectPath } from "./detail/observeProject";
 import ListToolbar from "src/components/list-toolbar/ListToolbar";
 import EmptyState from "src/components/empty-state";

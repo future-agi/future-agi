@@ -5,7 +5,7 @@ import { Box, Stack, Switch, TextField, Typography } from "@mui/material";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { promptLength } from "src/sections/agents/constants";
+import { promptLength } from "src/api/agents/agentConstants";
 import { LabeledField } from "./bits";
 import CurrentVersionShell from "./CurrentVersionShell";
 import SavedVersionChoice from "./SavedVersionChoice";

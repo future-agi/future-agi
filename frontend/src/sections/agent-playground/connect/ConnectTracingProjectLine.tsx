@@ -21,7 +21,7 @@ import {
   mapObserveProjectOptions,
   observeSlugOf,
 } from "src/sections/agent-playground/connected/detail/autoTracerCatalog";
-import ObserveProjectPicker from "src/sections/agent-playground/connected/detail/ObserveProjectPicker";
+import ObserveProjectPicker from "src/sections/common/agents/ObserveProjectPicker";
 import { MONO } from "src/sections/agent-playground/connected/detail/format";
 
 export type { TracingProjectSelection };

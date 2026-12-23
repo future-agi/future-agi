@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
-import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
+import { keyGate } from "src/sections/common/agents/keyGate";
 import UploadConnectFlow from "../UploadConnectFlow";
 
 const mockConnect = vi.fn();
@@ -885,7 +885,9 @@ describe("UploadConnectFlow", () => {
       ],
     });
 
-    const card = screen.getByTestId("found-agent-recruiting-screener-langchain");
+    const card = screen.getByTestId(
+      "found-agent-recruiting-screener-langchain",
+    );
     expect(card).toHaveTextContent("LangGraph.js");
     expect(card).toHaveTextContent(
       "about 6 tools · 0 prompt files · high confidence",

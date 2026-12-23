@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Link } from "@mui/material";
-import { goToField } from "./preflightChecks";
+import { goToField } from "src/sections/common/agents/preflightChecks";
 
 // Preflight text that takes the user to the first of `fields` on this form; plain text when the form has none.
 export default function PreflightFixLink({ fields, children }) {

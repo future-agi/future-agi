@@ -16,7 +16,7 @@ import AgentDetailHeader, {
   AgentDetailHeaderSkeleton,
 } from "./AgentDetailHeader";
 import AgentReadingState from "./AgentReadingState";
-import AgentVersionSelect from "./AgentVersionSelect";
+import AgentVersionSelect from "src/sections/common/agents/AgentVersionSelect";
 import { DETAIL_TABS, agentDetailPath } from "./agentDetailTabs";
 import useAgentRoute from "./useAgentRoute";
 import ContentSkeleton from "src/components/content-skeleton";

@@ -18,7 +18,7 @@ import AttachLibrarySkillDialog from "./AttachLibrarySkillDialog";
 import RepoSkillsSection from "./RepoSkillsSection";
 import { Card, LineSkeleton, Pill } from "./bits";
 import useAgentRoute from "./useAgentRoute";
-import usePinnedVersions from "./usePinnedVersions";
+import usePinnedVersions from "src/sections/common/agents/usePinnedVersions";
 import {
   isLibrarySkillsSupported,
   matchRuntimeSkillObserved,

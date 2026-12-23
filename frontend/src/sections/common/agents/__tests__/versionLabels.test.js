@@ -32,9 +32,7 @@ describe("failureText for a model error", () => {
   });
 
   it("explains that the gateway key is not allowed for a gateway denial", () => {
-    const text = failureText(
-      modelError({ providerFailure: "gateway_denied" }),
-    );
+    const text = failureText(modelError({ providerFailure: "gateway_denied" }));
 
     expect(text).toContain("gateway key is not allowed");
     expect(text).not.toContain("provider refused");

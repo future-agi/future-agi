@@ -1,4 +1,4 @@
-import { sourceLabel } from "../connectedAgentLabels";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 
 export type ConnectionAgentCategory =
   | "hosted"

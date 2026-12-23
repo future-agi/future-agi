@@ -1,8 +1,13 @@
 import { useSyncExternalStore } from "react";
-import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
-import { unmetChoices } from "src/sections/simulate/environments/panels/preflightCopy";
+import { keyGate } from "src/sections/common/agents/keyGate";
+import { unmetChoices } from "src/sections/common/agents/preflightCopy";
 import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
-import { ZIP_KIND, kindOf, uploadDetailsOf, uploadIconOf } from "./uploadKind";
+import {
+  ZIP_KIND,
+  kindOf,
+  uploadDetailsOf,
+  uploadIconOf,
+} from "src/sections/common/agents/uploadKind";
 
 const DRAFT_KEYS = {
   [GITHUB_SOURCE]: "agents.connect.github.draft",
