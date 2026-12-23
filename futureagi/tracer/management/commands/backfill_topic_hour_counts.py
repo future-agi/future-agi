@@ -17,6 +17,11 @@ script notices.
 
     python manage.py backfill_topic_hour_counts --check
 
+Run it after any time with one of the triggers that mark a write's hours
+switched off, however short: what was written meanwhile is marked by
+nothing, and a trigger that is on again before the schedule's next pass is
+never seen off.
+
 Nothing is counted while one of the triggers that mark a write's hours is
 missing or switched off, and the command says which. ``--install-triggers``
 puts back the missing ones first (``hour_counts.put_back``); it is safe while
@@ -56,7 +61,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--check",
             action="store_true",
-            help="Also set the counts against a recount of the units.",
+            help=(
+                "Also set the counts against a recount of the units. Run it after "
+                "any time with one of their triggers switched off, however short."
+            ),
         )
         parser.add_argument(
             "--install-triggers",

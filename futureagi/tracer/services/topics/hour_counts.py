@@ -18,7 +18,8 @@ marked hour is read from its units. So:
   marked once (``_mark_every_hour``), then recounted as any other;
 - without the triggers a change would go unmarked, so ``roll_up`` first
   looks that they are all there and on (``halted``): while one is not,
-  nothing is recounted and every project is read from its units.
+  nothing is recounted and every project is read from its units. One off
+  and on again between two passes is not seen: ``check`` is for that.
 
 The parts:
 

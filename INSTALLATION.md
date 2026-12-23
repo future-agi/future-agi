@@ -1964,13 +1964,22 @@ workers may go on running. While a long write keeps it from a table it lets go
 after 2 seconds and tries again, for about 4 minutes; if it gives up, run it
 again. After a rollback the triggers go on noting which hours change, a few
 small rows per batch of sessions, and the hours are counted when you upgrade
-again. While any of those triggers is missing or switched off, no hour is
-counted, the pages read every session as before, and the workers log
-`topics_hours_unmarked` with the triggers' names. To repair that, run the
-command below with `--install-triggers` in place of `--check`: it puts the
-missing triggers back while everything runs, counts the hours again, and
-prints the `ALTER TABLE … ENABLE TRIGGER` line for any that was switched off.
-Do not reverse the migration for it: the running app reads its tables.
+again. The schedule looks for those triggers on each pass, once a minute. From
+the pass that finds one missing or switched off, no hour is counted, the pages
+read every session as before, and the workers log `topics_hours_unmarked` with
+the triggers' names; until that pass the pages may still use the counts. To
+repair that, run the command below with `--install-triggers` in place of
+`--check`: it puts the missing triggers back while everything runs, counts the
+hours again, and prints the `ALTER TABLE … ENABLE TRIGGER` line for any that
+was switched off. Do not reverse the migration for it: the running app reads
+its tables.
+
+Sessions written while a trigger is off leave no note of it. If it is on again
+before the next pass, nothing in the log says so, and the pages keep the old
+counts of those hours. After any time with one of these triggers off, however
+short (`ALTER TABLE … DISABLE TRIGGER`, or a restore or load with
+`session_replication_role = replica`), run the command below with `--check`
+once they are on again.
 
 To count everything at once, or to check the counts against the sessions (in
 Standalone, use `app` in place of `backend`):

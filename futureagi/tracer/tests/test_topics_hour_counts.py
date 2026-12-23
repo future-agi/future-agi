@@ -1409,6 +1409,27 @@ def test_no_count_is_used_once_a_change_could_go_unmarked(rolled, neighbour):
         assert_reads_exact(whole)
 
 
+@pytest.mark.django_db(transaction=True)
+def test_the_check_finds_what_was_written_with_a_trigger_off(rolled):
+    """Off and on again between two passes: nothing saw it off, and only the
+    check, which INSTALLATION.md asks for then, finds what it left out."""
+    project = rolled["project"]
+    table = "ALTER TABLE tracer_topic_session_fact"
+    with connection.cursor() as cursor:
+        cursor.execute(f"{table} DISABLE TRIGGER USER")
+    try:
+        store.facts(project).update(outcome="unresolved")
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(f"{table} ENABLE TRIGGER USER")
+    assert hour_counts.missing() == [] and _marks(project) == {}
+    assert hour_counts.roll_up(project.id)["hours"] == 0
+    with pytest.raises(CommandError, match="counted again"):
+        call_command("backfill_topic_hour_counts", "--check", stdout=StringIO())
+    assert_counts_whole(project)
+    assert_reads_exact(project)
+
+
 def test_the_check_finds_a_wrong_count_and_has_it_counted_again(rolled):
     project = rolled["project"]
     assert hour_counts.check(project.id) == []
