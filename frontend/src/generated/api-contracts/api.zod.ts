@@ -173320,6 +173320,7 @@ export const TracerEvalTaskListEvalTasksQueryParams = zod.object({
     .min(1)
     .max(tracerEvalTaskListEvalTasksQueryPageSizeMax)
     .default(tracerEvalTaskListEvalTasksQueryPageSizeDefault),
+  source_type: zod.enum(["dataset"]).optional(),
 });
 
 export const tracerEvalTaskListEvalTasksResponseResultMetadataMinOne = 0;
@@ -213231,8 +213232,30 @@ export const UsageV2BudgetsListResponse = zod.object({
         last_triggered_period: zod.string().min(1).optional(),
         last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
+        counted: zod
+          .boolean()
+          .optional()
+          .describe(
+            "False when the organization's usage is never counted under this scope, so the budget cannot be reached.",
+          ),
       }),
     ),
+    scopes: zod
+      .array(
+        zod
+          .object({
+            value: zod.string().min(1),
+            label: zod.string().min(1),
+            unit: zod
+              .string()
+              .min(1)
+              .describe('Unit of the limit; "USD" is money.'),
+            actions: zod.array(zod.enum(["notify", "warn", "pause"])),
+          })
+          .describe("What a new budget of this organization can watch."),
+      )
+      .optional()
+      .describe("What a new budget of this organization can watch."),
   }),
 });
 

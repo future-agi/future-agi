@@ -234,7 +234,8 @@ def _resolve_v2_admission_target(dimension: str, amount: float) -> tuple[str, fl
 def _resolve_v2_call_type_fallback(
     event_type: str,
 ) -> tuple[str, float | None, float] | None:
-    """Resolve V2-only event types (e.g. ``rl_environment_model_usd``) from Cloud V2."""
+    """The Pricing V2 dimension, per-call amount and divisor of an event type, or
+    None where Cloud V2 is not installed or does not know the event."""
     try:
         from ee.cloud.billing import pricing_v2 as pv2
     except ModuleNotFoundError as exc:
@@ -413,13 +414,17 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         dimension, per_call_default, v2_divisor = v2_fallback
         v2_only_call_type = True
 
-    refusal = _budget_pause_refusal(org_id, dimension)
-    if refusal is not None:
-        return refusal
-
+    # A budget pauses the name the usage is counted under. That is the event's
+    # own dimension on a legacy plan and its Pricing V2 dimension on the others,
+    # so a pause under either refuses.
     effective_v2_dim, _ = _resolve_v2_admission_target(dimension, amount or 1.0)
-    if effective_v2_dim != dimension:
-        refusal = _budget_pause_refusal(org_id, effective_v2_dim)
+    paused_by = [dimension, effective_v2_dim]
+    if not v2_only_call_type:
+        v2_call_type = _resolve_v2_call_type_fallback(event_type)
+        if v2_call_type is not None:
+            paused_by.append(v2_call_type[0])
+    for scope in dict.fromkeys(paused_by):
+        refusal = _budget_pause_refusal(org_id, scope)
         if refusal is not None:
             return refusal
 

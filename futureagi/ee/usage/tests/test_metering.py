@@ -212,6 +212,38 @@ class TestCheckUsageUnit:
             assert result.allowed is True
 
     @pytest.mark.parametrize(
+        ("event_type", "counted_under"),
+        [
+            ("turing_large_evaluator", "eval_judge_runs"),
+            ("code_evaluator", "eval_code_checks"),
+            ("protect_evaluator", "protect_ai_checks"),
+            ("trace_error_analysis", "error_feed_traces"),
+            ("falcon_ai_chat", "ai_feature_usd"),
+            ("text_call", "simulate_text_tokens"),
+        ],
+    )
+    def test_budget_pause_under_the_pricing_v2_name_blocks_usage(
+        self, event_type, counted_under
+    ):
+        """On a Pricing V2 plan the event is counted, and so paused, under
+        another name than its legacy dimension."""
+        pytest.importorskip("ee.cloud.billing.pricing_v2")
+        paused = {f"pause:org-1:{counted_under}": "2026-12"}
+        with (
+            patch("ee.usage.services.metering.get_redis") as mock_redis,
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
+        ):
+            mock_redis.return_value.get.side_effect = paused.get
+
+            from ee.usage.services.metering import check_usage
+
+            result = check_usage("org-1", event_type)
+            assert result.allowed is False
+            assert result.error_code == "BUDGET_PAUSED"
+            assert result.dimension == counted_under
+            assert check_usage("org-1", "gateway_request").allowed is True
+
+    @pytest.mark.parametrize(
         "event_type", ["turing_large_evaluator", "gateway_request"]
     )
     def test_total_spend_pause_blocks_every_dimension(self, event_type):
