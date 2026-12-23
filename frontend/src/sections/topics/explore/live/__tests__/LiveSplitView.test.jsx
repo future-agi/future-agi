@@ -131,6 +131,29 @@ describe("Split view", () => {
     ).toBeVisible();
   });
 
+  // A week with one model said "No clear gap" and "no big difference", as
+  // though something had been compared.
+  it("says when the split has only one value", () => {
+    const rows = BREAKDOWN.rows.map((row) => ({
+      ...row,
+      quiet: true,
+      cells: [{ v: "v2.4", sessions: row.sessions, value: row.value }],
+    }));
+    const values = [
+      { v: "v2.4", label: "v2.4", sessions: 1100 },
+      { v: "__unset__", label: "Not set", sessions: 100, is_unset: true },
+    ];
+    view({ breakdown: { ...BREAKDOWN, values, rows } });
+    expect(
+      screen.getByText(
+        "Only one Prompt Version in this period (v2.4), so there is nothing to compare",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("No clear gap")).toBeNull();
+    expect(screen.queryByText(/no big difference/)).toBeNull();
+    expect(screen.getByRole("button", { name: /3 topics/ })).toBeVisible();
+  });
+
   it("keys each value's mark and rings the fold of small values", () => {
     view();
     const key = screen.getByLabelText("Values of Prompt Version");

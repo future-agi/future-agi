@@ -741,8 +741,17 @@ AxisHead.propTypes = {
   property: PropTypes.object,
 };
 
-function QuietToggle({ count, open, onToggle }) {
-  const words = `${formatCount(count)} ${count === 1 ? "topic" : "topics"}: no big difference`;
+// The one value of a split that has a single one, so nothing was compared;
+// null where there are more (Other's small values are several).
+function onlyValue(breakdown) {
+  const held = (breakdown?.values ?? []).filter((value) => value.sessions > 0);
+  if (held.some((value) => value.is_other)) return null;
+  const named = held.filter((value) => !value.is_unset);
+  return named.length === 1 ? named[0].label || named[0].v : null;
+}
+
+function QuietToggle({ count, open, compared, onToggle }) {
+  const words = `${formatCount(count)} ${count === 1 ? "topic" : "topics"}${compared ? ": no big difference" : ""}`;
   return (
     <ButtonBase
       onClick={onToggle}
@@ -780,6 +789,8 @@ function QuietToggle({ count, open, onToggle }) {
 QuietToggle.propTypes = {
   count: PropTypes.number.isRequired,
   open: PropTypes.bool,
+  // False where the split has one value: nothing was compared.
+  compared: PropTypes.bool,
   onToggle: PropTypes.func.isRequired,
 };
 
@@ -823,6 +834,7 @@ export default function LiveSplitView({
   const hot = rows.filter((entry) => !entry.quiet);
   const calm = rows.filter((entry) => entry.quiet);
   const scale = splitScale(rows, unit);
+  const only = onlyValue(breakdown);
   const clear = unit === "pct" ? "8 points" : "12%";
   const notes = splitNotes(breakdown);
   if (MULTI_KEY.test(property.key ?? "")) notes.push(MULTI_NOTE);
@@ -902,7 +914,9 @@ export default function LiveSplitView({
         </Box>
       ) : (
         <Typography variant="s1" sx={{ ...quiet, px: 2, pb: 1.5 }}>
-          No clear gap
+          {only === null
+            ? "No clear gap"
+            : `Only one ${splitName} in this period (${only}), so there is nothing to compare`}
         </Typography>
       )}
       <Box sx={{ overflowX: "auto" }}>
@@ -918,6 +932,7 @@ export default function LiveSplitView({
             <QuietToggle
               count={calm.length}
               open={showQuiet}
+              compared={only === null}
               onToggle={() => setShowQuiet((open) => !open)}
             />
           )}
