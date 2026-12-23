@@ -30364,6 +30364,21 @@ export const ModelHubDatasetEvalStatsListParams = zod.object({
   dataset_id: zod.string(),
 });
 
+export const ModelHubDatasetEvalStatsListQueryParams = zod.object({
+  split_ids: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated split ids. Only rows in these splits are summarized.",
+    ),
+  version: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Saved dataset version, by id or number."),
+});
+
 export const ModelHubDatasetEvalStatsListResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(
@@ -30419,6 +30434,21 @@ export const ModelHubDatasetJsonSchemaListResponse = zod.object({
 
 export const ModelHubDatasetRunPromptStatsListParams = zod.object({
   dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetRunPromptStatsListQueryParams = zod.object({
+  split_ids: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated split ids. Only rows in these splits are summarized.",
+    ),
+  version: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Saved dataset version, by id or number."),
 });
 
 export const ModelHubDatasetRunPromptStatsListResponse = zod.object({
@@ -157129,7 +157159,7 @@ export const TelemetryRegisterCreateBody = zod.object({
     .min(1)
     .max(telemetryRegisterCreateBodyVersionMax)
     .regex(telemetryRegisterCreateBodyVersionRegExp),
-  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal"]),
+  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal", "ci"]),
   timestamp: zod.iso.datetime({ offset: true }),
   telemetry_disabled: zod.boolean(),
   users: zod
