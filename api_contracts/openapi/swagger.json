@@ -389737,6 +389737,12 @@
                         "minLength": 1
                     },
                     "default": []
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },

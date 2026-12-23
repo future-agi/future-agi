@@ -83971,6 +83971,7 @@ export interface SharedLinkCreateApi {
   expires_at?: string;
   /** Emails to grant access to (for restricted links). */
   emails?: string[];
+  project_id?: string;
 }
 
 export type SharedLinkDetailApiResourceType =
