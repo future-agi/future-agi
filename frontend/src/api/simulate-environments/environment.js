@@ -38,7 +38,6 @@ import { useDesignBuild } from "./designBuild";
 import { designEnvironmentOf, isDesignEnvId } from "./designEnvironment";
 import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
 import {
-  ENVIRONMENT_LIST_STALE_TIME_MS,
   ENVIRONMENT_UPDATE_RESOURCE,
   MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
@@ -54,6 +53,7 @@ export const HARNESS_DETAIL_ENABLED = true;
 
 const REFETCH_MS = MIN_FALLBACK_POLL_MS;
 const REFETCH_ACTIVE_MS = MIN_FALLBACK_POLL_MS;
+const ENVIRONMENT_DETAIL_STALE_TIME_MS = 30_000;
 
 // A READY env is terminal, so without the conversation check a chat reply would
 // never poll in. Poll fast while the agent has a turn in flight; otherwise stop
@@ -261,7 +261,7 @@ export const harnessEnvironmentQuery = (envId, { enabled = true } = {}) => ({
   queryKey: harnessEnvironmentKey(envId),
   queryFn: () => getHarnessEnvironment(envId),
   enabled: Boolean(envId) && enabled,
-  staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+  staleTime: ENVIRONMENT_DETAIL_STALE_TIME_MS,
   refetchOnWindowFocus: false,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
 });

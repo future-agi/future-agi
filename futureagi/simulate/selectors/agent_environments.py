@@ -7,7 +7,8 @@ agent's.
 
 import uuid
 from collections.abc import Iterable
-from typing import Any, TypeVar
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from django.db.models import (
     Case,
@@ -29,6 +30,10 @@ from django.db.models.functions import Cast, Coalesce
 
 from simulate.models import AgentDefinition, AgentVersion, HostedHarnessJob
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
+
+if TYPE_CHECKING:
+    from accounts.models import Organization
+    from accounts.models.workspace import Workspace
 
 _Jobs = TypeVar("_Jobs", bound=QuerySet[Any])
 
@@ -94,6 +99,12 @@ _LISTING_CLASS_SQL = (
 
 
 def listing_class() -> Func:
+    """``LISTED``, ``UNSTARTED_AUTO`` and ``AUTO_FAILED`` as the bits of one number, so a
+    row's metadata is read once.
+
+    ``_LISTING_CLASS_SQL`` repeats those three rules in SQL: change a rule in both places.
+    ``test_listing_class_matches_the_listed_and_automatic_rules_row_by_row`` pins them.
+    """
     return Func(
         KeyTransform("metadata", "payload"),
         F("state"),
@@ -103,6 +114,12 @@ def listing_class() -> Func:
 
 
 def with_listing_class(queryset: _Jobs) -> _Jobs:
+    """Alias ``list_class``, the row's ``listing_class``.
+
+    ``list_class__in`` with ``LISTED_CLASSES``, ``UNSTARTED_AUTO_CLASSES`` or
+    ``AUTO_FAILED_CLASSES`` must equal ``LISTED``, ``UNSTARTED_AUTO`` or ``AUTO_FAILED``;
+    ``test_listing_class_matches_the_listed_and_automatic_rules_row_by_row`` pins it.
+    """
     if "list_class" in queryset.query.annotations:
         return queryset
     return queryset.alias(list_class=listing_class())
@@ -125,6 +142,12 @@ def _pending_compositions(
 
 
 def pending_composition_ids(queryset: QuerySet[HostedHarnessJob]) -> list[uuid.UUID]:
+    """The compositions the automatic adaptations in ``queryset`` still stand for.
+
+    Over the jobs of one organization and workspace, must equal the rows where
+    ``pending_adaptation_parent()`` holds;
+    ``test_pending_compositions_match_the_pending_parent_rule`` pins it.
+    """
     raw_ids = _pending_compositions(queryset).values_list(
         KT("payload__metadata__adaptation_result__composition_id"), flat=True
     )
@@ -136,8 +159,14 @@ def pending_composition_ids(queryset: QuerySet[HostedHarnessJob]) -> list[uuid.U
 
 def pending_composition_keys(
     queryset: QuerySet[HostedHarnessJob],
-) -> set[tuple[Any, Any, uuid.UUID]]:
-    keys: set[tuple[Any, Any, uuid.UUID]] = set()
+) -> set[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID]]:
+    """``pending_composition_ids`` across tenants: (organization, workspace, composition).
+
+    Must equal the rows where ``pending_adaptation_parent()`` holds, each with its own
+    organization and workspace;
+    ``test_pending_compositions_match_the_pending_parent_rule`` pins it.
+    """
+    keys: set[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID]] = set()
     for organization_id, workspace_id, raw in _pending_compositions(
         queryset
     ).values_list(
@@ -337,3 +366,39 @@ def deduplicate_environment_rows(
     return queryset.alias(
         pending_adaptation_parent=pending_adaptation_parent(),
     ).filter(pending_adaptation_parent=False)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ListedEnvironmentScope:
+    candidates: QuerySet[HostedHarnessJob]
+    listed: QuerySet[HostedHarnessJob]
+
+
+def listed_environment_scope(
+    organization: "Organization", workspace: "Workspace | None"
+) -> ListedEnvironmentScope:
+    """What the Environments list shows in one organization and workspace.
+
+    ``listed`` must equal ``deduplicate_environment_rows(listed_environment_jobs())`` in
+    that scope; ``test_pending_compositions_match_the_pending_parent_rule`` pins it.
+    ``candidates`` also holds the unlisted jobs, for a count that classifies rows itself.
+    """
+    jobs = with_listing_class(
+        environment_jobs().filter(organization=organization).filter(in_scope(workspace))
+    )
+    pending = pending_composition_ids(jobs)
+    candidates = jobs.exclude(id__in=pending) if pending else jobs
+    return ListedEnvironmentScope(
+        candidates=candidates,
+        listed=candidates.filter(Q(list_class__in=LISTED_CLASSES)),
+    )
+
+
+def still_listed_ids(page_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    # A handoff mid-request was already counted, so ``count`` is one above the rows shown.
+    composed_since = set(
+        pending_composition_ids(
+            HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+        )
+    )
+    return [job_id for job_id in page_ids if job_id not in composed_since]

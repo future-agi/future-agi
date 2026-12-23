@@ -271,6 +271,13 @@ def filter_agent_rows(
 def _first_listed_source_kinds(
     agents: QuerySet[AgentDefinition], *, workspace: Any, with_kinds: bool
 ) -> dict[UUID, str | None]:
+    """The source kind of each agent's first listed environment; no entry without one.
+
+    The keys must equal ``_in_environment_exists`` and the kinds the first row of
+    ``_environments``, as ``annotate_agent_rows`` reads both;
+    ``test_environments_filter_matches_the_correlated_reading`` and
+    ``test_source_filter_matches_the_correlated_reading`` pin them.
+    """
     population = agents.order_by().values("pk")
     named = (
         agents.order_by()

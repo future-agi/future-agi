@@ -1580,11 +1580,13 @@ def test_listing_class_matches_the_listed_and_automatic_rules_row_by_row(
     from simulate.selectors.agent_environments import (
         AUTO_FAILED,
         AUTO_FAILED_BIT,
+        AUTO_FAILED_CLASSES,
         LISTED,
         LISTED_BIT,
         LISTED_CLASSES,
         UNSTARTED_AUTO,
         UNSTARTED_AUTO_BIT,
+        UNSTARTED_AUTO_CLASSES,
         with_listing_class,
     )
 
@@ -1618,14 +1620,102 @@ def test_listing_class_matches_the_listed_and_automatic_rules_row_by_row(
             bool(code & UNSTARTED_AUTO_BIT),
             bool(code & AUTO_FAILED_BIT),
         ) == (job_id in listed, job_id in unstarted, job_id in failed), case
-    assert (
-        set(
-            with_listing_class(jobs)
-            .filter(list_class__in=LISTED_CLASSES)
+    for classes, expected in (
+        (LISTED_CLASSES, listed),
+        (UNSTARTED_AUTO_CLASSES, unstarted),
+        (AUTO_FAILED_CLASSES, failed),
+    ):
+        classified = with_listing_class(jobs).filter(list_class__in=classes)
+        assert set(classified.values_list("id", flat=True)) == expected
+
+
+@pytest.mark.django_db
+def test_pending_compositions_match_the_pending_parent_rule(
+    organization, workspace, user
+):
+    from simulate.selectors.agent_environments import (
+        deduplicate_environment_rows,
+        environment_jobs,
+        in_scope,
+        listed_environment_jobs,
+        listed_environment_scope,
+        pending_adaptation_parent,
+        pending_composition_ids,
+        pending_composition_keys,
+    )
+
+    sibling = Workspace.objects.create(
+        name="Sibling", organization=organization, created_by=user
+    )
+    elsewhere = Organization.objects.create(name="Elsewhere")
+    tenants = (
+        (organization, workspace),
+        (organization, sibling),
+        (organization, None),
+        (elsewhere, None),
+    )
+    run_test = _run_test(_agent(organization, workspace, "Compositions"))
+    minutes = iter(range(1000))
+
+    def place(tenant, **metadata):
+        return _payload(
+            _set(
+                _job(run_test, minutes=next(minutes)),
+                state=State.COMPLETED,
+                organization=tenant[0],
+                workspace=tenant[1],
+            ),
+            metadata=metadata,
+        )
+
+    def compose(parent, child, reference=str, mode="run", **result):
+        composition_id = reference(place(child).id)
+        place(
+            parent,
+            adaptation={"mode": mode},
+            adaptation_result={"composition_id": composition_id, **result},
+        )
+
+    for parent in tenants:
+        for child in tenants:
+            compose(parent, child)
+    here = tenants[0]
+    compose(here, here, reference=lambda job_id: str(job_id).upper())
+    compose(here, here, reference=lambda job_id: job_id.hex)
+    compose(here, here, reference=lambda job_id: "not-a-uuid")
+    compose(here, here, mode="review")
+    compose(here, here, run={"job_id": "child"})
+    compose(here, here, run_failure={"message": "No capacity"})
+
+    everything = environment_jobs().filter(organization__in=[organization, elsewhere])
+    hidden_keys = set(
+        everything.filter(pending_adaptation_parent()).values_list(
+            "organization_id", "workspace_id", "id"
+        )
+    )
+    all_keys = set(everything.values_list("organization_id", "workspace_id", "id"))
+    assert len(hidden_keys) == len(tenants) + 1
+    assert pending_composition_keys(everything) & all_keys == hidden_keys
+
+    for tenant_organization, tenant_workspace in tenants:
+        jobs = everything.filter(
+            in_scope(tenant_workspace), organization=tenant_organization
+        )
+        ids = set(jobs.values_list("id", flat=True))
+        hidden = set(
+            jobs.filter(pending_adaptation_parent()).values_list("id", flat=True)
+        )
+        shown = set(
+            deduplicate_environment_rows(listed_environment_jobs())
+            .filter(in_scope(tenant_workspace), organization=tenant_organization)
             .values_list("id", flat=True)
         )
-        == listed
-    )
+        scope = listed_environment_scope(tenant_organization, tenant_workspace)
+
+        assert hidden and shown
+        assert set(pending_composition_ids(jobs)) & ids == hidden
+        assert set(scope.candidates.values_list("id", flat=True)) == ids - hidden
+        assert set(scope.listed.values_list("id", flat=True)) == shown
 
 
 @pytest.mark.django_db

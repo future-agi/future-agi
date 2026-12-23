@@ -2,7 +2,6 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from django.core.paginator import Paginator
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.functional import cached_property
 from drf_yasg.utils import swagger_auto_schema
@@ -24,11 +23,10 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_environments import (
-    LISTED_CLASSES,
     environment_jobs,
+    listed_environment_scope,
     listed_under_any,
-    pending_composition_ids,
-    with_listing_class,
+    still_listed_ids,
 )
 from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
 from simulate.selectors.agent_fix_outside import (
@@ -3612,19 +3610,16 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
-        jobs = with_listing_class(
-            scope_jobs(environment_jobs().filter(organization=organization), request)
-        )
-        pending = pending_composition_ids(jobs)
-        candidates = jobs.exclude(id__in=pending) if pending else jobs
-        scoped = candidates.filter(Q(list_class__in=LISTED_CLASSES))
+        scope = listed_environment_scope(organization, request_workspace(request))
         # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
         # avoid joins, subqueries and JSONB detoasting on non-page rows.
         predicates = EnvironmentStatusPredicates()
-        counts, listed_total = listed_status_counts(candidates, predicates=predicates)
+        counts, listed_total = listed_status_counts(
+            scope.candidates, predicates=predicates
+        )
         search = query.get("search")
         filtered = filter_for_list(
-            scoped,
+            scope.listed,
             predicates=predicates,
             search=search,
             status=query.get("status"),
@@ -3654,11 +3649,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             paginator.paginate_queryset(page_id_qs, request, view=self) or []
         )
         if page_ids:
-            composed_since = set(
-                pending_composition_ids(
-                    HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
-                )
-            )
+            shown_ids = still_listed_ids(page_ids)
             hydrated_by_id = {
                 job.id: job
                 for job in with_version_contract(
@@ -3669,8 +3660,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             }
             page = [
                 hydrated_by_id[job_id]
-                for job_id in page_ids
-                if job_id in hydrated_by_id and job_id not in composed_since
+                for job_id in shown_ids
+                if job_id in hydrated_by_id
             ]
         else:
             page = []
