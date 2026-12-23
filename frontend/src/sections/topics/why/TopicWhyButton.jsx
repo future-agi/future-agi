@@ -111,10 +111,17 @@ function daysOf(from, to) {
 }
 
 // The days a question reads, as the dialog says them: "2026-12-16 –
-// 2026-12-22 UTC, against 2026-12-09 – 2026-12-15".
+// 2026-12-22 UTC, against 2026-12-09 – 2026-12-15". Around a release the
+// server reads the days straight after it and as many before it, not the
+// page's own range.
 function askedDays(body, compare) {
-  if (body.compare === "before_marker")
-    return `${daysOf(body.start, body.end)} UTC, against the days before ${compare?.marker?.name || "the release"}`;
+  if (body.compare === "before_marker") {
+    const { name, at } = compare?.marker ?? {};
+    const length = Date.parse(body.end) - Date.parse(body.start);
+    const days = Math.max(1, Math.round(length / DAY));
+    const when = Number.isFinite(Date.parse(at)) ? ` (${day(at)} UTC)` : "";
+    return `Up to ${days} ${days === 1 ? "day" : "days"} after ${name || "the release"}${when}, against as long before it`;
+  }
   if (!body.split_at) return `${daysOf(body.start, body.end)} UTC`;
   return `${daysOf(body.split_at, body.end)} UTC, against ${daysOf(body.start, body.before_end ?? body.split_at)}`;
 }

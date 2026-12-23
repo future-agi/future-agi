@@ -220,6 +220,27 @@ describe("Topic diagnosis", () => {
     );
   });
 
+  it("names the days a release is read over, not the page's own", () => {
+    mount(
+      <TopicWhyButton
+        {...props}
+        start="2026-01-08T00:00:00Z"
+        end="2026-01-15T00:00:00Z"
+        compare={{
+          mode: "release",
+          start: "2025-12-19T00:00:00Z",
+          end: "2025-12-26T00:00:00Z",
+          marker: { id: "m1", name: "v2.4", at: "2025-12-26T09:00:00Z" },
+        }}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Up to 7 days after v2.4 (2025-12-26 UTC), against as long before it",
+    );
+    expect(dialog).not.toHaveTextContent("2026-01-08");
+  });
+
   it("links evidence back to the saved run, not a later sample", () => {
     mount(
       <TopicEvidence
