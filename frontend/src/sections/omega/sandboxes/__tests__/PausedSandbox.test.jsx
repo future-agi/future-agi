@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import DetailActions from "../detail/DetailActions";
 import FilesTab from "../detail/FilesTab";
 import RunTab from "../detail/RunTab";
+import { STATE_FILTERS, filterSandboxes } from "../list/listView";
 import { CAPS_V2, fakeApi, renderSandboxes, sandboxView } from "./helpers";
 import { PAUSED_AT } from "./pauseFixture";
 
@@ -17,7 +18,11 @@ describe.each([
   const sandbox = sandboxView({ ...fields, hibernatesAt: undefined });
 
   it("can be resumed, and offers nothing the server refuses", async () => {
-    const api = fakeApi({ resume: vi.fn(async () => sandboxView()) });
+    const api = fakeApi({
+      resume: vi.fn(async () => sandboxView()),
+      fork: vi.fn(),
+      snapshot: vi.fn(),
+    });
     renderSandboxes(<DetailActions sandbox={sandbox} />, { api });
     expect(screen.queryByTestId("sandbox-fork")).toBeNull();
     expect(screen.queryByTestId("sandbox-quick-snapshot")).toBeNull();
@@ -26,8 +31,16 @@ describe.each([
   });
 });
 
-describe("the tabs of a paused sandbox", () => {
+describe("the pages of a paused sandbox", () => {
   const sandbox = sandboxView({ state: "paused", pausedAt: PAUSED_AT });
+
+  it("the list has a filter for it", () => {
+    expect(STATE_FILTERS).toContain("paused");
+    const shown = filterSandboxes([sandboxView(), sandbox], {
+      states: ["paused"],
+    });
+    expect(shown).toEqual([sandbox]);
+  });
 
   it("Run says it is paused and that Resume starts it", () => {
     renderSandboxes(<RunTab sandbox={sandbox} caps={CAPS_V2} />);
