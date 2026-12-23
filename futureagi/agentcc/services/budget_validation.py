@@ -6,6 +6,8 @@ from typing import Any
 
 from agentcc.models.api_key import AgentccAPIKey
 
+_BUDGET_GROUPS = {"teams": "team", "users": "user", "keys": "key", "tags": "tag"}
+
 
 def _active_org_keys(org) -> list[AgentccAPIKey]:
     if org is None:
@@ -85,3 +87,51 @@ def budget_keys_validation_error(org, budgets: Any) -> str | None:
         f"Budget key identifier(s) do not match any gateway API key in this "
         f"organization: {joined}"
     )
+
+
+def _is_limit(value: Any) -> bool:
+    try:
+        return value is None or float(value) >= 0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def budget_limits_error(budgets: Any) -> str | None:
+    """Return an error naming the first limit that is not a number of 0 or more.
+
+    The gateway skips a limit of 0 or less, so a negative one would look saved
+    and never apply.
+    """
+    if not isinstance(budgets, dict):
+        return None
+    limits: list[tuple[str, Any]] = []
+    # A boolean hard_limit is a mode, not a level, and is skipped below.
+    levels = [
+        ("the organization", budgets.get(k))
+        for k in ("organization", "org", "hard_limit", "hardLimit")
+    ]
+    for key in ("org_limit", "orgLimit"):
+        # The console stores a number here, set-budget the whole level.
+        value = budgets.get(key)
+        (levels if isinstance(value, dict) else limits).append(
+            ("the organization", value)
+        )
+    for group, label in _BUDGET_GROUPS.items():
+        entries = budgets.get(group)
+        if isinstance(entries, dict):
+            levels += [(f"{label} '{name}'", entry) for name, entry in entries.items()]
+    for owner, level in levels:
+        if not isinstance(level, dict):
+            continue
+        limits.append((owner, level.get("limit")))
+        for key in ("per_model", "perModel"):
+            models = level.get(key)
+            if isinstance(models, dict):
+                limits += [(f"{owner}, model '{m}'", v) for m, v in models.items()]
+    for owner, limit in limits:
+        if not _is_limit(limit):
+            return (
+                f"The budget limit for {owner} must be a number of 0 or more. "
+                "Use 0 for no limit."
+            )
+    return None

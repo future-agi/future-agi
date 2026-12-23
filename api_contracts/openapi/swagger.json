@@ -1375,6 +1375,194 @@
             },
             "parameters": []
         },
+        "/accounts/credentials-since-invite/": {
+            "get": {
+                "operationId": "accounts_credentials-since-invite_list",
+                "description": "GET /accounts/credentials-since-invite/",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialsSinceInviteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/accounts/credentials-since-invite/revoke-all/": {
+            "post": {
+                "operationId": "accounts_credentials-since-invite_revoke-all_create",
+                "description": "POST /accounts/credentials-since-invite/revoke-all/",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountsEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialRevokeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/accounts/credentials-since-invite/revoke/": {
+            "post": {
+                "operationId": "accounts_credentials-since-invite_revoke_create",
+                "description": "POST /accounts/credentials-since-invite/revoke/",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CredentialRevokeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialRevokeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/delete-users/": {
             "delete": {
                 "operationId": "accounts_delete-users_delete",
@@ -21528,8 +21716,26 @@
         "/agentcc/org-configs/bulk/": {
             "get": {
                 "operationId": "agentcc_org-configs_bulk_list",
-                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\nAuthenticated by admin token (not user JWT).",
-                "parameters": [],
+                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\n\nWith ``limit`` the orgs come in pages, in org id order. A page ends at\n``limit`` orgs, or before the org that would take it over the response\nbudget, so no org is left out for the size of the others. While more orgs\nremain, ``next_after_id`` is the ``after_id`` of the next page.\n\nAuthenticated by admin token (not user JWT).",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Most orgs to return in one page. Without it, every org is returned in one answer.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "after_id",
+                        "in": "query",
+                        "description": "Return the orgs after this org id: the next_after_id of the page before. Needs limit.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -21552,7 +21758,9 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -21820,7 +22028,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
                         }
                     }
                 ],
@@ -21828,7 +22036,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialCreate"
                         }
                     },
                     "default": {
@@ -21840,7 +22048,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": []
         },
@@ -21911,7 +22120,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     }
                 ],
@@ -21919,7 +22128,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     },
                     "default": {
@@ -21931,7 +22140,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "patch": {
                 "operationId": "agentcc_provider-credentials_partial_update",
@@ -21942,7 +22152,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     }
                 ],
@@ -21950,7 +22160,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccProviderCredential"
+                            "$ref": "#/definitions/AgentccProviderCredentialUpdate"
                         }
                     },
                     "default": {
@@ -21962,7 +22172,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "delete": {
                 "operationId": "agentcc_provider-credentials_delete",
@@ -24767,7 +24978,7 @@
         "/agentcc/spend-summary/": {
             "get": {
                 "operationId": "agentcc_spend-summary_list",
-                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly",
+                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.",
                 "parameters": [
                     {
                         "name": "period",
@@ -24780,6 +24991,31 @@
                             "monthly",
                             "total"
                         ]
+                    },
+                    {
+                        "name": "org_id",
+                        "in": "query",
+                        "description": "Answer for this organization only. orgs is empty when it has no spend.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "description": "The most organizations in one answer. Without it, one answer has all of them.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "next_cursor of the previous page. Needs page_size.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -24979,6 +25215,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -25016,6 +25258,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "500": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -37835,7 +38083,24 @@
             "get": {
                 "operationId": "model-hub_dataset_eval-stats_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -37882,7 +38147,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -37965,7 +38232,24 @@
             "get": {
                 "operationId": "model-hub_dataset_run-prompt-stats_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -38012,7 +38296,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -48819,6 +49105,59 @@
             ]
         },
         "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": {
+            "get": {
+                "operationId": "model-hub_develops_edit_dataset_behavior_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetDetailsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
             "put": {
                 "operationId": "model-hub_develops_edit_dataset_behavior_update",
                 "description": "",
@@ -101494,6 +101833,16 @@
                         "x-nullable": true
                     },
                     {
+                        "name": "view",
+                        "in": "query",
+                        "description": "options: only each agent's id and agent_name, for a picker.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "options"
+                        ]
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -137961,6 +138310,13 @@
                         "format": "uuid"
                     },
                     {
+                        "name": "live",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
                         "name": "page_number",
                         "in": "query",
                         "required": false,
@@ -149247,6 +149603,38 @@
                         "description": "Number of results to return per page.",
                         "required": false,
                         "type": "integer"
+                    },
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "tab_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "traces",
+                            "spans",
+                            "voice",
+                            "imagine",
+                            "users",
+                            "user_detail",
+                            "sessions",
+                            "trace_drawer"
+                        ]
+                    },
+                    {
+                        "name": "consistency",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "primary"
+                        ]
                     }
                 ],
                 "responses": {
@@ -149254,6 +149642,18 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SavedViewListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewNotFoundResponse"
                         }
                     },
                     "default": {
@@ -149266,6 +149666,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "post": {
@@ -149277,7 +149678,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/SavedViewList"
+                            "$ref": "#/definitions/SavedViewCreate"
                         }
                     }
                 ],
@@ -149286,6 +149687,18 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SavedViewDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewNotFoundResponse"
                         }
                     },
                     "default": {
@@ -149298,6 +149711,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -149312,7 +149726,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/SavedViewList"
+                            "$ref": "#/definitions/SavedViewReorder"
                         }
                     }
                 ],
@@ -149320,7 +149734,37 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/SavedViewMessageResponse"
+                            "$ref": "#/definitions/SavedViewReorderResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewNotFoundResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewForbiddenResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewOrderConflictResponse"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewPreconditionResponse"
                         }
                     },
                     "default": {
@@ -149333,6 +149777,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -149341,12 +149786,57 @@
             "get": {
                 "operationId": "tracer_saved-views_read",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "tab_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "traces",
+                            "spans",
+                            "voice",
+                            "imagine",
+                            "users",
+                            "user_detail",
+                            "sessions",
+                            "trace_drawer"
+                        ]
+                    },
+                    {
+                        "name": "consistency",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "primary"
+                        ]
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SavedViewDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewNotFoundResponse"
                         }
                     },
                     "default": {
@@ -149359,6 +149849,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "put": {
@@ -149370,7 +149861,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/SavedViewList"
+                            "$ref": "#/definitions/SavedViewUpdate"
                         }
                     }
                 ],
@@ -149379,6 +149870,36 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SavedViewDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewNotFoundResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewForbiddenResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewConflictResponse"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewPreconditionResponse"
                         }
                     },
                     "default": {
@@ -149391,6 +149912,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "patch": {
@@ -149402,7 +149924,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/SavedViewList"
+                            "$ref": "#/definitions/SavedViewUpdate"
                         }
                     }
                 ],
@@ -149411,6 +149933,36 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SavedViewDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewNotFoundResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewForbiddenResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewConflictResponse"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewPreconditionResponse"
                         }
                     },
                     "default": {
@@ -149423,17 +149975,62 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "delete": {
                 "operationId": "tracer_saved-views_delete",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "expected_revision",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SavedViewMessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewNotFoundResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewForbiddenResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewConflictResponse"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewPreconditionResponse"
                         }
                     },
                     "default": {
@@ -149467,8 +150064,40 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/SavedViewList"
+                            "$ref": "#/definitions/SavedViewDuplicate"
                         }
+                    },
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "tab_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "traces",
+                            "spans",
+                            "voice",
+                            "imagine",
+                            "users",
+                            "user_detail",
+                            "sessions",
+                            "trace_drawer"
+                        ]
+                    },
+                    {
+                        "name": "consistency",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "primary"
+                        ]
                     }
                 ],
                 "responses": {
@@ -149476,6 +150105,18 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/SavedViewDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SavedViewNotFoundResponse"
                         }
                     },
                     "default": {
@@ -149488,6 +150129,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -151080,6 +151722,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "400": {
                         "description": "",
                         "schema": {
@@ -151254,7 +151902,7 @@
         "/tracer/topics/dashboard-widget/": {
             "post": {
                 "operationId": "tracer_topics_dashboard-widget_create",
-                "description": "Adds a Topics view to the Weekly AI review dashboard. No dashboard\nwidget can show one yet, so it answers 409 widget_unsupported.",
+                "description": "Adds a Topics view to the workspace's Weekly AI review dashboard,\nmade the first time: All projects, or a project's map or Explore\nview. Answers the dashboard and the widget added.",
                 "parameters": [
                     {
                         "name": "data",
@@ -151874,6 +152522,12 @@
                             "$ref": "#/definitions/TopicLensPreviewResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "422": {
                         "description": "",
                         "schema": {
@@ -152375,6 +153029,17 @@
                         "required": false,
                         "type": "string",
                         "minLength": 1
+                    },
+                    {
+                        "name": "part",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "all",
+                            "counts"
+                        ],
+                        "default": "all"
                     }
                 ],
                 "responses": {
@@ -152489,6 +153154,7 @@
                         "type": "string",
                         "enum": [
                             "sessions",
+                            "unresolved",
                             "measure",
                             "change",
                             "name",
@@ -152515,6 +153181,13 @@
                     },
                     {
                         "name": "with_why",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "daily_measure",
                         "in": "query",
                         "required": false,
                         "type": "boolean",
@@ -153132,6 +153805,80 @@
                 }
             ]
         },
+        "/tracer/topics/simulations/": {
+            "get": {
+                "operationId": "tracer_topics_simulations_list",
+                "description": "Each topic's newest Simulate run with a winning change: its cases'\npass rate with the fix and before it.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "want",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicSimulationsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/topics/split-suggest/": {
             "post": {
                 "operationId": "tracer_topics_split-suggest_create",
@@ -153360,6 +154107,14 @@
                         "required": true,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -153613,6 +154368,24 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 128
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "part",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "all",
+                            "head"
+                        ],
+                        "default": "all"
                     }
                 ],
                 "responses": {
@@ -153728,6 +154501,24 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 128
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "part",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "all",
+                            "head"
+                        ],
+                        "default": "all"
                     },
                     {
                         "name": "property",
@@ -156549,7 +157340,7 @@
         "/tracer/trace/list_voice_calls/": {
             "get": {
                 "operationId": "tracer_trace_list_voice_calls",
-                "description": "List voice/conversation traces for a project in an optimized way and\nreturn a response similar to the provided call object schema.\n\nQuery params:\n- project_id (required)\n- page (1-based, optional, default 1)\n- page_size (optional, default 30)",
+                "description": "List voice/conversation traces for a project in an optimized way and\nreturn a response similar to the provided call object schema.\n\nQuery params:\n- project_id (required)\n- page (1-based, optional, default 1)\n- page_size (optional, default 30)\n- topic (optional): ``<lens>:<topic id>`` narrows the list to the\n  topic's calls, as on the trace list, and names it back in\n  ``metadata.topic_filter``",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -156632,6 +157423,14 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label count as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "topic",
+                        "in": "query",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
                     }
                 ],
                 "responses": {
@@ -156686,14 +157485,14 @@
             },
             "post": {
                 "operationId": "tracer_trace_list_voice_calls_create",
-                "description": "List voice/conversation traces for a project in an optimized way and\nreturn a response similar to the provided call object schema.\n\nQuery params:\n- project_id (required)\n- page (1-based, optional, default 1)\n- page_size (optional, default 30)",
+                "description": "List voice/conversation traces for a project in an optimized way and\nreturn a response similar to the provided call object schema.\n\nQuery params:\n- project_id (required)\n- page (1-based, optional, default 1)\n- page_size (optional, default 30)\n- topic (optional): ``<lens>:<topic id>`` narrows the list to the\n  topic's calls, as on the trace list, and names it back in\n  ``metadata.topic_filter``",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/TraceVoiceCallListQuery"
+                            "$ref": "#/definitions/TraceVoiceCallListTopicQuery"
                         }
                     }
                 ],
@@ -160230,6 +161029,146 @@
                 }
             ]
         },
+        "/tracer/v1/projects/{project_id}/topics/": {
+            "get": {
+                "operationId": "tracer_v1_projects_topics_list",
+                "description": "GET /tracer/v1/projects/<project_id>/topics/?lens=&measure=&range=7d:\nthe public Topics read that the page's ⋯ › Copy API call prints. It is\nthe overview's live list (the same rows, totals and compare), with the\nproject in the path and a window relative to when it runs. An API key\npair signs it, as every Topics read accepts.",
+                "parameters": [
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "want",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "compare",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "prev7",
+                        "maxLength": 48,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "measure",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 220,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "filters",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "range",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 4,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "sessions",
+                            "unresolved",
+                            "measure",
+                            "change",
+                            "name",
+                            "position"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicOverviewResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "project_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/why/actions/guard/": {
             "post": {
                 "operationId": "tracer_why_actions_guard_create",
@@ -160565,6 +161504,72 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/WhyChangesSummaryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/why/check/": {
+            "post": {
+                "operationId": "tracer_why_check_create",
+                "description": "One change's same-days check: the explanation's number for the\nsessions or traces that had the change against those on the same\ndays that did not.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyCheckRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyCheckResponse"
                         }
                     },
                     "400": {
@@ -161571,6 +162576,84 @@
                         }
                     },
                     "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/why/rescore/": {
+            "post": {
+                "operationId": "tracer_why_rescore_create",
+                "description": "Estimate a re-score (409 ``confirm_required`` with the quote), or\nstart it once the quote's rows are confirmed (201). Signed-in\nsessions only.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyRescoreRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyRescoreResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyRescoreConfirmResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -175142,6 +176225,106 @@
                 }
             }
         },
+        "CredentialSinceInvite": {
+            "required": [
+                "id",
+                "kind",
+                "name",
+                "label",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "api_key",
+                        "mcp_grant"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "CredentialsSinceInviteResponse": {
+            "required": [
+                "since",
+                "mailbox_confirmed",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "since": {
+                    "title": "Since",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "mailbox_confirmed": {
+                    "title": "Mailbox confirmed",
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CredentialSinceInvite"
+                    }
+                }
+            }
+        },
+        "CredentialRevokeResponse": {
+            "required": [
+                "revoked"
+            ],
+            "type": "object",
+            "properties": {
+                "revoked": {
+                    "title": "Revoked",
+                    "type": "integer"
+                }
+            }
+        },
+        "CredentialRevokeRequest": {
+            "required": [
+                "kind",
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "api_key",
+                        "mcp_grant"
+                    ]
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "UserIdsRequest": {
             "required": [
                 "user_ids"
@@ -178508,11 +179691,6 @@
                 "recaptcha_response": {
                     "title": "Recaptcha response",
                     "type": "string"
-                },
-                "localhost_bypass": {
-                    "title": "Localhost bypass",
-                    "type": "boolean",
-                    "default": false
                 }
             }
         },
@@ -183627,6 +184805,7 @@
                 "status",
                 "allowed_models",
                 "allowed_providers",
+                "allowed_ips",
                 "metadata",
                 "metadata_enforcement",
                 "last_used_at",
@@ -183698,6 +184877,13 @@
                     }
                 },
                 "allowed_providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "allowed_ips": {
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -183857,6 +185043,14 @@
                     "title": "Allowed providers",
                     "type": "object"
                 },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
                 "metadata": {
                     "title": "Metadata",
                     "type": "object"
@@ -183987,6 +185181,13 @@
                     }
                 },
                 "providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "allowed_ips": {
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -184211,6 +185412,14 @@
                     "title": "Allowed providers",
                     "type": "object"
                 },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
                 "metadata": {
                     "title": "Metadata",
                     "type": "object"
@@ -184386,6 +185595,14 @@
                 "allowed_providers": {
                     "title": "Allowed providers",
                     "type": "object"
+                },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 },
                 "metadata": {
                     "title": "Metadata",
@@ -184567,6 +185784,14 @@
                 "allowed_providers": {
                     "title": "Allowed providers",
                     "type": "object"
+                },
+                "allowed_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 },
                 "metadata": {
                     "title": "Metadata",
@@ -187603,6 +188828,27 @@
                 }
             }
         },
+        "GatewayGuardrailPipeline": {
+            "required": [
+                "enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "fail_open": {
+                    "title": "Fail open",
+                    "type": "boolean"
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "GatewayStatus": {
             "required": [
                 "status"
@@ -187751,6 +188997,9 @@
                 },
                 "logging": {
                     "$ref": "#/definitions/GatewayConfigLogging"
+                },
+                "guardrail_pipeline": {
+                    "$ref": "#/definitions/GatewayGuardrailPipeline"
                 },
                 "gateway": {
                     "$ref": "#/definitions/GatewayStatus"
@@ -196377,6 +197626,12 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "next_after_id": {
+                    "title": "Next after id",
+                    "description": "The after_id of the next page. Sent only with limit, while more orgs remain.",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
@@ -196480,6 +197735,155 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "AgentccProviderCredentialCreate": {
+            "required": [
+                "provider_name",
+                "credentials"
+            ],
+            "type": "object",
+            "properties": {
+                "provider_name": {
+                    "title": "Provider name",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "format": "uri",
+                    "default": "",
+                    "maxLength": 500,
+                    "minLength": 1
+                },
+                "api_format": {
+                    "title": "Api format",
+                    "type": "string",
+                    "default": "openai",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "models_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "default_timeout_seconds": {
+                    "title": "Default timeout seconds",
+                    "type": "integer",
+                    "default": 60,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "max_concurrent": {
+                    "title": "Max concurrent",
+                    "type": "integer",
+                    "default": 100,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "conn_pool_size": {
+                    "title": "Conn pool size",
+                    "type": "integer",
+                    "default": 100,
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "extra_config": {
+                    "title": "Extra config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "AgentccProviderCredentialUpdate": {
+            "type": "object",
+            "properties": {
+                "credentials": {
+                    "title": "Credentials",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "display_name": {
+                    "title": "Display name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 500
+                },
+                "api_format": {
+                    "title": "Api format",
+                    "type": "string",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "models_list": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "default_timeout_seconds": {
+                    "title": "Default timeout seconds",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "max_concurrent": {
+                    "title": "Max concurrent",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "conn_pool_size": {
+                    "title": "Conn pool size",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                },
+                "extra_config": {
+                    "title": "Extra config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean"
                 }
             }
         },
@@ -196664,6 +198068,219 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AgentccRequestVolume"
+                }
+            }
+        },
+        "AgentccRequestAttempt": {
+            "type": "object",
+            "properties": {
+                "attempt_id": {
+                    "title": "Attempt id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "index": {
+                    "title": "Index",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "primary",
+                        "retry",
+                        "failover",
+                        "model_fallback",
+                        "auto_fallback",
+                        "request_fallback",
+                        "hedge",
+                        "selector"
+                    ],
+                    "readOnly": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "endpoint_id": {
+                    "title": "Endpoint id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "upstream_provider": {
+                    "title": "Upstream provider",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "served_upstream_provider": {
+                    "title": "Served upstream provider",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "upstream_key_id": {
+                    "title": "Upstream key id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "status_code": {
+                    "title": "Status code",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "success",
+                        "error",
+                        "timeout",
+                        "cancelled",
+                        "discarded",
+                        "skipped",
+                        "circuit_open",
+                        "hollow"
+                    ],
+                    "readOnly": true
+                },
+                "error_class": {
+                    "title": "Error class",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "error_origin": {
+                    "title": "Error origin",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "error_message": {
+                    "title": "Error message",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "ttfb_ms": {
+                    "title": "Ttfb ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "prompt_tokens": {
+                    "title": "Prompt tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "completion_tokens": {
+                    "title": "Completion tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "cache_write_tokens": {
+                    "title": "Cache write tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "reasoning_tokens": {
+                    "title": "Reasoning tokens",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "upstream_cost_micros": {
+                    "title": "Upstream cost micros",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "billed_cost_micros": {
+                    "title": "Billed cost micros",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "landed_cost_micros": {
+                    "title": "Landed cost micros",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "upstream_fee_bps": {
+                    "title": "Upstream fee bps",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "processing_fee_bps": {
+                    "title": "Processing fee bps",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "billable": {
+                    "title": "Billable",
+                    "type": "boolean",
+                    "readOnly": true
                 }
             }
         },
@@ -197231,6 +198848,13 @@
                     "type": "object",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "attempts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccRequestAttempt"
+                    },
+                    "readOnly": true
                 },
                 "billing": {
                     "$ref": "#/definitions/AgentccRequestBilling"
@@ -198257,6 +199881,11 @@
                     "additionalProperties": {
                         "$ref": "#/definitions/SpendSummaryOrg"
                     }
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "description": "Sent when page_size is set. Empty on the last page.",
+                    "type": "string"
                 }
             }
         },
@@ -235848,6 +237477,17 @@
                 },
                 "config": {
                     "$ref": "#/definitions/PromptConfig"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "description": "Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed.",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "changed",
+                        "failed"
+                    ],
+                    "default": "all"
                 }
             }
         },
@@ -237634,12 +239274,74 @@
                 }
             }
         },
+        "DatasetDetailsResult": {
+            "required": [
+                "id",
+                "name",
+                "description",
+                "tags"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DatasetDetailsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetDetailsResult"
+                }
+            }
+        },
         "DatasetBehaviorRequest": {
             "type": "object",
             "properties": {
                 "dataset_name": {
                     "title": "Dataset name",
                     "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$",
+                        "minLength": 1
+                    },
+                    "maxItems": 20
                 },
                 "column_order": {
                     "type": "array",
@@ -302197,13 +303899,14 @@
                 "start_time_ms": {
                     "title": "Start time ms",
                     "type": "integer",
-                    "default": 0,
+                    "maximum": 9223372036854775807,
                     "minimum": 0
                 },
                 "end_time_ms": {
                     "title": "End time ms",
                     "type": "integer",
                     "default": 0,
+                    "maximum": 9223372036854775807,
                     "minimum": 0
                 },
                 "confidence_score": {
@@ -307203,7 +308906,8 @@
                 "total_pages",
                 "current_page",
                 "results",
-                "status_counts"
+                "status_counts",
+                "listed_total"
             ],
             "type": "object",
             "properties": {
@@ -307239,6 +308943,11 @@
                 },
                 "status_counts": {
                     "$ref": "#/definitions/HarnessEnvironmentStatusCounts"
+                },
+                "listed_total": {
+                    "title": "Listed total",
+                    "description": "Every environment the list shows, before search and filters.",
+                    "type": "integer"
                 }
             }
         },
@@ -317500,6 +319209,12 @@
                 },
                 "completed_at": {
                     "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "evals_updated_at": {
+                    "title": "Evals updated at",
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
@@ -341516,6 +343231,18 @@
                     "minimum": -2147483648,
                     "x-nullable": true
                 },
+                "reported_duration_ms": {
+                    "title": "Reported duration ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "text_timeline_source": {
+                    "title": "Text timeline source",
+                    "type": "string",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "start_time": {
                     "title": "Start time",
                     "type": "string",
@@ -344171,6 +345898,11 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "skipped_dataset_row_count": {
+                    "title": "Skipped dataset row count",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "scenario_ids": {
                     "type": "array",
                     "items": {
@@ -345846,6 +347578,13 @@
                         "Cancelled"
                     ],
                     "readOnly": true
+                },
+                "failure_reason": {
+                    "title": "Failure reason",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "agent_type": {
                     "title": "Agent type",
@@ -348053,6 +349792,11 @@
                     "title": "Start time ms",
                     "type": "integer"
                 },
+                "observed_start_time_ms": {
+                    "title": "Observed start time ms",
+                    "description": "Delivery offset before display clamping.",
+                    "type": "integer"
+                },
                 "ok": {
                     "title": "Ok",
                     "type": "boolean"
@@ -349340,6 +351084,18 @@
                     "type": "integer",
                     "maximum": 2147483647,
                     "minimum": -2147483648,
+                    "x-nullable": true
+                },
+                "reported_duration_ms": {
+                    "title": "Reported duration ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "text_timeline_source": {
+                    "title": "Text timeline source",
+                    "type": "string",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "start_time": {
@@ -357610,7 +359366,8 @@
                     "enum": [
                         "docker",
                         "kubernetes",
-                        "bare_metal"
+                        "bare_metal",
+                        "ci"
                     ]
                 },
                 "timestamp": {
@@ -359434,6 +361191,11 @@
                     "title": "Description",
                     "type": "string",
                     "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -371702,6 +373464,81 @@
                 }
             }
         },
+        "InsightCompareGroup": {
+            "required": [
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 80,
+                    "minLength": 1
+                },
+                "window": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 2,
+                    "minItems": 2
+                }
+            }
+        },
+        "InsightCompareSplit": {
+            "required": [
+                "lane",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "lane": {
+                    "title": "Lane",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "window": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 2,
+                    "minItems": 2
+                }
+            }
+        },
+        "InsightCompare": {
+            "required": [
+                "a",
+                "b"
+            ],
+            "type": "object",
+            "properties": {
+                "a": {
+                    "$ref": "#/definitions/InsightCompareGroup"
+                },
+                "b": {
+                    "$ref": "#/definitions/InsightCompareGroup"
+                },
+                "split": {
+                    "$ref": "#/definitions/InsightCompareSplit"
+                }
+            }
+        },
         "InsightScope": {
             "type": "object",
             "properties": {
@@ -371734,6 +373571,9 @@
                     "title": "Search",
                     "type": "string",
                     "maxLength": 200
+                },
+                "compare": {
+                    "$ref": "#/definitions/InsightCompare"
                 }
             }
         },
@@ -371955,6 +373795,26 @@
                 }
             }
         },
+        "InsightSetupProblem": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "InsightEstimateResult": {
             "required": [
                 "population",
@@ -372022,6 +373882,9 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "setup_problem": {
+                    "$ref": "#/definitions/InsightSetupProblem"
                 }
             }
         },
@@ -374094,6 +375957,94 @@
                 }
             }
         },
+        "InstantEvalOriginSplit": {
+            "required": [
+                "by"
+            ],
+            "type": "object",
+            "properties": {
+                "by": {
+                    "title": "By",
+                    "type": "string",
+                    "enum": [
+                        "model",
+                        "prompt_version",
+                        "window"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 200
+                }
+            },
+            "x-nullable": true
+        },
+        "InstantEvalOrigin": {
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "why",
+                        "topic",
+                        "view",
+                        "ask"
+                    ]
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "href": {
+                    "title": "Href",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "split": {
+                    "$ref": "#/definitions/InstantEvalOriginSplit"
+                },
+                "check": {
+                    "title": "Check",
+                    "type": "string",
+                    "enum": [
+                        "resolution"
+                    ],
+                    "x-nullable": true
+                },
+                "problem": {
+                    "title": "Problem",
+                    "type": "string",
+                    "maxLength": 100
+                },
+                "track": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "minLength": 1
+                    },
+                    "maxItems": 2,
+                    "minItems": 2
+                }
+            },
+            "x-nullable": true
+        },
         "InstantEvalStartRequest": {
             "required": [
                 "project_id",
@@ -374257,6 +376208,9 @@
                     "title": "Confirmed rows",
                     "type": "integer",
                     "minimum": 0
+                },
+                "origin": {
+                    "$ref": "#/definitions/InstantEvalOrigin"
                 }
             }
         },
@@ -381769,6 +383723,11 @@
                     "title": "Has traces",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "has_voice_calls": {
+                    "title": "Has voice calls",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -385830,10 +387789,6 @@
             }
         },
         "SavedViewList": {
-            "required": [
-                "name",
-                "tab_type"
-            ],
             "type": "object",
             "properties": {
                 "id": {
@@ -385845,7 +387800,7 @@
                 "name": {
                     "title": "Name",
                     "type": "string",
-                    "maxLength": 255,
+                    "readOnly": true,
                     "minLength": 1
                 },
                 "tab_type": {
@@ -385860,7 +387815,8 @@
                         "user_detail",
                         "sessions",
                         "trace_drawer"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "visibility": {
                     "title": "Visibility",
@@ -385868,23 +387824,25 @@
                     "enum": [
                         "personal",
                         "project"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "position": {
                     "title": "Position",
                     "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": -2147483648
+                    "readOnly": true
                 },
                 "icon": {
                     "title": "Icon",
                     "type": "string",
-                    "maxLength": 50,
+                    "readOnly": true,
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "config": {
                     "title": "Config",
-                    "type": "object"
+                    "type": "object",
+                    "readOnly": true
                 },
                 "created_by": {
                     "$ref": "#/definitions/SavedViewCreator"
@@ -385900,13 +387858,55 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "is_owner": {
+                    "title": "Is owner",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "can_edit": {
+                    "title": "Can edit",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "can_delete": {
+                    "title": "Can delete",
+                    "type": "boolean",
+                    "readOnly": true
+                }
+            }
+        },
+        "SavedViewTabOrder": {
+            "required": [
+                "revision",
+                "order"
+            ],
+            "type": "object",
+            "properties": {
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "order": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
                 }
             }
         },
         "SavedViewListResult": {
             "required": [
                 "default_tabs",
-                "custom_views"
+                "custom_views",
+                "tab_order"
             ],
             "type": "object",
             "properties": {
@@ -385921,6 +387921,9 @@
                     "items": {
                         "$ref": "#/definitions/SavedViewList"
                     }
+                },
+                "tab_order": {
+                    "$ref": "#/definitions/SavedViewTabOrder"
                 }
             }
         },
@@ -385940,18 +387943,91 @@
                 }
             }
         },
-        "SavedViewDetail": {
+        "SavedViewNotFoundResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "SavedViewCreate": {
             "required": [
                 "name",
                 "tab_type"
             ],
             "type": "object",
             "properties": {
-                "id": {
-                    "title": "Id",
+                "project_id": {
+                    "title": "Project id",
                     "type": "string",
                     "format": "uuid",
-                    "readOnly": true
+                    "x-nullable": true
                 },
                 "name": {
                     "title": "Name",
@@ -385969,8 +388045,7 @@
                         "imagine",
                         "users",
                         "user_detail",
-                        "sessions",
-                        "trace_drawer"
+                        "sessions"
                     ]
                 },
                 "visibility": {
@@ -385979,35 +388054,78 @@
                     "enum": [
                         "personal",
                         "project"
-                    ]
-                },
-                "position": {
-                    "title": "Position",
-                    "type": "integer",
-                    "maximum": 2147483647,
-                    "minimum": -2147483648
+                    ],
+                    "default": "personal"
                 },
                 "icon": {
                     "title": "Icon",
                     "type": "string",
-                    "maxLength": 50,
+                    "maxLength": 50
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "default": {}
+                }
+            }
+        },
+        "SavedViewDetail": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "tab_type": {
+                    "title": "Tab type",
+                    "type": "string",
+                    "enum": [
+                        "traces",
+                        "spans",
+                        "voice",
+                        "imagine",
+                        "users",
+                        "user_detail",
+                        "sessions",
+                        "trace_drawer"
+                    ],
+                    "readOnly": true
+                },
+                "visibility": {
+                    "title": "Visibility",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "project"
+                    ],
+                    "readOnly": true
+                },
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "icon": {
+                    "title": "Icon",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "config": {
                     "title": "Config",
-                    "type": "object"
-                },
-                "project": {
-                    "title": "Project",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true,
-                    "x-nullable": true
+                    "type": "object",
+                    "readOnly": true
                 },
                 "created_by": {
-                    "$ref": "#/definitions/SavedViewCreator"
-                },
-                "updated_by": {
                     "$ref": "#/definitions/SavedViewCreator"
                 },
                 "created_at": {
@@ -386021,6 +388139,36 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "is_owner": {
+                    "title": "Is owner",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "can_edit": {
+                    "title": "Can edit",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "can_delete": {
+                    "title": "Can delete",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "updated_by": {
+                    "$ref": "#/definitions/SavedViewCreator"
                 }
             }
         },
@@ -386037,6 +388185,456 @@
                 },
                 "result": {
                     "$ref": "#/definitions/SavedViewDetail"
+                }
+            }
+        },
+        "ReorderItem": {
+            "required": [
+                "id",
+                "position"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "SavedViewReorder": {
+            "required": [
+                "order"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "tab_type": {
+                    "title": "Tab type",
+                    "type": "string",
+                    "enum": [
+                        "traces",
+                        "spans",
+                        "voice",
+                        "imagine",
+                        "users",
+                        "user_detail",
+                        "sessions"
+                    ]
+                },
+                "order": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ReorderItem"
+                    }
+                }
+            }
+        },
+        "SavedViewReorderResult": {
+            "required": [
+                "message",
+                "tab_order"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tab_order": {
+                    "$ref": "#/definitions/SavedViewTabOrder"
+                }
+            }
+        },
+        "SavedViewReorderResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/SavedViewReorderResult"
+                }
+            }
+        },
+        "SavedViewForbiddenResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "SavedViewOrderConflictResult": {
+            "required": [
+                "message",
+                "current"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "current": {
+                    "$ref": "#/definitions/SavedViewTabOrder"
+                }
+            }
+        },
+        "SavedViewOrderConflictResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "$ref": "#/definitions/SavedViewOrderConflictResult"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "SavedViewPreconditionResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "SavedViewUpdate": {
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "visibility": {
+                    "title": "Visibility",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "project"
+                    ]
+                },
+                "icon": {
+                    "title": "Icon",
+                    "type": "string",
+                    "maxLength": 50,
+                    "x-nullable": true
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object"
+                }
+            }
+        },
+        "SavedViewConflictResult": {
+            "required": [
+                "message",
+                "current"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "current": {
+                    "$ref": "#/definitions/SavedViewDetail"
+                }
+            }
+        },
+        "SavedViewConflictResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "$ref": "#/definitions/SavedViewConflictResult"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
                 }
             }
         },
@@ -386066,6 +388664,17 @@
                 },
                 "result": {
                     "$ref": "#/definitions/SavedViewMessageResult"
+                }
+            }
+        },
+        "SavedViewDuplicate": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
                 }
             }
         },
@@ -388078,7 +390687,8 @@
                         "measure_above",
                         "volume_jump",
                         "new_topic",
-                        "measure_drop_points"
+                        "measure_drop_points",
+                        "volume_below"
                     ]
                 },
                 "measure": {
@@ -388193,7 +390803,8 @@
                         "measure_above",
                         "volume_jump",
                         "new_topic",
-                        "measure_drop_points"
+                        "measure_drop_points",
+                        "volume_below"
                     ]
                 },
                 "measure": {
@@ -388293,7 +390904,8 @@
                         "measure_above",
                         "volume_jump",
                         "new_topic",
-                        "measure_drop_points"
+                        "measure_drop_points",
+                        "volume_below"
                     ]
                 }
             }
@@ -388646,6 +391258,12 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "goal_why": {
+                    "title": "Goal why",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "chip": {
                     "title": "Chip",
                     "type": "string",
@@ -388658,7 +391276,8 @@
                         "concentrated",
                         "grew",
                         "fewer",
-                        "worth_a_look"
+                        "worth_a_look",
+                        "cheaper"
                     ]
                 },
                 "series": {
@@ -390017,6 +392636,37 @@
                 }
             }
         },
+        "TopicFirstList": {
+            "required": [
+                "version",
+                "at",
+                "topics",
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "topics": {
+                    "title": "Topics",
+                    "type": "integer"
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "TopicActor": {
             "required": [
                 "id",
@@ -390094,6 +392744,25 @@
                 }
             }
         },
+        "TopicHiddenItem": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "TopicEdits": {
             "required": [
                 "version",
@@ -390105,10 +392774,25 @@
                     "title": "Version",
                     "type": "integer"
                 },
+                "current_at": {
+                    "title": "Current at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "first": {
+                    "$ref": "#/definitions/TopicFirstList"
+                },
                 "edits": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/TopicEditItem"
+                    }
+                },
+                "hidden": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicHiddenItem"
                     }
                 }
             }
@@ -390269,6 +392953,12 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "map_end": {
+                    "title": "Map end",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             }
         },
@@ -390330,6 +393020,11 @@
                 },
                 "undo": {
                     "$ref": "#/definitions/TopicEditUndoRef"
+                },
+                "moved": {
+                    "title": "Moved",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -391065,6 +393760,11 @@
                 },
                 "from": {
                     "$ref": "#/definitions/TopicLensFrom"
+                },
+                "attribute": {
+                    "title": "Attribute",
+                    "type": "string",
+                    "maxLength": 255
                 }
             }
         },
@@ -391178,6 +393878,11 @@
                     "default": 500,
                     "maximum": 500,
                     "minimum": 1
+                },
+                "attribute": {
+                    "title": "Attribute",
+                    "type": "string",
+                    "maxLength": 255
                 }
             }
         },
@@ -391252,6 +393957,18 @@
                     "default": 5,
                     "maximum": 10,
                     "minimum": 1
+                },
+                "preview_id": {
+                    "title": "Preview id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
                 }
             }
         },
@@ -391511,6 +394228,14 @@
                 "unit_label": {
                     "$ref": "#/definitions/TopicMapUnitLabel"
                 },
+                "outcome_labels": {
+                    "title": "Outcome labels",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "sessions_per_point": {
                     "title": "Sessions per point",
                     "type": "integer"
@@ -391570,6 +394295,17 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "story_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "story_values": {
+                    "title": "Story values",
+                    "type": "object"
                 },
                 "filter_note": {
                     "title": "Filter note",
@@ -391665,6 +394401,12 @@
                 "day": {
                     "title": "Day",
                     "type": "integer"
+                },
+                "date": {
+                    "title": "Date",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "placed": {
                     "title": "Placed",
@@ -391811,6 +394553,12 @@
                 "since_day": {
                     "title": "Since day",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "since_date": {
+                    "title": "Since date",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "why": {
@@ -393172,6 +395920,7 @@
                     "title": "Id",
                     "type": "string",
                     "enum": [
+                        "grouping",
                         "builtin",
                         "signals",
                         "feelings",
@@ -393923,6 +396672,10 @@
                 },
                 "marker": {
                     "$ref": "#/definitions/OverviewTopicMarker"
+                },
+                "days_with_data": {
+                    "title": "Days with data",
+                    "type": "integer"
                 }
             }
         },
@@ -394059,6 +396812,30 @@
                 }
             }
         },
+        "OverviewTopicSilent": {
+            "required": [
+                "signal",
+                "rate",
+                "project_rate"
+            ],
+            "type": "object",
+            "properties": {
+                "signal": {
+                    "title": "Signal",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rate": {
+                    "title": "Rate",
+                    "type": "number"
+                },
+                "project_rate": {
+                    "title": "Project rate",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "OverviewTopicSorting": {
             "required": [
                 "done",
@@ -394176,6 +396953,9 @@
                     },
                     "maxItems": 2
                 },
+                "silent": {
+                    "$ref": "#/definitions/OverviewTopicSilent"
+                },
                 "has_children": {
                     "title": "Has children",
                     "type": "boolean"
@@ -394190,6 +396970,25 @@
                 },
                 "why": {
                     "$ref": "#/definitions/OverviewTopicWhyRef"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "first_seen_at": {
+                    "title": "First seen at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "measure_daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicSparkPoint"
+                    }
+                },
+                "release": {
+                    "$ref": "#/definitions/OverviewTopicMarker"
                 }
             }
         },
@@ -395186,6 +397985,10 @@
                 },
                 "first_finding": {
                     "$ref": "#/definitions/TopicFirstFinding"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string"
                 }
             }
         },
@@ -395202,6 +398005,93 @@
                 },
                 "result": {
                     "$ref": "#/definitions/TopicSetupPreviewV2"
+                }
+            }
+        },
+        "TopicSimulation": {
+            "required": [
+                "topic_id",
+                "with_fix",
+                "was",
+                "cases",
+                "finished_at",
+                "fix_run_id",
+                "environment_id"
+            ],
+            "type": "object",
+            "properties": {
+                "topic_id": {
+                    "title": "Topic id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "with_fix": {
+                    "title": "With fix",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "was": {
+                    "title": "Was",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "cases": {
+                    "title": "Cases",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "fix_run_id": {
+                    "title": "Fix run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "TopicSimulations": {
+            "required": [
+                "lens",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicSimulation"
+                    }
+                }
+            }
+        },
+        "TopicSimulationsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/TopicSimulations"
                 }
             }
         },
@@ -395311,6 +398201,10 @@
                     "items": {
                         "$ref": "#/definitions/ToolsTopicSplitSuggestion"
                     }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
                 }
             }
         },
@@ -396035,6 +398929,85 @@
                 "top": {
                     "title": "Top",
                     "type": "boolean"
+                },
+                "distinct": {
+                    "title": "Distinct",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "group_value": {
+                    "title": "Group value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "rest_value": {
+                    "title": "Rest value",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "TopicGroupingPick": {
+            "required": [
+                "key",
+                "question",
+                "groups",
+                "source"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string"
+                },
+                "question": {
+                    "title": "Question",
+                    "type": "string"
+                },
+                "groups": {
+                    "title": "Groups",
+                    "type": "integer"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "readings",
+                        "preview"
+                    ]
+                }
+            }
+        },
+        "TopicAttributeKey": {
+            "required": [
+                "key",
+                "value_type",
+                "distinct",
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value_type": {
+                    "title": "Value type",
+                    "type": "string",
+                    "enum": [
+                        "string",
+                        "number",
+                        "bool"
+                    ]
+                },
+                "distinct": {
+                    "title": "Distinct",
+                    "type": "integer"
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
                 }
             }
         },
@@ -396049,6 +399022,22 @@
                     "items": {
                         "$ref": "#/definitions/SplitTopicSplitSuggestion"
                     }
+                },
+                "groupings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicGroupingPick"
+                    }
+                },
+                "attributes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicAttributeKey"
+                    }
+                },
+                "attributes_whole": {
+                    "title": "Attributes whole",
+                    "type": "boolean"
                 }
             }
         },
@@ -396115,6 +399104,45 @@
                 }
             }
         },
+        "TopicTrackedMatch": {
+            "required": [
+                "category_id",
+                "topic_id",
+                "name",
+                "lens",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "category_id": {
+                    "title": "Category id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "topic_id": {
+                    "title": "Topic id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "same_name"
+                    ]
+                }
+            }
+        },
         "TopicTrackedResult": {
             "required": [
                 "tracked"
@@ -396125,6 +399153,12 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/TopicTrackedItem"
+                    }
+                },
+                "matches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicTrackedMatch"
                     }
                 }
             }
@@ -396531,6 +399565,32 @@
                 }
             }
         },
+        "TopicTranscriptReading": {
+            "required": [
+                "asked",
+                "did",
+                "quotes"
+            ],
+            "type": "object",
+            "properties": {
+                "asked": {
+                    "title": "Asked",
+                    "type": "string"
+                },
+                "did": {
+                    "title": "Did",
+                    "type": "string"
+                },
+                "quotes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "TopicTranscript": {
             "required": [
                 "unit_id",
@@ -396607,6 +399667,17 @@
                 },
                 "links": {
                     "$ref": "#/definitions/TopicTranscriptLinks"
+                },
+                "text_missing": {
+                    "title": "Text missing",
+                    "type": "boolean"
+                },
+                "content_unavailable": {
+                    "title": "Content unavailable",
+                    "type": "boolean"
+                },
+                "reading": {
+                    "$ref": "#/definitions/TopicTranscriptReading"
                 }
             }
         },
@@ -397067,6 +400138,11 @@
                     "title": "Measure",
                     "type": "number",
                     "x-nullable": true
+                },
+                "ended_badly": {
+                    "title": "Ended badly",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -397463,6 +400539,85 @@
                 }
             }
         },
+        "TopicCountGoal": {
+            "required": [
+                "now",
+                "previous",
+                "goal",
+                "why"
+            ],
+            "type": "object",
+            "properties": {
+                "now": {
+                    "title": "Now",
+                    "type": "number"
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "goal": {
+                    "title": "Goal",
+                    "type": "integer"
+                },
+                "why": {
+                    "title": "Why",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicRoute": {
+            "required": [
+                "model",
+                "cost",
+                "routed_cost",
+                "saving",
+                "resolution",
+                "model_units",
+                "model_resolution",
+                "guard"
+            ],
+            "type": "object",
+            "properties": {
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "cost": {
+                    "title": "Cost",
+                    "type": "number"
+                },
+                "routed_cost": {
+                    "title": "Routed cost",
+                    "type": "number"
+                },
+                "saving": {
+                    "title": "Saving",
+                    "type": "number"
+                },
+                "resolution": {
+                    "title": "Resolution",
+                    "type": "number"
+                },
+                "model_units": {
+                    "title": "Model units",
+                    "type": "integer"
+                },
+                "model_resolution": {
+                    "title": "Model resolution",
+                    "type": "number"
+                },
+                "guard": {
+                    "title": "Guard",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "TopicDetailResult": {
             "required": [
                 "topic",
@@ -397559,6 +400714,32 @@
                         "falls_short",
                         "default"
                     ]
+                },
+                "goal": {
+                    "title": "Goal",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "goal_why": {
+                    "title": "Goal why",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "count_goal": {
+                    "$ref": "#/definitions/TopicCountGoal"
+                },
+                "errors": {
+                    "title": "Errors",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "route": {
+                    "$ref": "#/definitions/TopicRoute"
+                },
+                "partial": {
+                    "title": "Partial",
+                    "type": "boolean"
                 }
             }
         },
@@ -397844,6 +401025,10 @@
                 },
                 "moved_out": {
                     "title": "Moved out",
+                    "type": "boolean"
+                },
+                "tool_failed": {
+                    "title": "Tool failed",
                     "type": "boolean"
                 }
             }
@@ -400266,6 +403451,39 @@
                 }
             }
         },
+        "TraceListAggregates": {
+            "required": [
+                "total_traces",
+                "total_cost",
+                "avg_cost",
+                "avg_tokens",
+                "avg_latency"
+            ],
+            "type": "object",
+            "properties": {
+                "total_traces": {
+                    "title": "Total traces",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "type": "number"
+                },
+                "avg_cost": {
+                    "title": "Avg cost",
+                    "type": "number"
+                },
+                "avg_tokens": {
+                    "title": "Avg tokens",
+                    "type": "number"
+                },
+                "avg_latency": {
+                    "title": "Avg latency",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "TracePrototypeListResult": {
             "required": [
                 "column_config",
@@ -400282,6 +403500,9 @@
                 },
                 "metadata": {
                     "$ref": "#/definitions/TraceObserveListMetadata"
+                },
+                "aggregates": {
+                    "$ref": "#/definitions/TraceListAggregates"
                 },
                 "table": {
                     "type": "array",
@@ -400863,10 +404084,15 @@
                     "title": "Query applied filter count",
                     "type": "integer",
                     "minimum": 0
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": true
                 }
             }
         },
-        "TraceVoiceCallListQuery": {
+        "TraceVoiceCallListTopicQuery": {
             "required": [
                 "project_id"
             ],
@@ -400934,6 +404160,12 @@
                     "title": "Allow sampled",
                     "description": "Omit for backward-compatible complete bounded pages, which may label count as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
                     "type": "boolean"
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -407448,6 +410680,99 @@
                 }
             }
         },
+        "WhyCheckRequest": {
+            "required": [
+                "explanation_id",
+                "event_id"
+            ],
+            "type": "object",
+            "properties": {
+                "explanation_id": {
+                    "title": "Explanation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "event_id": {
+                    "title": "Event id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyCheckSide": {
+            "required": [
+                "value",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "WhyCheckResult": {
+            "required": [
+                "without",
+                "effect",
+                "p",
+                "days",
+                "unit",
+                "with"
+            ],
+            "type": "object",
+            "properties": {
+                "without": {
+                    "$ref": "#/definitions/WhyCheckSide"
+                },
+                "effect": {
+                    "title": "Effect",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p": {
+                    "title": "P",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "days": {
+                    "title": "Days",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string"
+                },
+                "with": {
+                    "$ref": "#/definitions/WhyCheckSide"
+                }
+            }
+        },
+        "WhyCheckResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyCheckResult"
+                }
+            }
+        },
         "WhyCandidate": {
             "required": [
                 "kind",
@@ -407460,7 +410785,9 @@
                     "type": "string",
                     "enum": [
                         "prompt",
-                        "model"
+                        "model",
+                        "release",
+                        "agent"
                     ]
                 },
                 "value": {
@@ -407713,7 +411040,8 @@
                     "type": "string",
                     "enum": [
                         "prompt",
-                        "model"
+                        "model",
+                        "release"
                     ]
                 },
                 "columns": {
@@ -407738,7 +411066,8 @@
                     "type": "string",
                     "enum": [
                         "prompt",
-                        "model"
+                        "model",
+                        "release"
                     ]
                 },
                 "with_dist": {
@@ -407850,6 +411179,52 @@
                 }
             }
         },
+        "WhyDecomposeMetric": {
+            "required": [
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "system_metric",
+                        "eval_metric",
+                        "ask_answer",
+                        "topic_measure"
+                    ]
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                }
+            }
+        },
         "WhyWindow": {
             "required": [
                 "start",
@@ -407917,7 +411292,7 @@
                     "format": "uuid"
                 },
                 "metric": {
-                    "$ref": "#/definitions/WhyMetric"
+                    "$ref": "#/definitions/WhyDecomposeMetric"
                 },
                 "before": {
                     "$ref": "#/definitions/WhyWindow"
@@ -408188,6 +411563,11 @@
                 },
                 "traces": {
                     "$ref": "#/definitions/WhyDecomposeTraces"
+                },
+                "mix": {
+                    "title": "Mix",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -408567,6 +411947,33 @@
                 }
             }
         },
+        "WhyGroupSplit": {
+            "required": [
+                "key",
+                "a",
+                "b"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "a": {
+                    "title": "A",
+                    "type": "string",
+                    "maxLength": 1000,
+                    "minLength": 1
+                },
+                "b": {
+                    "title": "B",
+                    "type": "string",
+                    "maxLength": 1000,
+                    "minLength": 1
+                }
+            }
+        },
         "WhyScopeFilter": {
             "required": [
                 "key",
@@ -408647,7 +412054,8 @@
                     "type": "string",
                     "enum": [
                         "auto",
-                        "before_marker"
+                        "before_marker",
+                        "groups"
                     ],
                     "default": "auto"
                 },
@@ -408655,6 +412063,9 @@
                     "title": "Marker id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "split": {
+                    "$ref": "#/definitions/WhyGroupSplit"
                 },
                 "scope": {
                     "$ref": "#/definitions/WhyScope"
@@ -409076,6 +412487,11 @@
                 },
                 "prompt_restore": {
                     "$ref": "#/definitions/WhyPromptRestore"
+                },
+                "rescore": {
+                    "title": "Rescore",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -409423,7 +412839,8 @@
                         "gateway",
                         "eval",
                         "traffic",
-                        "other"
+                        "other",
+                        "expected"
                     ]
                 },
                 "name": {
@@ -409675,6 +413092,490 @@
                 },
                 "result": {
                     "$ref": "#/definitions/WhyReplayUnavailable"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "WhyRescoreRequest": {
+            "required": [
+                "explanation_id"
+            ],
+            "type": "object",
+            "properties": {
+                "explanation_id": {
+                    "title": "Explanation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "confirmed_rows": {
+                    "title": "Confirmed rows",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "confirm": {
+                    "title": "Confirm",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "WhyRescoreVersion": {
+            "required": [
+                "label",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyRescoreSideCounts": {
+            "required": [
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "title": "Before",
+                    "type": "integer"
+                },
+                "after": {
+                    "title": "After",
+                    "type": "integer"
+                }
+            }
+        },
+        "WhyRescoreWindow": {
+            "required": [
+                "start",
+                "end"
+            ],
+            "type": "object",
+            "properties": {
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyRescoreWindows": {
+            "required": [
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "$ref": "#/definitions/WhyRescoreWindow"
+                },
+                "after": {
+                    "$ref": "#/definitions/WhyRescoreWindow"
+                }
+            }
+        },
+        "WhyRescoreScore": {
+            "required": [
+                "old",
+                "new",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "old": {
+                    "title": "Old",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "new": {
+                    "title": "New",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "WhyRescoreScores": {
+            "required": [
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "$ref": "#/definitions/WhyRescoreScore"
+                },
+                "after": {
+                    "$ref": "#/definitions/WhyRescoreScore"
+                }
+            }
+        },
+        "WhyRescoreDay": {
+            "required": [
+                "old",
+                "new",
+                "n",
+                "t"
+            ],
+            "type": "object",
+            "properties": {
+                "old": {
+                    "title": "Old",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "new": {
+                    "title": "New",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "t": {
+                    "title": "T",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyRescoreSplit": {
+            "required": [
+                "eval",
+                "rows",
+                "reported"
+            ],
+            "type": "object",
+            "properties": {
+                "eval": {
+                    "title": "Eval",
+                    "type": "number"
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "number"
+                },
+                "reported": {
+                    "title": "Reported",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyRescoreFlips": {
+            "required": [
+                "worse",
+                "better",
+                "same",
+                "matched_on"
+            ],
+            "type": "object",
+            "properties": {
+                "worse": {
+                    "title": "Worse",
+                    "type": "integer"
+                },
+                "better": {
+                    "title": "Better",
+                    "type": "integer"
+                },
+                "same": {
+                    "title": "Same",
+                    "type": "integer"
+                },
+                "matched_on": {
+                    "title": "Matched on",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyRescoreOdds": {
+            "required": [
+                "p",
+                "bucket",
+                "range"
+            ],
+            "type": "object",
+            "properties": {
+                "p": {
+                    "title": "P",
+                    "type": "number"
+                },
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "range": {
+                    "title": "Range",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyRescoreExample": {
+            "required": [
+                "trace_id",
+                "side"
+            ],
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "side": {
+                    "title": "Side",
+                    "type": "string",
+                    "enum": [
+                        "before",
+                        "after"
+                    ]
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyRescoreState": {
+            "required": [
+                "id",
+                "status",
+                "error",
+                "unit",
+                "old",
+                "new",
+                "rows",
+                "answered",
+                "windows",
+                "scores",
+                "days",
+                "split",
+                "flips",
+                "odds",
+                "example"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "completed",
+                        "failed"
+                    ]
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "old": {
+                    "$ref": "#/definitions/WhyRescoreVersion"
+                },
+                "new": {
+                    "$ref": "#/definitions/WhyRescoreVersion"
+                },
+                "rows": {
+                    "$ref": "#/definitions/WhyRescoreSideCounts"
+                },
+                "answered": {
+                    "title": "Answered",
+                    "type": "integer"
+                },
+                "windows": {
+                    "$ref": "#/definitions/WhyRescoreWindows"
+                },
+                "scores": {
+                    "$ref": "#/definitions/WhyRescoreScores"
+                },
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyRescoreDay"
+                    }
+                },
+                "split": {
+                    "$ref": "#/definitions/WhyRescoreSplit"
+                },
+                "flips": {
+                    "$ref": "#/definitions/WhyRescoreFlips"
+                },
+                "odds": {
+                    "$ref": "#/definitions/WhyRescoreOdds"
+                },
+                "example": {
+                    "$ref": "#/definitions/WhyRescoreExample"
+                }
+            }
+        },
+        "WhyRescoreResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyRescoreState"
+                }
+            }
+        },
+        "WhyRescoreConfirmResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-string-or-object": true,
+                    "description": "The estimate to confirm, or the refusal's message.",
+                    "properties": {
+                        "message": {
+                            "type": "string"
+                        },
+                        "quote": {
+                            "type": "object",
+                            "properties": {
+                                "unit": {
+                                    "type": "string"
+                                },
+                                "rows": {
+                                    "type": "object",
+                                    "properties": {
+                                        "before": {
+                                            "type": "integer"
+                                        },
+                                        "after": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                },
+                                "answers": {
+                                    "type": "integer"
+                                },
+                                "credits_per_answer": {
+                                    "type": "number",
+                                    "x-nullable": true
+                                },
+                                "credits": {
+                                    "type": "number",
+                                    "x-nullable": true
+                                },
+                                "minutes": {
+                                    "type": "integer"
+                                },
+                                "allowed": {
+                                    "type": "boolean"
+                                },
+                                "needs_confirm": {
+                                    "type": "boolean"
+                                }
+                            }
+                        },
+                        "old": {
+                            "type": "string"
+                        },
+                        "new": {
+                            "type": "string"
+                        }
+                    }
                 },
                 "message": {
                     "title": "Message",

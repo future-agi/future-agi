@@ -30,6 +30,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesMcpKey
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
@@ -44,6 +45,7 @@ from simulate.selectors.call_detail import (
     earlier_attempts,
     has_customer,
     participants,
+    project_alk_detail_times,
     tagged_function_calls,
     tool_call_count,
     transcript_turns,
@@ -1750,9 +1752,11 @@ def build_call_execution_detail(
     )
     normalized = row[0]
     actors = call_actors(call.call_metadata)
+    turns = data.get("transcript") or []
     calls = tagged_function_calls(function_calls(call))
+    project_alk_detail_times(call, turns, calls)
     data["transcript"] = transcript_turns(
-        data.get("transcript") or [],
+        turns,
         actors,
         chat=call.simulation_call_type == CallExecution.SimulationCallType.TEXT,
         traced_agent_calls=any(one["kind"] != "world_actor_action" for one in calls),
@@ -2633,7 +2637,8 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
 
 
 class RunExportV3View(APIView):
-    permission_classes = [IsAuthenticated]
+    # Streams goals, ideal outcomes and transcripts after the response exists.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
 
     @validated_request(
         request_serializer=RunExportV3RequestSerializer,

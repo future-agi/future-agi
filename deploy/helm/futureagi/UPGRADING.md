@@ -27,6 +27,11 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
+### Opt-in proxy Secret (`global.proxy.existingSecret`) and separate collector admin Service (`fiCollector.service.separateAdminService`)
+
+- **`global.proxy.existingSecret`**: When using an authenticated corporate proxy, store `httpProxy` and/or `httpsProxy` in a Kubernetes Secret and set `global.proxy.existingSecret` so outbound workloads read them via `secretKeyRef` instead of plaintext pod env vars. Existing plaintext `global.proxy.httpProxy`/`httpsProxy` values continue to render (with a NOTES reminder when credentials are embedded).
+- **`fiCollector.service.separateAdminService`**: Defaults to `false` (port `9464` remains on the collector Service for existing `ClusterIP`, `helm test`, and ALB health-check setups). Set to `true` when exposing `fiCollector.service.type` as `LoadBalancer` or `NodePort` so the external Service publishes OTLP ports (`4317`/`4318`) only and port `9464` moves to an internal `ClusterIP` `<collector>-admin` Service.
+
 ### External GCS installs: `objectStorage.privateBucket` is now required
 
 Google Cloud Storage cannot apply per-prefix anonymous Deny policies on a
@@ -103,7 +108,7 @@ or a ClusterIP gateway directly, and that every Host your clients send is
 
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
-Review four release changes before upgrading an existing release:
+Review each of these release changes before upgrading an existing release:
 
 1. **Eighth application secret key (`GATEWAY_POOL_MASTER_KEY`).** The gateway now
    supports an encrypted Connected Accounts vault keyed by `GATEWAY_POOL_MASTER_KEY`
@@ -168,6 +173,46 @@ Review four release changes before upgrading an existing release:
    change saved by an old pod on that webhook is not used. Avoid editing webhooks
    until every old pod has exited. After a rollback to such a release, enter the
    headers and secret of webhooks changed since the upgrade again.
+
+### Service provider error rate alerts
+
+The **Service provider error rates** alert metric is now the share of providers
+that had at least one error, as the alert pages describe it. v1.68 and earlier
+measured the share that had none. What happens to a saved alert depends on the
+release it was created on:
+
+- **Before v1.68, with a static threshold:** the bootstrap job's migration
+  converts it, and it fires as before. The alert shows the opposite operator
+  and 1 minus the saved number: `less than 0.9` becomes `greater than 0.1`.
+- **Before v1.68, with a percentage-change or anomaly threshold, or a static
+  one that has no exact conversion:** it keeps its numbers, is still judged on
+  the share with no errors, and fires as before.
+- **On a v1.68 release, duplicates included:** it keeps its numbers and is now
+  judged on the share with errors. An alert tuned to the values that release
+  charted can fire all the time or never. Review the threshold of each of these
+  after the upgrade.
+
+The bootstrap job's log says how many alerts the last case covers, deleted ones
+included. It has no such line when there are none:
+
+```text
+[convert_provider_thresholds] service-provider error-rate monitors already current, now read on the share with errors: <count>
+```
+
+Until every old pod has exited, an old worker can judge a converted alert the
+wrong way, and a threshold saved through an old pod is saved in the old
+meaning. Do not change thresholds on this metric during the rollout.
+
+### Hugging Face dataset imports
+
+Dataset imports use only the Hugging Face key the organization has saved under
+**Settings › AI Providers**. `HUGGINGFACE_API_TOKEN` no longer has any effect. If
+your values or Secret set it, save a key in every organization that imports
+gated or private datasets before you upgrade.
+
+Do not start a Hugging Face import until every worker runs the new release. An
+import that a new backend pod queues can fail on a v1.68 or earlier worker and
+leave the dataset with empty rows. Repeat an import started during the rollout.
 
 ### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
 
@@ -483,7 +528,10 @@ configured key is not the one that sealed them. The Pod keeps the release's
 NetworkPolicy admits it to the bundled datastores, and its own component label
 keeps it out of the backend Service and ReplicaSet. To also reverse `accounts`
 migration `0044_orgapikey_seal_secret_key`, run step 2 again with the command
-`["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`;
+`["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`
+(when `postgres.pooler.enabled=true`, pass `PG_DIRECT_HOST` / `PG_DIRECT_PORT`
+— or `--database=default_direct` — and optional `PG_MIGRATION_LOCK_TIMEOUT_MS`
+so the manual migration bypasses PgBouncer with a bounded `lock_timeout`);
 with the operator environment its post-migrate reconciliation runs only the
 expand step.
 

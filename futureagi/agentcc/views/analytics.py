@@ -11,6 +11,7 @@ from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
+    ChartWindowTooLarge,
     get_cost_breakdown,
     get_error_breakdown,
     get_guardrail_overview,
@@ -20,6 +21,7 @@ from agentcc.services.analytics import (
     get_model_comparison,
     get_overview_kpis,
     get_usage_timeseries,
+    latency_percentiles,
     parse_time_range,
 )
 from tfc.utils.api_contracts import validated_request
@@ -108,6 +110,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 metric_buckets=self.get_metric_buckets(),
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_usage_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -119,8 +123,14 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             period_start, period_end, _ = parse_time_range(request.query_params)
             group_by = request.query_params.get("group_by", "model")
             top_n = _parse_int(request.query_params.get("top_n"), 10)
+            org_id = getattr(getattr(request, "organization", None), "id", None)
             result = get_cost_breakdown(
-                self.get_queryset(), period_start, period_end, group_by, top_n
+                self.get_queryset(),
+                period_start,
+                period_end,
+                group_by,
+                top_n,
+                organization_id=org_id,
             )
             return self._gm.success_response(result)
         except Exception as e:
@@ -139,6 +149,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 self.get_queryset(), period_start, period_end, granularity, group_by
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_latency_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -161,6 +173,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 top_n,
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_error_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -218,6 +232,8 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 self.get_queryset(), period_start, period_end, granularity
             )
             return self._gm.success_response(result)
+        except ChartWindowTooLarge as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("analytics_guardrail_trends_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -229,10 +245,6 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         from django.db.models.functions import TruncDay, TruncHour  # noqa: PLC0415
         from django.utils import timezone  # noqa: PLC0415
 
-        from agentcc.services.analytics import (  # noqa: PLC0415
-            MAX_PERCENTILE_SAMPLE,
-            _compute_percentiles,
-        )
         from agentcc.services.attribution_enrichment import (  # noqa: PLC0415
             api_key_info_for,
             format_iso_utc,
@@ -275,14 +287,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
         total_requests = totals["total_requests"] or 0
         error_count = totals["error_count"] or 0
 
-        latency_samples = list(
-            qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-                :MAX_PERCENTILE_SAMPLE
-            ]
-        )
-        p95_latency_ms = round(
-            float(_compute_percentiles(latency_samples, (0.95,))[0.95]), 2
-        )
+        p95_latency_ms = latency_percentiles(qs, (0.95,))[0.95] or 0.0
 
         trunc_expr = (
             TruncHour("started_at") if range_key == "24h" else TruncDay("started_at")

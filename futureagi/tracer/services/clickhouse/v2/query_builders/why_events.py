@@ -1,5 +1,6 @@
-"""Read-only hourly ramps and reads for the prompt, model, eval and tool lanes
-of a change explanation, and the sample of eval rows a re-score reads.
+"""Read-only hourly ramps and reads for the prompt, model, agent (release),
+eval and tool lanes of a change explanation, and the sample of eval rows a
+re-score reads.
 
 Every span read is bounded by project, time window and one observation type
 (``'llm'``, or ``'tool'`` for the tool lane); the eval reads by the
@@ -107,6 +108,66 @@ def model_ramp_query(project_id, start, end) -> tuple[str, dict]:
         GROUP BY project_id, hour, observation_type, status, model, provider
     )
     GROUP BY hour, model, provider
+    ORDER BY hour{STATEMENT_BOUNDS}"""
+    return sql, bounded_params(project_id, start, end)
+
+
+# The voice call attributes that name its speech models.
+STT_MODEL = "gen_ai.voice.stt.model"
+STT_PROVIDER = "gen_ai.voice.stt.provider"
+TTS_MODEL = "gen_ai.voice.tts.model"
+TTS_PROVIDER = "gen_ai.voice.tts.provider"
+
+
+def speech_ramp_query(project_id, start, end) -> tuple[str, dict]:
+    """Voice spans per hour per speech-to-text and text-to-speech model, as
+    the call's attributes name them (``gen_ai.voice.stt.model`` and
+    ``gen_ai.voice.tts.model``, each with its provider), over whole hours.
+
+    Only spans that carry either model attribute count. They are found in
+    PREWHERE by the map's keys alone, so the map's values are read only for
+    those spans; every attribute name is a parameter. A project with no voice
+    spans returns no row.
+    """
+    sql = f"""
+    SELECT toStartOfHour(start_time) AS hour,
+        attrs_string[%(stt_model)s] AS stt,
+        attrs_string[%(stt_provider)s] AS stt_provider,
+        attrs_string[%(tts_model)s] AS tts,
+        attrs_string[%(tts_provider)s] AS tts_provider,
+        count() AS n
+    FROM spans
+    PREWHERE project_id = %(project_id)s
+      AND toStartOfHour(start_time) >= %(start)s
+      AND toStartOfHour(start_time) < %(end)s
+      AND (has(attrs_string.keys, %(stt_model)s)
+        OR has(attrs_string.keys, %(tts_model)s))
+    WHERE is_deleted = 0
+    GROUP BY hour, stt, stt_provider, tts, tts_provider
+    ORDER BY hour{STATEMENT_BOUNDS}"""
+    params = bounded_params(project_id, start, end)
+    params.update(
+        stt_model=STT_MODEL,
+        stt_provider=STT_PROVIDER,
+        tts_model=TTS_MODEL,
+        tts_provider=TTS_PROVIDER,
+    )
+    return sql, params
+
+
+def release_ramp_query(project_id, start, end) -> tuple[str, dict]:
+    """LLM spans per hour per release, over the window.
+
+    ``release`` is the spans' own low-cardinality column (schema 028/039),
+    written from ``langfuse.release``, ``release`` or ``service.version``, so
+    the read never touches the attribute maps. Spans with no release count
+    toward the hour's total under "".
+    """
+    sql = f"""
+    SELECT toStartOfHour(start_time) AS hour, release, count() AS n
+    FROM spans
+    WHERE {_LLM_SPANS}
+    GROUP BY hour, release
     ORDER BY hour{STATEMENT_BOUNDS}"""
     return sql, bounded_params(project_id, start, end)
 

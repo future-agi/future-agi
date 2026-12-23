@@ -19,7 +19,6 @@ from typing import Any
 
 import structlog
 from django.db.models import (
-    Aggregate,
     BigIntegerField,
     BooleanField,
     Case,
@@ -68,6 +67,7 @@ from agentcc.services.attribution_enrichment import (
     resolve_users,
     user_info_for,
 )
+from agentcc.services.percentile import OrderedPercentile
 from tfc.utils.api_contracts import validated_request
 
 _RECENT_CALLS_LIMIT = 50
@@ -87,22 +87,6 @@ _PERSONAL_SCOPE_HINTS = ("personal", "user", "end_user")
 _WORKSPACE_SCOPE_HINTS = ("workspace", "shared")
 
 logger = structlog.get_logger(__name__)
-
-
-class _OrderedPercentile(Aggregate):
-    """PostgreSQL ordered-set percentile aggregate (percentile_cont / percentile_disc)."""
-
-    template = "%(function)s(%(fraction)s) WITHIN GROUP (ORDER BY %(expressions)s)"
-    output_field = FloatField()
-    window_compatible = False
-
-    def __init__(self, function_name: str, fraction: float, expression, **extra):
-        self.function = function_name
-        super().__init__(
-            expression,
-            fraction=float(fraction),
-            **extra,
-        )
 
 
 @dataclass
@@ -594,13 +578,13 @@ def _aggregate_buckets_sql(
             success_calls=Count("id", filter=Q(is_success=True)),
             errors=Count("id", filter=Q(is_error_call=True)),
             guardrail_blocks=Count("id", filter=Q(is_block=True)),
-            p50_latency=_OrderedPercentile(
+            p50_latency=OrderedPercentile(
                 "PERCENTILE_CONT",
                 0.5,
                 F("latency_ms"),
                 filter=Q(latency_ms__isnull=False),
             ),
-            p95_latency=_OrderedPercentile(
+            p95_latency=OrderedPercentile(
                 "PERCENTILE_DISC",
                 0.95,
                 F("latency_ms"),
@@ -717,13 +701,13 @@ class MCPAnalyticsView(APIView):
                 "api_key_trimmed", distinct=True, filter=~Q(api_key_trimmed="")
             ),
             active_connectors=Count("eff_connector_id", distinct=True),
-            p50_latency=_OrderedPercentile(
+            p50_latency=OrderedPercentile(
                 "PERCENTILE_CONT",
                 0.5,
                 F("latency_ms"),
                 filter=Q(latency_ms__isnull=False),
             ),
-            p95_latency=_OrderedPercentile(
+            p95_latency=OrderedPercentile(
                 "PERCENTILE_DISC",
                 0.95,
                 F("latency_ms"),
@@ -756,13 +740,13 @@ class MCPAnalyticsView(APIView):
                     success_calls=Count("id", filter=Q(is_success=True)),
                     guardrail_blocks=Count("id", filter=Q(is_block=True)),
                     errors=Count("id", filter=Q(is_error_call=True)),
-                    p50_latency=_OrderedPercentile(
+                    p50_latency=OrderedPercentile(
                         "PERCENTILE_CONT",
                         0.5,
                         F("latency_ms"),
                         filter=Q(latency_ms__isnull=False),
                     ),
-                    p95_latency=_OrderedPercentile(
+                    p95_latency=OrderedPercentile(
                         "PERCENTILE_DISC",
                         0.95,
                         F("latency_ms"),
@@ -805,13 +789,13 @@ class MCPAnalyticsView(APIView):
                     success_calls=Count("id", filter=Q(is_success=True)),
                     errors=Count("id", filter=Q(is_error_call=True)),
                     guardrail_blocks=Count("id", filter=Q(is_block=True)),
-                    p50_latency=_OrderedPercentile(
+                    p50_latency=OrderedPercentile(
                         "PERCENTILE_CONT",
                         0.5,
                         F("latency_ms"),
                         filter=Q(latency_ms__isnull=False),
                     ),
-                    p95_latency=_OrderedPercentile(
+                    p95_latency=OrderedPercentile(
                         "PERCENTILE_DISC",
                         0.95,
                         F("latency_ms"),

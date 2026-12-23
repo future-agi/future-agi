@@ -13,7 +13,20 @@ from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
 
 logger = structlog.get_logger(__name__)
 
-BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
+BLOCKED_PORTS = {
+    22,
+    25,
+    2375,
+    2376,
+    2379,
+    3306,
+    5432,
+    6379,
+    9000,
+    9200,
+    11211,
+    27017,
+}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
 SMTP_PRIVATE_HOST_ERROR = "SMTP host cannot point to internal or private addresses"
 

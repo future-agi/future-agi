@@ -12,6 +12,7 @@ from agentcc.models import AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.services import outbound_settings
 from agentcc.services.outbound_settings import (
     Lookups,
+    alert_rule_windows_error,
     alerting_settings_error,
     guardrail_env_reference_error,
     guardrail_secret_reference_error,
@@ -164,6 +165,10 @@ def _azure(config):
 
 def _channel(**channel):
     return {"channels": [{"name": "ops", "type": "webhook", **channel}]}
+
+
+def _rule(**rule):
+    return {"rules": [{"name": "errors", "metric": "error_count", **rule}]}
 
 
 def _stored_lakera(enabled):
@@ -379,6 +384,7 @@ REFUSED = [
         "SYNTHETIC",
         f"{CHANNEL}.headers",
     ),
+    ("alerting", _rule(window="59ns"), "59ns", "alerting.rules[0].window"),
 ]
 
 
@@ -1379,6 +1385,50 @@ def test_refused_on_create(auth_client, user, field, value, leaf, path):
     assert _versions(user) == []
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("window", [None, "", "1s", "5m", "1h30m", "1.5h", "1000ms"])
+def test_alert_window_the_gateway_can_use_is_accepted(window):
+    assert alert_rule_windows_error(_rule(window=window)) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "window",
+    ["1ns", "59ns", "999ms", "0", "0s", "-5m", "five minutes", "5", " 5m", "5 m", 300],
+)
+def test_alert_window_the_gateway_cannot_use_is_refused(window):
+    assert alert_rule_windows_error(_rule(window=window)) == (
+        "alerting.rules[0].window must be a duration of at least 1s, such as 5m"
+    )
+
+
+@pytest.mark.unit
+def test_alert_window_of_a_rule_turned_off_is_not_checked():
+    assert alert_rule_windows_error(_rule(window="59ns", enabled=False)) is None
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "patched", [{"ip_acl": {"enabled": False}}, {"alerting": {"enabled": False}}]
+)
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_stored_unusable_alert_window_does_not_block_saves_that_do_not_run_it(
+    push, auth_client, user, patched
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        alerting=_rule(window="59ns"),
+    )
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-config/", patched, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    assert (2, True) in _versions(user)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize("field,value,leaf,path", REFUSED)
@@ -2099,6 +2149,28 @@ def test_older_version_with_only_entries_turned_off_is_activated(auth_client, us
         is_active=False,
         guardrails=_stored_lakera(enabled=False),
         alerting=_channel(url="https://hookhost/a", enabled=False),
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=2, is_active=True
+    )
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        response = auth_client.post(f"/agentcc/org-configs/{old.id}/activate/")
+    assert response.status_code == 200, response.json()
+    old.refresh_from_db()
+    assert old.is_active
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_older_version_with_unusable_alert_window_is_activated(auth_client, user):
+    old = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=False,
+        alerting=_rule(window="59ns"),
     )
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization, version=2, is_active=True

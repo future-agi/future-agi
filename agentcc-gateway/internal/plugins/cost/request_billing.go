@@ -47,6 +47,7 @@ func (p *Plugin) writeRequestBilling(rc *models.RequestContext, costs []attemptC
 	}
 	b.CostSource = logCostSource(precise, costs, serving)
 	if anyManaged {
+		delete(rc.Metadata, MetadataFallback) // the logged cost is the managed attempts' alone
 		b.UpstreamMicros, b.BilledMicros, b.LandedMicros = upManaged, billed, landed
 		b.MarkupMicros, b.MarkupBps = billed-upManaged, p.markupBps
 		if serving >= 0 && costs[serving].managed {
