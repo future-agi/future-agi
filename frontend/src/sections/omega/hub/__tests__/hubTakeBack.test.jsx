@@ -1,0 +1,207 @@
+import React from "react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { capabilitiesAnswer } from "src/sections/omega/shell/__tests__/rollout-answer";
+
+import official from "../__fixtures__/entry-official.json";
+import meMaintainer from "../__fixtures__/me-maintainer.json";
+import meUser from "../__fixtures__/me-user.json";
+import HubEntryPage from "../HubEntryPage";
+import { calls, respond } from "./mockAxios";
+import { renderAt } from "./render";
+
+vi.mock("src/utils/axios", () => import("./mockAxios"));
+vi.mock("src/config-global", () => ({ HOST_API: "http://localhost:8000" }));
+
+const ENTRY = "/omega-hub/v1/entries/future-agi/first-agent";
+const REVIEW = "/omega-hub/v1/review/versions/future-agi/first-agent/1.0.0";
+const AT = "/dashboard/hub/future-agi/first-agent";
+const YANKED = {
+  ...official.latest,
+  status: "yanked",
+  yankedReason: "Prints a key in its log.",
+};
+const row = ({ version, status, yankedReason = null }) => ({
+  version,
+  status,
+  yankedReason,
+  publishedAt: "2026-11-02T10:00:00Z",
+  notes: "",
+  digest: null,
+  rulesVersion: 1,
+});
+const OWNER = { ...meUser, publishers: [{ handle: "future-agi" }] };
+
+// The entry with one approved version, or, after a yank, with none.
+function serve({ me = meUser, yanked = false, extra = [] } = {}) {
+  const entry = structuredClone(official);
+  const version = yanked ? YANKED : official.latest;
+  respond([
+    ...extra,
+    ["get", "/api/capabilities/", capabilitiesAnswer({ parts: [] })],
+    [
+      "get",
+      ENTRY,
+      { ...entry, latest: yanked ? null : entry.latest, latestVersion: null },
+    ],
+    ["get", `${ENTRY}/versions`, [row(version)]],
+    ["get", `${ENTRY}/versions/1.0.0`, version],
+    ["get", `${ENTRY}/remixes`, []],
+    ["get", "/omega-hub/v1/me", me],
+    ["get", /^\/omega-hub\/v1\/publishers\//, entry.publisher],
+  ]);
+}
+const open = (at = AT) =>
+  renderAt(<HubEntryPage />, {
+    path: "/dashboard/hub/:publisher/:name/:tab?",
+    at,
+  });
+const openMore = async () => {
+  fireEvent.click(await screen.findByTestId("hub-more-button"));
+  return screen.findByRole("menu");
+};
+const pick = async (name) => {
+  const menu = await openMore();
+  fireEvent.click(await within(menu).findByRole("menuitem", { name }));
+  return screen.findByRole("dialog");
+};
+const posts = () => calls.filter((call) => call.method === "post");
+
+describe("an entry whose every version was yanked", () => {
+  it("shows the yanked version and its reason instead of loading for ever", async () => {
+    serve({ yanked: true });
+    open();
+    const notice = await screen.findByTestId("hub-yanked-notice");
+    expect(notice).toHaveTextContent("Version 1.0.0 was yanked");
+    expect(notice).toHaveTextContent("Prints a key in its log.");
+    expect(notice).toHaveTextContent("This entry has no other version to use.");
+    expect(screen.queryByTestId("hub-loading")).toBeNull();
+  });
+
+  it("says so when there is no version at all", async () => {
+    serve({ yanked: true, extra: [["get", `${ENTRY}/versions`, []]] });
+    open();
+    expect(
+      await screen.findByTestId("hub-entry-no-version"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("hub-loading")).toBeNull();
+  });
+
+  it("offers to try again when the version list fails", async () => {
+    serve({
+      yanked: true,
+      extra: [
+        ["get", `${ENTRY}/versions`, { error: { message: "Refused" } }, 400],
+      ],
+    });
+    open();
+    expect(
+      await screen.findByText("The version list did not load"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a publisher takes back what they published", () => {
+  it("offers nothing to other people", async () => {
+    serve({ me: { ...meUser, publishers: [{ handle: "someone-else" }] } });
+    open();
+    const menu = await openMore();
+    await waitFor(() =>
+      expect(calls.some((call) => call.path.endsWith("/me"))).toBe(true),
+    );
+    expect(within(menu).queryByText("Publisher")).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: /Yank/ })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: /Unlist/ })).toBeNull();
+  });
+
+  it("yanks a version with a public reason, after saying what cannot be undone", async () => {
+    serve({
+      me: OWNER,
+      extra: [["post", `${ENTRY}/versions/1.0.0/yank`, { status: "yanked" }]],
+    });
+    open();
+    const dialog = await pick("Yank version 1.0.0");
+    expect(dialog).toHaveTextContent("You cannot undo this yourself");
+    expect(dialog).toHaveTextContent("replace any key it holds");
+    const button = within(dialog).getByRole("button", { name: "Yank" });
+    const reason = within(dialog).getByLabelText("Public reason");
+    fireEvent.change(reason, { target: { value: "bad" } });
+    expect(button).toBeDisabled();
+    fireEvent.change(reason, { target: { value: "  It holds a key. " } });
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts()).toEqual([
+      expect.objectContaining({
+        path: `${ENTRY}/versions/1.0.0/yank`,
+        data: { reason: "It holds a key." },
+      }),
+    ]);
+  });
+
+  it("unlists the entry, and keeps the box open when the server refuses", async () => {
+    serve({
+      me: OWNER,
+      extra: [
+        ["post", `${ENTRY}/unlist`, { error: { message: "Not now." } }, 409],
+      ],
+    });
+    open();
+    const dialog = await pick("Unlist this entry");
+    expect(dialog).toHaveTextContent("Unlist future-agi/first-agent?");
+    expect(dialog).toHaveTextContent("publishing a new version lists it again");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unlist" }));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(posts().map((call) => call.path)).toEqual([`${ENTRY}/unlist`]);
+  });
+
+  it("does not offer to yank a version that is already yanked", async () => {
+    serve({ me: OWNER, yanked: true });
+    open();
+    await screen.findByTestId("hub-yanked-notice");
+    const menu = await openMore();
+    expect(
+      await within(menu).findByRole("menuitem", { name: "Unlist this entry" }),
+    ).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: /Yank/ })).toBeNull();
+  });
+});
+
+describe("a maintainer undoes a yank", () => {
+  it("offers the undo in place of the yank, with a private note", async () => {
+    serve({
+      me: meMaintainer,
+      yanked: true,
+      extra: [["post", `${REVIEW}/unyank`, { status: "approved" }]],
+    });
+    open();
+    await screen.findByTestId("hub-yanked-notice");
+    const dialog = await pick("Undo the yank of 1.0.0");
+    expect(screen.queryByRole("menuitem", { name: /Yank version/ })).toBeNull();
+    const button = within(dialog).getByRole("button", {
+      name: "Undo the yank",
+    });
+    expect(button).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Note (private)"), {
+      target: { value: "Wrong version." },
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts()).toEqual([
+      expect.objectContaining({
+        path: `${REVIEW}/unyank`,
+        data: { note: "Wrong version." },
+      }),
+    ]);
+  });
+
+  it("says before a yank who can undo it", async () => {
+    serve({ me: meMaintainer });
+    open();
+    const dialog = await pick("Yank version 1.0.0");
+    expect(dialog).toHaveTextContent("A maintainer can undo it in More");
+  });
+});

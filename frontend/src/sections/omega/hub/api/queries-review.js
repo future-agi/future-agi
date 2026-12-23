@@ -47,13 +47,17 @@ export const useReviewFile = (id, path) =>
   });
 
 export const useReviewReports = (status = "open", enabled = true) =>
-  useRead(reviewKeys.reports(status), () => hubGet(R.reports, { status }), { enabled });
+  useRead(reviewKeys.reports(status), () => hubGet(R.reports, { status }), {
+    enabled,
+  });
 
 export const useReviewPicks = (enabled = true) =>
   useRead(reviewKeys.picks(), () => hubGet(R.picks), { enabled });
 
 export const useReviewPublishers = (params, enabled = true) =>
-  useRead(reviewKeys.publishers(params), () => hubGet(R.publishers, params), { enabled });
+  useRead(reviewKeys.publishers(params), () => hubGet(R.publishers, params), {
+    enabled,
+  });
 
 export const useReviewBlocklist = (enabled = true) =>
   useRead(reviewKeys.blocklist(), () => hubGet(R.blocklist), { enabled });
@@ -62,9 +66,13 @@ export const useReviewAudit = (params, enabled = true) =>
   useRead(reviewKeys.audit(params), () => hubGet(R.audit, params), { enabled });
 
 export const useLikers = (publisher, name, enabled) =>
-  useRead(reviewKeys.likers(publisher, name), () => hubGet(R.likers(publisher, name)), {
-    enabled: Boolean(enabled),
-  });
+  useRead(
+    reviewKeys.likers(publisher, name),
+    () => hubGet(R.likers(publisher, name)),
+    {
+      enabled: Boolean(enabled),
+    },
+  );
 
 function useReviewMutation(mutationFn, invalidate) {
   const client = useQueryClient();
@@ -88,43 +96,65 @@ export const useStartReview = (id) =>
   );
 
 export const useDecision = (id) =>
-  useReviewMutation((payload) => hubPost(R.decision(id), payload), [reviewAll, publicAll]);
+  useReviewMutation(
+    (payload) => hubPost(R.decision(id), payload),
+    [reviewAll, publicAll],
+  );
 
 export const useRecheck = (id) =>
   useReviewMutation(() => hubPost(R.recheck(id)), [reviewAll]);
 
 export const useResolveReport = () =>
-  useReviewMutation(({ id, ...data }) => hubPost(R.resolveReport(id), data), [
-    reviewAll,
-    publicAll,
-  ]);
+  useReviewMutation(
+    ({ id, ...data }) => hubPost(R.resolveReport(id), data),
+    [reviewAll, publicAll],
+  );
 
 export const useEntryAction = (publisher, name) =>
   useReviewMutation(
-    ({ action, ...data }) => hubPost(R.entryAction(publisher, name, action), data),
+    ({ action, ...data }) =>
+      hubPost(R.entryAction(publisher, name, action), data),
     [publicAll],
   );
 
 export const useMaintainerYank = (publisher, name) =>
   useReviewMutation(
-    ({ version, reason }) => hubPost(R.yank(publisher, name, version), { reason }),
+    ({ version, reason }) =>
+      hubPost(R.yank(publisher, name, version), { reason }),
     [publicAll],
   );
 
 export const useAddPick = () =>
-  useReviewMutation((data) => hubPost(R.picks, data), [reviewKeys.picks(), hubKeys.picks()]);
+  useReviewMutation(
+    (data) => hubPost(R.picks, data),
+    [reviewKeys.picks(), hubKeys.picks()],
+  );
 
 export const useRemovePick = () =>
-  useReviewMutation((id) => hubDelete(R.pick(id)), [reviewKeys.picks(), hubKeys.picks()]);
+  useReviewMutation(
+    (id) => hubDelete(R.pick(id)),
+    [reviewKeys.picks(), hubKeys.picks()],
+  );
 
 export const usePublisherAction = () =>
   useReviewMutation(
-    ({ handle, action, note }) => hubPost(R.publisherAction(handle, action), { note }),
+    ({ handle, action, note }) =>
+      hubPost(R.publisherAction(handle, action), { note }),
     [reviewAll, publicAll],
   );
 
 export const useAddBlock = () =>
-  useReviewMutation((data) => hubPost(R.blocklist, data), [reviewKeys.blocklist()]);
+  useReviewMutation(
+    (data) => hubPost(R.blocklist, data),
+    [reviewKeys.blocklist()],
+  );
 
 export const useLiftBlock = () =>
   useReviewMutation((id) => hubPost(R.liftBlock(id)), [reviewKeys.blocklist()]);
+
+export const useMaintainerUnyank = (publisher, name) =>
+  useReviewMutation(
+    ({ version, note }) =>
+      hubPost(R.unyank(publisher, name, version), { note }),
+    [publicAll],
+  );

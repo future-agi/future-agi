@@ -1435,6 +1435,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/omega-hub/v1/review/submissions/{submission_id}/recheck": ["post"],
       "/omega-hub/v1/review/submissions/{submission_id}/start": ["post"],
       "/omega-hub/v1/review/submissions/{submission_id}/take-over": ["post"],
+      "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/unyank": [
+        "post",
+      ],
       "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/yank": [
         "post",
       ],
@@ -4104,6 +4107,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/omega-hub/v1/review/submissions/{submission_id}/recheck": ["post"],
   "/omega-hub/v1/review/submissions/{submission_id}/start": ["post"],
   "/omega-hub/v1/review/submissions/{submission_id}/take-over": ["post"],
+  "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/unyank": ["post"],
   "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/yank": ["post"],
   "/omega-hub/v1/rules": ["get"],
   "/omega-hub/v1/submissions": ["get", "post"],
