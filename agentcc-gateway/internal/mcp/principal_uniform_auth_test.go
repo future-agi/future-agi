@@ -27,10 +27,11 @@ func TestMCPRejectedKeyStatesMatchUnknownKeyResponse(t *testing.T) {
 				t.Fatal("cannot revoke test key")
 			}
 		case "inactive":
-			disabled := "disabled"
-			if _, ok := ks.Update(k.ID, auth.KeyUpdate{Status: &disabled}); !ok {
-				t.Fatal("cannot disable test key")
+			live := ks.Get(k.ID)
+			if live == nil {
+				t.Fatal("cannot find inactive test key")
 			}
+			live.Status = "disabled"
 		}
 	}
 	s.SetIdentity(Identity{Keys: ks})
