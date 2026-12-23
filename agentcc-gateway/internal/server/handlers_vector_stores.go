@@ -20,7 +20,8 @@ func (h *Handlers) resolveVectorStoresProvider(ctx context.Context, rc *models.R
 	if err != nil {
 		return nil, err
 	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	_, orgCfg := h.resolveOrgConfig(rc)
+	if apiErr := h.admitRoute(rc, orgCfg, rc.Model, provider); apiErr != nil {
 		return nil, apiErr
 	}
 

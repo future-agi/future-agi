@@ -7,7 +7,7 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### Provider lock and data policy: they hold on every endpoint with the shared provider lookup
+### Provider lock and data policy: they hold on every endpoint that calls a provider
 
 An organization's `routing.provider_lock` and `routing.data_policy` applied
 to chat completions and Messages only. They now also apply to:
@@ -19,6 +19,18 @@ to chat completions and Messages only. They now also apply to:
   provider of a model fallback on completions and the Gemini routes.
 - The failover of a scheduled chat job. Such a job can now fail when the
   rules allow none of the providers left to try.
+- Assistants, threads and vector stores, on every call: a list, a read, a
+  cancel and a delete too, because OpenAI keeps these objects.
+- `/v1/decisions` and `/v1/systemone`. A call with an internal key is held to
+  the rules of the organization of that key.
+- The speech WebSocket routes of Deepgram and Cartesia. The refusal comes
+  before the WebSocket opens, as JSON. When the organization has more than
+  one provider for the vendor, the next allowed one serves the session.
+- Video jobs, when they are submitted.
+- The copy of a chat request that a mirror sends. A refused copy is skipped
+  and logged with reason `org_policy`. The request itself does not change.
+- An asynchronous chat job in the shared store, again when it runs. When the
+  rules changed after the submit, the job fails with the 403.
 
 A call that the rules refuse gets chat's answer: 403 `model_not_permitted`,
 with the rule in `metadata.reason`. The Gemini routes give it in Google's
@@ -51,13 +63,22 @@ organization with neither rule sees no other change.
   refuse it, the call gets the 403, also when another provider of the
   organization lists the model. For an organization key, routing picks the
   first provider by name.
-- Not covered yet: assistants, threads, vector stores, videos, the speech
-  WebSocket routes, `/v1/decisions`, `/v1/systemone`, and the copy of a chat
-  request that a request mirror sends. An asynchronous chat job is checked
-  when it is submitted, and not again when it runs.
+- A video job keeps the provider it was accepted for. A rule that is set
+  later does not stop it. Its status, cancel and delete keep working. A
+  repeat of the submit is refused.
+- An organization that denies `openai` can no longer list or delete the
+  assistants, threads and vector stores it has there through the gateway.
 
 Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestOrgRulesHoldOnToolSearchEmbeddings`,
+`TestKeyRefusalComesBeforeTheOrgRules`,
+`TestSpeechSessionUsesAProviderTheOrgRulesAllow`,
+`TestPlatformSpeechSessionIsHeldToTheOrgRules`,
+`TestInternalDecisionIsHeldToTheRulesOfItsKeysOrg`,
+`TestVideoJobKeepsTheProviderItWasAcceptedFor`,
+`TestMirrorCopyIsHeldToTheOrgRules`,
+`TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns`,
+`TestBatchLinesAreHeldToTheOrgRules`,
 `TestFailoverTargetsAreHeldToTheOrgRules`,
 `TestResolutionFallbackIsHeldToTheOrgRules`,
 `TestScheduledFailoverIsHeldToTheOrgRules`,
@@ -72,7 +93,8 @@ Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 calls these endpoints, or runs scheduled jobs with failover. **What to do:**
 before the upgrade, check that the lock allows each provider these calls use.
 Remove a model from the providers that the lock denies, so that routing picks
-an allowed one.
+an allowed one. Delete the assistants, threads and vector stores you no longer
+need before a rule refuses `openai`.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
 `zdr_attested`. For `allowed_regions`, set its `data_region`.
 

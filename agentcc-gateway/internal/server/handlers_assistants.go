@@ -82,8 +82,9 @@ func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.Request
 // (applyLicenseInternalGroup), then its access groups (keyAccessGroups,
 // which may resolve an alias in rc.Model), a model OpenAI does not serve
 // (assistantsModel; chat's answer for a model no provider serves), its
-// allowed providers (keyProviderACL), then its allowed models and access
-// groups (keyModelACL).
+// allowed providers (keyProviderACL), its allowed models and access groups
+// (keyModelACL), then the org's rules on the provider (orgPolicyRefusal),
+// which a request that names no model is held to as well.
 func (h *Handlers) resolveAssistantsProvider(ctx context.Context, rc *models.RequestContext) (providers.AssistantsProvider, error) {
 	applyLicenseInternalGroup(ctx, rc)
 	if apiErr := h.keyAccessGroups(rc); apiErr != nil {
@@ -101,6 +102,10 @@ func (h *Handlers) resolveAssistantsProvider(ctx context.Context, rc *models.Req
 		return nil, apiErr
 	}
 	if apiErr := h.keyModelACL(rc); apiErr != nil {
+		return nil, apiErr
+	}
+	_, orgCfg := h.resolveOrgConfig(rc)
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Model, provider); apiErr != nil {
 		return nil, apiErr
 	}
 

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gorilla/websocket"
+
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
@@ -28,7 +30,18 @@ const (
 	orgPolicyKey      = "fixture-policy-key"
 	orgPolicyModel    = "policy-model"
 	orgPolicyProvider = "native"
+	// orgPolicyOtherProviderKey is a key of the org that may use no provider
+	// the org has.
+	orgPolicyOtherProviderKey = "fixture-policy-other-provider-key"
 )
+
+func orgPolicyKeys() []config.AuthKeyConfig {
+	org := map[string]string{"org_id": orgPolicyOrg}
+	return []config.AuthKeyConfig{
+		{Name: "policy", Key: orgPolicyKey, Owner: "fixture", KeyType: "byok", Metadata: org},
+		{Name: "other-provider", Key: orgPolicyOtherProviderKey, Owner: "fixture", KeyType: "byok", Providers: []string{"another"}, Metadata: org},
+	}
+}
 
 // orgPolicyRule is one organization rule. refuse sets up the org so that the
 // rule refuses its provider, allow so that the same rule lets it serve.
@@ -37,7 +50,10 @@ type orgPolicyRule struct {
 	refuse, allow         func(*tenant.RoutingConfig, *tenant.ProviderConfig)
 }
 
-func orgPolicyRules() []orgPolicyRule {
+func orgPolicyRules() []orgPolicyRule { return orgPolicyRulesFor(orgPolicyProvider) }
+
+// orgPolicyRulesFor is orgPolicyRules for an org whose provider is providerID.
+func orgPolicyRulesFor(providerID string) []orgPolicyRule {
 	type (
 		routing  = tenant.RoutingConfig
 		provider = tenant.ProviderConfig
@@ -54,15 +70,15 @@ func orgPolicyRules() []orgPolicyRule {
 		}
 	}
 	return []orgPolicyRule{
-		{"deny_providers", eligibility.CodeOrgProviderDenied, "your organization's provider lock does not allow provider " + orgPolicyProvider,
-			lock(nil, []string{orgPolicyProvider}), lock(nil, []string{"other"})},
-		{"allowed_providers", eligibility.CodeOrgProviderDenied, "your organization's provider lock does not allow provider " + orgPolicyProvider,
-			lock([]string{"other"}, nil), lock([]string{orgPolicyProvider}, nil)},
-		{"zdr", eligibility.CodeDataPolicyZDR, "provider " + orgPolicyProvider + " is not attested ZDR",
+		{"deny_providers", eligibility.CodeOrgProviderDenied, "your organization's provider lock does not allow provider " + providerID,
+			lock(nil, []string{providerID}), lock(nil, []string{"other"})},
+		{"allowed_providers", eligibility.CodeOrgProviderDenied, "your organization's provider lock does not allow provider " + providerID,
+			lock([]string{"other"}, nil), lock([]string{providerID}, nil)},
+		{"zdr", eligibility.CodeDataPolicyZDR, "provider " + providerID + " is not attested ZDR",
 			data(tenant.DataPolicyConfig{ZDR: true}, false), data(tenant.DataPolicyConfig{ZDR: true}, true)},
-		{"data_collection", eligibility.CodeDataPolicyCollection, "provider " + orgPolicyProvider + " is not attested",
+		{"data_collection", eligibility.CodeDataPolicyCollection, "provider " + providerID + " is not attested",
 			data(tenant.DataPolicyConfig{DataCollection: "deny"}, false), data(tenant.DataPolicyConfig{DataCollection: "deny"}, true)},
-		{"allowed_regions", eligibility.CodeRegionNotAllowed, "provider " + orgPolicyProvider + "'s data region is not in an allowed region",
+		{"allowed_regions", eligibility.CodeRegionNotAllowed, "provider " + providerID + "'s data region is not in an allowed region",
 			data(tenant.DataPolicyConfig{AllowedRegions: []string{"eu"}}, false), data(tenant.DataPolicyConfig{AllowedRegions: []string{"us"}}, false)},
 	}
 }
@@ -76,8 +92,24 @@ type orgPolicyEndpoint struct {
 	form   bool   // body is the multipart audio form
 	format string // the provider's api_format; "" is openai
 	errors string // the error format; "" is OpenAI's
-	// unserved is the status of an allowed call that no provider can serve.
+	// provider is the one provider the endpoint can call, for an endpoint
+	// that names it itself; "" is orgPolicyProvider.
+	provider string
+	// unserved is the status of an allowed call that calls no provider before
+	// it is answered.
 	unserved int
+}
+
+func (e orgPolicyEndpoint) providerID() string {
+	if e.provider == "" {
+		return orgPolicyProvider
+	}
+	return e.provider
+}
+
+// webSocket reports whether the endpoint is a speech vendor's own streaming API.
+func (e orgPolicyEndpoint) webSocket() bool {
+	return strings.HasPrefix(e.route, "GET /deepgram/") || strings.HasPrefix(e.route, "GET /cartesia/")
 }
 
 func orgPolicyEndpoints() []orgPolicyEndpoint {
@@ -87,7 +119,7 @@ func orgPolicyEndpoints() []orgPolicyEndpoint {
 		v1beta    = "POST /v1beta/models/{model_action}"
 		qualified = "POST /v1beta/models/{provider}/{model_action}"
 	)
-	return []orgPolicyEndpoint{
+	endpoints := []orgPolicyEndpoint{
 		{name: "chat", route: "POST /v1/chat/completions", body: m + `"messages":[{"role":"user","content":"hello"}]}`},
 		{name: "messages", route: "POST /v1/messages", body: m + `"max_tokens":5,"messages":[{"role":"user","content":"hello"}]}`, errors: "anthropic"},
 		{name: "messages_count_tokens", route: "POST /v1/messages/count_tokens", body: m + `"messages":[{"role":"user","content":"hello"}]}`, format: "anthropic", errors: "anthropic"},
@@ -110,15 +142,127 @@ func orgPolicyEndpoints() []orgPolicyEndpoint {
 		{name: "gemini_count_tokens", route: v1beta, path: "/v1beta/models/" + orgPolicyModel + ":countTokens", body: gemini, format: "gemini", errors: "google"},
 		{name: "gemini_embed", route: v1beta, path: "/v1beta/models/" + orgPolicyModel + ":embedContent", body: `{"content":{"parts":[{"text":"hello"}]}}`, format: "gemini", errors: "google"},
 		{name: "gemini_qualified", route: qualified, path: "/v1beta/models/" + orgPolicyProvider + "/" + orgPolicyModel + ":generateContent", body: gemini, format: "gemini", errors: "google"},
+		{name: "systemone", route: "POST /v1/systemone", body: m + `"state":{"ticket":"hello"},"questions":{"resolved":{"type":"noul","instructions":"hello"}}}`, format: "systemone"},
+		{name: "decisions", route: "POST /v1/decisions", body: m + `"input":"hello","questions":[{"type":"predicate","name":"resolved","instructions":"hello"}]}`},
+		{name: "deepgram_listen", route: "GET /deepgram/v1/listen", path: "/deepgram/v1/listen?model=nova-3&encoding=linear16&sample_rate=16000", format: "deepgram"},
+		{name: "deepgram_speak", route: "GET /deepgram/v1/speak", path: "/deepgram/v1/speak?model=aura-2-thalia-en", format: "deepgram"},
+		// Cartesia synthesis names its model after the connection is up.
+		{name: "cartesia_tts", route: "GET /cartesia/tts/websocket", format: "cartesia"},
+		{name: "cartesia_stt", route: "GET /cartesia/stt/websocket", path: "/cartesia/stt/websocket?model=ink-whisper&encoding=pcm_s16le&sample_rate=16000", format: "cartesia"},
+		{name: "cartesia_stt_turns", route: "GET /cartesia/stt/turns/websocket", path: "/cartesia/stt/turns/websocket?model=ink-2&encoding=pcm_s16le&sample_rate=16000", format: "cartesia"},
+		// A video job is accepted here and sent to its provider by the worker.
+		{name: "videos", route: "POST /v1/videos", body: videoTestBody, provider: "byteplus", unserved: http.StatusAccepted},
 	}
+	return append(endpoints, orgPolicyStoredObjectEndpoints()...)
+}
+
+// orgPolicyStoredObjectEndpoints are the calls on objects that OpenAI keeps.
+// Most of them name no model, and the rules hold on them the same.
+func orgPolicyStoredObjectEndpoints() []orgPolicyEndpoint {
+	const (
+		message = `{"role":"user","content":"hello"}`
+		run     = `{"assistant_id":"asst_1"}`
+	)
+	var endpoints []orgPolicyEndpoint
+	for _, o := range []struct{ route, body string }{
+		{"GET /v1/assistants", ""},
+		{"POST /v1/assistants", `{"model":"gpt-4o"}`},
+		{"GET /v1/assistants/{assistant_id}", ""},
+		{"POST /v1/assistants/{assistant_id}", `{"name":"hello"}`},
+		{"DELETE /v1/assistants/{assistant_id}", ""},
+		{"POST /v1/threads", `{}`},
+		{"POST /v1/threads/runs", run},
+		{"GET /v1/threads/{thread_id}", ""},
+		{"POST /v1/threads/{thread_id}", `{}`},
+		{"DELETE /v1/threads/{thread_id}", ""},
+		{"GET /v1/threads/{thread_id}/messages", ""},
+		{"POST /v1/threads/{thread_id}/messages", message},
+		{"GET /v1/threads/{thread_id}/messages/{message_id}", ""},
+		{"POST /v1/threads/{thread_id}/messages/{message_id}", `{}`},
+		{"DELETE /v1/threads/{thread_id}/messages/{message_id}", ""},
+		{"GET /v1/threads/{thread_id}/runs", ""},
+		{"POST /v1/threads/{thread_id}/runs", run},
+		{"GET /v1/threads/{thread_id}/runs/{run_id}", ""},
+		{"POST /v1/threads/{thread_id}/runs/{run_id}", `{}`},
+		{"POST /v1/threads/{thread_id}/runs/{run_id}/cancel", ""},
+		{"POST /v1/threads/{thread_id}/runs/{run_id}/submit_tool_outputs", `{"tool_outputs":[{"tool_call_id":"call_1","output":"hello"}]}`},
+		{"GET /v1/threads/{thread_id}/runs/{run_id}/steps", ""},
+		{"GET /v1/threads/{thread_id}/runs/{run_id}/steps/{step_id}", ""},
+		{"GET /v1/vector_stores", ""},
+		{"POST /v1/vector_stores", `{"name":"hello"}`},
+		{"GET /v1/vector_stores/{vector_store_id}", ""},
+		{"POST /v1/vector_stores/{vector_store_id}", `{"name":"hello"}`},
+		{"DELETE /v1/vector_stores/{vector_store_id}", ""},
+		{"POST /v1/vector_stores/{vector_store_id}/search", `{"query":"hello"}`},
+		{"GET /v1/vector_stores/{vector_store_id}/files", ""},
+		{"POST /v1/vector_stores/{vector_store_id}/files", `{"file_id":"file_1"}`},
+		{"DELETE /v1/vector_stores/{vector_store_id}/files/{file_id}", ""},
+		{"POST /v1/vector_stores/{vector_store_id}/file_batches", `{"file_ids":["file_1"]}`},
+	} {
+		_, pattern, _ := strings.Cut(o.route, " ")
+		path := pattern
+		for _, segment := range strings.Split(pattern, "/") {
+			if strings.HasPrefix(segment, "{") {
+				path = strings.Replace(path, segment, strings.Trim(segment, "{}")+"_1", 1)
+			}
+		}
+		endpoints = append(endpoints, orgPolicyEndpoint{
+			name: strings.NewReplacer(" /v1/", "_", "/", "_", "{", "", "}", "").Replace(o.route), route: o.route,
+			path: path, body: o.body, provider: openAIProviderID,
+		})
+	}
+	return endpoints
+}
+
+func orgPolicyStoredObject(path string) bool {
+	return strings.HasPrefix(path, "/v1/assistants") || strings.HasPrefix(path, "/v1/threads") || strings.HasPrefix(path, "/v1/vector_stores")
 }
 
 // orgPolicyGateway is a gateway whose one org serves orgPolicyModel on its own
 // key from its provider orgPolicyProvider. calls counts the model calls.
 func orgPolicyGateway(t *testing.T, format string, setUp func(*tenant.RoutingConfig, *tenant.ProviderConfig)) (*Server, *atomic.Int32) {
 	t.Helper()
+	return orgPolicyGatewayOn(t, orgPolicyProvider, format, setUp)
+}
+
+// gateway is orgPolicyGateway with the provider that e calls.
+func (e orgPolicyEndpoint) gateway(t *testing.T, setUp func(*tenant.RoutingConfig, *tenant.ProviderConfig)) (*Server, *atomic.Int32) {
+	t.Helper()
+	if e.route != "POST /v1/videos" {
+		return orgPolicyGatewayOn(t, e.providerID(), e.format, setUp)
+	}
+	f := newVideoHTTP(t)
+	routing, own := &tenant.RoutingConfig{}, &tenant.ProviderConfig{Enabled: true, APIKey: "fixture-own"}
+	if setUp != nil {
+		setUp(routing, own)
+	}
+	f.s.handlers.tenantStore.Set(orgPolicyOrg, &tenant.OrgConfig{Routing: routing, Providers: map[string]*tenant.ProviderConfig{e.provider: own}})
+	var keys []auth.SyncedKey
+	for _, key := range orgPolicyKeys() {
+		keys = append(keys, auth.SyncedKey{ID: key.Name, Name: key.Name, KeyHash: auth.HashKey(key.Key), Providers: key.Providers, Metadata: key.Metadata})
+	}
+	f.s.keyStore.LoadFromHashes(keys)
+	return f.s, new(atomic.Int32)
+}
+
+func orgPolicyGatewayOn(t *testing.T, providerID, format string, setUp func(*tenant.RoutingConfig, *tenant.ProviderConfig)) (*Server, *atomic.Int32) {
+	t.Helper()
 	calls := new(atomic.Int32)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if websocket.IsWebSocketUpgrade(r) {
+			calls.Add(1)
+			upgrader := websocket.Upgrader{}
+			if conn, err := upgrader.Upgrade(w, r, nil); err == nil {
+				conn.Close()
+			}
+			return
+		}
+		if orgPolicyStoredObject(r.URL.Path) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"ok_1","object":"thing","status":"completed","data":[]}`)
+			return
+		}
 		if r.Method != http.MethodPost {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
@@ -133,6 +277,9 @@ func orgPolicyGateway(t *testing.T, format string, setUp func(*tenant.RoutingCon
 		case strings.HasSuffix(path, ":streamGenerateContent"):
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}`+"\n\n")
+		case strings.HasSuffix(path, "/decisions"), strings.HasSuffix(path, "/systemone"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, decisionAnswer)
 		case strings.HasSuffix(path, ":countTokens"):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"totalTokens":1}`)
@@ -150,10 +297,10 @@ func orgPolicyGateway(t *testing.T, format string, setUp func(*tenant.RoutingCon
 	}
 	off := false
 	cfg := config.DefaultConfig()
-	cfg.Providers[orgPolicyProvider] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "fixture-operator", APIFormat: format,
+	cfg.Providers[providerID] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "fixture-operator", APIFormat: format,
 		Models: []string{"operator-only-model"}, AutoDiscover: &off, Local: &off}
 	cfg.Auth.Enabled = true
-	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "policy", Key: orgPolicyKey, Owner: "fixture", KeyType: "byok", Metadata: map[string]string{"org_id": orgPolicyOrg}}}
+	cfg.Auth.Keys = orgPolicyKeys()
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("no gateway can load this config: %v", err)
 	}
@@ -170,7 +317,7 @@ func orgPolicyGateway(t *testing.T, format string, setUp func(*tenant.RoutingCon
 	orgs := tenant.NewStore()
 	orgs.Set(orgPolicyOrg, &tenant.OrgConfig{
 		Routing:   routing,
-		Providers: map[string]*tenant.ProviderConfig{orgPolicyProvider: own},
+		Providers: map[string]*tenant.ProviderConfig{providerID: own},
 		MCP:       &tenant.MCPOrgConfig{Search: &tenant.MCPSearchConfig{Enabled: true, Model: orgPolicyModel, CallsPerMinute: 60}},
 	})
 	keys := auth.NewKeyStore(cfg.Auth)
@@ -181,19 +328,50 @@ func orgPolicyGateway(t *testing.T, format string, setUp func(*tenant.RoutingCon
 }
 
 func (e orgPolicyEndpoint) call(srv *Server) *httptest.ResponseRecorder {
+	return e.callWith(srv, orgPolicyKey)
+}
+
+func (e orgPolicyEndpoint) callWith(srv *Server, key string) *httptest.ResponseRecorder {
+	method, pattern, _ := strings.Cut(e.route, " ")
 	path, body, contentType := e.path, e.body, "application/json"
 	if path == "" {
-		path = strings.TrimPrefix(e.route, "POST ")
+		path = pattern
+	}
+	if e.webSocket() {
+		return dialOrgPolicyWebSocket(srv, path, key)
 	}
 	if e.form {
 		body, contentType = dispatchAudioForm()
 		body = strings.Replace(body, "gpt-4o", orgPolicyModel, 1)
 	}
-	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+orgPolicyKey)
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+key)
 	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Idempotency-Key", "fixture-idempotency-key") // a video job needs one
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, r)
+	return w
+}
+
+// dialOrgPolicyWebSocket opens path and returns the gateway's answer to the
+// handshake: 101, or its refusal as plain HTTP.
+func dialOrgPolicyWebSocket(srv *Server, path, key string) *httptest.ResponseRecorder {
+	gateway := httptest.NewServer(srv.httpServer.Handler)
+	defer gateway.Close()
+	w := httptest.NewRecorder()
+	conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(gateway.URL, "http")+path, http.Header{"Authorization": {"Bearer " + key}})
+	if conn != nil {
+		conn.Close()
+	}
+	if resp == nil {
+		w.Code = 0
+		fmt.Fprint(w.Body, err)
+		return w
+	}
+	w.Code = resp.StatusCode
+	if err != nil {
+		_, _ = io.Copy(w.Body, resp.Body)
+	}
 	return w
 }
 
@@ -234,8 +412,11 @@ func (e orgPolicyEndpoint) expectRefusal(t *testing.T, w *httptest.ResponseRecor
 func (e orgPolicyEndpoint) expectServed(t *testing.T, w *httptest.ResponseRecorder, calls int32) {
 	t.Helper()
 	status, want := http.StatusOK, int32(1)
-	if e.unserved != 0 {
+	switch {
+	case e.unserved != 0:
 		status, want = e.unserved, 0
+	case e.webSocket():
+		status = http.StatusSwitchingProtocols
 	}
 	if w.Code != status || calls != want {
 		t.Errorf("status %d after %d provider calls, want %d after %d: %s", w.Code, calls, status, want, w.Body)
@@ -249,13 +430,13 @@ func TestOrgRulesHoldOnEveryEndpoint(t *testing.T) {
 	for _, e := range orgPolicyEndpoints() {
 		t.Run(e.name, func(t *testing.T) {
 			t.Run("no_rule", func(t *testing.T) {
-				srv, calls := orgPolicyGateway(t, e.format, nil)
+				srv, calls := e.gateway(t, nil)
 				w := e.call(srv)
 				e.expectServed(t, w, calls.Load())
 			})
-			for _, rule := range orgPolicyRules() {
+			for _, rule := range orgPolicyRulesFor(e.providerID()) {
 				t.Run(rule.name+"/refused", func(t *testing.T) {
-					srv, calls := orgPolicyGateway(t, e.format, rule.refuse)
+					srv, calls := e.gateway(t, rule.refuse)
 					w := e.call(srv)
 					if n := calls.Load(); n != 0 {
 						t.Errorf("the refused provider got %d calls", n)
@@ -263,10 +444,31 @@ func TestOrgRulesHoldOnEveryEndpoint(t *testing.T) {
 					e.expectRefusal(t, w, rule)
 				})
 				t.Run(rule.name+"/allowed", func(t *testing.T) {
-					srv, calls := orgPolicyGateway(t, e.format, rule.allow)
+					srv, calls := e.gateway(t, rule.allow)
 					w := e.call(srv)
 					e.expectServed(t, w, calls.Load())
 				})
+			}
+		})
+	}
+}
+
+// A provider the key itself may not use gets the key's refusal, the same with
+// the org's rules as without them.
+func TestKeyRefusalComesBeforeTheOrgRules(t *testing.T) {
+	for _, e := range orgPolicyEndpoints() {
+		t.Run(e.name, func(t *testing.T) {
+			answer := func(setUp func(*tenant.RoutingConfig, *tenant.ProviderConfig)) string {
+				srv, calls := e.gateway(t, setUp)
+				w := e.callWith(srv, orgPolicyOtherProviderKey)
+				if w.Code < 400 || calls.Load() != 0 {
+					t.Errorf("status %d after %d provider calls, want the key's refusal: %s", w.Code, calls.Load(), w.Body)
+				}
+				return fmt.Sprint(w.Code, w.Body)
+			}
+			without, with := answer(nil), answer(orgPolicyRulesFor(e.providerID())[0].refuse)
+			if with != without {
+				t.Errorf("with the org's rule: %s\nwithout it: %s", with, without)
 			}
 		})
 	}

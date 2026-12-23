@@ -667,6 +667,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 			provider = p
 		}
+		// The submit checked the org's rules as they were then. They can have
+		// changed since, and the provider was resolved again.
+		if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
+			return nil, nil, apiErr
+		}
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
