@@ -64,7 +64,7 @@ func batch(t *testing.T, entries ...json.RawMessage) *Batch {
 
 func spendOf(t *testing.T, s *Store, period string) *Spend {
 	t.Helper()
-	raw, err := s.Snapshot(context.Background(), testKey)
+	raw, err := s.Snapshot(context.Background(), nil, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}

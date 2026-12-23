@@ -24,7 +24,12 @@ no test is not listed here as a feature.
   `redis_unavailable`, which still means that the gateway has lost its Redis.
 - With Redis, request logs that wait to be sent to the control plane count as
   spent. They were counted twice when they were sent while the gateway was still
-  reading the spend. That is cured for every period, the default one too.
+  reading the spend. That is cured for every period, the default one too: while a
+  gateway reads the spend after its start, none of the gateways on that Redis
+  sends waiting logs, and they take turns when a read takes long. Logs of new
+  calls are sent as always. Logs that the control plane took without the gateway
+  hearing of it, as when the gateway is killed at that moment, can still be
+  counted twice.
 - A spend summary of the day, week or month before, as when the period ends
   during the read, is read again and not counted in the new period. This too
   holds for every period.
@@ -48,6 +53,8 @@ Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
 `TestTheSeedDoesNotEndBeforeTheFullListOfSettings`,
 `TestNodeBudgetOfAnotherPeriodIsHeldUntilRead`,
 `TestWaitingLogsAreCountedOnceInEveryPeriod`,
+`TestCallsAreServedWhileManyWaitingLogsAreDelivered`,
+`TestReadsLeaveTheDeliveriesTheirTurn`,
 `TestSpendOfThePeriodBeforeIsReadAgain`,
 `TestAPeriodOfBudgetsThatOnlyWarnIsNotReportedAsHeld`,
 `test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
@@ -5323,11 +5330,11 @@ neither served nor named is dropped, as before.
   logs for each period that a budget uses. Its count can be lower than the bar
   in these cases (the page says it can be lower after a restart or a change of
   period):
-  - After a restart: the logs count spend by key id and by the body's user or
-    the key's owner; key budgets count by key name and user budgets by the
-    request's user (C54), so a key budget, and a user budget for a user named
-    only in `x-agentcc-user-id`, is not seeded. Nor is a team or tag budget. The
-    organization level is seeded for every organization, its budgets on or off.
+  - After a restart: the control plane sends the spend by key name and by the
+    body's user or the key's owner. So a budget for a user named only in
+    `x-agentcc-user-id` (C54), or for a key named by its ID or prefix, is not
+    seeded. Nor is a team or tag budget. The organization level is seeded for
+    every organization, its budgets on or off.
   - A budget whose period changes can count less than the new period's
     spend until that period next starts: the gateway counts the
     organization level in its current period only.

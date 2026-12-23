@@ -1113,7 +1113,7 @@ type spendSeeder struct {
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
-		redisBudgetStore: redisBudgetStore, waiting: &waitingLogs{spool: spool, key: spoolKey}, ctx: context.Background(),
+		redisBudgetStore: redisBudgetStore, waiting: newWaitingLogs(spool, spoolKey), ctx: context.Background(),
 		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{}}
 }
 
@@ -1231,9 +1231,10 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 func (s *spendSeeder) fetch(period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
 	defer cancel()
-	return s.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
-		return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
-	})
+	return s.waiting.addTo(ctx, spendQuery{period: period, holds: func() bool { return true },
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) {
+			return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
+		}})
 }
 
 // seedAttemptTimeout bounds one attempt to read the spend summary, all its

@@ -133,15 +133,10 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 func (r *orgReseeder) read(orgID, period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, seedAttemptTimeout)
 	defer cancel()
-	summary, err := r.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
-		select {
-		case r.reads <- struct{}{}:
-			defer func() { <-r.reads }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		return tenant.SyncOrgSpendFromControlPlane(ctx, r.url, r.token, period, orgID)
-	})
+	summary, err := r.waiting.addTo(ctx, spendQuery{org: orgID, period: period, holds: r.plugin.SpendSeeding, slots: r.reads,
+		read: func(ctx context.Context) (*tenant.SpendSummary, error) {
+			return tenant.SyncOrgSpendFromControlPlane(ctx, r.url, r.token, period, orgID)
+		}})
 	if err == nil && summary != nil && !summary.CurrentAt(time.Now()) {
 		return nil, errSpendOfAnotherPeriod
 	}

@@ -1625,10 +1625,16 @@ func (f *LogFlusher) requestDrain() {
 }
 
 // drainBatches is how many spooled batches one drain reads at a time, and
-// drainRounds how many times it reads before it yields to the flushes.
+// drainRounds how many times it reads before it yields to the flushes. After
+// drainTurn it gives the lease up for drainPause, for a gateway that starts and
+// has to read the recorded spend while nothing is delivered. When it does not get
+// the lease it asks again after drainRetry.
 const (
 	drainBatches = 20
 	drainRounds  = 10
+	drainTurn    = 2 * time.Second
+	drainPause   = 250 * time.Millisecond
+	drainRetry   = time.Second
 )
 
 // drain delivers spooled batches, oldest first, under the spool's lease, so
@@ -1652,10 +1658,15 @@ func (f *LogFlusher) drain(ctx context.Context) {
 		return
 	}
 	lease, err := f.spool.Acquire(dctx)
-	if err != nil || lease == nil {
+	if err != nil {
+		return
+	}
+	if lease == nil {
+		time.AfterFunc(drainRetry, f.requestDrain)
 		return
 	}
 	defer lease.Release(context.Background())
+	started := time.Now()
 	for round := 0; round < drainRounds; round++ {
 		batches, err := f.spool.Oldest(dctx, drainBatches)
 		if err != nil || len(batches) == 0 {
@@ -1667,6 +1678,11 @@ func (f *LogFlusher) drain(ctx context.Context) {
 			}
 			if !f.drainOne(dctx, lease, st) {
 				f.refreshStats(dctx)
+				return
+			}
+			if time.Since(started) > drainTurn {
+				f.refreshStats(dctx)
+				time.AfterFunc(drainPause, f.requestDrain)
 				return
 			}
 		}
