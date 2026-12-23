@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -14,12 +14,23 @@ import Section from "src/components/section";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import { formatExactMoney } from "src/sections/common/format/money";
 import { getBillingV2Endpoint } from "./retentionConstants";
 
 const SPEND_LIMIT_ENDPOINT = () => getBillingV2Endpoint("spendLimit");
 
 // Dollars with at most two decimals. Number() alone also reads 1e3 and 0x64.
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
+
+function removalText({ hard_cap_usd: hardCap, alert_thresholds: thresholds }) {
+  // 100 is the limit itself, not a warning before it.
+  const early = (thresholds ?? []).filter((pct) => pct < 100);
+  const list = new Intl.ListFormat("en").format(early.map((p) => `${p}%`));
+  const amount = formatExactMoney(hardCap, { grouping: true });
+  return `Usage is then no longer paused at ${amount}.${
+    list ? ` The warnings at ${list} are removed too.` : ""
+  }`;
+}
 
 function parseSuggestedHardCap() {
   if (typeof window === "undefined") return null;
@@ -45,9 +56,12 @@ export default function SpendLimitCard() {
     suggestedHardCap != null ? String(suggestedHardCap) : "",
   );
   const [errorMessage, setErrorMessage] = useState("");
-  // The text is kept while the dialog closes, when the limit is already gone.
-  const [removal, setRemoval] = useState({ open: false, text: "" });
-  const closeRemoval = () => setRemoval((prev) => ({ ...prev, open: false }));
+  const [askingToRemove, setAskingToRemove] = useState(false);
+  // The question names the limit as it is now. Its last text stays while the
+  // dialog closes, when the limit is already gone.
+  const question = useRef("");
+  if (data?.hard_cap_usd != null) question.current = removalText(data);
+  const amountField = useRef(null);
 
   useEffect(() => {
     if (suggestedHardCap != null) {
@@ -61,7 +75,8 @@ export default function SpendLimitCard() {
 
   const saveMutation = useMutation({
     mutationFn: (payload) => axios.put(SPEND_LIMIT_ENDPOINT(), payload),
-    onSettled: closeRemoval,
+    meta: { errorHandled: true },
+    onSettled: () => setAskingToRemove(false),
     onSuccess: (res, variables) => {
       setErrorMessage("");
       if (variables?.hard_cap_usd == null) {
@@ -98,19 +113,21 @@ export default function SpendLimitCard() {
 
   const currentHardCap = data?.hard_cap_usd ?? null;
   const trimmedInput = hardCapInput.trim();
-  const canClearViaSave = trimmedInput === "" && currentHardCap != null;
+  // The server does not remove a limit that a contract asks for.
+  const canRemove =
+    currentHardCap != null && data?.contract_hard_cap_usd == null;
+  const canClearViaSave = trimmedInput === "" && canRemove;
 
   const askToRemove = () => {
     setErrorMessage("");
-    // 100 is the limit itself, not a warning before it.
-    const early = (data?.alert_thresholds ?? []).filter((pct) => pct < 100);
-    const list = new Intl.ListFormat("en").format(early.map((p) => `${p}%`));
-    setRemoval({
-      open: true,
-      text: `Usage is then no longer paused at ${fCurrency(currentHardCap)}.${
-        list ? ` The warnings at ${list} are removed too.` : ""
-      }`,
-    });
+    setAskingToRemove(true);
+  };
+
+  const keepLimit = () => {
+    if (saveMutation.isPending) return;
+    setAskingToRemove(false);
+    // An empty field would read as if there were no limit.
+    if (trimmedInput === "") setHardCapInput(String(currentHardCap));
   };
 
   const handleSave = () => {
@@ -120,7 +137,9 @@ export default function SpendLimitCard() {
     }
     setErrorMessage("");
     const parsed = Number(trimmedInput);
-    if (!AMOUNT.test(trimmedInput) || parsed <= 0) {
+    // More digits than a number can hold become Infinity, which JSON sends as
+    // null, and null removes the limit.
+    if (!AMOUNT.test(trimmedInput) || !Number.isFinite(parsed) || parsed <= 0) {
       setErrorMessage("Enter the limit in dollars, for example 150 or 150.50.");
       return;
     }
@@ -164,6 +183,7 @@ export default function SpendLimitCard() {
             inputMode="decimal"
             size="small"
             value={hardCapInput}
+            inputRef={amountField}
             onChange={(e) => {
               setHardCapInput(e.target.value);
               setErrorMessage("");
@@ -182,7 +202,7 @@ export default function SpendLimitCard() {
           >
             {saveMutation.isPending ? "Saving..." : "Save spend limit"}
           </Button>
-          {currentHardCap != null && (
+          {canRemove && (
             <Button
               variant="outlined"
               color="inherit"
@@ -198,12 +218,18 @@ export default function SpendLimitCard() {
       </Stack>
 
       <ConfirmDialog
-        open={removal.open}
-        onClose={closeRemoval}
+        open={askingToRemove}
+        onClose={keepLimit}
         closeDisabled={saveMutation.isPending}
         focusCancel
+        TransitionProps={{
+          // The button that opened the question is gone with the limit.
+          onExited: () => {
+            if (currentHardCap == null) amountField.current?.focus();
+          },
+        }}
         title="Remove the monthly spend limit?"
-        content={removal.text}
+        content={question.current}
         action={
           <Button
             size="small"

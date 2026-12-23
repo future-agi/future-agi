@@ -2,6 +2,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -51,12 +52,13 @@ describe("SpendLimitCard", () => {
   });
 
   it("asks before an emptied field removes the limit", async () => {
-    mocks.get.mockResolvedValue({
+    const removed = {
+      data: { result: { hard_cap_usd: null, alert_thresholds: [] } },
+    };
+    mocks.get.mockResolvedValue(removed).mockResolvedValueOnce({
       data: { result: { hard_cap_usd: 500, alert_thresholds: [50, 80, 100] } },
     });
-    mocks.put.mockResolvedValue({
-      data: { result: { hard_cap_usd: null, alert_thresholds: [50, 80, 100] } },
-    });
+    mocks.put.mockResolvedValue(removed);
 
     const { invalidateSpy } = renderCard();
 
@@ -73,7 +75,7 @@ describe("SpendLimitCard", () => {
       name: "Remove the monthly spend limit?",
     });
     expect(dialog).toHaveTextContent(
-      "Usage is then no longer paused at $500. The warnings at 50% and 80% are removed too.",
+      "Usage is then no longer paused at $500.00. The warnings at 50% and 80% are removed too.",
     );
     expect(mocks.put).not.toHaveBeenCalled();
     fireEvent.click(
@@ -96,6 +98,7 @@ describe("SpendLimitCard", () => {
       "Monthly spend limit removed",
       { variant: "success" },
     );
+    await waitFor(() => expect(input).toHaveFocus());
   });
 
   it("provides a Remove limit button when a limit is set and invalidates v2-budgets", async () => {
@@ -134,9 +137,9 @@ describe("SpendLimitCard", () => {
     });
 
     renderCard();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Remove limit" }),
-    );
+    const input = await screen.findByLabelText("Monthly hard cap (USD)");
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save spend limit" }));
     fireEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
         name: "Cancel",
@@ -147,37 +150,120 @@ describe("SpendLimitCard", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
     expect(mocks.put).not.toHaveBeenCalled();
+    expect(input).toHaveValue("250");
   });
 
-  it.each(["1e3", "0x64", "150.555", "-5", "0"])(
-    "does not guess what %s means",
-    async (typed) => {
-      mocks.get.mockResolvedValue({
-        data: { result: { hard_cap_usd: null, alert_thresholds: [] } },
-      });
+  it("keeps the question open while the removal runs", async () => {
+    mocks.get.mockResolvedValue({
+      data: { result: { hard_cap_usd: 250, alert_thresholds: [] } },
+    });
+    let answer;
+    mocks.put.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
 
-      renderCard();
-      fireEvent.change(await screen.findByLabelText("Monthly hard cap (USD)"), {
-        target: { value: typed },
+    renderCard();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove limit" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove limit" }),
+    );
+    expect(await within(dialog).findByText("Removing...")).toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(within(dialog).getByText("Removing...")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    answer({ data: { result: { hard_cap_usd: null, alert_thresholds: [] } } });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
+  it("names the limit that is removed when it changes meanwhile", async () => {
+    mocks.get.mockResolvedValue({
+      data: { result: { hard_cap_usd: 250, alert_thresholds: [80] } },
+    });
+
+    const { queryClient } = renderCard();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove limit" }),
+    );
+    expect(await screen.findByRole("dialog")).toHaveTextContent("$250.00");
+
+    act(() => {
+      queryClient.setQueryData(["v2-spend-limit"], {
+        data: { result: { hard_cap_usd: 900.5, alert_thresholds: [] } },
       });
-      fireEvent.click(
-        screen.getByRole("button", { name: /Save spend limit/i }),
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("dialog")).toHaveTextContent(
+        "Usage is then no longer paused at $900.50.",
       );
+    });
+  });
 
-      expect(
-        await screen.findByText(
-          "Enter the limit in dollars, for example 150 or 150.50.",
-        ),
-      ).toBeInTheDocument();
-      expect(mocks.put).not.toHaveBeenCalled();
-    },
-  );
+  it("does not offer to remove a limit that a contract asks for", async () => {
+    mocks.get.mockResolvedValue({
+      data: {
+        result: {
+          hard_cap_usd: 500,
+          contract_hard_cap_usd: 500,
+          alert_thresholds: [],
+        },
+      },
+    });
+
+    renderCard();
+    const input = await screen.findByLabelText("Monthly hard cap (USD)");
+    fireEvent.change(input, { target: { value: "" } });
+    expect(
+      screen.getByRole("button", { name: "Save spend limit" }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Remove limit" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["1e3", "1e3"],
+    ["0x64", "0x64"],
+    ["150.555", "150.555"],
+    ["-5", "-5"],
+    ["0", "0"],
+    ["a number of 310 digits", "9".repeat(310)],
+  ])("does not guess what %s means", async (_name, typed) => {
+    mocks.get.mockResolvedValue({
+      data: { result: { hard_cap_usd: 250, alert_thresholds: [50, 80] } },
+    });
+
+    renderCard();
+    fireEvent.change(await screen.findByLabelText("Monthly hard cap (USD)"), {
+      target: { value: typed },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save spend limit/i }));
+
+    expect(
+      await screen.findByText(
+        "Enter the limit in dollars, for example 150 or 150.50.",
+      ),
+    ).toBeInTheDocument();
+    expect(mocks.put).not.toHaveBeenCalled();
+  });
 
   it("shows why the server refused a limit", async () => {
     mocks.get.mockResolvedValue({
       data: { result: { hard_cap_usd: null, alert_thresholds: [] } },
     });
-    mocks.put.mockRejectedValue({ statusCode: 400, result: "Too high." });
+    mocks.put.mockRejectedValue({
+      statusCode: 400,
+      result: "Too high.",
+      message: "Request failed.",
+    });
 
     renderCard();
     fireEvent.change(await screen.findByLabelText("Monthly hard cap (USD)"), {
