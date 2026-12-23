@@ -360,22 +360,29 @@ def test_guardrails_that_cannot_be_read_are_refused(organization, licence):
 
 
 @each_feature
-@pytest.mark.parametrize("sent", [{}, None], ids=["left out", "null"])
-def test_a_full_save_without_a_section_turns_it_off(
-    auth_client, organization, licence, section, feature, name, on, changed, off, sent
+def test_a_full_save_that_leaves_a_section_out_turns_it_off(
+    auth_client, organization, licence, section, feature, name, on, changed, off
 ):
     _store(organization, **{section: on})
-    body = {"cost_tracking": {"enabled": True}}
-    if sent is None:
-        body[section] = None
 
-    response = _post(auth_client, FULL_SAVE, body)
+    response = _post(auth_client, FULL_SAVE, {"cost_tracking": {"enabled": True}})
 
-    if response.status_code == 200:
-        assert getattr(_active(organization), section) != on
-    else:
-        assert response.status_code == 400, response.content
-        assert _active(organization).version == 1
+    assert response.status_code == 200, response.content
+    assert getattr(_active(organization), section) == {}
+
+
+@each_feature
+def test_a_full_save_with_a_null_section_changes_nothing(
+    auth_client, organization, licence, section, feature, name, on, changed, off
+):
+    _store(organization, **{section: on})
+
+    response = _post(auth_client, FULL_SAVE, {section: None})
+
+    assert response.status_code == 400, response.content
+    active = _active(organization)
+    assert active.version == 1
+    assert getattr(active, section) == on
 
 
 @pytest.mark.parametrize(
