@@ -384100,6 +384100,28 @@
                     "type": "number",
                     "maximum": 1.0,
                     "minimum": 0.0
+                },
+                "pii_redaction_enabled": {
+                    "title": "Pii redaction enabled",
+                    "type": "boolean"
+                },
+                "pii_redaction_mode": {
+                    "title": "Pii redaction mode",
+                    "type": "string",
+                    "enum": [
+                        "mask_pii",
+                        "hide_io"
+                    ]
+                },
+                "pii_custom_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
                 }
             }
         },
