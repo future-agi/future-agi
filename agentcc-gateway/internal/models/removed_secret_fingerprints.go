@@ -117,10 +117,27 @@ func (rc *RequestContext) SetRemovedErrorSecrets(text string, secrets ...string)
 	rc.mu.Unlock()
 }
 
+type removedErrorSecretsSinkKey struct{}
+
+// WithRemovedErrorSecretsSink returns a child context that forwards
+// adapter-recorded removed-secret fingerprints directly to rc without exposing
+// RequestContext via GetRequestContext.
+func WithRemovedErrorSecretsSink(ctx context.Context, rc *RequestContext) context.Context {
+	if ctx == nil || rc == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, removedErrorSecretsSinkKey{}, rc)
+}
+
 // SetRemovedErrorSecrets records removed-secret fingerprints on the
-// RequestContext attached to ctx, if any.
+// RequestContext attached to ctx (via WithRemovedErrorSecretsSink or
+// WithRequestContext), if any.
 func SetRemovedErrorSecrets(ctx context.Context, text string, secrets ...string) {
 	if ctx == nil {
+		return
+	}
+	if rc, ok := ctx.Value(removedErrorSecretsSinkKey{}).(*RequestContext); ok && rc != nil {
+		rc.SetRemovedErrorSecrets(text, secrets...)
 		return
 	}
 	if rc := GetRequestContext(ctx); rc != nil {
