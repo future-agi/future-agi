@@ -3648,6 +3648,15 @@ class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):
 
 class DatasetBehaviorRequestSerializer(serializers.Serializer):
     dataset_name = serializers.CharField(required=False, allow_blank=True)
+    # Same limits as the Dataset settings dialog. Omitted means unchanged.
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
+    tags = serializers.ListField(
+        child=serializers.RegexField(r"^[a-z0-9][a-z0-9._-]{0,29}$"),
+        required=False,
+        max_length=20,
+    )
     column_order = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,

@@ -220,6 +220,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetColumnRunsStatusResponseSerializer,
     DatasetColumnsMutationResponseSerializer,
     DatasetCopyResponseSerializer,
+    DatasetDetailsResponseSerializer,
     DatasetListQuerySerializer,
     DatasetListResponseSerializer,
     DatasetNamesResponseSerializer,
@@ -6512,6 +6513,23 @@ class EditDatasetBehaviorView(APIView):
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @validated_request(
+        responses={
+            200: DatasetDetailsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def get(self, request, dataset_id, *args, **kwargs):
+        dataset = get_object_or_404(_request_dataset_queryset(request), id=dataset_id)
+        return self._gm.success_response(
+            {
+                "id": str(dataset.id),
+                "name": dataset.name,
+                "description": dataset.description or "",
+                "tags": list(dataset.tags or []),
+            }
+        )
+
+    @validated_request(
         request_serializer=DatasetBehaviorRequestSerializer,
         responses={
             200: DevelopDatasetMessageResponseSerializer,
@@ -6547,6 +6565,12 @@ class EditDatasetBehaviorView(APIView):
                             get_error_message("DATASET_NAME_EXISTS")
                         )
                     dataset.name = dataset_name
+
+            if "description" in request.validated_data:
+                dataset.description = request.validated_data["description"]
+            if "tags" in request.validated_data:
+                # Drop repeats, keep the order the user gave.
+                dataset.tags = list(dict.fromkeys(request.validated_data["tags"]))
 
             # Get all valid column IDs for this dataset once (for both column_order and column_config validation)
             valid_column_ids = set(
