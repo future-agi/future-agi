@@ -581,6 +581,111 @@ class TestProjectWritesClearTheCachedSetting:
         for workspace_id in (None, str(workspace.id)):
             assert _setting("support", org_id, workspace_id) is False
 
+    def test_updating_pii_settings_persists_metadata_and_clears_cached_setting(
+        self, auth_client, organization, workspace, django_capture_on_commit_callbacks
+    ):
+        project = _named_project(organization, workspace, "support", False)
+        project.metadata = {"pii_redaction_enabled": False, "existing_key": "keep"}
+        project.save(update_fields=["metadata"])
+        org_id = str(organization.id)
+        for workspace_id in (None, str(workspace.id)):  # cached before the update
+            assert _setting("support", org_id, workspace_id) is False
+
+        custom_rules = [
+            {"name": "acct", "regex": r"ACCT-\d+", "replacement": "[ACCT]"}
+        ]
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/update_project_name/",
+                {
+                    "project_id": str(project.id),
+                    "name": "support",
+                    "pii_redaction_enabled": True,
+                    "pii_redaction_mode": "hide_io",
+                    "pii_custom_rules": custom_rules,
+                },
+                format="json",
+            )
+
+        assert response.status_code == 200
+        project.refresh_from_db()
+        assert project.metadata == {
+            "existing_key": "keep",
+            "pii_redaction_enabled": True,
+            "pii_redaction_mode": "hide_io",
+            "pii_custom_rules": custom_rules,
+        }
+        for workspace_id in (None, str(workspace.id)):
+            assert _setting("support", org_id, workspace_id) is True
+
+        detail = auth_client.get(
+            f"/tracer/project/{project.id}/", {"include_has_traces": "false"}
+        )
+        assert detail.status_code == 200
+        assert detail.json()["result"]["metadata"] == project.metadata
+
+    def test_rename_only_update_preserves_existing_pii_metadata(
+        self, auth_client, organization, workspace, django_capture_on_commit_callbacks
+    ):
+        original_metadata = {
+            "existing_key": "keep",
+            "pii_redaction_enabled": True,
+            "pii_redaction_mode": "hide_io",
+            "pii_custom_rules": [
+                {"name": "acct", "regex": r"ACCT-\d+", "replacement": "[ACCT]"}
+            ],
+        }
+        project = _named_project(organization, workspace, "draft", True)
+        project.metadata = dict(original_metadata)
+        project.save(update_fields=["metadata"])
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/update_project_name/",
+                {"project_id": str(project.id), "name": "support"},
+                format="json",
+            )
+
+        assert response.status_code == 200
+        project.refresh_from_db()
+        assert project.name == "support"
+        assert project.metadata == original_metadata
+
+    @pytest.mark.parametrize(
+        "invalid_fields",
+        [
+            {"pii_redaction_mode": "bogus"},
+            {
+                "pii_custom_rules": [
+                    {"name": "bad", "regex": "(", "replacement": "[X]"}
+                ]
+            },
+            {
+                "pii_custom_rules": [
+                    {"name": f"r{i}", "regex": f"TOK-{i}", "replacement": "[X]"}
+                    for i in range(21)
+                ]
+            },
+        ],
+    )
+    def test_invalid_pii_settings_return_400_without_modifying_metadata(
+        self, auth_client, organization, workspace, invalid_fields
+    ):
+        original_metadata = {"pii_redaction_enabled": False, "existing_key": "keep"}
+        project = _named_project(organization, workspace, "support", False)
+        project.metadata = dict(original_metadata)
+        project.save(update_fields=["metadata"])
+
+        response = auth_client.post(
+            "/tracer/project/update_project_name/",
+            {"project_id": str(project.id), "name": "support", **invalid_fields},
+            format="json",
+        )
+
+        assert response.status_code == 400
+        project.refresh_from_db()
+        assert project.metadata == original_metadata
+
 
 def _legacy_project(organization, workspace, trace_type, enabled):
     """A live "support" project without a workspace, created in *workspace*."""
