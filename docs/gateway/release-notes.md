@@ -67,8 +67,14 @@ Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
   with key auth off, and MCP sign-in. These calls share one count.
 - A negative number turns off the share and the extra 50%.
 
+The gateway reads both settings at start only; a config reload does not change
+them. Calls still in the key check count toward the 50%, so slow key checks
+reduce the extra places.
+
 **Who notices:** a client of an organization that holds its share while the
-gateway is full: the code is `org_overloaded`, not `server_overloaded`.
+gateway is full: the code is `org_overloaded`, not `server_overloaded`. With a
+positive `max_in_flight_per_org`, an organization at its cap gets
+`org_overloaded` at any time, not only on a full gateway.
 On the native Google API the error has only the status `UNAVAILABLE` and the
 message, no code, so a client there cannot match `org_overloaded`.
 **What to do:** wait for `Retry-After` and retry, as before. An operator who did

@@ -1056,6 +1056,8 @@ agentccGateway:
       shutdown_timeout: 30s
       max_request_body_size: 10485760
       default_request_timeout: 60s
+      # One organization can hold every place until max_in_flight_per_org is set
+      # here, for example to 256: a cap on each organization at any time.
       max_in_flight: 1024
     provider_defaults:
       queue_timeout: 5s
@@ -1434,7 +1436,6 @@ priorityClassName: ""
 # -- Extra labels on every resource.
 commonLabels: {}
 
-
 # -----------------------------------------------------------------------------
 # Omega: the gateway (services/omega-gateway), the fail-closed edge between a
 # Future AGI browser session and Omega EE, and the session exchange on the API
@@ -1662,4 +1663,3 @@ omega:
     annotations: {}
     # -- Gateway API only: timeout of the `/omega/api` route (event streams stay open for minutes). Empty: the Gateway's default.
     timeout: 1h
-

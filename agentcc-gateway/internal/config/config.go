@@ -1049,14 +1049,13 @@ type ServerConfig struct {
 	// organization (or orgless key) keeps when the gateway is full, so one
 	// tenant's slow or retrying provider cannot shut the others out: at the
 	// default MaxInFlight, organizations below it still get slots, up to
-	// MaxInFlightCeiling. When 0 (the default), it derives from the default
-	// MaxInFlight via DefaultMaxInFlightPerOrg and limits nobody below
-	// MaxInFlight, so an organization alone may use every slot. With a
-	// MaxInFlight an operator set, 0 means no share: one organization can hold
-	// every slot. A positive value is also a cap that holds at any time, on an
-	// empty gateway too, except for an internal key without an organization,
-	// which can still fill the gateway. A negative value turns it and the extra
-	// slots off.
+	// MaxInFlightCeiling. When 0 (the default), it is a quarter of the default
+	// MaxInFlight and limits nobody below MaxInFlight, so an organization alone
+	// may use every slot. With a MaxInFlight an operator set, 0 means no share:
+	// one organization can hold every slot. A positive value is also a cap that
+	// holds at any time, on an empty gateway too, except for an internal key
+	// without an organization, which can still fill the gateway. A negative
+	// value turns it and the extra slots off.
 	// AGENTCC_MAX_IN_FLIGHT_PER_ORG overrides it.
 	MaxInFlightPerOrg     int           `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
@@ -1999,19 +1998,6 @@ func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
 
-// DefaultMaxInFlightPerOrg derives the per-organization share from the global
-// MaxInFlight limit. When globalLimit <= 1, no per-org share applies.
-func DefaultMaxInFlightPerOrg(globalLimit int) int {
-	if globalLimit <= 1 {
-		return 0
-	}
-	perOrg := globalLimit / 4
-	if perOrg < 1 {
-		return 1
-	}
-	return perOrg
-}
-
 // MaxInFlightCeiling is the number of requests past which every caller is
 // refused: the default MaxInFlight and half as much again, which only
 // organizations below their share may use. A MaxInFlight an operator set is
@@ -2026,8 +2012,8 @@ func (s ServerConfig) MaxInFlightCeiling() int {
 // EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
 // request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
 // when MaxInFlight > 0), 0 when disabled by a negative value, or, when unset
-// (0), the default fraction of the default MaxInFlight and 0 for a MaxInFlight
-// an operator set.
+// (0), a quarter of the default MaxInFlight and 0 for a MaxInFlight an operator
+// set.
 func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
 	if s.MaxInFlightPerOrg < 0 {
 		return 0
@@ -2041,7 +2027,7 @@ func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
 	if s.maxInFlightSet {
 		return 0
 	}
-	return DefaultMaxInFlightPerOrg(s.MaxInFlight)
+	return s.MaxInFlight / 4
 }
 
 // loadDefaults contains only defaults compatible with an existing deployment.

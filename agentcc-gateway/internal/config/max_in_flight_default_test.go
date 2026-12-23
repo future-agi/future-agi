@@ -54,15 +54,6 @@ func TestMaxInFlightEnvOverride(t *testing.T) {
 }
 
 func TestMaxInFlightPerOrgDefaultsAndOverrides(t *testing.T) {
-	if got := DefaultMaxInFlightPerOrg(512); got != 128 {
-		t.Fatalf("DefaultMaxInFlightPerOrg(512) = %d, want 128", got)
-	}
-	if got := DefaultMaxInFlightPerOrg(2); got != 1 {
-		t.Fatalf("DefaultMaxInFlightPerOrg(2) = %d, want 1", got)
-	}
-	if got := DefaultMaxInFlightPerOrg(1); got != 0 {
-		t.Fatalf("DefaultMaxInFlightPerOrg(1) = %d, want 0", got)
-	}
 	if got := (ServerConfig{MaxInFlight: 512, MaxInFlightPerOrg: -1}).EffectiveMaxInFlightPerOrg(); got != 0 {
 		t.Fatalf("EffectiveMaxInFlightPerOrg(disabled) = %d, want 0", got)
 	}

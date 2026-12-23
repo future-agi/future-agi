@@ -99,7 +99,11 @@ func TestMaxInFlightPerOrgCapsOrglessKeysByKeyID(t *testing.T) {
 		h.ServeHTTP(rr, reqWithIdentity(http.MethodPost, "/v1/hold", auth.Identity{KeyID: "key-1"}))
 		done <- rr.Code
 	}()
-	<-started
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("key-1 request never reached handler")
+	}
 
 	rrSame := httptest.NewRecorder()
 	h.ServeHTTP(rrSame, reqWithIdentity(http.MethodPost, "/v1/chat/completions", auth.Identity{KeyID: "key-1"}))
