@@ -45,11 +45,33 @@ async function pressUnsuspend(names, tooLate) {
   fireEvent.click(within(row).getByRole("button", { name: "Unsuspend" }));
 }
 
+describe("Suspend", () => {
+  it("says until when the entries can come back", async () => {
+    respond([
+      ["get", "/omega-hub/v1/me", me],
+      ["get", BASE, [{ ...maker([]), suspended: false }]],
+    ]);
+    renderAt(<HubPublishersReviewPage />);
+    const row = await screen.findByTestId("hub-publisher-review-row");
+    fireEvent.change(within(row).getByLabelText("Note (private)"), {
+      target: { value: "Spam." },
+    });
+    fireEvent.click(within(row).getByRole("button", { name: "Suspend" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "when you end the suspension within 90 days. After that their files may be deleted, and nothing comes back by itself.",
+    );
+    expect(posted()).toBeUndefined();
+  });
+});
+
 describe("Unsuspend", () => {
   it("names the removed entries and brings them back by default", async () => {
     await pressUnsuspend(["first-agent", "notes-plugin"]);
     const box = await screen.findByRole("dialog");
     expect(box).toHaveTextContent("first-agent, notes-plugin");
+    expect(box).toHaveTextContent(
+      "may be deleted 90 days after the suspension began. Then nothing comes back by itself.",
+    );
     expect(
       within(box).getByLabelText(
         "Bring back the 2 entries that the suspension removed",

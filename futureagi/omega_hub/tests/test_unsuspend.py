@@ -98,6 +98,7 @@ def test_without_the_choice_the_entries_stay_removed_and_the_email_says_so(world
     assert set(_states().values()) == {"removed"}
     body = EmailOutbox.objects.get(template="unsuspended").body
     assert "still removed" in body.split("c-test/first-agent")[0]
+    assert "90 days after the suspension began" in " ".join(body.split())
     event = AuditEvent.objects.get(action="publisher.unsuspended")
     assert event.data["entriesRemoved"] == 2 and event.data["entriesRestored"] == 0
 

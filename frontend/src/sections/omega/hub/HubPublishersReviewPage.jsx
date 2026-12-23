@@ -42,6 +42,7 @@ const CONFIRM = {
   suspend: {
     title: (handle) => `Suspend publisher @${handle}?`,
     text: MODERATION_CONSEQUENCES.suspend_publisher,
+    more: "You can bring the entries back when you end the suspension within 90 days. After that their files may be deleted, and nothing comes back by itself.",
     button: "Suspend publisher",
     color: "error",
   },
@@ -209,6 +210,11 @@ function Actions({ publisher }) {
         content={
           <>
             <Typography typography="s2">{box?.text}</Typography>
+            {box?.more && (
+              <Typography typography="s2" sx={{ mt: 1 }}>
+                {box.more}
+              </Typography>
+            )}
             {confirming === "unsuspend" && tooLate.length > 0 && (
               <Typography
                 typography="s2"
@@ -236,6 +242,14 @@ function Actions({ publisher }) {
                   sx={{ overflowWrap: "anywhere" }}
                 >
                   {named(removed)}
+                </Typography>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ mt: 1 }}
+                >
+                  Files of an entry that stays removed may be deleted 90 days
+                  after the suspension began. Then nothing comes back by itself.
                 </Typography>
               </Box>
             )}

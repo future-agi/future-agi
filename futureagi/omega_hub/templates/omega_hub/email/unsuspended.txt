@@ -8,7 +8,8 @@ These entries are still removed:
 {% for ref in removed %}
 - {{ ref }}{% endfor %}
 
-Reply to this email to ask for them back.
+Reply to this email to ask for them back. {{ days }} days after the suspension began their files may be
+deleted, and then nothing comes back by itself.
 {% endif %}{% if gone %}
 These entries stay removed. The suspension lasted so long that their files may be deleted:
 {% for ref in gone %}

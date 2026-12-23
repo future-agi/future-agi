@@ -375,6 +375,7 @@ def unsuspend_publisher(
         restored=refs if restore_entries else [],
         removed=[] if restore_entries or gone else refs,
         gone=refs if gone else [],
+        days=REMOVED_DAYS,
     )
     return publisher
 
