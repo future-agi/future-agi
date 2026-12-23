@@ -12,9 +12,13 @@ import {
 import MetricDetailPage from "../MetricDetailPage";
 import { driver, field, kpi, metric, trend } from "./metricPageFixtures";
 
-const mock = vi.hoisted(() => ({ get: vi.fn(), read: vi.fn() }));
+const mock = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  read: vi.fn(),
+}));
 vi.mock("src/utils/axios", () => ({
-  default: { get: mock.get },
+  default: { get: mock.get, post: mock.post },
   readQuery: mock.read,
   endpoints: {
     derivedMetrics: Object.fromEntries(
@@ -68,7 +72,13 @@ vi.mock("src/sections/projects/TracesDrawer/SessionEvalsList", () => ({
 vi.mock("src/sections/projects/TracesDrawer/Filters", () => ({
   default: () => null,
 }));
-vi.mock("src/components/InlineAnnotator", () => ({ default: () => null }));
+vi.mock("src/api/scores/scores", () => ({
+  useScoresForSource: () => ({ data: [], isLoading: false }),
+  useBulkCreateScores: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock("src/components/traceDetailDrawer/AddLabelDrawer", () => ({
+  default: () => null,
+}));
 vi.mock("src/components/traceDetail/TraceDetailPanel", () => ({
   CaptureCoverageNotice: () => null,
 }));
@@ -100,6 +110,21 @@ beforeEach(() => {
     },
   });
   mock.get.mockReset().mockImplementation(readMetric);
+  mock.post.mockReset().mockResolvedValue({
+    data: {
+      result: {
+        id: "queue-a",
+        labels: [
+          {
+            id: "label-1",
+            name: "Helpfulness",
+            type: "thumbs_up_down",
+            settings: {},
+          },
+        ],
+      },
+    },
+  });
   mock.read.mockReset().mockImplementation(async (url) => ({
     data: {
       result: {
@@ -227,3 +252,30 @@ it.each(
     ).toHaveAttribute("aria-selected", "true");
   },
 );
+
+it("loads default project annotation labels when opening a conversation driver from /dashboard/metrics/:metricId", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <Routes>
+        <Route
+          path="/dashboard/metrics/:metricId"
+          element={<MetricDetailPage />}
+        />
+      </Routes>
+    </QueryClientProvider>,
+  );
+  await screen.findByTestId("metric-hero");
+  fireEvent.click(screen.getByRole("tab", { name: "Drivers" }));
+  fireEvent.click(await screen.findByRole("button", { name: "session-a" }));
+
+  await waitFor(() =>
+    expect(mock.post).toHaveBeenCalledWith(
+      "/model-hub/annotation-queues/get-or-create-default/",
+      { project_id: metric.project_id },
+    ),
+  );
+  expect(await screen.findByText("Helpfulness")).toBeVisible();
+  expect(
+    screen.queryByText("No annotation labels added to this project."),
+  ).not.toBeInTheDocument();
+});
