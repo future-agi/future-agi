@@ -56,7 +56,7 @@ export const earlierLocksText = (env, envState) => {
       (l) =>
         `${envLabelOf(env, envState, l.version)} ${dateText(l.at)} – ${dateText(l.unlockedAt)}`,
     )
-    .join(", ")}`;
+    .join(" · ")}`;
 };
 
 /* One calm flash on a row a link pointed at (sx accepts this function). */

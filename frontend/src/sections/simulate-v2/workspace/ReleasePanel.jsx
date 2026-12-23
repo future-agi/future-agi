@@ -20,6 +20,7 @@ import { envLabelOf } from "../_mock/envVersionKinds";
 import RlLockDialog from "./rl/RlLockDialog";
 import RlUnlockDialog from "./rl/RlUnlockDialog";
 import useRlRuns from "./rl/useRlRuns";
+import { RL_ROW_COPY } from "./rl/rlCopy";
 
 /*
   An environment release (catalogue.md, rl.md): five release checks gate
@@ -406,11 +407,12 @@ ReleasePanel.propTypes = {
    same list Runs › Training runs shows); not locked → what it needs first.
    Both open the RL training drawer. `unavailable` = this kind of
    environment has none: the reason, no button. */
-function RlAccessRow({ env, envState, unsaved, onOpen, unavailable }) {
+function RlAccessRow({ env, envState, onOpen, unavailable }) {
   const locked = unavailable ? null : envState.lockedRelease;
   const runs = useRlRuns(env, unavailable ? null : envState);
-  const running = runs.filter((r) => r.status === "Running").length;
-  const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  // Edited since the lock: training stays on the locked version (dev's "lock is stale").
+  const stale =
+    !!locked && checksStateOf(env, envState).version !== locked.version;
   return (
     <Stack
       direction="row"
@@ -432,15 +434,13 @@ function RlAccessRow({ env, envState, unsaved, onOpen, unavailable }) {
         {unavailable ||
           (locked
             ? [
-                `Open on ${envLabelOf(env, envState, locked.version)}`,
-                runs.length ? plural(runs.length, "run") : null,
-                running ? `${running} running` : null,
+                RL_ROW_COPY.openOn(envLabelOf(env, envState, locked.version)),
+                runs.length ? RL_ROW_COPY.runs(runs.length) : null,
+                stale ? RL_ROW_COPY.stale : null,
               ]
                 .filter(Boolean)
                 .join(" · ")
-            : unsaved
-              ? "Save this release, then lock it, so rewards stay comparable."
-              : "Lock this release first, so rewards stay comparable.")}
+            : RL_ROW_COPY.notLocked)}
       </Typography>
       {onOpen && (
         <Button
@@ -449,7 +449,7 @@ function RlAccessRow({ env, envState, unsaved, onOpen, unavailable }) {
           onClick={onOpen}
           sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
         >
-          Open RL training
+          {RL_ROW_COPY.open}
         </Button>
       )}
     </Stack>

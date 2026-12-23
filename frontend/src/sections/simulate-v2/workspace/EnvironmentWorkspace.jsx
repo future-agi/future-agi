@@ -5128,7 +5128,7 @@ export default function EnvironmentWorkspace() {
                   direction="row"
                   alignItems="center"
                   spacing={1}
-                  sx={{ minWidth: 0, flexShrink: 0 }}
+                  sx={{ flex: "1 1 0", minWidth: "min(360px, 100%)" }}
                 >
                   <Typography
                     noWrap
@@ -5152,11 +5152,16 @@ export default function EnvironmentWorkspace() {
                   </TextLink>
                 </Stack>
               )}
-              {/* Training runs puts its Compare here, on the same row. */}
+              {/* The compare picker gets its own line under the tabs, right-aligned, as dev. */}
               {activeTab === "rl-training" && (
                 <Box
                   id="rl-tab-actions"
-                  sx={{ ml: "auto !important", flexShrink: 0 }}
+                  sx={{
+                    flexBasis: "100%",
+                    display: "flex",
+                    justifyContent: "flex-end",
+                    "&:empty": { display: "none" },
+                  }}
                 />
               )}
             </Stack>
@@ -5283,8 +5288,6 @@ export default function EnvironmentWorkspace() {
                     key={env.id}
                     env={worldEnv}
                     envState={envState}
-                    patch={rlPatch}
-                    onGo={go}
                     onSetup={() => setRlSetup(true)}
                   />
                 ) : panel === "world" ? (

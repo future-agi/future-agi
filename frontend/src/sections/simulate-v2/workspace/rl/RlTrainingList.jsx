@@ -46,7 +46,7 @@ import {
   testResultsOf,
 } from "../../_mock/rlRuns";
 import { useSimStore } from "../../store";
-import { TestCell } from "./RlRunsTable";
+import RlHeldOutCell from "./RlHeldOutCell";
 import RlNewRunDrawer from "./RlNewRunDrawer";
 import {
   EMPTY_FILTERS,
@@ -401,7 +401,7 @@ export default function RlTrainingList() {
           </Typography>
         </TableCell>
         <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
-          {test && <TestCell test={test} now={now} />}
+          <RlHeldOutCell run={run} test={test} />
         </TableCell>
         <TableCell sx={{ whiteSpace: "nowrap" }}>
           <Stack direction="row" alignItems="center" spacing={0.75}>
