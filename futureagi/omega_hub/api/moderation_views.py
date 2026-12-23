@@ -18,7 +18,7 @@ from omega_hub.models import (
     Publisher,
     Report,
 )
-from omega_hub.services import blocklist, community, moderation, moves
+from omega_hub.services import blocklist, community, moderation, moves, waiting
 
 
 def _entry(handle, name) -> Entry:
@@ -45,9 +45,12 @@ def _entry_state(entry: Entry) -> dict:
 class ReviewReportsView(MaintainerView):
     def get(self, request):
         status = request.query_params.get("status") or "open"
-        rows = Report.objects.select_related(
-            "entry__publisher", "version", "reporter"
-        ).filter(status=status)
+        rows = list(
+            Report.objects.select_related(
+                "entry__publisher", "version", "reporter"
+            ).filter(status=status)
+        )
+        asked = waiting.asked_at(r.pk for r in rows)
         return Response(
             [
                 {
@@ -61,6 +64,9 @@ class ReviewReportsView(MaintainerView):
                     "status": r.status,
                     "createdAt": r.created_at.isoformat(),
                     "resolution": r.resolution or None,
+                    "publisherAskedAt": asked[str(r.pk)].isoformat()
+                    if str(r.pk) in asked
+                    else None,
                 }
                 for r in rows
             ]
