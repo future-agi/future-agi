@@ -6,6 +6,7 @@
   on in between.
 - A run that failed part way is run again as it is, and every project that
   held units is counted from its units again, whatever was counted meanwhile.
+- Two runs at once both succeed, and leave what one run leaves.
 - A reversal that gives up part way puts back what it had taken out, and no
   count is used from its first step on until the hours are counted again.
 - Triggers that are gone are put back by the ``backfill_topic_hour_counts``
@@ -269,6 +270,41 @@ def test_a_table_it_cannot_have_in_time_is_tried_again(out, monkeypatch):
     assert _there() == (6, 6, 3)
     assert hour_counts.roll_up(project.id)["left"] is None
     counts.assert_counts_whole(project)
+
+
+WAITING = """
+SELECT DISTINCT pid FROM pg_locks WHERE NOT granted
+  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+"""
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_runs_at_once_take_turns(out, monkeypatch):
+    """Two replicas that start together: both runs are at work when a long
+    write lets go of the facts, and the second finds what the first made."""
+    project = out["project"]
+    monkeypatch.setattr(migration, "LOCK_TIMEOUT", "20s")
+    unit = _unit(out)
+    long_write = _Writer(
+        lambda: TopicSessionFact.no_workspace_objects.filter(pk=unit.pk).update(
+            outcome="resolved"
+        )
+    )
+    long_write.step()
+    runs = [_in_thread(_install) for _ in range(2)]
+    try:
+        both = _wait_for(lambda: len(_rows(WAITING)) == 2)
+    finally:
+        long_write.end()
+        for running, _ in runs:
+            running.join(60)
+    assert [errors for _, errors in runs] == [[], []]
+    assert both
+    assert _there() == (6, 6, 3)
+    assert hour_counts.missing() == []
+    assert hour_counts.roll_up(project.id)["left"] is None
+    counts.assert_counts_whole(project)
+    counts.assert_reads_exact(project)
 
 
 @pytest.mark.django_db(transaction=True)

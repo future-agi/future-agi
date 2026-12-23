@@ -41,7 +41,8 @@
 # triggers therefore go in on their own (``_step``): a transaction that locks
 # that table alone, waits LOCK_TIMEOUT for it at most, and is tried again.
 # Each step leaves alone what is there already, so a run that failed is run
-# again as it is.
+# again as it is, and two runs at once (replicas that start together) take
+# turns a step at a time (RUN_LOCK): the second finds what the first made.
 #
 # Reversed, the marks stop a table at a time too. The transaction that takes
 # the first triggers off also has every project read from its units again, so
@@ -69,7 +70,7 @@ UPDATE_SAFETY = {
         "postgres:pg_proc",
         "postgres:pg_trigger",
     ],
-    "mitigation": "New empty tables. The migration is not atomic: the fact table's triggers and the assignment table's are installed in separate transactions, so no transaction ever holds both table locks and none can deadlock with a writer that takes the two tables in either order. Each waits for SHARE ROW EXCLUSIVE on its one table under a 2 s lock_timeout (writes to that table wait meanwhile, reads do not), holds it only until its commit, and is retried on a lock timeout. Every step leaves alone what is there already, so a failed run is run again. The triggers insert rows keyed by their own transaction id and take one shared advisory lock per project, so they add no wait between writers. The pending-project list is one loose index scan of the facts' project ids. No existing row is rewritten here: a scheduled, resumable roll-up counts existing hours in short transactions afterwards, and until then reads use the raw rows, so an upgrade never shows partial counts. Reverse drops each table's triggers in a transaction of its own (ACCESS EXCLUSIVE, the same timeout and retries), then the functions and the new tables. The first of those transactions also has every project's reads use the raw rows, so a reversal that stops part way never leaves counts in use that a write could have missed; one that gives up on a lock puts back what it had dropped, and the roll-up counts nothing while any trigger is missing or disabled.",
+    "mitigation": "New empty tables. The migration is not atomic: the fact table's triggers and the assignment table's are installed in separate transactions, so no transaction ever holds both table locks and none can deadlock with a writer that takes the two tables in either order. Each waits for SHARE ROW EXCLUSIVE on its one table under a 2 s lock_timeout (writes to that table wait meanwhile, reads do not), holds it only until its commit, and is retried on a lock timeout. Every step leaves alone what is there already, so a failed run is run again, and holds one transaction-level advisory lock that only these steps take, so two runs at once take turns. The triggers insert rows keyed by their own transaction id and take one shared advisory lock per project, so they add no wait between writers. The pending-project list is one loose index scan of the facts' project ids. No existing row is rewritten here: a scheduled, resumable roll-up counts existing hours in short transactions afterwards, and until then reads use the raw rows, so an upgrade never shows partial counts. Reverse drops each table's triggers in a transaction of its own (ACCESS EXCLUSIVE, the same timeout and retries), then the functions and the new tables. The first of those transactions also has every project's reads use the raw rows, so a reversal that stops part way never leaves counts in use that a write could have missed; one that gives up on a lock puts back what it had dropped, and the roll-up counts nothing while any trigger is missing or disabled.",
     "reviewer": "<real GitHub login of the reviewer>",
     "review": "<real PR review-comment URL>",
     "large_volume_rehearsal": True,
@@ -234,17 +235,21 @@ TRIES = 60
 PAUSE_S = 2
 # Lock not available, and a deadlock.
 RETRIED = {"55P03", "40P01"}
+# The advisory lock a step holds to its end, so that of two runs at once only
+# one looks for what is there and makes the rest. Only the runs take it.
+RUN_LOCK = 1953460324
 
 
 def _step(schema_editor, work):
-    """``work(cursor)`` in a transaction of its own, tried again while it
-    cannot have its lock."""
+    """``work(cursor)`` in a transaction of its own, one run's at a time, tried
+    again while it cannot have its locks."""
     connection = schema_editor.connection
     for left in reversed(range(TRIES)):
         try:
             with transaction.atomic(using=connection.alias):
                 with connection.cursor() as cursor:
                     cursor.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [RUN_LOCK])
                     work(cursor)
             return
         except OperationalError as exc:
