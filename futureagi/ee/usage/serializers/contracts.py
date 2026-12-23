@@ -961,10 +961,31 @@ class UsageBudgetSerializer(serializers.Serializer):
     last_triggered_period = serializers.CharField(required=False, allow_null=True)
     last_triggered_at = serializers.DateTimeField(required=False, allow_null=True)
     created_at = serializers.DateTimeField(required=False)
+    counted = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "False when the organization's usage is never counted under this "
+            "scope, so the budget cannot be reached."
+        ),
+    )
+
+
+class UsageBudgetScopeSerializer(serializers.Serializer):
+    value = serializers.CharField()
+    label = serializers.CharField()
+    unit = serializers.CharField(help_text='Unit of the limit; "USD" is money.')
+    actions = serializers.ListField(
+        child=serializers.ChoiceField(choices=("notify", "warn", "pause"))
+    )
 
 
 class UsageBudgetListResultSerializer(serializers.Serializer):
     budgets = UsageBudgetSerializer(many=True)
+    scopes = UsageBudgetScopeSerializer(
+        many=True,
+        required=False,
+        help_text="What a new budget of this organization can watch.",
+    )
 
 
 class UsageBudgetListResponseSerializer(serializers.Serializer):

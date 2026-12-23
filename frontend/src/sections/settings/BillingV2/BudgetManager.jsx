@@ -6,6 +6,10 @@
  * - warn: alert + in-app banner
  * - pause: block further usage
  *
+ * The budgets reply lists what a budget can watch on the organization's plan and
+ * says which saved budgets watch usage the plan never counts. Those budgets say
+ * that they are never reached.
+ *
  * Where the installed billing package does not act on a total-spend budget,
  * or sends no budget e-mails to a budget that lists no recipients of its own,
  * the budget says so. Where that cannot be checked, the section says so once
@@ -70,6 +74,8 @@ const ACTION_LABELS = {
 // this billing period's usage charges so far, the Usage charges figure on the
 // Usage summary page, which includes Credits usage and leaves out the
 // platform fee and AI Gateway model spend paid with Future AGI credits.
+// The reply's own list is used where it has one. This one is for a billing
+// package that sends none, and names saved budgets under an older name.
 const SCOPE_OPTIONS = [
   { value: "ai_credits", label: "Credits", unit: "credits" },
   { value: "storage", label: "Storage", unit: "GB" },
@@ -81,18 +87,25 @@ const SCOPE_OPTIONS = [
   { value: "total_spend", label: "Total Spend", unit: "USD" },
 ];
 
-const scopeOption = (scope) =>
-  SCOPE_OPTIONS.find((s) => s.value === scope) || { label: scope, unit: "" };
+const scopeOption = (scopes, scope) =>
+  scopes.find((s) => s.value === scope) ||
+  SCOPE_OPTIONS.find((s) => s.value === scope) || {
+    value: scope,
+    label: scope,
+    unit: "",
+  };
 
-// "500 credits" for a dimension, singular at exactly one ("1 credit"); total
-// spend in dollars written as Current Period writes its total, grouped and
-// with every digit kept ("$2,500.00").
-function thresholdText(scope, value) {
-  if (scope === "total_spend") {
+// A scope that lists its actions offers only those.
+const canPause = (scope) => !scope.actions || scope.actions.includes("pause");
+
+// "500 credits" for a dimension, singular at exactly one ("1 credit"); a limit
+// in dollars written as Current Period writes its total, grouped and with every
+// digit kept ("$2,500.00").
+function thresholdText({ unit }, value) {
+  if (unit === "USD") {
     return formatExactMoney(value, { grouping: true });
   }
   const amount = Number(value);
-  const { unit } = scopeOption(scope);
   const unitText = amount === 1 ? unit.replace(/s$/, "") : unit;
   return `${amount.toLocaleString()}${unitText ? ` ${unitText}` : ""}`;
 }
@@ -141,9 +154,10 @@ function normalizeThresholdInput(raw) {
     .replace(/,/g, "");
 }
 
+// No scope yet means the first one offered.
 const EMPTY_BUDGET = {
   name: "",
-  scope: "ai_credits",
+  scope: "",
   threshold_value: "",
   action: "notify",
 };
@@ -166,6 +180,13 @@ const ENFORCEMENT_NOT_CHECKED =
   "Couldn't check whether budgets are enforced. Reload the page.";
 // What a budget that is turned off says under its threshold line.
 const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
+// What a budget says when the plan counts its usage under other names.
+const budgetNeverReached = (label) =>
+  `Never reached: your plan does not count ${label}. Delete this budget and add one for usage your plan counts.`;
+// What a pause budget says when nothing can stop the usage it watches.
+const USAGE_NOT_PAUSED =
+  "Usage is not paused when this budget is reached: this kind of usage can't be paused.";
+const PAUSE_NOT_OFFERED = "This kind of usage can't be paused.";
 // What a total-spend pause budget that fired in this billing period says
 // under its threshold line where the package acts on total-spend budgets:
 // every usage check for the organization is refused. Raising the budget above
@@ -228,7 +249,7 @@ export default function BudgetManager() {
   const queryClient = useQueryClient();
 
   const {
-    data: budgets,
+    data: reply,
     isLoading,
     isError,
     refetch,
@@ -236,8 +257,10 @@ export default function BudgetManager() {
   } = useQuery({
     queryKey: ["v2-budgets"],
     queryFn: () => axios.get(endpoints.settings.v2.budgets),
-    select: (res) => res.data?.result?.budgets || [],
+    select: (res) => res.data?.result || {},
   });
+  const budgets = reply && (reply.budgets || []);
+  const scopes = reply?.scopes?.length ? reply.scopes : SCOPE_OPTIONS;
 
   // The probe useDeploymentMode reads also says whether the installed billing
   // package acts on total-spend budgets and sends budget e-mails. A budget
@@ -360,10 +383,17 @@ export default function BudgetManager() {
     Boolean(thresholdNormalized) &&
     !thresholdIsInvalid;
 
+  const scope = scopeOption(scopes, newBudget.scope || scopes[0].value);
+  // A saved budget keeps its scope, also one that is not offered any more.
+  const scopeChoices = scopes.some((s) => s.value === scope.value)
+    ? scopes
+    : [...scopes, scope];
+
   const handleSave = useCallback(() => {
     if (!canEdit || !canSubmit) return;
     const payload = {
       ...newBudget,
+      scope: scope.value,
       name: trimmedName,
       threshold_value: thresholdNormalized,
     };
@@ -377,6 +407,7 @@ export default function BudgetManager() {
     canSubmit,
     editingId,
     newBudget,
+    scope.value,
     trimmedName,
     thresholdNormalized,
     updateMutation,
@@ -385,7 +416,7 @@ export default function BudgetManager() {
   // The Threshold input is described by its error while it shows and, for
   // a total-spend budget, by the line that says what total spend counts.
   // Any other valid or empty Threshold has no description.
-  const isTotalSpend = newBudget.scope === "total_spend";
+  const isTotalSpend = scope.value === "total_spend";
   const thresholdDescribedBy =
     [thresholdIsInvalid && thresholdErrorId, isTotalSpend && totalSpendCountsId]
       .filter(Boolean)
@@ -466,11 +497,18 @@ export default function BudgetManager() {
           {budgets.map((budget) => {
             const actionConfig =
               ACTION_LABELS[budget.action] || ACTION_LABELS.notify;
-            const scopeLabel = scopeOption(budget.scope).label;
+            const budgetScope = scopeOption(scopes, budget.scope);
             // A budget that is turned off does nothing when reached, so it
             // says so and none of the sentences below (they describe what
             // reaching it does). Its Triggered chip stays: that happened.
             const isOff = budget.is_active === false;
+            // Nor does one whose usage the plan never counts.
+            const neverReached = !isOff && budget.counted === false;
+            const notPaused =
+              !isOff &&
+              !neverReached &&
+              budget.action === "pause" &&
+              !canPause(budgetScope);
             const spendSentence =
               !isOff && budget.scope === "total_spend" && totalSpendNotEnforced
                 ? totalSpendNotEnforcedText(budget.action)
@@ -496,7 +534,10 @@ export default function BudgetManager() {
             // under the line that total spend is not enforced, or that usage
             // is paused, when shown).
             const notSent =
-              !isOff && noticesNotSent && !listsOwnRecipients(budget);
+              !isOff &&
+              !neverReached &&
+              noticesNotSent &&
+              !listsOwnRecipients(budget);
             const notSentUnderLine = notSent && budget.action === "pause";
             const triggeredShown =
               Boolean(budget.last_triggered_period) &&
@@ -531,14 +572,26 @@ export default function BudgetManager() {
                         {budget.name}
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
-                        {`${scopeLabel}: ${thresholdText(
-                          budget.scope,
+                        {`${budgetScope.label}: ${thresholdText(
+                          budgetScope,
                           budget.threshold_value,
                         )} → ${actionConfig.label}`}
                       </Typography>
                       {isOff && (
                         <Box mt={0.5}>
                           <BudgetWarning>{BUDGET_OFF}</BudgetWarning>
+                        </Box>
+                      )}
+                      {neverReached && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>
+                            {budgetNeverReached(budgetScope.label)}
+                          </BudgetWarning>
+                        </Box>
+                      )}
+                      {notPaused && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>{USAGE_NOT_PAUSED}</BudgetWarning>
                         </Box>
                       )}
                       {spendSentence && (
@@ -648,19 +701,27 @@ export default function BudgetManager() {
                   ? `Use ${MAX_BUDGET_NAME_LENGTH} characters or fewer`
                   : undefined
               }
-              placeholder="e.g., Credits monthly cap"
+              placeholder="e.g., Monthly cap"
             />
             <FormControl fullWidth size="small">
               <InputLabel>Scope</InputLabel>
               <Select
-                value={newBudget.scope}
+                value={scope.value}
                 label="Scope"
-                onChange={(e) =>
-                  setNewBudget({ ...newBudget, scope: e.target.value })
-                }
+                onChange={(e) => {
+                  const next = scopeOption(scopes, e.target.value);
+                  setNewBudget({
+                    ...newBudget,
+                    scope: next.value,
+                    action:
+                      newBudget.action === "pause" && !canPause(next)
+                        ? EMPTY_BUDGET.action
+                        : newBudget.action,
+                  });
+                }}
                 disabled={!!editingId}
               >
-                {SCOPE_OPTIONS.map((opt) => (
+                {scopeChoices.map((opt) => (
                   <MenuItem key={opt.value} value={opt.value}>
                     {opt.label}
                   </MenuItem>
@@ -687,11 +748,11 @@ export default function BudgetManager() {
                 }
                 placeholder="e.g., 5000"
                 InputProps={
-                  scopeOption(newBudget.scope).unit
+                  scope.unit
                     ? {
                         endAdornment: (
                           <InputAdornment position="end">
-                            {scopeOption(newBudget.scope).unit}
+                            {scope.unit}
                           </InputAdornment>
                         ),
                       }
@@ -738,8 +799,15 @@ export default function BudgetManager() {
                   Notify — email/Slack alert only
                 </MenuItem>
                 <MenuItem value="warn">Warn — alert + in-app banner</MenuItem>
-                <MenuItem value="pause">Pause — block further usage</MenuItem>
+                {(canPause(scope) || newBudget.action === "pause") && (
+                  <MenuItem value="pause">
+                    Pause — block further usage
+                  </MenuItem>
+                )}
               </Select>
+              {!canPause(scope) && (
+                <FormHelperText>{PAUSE_NOT_OFFERED}</FormHelperText>
+              )}
             </FormControl>
           </Stack>
         </DialogContent>
