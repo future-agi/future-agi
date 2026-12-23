@@ -15,6 +15,7 @@ import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
 import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import {
   badgeText,
+  keepConsoleInbox,
   readConsoleInbox,
   reportConsoleInbox,
   useConsoleInbox,
@@ -134,6 +135,8 @@ export default function ConsoleFrame({
     setFrameShown(connected);
   }, [connected, setFrameShown]);
   useEffect(() => () => setFrameShown(false), [setFrameShown]);
+  // The count in the tab's title holds for as long as the Console is open.
+  useEffect(() => (connected ? keepConsoleInbox() : undefined), [connected]);
 
   // The exchange refused a viewer or a member without a workspace seat:
   // swap out the frame so the iframe never sits on a generic "Future AGI is unavailable" error.
@@ -154,6 +157,9 @@ export default function ConsoleFrame({
     [mintAssertion],
   );
 
+  // Written at once (defer={false} below): Helmet's default waits for the next
+  // animation frame, and a browser draws none in a tab that is behind another
+  // one, which is where this count is read.
   const title =
     inbox > 0 ? `(${badgeText(inbox)}) ${CONSOLE_LABEL}` : CONSOLE_LABEL;
 
@@ -164,7 +170,7 @@ export default function ConsoleFrame({
         data-state="no-workspace"
         sx={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}
       >
-        <Helmet>
+        <Helmet defer={false}>
           <title>{title}</title>
         </Helmet>
         <ConsoleViewerPanel
@@ -194,7 +200,7 @@ export default function ConsoleFrame({
         minHeight: 0,
       }}
     >
-      <Helmet>
+      <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
       <EmbeddedSurface
