@@ -9274,6 +9274,7 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
         catalog: zod.boolean().optional(),
         credential_vault: zod.boolean().optional(),
         client_oauth: zod.boolean().optional(),
+        siem_export: zod.boolean().optional(),
       })
       .optional(),
   }),
@@ -174609,6 +174610,7 @@ export const TracerEvalTaskListEvalTasksQueryParams = zod.object({
     .min(1)
     .max(tracerEvalTaskListEvalTasksQueryPageSizeMax)
     .default(tracerEvalTaskListEvalTasksQueryPageSizeDefault),
+  source_type: zod.enum(["dataset"]).optional(),
 });
 
 export const tracerEvalTaskListEvalTasksResponseResultMetadataMinOne = 0;
@@ -207045,6 +207047,225 @@ export const TracerUserAlertsPreviewGraphResponse = zod.object({
     ),
 });
 
+/**
+ * Preview an unsaved definition over at most seven days / 168 intervals.
+ */
+
+export const tracerUserAlertsPreviewBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewBodyWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPreviewBodyDynatraceApiTokenMax = 255;
+
+export const tracerUserAlertsPreviewBodyMetricMax = 2556;
+
+export const tracerUserAlertsPreviewBodyThresholdMetricValueMax = 255;
+
+export const tracerUserAlertsPreviewBodyCriticalThresholdValueMin = 0;
+
+export const tracerUserAlertsPreviewBodyWarningThresholdValueMin = 0;
+
+export const tracerUserAlertsPreviewBodyAlertFrequencyMin = 5;
+export const tracerUserAlertsPreviewBodyAlertFrequencyMax = 2147483647;
+
+export const tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMin = 0;
+export const tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMax = 2147483647;
+
+export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMax = 2147483647;
+
+export const tracerUserAlertsPreviewBodyLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsPreviewBodyDynatraceEnvironmentUrlMax = 200;
+
+export const TracerUserAlertsPreviewBody = zod.object({
+  project: zod.guid(),
+  name: zod.string().min(1),
+  notification_emails: zod.array(zod.email().min(1)).optional(),
+  slack_webhook_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewBodyWebhookUrlMax)
+    .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyDynatraceApiTokenMax)
+    .optional(),
+  metric_type: zod.enum([
+    "count_of_errors",
+    "error_rates_for_function_calling",
+    "error_free_session_rates",
+    "service_provider_error_rates",
+    "llm_api_failure_rates",
+    "span_response_time",
+    "llm_response_time",
+    "token_usage",
+    "daily_tokens_spent",
+    "monthly_tokens_spent",
+    "daily_cost",
+    "evaluation_metrics",
+    "derived_metric",
+    "annotation_score",
+    "topic_measure",
+    "topic_volume",
+    "topic_new",
+  ]),
+  metric: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyMetricMax)
+    .optional()
+    .describe("Id of the evaluation template."),
+  alert_when: zod.enum(["point", "confident"]).optional(),
+  threshold_operator: zod.enum(["greater_than", "less_than"]),
+  threshold_type: zod
+    .enum(["static", "percentage_change", "anomaly_detection"])
+    .optional()
+    .describe(
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
+    ),
+  threshold_metric_value: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyThresholdMetricValueMax)
+    .optional()
+    .describe(
+      "For choice and pass/fail evals, the specific metric value to monitor.",
+    ),
+  critical_threshold_value: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyCriticalThresholdValueMin)
+    .optional(),
+  warning_threshold_value: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyWarningThresholdValueMin)
+    .optional(),
+  alert_frequency: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyAlertFrequencyMin)
+    .max(tracerUserAlertsPreviewBodyAlertFrequencyMax)
+    .optional()
+    .describe("Frequency of alert checks in minutes."),
+  auto_threshold_time_window: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMin)
+    .max(tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMax)
+    .optional()
+    .describe(
+      "For auto-thresholding. The time window in minutes to calculate the historical mean",
+    ),
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
+  slack_notes: zod.string().optional(),
+  dynatrace_environment_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewBodyDynatraceEnvironmentUrlMax)
+    .optional(),
+  is_mute: zod.boolean().optional(),
+  filters: zod.looseObject({}).optional(),
+  organization: zod.guid(),
+  workspace: zod.guid().optional(),
+  created_by: zod.guid().optional(),
+});
+
+export const tracerUserAlertsPreviewResponseResultFireCountMin = 0;
+
+export const tracerUserAlertsPreviewResponseResultBucketCountMin = 0;
+
+export const tracerUserAlertsPreviewResponseResultEvaluatedCountMin = 0;
+
+export const tracerUserAlertsPreviewResponseResultIntervalMinutesMin = 5;
+
+export const TracerUserAlertsPreviewResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    series: zod.array(
+      zod.object({
+        timestamp: zod.iso.datetime({ offset: true }),
+        end_timestamp: zod.iso.datetime({ offset: true }),
+        value: zod.number(),
+        critical_threshold: zod.number(),
+        warning_threshold: zod.number(),
+        status: zod.enum([
+          "healthy",
+          "warning",
+          "critical",
+          "insufficient_data",
+        ]),
+      }),
+    ),
+    fired_buckets: zod.array(
+      zod.object({
+        timestamp: zod.iso.datetime({ offset: true }),
+        end_timestamp: zod.iso.datetime({ offset: true }),
+        value: zod.number(),
+        critical_threshold: zod.number(),
+        warning_threshold: zod.number(),
+        status: zod.enum([
+          "healthy",
+          "warning",
+          "critical",
+          "insufficient_data",
+        ]),
+      }),
+    ),
+    fire_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewResponseResultFireCountMin),
+    bucket_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewResponseResultBucketCountMin),
+    evaluated_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewResponseResultEvaluatedCountMin),
+    window_start: zod.iso.datetime({ offset: true }),
+    window_end: zod.iso.datetime({ offset: true }),
+    window_limited: zod.boolean(),
+    interval_minutes: zod
+      .number()
+      .min(tracerUserAlertsPreviewResponseResultIntervalMinutesMin),
+    reason: zod
+      .enum(["anomaly_not_supported", "interval_exceeds_window"])
+      .optional(),
+  }),
+});
+
 export const TracerUserAlertsReadParams = zod.object({
   id: zod.string(),
 });
@@ -208084,6 +208305,228 @@ export const TracerUserAlertsGraphDataResponse = zod.object({
     .describe(
       "Static monitors return an array of graph points; percentage-change monitors return graph_data and alert_bar_data arrays.",
     ),
+});
+
+/**
+ * Preview unsaved edits without changing the saved monitor.
+ */
+export const TracerUserAlertsPreviewEditParams = zod.object({
+  id: zod.string(),
+});
+
+export const tracerUserAlertsPreviewEditBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewEditBodyWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewEditBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPreviewEditBodyDynatraceApiTokenMax = 255;
+
+export const tracerUserAlertsPreviewEditBodyMetricMax = 2556;
+
+export const tracerUserAlertsPreviewEditBodyThresholdMetricValueMax = 255;
+
+export const tracerUserAlertsPreviewEditBodyCriticalThresholdValueMin = 0;
+
+export const tracerUserAlertsPreviewEditBodyWarningThresholdValueMin = 0;
+
+export const tracerUserAlertsPreviewEditBodyAlertFrequencyMin = 5;
+export const tracerUserAlertsPreviewEditBodyAlertFrequencyMax = 2147483647;
+
+export const tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMin = 0;
+export const tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMax = 2147483647;
+
+export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMax = 2147483647;
+
+export const tracerUserAlertsPreviewEditBodyLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsPreviewEditBodyDynatraceEnvironmentUrlMax = 200;
+
+export const TracerUserAlertsPreviewEditBody = zod.object({
+  project: zod.guid(),
+  name: zod.string().min(1),
+  notification_emails: zod.array(zod.email().min(1)).optional(),
+  slack_webhook_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewEditBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewEditBodyWebhookUrlMax)
+    .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyDynatraceApiTokenMax)
+    .optional(),
+  metric_type: zod.enum([
+    "count_of_errors",
+    "error_rates_for_function_calling",
+    "error_free_session_rates",
+    "service_provider_error_rates",
+    "llm_api_failure_rates",
+    "span_response_time",
+    "llm_response_time",
+    "token_usage",
+    "daily_tokens_spent",
+    "monthly_tokens_spent",
+    "daily_cost",
+    "evaluation_metrics",
+    "derived_metric",
+    "annotation_score",
+    "topic_measure",
+    "topic_volume",
+    "topic_new",
+  ]),
+  metric: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyMetricMax)
+    .optional()
+    .describe("Id of the evaluation template."),
+  alert_when: zod.enum(["point", "confident"]).optional(),
+  threshold_operator: zod.enum(["greater_than", "less_than"]),
+  threshold_type: zod
+    .enum(["static", "percentage_change", "anomaly_detection"])
+    .optional()
+    .describe(
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
+    ),
+  threshold_metric_value: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyThresholdMetricValueMax)
+    .optional()
+    .describe(
+      "For choice and pass/fail evals, the specific metric value to monitor.",
+    ),
+  critical_threshold_value: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyCriticalThresholdValueMin)
+    .optional(),
+  warning_threshold_value: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyWarningThresholdValueMin)
+    .optional(),
+  alert_frequency: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyAlertFrequencyMin)
+    .max(tracerUserAlertsPreviewEditBodyAlertFrequencyMax)
+    .optional()
+    .describe("Frequency of alert checks in minutes."),
+  auto_threshold_time_window: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMin)
+    .max(tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMax)
+    .optional()
+    .describe(
+      "For auto-thresholding. The time window in minutes to calculate the historical mean",
+    ),
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
+  slack_notes: zod.string().optional(),
+  dynatrace_environment_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewEditBodyDynatraceEnvironmentUrlMax)
+    .optional(),
+  is_mute: zod.boolean().optional(),
+  filters: zod.looseObject({}).optional(),
+  organization: zod.guid(),
+  workspace: zod.guid().optional(),
+  created_by: zod.guid().optional(),
+});
+
+export const tracerUserAlertsPreviewEditResponseResultFireCountMin = 0;
+
+export const tracerUserAlertsPreviewEditResponseResultBucketCountMin = 0;
+
+export const tracerUserAlertsPreviewEditResponseResultEvaluatedCountMin = 0;
+
+export const tracerUserAlertsPreviewEditResponseResultIntervalMinutesMin = 5;
+
+export const TracerUserAlertsPreviewEditResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    series: zod.array(
+      zod.object({
+        timestamp: zod.iso.datetime({ offset: true }),
+        end_timestamp: zod.iso.datetime({ offset: true }),
+        value: zod.number(),
+        critical_threshold: zod.number(),
+        warning_threshold: zod.number(),
+        status: zod.enum([
+          "healthy",
+          "warning",
+          "critical",
+          "insufficient_data",
+        ]),
+      }),
+    ),
+    fired_buckets: zod.array(
+      zod.object({
+        timestamp: zod.iso.datetime({ offset: true }),
+        end_timestamp: zod.iso.datetime({ offset: true }),
+        value: zod.number(),
+        critical_threshold: zod.number(),
+        warning_threshold: zod.number(),
+        status: zod.enum([
+          "healthy",
+          "warning",
+          "critical",
+          "insufficient_data",
+        ]),
+      }),
+    ),
+    fire_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewEditResponseResultFireCountMin),
+    bucket_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewEditResponseResultBucketCountMin),
+    evaluated_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewEditResponseResultEvaluatedCountMin),
+    window_start: zod.iso.datetime({ offset: true }),
+    window_end: zod.iso.datetime({ offset: true }),
+    window_limited: zod.boolean(),
+    interval_minutes: zod
+      .number()
+      .min(tracerUserAlertsPreviewEditResponseResultIntervalMinutesMin),
+    reason: zod
+      .enum(["anomaly_not_supported", "interval_exceeds_window"])
+      .optional(),
+  }),
 });
 
 /**

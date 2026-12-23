@@ -83,7 +83,7 @@ func (h *Handlers) attachNativeEntry(ctx context.Context, rc *models.RequestCont
 		return nativeHooksUnavailable()
 	}
 	if ctx.Err() != nil { // out of time: the checks below could not read the body
-		return models.ErrRequestTimeout("request timed out before provider call")
+		return models.ErrEndedBeforeCall(ctx)
 	}
 	required, err := view.ComputerUseRequirement(ctx)
 	if err != nil {
