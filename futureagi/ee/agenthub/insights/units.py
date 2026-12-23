@@ -604,14 +604,17 @@ def _trace_usage(reader, project_id, roots, wanted: bool) -> dict:
 
 def _span_metrics(spans, used) -> dict:
     """A unit's numbers from its roots, and from ``used`` (its session's usage,
-    or each of its traces') what it cost: a model call reports that on its own
-    span as often as on the root."""
+    or each of its traces') what it cost and how many of its traces hold a
+    failed span: a model call reports what it used, and a tool that it failed,
+    on its own span as often as on the root."""
     latencies = [s.latency_ms for s in spans if s.latency_ms]
     known = bool(used) and all(part is not None for part in used)
     costs = [part.cost for part in used] if known else [None]
     return {
         "traces": len(spans),
-        "errors": sum(1 for s in spans if _is_error(s)),
+        "errors": sum(part.failed_traces for part in used)
+        if known
+        else sum(1 for s in spans if _is_error(s)),
         "latency_ms": statistics.median(latencies) if latencies else None,
         "cost": None if None in costs else round(sum(costs), 6),
         "tokens": sum(part.tokens for part in used) if known else None,
@@ -891,6 +894,7 @@ def load_users(
         active_days = {s.start_time.date() for s in spans}
         label = labels.get(end_user_id, "") or end_user_id
         first_input = _io(ordered[0][0])[0]
+        trace_ids = [str(span.trace_id) for span in spans]
         units[end_user_id] = UnitText(
             unit_id=end_user_id,
             content=_unread(activity) + content,
@@ -900,13 +904,13 @@ def load_users(
             time=spans[-1].start_time,
             source_created_at=_first_arrival(spans, arrivals, activity),
             metrics={
-                **_span_metrics(spans, [usage.get(str(s.trace_id)) for s in spans]),
+                **_span_metrics(spans, [usage.get(key) for key in trace_ids]),
                 "source_created_at": _first_arrival(
                     spans, arrivals, activity
                 ).isoformat()
                 if _first_arrival(spans, arrivals, activity)
                 else None,
-                "source_trace_ids": [str(span.trace_id) for span in spans],
+                "source_trace_ids": trace_ids,
                 "source_session_ids": list(
                     dict.fromkeys(
                         str(span.trace_session_id)

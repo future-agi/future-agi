@@ -482,20 +482,31 @@ def usage_for_units(
 
 def usage_metrics(usage) -> dict:
     """The part of a unit's numbers its usage gives, marked as read over all
-    of its spans. An unknown price is None, never a zero."""
+    of its spans. An unknown price is None, never a zero. Its errors are its
+    traces that hold a failed span: a tool that failed below a reply that did
+    not is an error on the way, and Error Feed holds it."""
     return {
         "cost_usd": None if usage.cost is None else round(usage.cost, 6),
         "tokens": usage.tokens,
+        "error_count": usage.failed_traces,
         USAGE_OF: ALL_SPANS,
     }
 
 
 def unit_metrics(spans: list, unit: str, usage=None) -> dict:
     """A unit's numbers: its times and turns from its roots, oldest first, its
-    cost and tokens from its ``usage`` (``usage_for_units``), unknown without
-    it."""
+    cost, tokens and errors from its ``usage`` (``usage_for_units``). Without
+    it the first two are unknown, and the errors are its roots'."""
     latencies = [s.latency_ms for s in spans if getattr(s, "latency_ms", None)]
-    used = {"cost_usd": None, "tokens": None} if usage is None else usage_metrics(usage)
+    used = (
+        {
+            "cost_usd": None,
+            "tokens": None,
+            "error_count": sum(1 for s in spans if _is_error(s)),
+        }
+        if usage is None
+        else usage_metrics(usage)
+    )
     first = spans[0].start_time
     ends = [s.end_time or s.start_time for s in spans]
     last_seen = max(ends) if ends else first
@@ -505,7 +516,6 @@ def unit_metrics(spans: list, unit: str, usage=None) -> dict:
     return {
         **used,
         "latency_ms": statistics.median(latencies) if latencies else None,
-        "error_count": sum(1 for s in spans if _is_error(s)),
         "traces": len(spans),
         "turns": 1 if unit == TRACES else len(spans),
         "duration_ms": max(0.0, duration) if duration is not None else None,

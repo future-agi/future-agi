@@ -64,7 +64,7 @@ from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import freshness, measures, pg_memory
 from tracer.services.topics.alerts import ALERT_ORDER
 from tracer.services.topics.alerts import status_of as alert_status
-from tracer.services.topics.measures import signal_q
+from tracer.services.topics.measures import error_q, signal_q
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
     reserved_value_key,
@@ -463,7 +463,7 @@ def _local_value(measure_id: str, qs):
     if measure_id in _OUTCOME_RATES:
         return _share(qs, Q(outcome__in=_OUTCOME_RATES[measure_id]))
     if measure_id == "error_share":
-        return _share(qs, Q(failure_present=True) | Q(metrics__error_count__gt=0))
+        return _share(qs, error_q(""))
     if measure_id.startswith("signal_"):
         return _share(qs, signal_q("", measure_id[len("signal_") :]))
     if measure_id in _FEELING_SHARES:
@@ -1112,7 +1112,6 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
             users=Count("user_id", distinct=True, filter=~Q(user_id="")),
             escalated=_count_if(Q(outcome="escalated")),
             model_read=_count_if(~Q(reading_mode="basic")),
-            erroring=_count_if(Q(failure_present=True) | Q(metrics__error_count__gt=0)),
             # Logged an error, as the Topics list counts it for its silent
             # failures (a shortfall the reading saw is not one).
             errored=_count_if(Q(metrics__error_count__gt=0)),
@@ -1155,7 +1154,6 @@ def _counted_summary(groups: list[dict], unit: str, users: int, measure_ids) -> 
         "n": "n",
         "escalated": "o_escalated",
         "model_read": "model_read",
-        "erroring": "erroring",
         "errored": "errored",
         **{f"signal_{key}": f"s_{key}" for key in SIGNAL_KEYS},
     }
@@ -2316,15 +2314,16 @@ def _page_chips(row: dict) -> list:
     return chips
 
 
-def _errors(ctx, silent: bool = False) -> int | None:
-    """How many of the topic's units logged an error (a failed step or an
-    error count), from the page's one pass: Close the loop's "N with
-    errors" line. On a silent failure only the units that logged one, the
-    count the silent rule reads (at most 2% of them), so the number agrees
-    with its "No errors" chip. None with no units."""
+def _errors(ctx) -> int | None:
+    """How many of the topic's units logged an error (a span that failed),
+    from the page's one pass: Close the loop's "N with errors" line, beside
+    Error Feed, which holds those. Never one the reading only judged to fall
+    short: nothing failed there, so Error Feed has nothing of it. The count the
+    silent rule reads, so the number agrees with its "No errors" chip. None
+    with no units."""
     if not ctx.n_now:
         return None
-    return int(ctx.summary_now["errored" if silent else "erroring"])
+    return int(ctx.summary_now["errored"])
 
 
 def _route(ctx, row: dict) -> dict | None:
@@ -3275,7 +3274,7 @@ def _detail_body(ctx) -> dict:
         goal_why=goal.get("goal_why"),
         count_goal=goal.get("count_goal"),
         measure_average=goal.get("measure_average"),
-        errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
+        errors=_safe("errors", None, _errors, ctx),
         route=route,
         metrics=late["metrics"],
         series=late["series"],
@@ -3318,7 +3317,7 @@ def _detail_head(ctx) -> dict:
     row["silent_failure"] = late["silent_failure"]
     row["chips"] = _page_chips(row)
     result.update(
-        errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
+        errors=_safe("errors", None, _errors, ctx),
         route=route,
         metrics=late["metrics"],
         signals=signals,

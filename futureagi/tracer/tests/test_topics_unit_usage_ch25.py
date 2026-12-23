@@ -229,6 +229,31 @@ def test_a_trace_costs_all_of_its_spans(store, reader):
     assert kept[trace_id]["tokens"] == 193
 
 
+def test_an_error_on_the_way_is_one_whichever_span_failed(store, reader, monkeypatch):
+    """A failed tool below a reply that did not fail is in Error Feed: its turn
+    counts once, however many of its spans the failure reached."""
+    units = pytest.importorskip("ee.agenthub.insights.units")
+    monkeypatch.setattr(units, "retained_spans", lambda project_id, spans: spans)
+    project, session = ids()
+    failed = {"status": "ERROR", "observation_type": "tool"}
+    trace_ids = seed(
+        store,
+        project,
+        session,
+        [
+            [root(), call(cost=0, **failed), call(2, cost=0, **failed)],
+            [root(status="ERROR"), call()],
+            [root(), call()],
+        ],
+    )
+    kept = unit_data.metrics_for_units(project, "sessions", [session], WINDOW)[session]
+    assert kept["error_count"] == 2 and kept["turns"] == 3
+    by_trace = unit_data.metrics_for_units(project, "traces", trace_ids, WINDOW)
+    assert [by_trace[t]["error_count"] for t in trace_ids] == [1, 1, 0]
+    found = units.load_units("sessions", project, [session], keep_empty=True)
+    assert found[session].metrics["errors"] == 2
+
+
 def test_only_the_newest_version_of_a_span_counts(store, reader):
     project, session = ids()
     (trace_id,) = seed(store, project, session, [[root(), call(), call(2)]])

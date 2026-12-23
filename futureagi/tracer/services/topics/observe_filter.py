@@ -307,9 +307,9 @@ def _narrowed(assignments, narrowing: dict):
     if narrowing.get("signal"):
         query &= signal_q("fact__", narrowing["signal"])
     if narrowing.get("errors"):
-        # The topic page's own rule for "N with errors" (a failed step or an
-        # error count), so the list holds as many as the line says.
-        query &= Q(fact__failure_present=True) | Q(fact__metrics__error_count__gt=0)
+        # The topic page's own rule for "N with errors" (a logged error, never a
+        # shortfall the reading saw), so the list holds as many as the line says.
+        query &= Q(fact__metrics__error_count__gt=0)
     assignments = assignments.filter(query)
     for index, (key, value) in enumerate((narrowing.get("attrs") or {}).items()):
         # The value as text, as Who is hit hardest groups it (a number or a

@@ -196,15 +196,22 @@ def test_no_count_goal_on_a_want_topic(observe_project, config):
 
 
 # ─── Errors ──────────────────────────────────────────────────────────────────
-def test_errors_count_units_with_a_failed_step_or_an_error_count(
-    observe_project, config
-):
+def test_errors_count_the_units_that_logged_one(observe_project, config):
+    """The line sits beside Error Feed: a unit the reading judged to fall short,
+    where nothing failed, is not one Error Feed has."""
     refunds = make_topic(observe_project, "Refund status")
     add_facts(observe_project, refunds, 5, failure_present=True)
+    add_facts(
+        observe_project,
+        refunds,
+        4,
+        failure_present=True,
+        metrics={"error_count": 0},
+    )
     add_facts(observe_project, refunds, 3, metrics={"error_count": 2})
     add_facts(observe_project, refunds, 12)
 
-    assert read(observe_project, refunds)["errors"] == 8
+    assert read(observe_project, refunds)["errors"] == 3
 
 
 def test_no_error_count_without_units(observe_project, config):
