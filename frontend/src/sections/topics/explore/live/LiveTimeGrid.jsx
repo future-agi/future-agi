@@ -10,6 +10,7 @@ import {
   expectedFor,
   useExpectedMarks,
 } from "src/sections/topics/why/releaseMarkers";
+import { FEW_ROWS } from "src/sections/topics/why/whyApi";
 import { settledDays, strongChange, worsened } from "./liveModel";
 
 // Live Topics' Over time view, as the design draws it: one small card per
@@ -167,9 +168,19 @@ function gridWindow(topics) {
 /**
  * A day's readout as the topic chart's hover words it: "Dec 11 · Prompt
  * v2.4" (the release only on its own day), the measure that day ("Resolution
- * rate 93%", or "no reading"), and the units that day ("1,770 sessions").
+ * rate 93%", "no reading", or too few for one), and the units that day
+ * ("1,770 sessions").
  */
-function dayReadout({ day, release, value, before, sessions, measure, units }) {
+function dayReadout({
+  day,
+  release,
+  value,
+  before,
+  thin,
+  sessions,
+  measure,
+  units,
+}) {
   const named = release?.expected
     ? `${release.name} (${EXPECTED_WORDS})`
     : release?.name;
@@ -179,7 +190,7 @@ function dayReadout({ day, release, value, before, sessions, measure, units }) {
   const label = measure?.label || "Measure";
   const reading = Number.isFinite(value)
     ? `${label} ${metric(value, measure?.unit)}`
-    : `${label}: no reading`;
+    : `${label}: ${thin ? "too few for a rate" : "no reading"}`;
   // A rate's change against the day before, in points; under half a point
   // it says nothing (charts.js:339).
   const change =
@@ -213,7 +224,15 @@ function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
   const line = new Map(
     (topic.measure_daily ?? []).map((p) => [p.date, p.value]),
   );
-  const values = days.map((day) => line.get(day));
+  // A rate's day of a few sessions reads near 0% or 100%: its bar says how
+  // many there were, and the line leaves it out, as the topic's own chart does.
+  const thin = days.map(
+    (day, i) =>
+      unit === "pct" &&
+      Number.isFinite(line.get(day)) &&
+      (bars[i].value || 0) < FEW_ROWS,
+  );
+  const values = days.map((day, i) => (thin[i] ? null : line.get(day)));
   const read = values.filter(Number.isFinite);
   if (days.length < 2) return null;
   const top = Math.max(1, ...bars.map((p) => p.value || 0));
@@ -238,6 +257,7 @@ function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
           release,
           value: values[hover],
           before: hover > 0 ? values[hover - 1] : null,
+          thin: thin[hover],
           sessions: bars[hover]?.value,
           measure,
           units,

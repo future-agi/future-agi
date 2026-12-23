@@ -257,6 +257,22 @@ describe("Over time's day readout", () => {
     );
   });
 
+  it("draws no rate for a day of a few sessions, and says so on hover", async () => {
+    const quiet = {
+      ...refund(null),
+      trend: DAYS.map((date, i) => ({ date, value: i === 13 ? 1 : 1700 })),
+      measure_daily: DAYS.map((date, i) => ({ date, value: i === 13 ? 0 : 1 })),
+    };
+    renderGrid([quiet]);
+    // Thirteen points: the day whose one session failed is not a fall to 0%.
+    const path = screen.getByTestId("time-card-line").getAttribute("d");
+    expect(path.match(/[ML]/g)).toHaveLength(13);
+    hoverDay(screen.getByTestId("time-card-chart"), 13);
+    const readout = await screen.findByTestId("time-card-readout");
+    expect(readout).toHaveTextContent("Resolution rate: too few for a rate");
+    expect(readout).toHaveTextContent("1 sessions");
+  });
+
   // QA: the cards ended on today's empty day ("Dec 20 · no reading").
   it("leaves out today while it holds nothing yet", () => {
     const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
