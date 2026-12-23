@@ -1539,9 +1539,11 @@ class CHSpanReader:
         ``project_id`` scopes to one tenant. ``project_ids`` restricts the
         read to a caller's projects. One of them is required
         (``UnscopedSpanReadError`` otherwise): a replay, re-import or shared
-        provider account writes the same span id into several projects. With
-        ``project_ids`` the most recently written live copy wins, the rule
-        the trace-detail read (``read_span_detail``) applies.
+        provider account writes the same span id into several projects. The
+        most recently written live copy wins, the rule the trace-detail read
+        (``read_span_detail``) applies. One project can hold two copies as
+        well: a span stored under two sort keys (another hour, type or
+        service) is not one row to the engine.
 
         Non-FINAL: a FINAL point-read merge-reads every active part covering
         the project's key range, so its cost tracks the partition's part count,
@@ -1553,8 +1555,6 @@ class CHSpanReader:
         _require_scope("get", project_id=project_id, project_ids=pids)
         where = ["id = %(span_id)s"]
         params: dict[str, Any] = {"span_id": span_id}
-        order_by = "LIMIT 1"
-        extra_inner: tuple[str, ...] = ()
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
@@ -1563,17 +1563,13 @@ class CHSpanReader:
             if not params["pids"]:
                 return None
             where.append("project_id IN %(pids)s")
-            extra_inner = ("_version AS _dedup_version",)
-            order_by = (
-                "ORDER BY _dedup_version DESC, project_id_str DESC,"
-                " trace_id DESC, start_time DESC LIMIT 1"
-            )
         rows = self._client.query(
             _dedup_sql(
                 " AND ".join(where),
-                order_by,
+                "ORDER BY _dedup_version DESC, project_id_str DESC,"
+                " trace_id DESC, start_time DESC LIMIT 1",
                 include_heavy=True,
-                extra_inner=extra_inner,
+                extra_inner=("_version AS _dedup_version",),
             ),
             parameters=params,
         ).result_rows
@@ -1724,6 +1720,8 @@ class CHSpanReader:
         the ``idx_trace_id`` bloom — off under FINAL on CH 25.3 by default,
         leaving a full merge that OOMs on a fat (voice) trace's spans. Re-enable
         skip indexes (``trace_id`` is a stable sorting-key column, so safe).
+
+        Each span is returned once per project (``_newest_copies``).
         """
         pids = _scope_project_ids(project_ids)
         _require_scope("list_by_trace", project_id=project_id, project_ids=pids)
@@ -1747,8 +1745,68 @@ class CHSpanReader:
             settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
         return self._hydrate_chspans(
-            [_row_to_chspan(r) for r in rows],
+            self._newest_copies(
+                [_row_to_chspan(r) for r in rows],
+                where,
+                params,
+                include_heavy=include_heavy,
+            ),
             scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+        )
+
+    def _newest_copies(
+        self,
+        spans: list[CHSpan],
+        where: list[str],
+        params: dict[str, Any],
+        *,
+        include_heavy: bool,
+    ) -> list[CHSpan]:
+        """``spans`` with each span id once per project, its newest live copy.
+
+        ``FINAL`` keeps one row per sort key, so a span stored under two keys
+        (another hour, type or service) comes back twice. Only then are the
+        repeated ids read again, by version, within the caller's own ``where``
+        and in the batches ``list_by_ids`` uses: a trace written under two
+        services repeats every id, and the ids are inlined into the statement.
+        A read with no repeated id sends nothing more.
+        """
+        seen: set[tuple[str, str]] = set()
+        repeated: set[tuple[str, str]] = set()
+        for span in spans:
+            key = (span.project_id, span.id)
+            (repeated if key in seen else seen).add(key)
+        if not repeated:
+            return spans
+        sql = _dedup_sql(
+            " AND ".join([*where, "id IN %(repeated_ids)s"]),
+            "ORDER BY _dedup_version DESC, start_time DESC"
+            " LIMIT 1 BY project_id_str, id",
+            include_heavy=include_heavy,
+            extra_inner=("_version AS _dedup_version",),
+        )
+        repeated_ids = sorted({span_id for _, span_id in repeated})
+        batch_size = (
+            _LIST_BY_IDS_HEAVY_BATCH_SIZE
+            if include_heavy
+            else _LIST_BY_IDS_LIGHT_BATCH_SIZE
+        )
+        newest: list[CHSpan] = []
+        for start in range(0, len(repeated_ids), batch_size):
+            rows = self._client.query(
+                sql,
+                parameters={
+                    **params,
+                    "repeated_ids": tuple(repeated_ids[start : start + batch_size]),
+                },
+            ).result_rows
+            newest.extend(_row_to_chspan(r) for r in rows)
+        return sorted(
+            [
+                *(s for s in spans if (s.project_id, s.id) not in repeated),
+                *(s for s in newest if (s.project_id, s.id) in repeated),
+            ],
+            key=lambda span: (span.start_time, span.id),
         )
 
     def recent_tool_spans(
@@ -2032,8 +2090,9 @@ class CHSpanReader:
     ) -> BoundedSpanList:
         """``list_by_trace`` capped at ``limit`` rows, for eval contexts.
 
-        Same rows, tenant scope and FINAL settings as ``list_by_trace``, with
-        the differences of ``list_by_session_bounded``: the heavy JSON columns
+        Same tenant scope and FINAL settings as ``list_by_trace``, and the same
+        rows except that a span stored under two sort keys comes back twice,
+        with the differences of ``list_by_session_bounded``: the heavy JSON columns
         come back as ''; ``io_max_chars`` cuts ``input`` / ``output`` in
         ClickHouse (and trajectory-stored rows after hydration); past
         ``limit`` the spans kept are tool spans first, then ERROR spans, then
@@ -3740,7 +3799,8 @@ class CHSpanReader:
         project_version_id: str | None = None,
         limit: int | None = None,
     ) -> list[str]:
-        """Live span ids of a project in (start_time, id) order. Reads no
+        """Live span ids of a project in (start_time, id) order, each once
+        (a span stored under two sort keys is two rows to ``FINAL``). Reads no
         content, so nothing is hydrated. ``observation_type`` and
         ``project_version_id`` narrow it as ``list_by_project`` does.
         ``limit`` returns at most that many ids, so a request-path caller can
@@ -3767,13 +3827,22 @@ class CHSpanReader:
         if limit is not None:
             limit_sql = " LIMIT %(lim)s"
             params["lim"] = int(limit)
-        rows = self._client.query(
+        sql = (
             "SELECT id FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            f"ORDER BY start_time, id{limit_sql}",
-            parameters=params,
-        ).result_rows
-        return [str(row[0]) for row in rows]
+            "ORDER BY start_time, id"
+        )
+        rows = self._client.query(f"{sql}{limit_sql}", parameters=params).result_rows
+        ids = list(dict.fromkeys(str(row[0]) for row in rows))
+        if limit is not None and len(ids) < len(rows) and len(rows) >= int(limit):
+            # A second copy took a place under the limit, so ids past it may
+            # be missing and an overflow would go unseen. LIMIT 1 BY sorts
+            # every matching row, so only this case sends it.
+            rows = self._client.query(
+                f"{sql} LIMIT 1 BY id{limit_sql}", parameters=params
+            ).result_rows
+            ids = [str(row[0]) for row in rows]
+        return ids
 
     def recent_root_trace_ids_by_project(
         self,
