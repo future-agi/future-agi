@@ -269,32 +269,61 @@ func TestFolderSpoolCountsABatchOnce(t *testing.T) {
 	}
 }
 
-// What came or went since the last Snapshot is in the next one.
-func TestFolderSpoolSnapshotFollowsTheSpool(t *testing.T) {
-	ctx := context.Background()
-	s, _ := openSpool(t, t.TempDir(), 1<<20)
-	first := batch(t, entry("org-a", "req-1", 1, time.Now()), entry("org-a", "req-2", 2, time.Now()))
-	spend := func() float64 { return total(spendOf(t, s, "daily"), "org-a") }
-	putBatch(t, s, first)
-	if got := spend(); got != 3 {
-		t.Fatalf("spend = %v, want 3", got)
+// What came or went since the last Snapshot is in the next one, and a batch
+// that was delivered in part leaves only the spend of the rest behind.
+func TestSnapshotFollowsTheSpool(t *testing.T) {
+	for name, open := range map[string]func(t *testing.T) Spool{
+		"folder": func(t *testing.T) Spool { s, _ := openSpool(t, t.TempDir(), 1<<20); return s },
+		"redis":  func(t *testing.T) Spool { s, _ := testStore(t, "daily", 1<<20); return s },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s := open(t)
+			spend := func() float64 { return total(spendOf(t, s, "daily"), "org-a") }
+			first := batch(t, entry("org-a", "req-1", 1, time.Now()), entry("org-a", "req-2", 2, time.Now()))
+			putBatch(t, s, first)
+			if got := spend(); got != 3 {
+				t.Fatalf("spend = %v, want 3", got)
+			}
+			putBatch(t, s, batch(t, entry("org-a", "req-3", 4, time.Now())))
+			if got := spend(); got != 7 {
+				t.Fatalf("spend with a second batch = %v, want 7", got)
+			}
+			l := lease(t, s)
+			first.Fill(testKey, first.Entries[1:], nil)
+			if err := l.Update(ctx, first); err != nil {
+				t.Fatal(err)
+			}
+			if got := spend(); got != 6 {
+				t.Fatalf("spend after a part was delivered = %v, want 6", got)
+			}
+			if err := l.Evict(ctx, first.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := spend(); got != 6 {
+				t.Fatalf("spend after the rest was dropped = %v, want 6 still", got)
+			}
+		})
 	}
-	putBatch(t, s, batch(t, entry("org-a", "req-3", 4, time.Now())))
-	if got := spend(); got != 7 {
-		t.Fatalf("spend with a second batch = %v, want 7", got)
+}
+
+func TestFolderSpoolDropsNothingWhenTheDiskTakesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to every folder")
 	}
-	first.Fill(testKey, first.Entries[1:], nil)
-	if err := lease(t, s).Update(ctx, first); err != nil {
+	path := t.TempDir()
+	s, _ := openSpool(t, path, 1<<20)
+	putBatch(t, s, batch(t, entry("org-a", "req-1", 1, time.Now())))
+	logs := filepath.Join(path, "logs")
+	if err := os.Chmod(logs, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if got := spend(); got != 6 {
-		t.Fatalf("spend after a part was delivered = %v, want 6", got)
+	t.Cleanup(func() { _ = os.Chmod(logs, 0o700) })
+	if evicted, _, err := s.Put(context.Background(), batch(t, entry("org-a", "req-2", 1, time.Now()))); evicted != 0 || err == nil {
+		t.Fatalf("dropped %d batches, %v", evicted, err)
 	}
-	if err := lease(t, s).Evict(ctx, first.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := spend(); got != 6 {
-		t.Fatalf("spend after the rest was dropped = %v, want 6 still", got)
+	if got := requestIDs(t, s); !reflect.DeepEqual(got, []string{"req-1"}) {
+		t.Fatalf("the spool holds %v, want the first batch", got)
 	}
 }
 

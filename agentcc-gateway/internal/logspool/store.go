@@ -202,12 +202,13 @@ if n == 0 then redis.call('SREM', KEYS[3], id) end
 return n
 `)
 
-// KEYS: b, bytes, lease. ARGV: id, token, batch.
+// KEYS: b, bytes, lease, s. ARGV: id, token, batch, meta.
 var updateScript = redis.NewScript(`
 if redis.call('GET', KEYS[3]) ~= ARGV[2] then return -1 end
 local old = redis.call('HGET', KEYS[1], ARGV[1])
 if not old then return 0 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+redis.call('HSET', KEYS[4], ARGV[1], ARGV[4])
 redis.call('INCRBY', KEYS[2], string.len(ARGV[3]) - string.len(old))
 return 1
 `)
@@ -350,17 +351,22 @@ func (l *redisLease) Drop(ctx context.Context, id string) error {
 	return err
 }
 
-// Update rewrites a batch (its attempts, resealed) under the lease.
+// Update rewrites a batch under the lease: its attempts, or what is left of it,
+// resealed. The spend that an eviction keeps is then that of what is left.
 func (l *redisLease) Update(ctx context.Context, b *Batch) error {
 	s := l.store
 	raw, err := json.Marshal(b)
 	if err != nil {
 		return err
 	}
+	m, err := json.Marshal(metaOf(s.period, b))
+	if err != nil {
+		return err
+	}
 	var n int
 	err = s.do(ctx, func(rdb redis.UniversalClient) error {
 		var err error
-		n, err = updateScript.Run(ctx, rdb, []string{s.bKey(), s.bytesKey(), s.leaseKey()}, b.ID, l.token, raw).Int()
+		n, err = updateScript.Run(ctx, rdb, []string{s.bKey(), s.bytesKey(), s.leaseKey(), s.sKey()}, b.ID, l.token, raw, m).Int()
 		return err
 	})
 	if err == nil && n < 0 {
