@@ -279,6 +279,15 @@ func noBudgetRoom(rc *models.RequestContext, err error) bool {
 	return false
 }
 
+// noRoomAs429 is err as the status lists that allow a model fallback judge it: a
+// run that no target had budget room for is the 429 it would end in.
+func noRoomAs429(rc *models.RequestContext, err error) error {
+	if noBudgetRoom(rc, err) {
+		return &models.APIError{Status: http.StatusTooManyRequests}
+	}
+	return err
+}
+
 // attemptRun is one attempt between beginAttempt and its finish.
 type attemptRun struct {
 	h          *Handlers

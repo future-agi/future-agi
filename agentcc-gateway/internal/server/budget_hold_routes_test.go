@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	_ "embed"
 	"fmt"
 	"net/http"
@@ -302,30 +303,101 @@ func TestFallbackModelIsCalledWhenNoTargetHasRoom(t *testing.T) {
 func TestCustomerKeysFallbackModelIsCalledWhenNoTargetHasRoom(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
-			srv, hosts, _ := newOrgPolicyFailoverGateway(t, customerFailoverRouting(tenant.RoutingConfig{}, 2),
-				[]orgPolicyTarget{{"allowed-a", http.StatusOK}, {"allowed-b", http.StatusOK}}, "allowed-fallback")
-			org := *srv.handlers.tenantStore.Get(orgPolicyOrg)
-			for id, own := range org.Providers {
-				switch id {
-				case "allowed-a", "allowed-b":
-					own.Models = []string{orgPolicyModel}
-				case "allowed-fallback":
-					own.Models = []string{"fallback-model"}
-				}
-			}
-			srv.handlers.tenantStore.Set(orgPolicyOrg, &org)
-			full := &models.APIError{Status: http.StatusTooManyRequests, Code: "budget_throttled", RetryAfterSec: 1}
-			srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), &refuseHolds{by: map[string]*models.APIError{"allowed-a": full, "allowed-b": full}})
-
-			w := orgPolicyPost(srv, orgPolicyCustomerKey, "/v1/chat/completions", fmt.Sprintf(failoverRoutes[0].body, orgPolicyModel, stream))
-			if w.Code != http.StatusOK || len(hosts["allowed-fallback"].calls()) != 1 {
-				t.Errorf("answer %s after %d calls to the fallback, want 200 after 1", failoverAnswer(w), len(hosts["allowed-fallback"].calls()))
-			}
-			if n := len(hosts["allowed-a"].calls()) + len(hosts["allowed-b"].calls()); n != 0 {
-				t.Errorf("the targets got %d calls, want none", n)
+			got, calls := noRoomFallbackAnswer(t, noRoomFallbackCall{key: orgPolicyCustomerKey, stream: stream, full: []string{"allowed-a", "allowed-b"}})
+			if !strings.HasPrefix(got, "200") || calls != "allowed-fallback" {
+				t.Errorf("answer %s after calls to %q, want 200 from the fallback alone", got, calls)
 			}
 		})
 	}
+}
+
+// What the caller or its org says of fallbacks decides here too, "no room"
+// being a 429. A fallback is for a run that sent nothing for want of room: not
+// after an error that allows none, nor after targets that a rule refuses.
+func TestNoBudgetRoomKeepsTheRulesOfTheModelFallback(t *testing.T) {
+	const customer, gateway = orgPolicyCustomerKey, orgPolicyKey
+	both := []string{"allowed-a", "allowed-b"}
+	on500 := &tenant.RoutingConfig{Failover: &tenant.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{500}}}
+	noChain := &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: map[string][]string{orgPolicyModel: {}}}
+	refuseBoth := &tenant.RoutingConfig{ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: both}}
+	for _, tc := range []struct {
+		name  string
+		keys  []string
+		call  noRoomFallbackCall
+		want  string
+		calls string
+	}{
+		{"the request turns fallback off", []string{customer, gateway}, noRoomFallbackCall{full: both, config: `{"fallback":{"enabled":false}}`}, "429 budget_throttled", ""},
+		{"the request's list has no 429", []string{customer, gateway}, noRoomFallbackCall{full: both, config: `{"fallback":{"on_status_codes":[500]}}`}, "429 budget_throttled", ""},
+		{"the request's list has 429", []string{customer, gateway}, noRoomFallbackCall{full: both, config: `{"fallback":{"on_status_codes":[429]}}`}, "200", "allowed-fallback"},
+		{"the org's chain for the model is empty", []string{customer, gateway}, noRoomFallbackCall{full: both, rules: noChain}, "429 budget_throttled", ""},
+		{"the org's list has no 429", []string{customer}, noRoomFallbackCall{full: both, rules: on500}, "429 budget_throttled", ""},
+		{"the other target answers an error that allows none", []string{customer}, noRoomFallbackCall{full: both[:1], statusB: http.StatusBadRequest}, "400", "allowed-b"},
+		{"a rule refuses the targets", []string{customer}, noRoomFallbackCall{rules: refuseBoth}, "403", ""},
+		{"no room at the fallback either", []string{customer, gateway}, noRoomFallbackCall{full: append(both, "allowed-fallback")}, "429 budget_throttled", ""},
+	} {
+		for _, key := range tc.keys {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%t", tc.name, key, stream), func(t *testing.T) {
+					tc.call.key, tc.call.stream = key, stream
+					got, calls := noRoomFallbackAnswer(t, tc.call)
+					if !strings.HasPrefix(got, tc.want) || calls != tc.calls {
+						t.Errorf("answer %s after calls to %q, want %s after calls to %q", got, calls, tc.want, tc.calls)
+					}
+				})
+			}
+		}
+	}
+}
+
+// noRoomFallbackCall is a chat call whose failover targets are allowed-a and
+// allowed-b, with a model fallback on allowed-fallback.
+type noRoomFallbackCall struct {
+	key     string
+	stream  bool
+	full    []string              // the providers the budget has no room for
+	statusB int                   // what allowed-b answers, 200 if unset
+	config  string                // the request's x-agentcc-config
+	rules   *tenant.RoutingConfig // the org's routing, with a failover of its own unless it has one
+}
+
+// noRoomFallbackAnswer sends c and returns its answer and the providers called.
+func noRoomFallbackAnswer(t *testing.T, c noRoomFallbackCall) (answer, calls string) {
+	t.Helper()
+	rules := tenant.RoutingConfig{}
+	if c.rules != nil {
+		rules = *c.rules
+	}
+	own := rules.Failover
+	routing := customerFailoverRouting(rules, 2)
+	if own != nil {
+		routing.Failover = own
+	}
+	srv, hosts, _ := newOrgPolicyFailoverGateway(t, routing, []orgPolicyTarget{{"allowed-a", http.StatusOK}, {"allowed-b", cmp.Or(c.statusB, http.StatusOK)}}, "allowed-fallback")
+	org := *srv.handlers.tenantStore.Get(orgPolicyOrg)
+	org.Providers["allowed-a"].Models = []string{orgPolicyModel}
+	org.Providers["allowed-b"].Models = []string{orgPolicyModel}
+	org.Providers["allowed-fallback"].Models = []string{"fallback-model"}
+	srv.handlers.tenantStore.Set(orgPolicyOrg, &org)
+	refuse := &refuseHolds{by: map[string]*models.APIError{}}
+	for _, id := range c.full {
+		refuse.by[id] = &models.APIError{Status: http.StatusTooManyRequests, Code: "budget_throttled", RetryAfterSec: 1}
+	}
+	srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), refuse)
+
+	headers := map[string]string{}
+	if c.config != "" {
+		headers["x-agentcc-config"] = c.config
+	}
+	w := objCall(t, srv, http.MethodPost, "/v1/chat/completions", c.key, fmt.Sprintf(failoverRoutes[0].body, orgPolicyModel, c.stream), headers)
+	var called []string
+	for id, host := range hosts {
+		if len(host.calls()) > 0 {
+			called = append(called, id)
+		}
+	}
+	slices.Sort(called)
+	return failoverAnswer(w), strings.Join(called, " ")
 }
 
 // noRoomAtTargets is a budget with room, beside the call that holdBeside
