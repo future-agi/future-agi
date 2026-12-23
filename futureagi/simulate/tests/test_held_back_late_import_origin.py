@@ -55,9 +55,7 @@ def _attach_scenario_member(
 
     scenario = HostedHarnessScenario.no_workspace_objects.create(
         job=environment,
-        organization=environment.organization,
         scenario_key=scenario_key,
-        name=scenario_key,
     )
     HostedHarnessScenario.no_workspace_objects.filter(pk=scenario.pk).update(
         created_at=created_at
@@ -67,7 +65,7 @@ def _attach_scenario_member(
         organization=environment.organization,
         status=VersionStatus.ACTIVE,
         origin=VersionOrigin.AUTHORING,
-        hash="h" * 64,
+        hash=f"{uuid4().hex}{uuid4().hex}",
         archive_object_key=f"suite-{uuid4().hex}.tar.gz",
         archive_sha256="a" * 64,
         archive_size=10,
@@ -76,6 +74,7 @@ def _attach_scenario_member(
         suite_version=suite_version,
         scenario=scenario,
         scenario_key=scenario_key,
+        number=1,
         content={"folder": f"scenarios/{scenario_key}"},
     )
     return scenario
@@ -272,6 +271,7 @@ def test_observe_post_stamp_session_on_old_project_stays_unread(
         organization=user.organization,
         workspace=workspace,
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     Project._base_manager.filter(pk=old_project.pk).update(
         created_at=stamp - timedelta(days=90)
@@ -334,6 +334,7 @@ def test_error_feed_group_uses_first_seen_when_earlier_than_created_at(
         organization=user.organization,
         workspace=workspace,
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
     )
     group = TraceErrorGroup.no_workspace_objects.create(
         project=project,
