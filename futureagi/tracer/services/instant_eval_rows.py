@@ -4,7 +4,8 @@ A run is asked about a view: its unit, its filters and its date window. The
 server resolves that population itself, with the same ClickHouse list builders
 as the view's grid, so a run is not limited to the ids a browser can collect.
 
-- ``count_population`` is the grid's own count query.
+- ``count_population`` is the grid's own count query, without the rows a
+  deletion has not merged out of ClickHouse yet.
 - ``pick_rows`` takes the next ``n`` rows of the view in ``cityHash64(row id)``
   order. That order is a uniform random sample, the same every time, and it
   extends: the next pick continues after the largest hash already read.
@@ -51,6 +52,20 @@ _BUILDER = {
     "traces": ("TRACE_LIST", "trace_id"),
     "spans": ("SPAN_LIST", "id"),
     "sessions": ("SESSION_LIST", "session_id"),
+}
+
+# What the count and the pick ask of a builder besides the view's filters: a
+# deleted row must not be read while ClickHouse still holds its older versions.
+# The session builder reads the newest versions already (``spans FINAL``).
+_COUNT_OPTIONS = {
+    "traces": {"exact": True, "exclude_deleted": True},
+    "spans": {"exclude_deleted": True},
+    "sessions": {},
+}
+_PICK_OPTIONS = {
+    "traces": {"exclude_deleted": True},
+    "spans": {"exclude_deleted": True},
+    "sessions": {},
 }
 
 # Set in the task's filters by the start endpoint: the task reads the rows its
@@ -233,9 +248,13 @@ def count_population(
     project_id: str, unit: str, filters: list[dict], *, search: str | None = None
 ) -> Population:
     """How many rows the view holds, from the grid's own count query (for
-    users, the Users list's: ``instant_eval_users``, with its search text).
-    Traces are counted exactly, from the root rows ``pick_rows`` reads: the
-    grid's quick total keeps counting a trace deleted since."""
+    users, the Users list's: ``instant_eval_users``, with its search text; it
+    keeps a count for ten minutes). A deleted trace, span or session is left
+    out at once, as ``pick_rows`` leaves it out, not when ClickHouse merges the
+    deletion; the grid's quick trace total keeps counting it. Until parts merge
+    the count can still be off for other rewrites: a live span written twice
+    counts twice, a filter can match the version a row had before, and a root
+    given a parent and then deleted still counts as a trace."""
     if unit == "users":
         from tracer.services.instant_eval_users import count_users
 
@@ -247,8 +266,7 @@ def count_population(
         # The grids build their page first; that binds the window the count
         # query reads.
         builder.build()
-        exact = {"exact": True} if row_type == "traces" else {}
-        sql, params = builder.build_count_query(**exact)
+        sql, params = builder.build_count_query(**_COUNT_OPTIONS[row_type])
     except PopulationUnavailable:
         raise
     except ValueError as exc:
@@ -271,7 +289,8 @@ def pick_rows(
     window: tuple[datetime | None, datetime | None] = (None, None),
     search: str | None = None,
 ) -> list[tuple[str, int]]:
-    """The next ``n`` rows of the view in hash order, as (row id, hash).
+    """The next ``n`` rows of the view in hash order, as (row id, hash). A
+    deleted row is left out, merged or not, as ``count_population`` does.
 
     Given ``extents``, the same statement also fills it with each row's
     ``Extent`` in the facet window of the run's ``window``, or None for a row
@@ -286,7 +305,7 @@ def pick_rows(
         return pick_users(project_id, filters, n=n, after=after, search=search)
     row_type = ROW_TYPE[unit]
     builder, id_col = _builder(project_id, row_type, filters)
-    inner, params = builder.build_id_query()
+    inner, params = builder.build_id_query(**_PICK_OPTIONS[row_type])
     params = dict(params)
     params["ie_n"] = int(n)
     where = ""

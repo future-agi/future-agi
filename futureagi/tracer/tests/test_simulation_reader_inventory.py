@@ -1487,6 +1487,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.query_builders.base": {
+        "undeleted_rows_sql": filed(
+            PROJECT_SET,
+            why=(
+                "deleted-span predicate of the trace and span list builders' count "
+                "and id statements, inside the project filter they pass in; it only "
+                "removes rows from those statements"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.query_builders.dashboard": {
         "DashboardQueryBuilder._annotation_presence_relation": _DASHBOARD_SOURCE,
         "DashboardQueryBuilder._build_annotation_companion_relation": filed(

@@ -103,6 +103,66 @@ def filtered_window_statement(
     return query, params
 
 
+# The sort key of ``spans`` without ``service_name``: the part of it that
+# ``proj_root_spans`` holds.
+_SPAN_IDENTITY = "project_id, observation_type, toStartOfHour(start_time), trace_id, id"
+
+
+def undeleted_rows_sql(table: str, project_sql: str, *, roots: bool) -> str:
+    """An ``AND`` for a live-rows scan of the ``start_date``/``end_date``
+    window: leave out the rows of a span whose newest version is deleted.
+
+    ``spans`` is a ReplacingMergeTree. Until its parts merge, a deleted span
+    still has the rows it had before, and ``is_deleted = 0`` alone brings them
+    back. Deleted spans are few, so the window's tombstones are looked up first
+    (a tombstone copies its span) and only the spans they name have their
+    versions compared, by the whole sort key. A span sent again after it was
+    deleted has a newer live version and stays. The key holds the hour of
+    ``start_time``, so both lookups reach an hour past the window.
+
+    The first test is a scalar, so that with no tombstone in the window
+    ClickHouse can fold the whole predicate to a constant and read no more
+    columns than without it. ``roots`` reads the tombstones of root spans only
+    (one given a parent before its deletion is not found), and keeps to columns
+    ``proj_root_spans`` holds, so a scan it serves can still use it. A root
+    scan counts traces, so a span that stays keeps every live row with its
+    newest start: one that has moved past the window's edge since is not read
+    at its old start. Otherwise a span keeps only its newest row, and counts
+    once.
+    """
+    window = """start_time >= %(start_date)s - INTERVAL 1 HOUR
+                AND start_time < %(end_date)s + INTERVAL 1 HOUR"""
+    root_only = (
+        "\n                AND (parent_span_id IS NULL OR parent_span_id = '')"
+        if roots
+        else ""
+    )
+    tombstones = f"""FROM {table}
+              WHERE {project_sql}
+                AND is_deleted = 1{root_only}
+                AND {window}"""
+    if roots:
+        row = f"{_SPAN_IDENTITY}, start_time"
+        newest = f"{_SPAN_IDENTITY}, argMax(start_time, _peerdb_version)"
+    else:
+        row = f"{_SPAN_IDENTITY}, service_name, _peerdb_version"
+        newest = f"{_SPAN_IDENTITY}, service_name, max(_peerdb_version)"
+    return f"""
+          AND (
+              (SELECT count() FROM (SELECT 1 {tombstones} LIMIT 1)) = 0
+              OR ({_SPAN_IDENTITY}) NOT IN (SELECT {_SPAN_IDENTITY} {tombstones})
+              OR ({row}) IN (
+                  SELECT {newest}
+                  FROM {table}
+                  WHERE {project_sql}
+                    AND {window}
+                    AND ({_SPAN_IDENTITY}) IN (SELECT {_SPAN_IDENTITY} {tombstones})
+                  GROUP BY {_SPAN_IDENTITY}, service_name
+                  HAVING argMax(is_deleted, _peerdb_version) = 0
+              )
+          )"""
+
+
 @dataclass(frozen=True)
 class BoundedDateTimeRange:
     """One finite base window plus conjunctive exclusions inside it."""

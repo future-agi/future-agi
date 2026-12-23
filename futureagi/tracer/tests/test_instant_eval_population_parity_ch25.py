@@ -17,8 +17,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.core.cache import cache
 
 from tracer.models.insights import InsightRun, InsightUnit
+from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
 from tracer.services.clickhouse.list_cursor import ListCursor
 from tracer.services.clickhouse.v2.dispatch import get_v2_class
@@ -334,6 +336,179 @@ def test_a_trace_deleted_since_it_was_counted_is_left_out(
         project_id, "traces", population.filters, n=100, after=None
     )
     assert len(picked) == 13 and trace_id not in dict(picked)
+
+
+@pytest.fixture
+def unmerged(seeded, ch_client):
+    """``seeded`` on a table whose parts don't merge from here on: every version
+    written after this stays a row of its own. Merges start again before
+    ``seeded`` cleans up, since they also run its mutations."""
+    ch_client.execute("SYSTEM STOP MERGES spans")
+    try:
+        yield seeded
+    finally:
+        ch_client.execute("SYSTEM START MERGES spans")
+
+
+# What a deletion copies of a span (it writes the whole row again).
+_COPIED = (
+    "project_id, observation_type, service_name, start_time, end_time, trace_id, id, "
+    "parent_span_id, name, trace_session_id, end_user_id, latency_ms, status, model, "
+    "cost, total_tokens, prompt_tokens, completion_tokens"
+)
+
+
+def _write_again(ch_client, project, trace_ids, *, deleted):
+    """A newer version of these traces' spans, in a part of its own: their
+    tombstones, or live again after them."""
+    ch_client.execute(
+        f"INSERT INTO spans ({_COPIED}, is_deleted, _version) "
+        f"SELECT {_COPIED}, {int(deleted)}, max(_version) + 1 FROM spans "
+        "WHERE project_id = %(project)s AND trace_id IN %(traces)s "
+        f"GROUP BY {_COPIED}",
+        {"project": project.id, "traces": trace_ids},
+    )
+
+
+def _root_traces(ch_client, project, user):
+    rows = ch_client.execute(
+        "SELECT DISTINCT trace_id FROM spans WHERE project_id = %(project)s "
+        "AND end_user_id = %(user)s AND parent_span_id = '' ORDER BY trace_id",
+        {"project": project.id, "user": uuid.UUID(user)},
+    )
+    return [row[0] for row in rows]
+
+
+def _counted_and_picked(project, unit, filters=(WINDOW,)):
+    """The count of a unit's view, once every way of picking it agrees."""
+    project_id, filters = str(project.id), list(filters)
+    if unit == "users":
+        # A user count is kept for ten minutes; read it again.
+        view = users_service._UsersView(project_id, filters, None)
+        cache.delete(view.cache_key())
+    population = users_service.count_view(project_id, unit, filters, finish=True)
+    picked = users_service.pick_view(
+        project_id, unit, population.filters, n=100, after=None
+    )
+    assert len(picked) == population.count
+    if unit != "users":
+        # A large run picks its rows and their extents in one statement.
+        extents = {}
+        assert picked == rows_service.pick_rows(
+            project_id,
+            unit,
+            population.filters,
+            n=100,
+            after=None,
+            extents=extents,
+            window=(population.date_from, population.date_to),
+        )
+        assert set(extents) == {rid for rid, _ in picked}
+    return population.count, {rid for rid, _ in picked}
+
+
+def test_deleted_rows_are_not_counted_or_picked_before_their_parts_merge(
+    unmerged, ch_client, observe_project
+):
+    def counts():
+        return {
+            unit: _counted_and_picked(observe_project, unit)[0]
+            for unit in ("traces", "spans", "sessions", "users")
+        }
+
+    # Nothing deleted: every row the lists hold.
+    assert counts() == {"traces": 13, "spans": 26, "sessions": 7, "users": 4}
+
+    # All of U2 (one trace) and U4 (three), and one trace of U1's six: that
+    # one's session keeps its other trace.
+    u1, resent, u4 = (
+        _root_traces(ch_client, observe_project, unmerged[name])
+        for name in ("U1", "U2", "U4")
+    )
+    assert (len(u1), len(resent), len(u4)) == (6, 1, 3)
+    gone = [u1[0], *resent, *u4]
+    _write_again(ch_client, observe_project, gone, deleted=True)
+    # The rows from before the deletion are still there and still say live.
+    assert ch_client.execute(
+        "SELECT count() FROM spans WHERE project_id = %(project)s "
+        "AND trace_id IN %(traces)s AND is_deleted = 0",
+        {"project": observe_project.id, "traces": gone},
+    ) == [(10,)]
+    assert counts() == {"traces": 8, "spans": 16, "sessions": 5, "users": 2}
+    _, traces = _counted_and_picked(observe_project, "traces")
+    assert not traces & set(gone)
+    # A filter reads the same rows: U2's trace was the one that errored.
+    for unit in ("traces", "spans"):
+        assert _counted_and_picked(observe_project, unit, [WINDOW, ERRORED])[0] == 0
+
+    # Sent again after it was deleted: a newer live version, counted once.
+    _write_again(ch_client, observe_project, resent, deleted=False)
+    assert counts() == {"traces": 9, "spans": 18, "sessions": 6, "users": 3}
+    _, traces = _counted_and_picked(observe_project, "traces")
+    assert traces & set(gone) == set(resent)
+
+
+def test_a_deletion_is_matched_to_its_span_by_the_whole_sort_key(
+    unmerged, ch_client, observe_project
+):
+    """The versions of a span share their hour, not their start, and one span
+    id can be stored under two keys."""
+
+    def write(trace_id, minute, *, deleted=0, version=1, service="svc", hour=1):
+        # One INSERT a row: a block is deduplicated on insert.
+        ch_client.execute(
+            "INSERT INTO spans (project_id, observation_type, service_name, "
+            "start_time, trace_id, id, name, is_deleted, _version) VALUES",
+            [
+                (
+                    observe_project.id,
+                    "agent",
+                    service,
+                    WINDOW_START + timedelta(hours=hour, minutes=minute),
+                    trace_id,
+                    f"{trace_id}-root",
+                    "agent",
+                    deleted,
+                    version,
+                )
+            ],
+        )
+
+    late, slid, moved, renamed, both = (str(uuid.uuid4()) for _ in range(5))
+    # Its start was corrected past the window's end, and then it was deleted.
+    write(late, 20)
+    write(late, 50, deleted=1, version=2)
+    # It is live, but moved past the window's end inside its hour, which
+    # retires the old start under the sort key it keeps.
+    write(slid, 20)
+    write(slid, 20, deleted=1, version=2)
+    write(slid, 50, version=3)
+    # Its root moved to another hour, which retires the old key.
+    write(moved, 5, hour=0)
+    write(moved, 5, hour=0, deleted=1, version=2)
+    write(moved, 10, version=3)
+    # Stored under two services, one of them retired.
+    write(renamed, 15)
+    write(renamed, 15, deleted=1, version=2)
+    write(renamed, 15, service="other")
+    # Stored under two services, both deleted.
+    for service in ("svc", "other"):
+        write(both, 15, service=service)
+        write(both, 15, service=service, deleted=1, version=2)
+
+    window = [_created("between", 0, 1.5)]
+    # The window also holds the seeded trace of hour 1 and its two spans.
+    count, traces = _counted_and_picked(observe_project, "traces", window)
+    assert count == 3 and {moved, renamed} < traces
+    count, spans = _counted_and_picked(observe_project, "spans", window)
+    assert count == 4
+    assert {f"{moved}-root", f"{renamed}-root"} < spans
+    # A window that reaches the new start holds the moved trace, once.
+    window = [_created("between", 0, 2)]
+    count, traces = _counted_and_picked(observe_project, "traces", window)
+    assert count == 4 and slid in traces and late not in traces
+    count, spans = _counted_and_picked(observe_project, "spans", window)
+    assert count == 5 and f"{slid}-root" in spans
 
 
 def test_users_decided_in_the_lists_statement_equal_its_page_total(

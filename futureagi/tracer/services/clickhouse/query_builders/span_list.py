@@ -33,6 +33,7 @@ from tracer.services.clickhouse.eval_logger_table import (
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     filtered_window_statement,
+    undeleted_rows_sql,
 )
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
@@ -2121,8 +2122,13 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         resolved_candidate_spans_table: str | None = None,
         observation_types: tuple[str, ...] = (),
         project_eval_config_ids: tuple[str, ...] | None = None,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered span ids only — same filter/time window as build(), no pivots.
+
+        ``exclude_deleted`` (Instant eval and Topics) also leaves out a span
+        whose deletion has not merged yet (``undeleted_rows_sql``). It reads
+        the ``start_time`` window, so it does not go with ``created_at_floor``.
 
         With ``limit=None`` (default) the full matching id set is returned
         unordered, which is what the eval resolver wants. Pass ``limit`` for a
@@ -2193,11 +2199,17 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             self.params["otypes"] = observation_types
             filter_fragment += " AND observation_type IN %(otypes)s"
 
+        undeleted = (
+            undeleted_rows_sql(self.TABLE, self.project_filter_sql(), roots=False)
+            if exclude_deleted
+            else ""
+        )
+
         query = f"""
         SELECT {id_columns}
         FROM {self.TABLE}
         {self.project_where()}
-          {time_where}{datetime_fragment}
+          {time_where}{datetime_fragment}{undeleted}
           {pv_fragment}
           {filter_fragment}
         {order_fragment}
@@ -2284,8 +2296,15 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         """
         return query, params
 
-    def build_count_query(self) -> tuple[str, dict[str, Any]]:
+    def build_count_query(
+        self, *, exclude_deleted: bool = False
+    ) -> tuple[str, dict[str, Any]]:
         """Build a count query for total matching spans.
+
+        ``exclude_deleted`` leaves out the spans whose deletion has not merged
+        yet, as ``build_id_query(exclude_deleted=True)`` does. While the window
+        holds a deleted span, it also reads the sort key and the version of
+        every span it counts.
 
         PERF: uses ``count()`` rather than ``uniqExact(id)``. ``uniqExact`` built
         an exact hash set of every matching span id (tens of millions of 16-char
@@ -2338,6 +2357,12 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             pv_fragment = "AND project_version_id = %(project_version_id)s"
             params["project_version_id"] = self.project_version_id
 
+        undeleted = (
+            undeleted_rows_sql(self.TABLE, self.project_filter_sql(), roots=False)
+            if exclude_deleted
+            else ""
+        )
+
         # P3b step1.5 id-remap resolution (DESIGN §3 / id_remap_sql): MUST mirror
         # `build()` exactly — resolve `end_user_id` new→old and count on the
         # resolved id, else a straddler's count splits from the list and
@@ -2355,7 +2380,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                     SELECT id, end_user_id
                     FROM {self.TABLE}
                     {self.project_where()}
-                      {self._NORMAL_TIME_WHERE}{datetime_fragment}
+                      {self._NORMAL_TIME_WHERE}{datetime_fragment}{undeleted}
                       {pv_fragment}
                       {filter_fragment}
                 ) AS rs
@@ -2369,7 +2394,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         SELECT count() AS total
         FROM {self.TABLE}
         {self.project_where()}
-          {self._NORMAL_TIME_WHERE}{datetime_outer_fragment}
+          {self._NORMAL_TIME_WHERE}{datetime_outer_fragment}{undeleted}
           {end_user_fragment}
           {pv_fragment}
           {filter_fragment}

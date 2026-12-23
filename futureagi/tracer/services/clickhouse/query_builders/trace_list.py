@@ -28,6 +28,7 @@ from tracer.services.clickhouse.eval_logger_table import (
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     filtered_window_statement,
+    undeleted_rows_sql,
 )
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
@@ -5468,10 +5469,15 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
         project_eval_config_ids: tuple[str, ...] | None = None,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered trace ids only — same root-span predicate/window as build(),
         no pagination/order. Lets the eval resolver select the same traces this
         list endpoint returns.
+
+        ``exclude_deleted`` (Instant eval and Topics) also leaves out a trace
+        whose deletion has not merged yet (``undeleted_rows_sql``). It reads
+        the ``start_time`` window, so it does not go with ``created_at_floor``.
 
         ``project_eval_config_ids`` (eval resolver only): when given, eval
         membership filters match only evals of these project eval configs, so
@@ -5554,12 +5560,18 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             search_fragment = "AND trace_name ILIKE %(search)s"
             self.params["search"] = f"%{self.search}%"
 
+        undeleted = (
+            undeleted_rows_sql(self.TABLE, self.project_filter_sql(), roots=True)
+            if exclude_deleted
+            else ""
+        )
+
         query = f"""
         SELECT trace_id
         FROM {self.TABLE}
         {self.project_where()}
           AND (parent_span_id IS NULL OR parent_span_id = '')
-          {time_where}{datetime_fragment}
+          {time_where}{datetime_fragment}{undeleted}
           {pv_fragment}
           {search_fragment}
           {filter_fragment}
@@ -5732,6 +5744,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         *,
         root_row_metrics: bool = False,
         exact: bool = False,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Build a query to count total matching traces (for pagination).
 
@@ -5739,7 +5752,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             root_row_metrics: Count the same latest root rows with the same
                 predicates as ``build(root_row_metrics=True)``.
             exact: Count distinct traces exactly (``uniqExact``) instead of
-                with the approximate ``uniq``.
+                with the approximate ``uniq``. On its own it still counts a
+                deleted trace until its parts merge.
+            exclude_deleted: Leave those traces out, as
+                ``build_id_query(exclude_deleted=True)`` does.
 
         Returns:
             A ``(query_string, params)`` tuple returning a single count.
@@ -5799,6 +5815,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         latest_fragment = (
             self._latest_physical_root_fragment() if root_row_metrics else ""
         )
+        if exclude_deleted:
+            latest_fragment += undeleted_rows_sql(
+                self.TABLE, self.project_filter_sql(), roots=True
+            )
 
         # Optional project_version_id filter
         pv_fragment = ""

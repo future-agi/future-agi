@@ -2962,6 +2962,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         *,
         root_row_metrics: bool = False,
         exact: bool = False,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Pagination count.
 
@@ -2975,10 +2976,11 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         raw path scales linearly with row count while the rollup stays
         O(hours × projects); the rollup is the only path that survives.
 
-        Slow path (with filters, or ``exact``): fall back to v1's uniq over
-        spans. The rollup can't answer filtered counts because it doesn't know
-        about attribute-level filter predicates, and it never gives back a root
-        deleted after it was counted, so it can't answer an exact count.
+        Slow path (with filters, ``exact`` or ``exclude_deleted``): fall back to
+        v1's uniq over spans. The rollup can't answer filtered counts because it
+        doesn't know about attribute-level filter predicates, and it never gives
+        back a root deleted after it was counted. The raw roots give one back
+        once its parts merge, or at once with ``exclude_deleted``.
         """
         # Fast-path: rollup-backed count is safe whenever the only filters
         # the caller supplied are time bounds (whole hours come from the
@@ -2993,6 +2995,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         )
         if (
             not exact
+            and not exclude_deleted
             and not non_time_filters
             and not excludes_time
             and not self.search
@@ -3028,6 +3031,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         return super().build_count_query(
             root_row_metrics=root_row_metrics,
             exact=exact,
+            exclude_deleted=exclude_deleted,
         )
 
 

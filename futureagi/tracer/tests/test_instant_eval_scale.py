@@ -1826,6 +1826,34 @@ def test_hash_sample_sql_orders_by_hash_and_continues_after_the_cursor(monkeypat
     assert seen["params"] == {"x": 1, "ie_n": 1000, "ie_after": 42}
 
 
+@pytest.mark.parametrize(
+    ("unit", "guard"),
+    [
+        # Looks the window's deleted spans up.
+        ("traces", "is_deleted = 1"),
+        ("spans", "is_deleted = 1"),
+        # Reads the newest version of every root.
+        ("sessions", "FROM spans FINAL"),
+    ],
+)
+def test_the_count_and_the_pick_leave_out_deleted_rows(monkeypatch, unit, guard):
+    seen = []
+    monkeypatch.setattr(rows_service, "_ch", lambda sql, params: seen.append(sql) or [])
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": ["2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z"],
+        },
+    }
+    project_id = "00000000-0000-4000-8000-000000000042"
+    population = rows_service.count_population(project_id, unit, [window])
+    rows_service.pick_rows(project_id, unit, population.filters, n=5, after=None)
+    assert len(seen) == 2
+    assert all(guard in sql for sql in seen)
+
+
 def test_excerpts_find_the_user_message_in_cut_off_chat_json():
     raw = '[{"role": "system", "content": "You are Harbor"}, {"role": "user", "content": "Where is order #4471?"}, {"role": "assistant", "content": "Let me ch'
     assert rows_service.excerpt_of(raw) == "Where is order #4471?"
