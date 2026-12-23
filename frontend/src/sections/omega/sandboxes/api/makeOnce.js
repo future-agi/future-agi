@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { OMEGA_STATE } from "../../shared/omegaStates";
 import { isSandboxMachineDown, sandboxErrorText } from "../lib/offerCopy";
+import { PLACE_CHANGED, requestPlace } from "../lib/requestPlace";
 import {
   isTransient,
   newIdempotencyKey,
@@ -143,6 +144,9 @@ export function useMakeOnce(
       // A connection that is back, or a laptop that wakes up, only later.
       if (request.failure && Date.now() - request.sentAt > SAME_REQUEST_MS)
         throw request.failure;
+      // Sent again from another workspace, it would make a second one there.
+      if (requestPlace() !== request.place)
+        throw request.failure ?? new Error(PLACE_CHANGED);
       try {
         return await run(api, input, { idempotencyKey });
       } catch (error) {
@@ -184,6 +188,7 @@ export function useMakeOnce(
       idempotencyKey,
       body,
       subject,
+      place: requestPlace(),
       // Still true when this press is turned back on the way.
       failure: again ? before.failure : null,
     };

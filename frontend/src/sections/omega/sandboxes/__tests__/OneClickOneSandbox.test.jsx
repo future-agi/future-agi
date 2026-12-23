@@ -2,9 +2,12 @@ import React, { useState } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
 import { OmegaError, OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
+import axios from "src/utils/axios";
 
 import { isUnanswered, maySendAgain } from "../api/makeOnce";
+import { createSandboxesApi } from "../api/sandboxesApi";
 import CreateSandboxDrawer from "../create/CreateSandboxDrawer";
 import DetailActions from "../detail/DetailActions";
 import SnapshotsTab from "../detail/SnapshotsTab";
@@ -486,6 +489,56 @@ describe("pressing a form's button again", () => {
     expect(error).toHaveTextContent("so the sandbox was not started.");
     expect(error).not.toHaveTextContent(/may have been made|longer than/);
     expect(made).toHaveLength(0);
+  });
+});
+
+describe("a create that was pressed in one workspace", () => {
+  const { common } = axios.defaults.headers;
+  beforeEach(() => {
+    common["X-Workspace-Id"] = "one";
+  });
+  afterEach(() => {
+    delete common["X-Workspace-Id"];
+  });
+
+  it("is not sent again once the tab is in another one", async () => {
+    const { call, made } = server(["lost"], copy);
+    const onCreated = vi.fn();
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={onCreated}
+      />,
+      { api: fakeApi({ create: call }) },
+    );
+    fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    common["X-Workspace-Id"] = "two";
+    await giveUp();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(made).toHaveLength(1);
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("is not sent there with a new sign-in key either", async () => {
+    const fetchImpl = vi.fn(async () => {
+      common["X-Workspace-Id"] = "two";
+      return new Response(JSON.stringify({ retryable: true }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const mintAssertion = vi.fn(async () => ({ token: "omega_delegate_x" }));
+    const api = createSandboxesApi(
+      createOmegaClient({ fetchImpl, mintAssertion }),
+    );
+    await expect(
+      api.create({ size: "small" }, { idempotencyKey: "one-press" }),
+    ).rejects.toThrow("You switched to another workspace");
+    expect(mintAssertion).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
 
