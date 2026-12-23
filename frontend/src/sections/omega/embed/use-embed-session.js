@@ -113,8 +113,9 @@ export function useEmbedSession({
   const checkingKey = useRef(false);
   // This attempt's bound for a key passed with no word from the child.
   const keyCheckLapsed = useRef(false);
-  // The child has said that it gave up. A key that was on its way then does not
-  // start its long wait again (keyCheckTimeoutMs), only the usual one.
+  // The child has said that it gave up. For one that asks again by itself
+  // (keyCheckTimeoutMs), a key still on its way then does not bring the long
+  // "checking" back: Reconnect stays until the child says "ready".
   const childGaveUp = useRef(false);
   // Cancels the running wait for a hello.
   const stopHelloWait = useRef(() => {});
@@ -181,14 +182,7 @@ export function useEmbedSession({
           checkingKey.current = false;
           step({ kind: GATE_EVENT.noVerdict });
         },
-        forKey
-          ? keyCheckBound({
-              noKeyTimeoutMs: bound,
-              keyCheckTimeoutMs: childGaveUp.current
-                ? undefined
-                : latest.current.keyCheckTimeoutMs,
-            })
-          : bound,
+        forKey ? keyCheckBound(latest.current) : bound,
       );
     },
     [step],
@@ -304,6 +298,8 @@ export function useEmbedSession({
               // Its bound already passed unanswered: another key is the same
               // unconfirmed attempt and must not bring "checking" back.
               if (keyCheckLapsed.current) break;
+              if (childGaveUp.current && latest.current.keyCheckTimeoutMs > 0)
+                break;
               step(event);
               // Only the child's gate can say the key works.
               awaitVerdict({ forKey: true });

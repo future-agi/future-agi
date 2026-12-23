@@ -6,11 +6,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  EMBED_STATUS,
-  HELLO_TIMEOUT_MS,
-  NO_KEY_GATE_TIMEOUT_MS,
-} from "src/sections/omega/embed";
+import { EMBED_STATUS, HELLO_TIMEOUT_MS } from "src/sections/omega/embed";
 
 import ConsoleFramePage from "../ConsoleFramePage";
 import {
@@ -363,7 +359,11 @@ describe("ConsoleFramePage while the Console's server is busy", () => {
     await say({ type: "embed.gate", state: "needs-key", doc: DOC });
     expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
     giveKey();
-    await pass(NO_KEY_GATE_TIMEOUT_MS + 100);
+    await pass(100);
+    expect(pageState()).toBe(EMBED_STATUS.needsKey);
     expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
+    // The Console may still say that this key works.
+    await say({ type: "embed.gate", state: "ready", doc: DOC });
+    expect(pageState()).toBe(EMBED_STATUS.connected);
   });
 });
