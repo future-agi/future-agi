@@ -147,6 +147,8 @@ class SavedChange(TypedDict):
     affects: list[str] | str
     graded: bool
     revalidate: list[str]
+    # The member keys `revalidate` named when the version was saved, kept because a key survives a rename.
+    revalidate_keys: NotRequired[list[str]]
 
 
 def saved_changes(documents: Any) -> list[SavedChange]:
@@ -165,21 +167,22 @@ def saved_changes(documents: Any) -> list[SavedChange]:
         ):
             continue
         affects = one.get("affects")
-        changes.append(
-            SavedChange(
-                id=str(one.get("id") or ""),
-                kind=str(one.get("kind") or ""),
-                key=str(one.get("key") or ""),
-                action=str(one.get("action") or ""),
-                summary=str(one.get("summary") or ""),
-                decision=one["decision"],
-                affects=affects
-                if isinstance(affects, str)
-                else [str(key) for key in affects or []],
-                graded=one.get("graded") is True,
-                revalidate=[str(key) for key in one.get("revalidate") or []],
-            )
+        change = SavedChange(
+            id=str(one.get("id") or ""),
+            kind=str(one.get("kind") or ""),
+            key=str(one.get("key") or ""),
+            action=str(one.get("action") or ""),
+            summary=str(one.get("summary") or ""),
+            decision=one["decision"],
+            affects=affects
+            if isinstance(affects, str)
+            else [str(key) for key in affects or []],
+            graded=one.get("graded") is True,
+            revalidate=[str(key) for key in one.get("revalidate") or []],
         )
+        if one.get("revalidate_keys"):
+            change["revalidate_keys"] = [str(key) for key in one["revalidate_keys"]]
+        changes.append(change)
     return changes
 
 

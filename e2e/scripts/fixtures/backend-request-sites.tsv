@@ -27,9 +27,15 @@ flows/annotations/queue-export.spec.ts	factory anonymous=browser	1	browser; not 
 flows/annotations/queue-export.spec.ts	factory secondContext=browser	1	browser; not an API context
 flows/annotations/queue-export.spec.ts	factory secondRequest=pwRequest	1	ApiClient
 flows/annotations/session-score-lifecycle.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext
+flows/auth/credentials-since-invite.spec.ts	binding actor,browser,request,probe	1	backendRequestContext
+flows/auth/credentials-since-invite.spec.ts	factory signedOut=browser	1	browser; not an API context
+flows/auth/credentials-since-invite.spec.ts	send request.get `${E2E.apiUrl}${CREDENTIALS_LIST}`	1	reviewed first-hop expression
 flows/auth/email-unsubscribe-guards.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post link	1	reviewed first-hop expression
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post valid	2	reviewed first-hop expression
+flows/auth/existing-user-invite-accept.spec.ts	binding browser,request	1	backendRequestContext
+flows/auth/existing-user-invite-accept.spec.ts	factory anonContext=browser	1	browser; not an API context
+flows/auth/existing-user-invite-accept.spec.ts	factory authContext=browser	1	browser; not an API context
 flows/auth/first-run-existing-account.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/google-signin.spec.ts	factory context=browser	1	browser; not an API context
 flows/auth/google-signin.spec.ts	factory req=pwRequest	1	ApiClient
@@ -100,6 +106,8 @@ flows/gateway/key-guardrail-policy.spec.ts	factory gateway=request	1	gateway →
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.get '/-/orgs/configs'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completions'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
+flows/gateway/key-expiry-edit.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-expiry-edit.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/key-secret-rotation.spec.ts	factory gateway=request	1	gateway → mock-LLM
 flows/gateway/key-secret-rotation.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient
@@ -125,6 +133,7 @@ flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
 flows/insights-hub/keep-answering-sessions.spec.ts	factory req=request	2	collector
 flows/insights-hub/new-report.spec.ts	factory req=request	1	collector
 flows/insights-hub/why-explain-number.spec.ts	factory req=request	1	collector
+flows/insights-hub/why-rescore.spec.ts	factory req=request	1	collector
 flows/journeys/onboarding-org-name-reload.spec.ts	binding page,request	1	backendRequestContext
 flows/journeys/onboarding-org-name-reload.spec.ts	send request.get `${E2E.apiUrl}/accounts/organizations/`	1	reviewed first-hop expression
 flows/knowledge-base/download-boundaries.spec.ts	binding scopeActors:scopes,scopeProbe,request	1	backendRequestContext
@@ -353,3 +362,4 @@ flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE_SESSION	1	bac
 flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE	1	backendRequestContext
 flows/simulate/rl-catalog-and-task-groups.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/simulate/rl-catalog-and-task-groups.spec.ts	send request.get TASK_GROUPS(releaseName	2	backendRequestContext
+flows/tasks/task-eval-version-badge.spec.ts	factory req=request	1	collector

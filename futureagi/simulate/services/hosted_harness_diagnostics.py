@@ -22,6 +22,7 @@ from minio.error import S3Error
 from simulate.models import HostedHarnessAttempt
 from simulate.services.hosted_sandbox.guest_files import read_file_head
 from simulate.services.private_key_redaction import redact_private_keys
+from tfc.logging import credential_scrub
 from tfc.utils.private_storage import get_private_object, put_private_object
 from tfc.utils.storage_client import get_storage_client
 
@@ -38,6 +39,14 @@ _AUTHORED_FILE_LIMIT_BYTES = 16 * 1024
 _AUTHORED_CONTRACT_LIMIT_BYTES = 64 * 1024
 _AUTHORED_FILES_LIMIT_BYTES = 1024 * 1024
 _MIN_SECRET_FRAGMENT_LENGTH = 8
+_HELD_VALUE_TOTAL_LIMIT = 4096
+_SCRUB_FAILED = credential_scrub.MARKER_FORMAT.format("scrub-failed")
+_EARLIER_CUT_NOTE = "[earlier output truncated]\n"
+_LATER_CUT_NOTE = "\n[later output truncated]"
+# How much a capture cut before its redaction keeps beyond its limit, at least.
+_CUT_MARGIN_CHARS = 64 * 1024
+# Room for one character of a secret in an escaped spelling, "\xf0\x9f\x98\x80".
+_ESCAPED_CHARACTER_CHARS = 16
 _REDACTION_CACHE_LIMIT = 128
 _redaction_cache: dict[str, tuple[str, ...]] = {}
 _redaction_cache_lock = Lock()
@@ -277,10 +286,49 @@ def _redact_private_keys(text: str) -> str:
     return "".join(parts)
 
 
+def _mask_held_values(text: str, held: tuple[str, ...]) -> str:
+    """Mask every held secret value across raw and encoded spellings.
+
+    Each value is searched for on its own: one search has a fixed step limit, which
+    a long log uses up when many values share it.
+    """
+    if not held:
+        return text
+    if len(text) > credential_scrub.DECODED_BODY_LIMIT:
+        raise ValueError("text budget")
+    spans: list[list[int]] = []
+    for value in held:
+        spans.extend(credential_scrub._known_spans(text, (value,)))
+    if not spans:
+        return text
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(end, merged[-1][1])
+        else:
+            merged.append([start, end])
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in merged:
+        pieces.append(text[cursor:start])
+        pieces.append("[REDACTED]")
+        cursor = end
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
 def _redact(text: str, secret_fragments: Iterable[str]) -> str:
     redacted = _normalize_log_text(text)
-    for secret in secret_fragments:
-        redacted = redacted.replace(secret, "[REDACTED]")
+    held = tuple(secret_fragments)
+    if held:
+        if len(held) > _HELD_VALUE_TOTAL_LIMIT:
+            return _SCRUB_FAILED
+        try:
+            redacted = _mask_held_values(redacted, held)
+        except Exception:  # noqa: BLE001 - unsafe diagnostics must never escape
+            return _SCRUB_FAILED
+        for secret in held:
+            redacted = redacted.replace(secret, "[REDACTED]")
     redacted = redact_private_keys(redacted)
     redacted = _URL_CREDENTIALS.sub(r"\1[REDACTED]\2", redacted)
     redacted = _BASIC_AUTH.sub(r"\1[REDACTED]", redacted)
@@ -304,9 +352,7 @@ def _tail_utf8(text: str, limit: int) -> str:
     encoded = text.encode("utf-8", errors="replace")
     if len(encoded) <= limit:
         return encoded.decode("utf-8")
-    return "[earlier output truncated]\n" + encoded[-limit:].decode(
-        "utf-8", errors="replace"
-    )
+    return _EARLIER_CUT_NOTE + encoded[-limit:].decode("utf-8", errors="replace")
 
 
 def _drop_cut_tokens(text: str) -> str:
@@ -331,9 +377,34 @@ def _head_utf8(text: str, limit: int) -> str:
     encoded = text.encode("utf-8", errors="replace")
     if len(encoded) <= limit:
         return encoded.decode("utf-8")
-    return (
-        encoded[:limit].decode("utf-8", errors="ignore") + "\n[later output truncated]"
-    )
+    return encoded[:limit].decode("utf-8", errors="ignore") + _LATER_CUT_NOTE
+
+
+def _redact_to_limit(
+    text: str, fragments: list[str], limit: int, *, keep_start: bool = False
+) -> str:
+    """Redact the part of a capture that is kept: its last ``limit`` bytes, or its
+    first ones with ``keep_start``.
+
+    Held values are only searched for in a bounded text, so a longer capture is cut
+    before it is redacted. A secret split by that cut matches nothing, so the cut
+    leaves a margin longer than any held value, dropped after the redaction.
+    """
+    shorten = _head_utf8 if keep_start else _tail_utf8
+    text = _normalize_log_text(text)
+    longest = max(map(len, fragments), default=0)
+    margin = max(_CUT_MARGIN_CHARS, _ESCAPED_CHARACTER_CHARS * longest)
+    size = limit + margin
+    if len(text) <= size:
+        return shorten(_redact(text, fragments), limit)
+    redacted = _redact(text[:size] if keep_start else text[-size:], fragments)
+    if redacted == _SCRUB_FAILED:
+        return redacted
+    if keep_start:
+        kept = shorten(redacted[:-margin], limit)
+        return kept.removesuffix(_LATER_CUT_NOTE) + _LATER_CUT_NOTE
+    kept = shorten(redacted[margin:], limit)
+    return _EARLIER_CUT_NOTE + kept.removeprefix(_EARLIER_CUT_NOTE)
 
 
 def _command_logs(sandbox: Any, session_id: str, command_id: str) -> str:
@@ -422,15 +493,15 @@ def poll_sandbox_diagnostics(
             errors.append(f"authored_files:{type(exc).__name__}")
 
     fragments = _secret_fragments(secret_values)
-    entrypoint_log = _tail_utf8(
-        _redact(entrypoint_log, fragments), _ENTRYPOINT_LOG_LIMIT_BYTES
+    entrypoint_log = _redact_to_limit(
+        entrypoint_log, fragments, _ENTRYPOINT_LOG_LIMIT_BYTES
     )
-    process_logs = _tail_utf8(
-        _redact(process_logs, fragments), _PROCESS_LOG_LIMIT_BYTES
-    )
-    authored_files = _head_utf8(
-        _redact(_drop_cut_tokens(authored_files), fragments),
+    process_logs = _redact_to_limit(process_logs, fragments, _PROCESS_LOG_LIMIT_BYTES)
+    authored_files = _redact_to_limit(
+        _drop_cut_tokens(authored_files),
+        fragments,
         _AUTHORED_FILES_LIMIT_BYTES,
+        keep_start=True,
     )
     capture = SandboxDiagnostics(
         entrypoint_log=entrypoint_log,
@@ -685,11 +756,11 @@ def persist_ephemeral_diagnostics(
     if not _SCOPE_SEGMENT.match(clean_scope):
         raise ValueError(f"Unsupported diagnostics scope: {scope!r}")
     fragments = _secret_fragments(secret_values)
-    redacted_entrypoint = _tail_utf8(
-        _redact(entrypoint_log, fragments), _EPHEMERAL_LOG_LIMIT_BYTES
+    redacted_entrypoint = _redact_to_limit(
+        entrypoint_log, fragments, _EPHEMERAL_LOG_LIMIT_BYTES
     )
     redacted_process = (
-        _tail_utf8(_redact(process_logs, fragments), _EPHEMERAL_LOG_LIMIT_BYTES)
+        _redact_to_limit(process_logs, fragments, _EPHEMERAL_LOG_LIMIT_BYTES)
         if process_logs
         else ""
     )

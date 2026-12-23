@@ -28,7 +28,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from temporalio.exceptions import TemporalError
 
+from accounts.permissions import RefusesMcpKey
 from agentic_eval.core.utils.functions import normalize_val
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -169,7 +171,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
 )
 from model_hub.utils.utils import get_diff
-from model_hub.utils.workspace_scope import request_workspace
+from model_hub.utils.workspace_scope import request_organization, request_workspace
 from model_hub.views.experiment_runner import ExperimentRunner
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required
@@ -390,12 +392,34 @@ def _request_workspace_filter(request, field_name="dataset__workspace"):
     return Q(**{field_name: workspace})
 
 
+_ORG_UNSET = object()
+
+
+def _request_organization(request):
+    organization = request_organization(request)
+    if organization is not None:
+        return organization
+    if getattr(request, "organization", _ORG_UNSET) is not _ORG_UNSET:
+        return None
+    raw_req = getattr(request, "_request", request)
+    for target in (request, raw_req):
+        scope = getattr(target, "_authenticated_request_scope", _ORG_UNSET)
+        if scope is not _ORG_UNSET:
+            return None
+    force_user = getattr(raw_req, "_force_auth_user", None)
+    if force_user is not None and getattr(force_user, "is_authenticated", False):
+        from accounts.authentication import APIKeyAuthentication
+
+        return APIKeyAuthentication()._resolve_organization(request, force_user)
+    return None
+
+
 def _scoped_experiment_queryset(request, organization=None, *, listed_only=False):
     """The caller's experiments. ``listed_only`` is for list reads: it drops the
     hidden one-row hosts of quick tests, which detail reads must still find."""
-    organization = organization or getattr(request, "organization", None)
+    organization = organization or _request_organization(request)
     if organization is None:
-        organization = request.user.organization
+        return ExperimentsTable.objects.none()
     queryset = ExperimentsTable.objects.filter(
         _request_workspace_filter(request),
         dataset__in=_scoped_dataset_queryset(request, organization),
@@ -451,9 +475,9 @@ def _scoped_prompt_version_queryset(organization, *, request=None, workspace=Non
 
 
 def _scoped_dataset_queryset(request, organization=None):
-    organization = organization or getattr(request, "organization", None)
+    organization = organization or _request_organization(request)
     if organization is None:
-        organization = request.user.organization
+        return Dataset.objects.none()
     from model_hub.services.dataset_permissions import visible_datasets
 
     return visible_datasets(
@@ -491,9 +515,9 @@ def _scoped_eval_metric_queryset(request, dataset, organization=None):
     they are never part of this set; ``_validate_legacy_experiment_payload``
     refuses them by name before it uses this queryset.
     """
-    organization = organization or getattr(request, "organization", None)
+    organization = organization or _request_organization(request)
     if organization is None:
-        organization = request.user.organization
+        return UserEvalMetric.objects.none()
     return exclude_external(
         UserEvalMetric.objects.filter(
             _request_workspace_filter(request, "workspace"),
@@ -521,9 +545,7 @@ def _scoped_prompt_versions(request):
     workspace (including legacy workspace-less templates in the same org)."""
     from tfc.utils.tenant_scope import workspace_scope_q
 
-    organization = getattr(request, "organization", None) or getattr(
-        getattr(request, "user", None), "organization", None
-    )
+    organization = _request_organization(request)
     if organization is None:
         return PromptVersion.objects.none()
     workspace = request_workspace(request)
@@ -647,9 +669,7 @@ def _readable_eval_template_filter(
             f"{field_prefix}workspace__isnull": True,
         }
     )
-    organization = organization or getattr(request, "organization", None)
-    if organization is None:
-        organization = getattr(request.user, "organization", None)
+    organization = organization or _request_organization(request)
     if organization is None:
         return built_in_filter
     return built_in_filter | (
@@ -1033,9 +1053,7 @@ class ExperimentsTableView(APIView):
     )
     def get(self, request):
         experiment_id = request.query_params.get("experiment_id")
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         try:
             experiment = (
                 _scoped_experiment_queryset(request, organization)
@@ -1719,9 +1737,7 @@ class DatasetExperimentsView(APIView):
             eval_metric_map: dict[str, UserEvalMetric] = {
                 str(m.id): m for m in eval_metrics_qs
             }
-            req_org = getattr(request, "organization", None) or getattr(
-                request.user, "organization", None
-            )
+            req_org = _request_organization(request)
             has_global_access = bool(
                 req_org is not None
                 and hasattr(request.user, "has_global_workspace_access")
@@ -2309,9 +2325,7 @@ class GetRowDiffView(APIView):
                 str(column_id) for column_id in data["compare_column_ids"]
             ]
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .select_related("dataset")
@@ -2452,9 +2466,7 @@ class GetRowDiffV2View(APIView):
                 str(column_id) for column_id in data["compare_column_ids"]
             ]
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .select_related("column", "dataset", "snapshot_dataset")
@@ -2606,9 +2618,7 @@ class ExperimentStatsView(APIView):
         responses={200: ExperimentStatsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def get(self, request, experiment_id):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         try:
             experiment = (
                 _scoped_experiment_queryset(request, organization)
@@ -3421,9 +3431,7 @@ class ExperimentEvaluationStatsView(APIView):
     )
     def get(self, request, experiment_id, evaluation_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .prefetch_related(
@@ -3729,9 +3737,7 @@ class ExperimentDatasetComparisonView(APIView):
                 request.validated_data.get("weights", {})
             )
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .prefetch_related(
@@ -3971,9 +3977,7 @@ class ExperimentDatasetComparisonV2View(APIView):
                 request.validated_data.get("weights", {})
             )
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .prefetch_related(
@@ -4083,9 +4087,7 @@ class RunAdditionalEvaluationsView(APIView):
         }
         """
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .select_related("dataset")
@@ -4206,9 +4208,7 @@ class AddExperimentEvalView(APIView):
     )
     def post(self, request, experiment_id, *args, **kwargs):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             validated_data = request.validated_data
             save_as_template = validated_data.get("save_as_template", False)
             run = validated_data.get("run", False)
@@ -4521,9 +4521,7 @@ class ExperimentComparisonDetailsView(APIView):
     )
     def get(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiments = _scoped_experiment_queryset(request, organization)
             if not experiments.filter(id=experiment_id).exists():
                 return self._gm.not_found("Experiment not found")
@@ -4605,9 +4603,7 @@ class ExperimentDeleteView(APIView):
                 return self._gm.bad_request(get_error_message("MISSING_EXP_IDS"))
 
             # Bulk update experiments to mark them as deleted
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiments = _scoped_experiment_queryset(request, organization).filter(
                 id__in=experiment_ids
             )
@@ -4648,9 +4644,7 @@ class ExperimentRerunView(APIView):
             ]
             use_temporal = data.get("use_temporal", True)
             max_concurrent_rows = data.get("max_concurrent_rows", 10)
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiments = list(
                 _scoped_experiment_queryset(request, organization).filter(
                     id__in=experiment_ids
@@ -4740,7 +4734,8 @@ class ExperimentRerunView(APIView):
 
 class DownloadExperimentsView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    # A file response of the experiment's dataset cells and outputs.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @swagger_auto_schema(
@@ -4988,7 +4983,7 @@ class DownloadExperimentsView(APIView):
                                 if total_cost is not None:
                                     costs[idx] = total_cost
                                     has_cost = True
-                                elif cost.get("pricing_source") == "unknown":
+                                elif cost_is_unknown(cost):
                                     costs[idx] = "Price unknown"
                                     has_cost = True
                             else:
@@ -5133,9 +5128,7 @@ class ExperimentsTableV2View(APIView):
         )
 
         data = request.validated_data
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         try:
             execution_key = validate_execution_key(
                 request.headers.get("Idempotency-Key")
@@ -5765,9 +5758,7 @@ class ExperimentsTableV2View(APIView):
 
     @submit_transaction
     def _put_http_transaction(self, request, experiment_id):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         try:
             experiment = _lock_http_experiment(request, experiment_id, organization)
         except (Dataset.DoesNotExist, ExperimentsTable.DoesNotExist):
@@ -5787,9 +5778,7 @@ class ExperimentsTableV2View(APIView):
         )
 
         data = request.validated_data
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
             return Response(
@@ -5927,9 +5916,7 @@ class ExperimentsTableV2View(APIView):
         - If FE sends unchanged data, diffs return empty → no re-run
         """
         data = request.validated_data
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
 
         try:
             experiments = _scoped_experiment_queryset(request, organization)
@@ -8065,9 +8052,7 @@ class ExperimentJsonSchemaView(APIView):
         try:
             from model_hub.views.develop_dataset import get_json_column_schemas
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .select_related("dataset", "snapshot_dataset")
@@ -8109,9 +8094,7 @@ class ExperimentDerivedVariablesView(APIView):
                 get_dataset_derived_variables,
             )
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .select_related("dataset", "snapshot_dataset")
@@ -8149,9 +8132,7 @@ class ExperimentDeleteV2View(APIView):
             if not experiment_ids:
                 return self._gm.bad_request(get_error_message("MISSING_EXP_IDS"))
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiments = _scoped_experiment_queryset(request, organization).filter(
                 id__in=experiment_ids,
             )
@@ -8231,9 +8212,7 @@ class ExperimentRerunV2View(APIView):
             max_concurrent_rows = (
                 explicit_concurrency if explicit_concurrency is not None else 10
             )
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
             experiments = _scoped_experiment_queryset(request, organization).filter(
                 id__in=experiment_ids,
@@ -8354,9 +8333,7 @@ class ExperimentRerunV2View(APIView):
                 },
                 status=503,
             )
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
             return Response(
@@ -8656,9 +8633,7 @@ class ExperimentRerunCellsV2View(APIView):
     )
     def post(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
             experiment = (
                 _scoped_experiment_queryset(request, organization)
                 .filter(id=experiment_id)
@@ -9485,9 +9460,7 @@ class ExperimentRerunCellsV2View(APIView):
                 },
                 status=503,
             )
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
             return Response(
@@ -9990,9 +9963,9 @@ class ExperimentNameSuggestionView(APIView):
     )
     def get(self, request, dataset_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             dataset = Dataset.objects.filter(
                 id=dataset_id,
                 organization=organization,
@@ -10055,9 +10028,9 @@ class ExperimentNameValidationView(APIView):
         }
     )
     def get(self, request):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = _request_organization(request)
+        if organization is None:
+            return self._gm.forbidden_response("Organization context is required.")
         dataset_id = request.query_params.get("dataset_id")
         name = request.query_params.get("name", "").strip()
 

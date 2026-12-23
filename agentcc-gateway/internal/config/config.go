@@ -868,6 +868,19 @@ type ModelDatabaseConfig struct {
 	Overrides             map[string]ModelOverrideConfig `yaml:"overrides" json:"overrides"`
 	CatalogueURL          string                         `yaml:"catalogue_url" json:"catalogue_url"`
 	CatalogueSyncInterval time.Duration                  `yaml:"catalogue_sync_interval" json:"catalogue_sync_interval"`
+	// FallbackCatalogueURL is a second price list, fetched on the same
+	// interval and read only for a BYOK call the first has no price for.
+	// Empty (the default) is off. Read it through FallbackURL.
+	FallbackCatalogueURL string `yaml:"fallback_catalogue_url" json:"fallback_catalogue_url"`
+}
+
+// FallbackURL is the fallback catalogue to fetch, or "" for none: a URL equal
+// to catalogue_url would fetch the same prices twice.
+func (c *ModelDatabaseConfig) FallbackURL() string {
+	if c.FallbackCatalogueURL == c.CatalogueURL {
+		return ""
+	}
+	return c.FallbackCatalogueURL
 }
 
 // IsValidationEnabled returns whether model validation is enabled (default true).
@@ -1408,7 +1421,8 @@ type ComplexityTierConfig struct {
 	Provider string `yaml:"provider" json:"provider"`
 }
 
-// FastestConfig controls fastest-response (race) mode.
+// FastestConfig is the settings of fastest-response (race) mode, which is
+// accepted and does not run.
 type FastestConfig struct {
 	MaxConcurrent     int           `yaml:"max_concurrent" json:"max_concurrent"`
 	CancelDelay       time.Duration `yaml:"cancel_delay" json:"cancel_delay"`
@@ -3409,11 +3423,28 @@ func (c *Config) validateShippedShellRefusals() error {
 		return fmt.Errorf("routing.scheduled.enabled must be false: scheduled jobs are not org-scoped, not billed and not attributed in this build")
 	}
 	for i, rule := range c.Guardrails.Rules {
+		if math.IsNaN(rule.Threshold) || math.IsInf(rule.Threshold, 0) || rule.Threshold < 0 || rule.Threshold > 1 {
+			return fmt.Errorf("guardrails.rules[%d] %q: threshold must be finite and in [0, 1]", i, rule.Name)
+		}
 		if err := validateFutureAGIAuth(rule.Config); err != nil {
 			return fmt.Errorf("guardrails.rules[%d] %q: %w", i, rule.Name, err)
 		}
 		if field := missingFutureAGIField(rule.Config); field != "" {
 			return fmt.Errorf("guardrails.rules[%d] %q (provider futureagi) is missing %s; a ${VAR} that is not set counts as missing", i, rule.Name, field)
+		}
+	}
+	for i, k := range c.Auth.Keys {
+		if k.Guardrails == nil {
+			continue
+		}
+		for j, ov := range k.Guardrails.Overrides {
+			if ov.Threshold == nil {
+				continue
+			}
+			t := *ov.Threshold
+			if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 1 {
+				return fmt.Errorf("auth.keys[%d].guardrails.overrides[%d] %q: threshold must be finite and in [0, 1]", i, j, ov.Name)
+			}
 		}
 	}
 	return nil

@@ -276,10 +276,10 @@ func (of *orgFailover) target(h *Handlers, targetID, model string) (providers.Pr
 
 // record records an attempt on targetID that started at started and ended
 // with err, for the org's least-latency and adaptive strategies: a served
-// attempt's latency and success, or a failure. An attempt the client
-// cancelled (ctx) records nothing.
+// attempt's latency and success, or a failure. An attempt its caller ended
+// (ctx) records nothing.
 func (of *orgFailover) record(ctx context.Context, targetID string, started time.Time, err error) {
-	if clientCancelled(ctx) {
+	if models.CallEndedByCaller(ctx, err) {
 		return
 	}
 	if err != nil {

@@ -46,9 +46,17 @@ vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: () => ({ data: undefined }),
 }));
 
+let mockViewDetail = {};
 vi.mock("src/api/project/saved-views", () => ({
+  useGetWorkspaceSavedViews: () => ({ data: undefined }),
+  useRefreshSavedViews: () => vi.fn(),
+  classifySavedViewError: () => ({ kind: "unavailable_record" }),
+  resolveExpectedRevision: vi.fn(),
   SAVED_VIEWS_KEY: "saved-views",
   useGetSavedViews: () => ({ data: undefined }),
+  useGetSavedView: () => mockViewDetail,
+  savedViewsKey: (projectId) => ["saved-views", projectId],
+  removeSavedViewFromCache: vi.fn(),
 }));
 
 vi.mock("../ReplayDrawer/ReplayDrawer", () => ({
@@ -104,16 +112,17 @@ const renderObservePage = () => {
   );
 };
 
-const renderObservePageWithTab = (TabComponent) => {
+const renderObservePageWithTab = (
+  TabComponent,
+  entry = "/dashboard/observe/proj-1/llm-tracing",
+) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
       <ErrorBoundary fallback={<div>whole app crashed</div>}>
-        <MemoryRouter
-          initialEntries={["/dashboard/observe/proj-1/llm-tracing"]}
-        >
+        <MemoryRouter initialEntries={[entry]}>
           <Routes>
             <Route
               path="/dashboard/observe/:observeId"
@@ -171,4 +180,80 @@ describe("ObservePage tab containment", () => {
       screen.queryByText("Could not load this tab"),
     ).not.toBeInTheDocument();
   });
+});
+
+it("shows a generic unavailable state for a missing named link without mounting trace data", async () => {
+  const retry = vi.fn();
+  mockViewDetail = {
+    isError: true,
+    error: { statusCode: 404 },
+    refetch: retry,
+  };
+  renderObservePageWithTab(
+    () => <div>secret trace data</div>,
+    "/dashboard/observe/proj-1/llm-tracing?tab=view-hidden",
+  );
+  expect(
+    await screen.findByText("This view is unavailable"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("secret trace data")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Go to traces" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByText("This view is unavailable"),
+    ).not.toBeInTheDocument(),
+  );
+  mockViewDetail = {};
+});
+
+it("shows the loading screen while a saved view loads and mounts its tab once hydrated", async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const entry =
+    "/dashboard/observe/proj-1/llm-tracing?tab=view-saved-1&selectedTab=trace";
+  const renderTree = () => (
+    <QueryClientProvider client={queryClient}>
+      <ErrorBoundary fallback={<div>whole app crashed</div>}>
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/dashboard/observe/:observeId" element={<ObservePage />}>
+              <Route
+                path="llm-tracing"
+                element={<div>hydrated saved view tab</div>}
+              />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ErrorBoundary>
+    </QueryClientProvider>
+  );
+
+  mockViewDetail = {
+    data: undefined,
+    isPending: true,
+    isError: false,
+  };
+  const { rerender } = render(renderTree());
+  expect(screen.queryByText("whole app crashed")).not.toBeInTheDocument();
+  expect(screen.queryByText("hydrated saved view tab")).not.toBeInTheDocument();
+
+  mockViewDetail = {
+    data: {
+      id: "saved-1",
+      tab_type: "traces",
+      config: { display: { viewMode: "table" } },
+    },
+    isPending: false,
+    isError: false,
+  };
+  rerender(renderTree());
+
+  expect(
+    await screen.findByText("hydrated saved view tab"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("whole app crashed")).not.toBeInTheDocument();
+  mockViewDetail = {};
 });

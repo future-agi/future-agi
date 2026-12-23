@@ -1,4 +1,5 @@
 """Tests for the code-node execution helper, wrapper programs and runner."""
+
 # ruff: noqa: F811
 
 from __future__ import annotations
@@ -124,19 +125,19 @@ class TestCodeConfigErrors:
             ),
             (
                 {"timeout_seconds": 0},
-                ["timeout_seconds must be an integer from 1 to 60"],
+                ["timeout_seconds must be an integer from 1 to 45"],
             ),
             (
                 {"timeout_seconds": 61},
-                ["timeout_seconds must be an integer from 1 to 60"],
+                ["timeout_seconds must be an integer from 1 to 45"],
             ),
             (
                 {"timeout_seconds": 30.0},
-                ["timeout_seconds must be an integer from 1 to 60"],
+                ["timeout_seconds must be an integer from 1 to 45"],
             ),
             (
                 {"timeout_seconds": True},
-                ["timeout_seconds must be an integer from 1 to 60"],
+                ["timeout_seconds must be an integer from 1 to 45"],
             ),
             ({"env": {}}, ["Unknown code node config key 'env'"]),
         ],
@@ -187,6 +188,21 @@ class TestRunCode:
         with pytest.raises(
             CodeNodeDisabledError, match=re.escape(CODE_NODE_DISABLED_MESSAGE)
         ):
+            run_code(
+                VALID_CONFIG,
+                {},
+                organization_id="o",
+                workspace_id="w",
+                node_id="n",
+            )
+        urlopen.assert_not_called()
+        local_run.assert_not_called()
+
+    def test_organization_not_listed_raises_before_any_call(
+        self, code_on, urlopen, local_run
+    ) -> None:
+        code_on.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"other"})
+        with pytest.raises(CodeNodeDisabledError):
             run_code(
                 VALID_CONFIG,
                 {},
@@ -539,8 +555,9 @@ class TestProgramsOnExecutorScript:
         monkeypatch.setattr(code_execution_module, "_call_executor_service", call)
         return executor
 
-    def test_timeout_limit_matches_executor(self, via_executor) -> None:
-        assert MAX_TIMEOUT_SECONDS == via_executor.MAX_TIMEOUT
+    def test_timeout_limit_is_below_executor_limit(self, via_executor) -> None:
+        assert MAX_TIMEOUT_SECONDS == 45
+        assert MAX_TIMEOUT_SECONDS < via_executor.MAX_TIMEOUT
 
     def test_python_value_is_not_normalised(self, via_executor) -> None:
         cases = [
@@ -752,7 +769,7 @@ class TestCodeExecutionRunner:
     def test_failure_raises_with_stderr_tail(self, code_on, urlopen) -> None:
         respond(urlopen, envelope(ok=False, error="KeyError: 'k'", stderr="boom"))
         with pytest.raises(ValueError) as exc_info:
-            CodeExecutionRunner().run(VALID_CONFIG, {}, {})
+            CodeExecutionRunner().run(VALID_CONFIG, {}, {"organization_id": "o"})
         assert str(exc_info.value) == "KeyError: 'k'\nstderr:\nboom"
 
     def test_flag_off_refuses(self, code_off, urlopen) -> None:

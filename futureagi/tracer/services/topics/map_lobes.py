@@ -34,25 +34,35 @@ RATIO = 1.5
 GAP = 0.15
 Z_MIN = 2.5
 MIN_SHARE = 0.05
+# A part is the smaller side of its group: a value on more than half of it is
+# the group's body, not a part pulled out of it (and only from WHOLE_SHARE up
+# does it mark the whole group).
+MAX_PART_SHARE = 0.5
 WHOLE_SHARE = 0.9
 WHOLE_LIFT = 2.0
 MAX_LOBES = 2
+# A part mostly inside a part already chosen adds nothing a reader can see:
+# its dots are drawn as the first part's.
+CONTAINED_MAX = 0.5
 MAX_DISTINCT = 50
 SKIP_KEYS = frozenset({"user_id"})
 SCATTER = 0.85
 LINK_LENS = {"want": "short"}  # every other lens pairs with "want"
 MIN_RADIUS = 0.4
-JACCARD_MAX = 0.5
 EXTRA_ROWS = 4
 EXTRA_LIFT = 1.3
 EXTRA_SHARE = 0.15
+# A value on (nearly) every dot of a part is worth a row even when the rest
+# of the group carries it often too ("Prompt v2.4 100% here").
+EXTRA_PURE = 0.9
+EXTRA_PURE_GAP = 0.05
 LIFT_CAP = 9.9
 EPS = 1e-9
 
 LENS_LABEL = {
     "want": "What users want",
-    "short": "Where it falls short",
-    "feel": "How it feels",
+    "short": "Where AI falls short",
+    "feel": "How users feel",
     "did": "What the AI did",
 }
 KEY_LABEL = {
@@ -160,6 +170,45 @@ def _value_label(key: str, value) -> str:
     return str(value)
 
 
+def _part_name(key: str, value) -> str:
+    """A failing part's name from the value its dots share. A value that
+    already says what it is reads '<value> part' ('Prompt v2.4 part'); a
+    release reads 'On Concierge 3.1', and a bare value carries its
+    attribute's name ('Model claude-sonnet-5-5'), never 'claude-sonnet-5-5
+    part'."""
+    key = str(key)
+    v_label = _value_label(key, value)
+    if key == "service_version":
+        return f"On {value}"
+    if value is not True and v_label == str(value):
+        return f"{_key_label(key)} {value}"
+    return f"{v_label} part"
+
+
+def _run_start(member_days: list[int], group_days: list[int]) -> int | None:
+    """The first day a part's share of its group's dots reaches half its
+    share this week, on that day and the next day with dots: the day the
+    part began, not the day of its first stray dot. None without members."""
+    if not member_days:
+        return None
+    members = Counter(member_days)
+    groups = Counter(group_days)
+    week_all = sum(groups[d] for d in THIS_WEEK)
+    week_in = sum(members[d] for d in THIS_WEEK)
+    if not week_all or not week_in:
+        return min(member_days)
+    bar = 0.5 * week_in / week_all
+    days = sorted(groups)
+
+    def reaches(day: int) -> bool:
+        return members[day] / groups[day] >= bar
+
+    for i, day in enumerate(days):
+        if reaches(day) and (i + 1 >= len(days) or reaches(days[i + 1])):
+            return day
+    return min(member_days)
+
+
 def _pct(x: float) -> str:
     """A share as a whole percent, rounded half up like the frontend."""
     return f"{int(math.floor(x * 100 + 0.5))}%"
@@ -182,8 +231,13 @@ def _sessions(point: dict) -> float:
     return float(value) if isinstance(value, int | float) and value > 0 else 1.0
 
 
-def _is_bad(point: dict) -> bool:
-    return point.get("outcome") in BAD
+def _is_bad(point: dict, handoff: bool = False) -> bool:
+    """Whether a dot ended badly. In a group where a hand-over is the
+    expected end ("Talk to a human"), an escalation is the group working."""
+    outcome = point.get("outcome")
+    if handoff:
+        return outcome == "unresolved"
+    return outcome in BAD
 
 
 def _this_week(point: dict) -> bool:
@@ -234,7 +288,8 @@ def _attr_values(point: dict, banned: set[str]):
         if isinstance(value, bool):
             if value:
                 yield key, True
-        elif isinstance(value, str) and value != "":
+        # A value that is itself a catch-all ("Other") names no part.
+        elif isinstance(value, str) and value.strip().lower() not in ("", OTHER):
             yield key, value
 
 
@@ -276,11 +331,14 @@ class _Found:
     score: float = 0.0
     rest_share: float = 0.0
     lift: float = 0.0
+    # How many times more often the part fails than the rest of its group.
+    fail_lift: float = 0.0
 
 
-def _jaccard(a: frozenset, b: frozenset) -> float:
-    union = len(a | b)
-    return len(a & b) / union if union else 0.0
+def _contained(a: frozenset, b: frozenset) -> float:
+    """The share of the smaller set that is inside the other."""
+    smaller = min(len(a), len(b))
+    return len(a & b) / smaller if smaller else 0.0
 
 
 # ─── lobes_for ───────────────────────────────────────────────────────────────
@@ -290,20 +348,32 @@ def lobes_for(
     cluster_points: dict[str, list[dict]],
     *,
     days: list[str] | None = None,
+    handoff: frozenset | set | None = None,
+    earlier: dict[str, list[dict]] | None = None,
 ) -> dict[str, list[dict]]:
     """{cluster_id: [Lobe]}: the failing parts of each group.
 
     A part qualifies when it fails at least 1.5× and 15 points more than the
-    rest of its group, with z ≥ 2.5 and at least 10 dots. A value carried by
-    90% or more of a group marks the whole group instead, when the group
-    fails that much more than the rest of the lens and the value is at least
-    twice as common there. Statistics use this week's dots (days 7–13);
+    rest of its group, with z ≥ 2.5 and at least 10 dots, and is at most half
+    of the group (more is the group's body). A value carried by 90% or more
+    of a group marks the whole group instead, when the group fails that much
+    more than the rest of the lens and the value is at least twice as common
+    there. Parts rank by how many times more often they fail than the rest
+    of their group; a part mostly inside a better one is dropped. In the
+    ``handoff`` groups (a hand-over is their expected end) only unresolved
+    dots count as failing. Statistics use this week's dots (days 7–13);
     membership covers every dot received. Each member point gets
     ``lobe_id`` in place; an earlier lobe's id is never overwritten.
+    ``earlier`` ({cluster_id: points}, the days before those received) only
+    dates a part: its ``since_day`` is the first day over both that a dot of
+    the group carried its value, so a part there from the start of the
+    range has no "since" and one that began with a release has that day.
     """
+    earlier = {str(cid): list(pts or []) for cid, pts in (earlier or {}).items()}
     cluster_points = {
         str(cid): list(points or []) for cid, points in (cluster_points or {}).items()
     }
+    handoff = frozenset(str(cid) for cid in handoff or ())
     link_lens = LINK_LENS.get(lens, "want")
     banned = _banned_keys(cluster_points)
 
@@ -314,12 +384,12 @@ def lobes_for(
     lens_value_dots: Counter = Counter()
     # Summed session weights are floats; the Counter keeps its missing-key 0.
     lens_value_sessions = cast(dict[tuple, float], Counter())
-    for points in cluster_points.values():
+    for cid, points in cluster_points.items():
         for point in points:
             if not _this_week(point):
                 continue
             lens_dots += 1
-            lens_bad += _is_bad(point)
+            lens_bad += _is_bad(point, cid in handoff)
             weight = _sessions(point)
             lens_sessions += weight
             for cand in set(_candidates(point, link_lens, banned)):
@@ -335,7 +405,12 @@ def lobes_for(
         n = len(week)
         if n < MIN_DOTS:
             continue
-        c_bad = sum(_is_bad(points[i]) for i in week)
+        expected = cid in handoff
+
+        def bad(i: int, _points=points, _expected=expected) -> bool:
+            return _is_bad(_points[i], _expected)
+
+        c_bad = sum(bad(i) for i in week)
         members: dict[tuple, list[int]] = defaultdict(list)
         for i in week:
             for cand in set(_candidates(points[i], link_lens, banned)):
@@ -351,9 +426,9 @@ def lobes_for(
                 continue
             if share < WHOLE_SHARE:
                 r_n = n - s_n
-                if r_n < MIN_DOTS:
+                if r_n < MIN_DOTS or share > MAX_PART_SHARE + EPS:
                     continue
-                s_bad = sum(_is_bad(points[i]) for i in idx)
+                s_bad = sum(bad(i) for i in idx)
                 r_bad = c_bad - s_bad
                 bad_s = s_bad / s_n
                 bad_r = r_bad / r_n
@@ -373,6 +448,7 @@ def lobes_for(
                         score=weight * (bad_s - bad_r),
                         rest_share=0.0,
                         lift=LIFT_CAP,
+                        fail_lift=_lift(bad_s, bad_r),
                     )
                 )
             else:
@@ -407,13 +483,15 @@ def lobes_for(
         if wholes:
             wholes.sort(key=lambda f: (-f.share, -f.z, *_cand_order(f.cand)))
             chosen.append(wholes[0])
-        parts.sort(key=lambda f: (-f.score, *_cand_order(f.cand)))
+        # The part that fails most against the rest of its group leads; a
+        # bigger part breaks a tie.
+        parts.sort(key=lambda f: (-f.fail_lift, -f.score, *_cand_order(f.cand)))
         for part in parts:
             if len(chosen) >= MAX_LOBES:
                 break
             if any(
                 not other.whole
-                and _jaccard(other.members, part.members) >= JACCARD_MAX - EPS
+                and _contained(other.members, part.members) >= CONTAINED_MAX - EPS
                 for other in chosen
             ):
                 continue
@@ -465,6 +543,8 @@ def lobes_for(
                     lens_sessions=lens_sessions,
                     lens_value_dots=lens_value_dots,
                     lens_value_sessions=lens_value_sessions,
+                    handoff=cid in handoff,
+                    before=earlier.get(cid),
                 )
             )
         result[cid] = lobes
@@ -488,18 +568,24 @@ def _lobe(
     lens_sessions: float,
     lens_value_dots: Counter,
     lens_value_sessions: dict[tuple, float],
+    handoff: bool = False,
+    before: list[dict] | None = None,
 ) -> dict:
     source, key, value = found.cand
 
     # Membership: every received dot of the group that carries the value.
     unit_ids = []
     member_days = []
+    # Each member's own date by the map's day it falls in, to date the part.
+    member_dates: dict[int, list[str]] = {}
     for point in points:
         if found.cand not in _candidates(point, link_lens, banned):
             continue
         day = point.get("day")
         if isinstance(day, int):
             member_days.append(day)
+            if point.get("date"):
+                member_dates.setdefault(day, []).append(str(point["date"]))
         if not point.get("lobe_id"):
             point["lobe_id"] = lobe_id
             if point.get("id") is not None:
@@ -511,7 +597,8 @@ def _lobe(
     for point in here:
         outcome = point.get("outcome")
         mix[outcome if outcome in mix else "unclear"] += _sessions(point)
-    bad_share = (mix["unresolved"] + mix["escalated"]) / weight if weight else 0.0
+    failing = mix["unresolved"] + (0.0 if handoff else mix["escalated"])
+    bad_share = failing / weight if weight else 0.0
 
     if found.whole:
         centroid = list(cluster_centre)
@@ -529,7 +616,7 @@ def _lobe(
     else:
         v_label = _value_label(key, value)
         label = _key_label(key)
-        name = f"{v_label} {many()}" if found.whole else f"{v_label} part"
+        name = f"{v_label} {many()}" if found.whole else _part_name(key, value)
 
     overall = lens_value_sessions[found.cand] / lens_sessions if lens_sessions else 0.0
     first = {
@@ -542,28 +629,60 @@ def _lobe(
         "lift": found.lift,
         "overall": _r3(overall),
     }
-    top_attrs = [
-        first,
-        *_extra_rows(found, points, week, banned, lens_dots, lens_value_dots),
-    ]
+    extra = _extra_rows(found, points, week, banned, lens_dots, lens_value_dots)
+    top_attrs = [first, *extra]
 
+    group_days: list[int] = [p["day"] for p in points if isinstance(p.get("day"), int)]
     since_day = min(member_days) if member_days else None
+    if before:
+        # The days before those received date the part, and nothing else:
+        # from the first day its share of the group's dots reaches half its
+        # share this week, two days running, so a stray early dot never
+        # dates it. A part as old as the range has no since_day at all.
+        early = [p for p in before if isinstance(p.get("day"), int)]
+        group_days += [p["day"] for p in early]
+        early_in = [p for p in early if found.cand in _candidates(p, link_lens, banned)]
+        early_members = [p["day"] for p in early_in]
+        for p in early_in:
+            if p.get("date"):
+                member_dates.setdefault(p["day"], []).append(str(p["date"]))
+        since_day = _run_start(member_days + early_members, group_days)
+        if since_day is not None and group_days and since_day <= min(group_days):
+            since_day = None
     # "since" only when the part started after the first day this group's
     # dots were received for, so a caller that sends one week never makes
     # every part look new.
-    group_days: list[int] = [p["day"] for p in points if isinstance(p.get("day"), int)]
     first_day = min(group_days) if group_days else 0
-    bits = [
-        f"{v_label} {_pct(first['share'])} here vs {_pct(overall)} overall",
-        f"{_pct(bad_share)} failed",
-    ]
+    fact = f"{v_label} {_pct(first['share'])} here vs {_pct(overall)} overall"
+    # A part named after a group of the paired lens already says what it is:
+    # its fact is the attribute its dots carry most ("Prompt v2.4 100% here
+    # vs 86% overall"), when one stands out.
+    lead = _purest(extra) if source == "link" else None
+    if lead is not None:
+        cand = ("attr", lead["key"], lead["v"])
+        lead_overall = (
+            lens_value_sessions[cand] / lens_sessions if lens_sessions else 0.0
+        )
+        lead["overall"] = _r3(lead_overall)
+        fact = (
+            f"{lead['v_label']} {_pct(lead['share'])} here vs "
+            f"{_pct(lead_overall)} overall"
+        )
+    bits = [fact, f"{_pct(bad_share)} failed"]
+    # The map's day runs from the hour its read ends on, so the day a part
+    # began on can hold the evening before: the part is dated by its first
+    # unit's own date that day (Refund's v2.4 part, released at 23:59 on
+    # Dec 12, began on Dec 13, though its first day is named Dec 14).
+    since_date = None
+    if since_day is not None and member_dates.get(since_day):
+        since_date = min(member_dates[since_day])[:10]
     if (
         days
         and since_day is not None
         and since_day > first_day
         and since_day < len(days)
     ):
-        label_day = _day_label(days[since_day])
+        label_day = _day_label(since_date or days[since_day])
         if label_day:
             bits.append(f"since {label_day}")
 
@@ -577,6 +696,7 @@ def _lobe(
         "outcome_mix": {bucket: int(round(mix[bucket])) for bucket in OUTCOMES},
         "top_attrs": top_attrs,
         "since_day": since_day,
+        "since_date": since_date,
         "why": " · ".join(bits),
         "whole": found.whole,
         "whole_share": _r3(found.share) if found.whole else None,
@@ -632,7 +752,8 @@ def _extra_rows(
         else:
             rest = rest_counts[(key, value)] / rest_n if rest_n > 0 else 0.0
         lift = _lift(share, rest)
-        if share < EXTRA_SHARE - EPS or lift < EXTRA_LIFT - EPS:
+        pure = share >= EXTRA_PURE - EPS and share - rest >= EXTRA_PURE_GAP - EPS
+        if share < EXTRA_SHARE - EPS or (lift < EXTRA_LIFT - EPS and not pure):
             continue
         rows.append(
             {
@@ -646,22 +767,46 @@ def _extra_rows(
             }
         )
     rows.sort(key=lambda r: (-r["lift"], -r["share"], str(r["key"]), str(r["v"])))
-    return rows[:EXTRA_ROWS]
+    kept = rows[:EXTRA_ROWS]
+    # The value on most of the part keeps its row, so it can lead its fact.
+    purest = _purest(rows)
+    if purest is not None and purest not in kept:
+        kept[-1] = purest
+    return kept
+
+
+def _purest(rows: list[dict]) -> dict | None:
+    """The row on the largest share of the part, when it is on nearly all of
+    it (ties: the higher lift, then key and value); None otherwise."""
+    pure = [r for r in rows if r["share"] >= EXTRA_PURE - EPS]
+    if not pure:
+        return None
+    return min(
+        pure, key=lambda r: (-r["share"], -r["lift"], str(r["key"]), str(r["v"]))
+    )
 
 
 # ─── regions_for ─────────────────────────────────────────────────────────────
 def regions_for(clusters: list[dict]) -> dict[str, str]:
-    """cluster_id → region for "What the AI did" groups, first rule wins:
-    failed_quietly, hand_over, loops, dead_ends, worked. Reads the private
-    per-cluster keys map_read adds (_signals, _silent_share, _failure_share,
-    _no_tool_share); missing keys count as 0. Groups that match no rule, and
-    Other, are left out."""
+    """cluster_id → region for "What the AI did" groups. A group whose
+    behaviour was given a region when it was named (the private ``_region``
+    map_read adds) keeps it. Otherwise the first rule wins: it said done when
+    it wasn't (failed_quietly), a hand-over, a loop (re-asked or corrected),
+    a dead end (left midway or no tool), a quiet failure by outcome, mostly
+    unresolved (dead_ends), then worked. Reads the private per-cluster keys
+    map_read adds (_signals, _silent_share, _failure_share, _no_tool_share);
+    missing keys count as 0. Groups that match no rule, and Other, are left
+    out."""
     out: dict[str, str] = {}
     for cluster in clusters or []:
         if not isinstance(cluster, dict) or cluster.get("kind") == "other":
             continue
         cid = cluster.get("id")
         if cid is None or str(cid) == OTHER:
+            continue
+        declared = cluster.get("_region")
+        if declared in REGIONS:
+            out[str(cid)] = str(declared)
             continue
         n = cluster.get("size") or 0
         mix = cluster.get("outcome_mix") or {}
@@ -678,13 +823,17 @@ def regions_for(clusters: list[dict]) -> dict[str, str]:
         fail = cluster.get("_failure_share") or 0.0
         notool = cluster.get("_no_tool_share") or 0.0
 
-        if silent >= 0.3 or (fail >= 0.3 and unresolved >= 0.3 and esc < 0.2):
+        if silent >= 0.3:
             region = "failed_quietly"
         elif esc >= 0.4 or (sig.get("asked_human") or 0) >= 0.4:
             region = "hand_over"
         elif (sig.get("reasked") or 0) >= 0.3 or (sig.get("corrected") or 0) >= 0.3:
             region = "loops"
-        elif (sig.get("left_mid") or 0) >= 0.3 or notool >= 0.3 or unresolved >= 0.5:
+        elif (sig.get("left_mid") or 0) >= 0.3 or notool >= 0.3:
+            region = "dead_ends"
+        elif fail >= 0.3 and unresolved >= 0.3 and esc < 0.2:
+            region = "failed_quietly"
+        elif unresolved >= 0.5:
             region = "dead_ends"
         elif ok >= 0.6 and bad < 0.2:
             region = "worked"
@@ -752,9 +901,13 @@ def highlights(model: dict) -> list[dict]:
         for cluster in clusters:
             if str(cluster.get("id")) in used:
                 continue
+            # A hand-over is how a "Talk to a human" group should end.
+            handoff = bool((cluster.get("flags") or {}).get("handoff_expected"))
             for lobe in cluster.get("lobes") or []:
                 mix = lobe.get("outcome_mix") or {}
-                failing = (mix.get("unresolved") or 0) + (mix.get("escalated") or 0)
+                failing = (mix.get("unresolved") or 0) + (
+                    0 if handoff else (mix.get("escalated") or 0)
+                )
                 rank = (-failing, str(cluster.get("id")), str(lobe.get("id")))
                 if best is None or rank < best[0]:
                     best = (rank, cluster, lobe)

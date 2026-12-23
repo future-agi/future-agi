@@ -8,7 +8,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
-from functools import wraps
+from functools import partial, wraps
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,6 +20,7 @@ import requests
 import structlog
 from anthropic import AnthropicBedrock, AsyncAnthropic, AsyncAnthropicBedrock
 from clickhouse_driver import Client
+from clickhouse_driver.errors import ErrorCodes, ServerException
 from google import genai
 from google.genai.types import HttpOptions
 from openai import (
@@ -31,6 +32,7 @@ from openai import (
 )
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
+from agentic_eval.core.llm import direct_metering
 from agentic_eval.core.llm.completion_result import (
     EmptyCompletionError,
     ProviderRequestRefusalError,
@@ -47,7 +49,10 @@ from agentic_eval.core.llm.provider_keys import (
 )
 from agentic_eval.core.utils.functions import download_image_to_base64
 from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    calculate_total_cost,
+    cost_is_unknown,
+)
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
@@ -163,17 +168,28 @@ def _is_gateway_timeout(exc: Exception) -> bool:
     return False
 
 
+# No install step creates llm_logs, so a new installation has no such table.
+# Once ClickHouse says so, completions stop connecting for it and look again
+# after this many seconds.
+_LLM_LOGS_RECHECK_SECONDS = 600
+_llm_logs_missing_until = 0.0
+
+
 def log_to_clickhouse(log_data: LogData) -> None:
     """
     Log LLM usage data to ClickHouse database.
 
+    Best-effort: a failure is logged and never raised. Nothing is sent while
+    the ``llm_logs`` table is known to be missing.
+
     Args:
         log_data: Dictionary containing log information including timestamp, model name,
                  service name, request/response bodies, token counts, and response time.
-
-    Raises:
-        Exception: If there's an error connecting to or writing to ClickHouse.
     """
+    global _llm_logs_missing_until  # noqa: PLW0603 - one process-wide retry time
+
+    if time.monotonic() < _llm_logs_missing_until:
+        return
     try:
         client = Client(**get_clickhouse_client_kwargs())
 
@@ -202,6 +218,10 @@ def log_to_clickhouse(log_data: LogData) -> None:
             },
         )
     except Exception as e:
+        if isinstance(e, ServerException) and e.code == ErrorCodes.UNKNOWN_TABLE:
+            _llm_logs_missing_until = time.monotonic() + _LLM_LOGS_RECHECK_SECONDS
+            logger.info("llm_usage_log_table_missing")
+            return
         logger.exception("Error logging to ClickHouse: %s", str(e))
         # Don't raise the exception to prevent disrupting the main flow
         # but log it for monitoring purposes
@@ -1178,10 +1198,18 @@ class LLM:
         return kwargs
 
     async def _try_gateway_completion_async(
-        self, payload: dict, tools: list | None = None
+        self, payload: dict, tools: list | None = None, direct_job=None
     ) -> Any | None:
         """Async version: attempt completion via Agentcc gateway."""
         if self._managed_route_active():
+            if direct_job is not None:
+                return await direct_metering.dispatch(
+                    direct_job,
+                    payload,
+                    self._managed_route_completion_async,
+                    payload,
+                    tools=tools,
+                )
             return await self._managed_route_completion_async(payload, tools=tools)
         if isinstance(payload, dict) and "messages" in payload:
             from agentic_eval.core.llm.judge_text_sanitizer import (
@@ -1192,6 +1220,16 @@ class LLM:
                 **payload,
                 "messages": sanitize_judge_messages(payload["messages"]),
             }
+        if direct_job is not None and self._requires_managed_transport(
+            payload.get("model")
+        ):
+            return await direct_metering.dispatch(
+                direct_job,
+                payload,
+                self._try_managed_ai_completion_async,
+                payload,
+                tools=tools,
+            )
         managed_response = await self._try_managed_ai_completion_async(
             payload, tools=tools
         )
@@ -1217,13 +1255,18 @@ class LLM:
 
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
-                return await self._async_gateway_client.chat.completions.create(
-                    **kwargs
+                return await direct_metering.dispatch(
+                    direct_job,
+                    kwargs,
+                    self._async_gateway_client.chat.completions.create,
+                    **kwargs,
                 )
             except Exception as gw_err:
                 logger.warning(
                     "async_gateway_attempt_failed",
-                    error=str(gw_err),
+                    error=gw_err.__class__.__name__
+                    if direct_job is not None
+                    else str(gw_err),
                     model=payload.get("model", self.model_name),
                     attempt=attempt + 1,
                     max_attempts=self.GATEWAY_MAX_ATTEMPTS,
@@ -1327,10 +1370,7 @@ class LLM:
     def _cost_is_unknown(self) -> bool:
         """A call on this object (or a judge sharing its cost) had an unknown
         price: no price in the catalogue and no cost in its response."""
-        return (
-            self.cost.get("pricing_source") == "unknown"
-            and self.cost.get("total_cost") is None
-        )
+        return cost_is_unknown(self.cost)
 
     def _add_cost(self, catalog: dict[str, Any]) -> None:
         if catalog.get("total_cost") is None:
@@ -1845,6 +1885,8 @@ class LLM:
         """
         if self.provider == "xai" and not self._managed_route_active():
             self._require_direct_client("llm_client_async")
+        direct_job = direct_metering.active_job(ws_manager)
+        direct_metering.check_live(direct_job)
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
             messages,
@@ -1857,10 +1899,19 @@ class LLM:
 
         if self._managed_route_active():
             # One key: one gateway call; a refusal or failure is final.
-            response = await self._managed_route_completion_async(payload)
+            if direct_job is not None:
+                response = await direct_metering.dispatch(
+                    direct_job,
+                    payload,
+                    self._managed_route_completion_async,
+                    payload,
+                )
+            else:
+                response = await self._managed_route_completion_async(payload)
             return self._managed_route_content(response)
 
         for attempt in range(MAX_RETRIES):
+            direct_metering.check_live(direct_job)
             try:
                 if self.provider == "vertex_ai":
                     payload.pop("max_tokens", None)
@@ -1884,9 +1935,12 @@ class LLM:
                     return protect_flash_result
                 elif self.provider == "xai":
                     # For XAI, use OpenAI client directly instead of litellm
-                    response = await self.llm_client_async.chat.completions.create(
+                    response = await direct_metering.dispatch(
+                        direct_job,
+                        {"model": self.model_name, "messages": messages},
+                        self.llm_client_async.chat.completions.create,
                         model=self.model_name,
-                        messages=messages,  # type: ignore[arg-type]
+                        messages=messages,
                         max_tokens=self.max_tokens,
                         temperature=self.temperature,
                     )
@@ -1902,7 +1956,14 @@ class LLM:
                     # Managed models must use the gateway even when the caller
                     # requested incremental WebSocket streaming.
                     if managed_transport or not (streaming and ws_manager):
-                        gw_response = await self._try_gateway_completion_async(payload)
+                        if direct_job is None:
+                            gw_response = await self._try_gateway_completion_async(
+                                payload
+                            )
+                        else:
+                            gw_response = await self._try_gateway_completion_async(
+                                payload, direct_job=direct_job
+                            )
                         if gw_response is not None:
                             self._validate_judge_choice(gw_response)
                             self._record_call(gw_response)
@@ -1931,13 +1992,29 @@ class LLM:
                     for key_arg, key_val in self._given_key_arguments().items():
                         payload.setdefault(key_arg, key_val)
 
-                    response = await litellm.acompletion(
+                    direct_stream = direct_job is not None and streaming
+                    response = await direct_metering.dispatch(
+                        direct_job,
+                        payload,
+                        litellm.acompletion,
+                        consume=partial(
+                            direct_metering.consume_stream,
+                            self,
+                            ws_manager,
+                            current_activity or "",
+                        )
+                        if direct_stream
+                        else None,
                         **payload,
                         drop_params=True,
                         timeout=LITELLM_REQUEST_TIMEOUT,
                         num_retries=LITELLM_NUM_RETRIES,
                         retry_strategy=LITELLM_RETRY_STRATEGY,
                     )
+                    if direct_stream:
+                        if not isinstance(response, str):
+                            raise ValueError("Prompt stream returned no text")
+                        return response
                     if streaming and ws_manager:
                         response_content = ""
                         chunk_pos = 0
@@ -2095,15 +2172,25 @@ class LLM:
             except (EmptyCompletionError, ProviderRequestRefusalError):
                 raise
             except Exception as e:
+                direct_metering.check_live(direct_job)
                 if self._requires_managed_transport(payload.get("model")):
+                    if direct_job is not None:
+                        raise ValueError("Direct prompt provider failed") from None
                     raise
-                logger.exception(
-                    "API error",
-                    provider=self.provider,
-                    error=str(e),
-                    attempt=attempt,
-                    payload={**payload, "messages": "[REDACTED]"},
-                )
+                if direct_job is not None:
+                    logger.warning(
+                        "direct_prompt_provider_error",
+                        provider=self.provider,
+                        attempt=attempt,
+                    )
+                else:
+                    logger.exception(
+                        "API error",
+                        provider=self.provider,
+                        error=str(e),
+                        attempt=attempt,
+                        payload={**payload, "messages": "[REDACTED]"},
+                    )
                 self._raise_if_non_retryable_client_error(e)
 
                 if self._should_try_alternate_format(
@@ -2119,10 +2206,14 @@ class LLM:
 
                 await asyncio.sleep(RETRY_DELAY)
 
+        if direct_job is not None:
+            return await self._handle_final_fallback_async(
+                messages, payload, direct_job=direct_job
+            )
         return await self._handle_final_fallback_async(messages, payload)
 
     async def _handle_final_fallback_async(
-        self, messages: Messages, payload: Payload
+        self, messages: Messages, payload: Payload, direct_job=None
     ) -> str:
         """Async version of final fallback handling."""
         self._refuse_fallback_on_managed_route()
@@ -2153,7 +2244,10 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
-            response = await litellm.acompletion(
+            response = await direct_metering.dispatch(
+                direct_job,
+                vertex_payload,
+                litellm.acompletion,
                 **vertex_payload,
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
@@ -2168,10 +2262,14 @@ class LLM:
             empty.from_fallback = True
             raise
         except Exception as vertex_error:
-            logger.exception(
-                f"Vertex fallback error: {str(vertex_error)}",
-                payload={**payload, "messages": "[REDACTED]"},
-            )
+            direct_metering.check_live(direct_job)
+            if direct_job is None:
+                logger.exception(
+                    f"Vertex fallback error: {str(vertex_error)}",
+                    payload={**payload, "messages": "[REDACTED]"},
+                )
+            else:
+                logger.warning("direct_prompt_fallback_failed", provider="vertex")
 
         try:
             logger.info("Final fallback: attempting OpenAI GPT-5.1")
@@ -2188,7 +2286,10 @@ class LLM:
             openai_payload["messages"] = preprocess_messages_for_provider(
                 openai_messages, openai_cfg.provider
             )
-            response = await litellm.acompletion(
+            response = await direct_metering.dispatch(
+                direct_job,
+                openai_payload,
+                litellm.acompletion,
                 **openai_payload,
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
@@ -2203,7 +2304,12 @@ class LLM:
             empty.from_fallback = True
             raise
         except Exception as openai_error:
-            logger.exception(f"OpenAI fallback error: {str(openai_error)}")
+            direct_metering.check_live(direct_job)
+            if direct_job is None:
+                logger.exception(f"OpenAI fallback error: {str(openai_error)}")
+            else:
+                logger.warning("direct_prompt_fallback_failed", provider="openai")
+                raise ValueError("Direct prompt fallback failed") from None
             logger.error("Max retries reached for all APIs")
             raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
 

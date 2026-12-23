@@ -208,7 +208,9 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
         # told complete from the users it asked for.
         rows_expected=run.rows_requested if run and unit != "users" else None,
         rows_version=run.answers_version if run else 0,
+        run_created=run_stamp(run) if run else "",
         live=_status(task, run) in ACTIVE,
+        project_id=str(task.project_id),
     )
     return view, questions
 
@@ -266,7 +268,10 @@ def _workflow_gone(task) -> bool:
 
 def _run_time(run, progress: dict, running: bool) -> dict:
     """Active time (a minute per minute in which answers landed) and idle
-    time (the rest of the wall time since the run started)."""
+    time (the rest of the wall time since the run started). ``running`` is
+    whether the run still has answers to give: one whose every row is
+    answered counts to its last answer, as it will once the server has
+    closed it, not to now."""
     if not progress.get("active_minutes") or not run.created_at:
         return {"active_s": None, "idle_s": None}
     end_ms = time.time() * 1000 if running else (progress["last_ms"] or 0)
@@ -385,12 +390,24 @@ def _stalled(task, status: str, data: dict, progress: dict) -> bool:
     return now_ms - quiet_since > STALL_AFTER_S * 1000 and _workflow_gone(task)
 
 
+def run_stamp(run) -> str:
+    """When ``run`` was created, to the microsecond. What is counted and kept
+    for a run (its summary, its splits, its rows' span and users) is kept
+    under its task, its answers version and this. A run deleted and asked
+    again under the same task id (the demo seed writes the same ids on every
+    reseed) starts its answers version over, and would otherwise be read
+    with the counts kept for the run before it, whatever its own rows give."""
+    created = run.created_at
+    return created.isoformat() if created else ""
+
+
 def _summary_key(task, run, status: str, view) -> str:
     raw = (
-        f"{task.id}:{status}:{run.answers_version}:{view.unit}:"
+        f"{task.id}:{status}:{run.answers_version}:{run_stamp(run)}:{view.unit}:"
         f"{','.join(view.config_ids)}:{view.tz.key}"
     )
-    return "ie-summary:v10:" + hashlib.sha1(raw.encode()).hexdigest()
+    # v12: kept under the run's creation as well.
+    return "ie-summary:v12:" + hashlib.sha1(raw.encode()).hexdigest()
 
 
 def _summary_payload(task, run, view, questions, price: float | None) -> dict:
@@ -441,6 +458,12 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
         rate = progress["settled_entries"] / ncfg / minutes
     pending = data["pending"]
     eta = int(pending / rate * 60) if running and rate and pending else None
+    # Every row answered while the task still closes (seconds, or a minute
+    # on a busy server): the time it took is final, rather than climbing with
+    # the clock until the close and falling back to the last answer.
+    answering = running and bool(
+        pending or data["preparing"] or not progress["last_ms"]
+    )
     finished = (
         _iso(datetime.fromtimestamp(progress["last_ms"] / 1000, tz=UTC))
         if not running and progress["last_ms"]
@@ -461,6 +484,11 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
     topic = (task.filters or {}).get("instant_topic")
     if not isinstance(topic, dict):
         topic = None
+    # Where the question came from (its way back, its split by version and
+    # what it checks), as the start kept it.
+    origin = (task.filters or {}).get("instant_origin")
+    if not isinstance(origin, dict):
+        origin = None
     asked_ids: list[str] | None = None
     if topic is None:
         asked_ids = (
@@ -474,7 +502,7 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
         **data,
         "started_at": _iso(run.created_at),
         "finished_at": finished,
-        **_run_time(run, progress, running),
+        **_run_time(run, progress, answering),
         "rate_per_min": round(rate, 1) if rate else None,
         "eta_s": eta,
         "created_by": _person(run.created_by),
@@ -521,6 +549,7 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
             "sample_size": run.sample_size,
             "ids": asked_ids,
             "topic": topic,
+            "origin": origin,
         },
         "questions": questions,
     }

@@ -1353,6 +1353,8 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             }
             if report.stopped_at_budget is None:
                 exclude.add("stopped_at_budget")
+            if report.pr_title is None:
+                exclude.add("pr_title")
             locked.report = report.model_dump(mode="json", exclude=exclude)
         locked.save(
             update_fields=[
@@ -1382,11 +1384,15 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
             )
             if update.outcome != CandidateOutcome.WINNER:
                 candidate_qs = candidate_qs.exclude(outcome=CandidateOutcome.WINNER)
+            verdict_payload = (
+                update.verdict.model_dump(mode="json") if update.verdict else None
+            )
+            clean_title = " ".join((update.pr_title or "").split())[:200]
+            if clean_title and verdict_payload is not None:
+                verdict_payload = {**verdict_payload, "pr_title": clean_title}
             candidate_qs.update(
                 outcome=update.outcome,
-                verdict=update.verdict.model_dump(mode="json")
-                if update.verdict
-                else None,
+                verdict=verdict_payload,
                 updated_at=timezone.now(),
             )
         if report.winner_candidate_id:

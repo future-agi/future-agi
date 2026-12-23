@@ -357,6 +357,33 @@ class TestUserEmailContextDropped:
         temporal_processors = configure_mock.call_args.kwargs["processors"]
         assert redact_clickhouse_query_sql in temporal_processors
 
+    @pytest.mark.parametrize(
+        "event",
+        [
+            "ClickHouse query failed",
+            "ClickHouse read query failed",
+            "ClickHouse insert failed",
+            "ClickHouse ping failed",
+            "CDC lag check failed",
+        ],
+    )
+    def test_clickhouse_failure_keeps_the_error_code_and_drops_its_text(self, event):
+        # The driver writes the bound values into the statement it sends, and
+        # the server quotes the part it could not read.
+        error = f"Code: 62.\nDB::Exception: Syntax error near '{SAMPLE_EMAIL}'"
+        line = redact_clickhouse_query_sql(
+            None, "error", {"event": event, "error": error, "backend": "clickhouse"}
+        )
+        assert line == {"event": event, "error_code": 62, "backend": "clickhouse"}
+        # An error with no server code leaves nothing of its text either.
+        line = redact_clickhouse_query_sql(
+            None, "error", {"event": event, "error": SAMPLE_EMAIL}
+        )
+        assert line == {"event": event}
+
+        other = {"event": "import_failed", "error": "Code: 62. kept"}
+        assert redact_clickhouse_query_sql(None, "error", dict(other)) == other
+
 
 class TestSmtpRefusedRecipientSanitization:
     def test_email_helper_transactional_strips_recipient_from_smtp_error(self):

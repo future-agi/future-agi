@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
+import { savedViewStorageKeys } from "../savedViewStorage";
 import loadCallLogsGrid from "../loadCallLogsGrid";
 
 // The trace list waits for the project's source because simulator projects
@@ -40,7 +41,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Admin" }),
+  useAuthContext: () => ({ role: "Admin", user: { id: "user-1" } }),
 }));
 
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
@@ -587,7 +588,7 @@ describe("LLMTracingView trace list gate", () => {
   it("keeps the early request's saved extra filters when project detail confirms the source", async () => {
     remember({ "project-1": "observe" });
     window.localStorage.setItem(
-      "observe-filters-project-1",
+      savedViewStorageKeys("user-1", "workspace-1", "project-1").filters,
       JSON.stringify({
         tabType: "trace",
         extra_filters: [

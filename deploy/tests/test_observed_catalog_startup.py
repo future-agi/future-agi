@@ -703,11 +703,16 @@ class StartupComposeContractTests(unittest.TestCase):
 # the distributed stack (docker-compose.distributed.yml) gets a bounded `up --build --wait`;
 # the standalone install gets a plain `up -d` whose progress the readiness loop
 # reports (the app's first boot runs the migrations). Neither ever retries.
-FULL_UP = "up -d --build --wait --wait-timeout 1200"
+# The distributed `up` runs in bin/lib/startup.sh / startup.ps1 (the runs below
+# stand in for it; deploy/tests/test_install_startup_wait.py runs the real
+# one): Compose's own wait is the schema migrations' limit
+# (INSTALL_MIGRATION_TIMEOUT_SECONDS, 14400 s unless .env sets it) plus the
+# 1200 s the rest of the stack has after them.
+FULL_UP = "up -d --build --wait --wait-timeout 15600"
 # A pinned fi-collector (bin/update's release image, pulled before the start) is
 # never rebuilt: every other service with `build:` is built by name first, and
 # the stack starts with --no-build.
-PINNED_UP = "up -d --no-build --wait --wait-timeout 1200"
+PINNED_UP = "up -d --no-build --wait --wait-timeout 15600"
 DEFAULT_UP = "up -d"
 INSTALL_MODES = {
     # mode: (the one compose call, phrases every failure message carries)
@@ -746,12 +751,17 @@ class InstallerStartupContractTests(unittest.TestCase):
 
     def test_both_installers_have_one_bounded_up_and_no_replay_or_cleanup(self):
         compose_up = {"install": r"\$DC up\b", "install.ps1": r"Invoke-Compose up\b"}
-        # The distributed `up`, its build flag chosen at runtime (--build, or
-        # --no-build for a pinned fi-collector; the runs below pin both).
-        # installer_code blanks bash's quoted "$build_flag".
+        # The distributed start, its build flag chosen at runtime (--build, or
+        # --no-build for a pinned fi-collector; the runs below pin both). Its
+        # one `up` is in bin/lib/startup.sh / startup.ps1, which
+        # test_install_startup_wait.py holds to one call. installer_code
+        # blanks bash's quoted "$build_flag" and "$migration_timeout".
         bounded_up = {
-            "install": r'\$DC up -d "" --wait --wait-timeout 1200;',
-            "install.ps1": r"Invoke-Compose up -d \$buildFlag --wait --wait-timeout 1200\n",
+            "install": r'start_distributed_stack "" "" 1200;',
+            "install.ps1": (
+                r"Start-DistributedStack -BuildFlag \$buildFlag"
+                r" -MigrationTimeout \$migrationTimeout -ReadyTimeout 1200\n"
+            ),
         }
         for name in ("install", "install.ps1"):
             with self.subTest(installer=name):
@@ -760,7 +770,7 @@ class InstallerStartupContractTests(unittest.TestCase):
                 # One `up` per mode; the runs below prove the branches exclude
                 # each other and that each mode makes exactly one call.
                 self.assertEqual(len(re.findall(bounded_up[name], code)), 1, code)
-                self.assertEqual(len(re.findall(compose_up[name], code)), 2)
+                self.assertEqual(len(re.findall(compose_up[name], code)), 1)
                 self.assertNotRegex(
                     code, r"\b(?:until|while|for|foreach|sleep|Start-Sleep)\b"
                 )
@@ -833,6 +843,12 @@ ok() { printf 'OK:%s\\n' "$*"; }
 warn() { printf 'WARN:%s\\n' "$*"; }
 sleep() { :; }
 die() { printf 'FAIL:%s\\n' "$*"; exit 1; }
+# bin/install's bounded_env_int with no .env, and bin/lib/startup.sh's
+# start_distributed_stack as its one `up`: Compose's wait is both bounds.
+bounded_env_int() { BOUNDED_ENV_INT="$2"; }
+start_distributed_stack() {
+  mock_compose up -d "$1" --wait --wait-timeout "$(( $2 + $3 ))"
+}
 """
         return subprocess.run(
             [
@@ -894,6 +910,16 @@ function Ok { Write-Output ('OK:' + ($args -join ' ')) }
 function Warn { Write-Output ('WARN:' + ($args -join ' ')) }
 function Start-Sleep { }
 function Die { Write-Output ('FAIL:' + ($args -join ' ')); exit 1 }
+# install.ps1's Get-BoundedEnvInt with no .env, and lib/startup.ps1's
+# Start-DistributedStack as its one `up`: Compose's wait is both bounds. It
+# returns only the [bool] the installer checks, so it prints with Write-Host.
+function Get-BoundedEnvInt { param([string]$Var, [int]$Default, [int]$Min, [int]$Max) $Default }
+function Start-DistributedStack {
+  param([string]$BuildFlag, [int]$MigrationTimeout, [int]$ReadyTimeout)
+  $wait = $MigrationTimeout + $ReadyTimeout
+  Write-Host ('COMPOSE:up -d ' + $BuildFlag + ' --wait --wait-timeout ' + $wait)
+  return ($script:ComposeStatus -eq 0)
+}
 """
         return subprocess.run(
             [

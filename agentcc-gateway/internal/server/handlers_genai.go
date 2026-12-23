@@ -100,7 +100,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// Read request body.
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		genaifmt.WriteError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Failed to read request body")
+		genaifmt.WriteAPIError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -196,6 +196,10 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, upstreamModel, provider); apiErr != nil {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -460,7 +464,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if genaiCarriesError(bytes.TrimSpace(respBody)) {
-		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
+		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
 	}
 	w.Write(respBody)
 }
@@ -642,9 +646,13 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// is reported after a whole event rather than inside one. Each event is
 	// bounded (streaming.MaxEventBytes), and the upstream is read to its end,
 	// so its connection is reused.
+	// The request's own provider credentials, removed exactly from every
+	// upstream error text the relay passes on.
+	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
 	// The error chunk the upstream sent in its stream, relayed as it came.
 	var sentErr *models.APIError
+	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
 		// The usage is counted before any read error: tokens a cut-off event
@@ -664,14 +672,18 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			return
 		}
 		if len(ev.Raw) > 0 {
-			upstreamErr := genaiUpstreamStreamError(ev.Raw)
+			upstreamErr := genaiUpstreamStreamError(ev.Raw, providerSecrets...)
 			if upstreamErr != nil {
-				ev = streaming.RedactErrorEvent(ev)
+				sawTerminal = true
+				ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			} else {
+				if genaiTerminalEvent(ev.Data()) {
+					sawTerminal = true
+				}
 				// Error text in a shape the check above does not know, and
 				// bytes that are not SSE framing, are relayed as sent too,
 				// their credentials removed; the model's chunks are not.
-				ev = redactGenAIRelayedEvent(ev)
+				ev = redactGenAIRelayedEvent(ev, providerSecrets...)
 			}
 			answer.Write(ev.Raw)
 			ttft.Write(ev.Raw)
@@ -696,6 +708,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 		}
 		if readErr == io.EOF {
+			if !sawTerminal {
+				nativeReason = capbudget.NativeProviderDisconnected
+				fail(incompleteStreamError())
+				return
+			}
 			nativeReason = capbudget.NativeCompleted
 			finalize(false)
 			endGenAIStream(w, flusher, held, rc, holder, sentErr)
@@ -850,7 +867,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(nativeOnlyStatus(statusCode))
 	if genaiCarriesError(bytes.TrimSpace(respBody)) {
-		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
+		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
 	}
 	w.Write(respBody)
 }
@@ -1157,7 +1174,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				eventCh = nil
 				break
 			}
-			if upstreamErr := genaiUpstreamStreamError(event); upstreamErr != nil {
+			if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
 				// The translator's error chunk goes out as it was sent, after
 				// what the holder holds back.
 				rc.AddError(upstreamErr)

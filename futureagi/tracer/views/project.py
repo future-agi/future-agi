@@ -17,16 +17,23 @@ from rest_framework.exceptions import (
 )
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.models.user import User
 from accounts.services.organization_access import is_organization_admin
-from accounts.utils import get_request_organization
+from model_hub.utils.workspace_scope import (
+    request_organization,
+)
+from model_hub.utils.workspace_scope import (
+    request_organization as get_request_organization,
+)
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
 from tfc.permissions.utils import is_workspace_admin
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
@@ -37,9 +44,10 @@ from tfc.utils.base_viewset import (
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
+from tracer.models.attachment import AttachmentScope
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor
-from tracer.models.project import Project
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace_scan import TraceScanConfig
 from tracer.queries.projects import (
     annotate_linked_agent,
@@ -95,6 +103,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadline,
     is_clickhouse_api_read_unavailable_error,
 )
+from tracer.services.clickhouse.v2.project_live_spans import project_has_live_span
 from tracer.services.clickhouse.v2.query_builders.user_list import (
     UserListQueryBuilderV2,
 )
@@ -106,7 +115,10 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
-from tracer.services.project_deletion import soft_delete_projects
+from tracer.services.project_deletion import (
+    ProjectManagedByEnvironmentError,
+    soft_delete_projects,
+)
 from tracer.services.project_kind import ProjectKind, project_kinds
 from tracer.services.simulation_project import (
     RESERVED_PROJECT_NAME_MESSAGE,
@@ -223,36 +235,42 @@ _PROJECT_HAS_TRACES_READ_SETTINGS = {
 def _project_has_traces(project_id: str) -> bool | None:
     """Bounded ClickHouse presence check for a single Observe project's traces.
 
-    Reads the lightweight ``trace_count_rollup`` first and falls back to
-    ``spans`` for projects predating the rollup. Fails open to ``None`` on
-    ClickHouse errors or budget exhaustion so callers render a neutral state.
+    The lightweight ``trace_count_rollup`` says whether the project ever had a
+    trace, but never takes a deleted one back, so ``project_has_live_span``
+    decides. When that read fails or cannot tell, a project that had traces is
+    reported as having them. Fails open to ``None`` on ClickHouse errors or
+    budget exhaustion so callers render a neutral state.
     """
     try:
         service = V2AnalyticsQueryService()
         if not service.supports_per_query_read_settings:
             raise RuntimeError("has_traces check requires enforced per-query limits")
         deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
-        remaining = deadline.remaining_ms()
-        rollup = service.execute_ch_query(
-            "SELECT 1 AS present FROM trace_count_rollup "
-            "PREWHERE project_id = %(pid)s LIMIT 1",
-            {"pid": project_id},
-            timeout_ms=remaining,
-            server_execution_cap_ms=remaining,
-            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+
+        def read(sql, params):
+            remaining = deadline.remaining_ms()
+            return service.execute_ch_query(
+                sql,
+                params,
+                timeout_ms=remaining,
+                server_execution_cap_ms=remaining,
+                settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+            ).data
+
+        had_traces = bool(
+            read(
+                "SELECT 1 AS present FROM trace_count_rollup "
+                "PREWHERE project_id = %(pid)s LIMIT 1",
+                {"pid": project_id},
+            )
         )
-        if rollup.data:
-            return True
-        remaining = deadline.remaining_ms()
-        fallback = service.execute_ch_query(
-            "SELECT 1 AS present FROM spans "
-            "PREWHERE project_id = %(pid)s WHERE is_deleted = 0 LIMIT 1",
-            {"pid": project_id},
-            timeout_ms=remaining,
-            server_execution_cap_ms=remaining,
-            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
-        )
-        return bool(fallback.data)
+        live: bool | None = None
+        try:
+            live = project_has_live_span(read, project_id)
+        except Exception:  # noqa: BLE001 - the rollup answers when this read can't
+            if not had_traces:
+                raise
+        return True if live is None else live
     except Exception:
         logger.warning(
             "project_has_traces_unavailable",
@@ -260,6 +278,48 @@ def _project_has_traces(project_id: str) -> bool | None:
             exc_info=True,
         )
         return None
+
+
+def _project_has_voice_calls(
+    project: Project, *, has_traces: bool | None = None
+) -> bool:
+    """Detect whether an Observe project should open in the voice call grid.
+
+    Simulator projects always use the voice call grid without touching ClickHouse.
+    Empty or probe-unavailable projects (``has_traces is not True``) short-circuit
+    to ``False`` without an extra ClickHouse read. Observe projects with private
+    trace media attachments enabled (``AttachmentScope.enabled=True``) stay in
+    standard Trace/Span mode so ``TraceDetailDrawerV2`` and its attachment-backed
+    Conversation + span inspection panels remain reachable. Other SDK-instrumented
+    voice projects probe ClickHouse via the bounded 30-day
+    ``_has_recent_voice_only_roots`` helper (requiring recent conversation roots
+    and no recent non-conversation roots so mixed text+voice projects keep
+    standard Trace/Span mode) and fail open to ``False`` on errors.
+    """
+    if getattr(project, "source", None) == ProjectSourceChoices.SIMULATOR.value:
+        return True
+    if has_traces is not True:
+        return False
+    if AttachmentScope.objects.filter(
+        project_id=project.id,
+        organization_id=project.organization_id,
+        enabled=True,
+    ).exists():
+        return False
+    try:
+        from tracer.views.trace import _has_recent_voice_only_roots
+
+        deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
+        return bool(
+            _has_recent_voice_only_roots(str(project.id), read_deadline=deadline)
+        )
+    except Exception:
+        logger.warning(
+            "project_has_voice_calls_unavailable",
+            project_id=str(project.id),
+            exc_info=True,
+        )
+        return False
 
 
 def _project_trace_counts(project_ids):
@@ -347,7 +407,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     serializer_class = ProjectSerializer
 
     def _request_organization(self):
-        return get_request_organization(self.request) or self.request.user.organization
+        return request_organization(self.request)
 
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
@@ -371,9 +431,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return models.Q(workspace=workspace)
 
     def _project_scope_queryset(self):
+        organization = self._request_organization()
+        if organization is None:
+            return Project.no_workspace_objects.none()
         return Project.no_workspace_objects.filter(
             self._workspace_scope_q(),
-            organization=self._request_organization(),
+            organization=organization,
         )
 
     def _get_project_in_scope(self, project_id):
@@ -590,9 +653,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     is not None
                 ):
                     return self._gm.bad_request(RESERVED_PROJECT_NAME_MESSAGE)
+                organization = request_organization(self.request)
+                if organization is None:
+                    return self._gm.forbidden_response(
+                        "Organization context is required."
+                    )
                 project = serializer.save(
-                    organization=getattr(self.request, "organization", None)
-                    or self.request.user.organization,
+                    organization=organization,
                     workspace=getattr(self.request, "workspace", None),
                     config=get_default_project_version_config(),
                 )
@@ -661,7 +728,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             instance.trace_type == "observe"
             and request.validated_query_data["include_has_traces"]
         ):
-            data["has_traces"] = _project_has_traces(str(instance.id))
+            has_traces = _project_has_traces(str(instance.id))
+            data["has_traces"] = has_traces
+            data["has_voice_calls"] = _project_has_voice_calls(
+                instance, has_traces=has_traces
+            )
 
         return self._gm.success_response(data)
 
@@ -686,6 +757,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+        except ProjectManagedByEnvironmentError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=exc.code,
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
         except PermissionDenied:
             raise
         except Exception as e:
@@ -705,7 +785,17 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         project = self.get_object()
         projects = self._project_scope_queryset().filter(id=project.id)
         self._ensure_can_delete(projects)
-        self._soft_delete_projects(projects, project.trace_type)
+        try:
+            self._soft_delete_projects(projects, project.trace_type)
+        except ProjectManagedByEnvironmentError as exc:
+            return Response(
+                build_error_envelope(
+                    str(exc),
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=exc.code,
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
         return self._gm.success_response("Successfully deleted the project")
 
     @action(detail=False, methods=["post"])
@@ -1422,7 +1512,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project:
                 return finish(self._gm.bad_request("Project not found."))
 
-            _org = get_request_organization(request) or request.user.organization
+            _org = get_request_organization(request)
+            if _org is None:
+                return finish(
+                    self._gm.forbidden_response("Organization context is required.")
+                )
             _org_id = str(_org.id)
             analytics = V2AnalyticsQueryService()
             if not analytics.supports_per_query_read_settings:
@@ -1768,7 +1862,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             code="service_unavailable",
                         )
                     )
-                _org = get_request_organization(request) or request.user.organization
+                _org = get_request_organization(request)
+                if _org is None:
+                    return finish(
+                        self._gm.forbidden_response("Organization context is required.")
+                    )
                 builder = UserDetailTimeSeriesQueryBuilderV2(
                     project_id=project_id,
                     organization_id=str(_org.id),

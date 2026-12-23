@@ -128,7 +128,7 @@ func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store
 		}
 		buildModelDBMu.Unlock()
 
-		db := modeldb.New(modeldb.WithExtra(bundled, c.ModelInfos()), nil)
+		db := modeldb.NewWithExtra(bundled, c.ModelInfos(), nil)
 
 		buildModelDBMu.Lock()
 		if len(buildModelDBCache) >= 8 {
@@ -138,8 +138,7 @@ func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store
 		buildModelDBMu.Unlock()
 		return db
 	}
-	bundled = modeldb.WithExtra(bundled, c.ModelInfos())
-	return modeldb.New(bundled, overrides)
+	return modeldb.NewWithExtra(bundled, c.ModelInfos(), overrides)
 }
 
 // RefreshModelDB rebuilds the model database after a catalog refresh, keeping

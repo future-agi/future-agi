@@ -458,6 +458,28 @@ class TestStrandedLaunchAndSweepLivePg16:
         assert execution.error_reason == REASON_TEST_EXEC_NOT_SCHEDULED
         assert execution.completed_at is not None
 
+    def test_native_launch_ignores_a_saved_row_selection_with_no_row_left(self):
+        run_test = self._make_run_test()
+        run_test.dataset_row_ids = [str(uuid.uuid4()), "not-a-row-id"]
+        run_test.save(update_fields=["dataset_row_ids"])
+
+        with patch(
+            "simulate.temporal.client.start_test_execution_workflow",
+            return_value="wf-native-rows-1",
+        ) as start:
+            result = RunTestExecutionView()._execute_with_temporal(
+                run_test=run_test,
+                scenario_ids=[str(uuid.uuid4())],
+                simulator_id=None,
+            )
+
+        # The workflow runs every live row, so nothing was skipped either.
+        assert result["success"] is True, result
+        start.assert_called_once()
+        execution = TestExecution.no_workspace_objects.get(id=result["execution_id"])
+        assert "skipped_dataset_row_count" not in execution.execution_metadata
+        assert not result.get("skipped_dataset_row_count")
+
     def test_hosted_launch_failure_fails_execution_instead_of_stranding_pending(self):
         run_test = self._make_run_test()
         view = RunTestExecutionView()

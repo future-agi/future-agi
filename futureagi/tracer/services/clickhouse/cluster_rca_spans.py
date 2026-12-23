@@ -25,7 +25,7 @@ import structlog
 
 from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
-from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2 import get_reader, trajectory_sql
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 
 logger = structlog.get_logger(__name__)
@@ -197,6 +197,21 @@ _READ_TIMEOUT_MS = _READ_EXECUTION_CAP_MS
 # Real server-side ClickHouse max_execution_time cap (ms) for search count
 # aggregates, so a slow count degrades cleanly instead of discarding the page.
 _SEARCH_COUNT_EXECUTION_CAP_MS = _READ_EXECUTION_CAP_MS
+# The cluster's trace ids are rendered into the statement, about 40 bytes each,
+# so a few thousand traces pass ClickHouse's 256 KiB default max_query_size.
+# This leaves room for about 400,000 ids; a larger statement is refused.
+_READ_SETTINGS = {"max_query_size": 16 * 1024 * 1024}
+
+
+class ClusterReadUnavailable(RuntimeError):
+    """A read of the cluster's spans failed: the answer is unknown, which is
+    not the same as no matching spans. The text is shown to the agent."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "ClickHouse could not complete this read. Retry it, or narrow the filter."
+        )
+
 
 # Shared case-insensitive substring predicate for search(spans/traces/sessions).
 # Order cheap non-Nullable columns before larger input/output payloads so
@@ -223,6 +238,7 @@ def _execute_read_raising(
         query,
         params,
         timeout_ms=_READ_TIMEOUT_MS,
+        settings=_READ_SETTINGS,
         server_execution_cap_ms=server_execution_cap_ms,
     )
     cols = result.columns or []
@@ -265,11 +281,21 @@ def _execute_read(
         return None if none_on_error else []
 
 
+def _required_read(query: str, params: dict) -> list:
+    """The read of a list, count or roll-up the agent takes as evidence: a
+    failed read raises ``ClusterReadUnavailable`` (a tool error), never an
+    empty result that reads as "this cluster has none"."""
+    rows = _execute_read(query, params, none_on_error=True)
+    if rows is None:
+        raise ClusterReadUnavailable()
+    return rows
+
+
 def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
     """All spans of one trace, ordered by start_time (full columns).
 
     Powers the trace summarizer's top-down bundle and read(trace)'s span
-    skeleton. Empty list when CH is unavailable.
+    skeleton. A failed read raises ``ClusterReadUnavailable``.
     """
     if not trace_id:
         return []
@@ -292,14 +318,15 @@ def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
         raise
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
-        return []
+        raise ClusterReadUnavailable() from e
     raise_if_content_unavailable(spans, surface="cluster_rca")
     return [_chspan_to_agent_dict(s) for s in spans]
 
 
 def read_span(project_id: str, span_id: str) -> dict[str, Any] | None:
-    """One span by id, or None if absent / CH unavailable. Delegates to the
-    canonical CHSpanReader (v2, version-deduped, project-scoped)."""
+    """One span by id, or None if absent. Delegates to the canonical
+    CHSpanReader (v2, version-deduped, project-scoped). A failed read raises
+    ``ClusterReadUnavailable``."""
     if not span_id:
         return None
     from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -318,7 +345,7 @@ def read_span(project_id: str, span_id: str) -> dict[str, Any] | None:
         raise
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
-        return None
+        raise ClusterReadUnavailable() from e
     if span:
         raise_if_content_unavailable([span], surface="cluster_rca")
     return _chspan_to_agent_dict(span) if span else None
@@ -375,7 +402,8 @@ def list_spans_in_traces(
     limit: int = 20,
     offset: int = 0,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Paginated span list across a trace set. Returns (page, total_distinct)."""
+    """Paginated span list across a trace set. Returns (page, total_distinct).
+    A failed page or count read raises ``ClusterReadUnavailable``."""
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TRAJECTORY_HYDRATION_COLUMNS,
         trajectory_read_state,
@@ -397,7 +425,7 @@ def list_spans_in_traces(
     cols = ", ".join(query_cols)
     params = {"pid": str(project_id), "tids": ids, "limit": limit, "offset": offset}
     page = _rows_to_dicts(
-        _execute_read(
+        _required_read(
             f"SELECT {cols} FROM {_latest_spans(_RCA_SET_WHERE, stored_cols)} "
             f"WHERE is_deleted = 0 ORDER BY {_RCA_SPAN_ORDER} "
             "LIMIT 1 BY id LIMIT %(limit)s OFFSET %(offset)s",
@@ -408,7 +436,7 @@ def list_spans_in_traces(
     if include_traj:
         _hydrate_rca_rows(project_id, page, read_state)
     # The count needs only the key columns, not the payloads.
-    total_rows = _execute_read(
+    total_rows = _required_read(
         f"SELECT uniqExact(id) FROM {_latest_spans(_RCA_SET_WHERE)} "
         "WHERE is_deleted = 0",
         params,
@@ -418,42 +446,74 @@ def list_spans_in_traces(
 
 _RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_trace_id)"
 # trace_id is a String column; a bare predicate keeps its bloom index usable.
-_RCA_TRACE_SCOPE = "trace_id IN (SELECT rca_trace_id FROM rca_traces)"
+# The logical statements, and the relations they join, filter on the trace
+# scope in an explicit PREWHERE rather than relying on the automatic move:
+# the project's other spans are rejected on their filter columns, so their
+# content, envelopes and hash arrays are read only in a granule that also
+# holds a searched span. Both scopes are registered with the logical SQL's
+# fragment allowlist.
+_RCA_TRACE_SCOPE = trajectory_sql.scope_fragment(
+    "trace_id IN (SELECT rca_trace_id FROM rca_traces)"
+)
 _RCA_PROJECT_SCOPE = "project_id = %(pid)s"
-_RCA_ROW_SCOPE = f"{_RCA_PROJECT_SCOPE} AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
+# The searched traces' live spans: the row source each side's relation is
+# joined onto, once per side. ``*`` leaves out MATERIALIZED columns, so the
+# one ``_SPAN_COLS`` reads (``trace_name``) is named.
+_RCA_ROWS = "rca_rows"
+_RCA_SCOPED_ROWS = (
+    "(SELECT *, trace_name FROM spans "
+    f"PREWHERE {_RCA_PROJECT_SCOPE} AND {_RCA_TRACE_SCOPE} "
+    f"WHERE is_deleted = 0) AS {_RCA_ROWS}"
+)
+# The same scope on a joined row, qualified: the outer SELECT aliases
+# trace_id (``_SPAN_COLS``).
+_RCA_ROW_SCOPE = trajectory_sql.scope_fragment(
+    f"{_RCA_ROWS}.project_id = %(pid)s AND {_RCA_ROWS}.is_deleted = 0 "
+    f"AND {_RCA_ROWS}.trace_id IN (SELECT rca_trace_id FROM rca_traces)"
+)
+# The dev predicates, registered for the inline-scope guard.
+_RCA_DEV_INPUT_PRED = trajectory_sql.predicate_fragment(
+    "positionCaseInsensitive(input, %(q)s) > 0"
+)
+_RCA_DEV_OUTPUT_PRED = trajectory_sql.predicate_fragment(
+    "positionCaseInsensitive(output, %(q)s) > 0"
+)
 
 
-def _rca_logical_text_preds(project_id: str) -> list[str] | None:
-    """The RCA text search over the logical input and output, or None to
-    keep the dev predicate.
+def _rca_logical_text_preds(project_id: str) -> tuple[str, list[str]] | None:
+    """The RCA text search over the logical input and output, as ``(joins,
+    [input predicate, output predicate])`` over ``_RCA_SCOPED_ROWS``, or
+    None to keep the dev predicate.
 
     None while NOT_READY and in a project the item gate found without
-    items (its stored columns are the content). Otherwise each side is
-    matched with ``logical_text_predicate``: an inline row on its column, a
-    compacted row on its rebuilt text, so a match is exactly the match an
-    inline row gives (envelope structure never matches, and a match across
-    two items or an item and a gap is found). The rebuild reads only the
-    searched trace set's spans, and a compacted row whose content is gone
-    or not yet visible fails the statement (``logical_content_error``)
-    rather than being skipped. The kill switch refuses (503).
+    items (its stored columns are the content). Otherwise each side's text
+    is ``logical_text_join_sql``: an inline row's column, a compacted row's
+    rebuilt text, so a match is exactly the match an inline row gives
+    (envelope structure never matches, and a match across two items or an
+    item and a gap is found). Each side's relation is joined once, so it
+    is built once per statement; it reads only the searched trace set's
+    spans, and a compacted row whose content is gone or not yet visible
+    fails the statement (``logical_content_error``) rather than being
+    skipped. The kill switch refuses (503).
     """
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
     if not trajectory_sql.require_logical_reads_for(project_id):
         return None
-    preds = []
-    for side in (trajectory_sql.INPUT_SIDE, trajectory_sql.OUTPUT_SIDE):
-        pred = trajectory_sql.logical_text_predicate(
+    joins, preds = [], []
+    for side, join_alias in (
+        (trajectory_sql.INPUT_SIDE, "lc_in"),
+        (trajectory_sql.OUTPUT_SIDE, "lc_out"),
+    ):
+        join, text = trajectory_sql.logical_text_join_sql(
             side,
-            lambda expression: f"positionCaseInsensitive({expression}, %(q)s) > 0",
             project_sql=_RCA_PROJECT_SCOPE,
+            alias=_RCA_ROWS,
+            join_alias=join_alias,
             span_scope_sql=_RCA_TRACE_SCOPE,
             row_scope_sql=_RCA_ROW_SCOPE,
         )
-        if pred is None:
-            return None
-        preds.append(pred)
-    return preds
+        joins.append(join)
+        preds.append(f"positionCaseInsensitive({text}, %(q)s) > 0")
+    return "\n        ".join(joins), preds
 
 
 def _execute_logical_read(
@@ -508,13 +568,9 @@ def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
     not see fails the statement rather than match its preview (not yet
     visible, which is retryable, when it can be replica lag; unavailable
     otherwise). NOT_READY keeps the dev SQL byte for byte."""
-    preds = (
-        "positionCaseInsensitive(input, %(q)s) > 0",
-        "positionCaseInsensitive(output, %(q)s) > 0",
-    )
+    preds = (_RCA_DEV_INPUT_PRED, _RCA_DEV_OUTPUT_PRED)
     if not include_traj:
         return preds
-    from tracer.services.clickhouse.v2 import trajectory_sql
 
     return (
         trajectory_sql.inline_scope_guard_sql(
@@ -593,10 +649,6 @@ _RCA_DEV_SEARCH_SCOPE = (
     "PREWHERE project_id = %(pid)s AND is_deleted = 0 "
     "AND trace_id IN %(tids)s"
 )
-# The trace-set scope of the logical text search (rca_traces is its CTE).
-_RCA_LOGICAL_SEARCH_SCOPE = (
-    f"FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
-)
 _RCA_NAME_STATUS_MATCH = (
     "positionCaseInsensitive(name, %(q)s) > 0 "
     "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0"
@@ -651,12 +703,13 @@ def _rca_text_search(
         )
     logical = _rca_logical_text_preds(project_id)
     if logical is not None:
+        joins, (in_pred, out_pred) = logical
         return _RcaTextSearch(
             f"{_RCA_TRACE_SCOPE_CTE} ",
-            f"{_RCA_LOGICAL_SEARCH_SCOPE} "
-            f"AND ({logical[0]} OR {logical[1]} OR {_RCA_NAME_STATUS_MATCH})",
+            f"FROM {_RCA_SCOPED_ROWS} {joins} "
+            f"WHERE ({in_pred} OR {out_pred} OR {_RCA_NAME_STATUS_MATCH})",
             # The column, not the toString() alias _SPAN_COLS projects.
-            "trace_id, spans.start_time",
+            f"trace_id, {_RCA_ROWS}.start_time",
             lambda query, params: _execute_logical_read(query, params, surface=surface),
             lambda query, params: _execute_logical_read(
                 query,
@@ -777,7 +830,7 @@ def aggregate_span_field(
         )
         GROUP BY k ORDER BY c DESC
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     buckets = [{"key": r[0] or "(none)", "count": r[1]} for r in rows]
     return buckets, sum(b["count"] for b in buckets)
 
@@ -819,7 +872,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
             )
             GROUP BY trace_id
         """
-        rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+        rows = _required_read(query, {"pid": str(project_id), "tids": ids})
         return {
             str(r[0]): {
                 "input": r[1],
@@ -876,7 +929,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
             GROUP BY trace_id
         )
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     dicts: list[dict[str, Any]] = []
     for r in rows:
         dicts.append(
@@ -936,7 +989,7 @@ def aggregate_trace_field(
         )
         GROUP BY k ORDER BY c DESC
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     buckets = [{"key": r[0] or "(none)", "count": r[1]} for r in rows]
     return buckets, len(ids)
 
@@ -967,7 +1020,7 @@ def timeline_trace_counts(
         )
         GROUP BY b ORDER BY b
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     return [{"bucket_start": str(r[0]) if r[0] else None, "count": r[1]} for r in rows]
 
 
@@ -1089,7 +1142,7 @@ def distinct_sessions(project_id: str, trace_ids: Iterable[str]) -> list[str]:
           AND trace_session_id IS NOT NULL
           AND toString(trace_session_id) != ''
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     return [r[0] for r in rows if r[0]]
 
 
@@ -1134,7 +1187,7 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
             GROUP BY trace_id
             ORDER BY first_start
         """
-        rows = _execute_read(query, {"pid": str(project_id), "sid": str(session_id)})
+        rows = _required_read(query, {"pid": str(project_id), "sid": str(session_id)})
         return {
             str(r[0]): {
                 "input": r[1],
@@ -1186,7 +1239,7 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
         )
         ORDER BY first_start
     """
-    rows = _execute_read(query, {"pid": str(project_id), "sid": str(session_id)})
+    rows = _required_read(query, {"pid": str(project_id), "sid": str(session_id)})
     dicts: list[dict[str, Any]] = []
     for r in rows:
         dicts.append(
@@ -1240,7 +1293,7 @@ def error_messages_in_traces(
         )
         GROUP BY k ORDER BY c DESC
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     total = len(rows)
     page = rows[offset : offset + limit]
     return [{"key": r[0], "count": r[1]} for r in page], total

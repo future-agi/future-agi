@@ -30,8 +30,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/client.py",
-      "before_sha256": "b694323ba50d17a4da386a2406f2c7ab4385724c789909a039ba9e4c8a24a9f9",
-      "after_sha256": "09e9f24719913f921c1df5a0a4e3bfe1a36b374ac5e5a09bfaa3966655def40b",
+      "before_sha256": "09e9f24719913f921c1df5a0a4e3bfe1a36b374ac5e5a09bfaa3966655def40b",
+      "after_sha256": "882bc6308ac0b2a889bbce8c1dd4bb358846844e38b8a49653e24d1289bade09",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -43,8 +43,8 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_trace"
         ],
-        "mitigation": "Error logging only: in the native read path's CHError handler, a quiet (non-retained) read logs the error class, code and timing instead of the error text and query prefix, which can quote bound values; the exception is re-raised unchanged. No DDL, mutation, table, view, dictionary, query setting or read budget is added or changed, and the existing CREATE DATABASE IF NOT EXISTS is untouched. Every read sends the same SQL as the base, so the earlier large-volume rehearsal of these reads still covers them. Roll back the client code if needed; no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/8386#discussion_r4963036629",
+        "mitigation": "Reads only: a bound list of more than 1,000 strings, used solely as IN %(name)s or arrayJoin(CAST(%(name)s AS Array(...))), is sent as a one-statement external table instead of SQL literals, so a large id list no longer exceeds max_query_size. Every other read sends the same SQL as the base; inserts and mutations keep their literals. Project predicates and all other bound values stay in the statement. No DDL, mutation, table, view, dictionary, query setting or read budget is added or changed, and CREATE DATABASE IF NOT EXISTS is untouched. Rehearsed on ClickHouse 25.3: literal and external forms returned the same rows on UUID, String and Nullable(UUID) columns, also for a user locked at readonly = 1 and when resent as on a retry, and the primary key was still used. Upper-case ids in such a list no longer match a UUID column. Rollback is code-only; no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/13348#discussion_r5013560138",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -540,7 +540,7 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/refresh.py",
-      "before_sha256": "0cf5a1fc2342a5c6523a2d2a50603ddb6208fdb66986e8a0433f0d39fb07a3da",
+      "before_sha256": "5e525434594dd879de75471fc3ac1e025bc6dc0ef501e479e430820eb0897990",
       "after_sha256": "b5d663944901ce835946409be594ca53a7d04246d178b7cf21f0906c405ffe3e",
       "declaration": {
         "schema_version": 1,
@@ -566,8 +566,8 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_eval_logger_v2"
         ],
-        "mitigation": "RefreshWriter.freeze passes byte_paged to freeze_select and continues byte-paged pages until an empty page; statement text, tables and sequence allocation are unchanged (one extra empty read per byte-paged freeze). The PostgreSQL lock-mode hunk already on dev is kept as is. No DDL, mutation or setting change. Rollback: revert the code.",
-        "review": "https://github.com/future-agi/future-agi/pull/7061#discussion_r4993806553",
+        "mitigation": "Whole change from the v1.68.0 and main blob. Both matched statements (DELETE FROM, ALTER TABLE) are unchanged. freeze() can page by bytes: such pages advance by keyset and stop only at an empty page, so each byte-paged freeze costs one extra empty read and one extra sequence block. The other hunk is a PostgreSQL lock-mode change on the organization row. No DDL, mutation or setting change. Rollback: revert the code.",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854768",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -699,7 +699,7 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "1192cdc40c9a19733eb25e93efb81166e75c61c25f27a223085b10bac7d8e2e5",
+      "before_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
       "after_sha256": "481e62504efc349fa6349c0694029edf71a3ba2e5019d26484613977d58e6daa",
       "declaration": {
         "schema_version": 1,
@@ -728,15 +728,15 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No statement changes; the single DROP DATABASE text in the operator log hint is untouched. Only telemetry_summary() changes: the boot-summary telemetry line reads config.telemetry_shares_admin_emails() to say whether the registration carries owner, admin and staff emails. No ClickHouse schema, step or data change. Rollback: revert the file.",
+        "mitigation": "Whole change from the v1.68.0 and main blob. The file sends no ClickHouse DDL of its own; its one matched text (DROP DATABASE) is an operator log hint about unused Temporal Postgres databases and is unchanged. main() calls the same ClickHouse steps, in the same order with the same arguments. New: migrate and seeds clear the boot fingerprint first and leave it unset when an advisory seed fails, so the next boot repeats them; a boot that skips migrate refuses a Postgres schema newer than the image before any ClickHouse step; status, telemetry and banner text. Rehearsed over a v1.68.0 volume with 3,000,000 spans. Rollback: revert the file.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13593#discussion_r4993864891",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854006",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tfc/management/commands/bootstrap_install.py",
-      "before_sha256": "71cd1413caa75636211e85db51d4622476f43771acdaaa87ca8db4d784afa735",
+      "before_sha256": "b92f73cbc876f4df2ae393f10db8b4d651b12584ab58d6408fb79f7580481bf0",
       "after_sha256": "811009aa93a4b7d4bf19e4d2f70d69718702c1fbf765b6fc1554277e27963964",
       "declaration": {
         "schema_version": 1,
@@ -767,9 +767,9 @@
           "clickhouse:spans",
           "clickhouse:trajectory_items"
         ],
-        "mitigation": "No ClickHouse statement, schema, table, query, or data changes. Only migrate_and_seed() adds call(\"seed_system_personas\", log) immediately after seed_system_evals (and updates the step 3 docstring) to match bootstrap_postgres. seed_system_personas is idempotent, runs under an advisory lock, and writes only missing system Persona rows in PostgreSQL without touching ClickHouse; all existing ClickHouse CREATE DATABASE, CREATE USER, ALTER USER, and native-schema texts are byte-identical. Rollback: revert the file; no ClickHouse state is altered.",
+        "mitigation": "Whole change from the v1.68.0 and main blob. All six CREATE DATABASE, CREATE USER and ALTER USER texts are unchanged, still IF NOT EXISTS or an idempotent password reset. New: migrate refuses when django_migrations holds rows the image lacks (two shipped v1.67.0/v1.68.0 names and one rename allowed), seed_system_personas writes missing PostgreSQL rows only, a failed seed_ready_environments is reported so it is retried, and a longer native-schema error text. Rehearsed over a v1.68.0 volume with 3,000,000 spans. Rollback: revert the file; no ClickHouse state to undo.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/14390#discussion_r5011760039",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854214",
         "large_volume_rehearsal": true
       }
     },
@@ -1141,7 +1141,7 @@
     },
     {
       "path": "futureagi/agentic_eval/core/database/ch_vector.py",
-      "before_sha256": "25881d9373ab1bd94c37f671435de15c2fb282d4d28a0ad977de4455a472f032",
+      "before_sha256": "f43e5df34413250c58fda3430e812775f7c3f177d39b2931a64b7ab2221d1fe4",
       "after_sha256": "5a66ac258135c7dff87b1184e62109468e2aaa0209e6cc26f90ee0638718d130",
       "declaration": {
         "schema_version": 1,
@@ -1155,15 +1155,15 @@
           "clickhouse:dataset_embeddings",
           "clickhouse:syn"
         ],
-        "mitigation": "Adds deleted = 0 filtering to get_num_vectors and get_random_examples so synthetic-data reads skip tombstoned chunks, matching every other read path. Adds mark_file_chunks_deleted which delegates to existing mark_deleted_by_metadata (ALTER TABLE syn UPDATE deleted = 1 WHERE deleted = 0 with mutations_sync=2), requiring all three scopes (kb_id/eval_id, file_id, organization_id) so per-file tombstoning cannot widen. No schema change, no migration step, no backfill; rollback is a plain code revert.",
+        "mitigation": "Whole change from the v1.68.0 and main blob. The same eight CREATE, DROP and ALTER statement texts. New: the native client is wrapped in guard_native_client, an optional before_write hook runs before the existing tombstone UPDATE and insert, mark_file_chunks_deleted reuses the existing metadata tombstone UPDATE scoped by knowledge base, file and organization (all three required), and two reads skip deleted = 1. Runs only on user actions, never on deploy or migrate; the UPDATE is idempotent (deleted = 0 predicate) and waits with mutations_sync = 2. Rollback: revert the code; tombstoned rows stay hidden.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/5536#discussion_r5011954743",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854424",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/agentic_eval/core/embeddings/embedding_manager.py",
-      "before_sha256": "058e412f90f65fa4cde99548cae28f74e5bf8c169f7d5139079ce01d1da3681e",
+      "before_sha256": "e549ccb4296d81c6f20d2f59de3daa13a8e1a66f15538fe18530e1d57897b0f0",
       "after_sha256": "e63ca97132ec83d5932b76a98f54c9f80b22e11c1926f8cb227058098d0783df",
       "declaration": {
         "schema_version": 1,
@@ -1174,9 +1174,9 @@
         "tables": [
           "clickhouse:syn"
         ],
-        "mitigation": "Replaces per-file ALTER TABLE syn DELETE (delete_chunks) with soft_delete_file_chunks calling ClickHouseVectorDB.mark_file_chunks_deleted (ALTER TABLE syn UPDATE deleted = 1 with mutations_sync=2), keeping the same (eval_id, file_id, organization_id) tenant/file scope and missing-table no-op. Leaves delete_kb_chunks unchanged for whole-KB deletion. Mutation is idempotent on retry (deleted = 0 in predicate); no schema change, no upgrade-time step, no backfill. Rollback: revert the commit.",
+        "mitigation": "Whole change from the v1.68.0 and main blob. Removing one knowledge-base file now tombstones its chunks (UPDATE deleted = 1) instead of ALTER DELETE. delete_kb_chunks() is a new ALTER TABLE DELETE, bound parameters, limited to one knowledge base and one organization, used only when a user deletes the whole knowledge base; it is asynchronous and removes rows for good. Both are repeatable, rewrite every part that holds a matching row, and never run on deploy or migrate. No schema change. Rollback: revert the code; chunks of a deleted knowledge base are not restored.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/5536#discussion_r5011954746",
+        "review": "https://github.com/future-agi/future-agi/pull/14761#discussion_r5012854597",
         "large_volume_rehearsal": true
       }
     },

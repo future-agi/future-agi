@@ -127,7 +127,9 @@ it("opens scoped feedback from the classic evaluation detail", async () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Inspect evaluation" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Judge details for Output" }),
+  );
   expect(screen.getByText("Evaluation detail")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Add Feedback" }));
   expect(
@@ -167,7 +169,7 @@ it("keeps the classic row Show Diff action enabled with NEW compare routes off",
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  const diff = screen.getByRole("button", { name: "Show Diff" });
+  const diff = screen.getByRole("button", { name: /Show diff/i });
   expect(diff).toBeEnabled();
   fireEvent.click(diff);
   expect(toggle).toHaveBeenCalledTimes(1);

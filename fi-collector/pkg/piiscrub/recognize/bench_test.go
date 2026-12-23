@@ -20,7 +20,7 @@ func BenchmarkRecognizers(b *testing.B) {
 		`The test used pk_test_EXAMPLEabcdefghij0123456789.` + "\n"
 	text := strings.Repeat(entry, 4)
 	b.Run("collectCandidates", func(b *testing.B) {
-		benchmarkCollector(b, text, contentScan.collectCandidates, map[string]string{
+		benchmarkCollector(b, text, collectCandidates, map[string]string{
 			EntityEmail:      "user@example.com",
 			EntityPhone:      "(212) 555-0123",
 			EntityIP:         "192.0.2.44",
@@ -36,6 +36,12 @@ func BenchmarkRecognizers(b *testing.B) {
 			return contentScan.collectPhones(text, nil, admit)
 		}, map[string]string{EntityPhone: "(212) 555-0123"})
 	})
+	// The parity matcher, which runs only when the operator selects it.
+	b.Run("collectPhonesParity", func(b *testing.B) {
+		benchmarkCollector(b, text, func(text string, admit func() bool) ([]Finding, bool) {
+			return collectPhonesParity(text, nil, admit)
+		}, map[string]string{EntityPhone: "(212) 555-0123"})
+	})
 
 	// Keep the inspection benchmarks for isolated per-recognizer comparisons.
 	w := wrap(text) // shared by the analyzer; not part of each recognizer's cost
@@ -45,6 +51,7 @@ func BenchmarkRecognizers(b *testing.B) {
 	}{
 		{"email", w, findEmails},
 		{"phone", text, findPhones},
+		{"phone-parity", text, findPhonesParity},
 		{"ip", w, findIPs},
 		{"card", w, findCreditCards},
 		{"ssn", w, findSSNs},

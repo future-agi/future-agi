@@ -6447,7 +6447,9 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
         )
 
     assert status_name == "ok"
-    assert len(analytics.calls) == 3
+    # 1 page-0 aggregate query + 3 page enrichment queries (content + 2 user lookups),
+    # all sharing the same request deadline and read settings.
+    assert len(analytics.calls) == 4
     assert all(
         0 < call["timeout_ms"] <= TRACE_LIST_ENRICHMENT_TIMEOUT_MS
         for call in analytics.calls

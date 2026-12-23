@@ -20,6 +20,7 @@ from rest_framework.viewsets import ModelViewSet
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.utils import get_request_organization
+from model_hub.services import dataset_public_links, dataset_share
 from tfc.constants.roles import RolePermissions
 from tfc.middleware.workspace_context import (
     get_current_organization,
@@ -29,7 +30,11 @@ from tfc.middleware.workspace_context import (
     restored_workspace_context,
     set_workspace_context,
 )
-from tfc.utils.api_contracts import validated_api_request, validated_request
+from tfc.utils.api_contracts import (
+    hide_swagger_schema_for_actions,
+    validated_api_request,
+    validated_request,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_no_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
@@ -72,6 +77,7 @@ logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
 
 SUPPORTED_SHARED_RESOURCE_TYPES = {
+    ResourceType.DATASET.value,
     ResourceType.TRACE.value,
     ResourceType.DASHBOARD.value,
     ResourceType.PROJECT.value,
@@ -105,6 +111,9 @@ def _can_manage_link(user, link):
     return _user_is_link_admin(user, link)
 
 
+# Reissue stays out of the public schema until the dataset link shapes are
+# contracted; the frontend calls it directly.
+@hide_swagger_schema_for_actions("reissue")
 class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     """CRUD for shared links. Requires authentication."""
 
@@ -125,9 +134,16 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         # ?mine=true lists only the caller's own links.
         if self.request.query_params.get("mine", "").lower() in {"true", "1"}:
             qs = qs.filter(created_by=self.request.user)
+        # A dataset link's token is shown only to workspace admins; other
+        # members read dataset links through the dataset listing below.
+        workspace = getattr(self.request, "workspace", None)
+        if not workspace or not dataset_share.admin(self.request, workspace):
+            qs = qs.exclude(resource_type=ResourceType.DATASET.value)
         return _scope_shared_links_for_caller(qs, self.request)
 
     def list(self, request, *args, **kwargs):
+        if request.query_params.get("resource_type") == ResourceType.DATASET.value:
+            return dataset_public_links.listing(request)
         qs = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(qs, many=True)
         return self._gm.success_response(serializer.data)
@@ -148,6 +164,7 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             return SharedLinkDetailSerializer
         return SharedLinkListSerializer
 
+    @dataset_public_links.route_dataset_create
     def create(self, request, *args, **kwargs):
         serializer = SharedLinkCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -243,8 +260,11 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         )
         return self._deny_change(request, link, require_write=not own_restricted)
 
+    @dataset_share.respond_to_refusal
     def partial_update(self, request, *args, **kwargs):
         link = self.get_object()
+        if link.resource_type == ResourceType.DATASET.value:
+            dataset_share.fail(400, "Create a new dataset link to change its options.")
         denied = self._deny_change(request, link)
         if denied is not None:
             return denied
@@ -264,6 +284,8 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         link = self.get_object()
+        if link.resource_type == ResourceType.DATASET.value:
+            return dataset_public_links.revoke(request, link)
         denied = self._deny_change(request, link, require_write=False)
         if denied is not None:
             return denied
@@ -271,10 +293,21 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         link.save(update_fields=["is_active"])
         return self._gm.success_response({"message": "Link revoked"})
 
+    @action(detail=True, methods=["post"], url_path="reissue")
+    def reissue(self, request, pk=None):
+        """Replace a public dataset link made before versioning."""
+        link = self.get_object()
+        if link.resource_type != ResourceType.DATASET.value:
+            return self._gm.bad_request("Only dataset links can be reissued")
+        return dataset_public_links.reissue(request, link)
+
     @action(detail=True, methods=["post"], url_path="access")
+    @dataset_share.respond_to_refusal
     def add_access(self, request, pk=None):
         """Add email(s) to the ACL of a shared link."""
         link = self.get_object()
+        if link.resource_type == ResourceType.DATASET.value:
+            dataset_share.fail(400, "Dataset links use the workspace sharing policy.")
         denied = self._deny_acl_change(request, link)
         if denied is not None:
             return denied
@@ -294,9 +327,12 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         methods=["delete"],
         url_path="access/(?P<access_id>[^/.]+)",
     )
+    @dataset_share.respond_to_refusal
     def remove_access(self, request, pk=None, access_id=None):
         """Remove an email from the ACL."""
         link = self.get_object()
+        if link.resource_type == ResourceType.DATASET.value:
+            dataset_share.fail(400, "Dataset links use the workspace sharing policy.")
         denied = self._deny_acl_change(request, link)
         if denied is not None:
             return denied
@@ -367,6 +403,24 @@ def _check_shared_link_access(request, token):
             code="service_unavailable",
         )
 
+    # A dedicated MCP key counts reads in its own organization only. A link
+    # resolves in the link's organization, so a key of another organization
+    # would read cases whose reads are never counted, public link or not.
+    org_api_key = getattr(request, "org_api_key", None)
+    if (
+        org_api_key is not None
+        and getattr(org_api_key, "type", None) == "mcp"
+        and link.organization_id != org_api_key.organization_id
+    ):
+        return None, _gm.forbidden_response(
+            "You don't have access to this shared resource"
+        )
+
+    if link.resource_type == ResourceType.DATASET.value:
+        # Dataset resolution reads the live workspace policy and owns its
+        # 404/403/410 answers.
+        return link, None
+
     if not link.is_accessible:
         reason = "expired" if link.is_expired else "revoked"
         return None, _gm.custom_error_response(
@@ -420,6 +474,13 @@ def resolve_shared_link(request, token):
     link, error = _check_shared_link_access(request, token)
     if error is not None:
         return error
+
+    if link.resource_type == ResourceType.DATASET.value:
+        # Read-only and never cached: every open re-checks the live policy.
+        response = _in_link_workspace(link, dataset_public_links.resolve, request, link)
+        response["Cache-Control"] = "no-store"
+        response["Pragma"] = "no-cache"
+        return response
 
     # Resolve the resource. The link decides what it shows, so a signed-in
     # viewer with no workspace reads it as an anonymous viewer does.
@@ -850,6 +911,7 @@ def _resolve_resource(link):
 
 
 def _resolve_shared_call_execution(link):
+    from simulate.utils.ended_reason import ended_reason_for_shared_link
     from simulate.views.run_results_v3 import build_call_execution_detail
 
     call = _get_shared_call_execution(
@@ -862,9 +924,18 @@ def _resolve_shared_call_execution(link):
     # The call is looked up in the link's organization, so its run decides
     # whether its recordings are served. Where that organization is unknown
     # the call cannot be checked there: it is served with no URL at all.
-    return build_call_execution_detail(
+    data = build_call_execution_detail(
         call, workspace=link.workspace, every_url=link.organization is None
     )
+    # A shared link shows a call's stored end reason only when the recorded
+    # source is safe to expose publicly or matches a fixed sentence; otherwise
+    # it falls back to a generic sentence. Strip raw provider payloads and
+    # prior rerun snapshots that shared screens do not display.
+    data["ended_reason"] = ended_reason_for_shared_link(call)
+    data.pop("provider_call_data", None)
+    if "rerun_snapshots" in data:
+        data["rerun_snapshots"] = []
+    return data
 
 
 def _in_link_workspace(link, build, *args):

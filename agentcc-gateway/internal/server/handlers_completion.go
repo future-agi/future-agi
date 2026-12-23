@@ -31,7 +31,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -167,15 +167,10 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		req.Model = upstreamModel
 		chatReq.Model = upstreamModel
 		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 		}
 	}
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
-		return
-	}
-
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
 
@@ -183,19 +178,9 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	// org-provider fallback or override with no billing metadata.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)
 
-	// Enforce provider ACL.
-	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-		allowed := false
-		for _, p := range splitCSV(allowedCSV) {
-			if p == rc.Provider {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, models.ErrForbidden("API key does not have access to provider: "+rc.Provider)))
-			return
-		}
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
@@ -219,7 +204,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.handleCompletionStream(ctx, w, rc, provider)
-	} else if native, ok := provider.(nativeTextCompletionProvider); ok {
+	} else if native, ok := supportsNativeTextCompletion(provider); ok {
 		rc.GuardrailInspectionOnly = true
 		// The cache key is built from ToChatRequest, which drops echo and
 		// best_of (logprobs and suffix get their own partitions), so a cached
@@ -249,6 +234,17 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 type nativeTextCompletionProvider interface {
 	providers.Provider
 	TextCompletion(ctx context.Context, req *models.CompletionRequest) (*models.CompletionResponse, error)
+}
+
+func supportsNativeTextCompletion(p providers.Provider) (nativeTextCompletionProvider, bool) {
+	native, ok := p.(nativeTextCompletionProvider)
+	if !ok {
+		return nil, false
+	}
+	if check, ok := p.(interface{ SupportsNativeTextCompletion() bool }); ok && !check.SupportsNativeTextCompletion() {
+		return nil, false
+	}
+	return native, true
 }
 
 // isLegacyCompletionModel returns true for models that only expose the

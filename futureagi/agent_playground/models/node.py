@@ -5,7 +5,7 @@ from typing import Any
 
 import jsonschema
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import models, router, transaction
 
 from agent_playground.models.choices import (
     RESERVED_NAME_CHARS,
@@ -63,6 +63,21 @@ def _strip_required(schema: Any) -> Any:
         else:
             stripped[key] = _strip_required(value)
     return stripped
+
+
+def validate_config_schema(
+    config: Any, schema: dict[str, Any], partial: bool = False
+) -> None:
+    """Raise ValidationError when ``config`` does not match ``schema``.
+
+    partial=True checks shape only (``required`` stripped, see _strip_required).
+    """
+    if partial:
+        schema = _strip_required(schema)
+    try:
+        jsonschema.validate(instance=config, schema=schema)
+    except jsonschema.ValidationError as e:
+        raise ValidationError(f"Invalid config: {e.message}") from e
 
 
 class Node(BaseModel):
@@ -174,13 +189,7 @@ class Node(BaseModel):
 
             if PromptTemplateNode.no_workspace_objects.filter(node_id=self.pk).exists():
                 return
-        schema = self.node_template.config_schema
-        if partial:
-            schema = _strip_required(schema)
-        try:
-            jsonschema.validate(instance=self.config, schema=schema)
-        except jsonschema.ValidationError as e:
-            raise ValidationError(f"Invalid config: {e.message}") from e
+        validate_config_schema(self.config, self.node_template.config_schema, partial)
 
     def _validate_position(self) -> None:
         """
@@ -347,12 +356,23 @@ class Node(BaseModel):
         self._validate_no_graph_reference_cycle()
 
     def save(self, *args, **kwargs):
-        skip_validation = kwargs.pop("skip_validation", False)
-        if self.ref_graph_version_id and not self.deleted:
-            from agent_playground.utils.reference_locks import lock_reference_graphs
+        from agent_playground.services.engine.output_sinks.scope import (
+            validate_node_sink_save,
+        )
 
-            # Draft saves skip content validation, not referential integrity.
-            with transaction.atomic():
+        using = kwargs.get("using") or router.db_for_write(type(self))
+        kwargs["using"] = using
+        skip_validation = kwargs.pop("skip_validation", False)
+        with transaction.atomic(using=using):
+            # Compare to persisted primary state, not a stale/cached instance.
+            # Draft/schema bypasses never bypass exact tenant authorization.
+            validate_node_sink_save(
+                self, using=using, update_fields=kwargs.get("update_fields")
+            )
+            if self.ref_graph_version_id and not self.deleted:
+                from agent_playground.utils.reference_locks import lock_reference_graphs
+
+                # Draft saves skip content validation, not referential integrity.
                 owner = (
                     GraphVersion.no_workspace_objects.using("default")
                     .select_related("graph")
@@ -363,9 +383,6 @@ class Node(BaseModel):
                     [self.ref_graph_version_id],
                     owner_version_id=owner.pk,
                 )
-                if not skip_validation:
-                    self.clean()
-                return super().save(*args, **kwargs)
-        if not skip_validation:
-            self.clean()
-        return super().save(*args, **kwargs)
+            if not skip_validation:
+                self.clean()
+            return super().save(*args, **kwargs)
