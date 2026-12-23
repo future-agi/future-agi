@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo } from "react";
+import React, { useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Step from "@mui/material/Step";
@@ -21,8 +22,8 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 import { deploymentCreateRequest } from "../code/deploymentRequests";
 import { useCanManageDeployments } from "../code/manageRole";
 import ShowAsCode from "../code/ShowAsCode";
-import { observeSettingOf } from "./api/deploymentsApi";
 import {
+  isTransient,
   newIdempotencyKey,
   retryIdempotent,
   useDeployment,
@@ -34,16 +35,15 @@ import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import { deploymentNameFrom } from "./lib/bundle";
-import { liveRevisionOf } from "./lib/format";
 import { deploymentPath, deploymentsPath } from "./lib/links";
 import {
-  DEFAULT_SCALING,
-  DEFAULT_TRACING,
-  defaultScalingForPlan,
-  normalizeScaling,
-  normalizeTracing,
-} from "./lib/scalingTracing";
-import { rowsFromEnv, settingsProblems } from "./lib/settingsForm";
+  deployInput,
+  formSettings,
+  noEdits,
+  recordEdits,
+  redeployBase,
+} from "./lib/redeploy";
+import { settingsProblems } from "./lib/settingsForm";
 import { useDeploymentPlan } from "./lib/useDeploymentPlan";
 import {
   CreateError,
@@ -55,111 +55,84 @@ import SettingsStep from "./new/SettingsStep";
 import SourceStep from "./new/SourceStep";
 
 const STEPS = ["Source", "Settings", "Deploy"];
-const EMPTY_SETTINGS = {
-  name: "",
-  rows: [],
-  secretRefs: [],
-  // Default off to match scale-to-zero (minReplicas: 0); enabling Studio
-  // requires at least 1 warm replica so creation does not 409 studio_unreachable.
-  studio: false,
-  scaling: { ...DEFAULT_SCALING },
-  tracing: { ...DEFAULT_TRACING },
-};
+const NO_DRAFT = { fingerprint: null, key: null };
 
-/** One Idempotency-Key per distinct request: the same request re-sent keeps it. */
-function useRequestKey(bundle, settings, env) {
-  const fingerprint = JSON.stringify([
-    bundle?.contentSha256,
-    settings.name,
-    Object.entries(env),
-    settings.secretRefs,
-    settings.studio,
-    settings.scaling,
-    settings.tracing,
-  ]);
-  const ref = useHubDraftRef("wizard.requestKey", { fingerprint: null, key: null });
+/**
+ * One Idempotency-Key per distinct request: the same request re-sent keeps it.
+ * `input` is what Deploy sends (lib/redeploy.js), whole, so nothing that
+ * changes the request can keep an old key.
+ */
+function useRequestKey(input) {
+  const ref = useHubDraftRef("wizard.requestKey", NO_DRAFT);
+  const fingerprint = JSON.stringify({
+    ...input,
+    bundle: input.bundle?.contentSha256,
+  });
   if (ref.current.fingerprint !== fingerprint) {
     ref.current = { fingerprint, key: newIdempotencyKey("deploy") };
   }
-  return ref.current.key;
+  const renew = useCallback(() => {
+    ref.current = NO_DRAFT;
+  }, [ref]);
+  return [ref.current.key, renew];
 }
 
-function Wizard({ base, initialBundle = null }) {
+/**
+ * The deployment this form adds a version to, or null for a new name. It is
+ * the one the page's link names (`linked`), or the one that already has the
+ * typed name; either way its detail carries the settings to start from.
+ * `lookup` says whether that is known yet: a name that could not be checked is
+ * never treated as new, because EE would replace the settings of a deployment
+ * that has it.
+ */
+function useRedeployTarget(linked, name) {
+  const list = useDeploymentList();
+  const named = (list.data || []).find((d) => d.name === name) || null;
+  const target = linked || named;
+  const detail = useDeployment(target?.id);
+  const base = useMemo(
+    () => (target && detail.data ? redeployBase(detail.data) : null),
+    [target, detail.data],
+  );
+  const read = target ? detail : list;
+  const state = read.data ? "ready" : read.error ? "failed" : "reading";
+  return {
+    existing: named || linked,
+    base,
+    lookup: { state, name: target?.name, retry: () => read.refetch() },
+  };
+}
+
+function Wizard({ linked = null, initialBundle = null }) {
   const navigate = useNavigate();
   const workspacePlan = useDeploymentPlan();
-  const scalingTouchedRef = useHubDraftRef("wizard.scalingTouched", false);
-  const hasSavedScaling = Boolean(base?.scaling || base?.scale);
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
-  const [settings, setSettings] = useHubDraftState("wizard.settings", () => {
-    if (!base) {
-      return {
-        ...EMPTY_SETTINGS,
-        scaling: defaultScalingForPlan(workspacePlan),
-        tracing: { ...DEFAULT_TRACING },
-        name: initialBundle
-          ? deploymentNameFrom(initialBundle.manifest.name)
-          : "",
-      };
-    }
-    const savedScaling = base.scaling || base.scale;
-    const baseScaling = savedScaling
-      ? normalizeScaling(savedScaling)
-      : defaultScalingForPlan(workspacePlan);
-    const studio =
-      typeof base.studio === "boolean"
-        ? base.studio
-        : baseScaling.minReplicas >= 1;
-    // Studio runs on replica 0, so reconcile any redeploy state where Studio
-    // is enabled without a warm replica to avoid 409 studio_unreachable.
-    const scaling =
-      studio && baseScaling.minReplicas < 1
-        ? {
-            ...baseScaling,
-            minReplicas: 1,
-            maxReplicas: Math.max(1, baseScaling.maxReplicas),
-          }
-        : baseScaling;
-    return {
-      name: base.name,
-      rows: rowsFromEnv(base.env),
-      secretRefs: [...(base.secretRefs || [])],
-      studio,
-      scaling,
-      tracing: tracingFromBase(base),
-    };
-  });
-  // When the workspace plan resolves asynchronously, sync untouched initial
-  // scaling for new deployments or redeploys without saved scaling so the
-  // wizard opens valid under the active (or fail-safe developer) plan cap.
-  useEffect(() => {
-    if (hasSavedScaling || scalingTouchedRef.current) return;
-    const clamped = defaultScalingForPlan(workspacePlan);
-    setSettings((s) => {
-      const current = s.scaling || DEFAULT_SCALING;
-      if (
-        current.maxReplicas === clamped.maxReplicas &&
-        current.minReplicas <= clamped.maxReplicas
-      ) {
-        return s;
-      }
-      return {
-        ...s,
-        scaling: {
-          ...current,
-          minReplicas: Math.min(current.minReplicas, clamped.maxReplicas),
-          maxReplicas: clamped.maxReplicas,
-        },
-      };
-    });
-  }, [hasSavedScaling, workspacePlan, setSettings, scalingTouchedRef]);
+  const [edits, setEdits] = useHubDraftState("wizard.edits", () =>
+    noEdits(
+      linked?.name ??
+        (initialBundle ? deploymentNameFrom(initialBundle.manifest.name) : ""),
+    ),
+  );
+  const {
+    existing,
+    base: current,
+    lookup,
+  } = useRedeployTarget(linked, edits.name);
+  // The review shows, and Deploy sends, the settings as they were read when the
+  // review opened; a version that appears meanwhile is said, not mixed in.
+  const [reviewed, setReviewed] = useHubDraftState("wizard.reviewed", null);
+  const reviewing = step === 2 && reviewed !== null;
+  const base = reviewing ? reviewed.base : current;
+  const id = (reviewing ? base?.id : existing?.id) ?? null;
+  const settings = useMemo(
+    () => formSettings(edits, base, workspacePlan, id),
+    [edits, base, workspacePlan, id],
+  );
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
-  const list = useDeploymentList();
-  const existingMaxReplicas = useMemo(
-    () => base?.scaling?.maxReplicas ?? base?.scale?.max ?? undefined,
-    [base],
-  );
+  const existingMaxReplicas =
+    base?.scaling?.maxReplicas ?? base?.scaling?.max ?? undefined;
   const checks = useMemo(
     () =>
       settingsProblems({
@@ -169,35 +142,14 @@ function Wizard({ base, initialBundle = null }) {
       }),
     [settings, workspacePlan, existingMaxReplicas],
   );
-  const key = useRequestKey(bundle, settings, checks.env);
-  const existing =
-    (list.data || []).find((d) => d.name === settings.name) || null;
+  const input = useMemo(
+    () => deployInput({ bundle, settings, checks }),
+    [bundle, settings, checks],
+  );
+  const [key, renewKey] = useRequestKey(input);
 
   const create = useDeploymentMutation(
-    async (api) => {
-      const normalizedTracing = normalizeTracing(settings.tracing);
-      const tracingWithCapture =
-        typeof settings.tracing?.captureContent === "boolean"
-          ? {
-              ...normalizedTracing,
-              captureContent: settings.tracing.captureContent,
-            }
-          : normalizedTracing;
-      const observe = observeSettingOf(tracingWithCapture);
-      return api.create(
-        {
-          name: settings.name,
-          bundle,
-          env: checks.env,
-          secretRefs: settings.secretRefs,
-          studio: settings.studio,
-          scaling: normalizeScaling(settings.scaling),
-          observe,
-          tracing: tracingWithCapture,
-        },
-        { idempotencyKey: key },
-      );
-    },
+    (api) => api.create(input, { idempotencyKey: key }),
     {
       retry: retryIdempotent,
       onSuccess: (detail) => {
@@ -210,48 +162,47 @@ function Wizard({ base, initialBundle = null }) {
     },
   );
 
-  const togglePreflightTracing = (enabled) => {
-    setSettings((s) => {
-      const current = normalizeTracing(s.tracing);
-      const fallbackName = s.name ? `deploy-${s.name}` : current.projectName;
-      return {
-        ...s,
-        tracing: {
-          ...current,
-          ...(typeof s.tracing?.captureContent === "boolean"
-            ? { captureContent: s.tracing.captureContent }
-            : {}),
-          enabled: Boolean(enabled),
-          projectName: enabled ? current.projectName || fallbackName : current.projectName,
-        },
-      };
-    });
+  const change = (next, how) => {
+    setEdits((previous) => recordEdits(previous, settings, next, how));
     create.reset();
   };
+
+  const togglePreflightTracing = (enabled) =>
+    change({
+      ...settings,
+      tracing: { ...settings.tracing, enabled: Boolean(enabled) },
+    });
 
   const chooseBundle = (next) => {
     setBundle(next);
     create.reset();
-    if (next && !base && !settings.name) {
-      const nextName = deploymentNameFrom(next.manifest.name);
-      setSettings((s) => ({
-        ...s,
-        name: nextName,
-        tracing:
-          s.tracing?.enabled && !s.tracing.projectName && nextName
-            ? { ...s.tracing, projectName: `deploy-${nextName}` }
-            : s.tracing,
+    if (next && !settings.name)
+      setEdits((previous) => ({
+        ...previous,
+        name: deploymentNameFrom(next.manifest.name),
       }));
-    }
   };
 
-  const canContinue =
-    step === 0 ? Boolean(bundle) : step === 1 ? checks.ok : false;
+  // What the review was read from is no longer what runs: another deploy, a
+  // roll back, or a deployment that took this name meanwhile. Not after a send
+  // whose answer was lost: that request may be the new version itself, and
+  // sending it again under its key is safe.
+  const outdated =
+    reviewing &&
+    !create.isPending &&
+    !isTransient(create.error) &&
+    ((existing?.id ?? null) !== id ||
+      (lookup.state === "ready" && current?.revision !== base?.revision));
+  const ready = checks.ok && (reviewing ? !outdated : lookup.state === "ready");
+  const canContinue = step === 0 ? Boolean(bundle) : step === 1 ? ready : false;
   // What Deploy would send, built only while "Show as code" is open; nothing
   // for a member, whom EE refuses a deploy (manageRole.js).
   const deployRequest = useCallback(
-    () => deploymentCreateRequest({ bundle, settings, checks }, { canManage }),
-    [bundle, settings, checks, canManage],
+    () =>
+      ready
+        ? deploymentCreateRequest({ bundle, settings, checks }, { canManage })
+        : null,
+    [bundle, settings, checks, canManage, ready],
   );
 
   return (
@@ -286,15 +237,10 @@ function Wizard({ base, initialBundle = null }) {
             checks={checks}
             plan={workspacePlan}
             grandfatheredMaxReplicas={existingMaxReplicas}
-            nameLocked={Boolean(base)}
+            nameLocked={Boolean(linked)}
             existing={existing}
-            onChange={(next) => {
-              if (next.scaling !== settings.scaling) {
-                scalingTouchedRef.current = true;
-              }
-              setSettings(next);
-              create.reset();
-            }}
+            lookup={lookup}
+            onChange={change}
           />
         )}
         {step === 2 &&
@@ -304,6 +250,8 @@ function Wizard({ base, initialBundle = null }) {
               revision={tracked.revision}
               onEdit={() => {
                 setTracked(null);
+                // Deploying again after a failed version is a new request.
+                renewKey();
                 create.reset();
                 setStep(1);
               }}
@@ -313,8 +261,14 @@ function Wizard({ base, initialBundle = null }) {
               <DeployReview
                 bundle={bundle}
                 settings={settings}
-                env={checks.env}
+                checks={checks}
               />
+              {outdated && (
+                <Alert severity="warning" data-testid="review-outdated">
+                  {settings.name} changed after this review opened. Go back to
+                  Settings to see what it runs with now, then deploy.
+                </Alert>
+              )}
               <CreateError error={create.error} />
             </Box>
           ))}
@@ -335,7 +289,10 @@ function Wizard({ base, initialBundle = null }) {
               color="primary"
               size="small"
               disabled={!canContinue}
-              onClick={() => setStep(step + 1)}
+              onClick={() => {
+                if (step === 1) setReviewed({ base: current });
+                setStep(step + 1);
+              }}
               data-testid="wizard-continue"
             >
               Continue
@@ -344,7 +301,7 @@ function Wizard({ base, initialBundle = null }) {
             <DeployButton
               onClick={() => create.mutate()}
               pending={create.isPending}
-              disabled={!bundle || !checks.ok || !canManage}
+              disabled={!bundle || !ready || !canManage}
             />
           )}
         </Box>
@@ -367,46 +324,11 @@ function Wizard({ base, initialBundle = null }) {
   );
 }
 
-Wizard.propTypes = { base: PropTypes.object, initialBundle: PropTypes.object };
-
-/**
- * The tracing a new revision starts from. EE's observe view reports the
- * deployment's stored setting (enabled, captureContent and its project name),
- * so a redeploy that leaves tracing alone sends back the setting it has.
- */
-function tracingFromBase(base) {
-  const tracing = normalizeTracing(base.tracing, base.observe);
-  const stored = base.observe;
-  if (
-    typeof base.tracing?.enabled === "boolean" ||
-    typeof stored?.enabled !== "boolean"
-  ) {
-    return tracing;
-  }
-  return {
-    ...tracing,
-    enabled: stored.enabled,
-    projectName: tracing.projectName || String(stored.projectName || ""),
-    ...(typeof stored.captureContent === "boolean"
-      ? { captureContent: stored.captureContent }
-      : {}),
-  };
-}
-
-/** The settings a new revision of an existing deployment starts from. */
-function baseFrom(detail) {
-  const revision = liveRevisionOf(detail) || (detail.revisions || [])[0] || {};
-  return {
-    name: detail.name,
-    env: revision.env || {},
-    secretRefs: revision.secretRefs || [],
-    studio: revision.studio,
-    scaling: detail.scaling,
-    scale: detail.scale,
-    tracing: detail.tracing,
-    observe: detail.observe,
-  };
-}
+Wizard.propTypes = {
+  /** The detail of the deployment the page's link names. */
+  linked: PropTypes.object,
+  initialBundle: PropTypes.object,
+};
 
 function NextRevision({ id }) {
   const query = useDeployment(id);
@@ -418,7 +340,7 @@ function NextRevision({ id }) {
         onRetry={() => query.refetch()}
       />
     );
-  return <Wizard base={baseFrom(query.data)} />;
+  return <Wizard linked={query.data} />;
 }
 
 NextRevision.propTypes = { id: PropTypes.string.isRequired };

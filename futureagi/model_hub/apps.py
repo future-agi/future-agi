@@ -95,6 +95,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
         "encrypt_provider_credentials",
+        # Registers (--add) or revokes the public keys that sign the Console's
+        # model calls; _console_run_signer_keys_read_only admits the list.
+        "agentcc_console_run_signer_keys",
         # Encrypts gateway org-config secrets stored in clear (dry run without
         # --apply). No upgrade step runs it: see the command.
         "agentcc_encrypt_org_config_secrets",
@@ -396,6 +399,15 @@ def _harness_backfill_check_only(options: list[str]) -> bool:
     return True
 
 
+def _console_run_signer_keys_read_only(options: list[str]) -> bool:
+    """Permit listing the keys (no option) and the help text.
+
+    Closed forms only: ``--add``, ``--revoke``, their argparse abbreviations and
+    unknown future flags stay blocked unless authorized as an operator mutation.
+    """
+    return options in ([], ["-h"], ["--help"])
+
+
 def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
     """Permit read-only ``ledger_legacy_backfill_repair`` dry runs (no ``--apply``).
 
@@ -488,6 +500,11 @@ def guarded_management_command(argv: list[str]) -> str | None:
         return None
     if command == "ch_trace_retention" and _ch_trace_retention_read_only(
         argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if (
+        command == "agentcc_console_run_signer_keys"
+        and _console_run_signer_keys_read_only(argv[argv.index(command) + 1 :])
     ):
         return None
     if command == "retire_org_keys_733":

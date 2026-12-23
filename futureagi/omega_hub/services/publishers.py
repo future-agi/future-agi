@@ -11,7 +11,7 @@ from omega_hub import reserved
 from omega_hub.errors import HubError
 from omega_hub.models import Publisher
 from omega_hub.permissions import can_act_for_publisher, org_level
-from omega_hub.services import audit, email_verification, storage
+from omega_hub.services import audit, cache_keys, email_verification, storage
 from omega_hub.services.refs import handle_used
 from tfc.constants.levels import Level
 
@@ -177,6 +177,8 @@ def set_avatar(
             data={"fields": ["avatar"]},
         )
         transaction.on_commit(lambda: storage.get_store().purge(other_key))
+    # The kept export names the picture's address.
+    cache_keys.invalidate_listing()
     return publisher
 
 

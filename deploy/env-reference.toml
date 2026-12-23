@@ -2975,6 +2975,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "A Go duration (`60s`, `5m`): the gateway also re-reads keys and org settings from the app this often, so a gateway that started before the app (Distributed on a slow host) or several gateway replicas catch up. A gateway from before this setting ignores it and syncs only on start: its `control plane sync enabled` log line shows an `interval` of `0s`. Helm sets it in the gateway's config file, which every gateway reads."
 
     [[part.section.row]]
+    keys = ["AGENTCC_ORG_SYNC_MAX_BYTES"]
+    default = "empty (500 MiB); Helm: `agentccGateway.config.control_plane.org_sync_max_bytes`"
+    setups = ["S", "D", "H"]
+    text = "The most bytes of org settings the gateway reads in one load, all organizations together. Above it the gateway logs the error `the org configs are too large to load` and keeps the settings it has; a gateway that has just started stays not ready. A warning is logged from 100 MiB. Raise it together with the gateway's memory. `0` or less means the default."
+
+    [[part.section.row]]
     keys = ["GATEWAY_POOL_STORE_PATH"]
     default = "`/tmp/account-pools.json` (Standalone: `/data/account-pools.json`; Helm: Redis via `agentccGateway.redis.enabled=auto` or PVC via `agentccGateway.poolStore.persistence.enabled=true` -> `/var/lib/agentcc-gateway/account-pools.json`)"
     setups = ["S", "D", "H"]
