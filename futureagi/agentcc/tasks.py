@@ -2,7 +2,7 @@ import structlog
 from celery import shared_task
 
 from agentcc.approval_tasks import reconcile_mcp_approvals as reconcile_mcp_approvals
-from agentcc.services.webhook_delivery import deliver_webhook_events
+from agentcc.services.webhook_delivery import RUN_SEND_SECONDS, deliver_webhook_events
 
 logger = structlog.get_logger(__name__)
 
@@ -31,7 +31,9 @@ def check_gateway_health():
 
 @shared_task(name="agentcc.process_webhook_events")
 def process_webhook_events(org_id=None, limit=100):
-    return deliver_webhook_events(org_id=org_id, limit=limit)
+    return deliver_webhook_events(
+        org_id=org_id, limit=limit, max_seconds=RUN_SEND_SECONDS
+    )
 
 
 @shared_task(name="agentcc.maintain_webhook_events")

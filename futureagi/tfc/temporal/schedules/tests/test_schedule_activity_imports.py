@@ -193,3 +193,21 @@ def test_checker_treats_except_handler_body_as_unguarded():
 
 def test_checker_allows_shipped_modules():
     assert unresolvable_unguarded_imports(_shipped_import_activity) == []
+
+
+def test_each_schedule_id_is_registered_once():
+    """``get_all_schedules`` keeps the first entry with an id and drops the
+    rest without a message, so a second one would never run."""
+    ids = [schedule.schedule_id for schedule in ALL_SCHEDULES]
+    assert [i for i in ids if ids.count(i) > 1] == []
+
+
+def test_the_gateway_alert_and_webhook_schedules_are_registered(activity_registry):
+    assert {"agentcc-alerts-evaluator", "agentcc-webhook-delivery"} <= {
+        schedule.schedule_id for schedule in ALL_SCHEDULES
+    }
+    # These two have no schedule: they are started on demand, by name.
+    assert {
+        "dispatch_agentcc_email_alerts_activity",
+        "deliver_agentcc_webhook_event_activity",
+    } <= activity_registry.keys()

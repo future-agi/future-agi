@@ -9,10 +9,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// OME-1479: Sequential unpriced BYOK calls under a tiny hard budget must emit
-// budget_unpriced_warning and debit their pre-call reservation rather than
-// silently running forever at $0, and new frontier models must exist in modeldb.
-func TestOME1479_UnpricedBYOKCallsUnderHardBudgetDebitReservationAndRefuse(t *testing.T) {
+// OME-1479: Sequential BYOK calls to a model with no price at all, under a tiny
+// hard budget, are all admitted and count for $0, never for a guess, and each
+// one carries budget_unpriced_warning so that they do not pass in silence. New
+// frontier models must exist in modeldb.
+func TestOME1479_UnpricedBYOKCallsUnderHardBudgetAreAdmittedAtZeroAndMarked(t *testing.T) {
 	store := testTenantStore("org-unpriced", &tenant.BudgetsConfig{
 		Enabled:       true,
 		DefaultPeriod: "daily",
@@ -22,7 +23,7 @@ func TestOME1479_UnpricedBYOKCallsUnderHardBudgetDebitReservationAndRefuse(t *te
 		Action:        tenant.BudgetActionBlock,
 	})
 	p := New(nil, NewPricingLookup(nil), false, store)
-	p.SetAdmissionEstimator(fixedEstimate(0.0001))
+	p.SetAdmissionEstimator(stateEstimate(Unpriced))
 
 	admitted := 0
 	refused := 0
@@ -49,8 +50,11 @@ func TestOME1479_UnpricedBYOKCallsUnderHardBudgetDebitReservationAndRefuse(t *te
 		}
 	}
 
-	if admitted != 2 || refused != 3 {
-		t.Fatalf("admitted=%d refused=%d, want admitted=2 refused=3 under $0.0002 hard budget with $0.0001 reservation", admitted, refused)
+	if admitted != 5 || refused != 0 {
+		t.Fatalf("admitted=%d refused=%d, want all 5 unpriced calls admitted", admitted, refused)
+	}
+	if spent, _ := p.getCounterSpend(p.getOrgHierarchy("org-unpriced").getOrCreateCounter("org", ""), "daily", p.clock()); spent != 0 {
+		t.Fatalf("unpriced calls booked $%v, want $0", spent)
 	}
 }
 
