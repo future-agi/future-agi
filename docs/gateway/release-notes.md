@@ -431,6 +431,29 @@ settled as before, and respect `max_cost_usd_per_call`.
 gateway reach the connectors runtime for catalog-declared calls only, without a
 `private_allow` entry. Off unless set. See `mcp.md`.
 
+### Keys: a gateway that is not available is a 503
+
+Creating, changing, deleting or syncing a gateway key asks the gateway. When
+the gateway was down or still starting, the answer was a 400 with an internal
+message. It is now a 503 with the code `gateway_unavailable`: "The gateway is
+not available right now. Try again in a moment." The platform keeps the key as
+it was, so send the same request again. A delete can already have stopped the
+key on the gateway; the second request then completes it.
+
+When the gateway refuses the change itself, the answer stays a 400 with its
+reason. Revoking a key does not change: it holds on the platform at once, and
+the answer warns when the gateway could not be reached.
+
+**Limits:** when the connection ends before the gateway answers a create, the
+gateway can hold a key that the platform does not list. Nobody received its
+secret, and a gateway that syncs with the platform drops the key at one of its
+next syncs. Create the key again.
+
+Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
+
+**Who notices:** a script that creates keys right after a deploy and reads the
+status. **What to do:** try again on a 503.
+
 ### Provider failures name their cause class
 
 A provider failure's client error carries `error.metadata.error_class` of
