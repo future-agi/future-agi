@@ -180,7 +180,14 @@ export function readTar(tar, leaveOut = () => undefined) {
     const path = longName ?? (prefix === "" ? name : `${prefix}/${name}`);
     const size = readOctal(block, 124, 12);
     const type = String.fromCharCode(block[156]);
-    const start = offset + BLOCK;
+    let start = offset + BLOCK;
+    // GNU tar writes a long map of a file's holes into extra header blocks, each
+    // saying whether another follows. The size does not count them.
+    let more = type === "S" && block[482] !== 0;
+    while (more) {
+      more = tar[start + 504] > 0;
+      start += BLOCK;
+    }
     if (size === undefined || start + size > tar.length)
       throw new TarError(
         `The archive member ${JSON.stringify(path)} is truncated.`,

@@ -331,7 +331,7 @@ describe("archives of other tools", () => {
     "run.sh": "#!/bin/sh\n",
   };
   /** One member as tar writes it: header block, then the padded data. */
-  const member = (name, type, text = "", mode = 0o644) => {
+  const member = (name, type, text = "", mode = 0o644, more = 0) => {
     const data = enc.encode(text);
     const block = new Uint8Array(512 + Math.ceil(data.length / 512) * 512);
     const put = (value, at) => block.set(enc.encode(value), at);
@@ -341,6 +341,7 @@ describe("archives of other tools", () => {
     block[156] = type.charCodeAt(0);
     put("ustar\0", 257);
     put("00", 263);
+    block[482] = more;
     block.fill(0x20, 148, 156);
     const sum = block.subarray(0, 512).reduce((a, b) => a + b, 0);
     put(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
@@ -505,6 +506,40 @@ describe("archives of other tools", () => {
       { path: "node_modules/a/index.bin", reason: "dependencies" },
     ]);
   });
+
+  it.each([1, 2])(
+    "keeps the files after one whose map of holes takes %i extra block(s)",
+    async (blocks) => {
+      // As GNU tar stores a file with many holes. Its last piece is empty, like
+      // the end of an archive.
+      const holes = member(
+        "./node_modules/.cache/data.mdb",
+        "S",
+        `${"x".repeat(512)}${"\0".repeat(1024)}`,
+        0o644,
+        1,
+      );
+      const maps = Array.from({ length: blocks }, (_, i) => {
+        const map = new Uint8Array(512).fill(0x30, 0, 504);
+        map[504] = i < blocks - 1 ? 1 : 0;
+        return map;
+      });
+      const bundle = await readBundleArchive(
+        await pack(
+          ...project("./"),
+          holes.subarray(0, 512),
+          ...maps,
+          holes.subarray(512),
+          member("./prompts/rules.md", "0", "Be kind."),
+        ),
+      );
+      expect(bundle.files.map((file) => file.path)).toEqual([
+        "omega.studio.json",
+        "prompts/rules.md",
+        "run.sh",
+      ]);
+    },
+  );
 
   it("packs the files in the order of a picked folder, whatever the archive had", async () => {
     const bundle = await readBundleArchive(
