@@ -714,7 +714,7 @@ export default function FilesTab({ sandbox }) {
   // Keep the open file in step with a rename, move or delete from the list.
   const onChanged = (change) => {
     if (change.kind === "moved") drafts.move(change.from, change.to);
-    if (change.kind === "deleted") drafts.drop(change.path);
+    if (change.kind === "deleted") drafts.dropUnder(change.path);
     if (!open) return;
     if (change.kind === "moved" && isUnder(open.path, change.from))
       setOpen({
@@ -891,7 +891,7 @@ export default function FilesTab({ sandbox }) {
             data-testid="files-no-folder"
           >
             {unsaved.some((path) => isUnder(path, dir))
-              ? "This folder isn't in the sandbox yet. It is made when you save your file."
+              ? "This is a new folder. It is made when you save your file."
               : "This folder isn't in the sandbox any more."}
           </Typography>
         )}

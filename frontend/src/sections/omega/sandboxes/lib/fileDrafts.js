@@ -4,14 +4,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { readSessionWorkspace } from "src/contexts/WorkspaceContext";
 
 import { useScope } from "../api/queries";
+import { personId } from "./person";
 
 /**
  * Text typed in a sandbox's file editor and not saved yet, kept per file until
  * it is saved or discarded. It lives in the page's memory next to the data
  * read from the server (never in the browser's storage, a file may hold a
  * secret), so another file, another tab or another page of the app doesn't
- * lose it, and signing out clears it with everything else. While any is left,
- * the browser asks before the window is closed or reloaded.
+ * lose it. It belongs to the person who is signed in, and signing out clears it
+ * with everything else. While any is left, the browser asks before the window is
+ * closed or reloaded.
  *
  * One draft is { text, base, crlf, sent }: what was typed, the content it was
  * typed over (null for a file that isn't there yet), whether the file's lines
@@ -20,7 +22,7 @@ import { useScope } from "../api/queries";
 const ROOT = "omega-sandbox-drafts";
 // A Map, because a file may be named like something every object has.
 const NONE = new Map();
-const keyOf = (scope, sandboxId) => [ROOT, scope, sandboxId];
+const keyOf = (scope, person, sandboxId) => [ROOT, scope, person, sandboxId];
 
 const guarded = new WeakSet();
 
@@ -32,7 +34,9 @@ const guarded = new WeakSet();
  */
 const anyDraft = (queryClient) =>
   queryClient
-    .getQueriesData({ queryKey: [ROOT, readSessionWorkspace().id ?? "none"] })
+    .getQueriesData({
+      queryKey: [ROOT, readSessionWorkspace().id ?? "none", personId()],
+    })
     .some(([, drafts]) => drafts?.size > 0);
 
 /** One listener per app, which looks for drafts at the moment of leaving. */
@@ -56,7 +60,7 @@ export const isUnder = (path, folder) =>
 export function useDraftPaths(sandboxId) {
   const scope = useScope();
   const { data } = useQuery({
-    queryKey: keyOf(scope, sandboxId),
+    queryKey: keyOf(scope, personId(), sandboxId),
     queryFn: () => NONE,
     enabled: false,
     initialData: NONE,
@@ -71,9 +75,10 @@ export function useDraftPaths(sandboxId) {
 /** Read and change the drafts of a sandbox; using this redraws nothing. */
 export function useFileDrafts(sandboxId) {
   const scope = useScope();
+  const person = personId();
   const queryClient = useQueryClient();
   return useMemo(() => {
-    const key = keyOf(scope, sandboxId);
+    const key = keyOf(scope, person, sandboxId);
     const all = () => queryClient.getQueryData(key) ?? NONE;
     const set = (entries) => queryClient.setQueryData(key, new Map(entries));
     return {
@@ -85,8 +90,12 @@ export function useFileDrafts(sandboxId) {
         const others = [...all()].filter(([own]) => own !== path);
         set([...others, [path, draft]]);
       },
-      /** Forget the draft of a file, or of everything in a folder. */
+      /** Forget the draft of this one file. */
       drop(path) {
+        if (all().has(path)) set([...all()].filter(([own]) => own !== path));
+      },
+      /** A file or folder was deleted: so are its drafts. */
+      dropUnder(path) {
         if (paths(all()).some((own) => isUnder(own, path)))
           set([...all()].filter(([own]) => !isUnder(own, path)));
       },
@@ -104,5 +113,5 @@ export function useFileDrafts(sandboxId) {
         if (all().size > 0) set([]);
       },
     };
-  }, [queryClient, scope, sandboxId]);
+  }, [queryClient, scope, person, sandboxId]);
 }

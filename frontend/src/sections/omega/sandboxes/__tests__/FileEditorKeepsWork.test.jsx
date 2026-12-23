@@ -248,6 +248,44 @@ describe("text typed in the file editor", () => {
     }
   });
 
+  it("belongs to the person who typed it", async () => {
+    const signIn = (person) => sessionStorage.setItem("currentUserId", person);
+    const goTo = (tab) =>
+      fireEvent.click(screen.getByRole("button", { name: tab }));
+    signIn("ana");
+    const { api } = filesApi({ "report.md": "one\n" });
+    show(<Tabs />, { api });
+    await edit("report.md", "one\ntwo\n");
+    goTo("Activity");
+    signIn("ben");
+    goTo("Files");
+    await openFile("report.md");
+    expect(await screen.findByTestId("file-content")).toHaveTextContent(
+      /^one$/,
+    );
+    expect(screen.queryByTestId("file-editor")).toBeNull();
+    expect(leaving()).toBe(false);
+    goTo("Activity");
+    signIn("ana");
+    goTo("Files");
+    expect(await screen.findByTestId("file-editor")).toHaveValue("one\ntwo\n");
+    sessionStorage.removeItem("currentUserId");
+  });
+
+  it("stays when another new file has the name of its folder and is dropped", async () => {
+    const { api } = filesApi({ "other.txt": "x\n" });
+    show(<Tabs />, { api });
+    await row("other.txt");
+    await newFile("notes/x.txt");
+    type("first idea");
+    await openFile("other.txt");
+    await newFile("notes");
+    type("a");
+    type("");
+    fireEvent.click(await screen.findByText("notes/x.txt"));
+    expect(await screen.findByTestId("file-editor")).toHaveValue("first idea");
+  });
+
   it("is discarded by Cancel only after a question", async () => {
     const { api } = filesApi({ "report.md": "one\n" });
     show(<FilesTab sandbox={sandbox} />, { api });
@@ -326,7 +364,7 @@ describe("text typed in the file editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Files" }));
     expect(await screen.findByTestId("file-editor")).toHaveValue("print(1)");
     expect(await screen.findByTestId("files-no-folder")).toHaveTextContent(
-      "This folder isn't in the sandbox yet.",
+      "This is a new folder. It is made when you save your file.",
     );
     expect(screen.queryByText("Sandbox not found")).toBeNull();
   });
