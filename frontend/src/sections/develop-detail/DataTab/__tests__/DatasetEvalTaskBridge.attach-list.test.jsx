@@ -1,15 +1,10 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import DatasetEvalTaskBridge from "../DatasetEvalTaskBridge";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "src/utils/test-utils";
 
-const axiosGetMock = vi.fn();
-const axiosPostMock = vi.fn();
-
-vi.mock("react-router-dom", () => ({
-  useLocation: () => ({ pathname: "/dashboard/develop/ds-1", search: "" }),
-  useNavigate: () => vi.fn(),
-  useParams: () => ({ dataset: "ds-1" }),
+const { axiosGetMock, axiosPostMock } = vi.hoisted(() => ({
+  axiosGetMock: vi.fn(),
+  axiosPostMock: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -28,6 +23,8 @@ vi.mock("src/components/snackbar", () => ({
   enqueueSnackbar: vi.fn(),
 }));
 
+import DatasetEvalTaskBridge from "../DatasetEvalTaskBridge";
+
 describe("DatasetEvalTaskBridge attach dialog list", () => {
   beforeEach(() => {
     axiosGetMock.mockReset();
@@ -43,11 +40,19 @@ describe("DatasetEvalTaskBridge attach dialog list", () => {
     });
   });
 
-  it('requests list_eval_tasks with source_type "dataset" when opening Attach & run existing task', async () => {
-    render(<DatasetEvalTaskBridge datasetId="ds-1" datasetName="Orders" />);
+  afterEach(() => {
+    cleanup();
+  });
 
-    fireEvent.click(screen.getByTestId("dataset-run-eval-task-btn"));
-    fireEvent.click(screen.getByText("Attach & run existing task"));
+  it('requests list_eval_tasks with source_type "dataset" when opening Attach & run existing task', async () => {
+    render(
+      <DatasetEvalTaskBridge
+        datasetId="ds-1"
+        datasetName="Orders"
+        onClose={vi.fn()}
+        onCreateNew={vi.fn()}
+      />,
+    );
 
     await waitFor(() => {
       expect(axiosGetMock).toHaveBeenCalledWith(
