@@ -92,6 +92,14 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 	}
 	ks.mu.RLock()
 	key := ks.lookupLocked(hash)
+	if key == nil {
+		ks.mu.RUnlock()
+		if ks.lookupOrFetch(ctx, hash) == nil {
+			return nil, nil, nil
+		}
+		ks.mu.RLock()
+		key = ks.lookupLocked(hash)
+	}
 	if key == nil || !key.IsActive() || ks.configPending(key) {
 		ks.mu.RUnlock()
 		return nil, nil, nil
