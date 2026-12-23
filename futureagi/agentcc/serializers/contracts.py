@@ -872,6 +872,10 @@ class SpendSummaryQuerySerializer(serializers.Serializer):
     period = serializers.ChoiceField(
         choices=("daily", "weekly", "monthly", "total"), required=False
     )
+    org_id = serializers.UUIDField(
+        required=False,
+        help_text="Answer for this organization only. orgs is empty when it has no spend.",
+    )
     page_size = serializers.IntegerField(
         required=False,
         min_value=1,

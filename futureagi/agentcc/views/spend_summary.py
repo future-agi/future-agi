@@ -158,7 +158,7 @@ class SpendSummaryView(APIView):
 
     With page_size=N an answer has at most N organizations, and next_cursor:
     send it as cursor to get the next page, until it is empty. Every
-    organization is on one page.
+    organization is on one page. With org_id=ID it has that organization only.
 
     Response:
     {
@@ -205,6 +205,9 @@ class SpendSummaryView(APIView):
                 bucket_start__gte=start,
                 deleted=False,
             )
+            if only_org := request.validated_query_data.get("org_id"):
+                logs = logs.filter(organization_id=only_org)
+                buckets = buckets.filter(organization_id=only_org)
             scope_kind = None
             if not getattr(request, "_spend_summary_admin", False):
                 org_id = getattr(request, "_spend_summary_org_id", None)

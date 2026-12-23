@@ -286,6 +286,23 @@ class TestSpendSummary:
         full, rest = divmod(5, page_size)
         assert sizes == [page_size] * full + ([rest] if rest else [])
 
+    @pytest.mark.parametrize("paging", [{}, {"page_size": 2}])
+    def test_one_organization_can_be_asked_for(
+        self, admin_client, spending_organizations, paging
+    ):
+        def orgs(org_id):
+            query = {"period": "total", "org_id": org_id, **paging}
+            response = admin_client.get("/agentcc/spend-summary/", query)
+            assert response.status_code == status.HTTP_200_OK, response.json()
+            assert not response.json()["result"].get("next_cursor")
+            return response.json()["result"]["orgs"]
+
+        for org_id, spend in spending_organizations.items():
+            assert {k: v["total_spend"] for k, v in orgs(org_id).items()} == {
+                org_id: spend
+            }
+        assert orgs("00000000-0000-0000-0000-000000000000") == {}
+
     @pytest.mark.parametrize(
         "query",
         [
@@ -293,6 +310,7 @@ class TestSpendSummary:
             {"page_size": 1001},
             {"page_size": 2, "cursor": "not-an-id"},
             {"cursor": "00000000-0000-0000-0000-000000000000"},
+            {"org_id": "not-an-id"},
         ],
     )
     def test_an_unusable_page_request_is_refused(self, admin_client, db, query):
@@ -372,6 +390,10 @@ class TestSpendSummary:
         paged = auth_client.get("/agentcc/spend-summary/?period=daily&page_size=1")
         assert paged.json()["result"]["orgs"] == orgs
         assert paged.json()["result"]["next_cursor"] == ""
+        other = auth_client.get(
+            f"/agentcc/spend-summary/?org_id={second_organization.id}"
+        )
+        assert other.json()["result"]["orgs"] == {}
 
     def test_console_user_bearer_jwt_receives_only_own_org_spend(
         self, user, db, organization
