@@ -82,6 +82,13 @@ pytestmark = pytest.mark.django_db
 world = reads.world
 
 
+@pytest.fixture(autouse=True)
+def rebuilt_for_every_batch(monkeypatch):
+    """However new a page's last build is, a batch read since has it built
+    again: the test that says how often sets that back."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 0)
+
+
 # ── roomy ───────────────────────────────────────────────────────────────────
 def _work_mem() -> str:
     with connection.cursor() as cursor:
@@ -190,6 +197,42 @@ def test_a_new_batch_serves_the_last_build_while_the_next_is_read(world, later):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_a_page_whose_sessions_are_always_being_read_is_built_once_a_minute(
+    world, later, monkeypatch
+):
+    """A page shown behind is asked for again every 5 s. With a batch read
+    between each two, every one of those reads built it again."""
+    monkeypatch.setattr(analytics, "REBUILD_EVERY_S", 60)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    first = _list(world)
+    _new_batch(world)
+    now += 61
+    assert _list(world) == {**first, "refreshing": True}
+    later.pop()()
+    batches = 1
+    for _ in range(11):
+        now += 5
+        batches += 1
+        _new_batch(world, minutes=5 + batches)
+        page = _list(world)
+        # The page as it is: no newer one is on its way.
+        assert by_name(page)["Refunds"]["sessions"] == 7
+        assert "refreshing" not in page
+    assert later == []
+    now += 5
+    assert _list(world)["refreshing"] is True
+    assert len(later) == 1
+    # A read ahead does not wait for the minute to be over.
+    later.pop()()
+    _new_batch(world, minutes=20)
+    with freshness.fresh():
+        page = _list(world)
+    assert by_name(page)["Refunds"]["sessions"] == 6 + batches + 1
+    assert later == []
+
+
+@pytest.mark.django_db(transaction=True)
 def test_a_build_past_its_age_is_not_served(world, later, monkeypatch):
     _list(world)
     _new_batch(world)
@@ -246,10 +289,10 @@ def test_with_every_reader_busy_the_last_build_is_served(world, monkeypatch):
     that has a good last build."""
     _list(world)
     _new_batch(world)
-    monkeypatch.setattr(analytics, "_readers", lambda: analytics._Slots(0))
-    assert by_name(_list(world))["Refunds"]["sessions"] == 6
+    with monkeypatch.context() as busy:
+        busy.setattr(analytics, "_readers", lambda: analytics._Slots(0))
+        assert by_name(_list(world))["Refunds"]["sessions"] == 6
     # The page's next read, with a reader free, starts the rebuild.
-    monkeypatch.undo()
     started: list = []
     monkeypatch.setattr(
         analytics, "_rebuild_later", lambda lock, build: started.append(lock) or True

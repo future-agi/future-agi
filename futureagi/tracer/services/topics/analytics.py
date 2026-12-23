@@ -79,6 +79,11 @@ SHARED_LOCK_S = 120
 # shown.
 STALE_PREFIX = "topics-last:v2"
 STALE_MAX_S = freshness.MAX_AGE_S
+# A last build begun less than this long ago is the page as it is: no other is
+# built for a batch read since. A page asked for again every few seconds while
+# its project's sessions are read all the time would else be built all the
+# time, on connections its first reads need.
+REBUILD_EVERY_S = 60
 # What a job that moved sessions leaves for the copies kept under no lens's
 # stamp (``note_moved``): longer than any copy made before the move is kept.
 MOVED_PREFIX = "topics-moved:v1"
@@ -440,11 +445,13 @@ def serve_last(
     of reads changes its copy's key, and the reads in the meantime get the
     build before it, at most STALE_MAX_S old, until the new one is kept
     (``_rebuild_later``): marked by ``behind``, so that the page can say so
-    and be asked for again. One build of a page runs at a time: a read that
-    finds a build under way and no last build waits for that build
-    (``_await_build``). Inside a transaction (a test, a write), whose rows
-    another connection could not see, or where no thread can read, the page
-    is built here at once, as it was before.
+    and be asked for again. A last build begun within REBUILD_EVERY_S is
+    answered as it is, unmarked, and nothing is built: a page is rebuilt that
+    often at most, however fast its sessions are read. One build of a page
+    runs at a time: a read that finds a build under way and no last build
+    waits for that build (``_await_build``). Inside a transaction (a test, a
+    write), whose rows another connection could not see, or where no thread
+    can read, the page is built here at once, as it was before.
 
     A read ahead (``freshness.fresh``) is not answered with a build before
     it: it leaves this read's own copy in the cache, building it here once a
@@ -460,10 +467,12 @@ def serve_last(
     lock = f"{last}:building"
     fresh = freshness.wanted()
     kept = None if fresh else _last_build(last)
-    if kept is not None and _rebuild_later(lock, lambda: build_and_keep(last, build)):
-        freshness.note_kept(kept, STALE_MAX_S)
-        value = cast(_T, kept["value"])
-        return value if behind is None else behind(value)
+    if kept is not None:
+        recent = time.time() - float(kept.get("began") or 0) < REBUILD_EVERY_S
+        if recent or _rebuild_later(lock, lambda: build_and_keep(last, build)):
+            freshness.note_kept(kept, STALE_MAX_S)
+            value = cast(_T, kept["value"])
+            return value if recent or behind is None else behind(value)
     # Every read of the page waits on one build, whatever each one's own
     # copy is keyed by: the newest read moves while a page builds, and reads
     # that waited for a copy of their own each built the page again.
@@ -541,10 +550,12 @@ def build_and_keep(last: str, build: Callable[[], tuple[_T, bool]]) -> _T:
     """``build()`` now, kept as the page's last build (``serve_last``) for
     as long as the oldest of what it read may be shown. One short of a part
     another read may find (``mark_degraded``) never takes the last build's
-    place: it is only handed to the reads waiting for it."""
+    place: it is only handed to the reads waiting for it. It says when it was
+    begun too: the oldest of what it read may be a copy read long before."""
+    began = time.time()
     with freshness.building() as made_of:
         value, keep = build()
-    made = made_of.entry(value=value)
+    made = made_of.entry(value=value, began=began)
     if keep and not made_of.degraded:
         _cache_call("set", last, made, freshness.left(made_of.since))
     else:
