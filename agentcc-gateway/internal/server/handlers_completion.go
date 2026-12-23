@@ -652,6 +652,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	observeTTFT(*firstChunk, upstreamStart.Add(firstChunkLatency))
 	if err := consumeChunk(*firstChunk); err != nil {
 		slog.Warn("error writing first completion stream chunk", "request_id", rc.RequestID, "error", err)
+		markShutdownCut(ctx, rc, false)
 		finalizeStream(false)
 		return
 	}
@@ -780,6 +781,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 					"request_id", rc.RequestID,
 					"error", err,
 				)
+				markShutdownCut(ctx, rc, false)
 				finalizeStream(false)
 				return
 			}
@@ -805,6 +807,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 								"request_id", rc.RequestID,
 								"error", writeErr,
 							)
+							markShutdownCut(ctx, rc, false)
 							finalizeStream(false)
 							return
 						}

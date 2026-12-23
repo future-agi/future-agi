@@ -880,6 +880,7 @@ relay:
 						"request_id", rc.RequestID,
 						"error", writeErr,
 					)
+					markShutdownCut(ctx, rc, sawTerminal || isTerminal)
 					cancelUpstream()
 					break relay
 				}

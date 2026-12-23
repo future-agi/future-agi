@@ -80,7 +80,8 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 	err = call()
 	if err != nil {
 		hold.Rollback()
-		if errors.Is(ctx.Err(), context.Canceled) {
+		// A shutdown keeps a failure that the provider had already answered.
+		if errors.Is(ctx.Err(), context.Canceled) && !(isServerShutdown(ctx) && models.ProviderFailureAnswer(err)) {
 			markCallEnd(rc, callEndAfter(err, ctx))
 			err = context.Canceled
 		}

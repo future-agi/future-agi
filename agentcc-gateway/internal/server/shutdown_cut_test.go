@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	loggingplugin "github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -21,7 +23,7 @@ import (
 
 // shutdownWith starts a gateway on upstream, sends body with send, shuts the
 // gateway down once started is closed, and returns the request logs it wrote.
-func shutdownWith(t *testing.T, upstream http.HandlerFunc, started <-chan struct{}, send func(addr string)) []map[string]any {
+func shutdownWith(t *testing.T, upstream http.HandlerFunc, started <-chan struct{}, send func(addr string), checks ...pipeline.Plugin) []map[string]any {
 	t.Helper()
 	up := httptest.NewServer(upstream)
 	t.Cleanup(up.Close)
@@ -47,7 +49,7 @@ func shutdownWith(t *testing.T, upstream http.HandlerFunc, started <-chan struct
 	flusher := loggingplugin.NewLogFlusher(hook.URL, "", time.Hour, 100)
 	lp := loggingplugin.New(config.RequestLoggingConfig{Enabled: true}, nil)
 	lp.SetFlusher(flusher)
-	srv := New(cfg, "", reg, pipeline.NewEngine(lp), nil, nil, nil, nil, nil, nil, nil)
+	srv := New(cfg, "", reg, pipeline.NewEngine(append(checks, lp)...), nil, nil, nil, nil, nil, nil, nil)
 	releaseTestServer(t, srv)
 	srv.shutdownCancelGrace = 200 * time.Millisecond
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -125,9 +127,72 @@ func TestUnansweredCallCutByShutdownIsTheGatewaysOwn503(t *testing.T) {
 	}
 }
 
+// slowCheck holds a request before its provider call until its context ends.
+type slowCheck struct{ started chan struct{} }
+
+func (slowCheck) Name() string  { return "slow-check" }
+func (slowCheck) Priority() int { return 60 }
+func (p slowCheck) ProcessRequest(ctx context.Context, _ *models.RequestContext) pipeline.PluginResult {
+	close(p.started)
+	<-ctx.Done()
+	return pipeline.ResultContinue()
+}
+func (slowCheck) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+func TestRequestCutByShutdownBeforeItsCallIsA503(t *testing.T) {
+	started, answer := make(chan struct{}), make(chan string, 1)
+	logs := shutdownWith(t, func(_ http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			t.Error("the provider was called")
+		}
+	}, started, func(addr string) {
+		go func() {
+			resp, err := http.Post("http://"+addr+"/v1/chat/completions", "application/json", strings.NewReader(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`))
+			if err != nil {
+				answer <- err.Error()
+				return
+			}
+			defer resp.Body.Close()
+			b, _ := io.ReadAll(resp.Body)
+			answer <- fmt.Sprintf("%d %s", resp.StatusCode, b)
+		}()
+	}, slowCheck{started})
+	if got := <-answer; !strings.HasPrefix(got, "503 ") || !strings.Contains(got, "server_shutdown") {
+		t.Errorf("answer = %s, want 503 server_shutdown", got)
+	}
+	if len(logs) != 1 || logs[0]["status_code"] != float64(503) || logs[0]["error_code"] != "server_shutdown" {
+		t.Errorf("logs = %v, want one 503 server_shutdown", logs)
+	}
+}
+
+// A failure that the provider had already answered stays the provider's.
+func TestShutdownKeepsTheProvidersOwnFailure(t *testing.T) {
+	g := newManagedTestGateway(t, managedOptIn())
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Provider = "openai"
+	ctx, cancel := context.WithCancelCause(context.Background())
+	err := g.srv.handlers.callProvider(ctx, g.srv.handlers.healthMonitor.CircuitBreakerRegistry(), rc, nil, func() error {
+		cancel(errServerShutdown)
+		return &models.APIError{Status: http.StatusTooManyRequests, ProviderStatus: http.StatusTooManyRequests}
+	})
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
+		t.Errorf("error = %v, want the provider's 429", err)
+	}
+}
+
 // A handler blocked on a client that stopped reading ends only when its
-// connection is closed. Its request is still logged.
+// connection is closed. Its request is still logged, as the 503 it is.
 func TestShutdownLogsStreamsWhoseClientsStoppedReading(t *testing.T) {
+	for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
+		t.Run(path, func(t *testing.T) { testShutdownLogsBlockedStreams(t, path) })
+	}
+}
+
+func testShutdownLogsBlockedStreams(t *testing.T, path string) {
 	const clients = 8
 	started := make(chan struct{})
 	var once sync.Once
@@ -152,11 +217,16 @@ func TestShutdownLogsStreamsWhoseClientsStoppedReading(t *testing.T) {
 			}
 			t.Cleanup(func() { conn.Close() })
 			_ = conn.(*net.TCPConn).SetReadBuffer(4096)
-			body := `{"model":"gpt-4o-mini","stream":true,"messages":[{"role":"user","content":"hi"}]}`
-			fmt.Fprintf(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+			body := `{"model":"gpt-4o-mini","stream":true,"max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`
+			fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", path, len(body), body)
 		}
 	})
 	if len(logs) != clients {
 		t.Fatalf("request logs = %d, want %d", len(logs), clients)
+	}
+	for _, l := range logs {
+		if l["status_code"] != float64(503) || l["error_code"] != "server_shutdown" {
+			t.Errorf("logged %v %v, want 503 server_shutdown", l["status_code"], l["error_code"])
+		}
 	}
 }

@@ -127,3 +127,12 @@ func ShutdownError(ctx context.Context, err error) *APIError {
 		Message: "gateway is shutting down before the request finished",
 	}
 }
+
+// ErrEndedBeforeCall is the error of a request whose context ended before its
+// provider call: the gateway's shutdown (ShutdownError), else a timeout.
+func ErrEndedBeforeCall(ctx context.Context) *APIError {
+	if cut := ShutdownError(ctx, ctx.Err()); cut != nil {
+		return cut
+	}
+	return ErrRequestTimeout("request timed out before provider call")
+}

@@ -700,6 +700,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			if len(out) > 0 {
 				if _, writeErr := w.Write(out); writeErr != nil {
 					slog.Warn("error writing genai stream", "request_id", rc.RequestID, "error", writeErr)
+					markShutdownCut(ctx, rc, sawTerminal)
 					// Client gone, tokens still spent — detach from its context.
 					finalize(true)
 					return
@@ -1163,6 +1164,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	// The error chunk the translator sent in the stream, as it came.
 	var sentErr *models.APIError
 	var providerErr error
+	var sawFinish bool // the translator sent the answer's finishReason
 	for {
 		select {
 		case <-ctx.Done():
@@ -1177,6 +1179,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				eventCh = nil
 				break
 			}
+			sawFinish = sawFinish || bytes.Contains(event, []byte(`"finishReason":"`))
 			if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
 				// The translator's error chunk goes out as it was sent, after
 				// what the holder holds back.
@@ -1191,6 +1194,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			}
 			if _, writeErr := w.Write(event); writeErr != nil {
 				slog.Warn("error writing translated genai stream", "request_id", rc.RequestID, "error", writeErr)
+				markShutdownCut(ctx, rc, sawFinish)
 				finalize(true)
 				return
 			}

@@ -198,19 +198,23 @@ connection, and it had no log, cost or credit settlement. Now:
   `server_shutdown`. It is logged with status 503, and its holds are settled.
 - A request with no answer yet gets 503 with the code `server_shutdown`, on
   chat, completions, Messages, Responses and generateContent. The log says the
-  same.
-- A stream whose client stopped reading is logged too.
+  same. That is so too when the gateway was still checking the request.
+- A stream whose client stopped reading is logged too, with status 503.
 - On FutureAGI credits, a stream that the shutdown cuts before its first chunk
   costs what a client's cancel at that point costs: nothing while the provider
   has not answered. A call that is not a stream is still charged, as when
   its client cancels it.
-- After the deadline the gateway waits up to 7 s for these requests, and then
-  sends its logs. Give its container more time to stop than
-  `server.shutdown_timeout` plus those 7 s.
+- Give the container or pod enough time to stop: the preStop wait, if there is
+  one, plus `server.shutdown_timeout`, plus 45 s. That is 75 s with the
+  defaults and no preStop wait. The 45 s are up to 7 s to end these requests,
+  up to 28 s to settle credits and send logs, and 10 s of room. The gateway
+  exits as soon as it is done. If it is killed before that, these requests are
+  not logged.
 
 Proof: `TestStreamLongerThanShutdownTimeoutLogsCostAndEmitsErrorEvent`,
 `TestUnansweredCallCutByShutdownIsTheGatewaysOwn503`,
 `TestShutdownLogsStreamsWhoseClientsStoppedReading`,
+`TestStreamCutByShutdownWhileItsClientIsBlocked`,
 `TestManagedStreamCutByShutdownBeforeItsFirstChunkCostsNothing`.
 
 **Who notices:** a client with a request open while the gateway restarts, and

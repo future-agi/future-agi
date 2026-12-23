@@ -191,11 +191,6 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if callerStoppedStream(ctx, clientWriteFailed) {
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
-		// A write that failed because the shutdown closed the connection
-		// recorded no error.
-		if !upstreamEnded && isServerShutdown(ctx) && len(rc.Errors) == 0 {
-			rc.AddError(errServerShutdownAPI())
-		}
 		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) && effectiveUsage.NeedsTokenEstimate() {
 			markDispatchedWithoutUsage(rc, streamAttemptID)
 		}
