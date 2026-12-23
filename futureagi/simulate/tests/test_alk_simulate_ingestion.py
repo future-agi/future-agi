@@ -14478,6 +14478,8 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
     monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_mod)
+    # An earlier test may have loaded the real module, which needs the real package.
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", None)
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
 
     emitted = []
