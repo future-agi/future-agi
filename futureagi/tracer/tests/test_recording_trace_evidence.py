@@ -1046,3 +1046,56 @@ def test_a_session_page_scope_reads_itself_under_the_callers_deadline():
 
     assert read_trace_evidence(scope, execute=execute, deadline=deadline) is answer
     assert asked == [(execute, deadline)]
+
+
+# --- What strict mode leaves as it is -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "alike"),
+    [
+        ({"input": "plain text", "metadata": {"note": "kept", "turn": 2}}, True),
+        ("plain text", True),
+        ({"output": "heard https://recordings.example.test/a.wav"}, False),
+        ({"metadata": {"page": "https://docs.example.test/page"}}, False),
+        ({"recording_url": "https://recordings.example.test/a.wav"}, False),
+        ({"recording_available": True}, False),
+        ({"fi.attachment.0": "kept"}, False),
+        ({"input": {"uri": "fi-attachment:abc"}}, False),
+        ("see https://docs.example.test/page", False),
+    ],
+    ids=[
+        "plain-payload",
+        "plain-text",
+        "url-in-text",
+        "url-in-metadata",
+        "recording-named-key",
+        "recording-available",
+        "attachment-key",
+        "attachment-reference",
+        "url-text",
+    ],
+)
+def test_served_alike_in_strict_mode_is_strict_mode_leaving_a_value_unchanged(
+    value, alike
+):
+    original = json.loads(json.dumps(value))
+
+    assert simulation_recordings.served_alike_in_strict_mode(value) is alike
+    # The value asked about is never changed.
+    assert value == original
+    # It agrees with strict mode itself.
+    strict = (
+        simulation_recordings.strict_mode_payload(json.loads(json.dumps(value)))
+        if isinstance(value, dict)
+        else simulation_recordings.strict_mode_value(value)
+    )
+    assert (strict == value) is alike
+
+
+def test_a_value_too_deep_to_copy_needs_a_verdict():
+    deep: dict = {"note": "plain"}
+    for _ in range(5_000):
+        deep = {"child": deep}
+
+    assert simulation_recordings.served_alike_in_strict_mode({"input": deep}) is False
