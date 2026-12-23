@@ -59,7 +59,8 @@ services:
       HOST: "0.0.0.0"
       PORT: "8088"
       OMEGA_GATEWAY_BASE_PATH: /omega/api
-      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,app,omega-ee}
+      # Hosts plain http may go to: the services here, and any you add.
+      OMEGA_GATEWAY_LOCAL_HOSTS: host.docker.internal,app,omega-ee,${OMEGA_GATEWAY_LOCAL_HOSTS:-}
       OMEGA_REMOTE_BASE_URL: ${OMEGA_REMOTE_BASE_URL:-http://host.docker.internal:8787}
       OMEGA_SESSION_EXCHANGE_URL: ${OMEGA_SESSION_EXCHANGE_URL:-http://app:8000/accounts/omega/session-exchange/}
       OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
@@ -276,6 +277,9 @@ services:
       OMEGA_CONTAINER_SANDBOX: ${OMEGA_CONTAINER_SANDBOX:-0}
       OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL: ${OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL:-0}
       OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+      OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+      OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
+      OMEGA_REQUIRE_SIGNED_TENANT_ASSERTION: ${OMEGA_REQUIRE_SIGNED_TENANT_ASSERTION:-}
     volumes:
       - omega_ee_keys:/etc/omega-ee/keys:ro
       - omega_ee_data:/data
