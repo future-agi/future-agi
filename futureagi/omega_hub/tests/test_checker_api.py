@@ -74,6 +74,42 @@ def test_expired_lease_is_requeued_and_errors_after_three_attempts(world):
     assert checker.post("/omega-hub/internal/checker/claim").status_code == 200
 
 
+def could_not_run(world, checker):
+    """An upload whose checks errored three times."""
+    sub_id, _ = queued(world)
+    for _ in range(3):
+        job = checker.post("/omega-hub/internal/checker/claim").json()
+        assert job["submission"] == sub_id
+        CheckJob.objects.filter(pk=job["job"]).update(
+            lease_expires_at=timezone.now() - timedelta(minutes=1)
+        )
+    assert checker.post("/omega-hub/internal/checker/claim").status_code == 204
+    assert Submission.objects.get(pk=sub_id).status == "check_error"
+    return sub_id
+
+
+def test_an_upload_whose_checks_could_not_run_can_be_withdrawn(world):
+    sub_id = could_not_run(world, checker_client())
+    withdrawn = token_client(world.token_a).post(
+        f"/omega-hub/v1/submissions/{sub_id}/withdraw"
+    )
+    assert withdrawn.status_code == 200, withdrawn.content
+    assert withdrawn.json()["status"] == "withdrawn"
+    waiting = world.b.get("/omega-hub/v1/review/queue?status=check_error").json()
+    assert waiting["count"] == 0
+
+
+def test_a_newer_upload_replaces_one_whose_checks_could_not_run(world):
+    checker = checker_client()
+    old_id = could_not_run(world, checker)
+    other_id, _ = queued(world, version="1.0.1")
+    assert Submission.objects.get(pk=old_id).status == "check_error"
+    new_id, _ = queued(world)
+    old = Submission.objects.get(pk=old_id)
+    assert old.status == "superseded" and str(old.superseded_by_id) == new_id
+    assert Submission.objects.get(pk=other_id).status == "received"
+
+
 def test_result_with_another_bundle_is_refused(world):
     _, files = queued(world)
     checker = checker_client()
