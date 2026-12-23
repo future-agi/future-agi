@@ -689,7 +689,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             if fmt == "json":
                 response = IncrementalStreamingHttpResponse(
                     stream_while_member(export_json(queryset), request, organization),
-                    content_type="application/x-ndjson",
+                    content_type="application/json",
                 )
                 response["Content-Disposition"] = (
                     'attachment; filename="agentcc-logs.json"'

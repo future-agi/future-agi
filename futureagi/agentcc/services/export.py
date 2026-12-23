@@ -77,7 +77,14 @@ def export_csv(queryset):
 
 
 def export_json(queryset):
-    """Generator that yields NDJSON lines from a request log queryset."""
+    """Generator that yields a request log queryset as one JSON array, row by row.
+
+    An export that stops early leaves the array open, so a reader sees that it
+    is not complete.
+    """
+    before_row = "[\n"
     for log in queryset.iterator(chunk_size=1000):
         row = {col: _json_field(log, col) for col in CSV_COLUMNS}
-        yield json.dumps(row) + "\n"
+        yield before_row + json.dumps(row)
+        before_row = ",\n"
+    yield "[]\n" if before_row == "[\n" else "\n]\n"

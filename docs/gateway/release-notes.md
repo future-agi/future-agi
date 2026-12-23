@@ -440,6 +440,23 @@ one query. **What to do:** choose a shorter time range, or set
 
 Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
 
+### Logs: Export > JSON is one JSON array, and a cut tool error shows that it is cut
+
+- `GET /agentcc/request-logs/export/?export_format=json` answers one JSON array,
+  as `application/json`. Before, `agentcc-logs.json` held one object on each
+  line, which a JSON reader refuses. The fields of a row are the same. The rows
+  are still streamed. If the export stops before the end, the array stays open,
+  so a JSON reader refuses the file.
+- A tool call's error message longer than 512 characters now ends with "…". It
+  still fits in 512 characters. Before, the cut had no sign. Calls that are
+  already stored keep their text.
+
+**Who notices:** a script that reads the JSON export line by line. **What to
+do:** parse the whole answer as one array. With `jq`, read `.[]`.
+
+Proof: `test_export_json`, `test_agentcc_export_json_streams_one_array`,
+`TestErrorMessageScrubbedAndCut`, `test_oversized_fields_clamp_or_drop_and_model_str`.
+
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,

@@ -210,7 +210,7 @@ class TestMcpToolCallIngestion:
         )
         assert inserted == 1
         row = AgentccToolCall.objects.get(organization=organization, event_id=long_evt)
-        assert len(row.error_message) == 512
+        assert row.error_message == "x" * 511 + "…"
         assert row.latency_ms is None
         assert row.api_key_id == long_id
         assert str(row) == f"{long_evt} slack/post_message denied"
