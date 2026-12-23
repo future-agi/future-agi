@@ -5342,6 +5342,12 @@ class TestReleaseReservation:
         workspace,
     ):
         queue_id, item_ids, _ = queue_with_items
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=second_user,
+            role=AnnotatorRole.ANNOTATOR.value,
+            organization=workspace.organization,
+        )
         auth_client.get(annotate_detail_url(queue_id, item_ids[0]), {"reserve": "true"})
 
         from conftest import WorkspaceAwareAPIClient
