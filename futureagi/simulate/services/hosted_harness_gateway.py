@@ -12853,7 +12853,11 @@ class HostedHarnessGateway:
         was acknowledged (or was already acknowledged), and ``has_more`` means a
         chunk or cancellation boundary paused replay with additional entries left.
         """
-        attempt.refresh_from_db()
+        _refresh_if_supported(attempt)
+        job = attempt.job
+        _refresh_if_supported(job)
+        if _is_superseded_attempt(attempt, job):
+            return False, False
         if attempt.terminal_event_received and attempt.manifest_acked:
             return True, False
         if not attempt.provider_ref:
@@ -13926,9 +13930,18 @@ class HostedHarnessGateway:
         # A launch can fail before the provider returns a sandbox id. That path has already
         # recorded cleanup and projected the job into RETRY_WAIT (or terminal FAILED when the
         # attempt budget is exhausted). Do not replace that diagnosis with sandbox_disappeared.
-        attempt.refresh_from_db()
+        _refresh_if_supported(attempt)
         job = attempt.job
-        job.refresh_from_db()
+        _refresh_if_supported(job)
+        if _is_superseded_attempt(attempt, job):
+            # A late poll for a displaced attempt must never cancel, settle,
+            # publish, or release shared claims owned by a newer attempt.
+            if attempt.cleanup_verified_at is not None or not attempt.provider_ref:
+                return job
+            try:
+                return self._delete_and_record(attempt, retry_pending=False)
+            except SandboxConflictError:
+                return None
         if overdue(job):
             # A check past its deadline is stopped; ending it fails the pairing.
             logger.warning("hosted pair validation past its deadline job=%s", job.id)
@@ -13991,6 +14004,19 @@ class HostedHarnessGateway:
         try:
             observation = self.inspect(attempt)
         except SandboxNotFoundError:
+            _refresh_if_supported(attempt, fields=["state", "cleanup_verified_at"])
+            _refresh_if_supported(job, fields=["current_attempt_number", "state"])
+            if _is_superseded_attempt(attempt, job):
+                if attempt.cleanup_verified_at is not None or not attempt.provider_ref:
+                    return job
+                forget_attempt_redaction_values(attempt.id)
+                return record_cleanup(
+                    attempt.id,
+                    provider_ref=str(attempt.provider_ref),
+                    verified_absent=True,
+                    retry_pending=False,
+                    details={"provider": self.client.name, "already_absent": True},
+                )
             # An ending the guest sent stands; without one, the platform records the loss.
             kept = self._keep_delivered_results(
                 attempt,
@@ -14018,6 +14044,15 @@ class HostedHarnessGateway:
                 _release_remote_browser_semaphore_best_effort(settled)
             return settled
         except SandboxProviderError as exc:
+            _refresh_if_supported(attempt, fields=["state", "cleanup_verified_at"])
+            _refresh_if_supported(job, fields=["current_attempt_number", "state"])
+            if _is_superseded_attempt(attempt, job):
+                if attempt.cleanup_verified_at is not None or not attempt.provider_ref:
+                    return job
+                try:
+                    return self._delete_and_record(attempt, retry_pending=False)
+                except SandboxConflictError:
+                    return None
             # A seeded build's wait still ends at its own limit, whatever the
             # grace below.
             self._end_seed_wait_unseen(attempt, job)
@@ -14118,6 +14153,17 @@ class HostedHarnessGateway:
             if design_ignored(attempt):
                 return self._delete_and_record(attempt)
             raise
+        # Re-check displacement right after sandbox inspection before any dispatch,
+        # heartbeat, follow-up, publish, settlement, parking, replay, or attribution.
+        _refresh_if_supported(attempt, fields=["state", "cleanup_verified_at"])
+        _refresh_if_supported(job, fields=["current_attempt_number", "state"])
+        if _is_superseded_attempt(attempt, job):
+            if attempt.cleanup_verified_at is not None or not attempt.provider_ref:
+                return job
+            try:
+                return self._delete_and_record(attempt, retry_pending=False)
+            except SandboxConflictError:
+                return None
         exit_code = observation["exit_code"]
         if exit_code is None and _pending_dispatch(attempt) is not None:
             if observation.get("status") == "dispatch_unconfirmed":
@@ -15552,7 +15598,6 @@ class HostedHarnessGateway:
                     absent = True
         if after_provider_cleanup is not None:
             after_provider_cleanup()
-        _revoke_sandbox_credentials(f"job-{attempt.job_id}")
         job = record_cleanup(
             attempt.id,
             provider_ref=str(attempt.provider_ref),
@@ -15563,15 +15608,51 @@ class HostedHarnessGateway:
                 "deleted_at": timezone.now().isoformat(),
             },
         )
-        if getattr(job, "state", None) in _ENDED_JOB_STATES or retry_pending:
-            _release_remote_browser_semaphore_best_effort(job)
-        if (
-            attempt.state != HostedHarnessAttempt.State.SUPERSEDED
-            and attempt.attempt_number >= job.current_attempt_number
-        ):
+        current_attempt_number = getattr(job, "current_attempt_number", None)
+        attempt_number = getattr(attempt, "attempt_number", None)
+        displaced_by_newer_attempt = (
+            current_attempt_number is not None
+            and attempt_number is not None
+            and attempt_number < current_attempt_number
+        )
+        is_superseded = (
+            getattr(attempt, "state", None) == HostedHarnessAttempt.State.SUPERSEDED
+            or displaced_by_newer_attempt
+        )
+        # Pre-launch cleanup deletes a stale attempt before the replacement
+        # attempt is registered (attempt_number == current_attempt_number), so
+        # revoking the stale job key is safe there; once a newer attempt exists
+        # (attempt_number < current_attempt_number), skip revocation so a late
+        # poll cannot revoke the newer attempt's live ephemeral key.
+        if not displaced_by_newer_attempt:
+            _revoke_sandbox_credentials(f"job-{attempt.job_id}")
+        if not is_superseded:
+            if getattr(job, "state", None) in _ENDED_JOB_STATES or retry_pending:
+                _release_remote_browser_semaphore_best_effort(job)
             bundle_cache.release_certify_claim_best_effort(job)
-        self._cleanup_conversation_runtime(job)
+            self._cleanup_conversation_runtime(job)
         return job
+
+
+def _refresh_if_supported(obj: Any, *, fields: list[str] | None = None) -> None:
+    refresh = getattr(obj, "refresh_from_db", None)
+    if callable(refresh):
+        if fields is not None:
+            refresh(fields=fields)
+        else:
+            refresh()
+
+
+def _is_superseded_attempt(attempt: Any, job: Any) -> bool:
+    if getattr(attempt, "state", None) == HostedHarnessAttempt.State.SUPERSEDED:
+        return True
+    current_attempt_number = getattr(job, "current_attempt_number", None)
+    attempt_number = getattr(attempt, "attempt_number", None)
+    return (
+        current_attempt_number is not None
+        and attempt_number is not None
+        and attempt_number < current_attempt_number
+    )
 
 
 def _refuses_retry(status_code: object) -> bool:
