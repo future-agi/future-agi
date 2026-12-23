@@ -1493,20 +1493,12 @@ def scan_call_values(
                 else {}
             )
             cell_ids_to_check = sorted(
-                {
-                    row_id
-                    for cid, _ in live_entries
-                    if (row_id := cached_cells.get(cid))
-                }
+                {row_id for cid, _ in live_entries if (row_id := cached_cells.get(cid))}
             )
             current_cell_fp = _cell_fingerprint(cursor, cell_ids_to_check)
 
-        side_tables_valid = (
-            current_hosted_fp == cached_payload.get("hosted_fp")
-            and (
-                not cell_ids_to_check
-                or current_cell_fp == cached_payload.get("cell_fp")
-            )
+        side_tables_valid = current_hosted_fp == cached_payload.get("hosted_fp") and (
+            not cell_ids_to_check or current_cell_fp == cached_payload.get("cell_fp")
         )
         cached_rows_map: dict[str, tuple[str, dict[str, Any]]] = (
             cached_payload["rows"] if side_tables_valid else {}
@@ -1566,9 +1558,7 @@ def scan_call_values(
             if cid in cached_rows_map and cached_rows_map[cid][0] == ver
         }
         merged_cells: dict[str, str] = {
-            cid: cached_cells[cid]
-            for cid in merged_rows
-            if cid in cached_cells
+            cid: cached_cells[cid] for cid in merged_rows if cid in cached_cells
         }
         for row in scanned_rows:
             cid = row["id"]
@@ -1603,9 +1593,7 @@ def scan_call_values(
                 exc_info=True,
             )
         return [
-            dict(merged_rows[cid][1])
-            for cid, _ in live_entries
-            if cid in merged_rows
+            dict(merged_rows[cid][1]) for cid, _ in live_entries if cid in merged_rows
         ]
 
     rows, row_versions, cell_row_id_by_call = _scan_rows_from_db(
