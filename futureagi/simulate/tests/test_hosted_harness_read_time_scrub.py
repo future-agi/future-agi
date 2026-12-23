@@ -12,7 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from minio.error import S3Error
 from rest_framework import status
@@ -382,7 +384,7 @@ def _seed_legacy_job_records(
         sequence=2,
         live_seq=1,
         stage="running",
-        event_type=str(LiveViewEventType.TURN),
+        event_type=str(LiveViewEventType.SCENARIO_TURN),
         payload={
             "scenario_key": "scen-1",
             "role": "assistant",
@@ -566,7 +568,7 @@ class TestHostedHarnessReadTimeScrub:
 
             hist_res = auth_client.get(
                 f"/simulate/api/harness-jobs/{seeded.job.id}/conversation/history/",
-                {"kind": hist_kind},
+                {"kind": hist_kind, "before": 1000},
             )
             assert hist_res.status_code == status.HTTP_200_OK
             assert sentinel not in json.dumps(hist_res.json())
@@ -780,7 +782,7 @@ class TestHostedHarnessReadTimeScrub:
             f"/simulate/api/harness-jobs/{seeded.job.id}/",
             f"/simulate/api/harness-jobs/{seeded.job.id}/logs/",
             f"/simulate/api/harness-jobs/{seeded.job.id}/logs/?download=text",
-            f"/simulate/api/harness-jobs/{seeded.job.id}/conversation/history/?kind=messages",
+            f"/simulate/api/harness-jobs/{seeded.job.id}/conversation/history/?kind=messages&before=1000",
             f"/simulate/v3/test-executions/{seeded.test_execution.id}/sandbox-logs/",
             f"/simulate/v3/call-executions/{seeded.call_exec.id}/sandbox-logs/",
             f"/simulate/v3/test-executions/{seeded.test_execution.id}/live/events/",
@@ -823,6 +825,7 @@ class TestHostedHarnessReadTimeScrub:
             agent_name="Preflight Scrub Agent",
             agent_type=AgentDefinition.AgentTypeChoices.TEXT,
             inbound=True,
+            description="Preflight scrub test agent",
             organization=organization,
             workspace=workspace,
         )
@@ -830,6 +833,7 @@ class TestHostedHarnessReadTimeScrub:
             agent_definition=agent,
             version_number=1,
             version_name="v1",
+            description="Preflight scrub test version",
             configuration_snapshot={},
             commit_message="test",
             organization=organization,
@@ -846,7 +850,7 @@ class TestHostedHarnessReadTimeScrub:
                 "entrypoint_log": f"2026-12-20T10:00:00Z INFO leaked={sentinel}\n",
             },
         )
-        runtime = HarnessAgentVersionRuntime.no_workspace_objects.create(
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
             agent_version=version,
             agent_definition=agent,
             organization=organization,
@@ -856,6 +860,7 @@ class TestHostedHarnessReadTimeScrub:
             source={"repository": "acme/preflight-scrub"},
             preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
             credential_names=["CUSTOM_SECRET"],
+            credential_set_hash="sha256:" + "a" * 64,
             credential_blob=None,
             preflight_report={
                 "_diagnostics": {
@@ -868,11 +873,142 @@ class TestHostedHarnessReadTimeScrub:
             trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
         )
 
-        logs = build_version_preflight_sandbox_logs(version, runtime)
+        logs = build_version_preflight_sandbox_logs(version)
         dumped = json.dumps(logs)
         assert logs["available"] is True
         assert sentinel not in dumped
         assert HELD_SECRETS_WITHHELD_MARKER in dumped
+
+    def test_prelaunch_job_without_attempts_does_not_withhold_stage_outputs(
+        self, organization, workspace
+    ):
+        payload = _payload()
+        payload["agent"]["secret_refs"] = {
+            "UNSEEDED_KEY": {
+                "manager": "platform-vault",
+                "key": f"unseeded-{uuid.uuid4().hex[:8]}",
+                "version": "1",
+                "purpose": "target_provider",
+            }
+        }
+        job, _ = create_hosted_job(
+            organization,
+            payload,
+            idempotency_key=f"prelaunch-{uuid.uuid4().hex}",
+            workspace=workspace,
+        )
+        HostedHarnessStageOutput.no_workspace_objects.create(
+            job=job,
+            title="Contract",
+            summary="ride-voice agent",
+            kind="contract",
+            data={"agent": "ride-voice"},
+        )
+        dto = serialize_job(job)
+        assert dto["stage_outputs"][0]["data"]["agent"] == "ride-voice"
+
+    def test_legacy_backfilled_runtime_resolves_stored_secrets_without_withholding(
+        self, organization, workspace
+    ):
+        sentinel = _random_sentinel("legacy-a1")
+        benign = "benign-legacy-a1-marker"
+        secret_key = f"legacy-a1-secret-{uuid.uuid4().hex[:10]}"
+        HostedHarnessSecret.no_workspace_objects.create(
+            organization=organization,
+            name=secret_key,
+            version="1",
+            encrypted_value=sentinel,
+        )
+        agent = AgentDefinition.objects.create(
+            agent_name="Legacy Backfill Scrub Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            description="Legacy backfill scrub test agent",
+            organization=organization,
+            workspace=workspace,
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent,
+            version_number=1,
+            version_name="v1",
+            description="Legacy backfill scrub test version",
+            configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=agent,
+            organization=organization,
+            workspace=workspace,
+            hash="sha256:" + uuid.uuid4().hex + uuid.uuid4().hex,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/legacy-a1"},
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.LEGACY,
+            credential_names=["CUSTOM_AGENT_TOKEN"],
+            credential_set_hash=None,
+            credential_blob=None,
+            trigger=HarnessAgentVersionRuntime.Trigger.BACKFILL,
+        )
+        payload = _payload()
+        payload["agent"]["secret_refs"] = {
+            "CUSTOM_AGENT_TOKEN": {
+                "manager": "platform-vault",
+                "key": secret_key,
+                "version": "1",
+                "purpose": "target_provider",
+            }
+        }
+        job, _ = create_hosted_job(
+            organization,
+            payload,
+            idempotency_key=f"legacy-a1-job-{uuid.uuid4().hex}",
+            workspace=workspace,
+        )
+        job.agent_version = version
+        job.state = HostedHarnessJob.State.FAILED
+        job.failure = {
+            "code": "agent_error",
+            "stage": "running",
+            "message": f"failed with {sentinel} and {benign}",
+        }
+        job.save(update_fields=["agent_version", "state", "failure", "updated_at"])
+        attempt = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            provider_ref="sbx-legacy-a1-1",
+        ).attempt
+        _redaction_cache.clear()
+
+        ctx = resolve_job_read_scrub_context(
+            job, attempt_id=attempt.id, has_attempt=True
+        )
+        assert ctx.held_values_unavailable is False
+        assert sentinel in ctx.secret_values
+
+        dto = serialize_job(job, audience="staff")
+        dumped = json.dumps(dto)
+        assert sentinel not in dumped
+        assert benign in dumped
+        assert HELD_SECRETS_WITHHELD_MARKER not in dumped
+
+    def test_resolve_context_uses_zero_queries_without_secret_refs_or_version(
+        self, organization, workspace
+    ):
+        payload = _payload()
+        payload["agent"]["secret_refs"] = {}
+        job, _ = create_hosted_job(
+            organization,
+            payload,
+            idempotency_key=f"zero-query-{uuid.uuid4().hex}",
+            workspace=workspace,
+        )
+        with CaptureQueriesContext(connection) as queries:
+            ctx = resolve_job_read_scrub_context(job, has_attempt=True)
+        assert len(queries) == 0
+        assert ctx.held_values_unavailable is False
+        assert ctx.secret_values == ()
 
     def test_rl_ui_session_log_reader_redacts_secret_patterns(self, monkeypatch):
         pattern_secret = "-".join(["sk", "proj", "zzzz9999yyyy8888xxxx7777wwww"])

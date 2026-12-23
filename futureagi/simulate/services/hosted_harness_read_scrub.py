@@ -297,14 +297,15 @@ def resolve_job_read_scrub_context(
     job: Any | None,
     *,
     attempt_id: Any = None,
+    has_attempt: bool | None = None,
 ) -> ReadScrubContext:
     """Resolve held secret values for read-time scrubbing of a hosted-harness job.
 
     Never relies on the in-process attempt cache alone: durable credential
     references declared on the job are resolved directly from storage. If any
-    declared held secret cannot be resolved, ``held_values_unavailable`` is set
-    to ``True`` so callers withhold unverified free-form payload text instead
-    of returning raw stored strings.
+    declared held secret cannot be resolved for a job that has run an attempt,
+    ``held_values_unavailable`` is set to ``True`` so callers withhold
+    unverified free-form payload text instead of returning raw stored strings.
     """
     collected_secrets: list[str] = []
     if attempt_id is not None:
@@ -318,6 +319,15 @@ def resolve_job_read_scrub_context(
             held_values_unavailable=False,
         )
 
+    declared_refs = _declared_secret_refs(job)
+    version_id = getattr(job, "agent_version_id", None)
+    environment_id = getattr(job, "environment_id", None)
+    if version_id is None and environment_id is None and not declared_refs:
+        return ReadScrubContext(
+            secret_values=tuple(dict.fromkeys(v for v in collected_secrets if v)),
+            held_values_unavailable=False,
+        )
+
     held_values_unavailable = False
     pinned_secrets: dict[str, str] | None = None
     organization_id = getattr(job, "organization_id", None)
@@ -325,17 +335,16 @@ def resolve_job_read_scrub_context(
     workspace_id = getattr(job, "workspace_id", None) or getattr(workspace, "id", None)
 
     env_job = job
-    version_id = getattr(job, "agent_version_id", None)
     if (
         version_id is None
-        and getattr(job, "environment_id", None) is not None
+        and environment_id is not None
         and organization_id is not None
     ):
         try:
             from simulate.models import HostedHarnessJob
 
             parent_env = HostedHarnessJob.no_workspace_objects.filter(
-                id=job.environment_id,
+                id=environment_id,
                 organization_id=organization_id,
             ).first()
             if parent_env is not None and parent_env.agent_version_id is not None:
@@ -362,7 +371,7 @@ def resolve_job_read_scrub_context(
                 if recorded_values_withheld(env_job, version_id) or (
                     runtime is not None
                     and not runtime.credential_blob
-                    and bool(runtime.credential_names or runtime.credential_set_hash)
+                    and bool(runtime.credential_set_hash)
                 ):
                     held_values_unavailable = True
         except Exception:  # noqa: BLE001 - fail closed when credentials cannot be read
@@ -376,7 +385,6 @@ def resolve_job_read_scrub_context(
     if profile_unavailable:
         held_values_unavailable = True
 
-    declared_refs = _declared_secret_refs(job)
     if declared_refs:
         from simulate.services.harness_credentials import (
             PLATFORM_FILE_MANAGER,
@@ -430,6 +438,9 @@ def resolve_job_read_scrub_context(
         if resolved_map:
             collected_secrets.extend(redaction_values(resolved_map))
 
+    if has_attempt is False:
+        held_values_unavailable = False
+
     deduped = tuple(dict.fromkeys(str(v) for v in collected_secrets if v))
     return ReadScrubContext(
         secret_values=deduped,
@@ -445,28 +456,18 @@ def resolve_version_runtime_read_scrub_context(
     if runtime is None:
         return ReadScrubContext()
     try:
-        from simulate.services.harness_agent_versions import (
-            _flat_values,
-            _own_provider_row,
-            _row_values,
-            credential_set,
-        )
+        from simulate.services.harness_agent_versions import version_values_for
 
         if not getattr(runtime, "credential_blob", None):
-            has_declared = bool(
-                getattr(runtime, "credential_names", None)
-                or getattr(runtime, "credential_set_hash", None)
-            )
-            return ReadScrubContext(held_values_unavailable=has_declared)
+            has_declared_blob = bool(getattr(runtime, "credential_set_hash", None))
+            return ReadScrubContext(held_values_unavailable=has_declared_blob)
 
-        secret_set = credential_set(runtime)
         version_id = getattr(version, "id", None) or getattr(
             runtime, "agent_version_id", None
         )
-        provider_secrets = (
-            _row_values(_own_provider_row(version_id)) if version_id is not None else {}
-        )
-        flat = _flat_values(secret_set, provider_secrets)
+        if version_id is None:
+            return ReadScrubContext(held_values_unavailable=True)
+        flat = version_values_for(runtime, version_id, job=None)
         return ReadScrubContext(
             secret_values=redaction_values(flat) if flat else (),
             held_values_unavailable=False,

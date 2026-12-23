@@ -2225,7 +2225,9 @@ def build_job_sandbox_logs(
 
     events, events_clipped = _load_attempt_events(attempt, filters=active_filters)
     scrub_ctx = resolve_job_read_scrub_context(
-        job, attempt_id=attempt.id if attempt is not None else None
+        job,
+        attempt_id=attempt.id if attempt is not None else None,
+        has_attempt=attempt is not None,
     )
     diag_key = attempt.diagnostics_object_key if attempt is not None else None
     diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
@@ -2685,7 +2687,9 @@ def build_trial_sandbox_logs(
     events_clipped = False
 
     scrub_ctx = resolve_job_read_scrub_context(
-        job, attempt_id=attempt.id if attempt is not None else None
+        job,
+        attempt_id=attempt.id if attempt is not None else None,
+        has_attempt=attempt is not None,
     )
 
     if job is not None:

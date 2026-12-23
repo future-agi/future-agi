@@ -1849,7 +1849,9 @@ def serialize_job(
 
     attempt = job.attempts.order_by("-attempt_number").first()
     scrub_ctx = resolve_job_read_scrub_context(
-        job, attempt_id=attempt.id if attempt else None
+        job,
+        attempt_id=attempt.id if attempt else None,
+        has_attempt=attempt is not None,
     )
     cycle_start = (job.payload.get("metadata") or {}).get("attempt_cycle_start")
     if type(cycle_start) is not int or cycle_start < 1:

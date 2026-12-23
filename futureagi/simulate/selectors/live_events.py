@@ -335,7 +335,9 @@ def list_live_run_events(
     has_more = len(rows) > limit
     page_rows = rows[:limit]
     scrub_ctx = resolve_job_read_scrub_context(
-        job, attempt_id=attempt_ids[-1] if attempt_ids else None
+        job,
+        attempt_id=attempt_ids[-1] if attempt_ids else None,
+        has_attempt=bool(attempt_ids),
     )
     events = [_project_event_row(row, scrub_ctx=scrub_ctx) for row in page_rows]
     cursor = str(events[-1]["seq"]) if events else _empty_page_cursor(after_sequence)
