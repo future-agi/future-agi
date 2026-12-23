@@ -17,8 +17,19 @@ import (
 // headers are set and before handing the request to the HTTP client, retrying
 // once on a fresh connection after a pre-response transport error (e.g. HTTP/2 GOAWAY).
 func (p *Provider) do(req *http.Request) (*http.Response, error) {
+	return p.send(req, p.httpClient.Do)
+}
+
+// doStream is do for an answer that is streamed (common.DoStream).
+func (p *Provider) doStream(req *http.Request) (*http.Response, error) {
+	return p.send(req, func(req *http.Request) (*http.Response, error) {
+		return common.DoStream(p.httpClient, req)
+	})
+}
+
+func (p *Provider) send(req *http.Request, call func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	p.headers.Apply(req)
-	resp, err := p.httpClient.Do(req)
+	resp, err := call(req)
 	if err == nil || req.Context().Err() != nil || !isPreResponseTransportError(err) || req.GetBody == nil {
 		return resp, err
 	}
@@ -35,7 +46,7 @@ func (p *Provider) do(req *http.Request) (*http.Response, error) {
 	retryReq := req.Clone(req.Context())
 	retryReq.Body = retryBody
 	retryReq.Close = true
-	return p.httpClient.Do(retryReq)
+	return call(retryReq)
 }
 
 func isPreResponseTransportError(err error) bool {

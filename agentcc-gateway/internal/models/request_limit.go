@@ -82,11 +82,12 @@ func EndedByCallerWithin(ctx context.Context, gateway time.Duration) bool {
 	return errors.As(context.Cause(ctx), &own) && (gateway <= 0 || own.limit < gateway)
 }
 
-// CallEndedByCaller is EndedByCaller for a call that returned err. A 429 or 5xx
-// the provider answered before the caller's time ran out, in the wait before a
-// retry, is still the provider's.
+// CallEndedByCaller is EndedByCaller for a call that returned err, and says the
+// same of a stream that a limit on the whole call cut while it still arrived
+// (StreamCutWhileArriving). A 429 or 5xx the provider answered before the
+// caller's time ran out, in the wait before a retry, is still the provider's.
 func CallEndedByCaller(ctx context.Context, err error) bool {
-	if !EndedByCaller(ctx) {
+	if !EndedByCaller(ctx) && !StreamCutWhileArriving(ctx) {
 		return false
 	}
 	return errors.Is(ctx.Err(), context.Canceled) || !ProviderFailureAnswer(err)

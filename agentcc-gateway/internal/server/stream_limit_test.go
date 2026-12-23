@@ -1,0 +1,223 @@
+package server
+
+import (
+	"context"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+)
+
+const testStreamLimit = 400 * time.Millisecond
+
+// assistantsRoute is a streamed Assistants run, beside streamRoutes.
+var (
+	assistantsRoute  = streamRoute{"assistants run", "/v1/threads/thread_1/runs", `{"assistant_id":"asst_1","model":"gpt-4o","stream":true}`}
+	assistantsStream = streamEndUpstream{
+		head: b3AsstRunCreated + "event: thread.message.delta\ndata: {\"id\":\"msg_1\",\"object\":\"thread.message.delta\",\"delta\":{\"content\":[{\"index\":0,\"type\":\"text\",\"text\":{\"value\":\"hi\"}}]}}\n\n",
+		tail: b3AsstRunFinished,
+	}
+)
+
+// callEndPlugin records what a stream's post-plugins read of its end.
+type callEndPlugin struct {
+	capturePlugin
+	callEnd string
+}
+
+func (p *callEndPlugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p.callEnd = rc.Metadata[callEndMetadataKey]
+	return p.capturePlugin.ProcessResponse(ctx, rc)
+}
+
+// limitedGateway is streamingGateway with a request timeout and provider
+// timeouts of testStreamLimit and ceiling as the longest a request may run.
+func limitedGateway(t *testing.T, upstreamURL string, ceiling time.Duration, plugin pipeline.Plugin) (string, *Server) {
+	t.Helper()
+	cfg := config.DefaultConfig()
+	cfg.Server.DefaultRequestTimeout = testStreamLimit
+	cfg.Server.MaxRequestTimeout = ceiling
+	for name, model := range map[string][]string{"anthropic": {"claude-sonnet-5-5"}, "openai": {"gpt-4o", "tts-1"}, "gemini": {"gemini-3.7-flash"}} {
+		cfg.Providers[name] = config.ProviderConfig{
+			BaseURL: upstreamURL, APIKey: "test-key", APIFormat: name, Models: model, DefaultTimeout: testStreamLimit,
+		}
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, "", registry, pipeline.NewEngine(plugin), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+	ts := httptest.NewServer(srv.httpServer.Handler)
+	t.Cleanup(ts.Close)
+	return ts.URL, srv
+}
+
+// tricklingUpstream sends the start of a stream, then one more piece of it
+// every gap, pieces times, and then its end.
+func tricklingUpstream(t *testing.T, pieces int, gap time.Duration) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		streams := maps.Clone(streamEndUpstreams)
+		streams["/runs"] = assistantsStream
+		for suffix, stream := range streams {
+			if !strings.HasSuffix(r.URL.Path, suffix) {
+				continue
+			}
+			_, _ = io.Copy(io.Discard, r.Body)
+			contentType, piece := "text/event-stream", stream.head
+			if suffix == "/audio/speech" {
+				contentType = "audio/mpeg"
+			} else {
+				events := strings.SplitAfter(stream.head, "\n\n")
+				piece = events[len(events)-2]
+			}
+			w.Header().Set("Content-Type", contentType)
+			send := func(s string) {
+				_, _ = io.WriteString(w, s)
+				w.(http.Flusher).Flush()
+			}
+			send(stream.head)
+			for range pieces {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(gap):
+				}
+				send(piece)
+			}
+			send(stream.tail)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func errorsOf(srv *Server) (n int64) {
+	for _, name := range []string{"openai", "anthropic", "gemini"} {
+		n += srv.handlers.healthMonitor.GetHealth(name).ErrorCount
+	}
+	return n
+}
+
+// The timeout of a request ended every stream that took longer, also one the
+// model was still writing.
+func TestAStreamThatStillArrivesOutlivesTheTimeout(t *testing.T) {
+	for _, route := range append(slices.Clone(streamRoutes), assistantsRoute) {
+		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
+			plugin := &callEndPlugin{}
+			gateway, srv := limitedGateway(t, tricklingUpstream(t, 12, testStreamLimit/4).URL, time.Minute, plugin)
+			began := time.Now()
+			_, body := postStream(t, gateway, route, nil)
+			if took := time.Since(began); took < 2*testStreamLimit {
+				t.Fatalf("the stream took %s, too short to show anything", took)
+			}
+			if strings.Contains(body, "timed out") || plugin.status.Load() != http.StatusOK {
+				t.Errorf("recorded as %d, want 200 and the whole stream:\n%s", plugin.status.Load(), body)
+			}
+			if plugin.callEnd != "" || plugin.runs.Load() != 1 || errorsOf(srv) != 0 {
+				t.Errorf("call_end %q, settled %d times, %d provider errors; want a finished stream, settled once", plugin.callEnd, plugin.runs.Load(), errorsOf(srv))
+			}
+		})
+	}
+}
+
+// A provider that goes silent mid-stream is still cut at the timeout, as the
+// gateway's timeout and not as a client that left.
+func TestASilentStreamStillEndsAtTheTimeout(t *testing.T) {
+	for _, route := range streamRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
+			plugin := &callEndPlugin{}
+			upstream, _ := streamingUpstream(t, upstreamStalls)
+			gateway, srv := limitedGateway(t, upstream.URL, time.Minute, plugin)
+			began := time.Now()
+			_, body := postStream(t, gateway, route, nil)
+			if took := time.Since(began); took < testStreamLimit || took > 5*time.Second {
+				t.Errorf("ended after %s, want about %s", took, testStreamLimit)
+			}
+			if _, message := streamError(t, body); !strings.Contains(message, "timed out") {
+				t.Errorf("error %q, want a timeout", message)
+			}
+			assertNotFinished(t, body)
+			if plugin.status.Load() != http.StatusGatewayTimeout || plugin.runs.Load() != 1 || plugin.callEnd == callEndClientCancelled {
+				t.Errorf("recorded as %d, call_end %q, settled %d times; want one 504 of the gateway", plugin.status.Load(), plugin.callEnd, plugin.runs.Load())
+			}
+			if route.name == chatRoute.name && errorsOf(srv) != 1 {
+				t.Errorf("%d provider errors, want the silence counted", errorsOf(srv))
+			}
+		})
+	}
+}
+
+// The limits on the whole answer still hold: the server's ceiling and the time
+// the caller set. A provider that was still sending is not blamed for them.
+func TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		ceiling time.Duration
+		headers map[string]string
+		routes  []streamRoute
+	}{
+		{"server.max_request_timeout", 3 * testStreamLimit, nil, streamRoutes},
+		{"the caller's timeout", time.Minute, map[string]string{"x-agentcc-timeout": (3 * testStreamLimit).String()}, streamRoutes},
+		{"the caller's deadline", time.Minute, map[string]string{"x-agentcc-deadline-ms": "1200"}, []streamRoute{chatRoute}},
+	} {
+		for _, route := range tt.routes {
+			t.Run(tt.name+"/"+route.name, func(t *testing.T) {
+				t.Parallel()
+				plugin := &callEndPlugin{}
+				gateway, srv := limitedGateway(t, tricklingUpstream(t, 1000, testStreamLimit/8).URL, tt.ceiling, plugin)
+				began := time.Now()
+				_, body := postStream(t, gateway, route, tt.headers)
+				if took := time.Since(began); took < 2*testStreamLimit || took > 6*testStreamLimit {
+					t.Errorf("ended after %s, want about %s", took, 3*testStreamLimit)
+				}
+				assertNotFinished(t, body)
+				if plugin.status.Load() != http.StatusGatewayTimeout || plugin.runs.Load() != 1 {
+					t.Errorf("recorded as %d, settled %d times; want one 504", plugin.status.Load(), plugin.runs.Load())
+				}
+				if n := errorsOf(srv); n != 0 {
+					t.Errorf("%d provider errors for a provider that was still sending", n)
+				}
+			})
+		}
+	}
+}
+
+// The first words have the timeout, whatever keep-alives come before them.
+func TestAStreamHasTheTimeoutForItsFirstWords(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			_, _ = io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for r.Context().Err() == nil {
+			_, _ = io.WriteString(w, ": waiting\n\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(testStreamLimit / 8)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	gateway, _ := limitedGateway(t, upstream.URL, time.Minute, &callEndPlugin{})
+	began := time.Now()
+	resp, body := postStream(t, gateway, chatRoute, nil)
+	if took := time.Since(began); resp.StatusCode != http.StatusGatewayTimeout || took > 4*testStreamLimit {
+		t.Errorf("answered %d after %s, want 504 after about %s: %s", resp.StatusCode, took, testStreamLimit, body)
+	}
+}
