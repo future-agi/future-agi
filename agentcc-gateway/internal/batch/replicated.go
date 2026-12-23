@@ -587,6 +587,7 @@ func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 		MaxConc:     m.MaxConc,
 		CreatedAt:   m.CreatedAt,
 		CompletedAt: m.CompletedAt,
+		ExpiresAt:   m.ExpiresAt,
 		Results:     make([]*Result, m.Total),
 	}
 	var completed, failed, cancelled int32

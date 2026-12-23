@@ -58,6 +58,7 @@ type Config struct {
 	Routing       RoutingConfig             `yaml:"routing" json:"routing"`
 	RBAC          RBACConfig                `yaml:"rbac" json:"rbac"`
 	Budgets       BudgetsConfig             `yaml:"budgets" json:"budgets"`
+	Batches       BatchesConfig             `yaml:"batches" json:"batches"`
 	Audit         AuditConfig               `yaml:"audit" json:"audit"`
 	OTel          OTelConfig                `yaml:"otel" json:"otel"`
 	Prometheus    PrometheusConfig          `yaml:"prometheus" json:"prometheus"`
@@ -2660,6 +2661,7 @@ func loadFromEnv(cfg *Config) {
 	}
 
 	loadCatalogueFamiliesEnv(cfg)
+	cfg.Batches.loadEnv()
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
 		cfg.Managed.UpstreamUserHashKey = v
 	}
@@ -2753,6 +2755,9 @@ func (c *Config) Validate() error {
 	if c.ControlPlane.URL != "" && (c.ControlPlane.SyncInterval <= 0 || c.ControlPlane.SyncInterval > time.Minute) {
 		slog.Warn("control-plane sync_interval clamped to 60s for revocation freshness")
 		c.ControlPlane.SyncInterval = time.Minute
+	}
+	if err := c.Batches.validate(); err != nil {
+		return err
 	}
 	if err := validateCatalogueFamilies(c.Managed.CatalogueFamilies); err != nil {
 		return err
