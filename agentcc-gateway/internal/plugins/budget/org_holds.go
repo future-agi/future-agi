@@ -13,6 +13,11 @@ import (
 
 const orgHoldTTL = 2 * time.Minute
 
+type orgHoldKey struct {
+	level string
+	key   string
+}
+
 type orgPendingHold struct {
 	counter    *orgBudgetCounter
 	orgID      string
@@ -23,6 +28,7 @@ type orgPendingHold struct {
 	amount     float64
 	limit      float64
 	modelLimit float64
+	limitGuard bool
 }
 
 type orgHeldLevel struct {
@@ -35,6 +41,7 @@ type orgHeldLevel struct {
 	model      string
 	amount     float64
 	holdID     string
+	limitGuard bool
 }
 
 type orgBudgetReservation struct {
@@ -68,19 +75,42 @@ func (r *orgBudgetReservation) Release() {
 	})
 }
 
-func (p *Plugin) maxOrgHoldAmount(rc *models.RequestContext) float64 {
-	if v, ok := p.orgHolds.Load(rc); ok {
-		if res, ok := v.(*orgBudgetReservation); ok && res != nil {
-			var maxAmt float64
-			for _, h := range res.holds {
-				if h.amount > maxAmt {
-					maxAmt = h.amount
-				}
-			}
-			return maxAmt
+// orgSettleHolds returns each budget level's own non-guard reservation amount.
+// Full-limit concurrency guard holds (limitGuard=true) protect in-flight bursts
+// only and are never settled as recorded spend.
+func (p *Plugin) orgSettleHolds(rc *models.RequestContext) map[orgHoldKey]float64 {
+	v, ok := p.orgHolds.Load(rc)
+	if !ok {
+		return nil
+	}
+	res, ok := v.(*orgBudgetReservation)
+	if !ok || res == nil {
+		return nil
+	}
+	var holds map[orgHoldKey]float64
+	for _, h := range res.holds {
+		if h.limitGuard || h.amount <= 0 {
+			continue
+		}
+		if holds == nil {
+			holds = make(map[orgHoldKey]float64, len(res.holds))
+		}
+		k := orgHoldKey{level: h.level, key: h.key}
+		if h.amount > holds[k] {
+			holds[k] = h.amount
 		}
 	}
-	return 0
+	return holds
+}
+
+func maxNonGuardOrgHold(holds map[orgHoldKey]float64) float64 {
+	var maxAmt float64
+	for _, amt := range holds {
+		if amt > maxAmt {
+			maxAmt = amt
+		}
+	}
+	return maxAmt
 }
 
 func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
@@ -134,9 +164,9 @@ func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
 // concurrencyHoldEstimate returns the USD amount reserved while a request is
 // in flight against a hard org/key/team/user/tag budget level so concurrent
 // bursts cannot overshoot without bound.
-func (p *Plugin) concurrencyHoldEstimate(rc *models.RequestContext, observedMax, limit, explicitEstimate float64) float64 {
+func (p *Plugin) concurrencyHoldEstimate(rc *models.RequestContext, observedMax, limit, explicitEstimate float64) (float64, bool) {
 	if explicitEstimate > 0 {
-		return explicitEstimate
+		return explicitEstimate, false
 	}
 	var est float64
 	if p.estimate != nil {
@@ -169,16 +199,18 @@ func (p *Plugin) concurrencyHoldEstimate(rc *models.RequestContext, observedMax,
 	if observedMax > est {
 		est = observedMax
 	}
+	limitGuard := false
 	if est <= 0 && limit > 0 {
 		// Unpriced model with no prior settled spend: hold the full limit for
 		// the first in-flight call so an unbounded burst cannot race past it
 		// before the first call settles and records its actual cost.
 		est = limit
+		limitGuard = true
 	}
 	if math.IsNaN(est) || math.IsInf(est, 0) || est < 0 {
-		return 0
+		return 0, false
 	}
-	return est
+	return est, limitGuard
 }
 
 // placeOrgHolds commits local and optional cross-replica Redis holds for all
@@ -246,6 +278,7 @@ func (p *Plugin) placeOrgHolds(rc *models.RequestContext, pending []orgPendingHo
 			model:      h.model,
 			amount:     h.amount,
 			holdID:     holdID,
+			limitGuard: h.limitGuard,
 		})
 	}
 

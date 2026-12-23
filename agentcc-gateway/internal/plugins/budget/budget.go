@@ -607,8 +607,9 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	held, modelHeld, observedMax := bc.currentHeld(c.period, now)
 	effectiveSpend := spend + held
 	holdAmt := 0.0
+	limitGuard := false
 	if c.action == tenant.BudgetActionBlock {
-		holdAmt = p.concurrencyHoldEstimate(rc, observedMax, c.limit, c.estimate)
+		holdAmt, limitGuard = p.concurrencyHoldEstimate(rc, observedMax, c.limit, c.estimate)
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)
@@ -737,6 +738,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			amount:     holdAmt,
 			limit:      c.limit,
 			modelLimit: matchedModelLimit,
+			limitGuard: limitGuard,
 		})
 	}
 
@@ -846,7 +848,7 @@ func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 
 // ProcessResponse records actual spend against all applicable budgets.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	heldOrgUSD := p.maxOrgHoldAmount(rc)
+	orgSettle := p.orgSettleHolds(rc)
 	defer p.releaseTrackerHolds(rc)
 	defer p.releaseOrgHolds(rc)
 	p.finishCaps(rc) // no cap state for a platform-funded call: it returns at once
@@ -860,18 +862,19 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 	cost := p.calculateCost(rc)
+	var perLevelUnpricedHolds map[orgHoldKey]float64
 	if cost == 0 && !rc.Flags.CacheHit && isUnpricedBillableUsage(rc) {
-		// OME-1479: never silently let unpriced BYOK calls bypass hard budgets at $0.
 		if rc.Metadata == nil {
 			rc.Metadata = map[string]string{}
 		}
 		rc.Metadata["budget_unpriced_warning"] = "true"
-		if heldOrgUSD > 0 {
-			cost = heldOrgUSD
+		if len(orgSettle) > 0 {
+			perLevelUnpricedHolds = orgSettle
+			cost = maxNonGuardOrgHold(orgSettle)
 			slog.Warn("budget: unpriced call debited pre-call reservation against blocking budget",
 				"model", rc.SpendModel(),
 				"org_id", rc.Metadata[tenant.MetadataKeyOrgID],
-				"reserved_usd", heldOrgUSD,
+				"reserved_usd", cost,
 			)
 		}
 	}
@@ -922,7 +925,11 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil {
 				budgets = orgCfg.Budgets
 			}
-			p.recordOrgHierarchicalSpend(budgets, orgID, rc, cost)
+			if perLevelUnpricedHolds != nil {
+				p.recordOrgHierarchicalUnpricedHolds(budgets, orgID, rc, perLevelUnpricedHolds)
+			} else {
+				p.recordOrgHierarchicalSpend(budgets, orgID, rc, cost)
+			}
 		}
 	}
 
@@ -1038,7 +1045,79 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 
 // recordToCounter adds cost to a counter, resetting if period expired.
 // When a Redis backend is available, it writes through to Redis as well.
-func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float64, period string, now time.Time) {
+// recordOrgHierarchicalUnpricedHolds settles each budget level from its own
+// non-guard reservation hold without updating observedMax, so a higher level's
+// reservation never inflates a lower level and guard holds never seed future
+// concurrency estimates.
+func (p *Plugin) recordOrgHierarchicalUnpricedHolds(budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext, holds map[orgHoldKey]float64) {
+	hc := p.getOrgHierarchy(orgID)
+	now := p.clock()
+
+	if orgAmt := holds[orgHoldKey{level: "org", key: ""}]; orgAmt > 0 {
+		orgCounter := hc.getOrCreateCounter("org", "")
+		p.recordToCounterWithRedisObserved(orgCounter, orgID, "org", "", rc.SpendModel(), orgAmt, orgBudgetPeriod(budgets), now, false)
+		if budgets != nil && budgets.Enabled && budgets.OrgLimit > 0 {
+			orgCounter.mu.Lock()
+			remaining := budgets.OrgLimit - orgCounter.totalSpend
+			orgCounter.mu.Unlock()
+			if remaining < 0 {
+				remaining = 0
+			}
+			rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", remaining)
+		}
+	}
+	if budgets == nil {
+		return
+	}
+
+	id := extractIdentity(rc)
+	defaultPeriod := budgets.DefaultPeriod
+	if defaultPeriod == "" {
+		defaultPeriod = "monthly"
+	}
+
+	record := func(level, key string, lc *tenant.BudgetLevelConfig) {
+		if lc == nil {
+			return
+		}
+		levelAmt := holds[orgHoldKey{level: level, key: key}]
+		if levelAmt <= 0 {
+			return
+		}
+		period := lc.Period
+		if period == "" {
+			period = defaultPeriod
+		}
+		var model string
+		if rc.FallbackModel != "" {
+			model = budgetpkg.CanonicalModel(rc.FallbackModel)
+		} else {
+			model = budgetpkg.BookingModel(lc.PerModel, rc.Model, rc.RoutedModel)
+		}
+		p.recordToCounterWithRedisObserved(hc.getOrCreateCounter(level, key), orgID, level, key, model, levelAmt, period, now, false)
+	}
+
+	if id.team != "" && budgets.Teams != nil {
+		record("team", id.team, budgets.Teams[id.team])
+	}
+	if budgets.Users != nil {
+		for _, user := range id.users {
+			record("user", user, budgets.Users[user])
+		}
+	}
+	if budgets.Keys != nil {
+		for _, keyKey := range id.keyKeys() {
+			record("key", keyKey, budgets.Keys[keyKey])
+		}
+	}
+	if budgets.Tags != nil {
+		for _, tagKey := range id.tagKeys() {
+			record("tag", tagKey, budgets.Tags[tagKey])
+		}
+	}
+}
+
+func (p *Plugin) recordToCounterObserved(bc *orgBudgetCounter, model string, cost float64, period string, now time.Time, updateObservedMax bool) {
 	if bc == nil {
 		return
 	}
@@ -1054,7 +1133,7 @@ func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float6
 	// Recorded as the shared ledger records it, so the ledgers agree.
 	cost = models.SpendUSD(cost)
 	bc.totalSpend += cost
-	if cost > bc.observedMax {
+	if updateObservedMax && cost > bc.observedMax {
 		bc.observedMax = cost
 	}
 	if model != "" {
@@ -1062,10 +1141,20 @@ func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float6
 	}
 }
 
+// recordToCounter adds cost to a counter, resetting if period expired.
+// When a Redis backend is available, it writes through to Redis as well.
+func (p *Plugin) recordToCounter(bc *orgBudgetCounter, model string, cost float64, period string, now time.Time) {
+	p.recordToCounterObserved(bc, model, cost, period, now, true)
+}
+
 // recordToCounterWithRedis writes spend to both local and Redis.
 func (p *Plugin) recordToCounterWithRedis(bc *orgBudgetCounter, orgID, level, key, model string, cost float64, period string, now time.Time) {
+	p.recordToCounterWithRedisObserved(bc, orgID, level, key, model, cost, period, now, true)
+}
+
+func (p *Plugin) recordToCounterWithRedisObserved(bc *orgBudgetCounter, orgID, level, key, model string, cost float64, period string, now time.Time, updateObservedMax bool) {
 	// Always write to local counter.
-	p.recordToCounter(bc, model, cost, period, now)
+	p.recordToCounterObserved(bc, model, cost, period, now, updateObservedMax)
 
 	// Write-through to Redis if available.
 	if p.redisBudget != nil {
