@@ -4072,10 +4072,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             with transaction.atomic():
                 self.perform_create(serializer)
         except IntegrityError as exc:
-            msg = _annotation_queue_integrity_error_message(exc)
-            if msg is None:
+            integrity_msg = _annotation_queue_integrity_error_message(exc)
+            if integrity_msg is None:
                 raise
-            return self._gm.custom_error_response(status_code=400, result=msg)
+            return self._gm.custom_error_response(
+                status_code=400, result=integrity_msg
+            )
         headers = self.get_success_headers(serializer.data)
 
         return Response(
@@ -4113,10 +4115,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             msg = _flatten_validation_errors(exc.detail)
             return self._gm.custom_error_response(status_code=400, result=msg)
         except IntegrityError as exc:
-            msg = _annotation_queue_integrity_error_message(exc)
-            if msg is None:
+            integrity_msg = _annotation_queue_integrity_error_message(exc)
+            if integrity_msg is None:
                 raise
-            return self._gm.custom_error_response(status_code=400, result=msg)
+            return self._gm.custom_error_response(
+                status_code=400, result=integrity_msg
+            )
 
     def perform_update(self, serializer):
         old_strategy = serializer.instance.assignment_strategy
