@@ -365,6 +365,46 @@ def test_each_stored_shape_of_a_protect_check_needs_the_plan(
     ).exists()
 
 
+@pytest.fixture
+def saved_key_policy(organization):
+    """A key policy saved on its own. A push sends it in place of the key
+    policies in the config, so the gateway accepts a config whose own ones it
+    could not read."""
+    key = AgentccAPIKey.no_workspace_objects.create(
+        organization=organization, gateway_key_id="gw-key", name="key"
+    )
+    AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization,
+        name="secrets",
+        scope="key",
+        applied_keys=[str(key.id)],
+        checks=[{"name": "secret-detection", "action": "block"}],
+    )
+
+
+UNREADABLE = {**_protect(), "key_policies": "none"}
+
+
+@both_routes
+def test_protect_beside_key_policies_that_cannot_be_read_needs_the_plan(
+    auth_client, organization, plan, saved_key_policy, url
+):
+    _assert_refused(_post(auth_client, url, {"guardrails": UNREADABLE}), "protect")
+    assert _active(organization) is None
+
+    plan("protect")
+    response = _post(auth_client, url, {"guardrails": UNREADABLE})
+    assert response.status_code == 200, response.content
+
+
+def test_a_self_hosted_console_save_beside_unreadable_key_policies_needs_no_licence(
+    auth_client, organization, self_hosted, saved_key_policy
+):
+    response = _post(auth_client, CONSOLE_SAVE, {"guardrails": UNREADABLE})
+
+    assert response.status_code == 200, response.content
+
+
 @both_routes
 def test_other_guardrails_need_no_plan(auth_client, organization, plan, url):
     checks = {

@@ -1,8 +1,8 @@
 """Org config settings that need a paid plan or a licence to turn on.
 
-Every route that makes a config version active asks here. On the cloud no
-route can turn on what another one refuses. A self-hosted install is refused
-only what the full config save names.
+Every route that makes a config version active asks here. A self-hosted install
+is refused only what the full config save names. The routes of the guardrail
+policies have a check of their own.
 """
 
 from collections.abc import Collection
@@ -10,7 +10,11 @@ from collections.abc import Collection
 from pydantic import TypeAdapter
 
 from agentcc.models import AgentccOrgConfig
-from agentcc.services.config_push import _RULE_TO_REGISTRY, pushed_guardrails
+from agentcc.services.config_push import (
+    _RULE_TO_REGISTRY,
+    UNBUILDABLE_ERRORS,
+    pushed_guardrails,
+)
 from tfc import ee_gating
 from tfc.capabilities import service as capability_service
 from tfc.ee_gating import EEFeature
@@ -36,19 +40,22 @@ def require_licence_to_turn_on(
     Off the cloud only the features in ``self_hosted`` are checked. Self-hosted
     users turn the others on without a licence today, and keep that.
     """
+    on_cloud = capability_service.get_deployment_location() == DeploymentLocation.CLOUD
+    if not on_cloud and not self_hosted:
+        return
     stored = active or AgentccOrgConfig()
     turned_on = []
     if _is_on(config.privacy) and not _is_on(stored.privacy):
         turned_on.append(EEFeature.DATA_MASKING)
     if (
         config.guardrails != stored.guardrails
-        and _runs_protect(config)
-        and not _runs_protect(stored)
+        and _runs_protect(config, unreadable=True)
+        and not _runs_protect(stored, unreadable=False)
     ):
         turned_on.append(EEFeature.PROTECT)
     if _is_on(config.audit) and not _is_on(stored.audit):
         turned_on.append(EEFeature.AUDIT_LOGS)
-    if capability_service.get_deployment_location() != DeploymentLocation.CLOUD:
+    if not on_cloud:
         turned_on = [feature for feature in turned_on if feature in self_hosted]
     for feature in turned_on:
         ee_gating.check_ee_feature(feature, org_id=str(config.organization_id))
@@ -66,16 +73,18 @@ def _is_on(section: object) -> bool:
         return False
 
 
-def _runs_protect(config: AgentccOrgConfig) -> bool:
+def _runs_protect(config: AgentccOrgConfig, *, unreadable: bool) -> bool:
     """Whether the gateway runs a Future AGI check, org-wide or for a key.
 
     Read from the section as pushed, where every stored shape is one map and
-    the provider is in the check's config.
+    the provider is in the check's config. ``unreadable`` is the answer for a
+    section that cannot be read alone. A push can still send its checks: saved
+    key policies replace the ones in the section.
     """
     try:
         guardrails = pushed_guardrails(config)
-    except (AttributeError, TypeError, ValueError):
-        return False  # The gateway cannot load it, so it runs none of it.
+    except (AttributeError, *UNBUILDABLE_ERRORS):
+        return unreadable
     return any(
         check.get("enabled") is True
         and (check.get("config") or {}).get("provider") == "futureagi"
