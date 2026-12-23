@@ -1,14 +1,19 @@
 /* eslint-disable react/prop-types */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, userEvent } from "src/utils/test-utils";
 import VoiceDetailDrawerV2 from "../VoiceDetailDrawerV2";
 
 const mocks = vi.hoisted(() => ({
+  canEdit: true,
   savedViews: [],
   toolbarProps: vi.fn(),
   imagineProps: vi.fn(),
   rightPanelProps: vi.fn(),
+}));
+
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: mocks.canEdit, canDelete: false }),
 }));
 
 vi.mock("src/components/traceDetail/DrawerToolbar", () => ({
@@ -342,5 +347,39 @@ describe("VoiceDetailDrawerV2 status chip", () => {
     );
 
     expect(lastRightPanelProps().hideStatusChip).toBe(false);
+  });
+});
+
+describe("VoiceDetailDrawerV2 viewer write guard", () => {
+  beforeEach(() => {
+    mocks.canEdit = true;
+  });
+
+  it("ignores write actions when canEdit is false", async () => {
+    mocks.canEdit = false;
+    const onAnnotate = vi.fn();
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{
+          module: "project",
+          id: "call-1",
+          trace_id: "trace-1",
+          status: "completed",
+        }}
+        onClose={vi.fn()}
+        onAnnotate={onAnnotate}
+      />,
+    );
+
+    const onAction = mocks.rightPanelProps.mock.calls.at(-1)[0].onAction;
+    act(() => {
+      onAction("annotate");
+      onAction("queue");
+      onAction("tags");
+      onAction("dataset");
+    });
+
+    expect(onAnnotate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("add-to-queue-dialog")).not.toBeInTheDocument();
   });
 });
