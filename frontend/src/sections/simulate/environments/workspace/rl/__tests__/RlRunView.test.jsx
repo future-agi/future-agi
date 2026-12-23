@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import {
@@ -20,6 +21,7 @@ import {
   scenariosFromApi,
 } from "src/api/rl-training/runDetail";
 import { runDetailFromApi } from "src/api/rl-training/trainingRuns";
+import { rlTrainingKeys } from "src/api/rl-training/keys";
 
 const reads = vi.hoisted(() => ({
   run: null,
@@ -78,15 +80,17 @@ const parts = (mode) => ({
 
 const theme = createTheme({ palette: palette("light") });
 const onBack = vi.fn();
-const renderView = () =>
+const renderView = (queryClient = new QueryClient()) =>
   render(
-    <ThemeProvider theme={theme}>
-      <RlRunView
-        env={{ id: "env-1", name: "Airline Rebooking Assistant" }}
-        runId="run-1"
-        onBack={onBack}
-      />
-    </ThemeProvider>,
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider theme={theme}>
+        <RlRunView
+          env={{ id: "env-1", name: "Airline Rebooking Assistant" }}
+          runId="run-1"
+          onBack={onBack}
+        />
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 const openTab = (name) => userEvent.click(screen.getByRole("tab", { name }));
 
@@ -101,6 +105,34 @@ beforeEach(() => {
 });
 
 describe("RlRunView", () => {
+  it.each([
+    ["running", { state: "running", held_out: [] }, true],
+    [
+      "on a held-out test",
+      { state: "finished", held_out: [{ state: "running" }] },
+      true,
+    ],
+    ["finished", { state: "finished", held_out: [] }, false],
+  ])(
+    "a run that is %s re-reads its header and tabs only while live",
+    (_, row, rereads) => {
+      vi.useFakeTimers();
+      const client = new QueryClient();
+      const header = rlTrainingKeys.run("env-1", "run-1");
+      const logs = rlTrainingKeys.runPart("env-1", "run-1", "logs", {});
+      [header, logs].forEach((key) => client.setQueryData(key, {}));
+      reads.run = ok(
+        runDetailFromApi({ ...runDetail(runsFixture.full.results[3]), ...row }),
+      );
+      renderView(client);
+      act(() => vi.advanceTimersByTime(30000));
+      vi.useRealTimers();
+      expect(
+        [header, logs].map((key) => client.getQueryState(key).isInvalidated),
+      ).toEqual([rereads, rereads]);
+    },
+  );
+
   it("shows the run's numbers and curve, and goes back from the arrow", async () => {
     renderView();
     expect(screen.getAllByText("rebook-ppo-3")).not.toHaveLength(0);

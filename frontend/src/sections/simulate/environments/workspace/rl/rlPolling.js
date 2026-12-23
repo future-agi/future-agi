@@ -1,7 +1,7 @@
 // refetchInterval rules for the RL reads. Each gets the raw API body: it runs before select.
 
 const FIRST_RUN_POLL_MS = 3000;
-const LIVE_POLL_MS = 30000;
+export const LIVE_POLL_MS = 30000;
 const IDLE_POLL_MS = 60000;
 
 const isLive = (run) =>
