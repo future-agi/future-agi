@@ -102,7 +102,7 @@ def test_group_by_compiles_bound_scoped_top_values(builder_class, kind, key, lat
 
 
 @pytest.mark.parametrize(
-    "time_range,granularity",
+    "time_range,granularity,expected_error_field",
     [
         (
             {
@@ -110,6 +110,7 @@ def test_group_by_compiles_bound_scoped_top_values(builder_class, kind, key, lat
                 "custom_end": "2026-01-01T00:00:00Z",
             },
             "day",
+            "group_by",
         ),
         (
             {
@@ -117,18 +118,19 @@ def test_group_by_compiles_bound_scoped_top_values(builder_class, kind, key, lat
                 "custom_end": "2026-09-10T00:00:00Z",
             },
             "day",
+            "time_range",
         ),
-        ({"preset": "12M"}, "minute"),
+        ({"preset": "12M"}, "minute", "group_by"),
     ],
 )
 def test_group_by_bounds_window_before_catalog_or_bucket_allocation(
-    time_range, granularity
+    time_range, granularity, expected_error_field
 ):
     payload = config()
     payload.update(time_range=time_range, granularity=granularity)
     serializer = DashboardQuerySerializer(data=payload)
     assert not serializer.is_valid()
-    assert "group_by" in serializer.errors
+    assert expected_error_field in serializer.errors
 
 
 @pytest.mark.parametrize("kind", ["attribute", "tag"])

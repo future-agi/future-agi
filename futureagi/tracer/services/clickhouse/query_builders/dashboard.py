@@ -1971,7 +1971,10 @@ class DashboardQueryBuilder:
             return self._DIRECT_USER_BREAKDOWN_EXPRESSIONS[filter_name]
         return self._STRING_FILTER_COL.get(filter_name)
 
-    def _group_by_row_bound(self):
+    def _group_by_row_bound(self) -> int:
+        group_by = self.group_by
+        if not group_by:
+            raise InvalidMetricCombinationError("Group by is not configured.")
         start, end = self.parse_time_range()
         if end <= start or end - start > timedelta(days=366):
             raise InvalidMetricCombinationError(
@@ -1992,9 +1995,12 @@ class DashboardQueryBuilder:
             getattr(self, "include_period_aggregate", False)
         )
         row_bound = (buckets + int(include_period_aggregate)) * (
-            self.group_by["limit"] + 1
+            int(group_by["limit"]) + 1
         )
-        if row_bound > min(10000, settings.DASHBOARD_TRACE_READ_MAX_RESULT_ROWS):
+        max_result_rows = int(
+            getattr(settings, "DASHBOARD_TRACE_READ_MAX_RESULT_ROWS", 10_000)
+        )
+        if row_bound > min(10000, max_result_rows):
             raise InvalidMetricCombinationError(
                 "Choose a shorter time window or a coarser interval for Group by."
             )
@@ -2003,21 +2009,24 @@ class DashboardQueryBuilder:
     def _build_group_by_query(
         self,
         *,
-        source,
-        bucket_fn,
-        dimension,
-        metric_value,
-        aggregate,
-        predicates,
-        params,
-    ):
+        source: str,
+        bucket_fn: str,
+        dimension: str,
+        metric_value: str,
+        aggregate: str,
+        predicates: list[str],
+        params: dict[Any, Any],
+    ) -> tuple[str, dict[Any, Any]]:
         from tracer.services.dashboard_group_by import grouped_span_sql
 
+        group_by = self.group_by
+        if not group_by:
+            raise InvalidMetricCombinationError("Group by is not configured.")
         if not self.organization_id or not self.workspace_id:
             raise InvalidMetricCombinationError(
                 "Group by requires an authorized workspace scope."
             )
-        return grouped_span_sql(
+        sql, bound_params = grouped_span_sql(
             source=source,
             bucket=f"{bucket_fn}(start_time)",
             dimension=dimension,
@@ -2025,12 +2034,13 @@ class DashboardQueryBuilder:
             aggregate=aggregate,
             predicates=predicates,
             params=params,
-            limit=self.group_by["limit"],
+            limit=int(group_by["limit"]),
             max_rows=self._group_by_row_bound(),
             include_period_aggregate=bool(
                 getattr(self, "include_period_aggregate", False)
             ),
         )
+        return str(sql), dict(bound_params)
 
     # ------------------------------------------------------------------
     # System metric
@@ -2142,7 +2152,7 @@ class DashboardQueryBuilder:
                 grouped_aggregate = rescale_rate_to_percent(
                     grouped_aggregate, aggregation
                 )
-            dimension = bd_infos[0]["expr"]
+            dimension = str(bd_infos[0]["expr"])
             if self.group_by["type"] == "tag":
                 dimension = (
                     "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
@@ -3567,15 +3577,15 @@ class DashboardQueryBuilder:
         )
 
         if self.group_by:
-            if len(breakdown_infos) != 1:
+            if len(breakdown_infos) != 1 or not breakdown_expr:
                 raise InvalidMetricCombinationError(
                     "Group by requires one scalar attribute or tag."
                 )
-            dimension = breakdown_expr
-            if self.group_by["type"] == "tag":
-                dimension = (
-                    "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
-                )
+            dimension = (
+                "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
+                if self.group_by["type"] == "tag"
+                else str(breakdown_expr)
+            )
             return self._build_group_by_query(
                 source=spans_flat,
                 bucket_fn=bucket_fn,
