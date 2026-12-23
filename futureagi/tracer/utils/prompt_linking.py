@@ -1,27 +1,50 @@
 """Shared prompt version and label resolution for single-span and batch trace ingest.
 
 Resolution rules:
-1. When ``prompt_template_version`` is present, resolve by ``(organization, name,
-   version)`` whether or not a label was sent, without requiring the label to still
-   point at that version. If a label name was also sent, resolve the observed
-   ``PromptLabel`` separately and record it only when a live label exists.
+1. When ``prompt_template_version`` is present, resolve by ``(organization,
+   workspace, name, version)`` whether or not a label was sent, without requiring
+   the label to still point at that version. If a label name was also sent,
+   resolve the observed ``PromptLabel`` separately and record it only when a
+   live label exists.
 2. When ``prompt_template_version`` is absent and ``prompt_template_label`` is present,
-   resolve the version that currently holds that live label.
+   resolve the version that currently holds that live label within the project's
+   workspace scope.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.db.models import Case, IntegerField, Q, Value, When
 
 from model_hub.models.prompt_label import PromptLabel
 from model_hub.models.run_prompt import PromptVersion
+from model_hub.utils.workspace_scope import workspace_filter
+
+if TYPE_CHECKING:
+    from accounts.models import Workspace
+
+
+def prompt_template_scope(workspace: Workspace | None, organization_id: Any) -> Q:
+    """Templates a workspace sees, matching the Prompts managers' rule.
+
+    A non-default workspace sees only its own templates; a default workspace,
+    or no workspace, sees the organization's default-workspace templates and
+    those without a workspace.
+    """
+    if workspace is not None:
+        return workspace_filter(workspace, field_name="original_template__workspace")
+    return Q(original_template__workspace__isnull=True) | Q(
+        original_template__workspace__is_default=True,
+        original_template__workspace__organization_id=organization_id,
+    )
 
 
 def prompt_lookup_key(
-    organization_id: Any, prompt_details: dict[str, Any] | None
-) -> tuple[str, str, str, str] | None:
+    organization_id: Any,
+    prompt_details: dict[str, Any] | None,
+    workspace_id: Any = None,
+) -> tuple[str, str, str, str, str] | None:
     """Return a canonical cache key for prompt linking, or None if unlinkable."""
     if not prompt_details:
         return None
@@ -30,7 +53,13 @@ def prompt_lookup_key(
     label = prompt_details.get("prompt_template_label") or ""
     if not name or (not version and not label):
         return None
-    return (str(organization_id), str(name), str(version), str(label))
+    return (
+        str(organization_id),
+        str(workspace_id or ""),
+        str(name),
+        str(version),
+        str(label),
+    )
 
 
 def _resolve_observed_label(
@@ -86,21 +115,35 @@ def resolve_prompt_version_and_label(
     prompt_template_name: str | None,
     prompt_template_version: str | None = None,
     prompt_template_label: str | None = None,
+    workspace: Workspace | None = None,
 ) -> tuple[PromptVersion | None, PromptLabel | None]:
     """Resolve ``(PromptVersion, PromptLabel)`` for an LLM span's prompt details."""
     if not prompt_template_name:
         return None, None
 
+    scope = Q(original_template__organization=organization_id) & prompt_template_scope(
+        workspace, organization_id
+    )
+    ordering: list[Any] = ["-created_at"]
+    if workspace is not None:
+        own_first = Case(
+            When(original_template__workspace_id=workspace.id, then=Value(0)),
+            default=Value(1),
+            output_field=IntegerField(),
+        )
+        ordering = [own_first, "-created_at"]
+
     if prompt_template_version:
         prompt_version = (
             PromptVersion.objects.select_related("original_template")
             .filter(
+                scope,
                 original_template__name=prompt_template_name,
-                original_template__organization=organization_id,
                 template_version=prompt_template_version,
                 deleted=False,
                 original_template__deleted=False,
             )
+            .order_by(*ordering)
             .first()
         )
         if prompt_version is None:
@@ -117,16 +160,20 @@ def resolve_prompt_version_and_label(
     if not prompt_template_label:
         return None, None
 
-    prompt_version = PromptVersion.objects.filter(
-        original_template__name=prompt_template_name,
-        original_template__organization=organization_id,
-        labels__name=prompt_template_label,
-        # Same filter() call as the name, so one live label row must match both.
-        labels__deleted=False,
-        # A soft-deleted version or template never resolves.
-        deleted=False,
-        original_template__deleted=False,
-    ).first()
+    prompt_version = (
+        PromptVersion.objects.filter(
+            scope,
+            original_template__name=prompt_template_name,
+            labels__name=prompt_template_label,
+            # Same filter() call as the name, so one live label row must match both.
+            labels__deleted=False,
+            # A soft-deleted version or template never resolves.
+            deleted=False,
+            original_template__deleted=False,
+        )
+        .order_by(*ordering)
+        .first()
+    )
     if prompt_version is None:
         return None, None
 

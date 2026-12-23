@@ -1404,7 +1404,7 @@ def get_or_create_project(
 
         # Check if project already exists (no locks)
         try:
-            return Project.no_workspace_objects.get(
+            return Project.no_workspace_objects.select_related("workspace").get(
                 name=project_name,
                 trace_type=project_type,
                 organization=organization,
