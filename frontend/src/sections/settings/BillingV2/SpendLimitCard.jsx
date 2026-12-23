@@ -18,6 +18,9 @@ import { getBillingV2Endpoint } from "./retentionConstants";
 
 const SPEND_LIMIT_ENDPOINT = () => getBillingV2Endpoint("spendLimit");
 
+// Dollars with at most two decimals. Number() alone also reads 1e3 and 0x64.
+const AMOUNT = /^\d+(\.\d{1,2})?$/;
+
 function parseSuggestedHardCap() {
   if (typeof window === "undefined") return null;
   const params = new URLSearchParams(window.location.search || "");
@@ -25,15 +28,6 @@ function parseSuggestedHardCap() {
   if (!raw) return null;
   const num = Number(raw);
   return Number.isFinite(num) && num > 0 ? num : null;
-}
-
-// Dollars with at most two decimals. Number() alone also reads 1e3 and 0x64.
-const AMOUNT = /^\d+(\.\d{1,2})?$/;
-
-// The warnings before the limit; the limit itself is stored as 100.
-function describeWarnings(thresholds) {
-  const early = (thresholds ?? []).filter((pct) => pct < 100);
-  return new Intl.ListFormat("en").format(early.map((pct) => `${pct}%`));
 }
 
 export default function SpendLimitCard() {
@@ -106,14 +100,15 @@ export default function SpendLimitCard() {
   const trimmedInput = hardCapInput.trim();
   const canClearViaSave = trimmedInput === "" && currentHardCap != null;
 
-  const warnings = describeWarnings(data?.alert_thresholds);
-
   const askToRemove = () => {
     setErrorMessage("");
+    // 100 is the limit itself, not a warning before it.
+    const early = (data?.alert_thresholds ?? []).filter((pct) => pct < 100);
+    const list = new Intl.ListFormat("en").format(early.map((p) => `${p}%`));
     setRemoval({
       open: true,
       text: `Usage is then no longer paused at ${fCurrency(currentHardCap)}.${
-        warnings ? ` The warnings at ${warnings} are removed too.` : ""
+        list ? ` The warnings at ${list} are removed too.` : ""
       }`,
     });
   };
@@ -200,14 +195,6 @@ export default function SpendLimitCard() {
             </Button>
           )}
         </Stack>
-
-        {currentHardCap != null && (
-          <Typography variant="body2" color="text.secondary">
-            {warnings
-              ? `Warnings are set at ${warnings} of the limit.`
-              : "No warnings are set before the limit. You can add them under Usage budgets."}
-          </Typography>
-        )}
       </Stack>
 
       <ConfirmDialog

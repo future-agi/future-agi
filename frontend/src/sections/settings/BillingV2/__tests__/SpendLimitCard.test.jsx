@@ -134,7 +134,9 @@ describe("SpendLimitCard", () => {
     });
 
     renderCard();
-    fireEvent.click(await screen.findByRole("button", { name: "Remove limit" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove limit" }),
+    );
     fireEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
         name: "Cancel",
@@ -145,22 +147,6 @@ describe("SpendLimitCard", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
     expect(mocks.put).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [[50, 80, 100], "Warnings are set at 50% and 80% of the limit."],
-    [
-      [100],
-      "No warnings are set before the limit. You can add them under Usage budgets.",
-    ],
-  ])("says which warnings a limit has: %j", async (thresholds, text) => {
-    mocks.get.mockResolvedValue({
-      data: { result: { hard_cap_usd: 250, alert_thresholds: thresholds } },
-    });
-
-    renderCard();
-
-    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
   it.each(["1e3", "0x64", "150.555", "-5", "0"])(
