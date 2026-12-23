@@ -197,6 +197,21 @@ _READ_TIMEOUT_MS = _READ_EXECUTION_CAP_MS
 # Real server-side ClickHouse max_execution_time cap (ms) for search count
 # aggregates, so a slow count degrades cleanly instead of discarding the page.
 _SEARCH_COUNT_EXECUTION_CAP_MS = _READ_EXECUTION_CAP_MS
+# The cluster's trace ids are rendered into the statement, about 40 bytes each,
+# so a few thousand traces pass ClickHouse's 256 KiB default max_query_size.
+# This leaves room for about 400,000 ids; a larger statement is refused.
+_READ_SETTINGS = {"max_query_size": 16 * 1024 * 1024}
+
+
+class ClusterReadUnavailable(RuntimeError):
+    """A read of the cluster's spans failed: the answer is unknown, which is
+    not the same as no matching spans. The text is shown to the agent."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "ClickHouse could not complete this read. Retry it, or narrow the filter."
+        )
+
 
 # Shared case-insensitive substring predicate for search(spans/traces/sessions).
 # Order cheap non-Nullable columns before larger input/output payloads so
@@ -223,6 +238,7 @@ def _execute_read_raising(
         query,
         params,
         timeout_ms=_READ_TIMEOUT_MS,
+        settings=_READ_SETTINGS,
         server_execution_cap_ms=server_execution_cap_ms,
     )
     cols = result.columns or []
@@ -265,11 +281,21 @@ def _execute_read(
         return None if none_on_error else []
 
 
+def _required_read(query: str, params: dict) -> list:
+    """The read of a list, count or roll-up the agent takes as evidence: a
+    failed read raises ``ClusterReadUnavailable`` (a tool error), never an
+    empty result that reads as "this cluster has none"."""
+    rows = _execute_read(query, params, none_on_error=True)
+    if rows is None:
+        raise ClusterReadUnavailable()
+    return rows
+
+
 def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
     """All spans of one trace, ordered by start_time (full columns).
 
     Powers the trace summarizer's top-down bundle and read(trace)'s span
-    skeleton. Empty list when CH is unavailable.
+    skeleton. A failed read raises ``ClusterReadUnavailable``.
     """
     if not trace_id:
         return []
@@ -292,14 +318,15 @@ def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
         raise
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
-        return []
+        raise ClusterReadUnavailable() from e
     raise_if_content_unavailable(spans, surface="cluster_rca")
     return [_chspan_to_agent_dict(s) for s in spans]
 
 
 def read_span(project_id: str, span_id: str) -> dict[str, Any] | None:
-    """One span by id, or None if absent / CH unavailable. Delegates to the
-    canonical CHSpanReader (v2, version-deduped, project-scoped)."""
+    """One span by id, or None if absent. Delegates to the canonical
+    CHSpanReader (v2, version-deduped, project-scoped). A failed read raises
+    ``ClusterReadUnavailable``."""
     if not span_id:
         return None
     from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -318,7 +345,7 @@ def read_span(project_id: str, span_id: str) -> dict[str, Any] | None:
         raise
     except Exception as e:
         logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
-        return None
+        raise ClusterReadUnavailable() from e
     if span:
         raise_if_content_unavailable([span], surface="cluster_rca")
     return _chspan_to_agent_dict(span) if span else None
@@ -375,7 +402,8 @@ def list_spans_in_traces(
     limit: int = 20,
     offset: int = 0,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Paginated span list across a trace set. Returns (page, total_distinct)."""
+    """Paginated span list across a trace set. Returns (page, total_distinct).
+    A failed page or count read raises ``ClusterReadUnavailable``."""
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TRAJECTORY_HYDRATION_COLUMNS,
         trajectory_read_state,
@@ -397,7 +425,7 @@ def list_spans_in_traces(
     cols = ", ".join(query_cols)
     params = {"pid": str(project_id), "tids": ids, "limit": limit, "offset": offset}
     page = _rows_to_dicts(
-        _execute_read(
+        _required_read(
             f"SELECT {cols} FROM {_latest_spans(_RCA_SET_WHERE, stored_cols)} "
             f"WHERE is_deleted = 0 ORDER BY {_RCA_SPAN_ORDER} "
             "LIMIT 1 BY id LIMIT %(limit)s OFFSET %(offset)s",
@@ -408,7 +436,7 @@ def list_spans_in_traces(
     if include_traj:
         _hydrate_rca_rows(project_id, page, read_state)
     # The count needs only the key columns, not the payloads.
-    total_rows = _execute_read(
+    total_rows = _required_read(
         f"SELECT uniqExact(id) FROM {_latest_spans(_RCA_SET_WHERE)} "
         "WHERE is_deleted = 0",
         params,
@@ -802,7 +830,7 @@ def aggregate_span_field(
         )
         GROUP BY k ORDER BY c DESC
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     buckets = [{"key": r[0] or "(none)", "count": r[1]} for r in rows]
     return buckets, sum(b["count"] for b in buckets)
 
@@ -844,7 +872,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
             )
             GROUP BY trace_id
         """
-        rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+        rows = _required_read(query, {"pid": str(project_id), "tids": ids})
         return {
             str(r[0]): {
                 "input": r[1],
@@ -901,7 +929,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
             GROUP BY trace_id
         )
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     dicts: list[dict[str, Any]] = []
     for r in rows:
         dicts.append(
@@ -961,7 +989,7 @@ def aggregate_trace_field(
         )
         GROUP BY k ORDER BY c DESC
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     buckets = [{"key": r[0] or "(none)", "count": r[1]} for r in rows]
     return buckets, len(ids)
 
@@ -992,7 +1020,7 @@ def timeline_trace_counts(
         )
         GROUP BY b ORDER BY b
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     return [{"bucket_start": str(r[0]) if r[0] else None, "count": r[1]} for r in rows]
 
 
@@ -1114,7 +1142,7 @@ def distinct_sessions(project_id: str, trace_ids: Iterable[str]) -> list[str]:
           AND trace_session_id IS NOT NULL
           AND toString(trace_session_id) != ''
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     return [r[0] for r in rows if r[0]]
 
 
@@ -1159,7 +1187,7 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
             GROUP BY trace_id
             ORDER BY first_start
         """
-        rows = _execute_read(query, {"pid": str(project_id), "sid": str(session_id)})
+        rows = _required_read(query, {"pid": str(project_id), "sid": str(session_id)})
         return {
             str(r[0]): {
                 "input": r[1],
@@ -1211,7 +1239,7 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
         )
         ORDER BY first_start
     """
-    rows = _execute_read(query, {"pid": str(project_id), "sid": str(session_id)})
+    rows = _required_read(query, {"pid": str(project_id), "sid": str(session_id)})
     dicts: list[dict[str, Any]] = []
     for r in rows:
         dicts.append(
@@ -1265,7 +1293,7 @@ def error_messages_in_traces(
         )
         GROUP BY k ORDER BY c DESC
     """
-    rows = _execute_read(query, {"pid": str(project_id), "tids": ids})
+    rows = _required_read(query, {"pid": str(project_id), "tids": ids})
     total = len(rows)
     page = rows[offset : offset + limit]
     return [{"key": r[0], "count": r[1]} for r in page], total
