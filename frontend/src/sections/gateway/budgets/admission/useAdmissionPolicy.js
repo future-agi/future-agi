@@ -9,7 +9,11 @@ import {
   isPendingSaveTimeout,
   usePendingSave,
 } from "../../hooks/usePendingSave";
-import { admissionError, admissionStatus } from "./admissionPolicy";
+import {
+  admissionError,
+  admissionStatus,
+  configChangedMessage,
+} from "./admissionPolicy";
 import { CAPS_OFF_MESSAGE } from "./capsWording";
 
 // Switching daily caps on needs the gateway to report its spend ledger
@@ -143,7 +147,9 @@ export default function useAdmissionPolicy(
         const conflict = admissionStatus(error) === 409;
         setNotice({
           severity: "error",
-          text: `${admissionError(error)} ${conflict ? "Stale draft discarded. Reloading the current policy; nothing is retried automatically." : "Reload the policy and review it before trying again."}`,
+          text:
+            configChangedMessage(error) ??
+            `${admissionError(error)} ${conflict ? "Stale draft discarded. Reloading the current policy; nothing is retried automatically." : "Reload the policy and review it before trying again."}`,
         });
       }
       // All unsuccessful writes are read back, including ambiguous transport

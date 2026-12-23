@@ -285,6 +285,29 @@ describe("Org Config admission activation", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("admission-activate")).toBeNull();
   });
+  it("shows the server's sentence when another setting changed, and reads the policy again", async () => {
+    const refusal =
+      "These settings changed after you opened them, so your change was not saved. Check the latest values, then make your change again.";
+    render(editor());
+    await ready();
+    fireEvent.click(screen.getByTestId("admission-edit"));
+    await keysSettled();
+    post.mockRejectedValue({
+      statusCode: 409,
+      code: "conflict",
+      message: refusal,
+      result: refusal,
+    });
+    readsAs(response(active(12)));
+    fireEvent.click(screen.getByTestId("admission-activate"));
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("admission-policy-current")).toHaveTextContent(
+        "Revision 12",
+      ),
+    );
+    expect(screen.queryByTestId("admission-activate")).toBeNull();
+  });
   it("deactivation requires confirmation and carries CAS while preserving legacy budgets", async () => {
     render(editor());
     await ready();
