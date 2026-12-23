@@ -286,7 +286,9 @@ def test_group_by_foreign_workspace_rejected_before_catalog(
     ],
 )
 def test_group_by_live_top_n_plus_other_reaggregates_rows(
-    ch_client, aggregation, expected
+    ch_client,  # noqa: F811
+    aggregation,
+    expected,
 ):
     from tracer.services.clickhouse.query_builders.dashboard import AGGREGATIONS
     from tracer.services.dashboard_group_by import grouped_span_sql
@@ -330,7 +332,9 @@ def test_group_by_live_top_n_plus_other_reaggregates_rows(
 
 
 @pytest.mark.integration
-def test_group_by_live_tags_deduplicate_membership_and_keep_other_value(ch_client):
+def test_group_by_live_tags_deduplicate_membership_and_keep_other_value(
+    ch_client,  # noqa: F811
+):
     from tracer.services.dashboard_group_by import grouped_span_sql
 
     source = """values('start_time DateTime, tags String',
