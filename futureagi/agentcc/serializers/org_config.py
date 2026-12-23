@@ -23,13 +23,13 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     canonical_check_name,
     check_collision_error,
+    go_pattern_error,
     guardrail_check_collisions,
     guardrail_check_config_error,
     guardrails_empty_pattern_error,
     guardrails_remediation_error,
     mask_guardrail_config_secrets,
     redact_action_error,
-    redaction_pattern_error,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -131,7 +131,7 @@ def privacy_patterns_error(
             pattern = entry.get("pattern") if isinstance(entry, dict) else None
             if not isinstance(pattern, str):
                 continue
-            if reason := redaction_pattern_error(pattern):
+            if reason := go_pattern_error(pattern):
                 name = entry.get("name")
                 label = f"'{str(name)[:64]}'" if name else f"number {number}"
                 return (
