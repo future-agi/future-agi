@@ -1138,9 +1138,10 @@ server to a new install or to one that runs already, Standalone or Distributed.
    machine, such as `http://192.0.2.10:3000`, also set
    `OMEGA_GATEWAY_LOCAL_HOSTS=192.0.2.10`.
 4. **Install:** `./bin/install --with-omega` (add `--distributed` for a new
-   Distributed install). People get into Omega through Future AGI, so its image
-   has to be of the same release as this checkout, or built from it with
-   `--from-source`: older releases have no sign-in for Omega.
+   Distributed install). People get into Omega through Future AGI, and its
+   published image can be older than this checkout and have no sign-in for
+   Omega. The installer looks into the image and says so; `--from-source` then
+   builds Future AGI from this checkout.
 
 The installer first checks that the images, the key files `.env` names and the
 settings are right. If something is missing it lists all of it at once and
