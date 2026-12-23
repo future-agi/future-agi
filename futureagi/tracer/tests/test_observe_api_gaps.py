@@ -687,3 +687,82 @@ def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch)
 
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.content
     assert public_query.READ_TOO_LONG_MESSAGE in resp.content.decode()
+
+
+def test_public_queue_add_names_missing_and_unfinished_traces(monkeypatch):
+    from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+    from model_hub.utils.annotation_queue_helpers import (
+        TRACE_IN_PROGRESS_ADD_ERROR,
+        _CHTraceSource,
+    )
+    from model_hub.views import annotation_queues as app_queues
+
+    org, ws, user, project = _make_tenant("queue-add")
+    client = _api_key_client(*_mint_api_key(org, user, scope="full", workspace=ws))
+    queue = AnnotationQueue.no_workspace_objects.create(
+        name="public-add",
+        organization=org,
+        workspace=ws,
+        project=project,
+        created_by=user,
+    )
+    finished, running, missing = (str(uuid.uuid4()) for _ in range(3))
+    sources = {
+        ("trace", trace_id): _CHTraceSource(
+            trace_id,
+            SimpleNamespace(
+                name="root",
+                input="",
+                output="",
+                latency_ms=1,
+                status=span_status,
+                project_id=project.id,
+            ),
+        )
+        for trace_id, span_status in ((finished, "OK"), (running, "UNSET"))
+    }
+    # The ClickHouse read; everything after it is the shipped code.
+    monkeypatch.setattr(
+        app_queues, "resolve_source_objects_bulk", lambda *_args, **_kwargs: sources
+    )
+
+    def add(*trace_ids):
+        resp = client.post(
+            f"/tracer/public/v1/projects/{project.id}/annotation-queues/"
+            f"{queue.id}/items/",
+            {"items": [{"object_type": "trace", "object_id": i} for i in trace_ids]},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        return resp.json()
+
+    not_found = [{"object_type": "trace", "object_id": missing}]
+    unavailable = [
+        {
+            "object_type": "trace",
+            "object_id": running,
+            "reason": TRACE_IN_PROGRESS_ADD_ERROR,
+        }
+    ]
+
+    # Requests that add nothing still name every object.
+    assert add(missing) == {
+        "added": 0,
+        "unchanged": 0,
+        "not_found": not_found,
+        "unavailable": [],
+    }
+    assert add(running) == {
+        "added": 0,
+        "unchanged": 0,
+        "not_found": [],
+        "unavailable": unavailable,
+    }
+    assert add(finished, missing, running) == {
+        "added": 1,
+        "unchanged": 0,
+        "not_found": not_found,
+        "unavailable": unavailable,
+    }
+    added = QueueItem.no_workspace_objects.filter(queue=queue, deleted=False)
+    assert [str(item.trace_id) for item in added] == [finished]
