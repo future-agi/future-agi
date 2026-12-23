@@ -168,7 +168,10 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+            if hasattr(request.data, "copy"):
+                data = request.data.copy()
+            else:
+                data = dict(request.data)
 
             eval_template_id = str(data.get("eval_template"))
             try:
@@ -190,7 +193,8 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 host = resolve_dataset_task_project(request)
                 if host is None:
                     return self._gm.bad_request(
-                        "A project in your workspace is required to create an eval task."
+                        "A project in your workspace is required to create "
+                        "an eval task."
                     )
                 data["project"] = str(host.id)
                 data["name"] = unique_eval_config_name(host, data.get("name"))
