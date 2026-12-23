@@ -21,6 +21,13 @@ UNPRICED_LOG_Q = (
 )
 PRICED_LOG_Q = ~UNPRICED_LOG_Q
 
+# The gateway had no price, and log ingestion priced the request from the
+# control plane's own catalogue. Its cost counts as spend but is an estimate:
+# gateway budgets did not see it.
+ESTIMATED_COST_LOG_Q = Q(metadata__contains={"cost_source": COST_SOURCE_UNPRICED}) & Q(
+    cost__gt=Decimal("0")
+)
+
 
 def log_cost_source(log: Any) -> str:
     """Return the recorded ``metadata["cost_source"]`` string, or ``""``."""

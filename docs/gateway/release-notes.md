@@ -7,6 +7,56 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Some refusals change their status and code
+
+- A model id in another letter case than the one your provider lists answers 404
+  `model_not_found` with the listed id, not 403, when the key may call that
+  model. A request with `models[]` or
+  `fallbacks[]` then moves to its next model.
+- A not-found answer suggests only models that the key may call.
+- A server tool that the route cannot run answers 400 `server_tool_unsupported`,
+  not 403 `model_not_permitted` (C11).
+- OCR or image generation on an OpenAI-compatible provider without that
+  endpoint, such as Groq, answers 400 `route_not_supported_upstream`, not 404
+  or 502. So does an Assistants or Threads call that OpenAI answers with 404.
+- Groq's over-long prompt carries `metadata.error_class` `context_length`.
+- The `x-agentcc-race-winner` header is removed. It was never sent: the `fastest`
+  strategy runs as round-robin, and the start-up log now says so. The metadata
+  name `race_winner` is no longer reserved.
+
+Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
+`TestDXAnswersNameNoModelTheKeyMayNotCall`,
+`TestDXOtherLetterCaseMovesToTheCallersFallbacks`, `TestWebSearchNeverToBedrock`,
+`TestAssistantsOn404NamesTheRetiredAPIForOpenAIOnly`,
+`TestGroqCompletionsNonStreamAndMetadataStripping`, `TestClassifyErrorTable`,
+`TestFastestStrategyWarnsThatItDoesNotRace`.
+
+**Who notices:** a client that matches the old status or code. **What to do:**
+match the new ones.
+
+### Batches and the tool catalogue: answers that match what happened
+
+- An unknown batch on `/v1/batches` answers 404 with the `/v1` error object
+  and code `batch_not_found`. The body was `{"error": "batch not found"}`.
+- Cancelling a batch that had already failed answers `failed`. It answered
+  `completed`.
+- An item that a cancel cut off while it was running says so, and that its
+  outcome and charge are unknown. It read as a provider that could not be
+  reached.
+- `Idempotency-Key` on `/v1/batches` and `/-/batches` takes printable ASCII
+  of at most 255 characters. It had taken 128 letters, digits and `: _ . -`.
+- A dry run on `/v1/tools/execute` refuses an argument of the wrong type, and
+  an unknown argument when the tool's schema allows no others.
+- A `/v1/tools` page past the end is an empty list, not `null`.
+
+Proof: `TestReplicatedCancelOfAFailedBatchAnswersFailed`,
+`TestReplicatedCancelNamesTheItemItCutOff`, `TestCallerBatchIdempotencyKey`,
+`TestExecuteToolChecksArgumentsAgainstTheSchema`, `TestEmptyListingsAreNotNil`.
+
+**Who notices:** a client that reads `error` as a string from a `/v1/batches`
+404, and one whose dry runs passed with arguments the tool does not take.
+**What to do:** read `error.code`, and correct the arguments.
+
 ### A config save is refused when someone else changed the same section
 
 - `update-config` takes an optional `expected_version`, the config version that
@@ -27,6 +77,88 @@ flow `GW-E2E-073`.
 **Who notices:** two people who change the same settings at the same time.
 **What to do:** after the message, open the settings again and make the change
 again.
+
+### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
+
+- `/v1/responses` failover checks the key's access groups on the model of each
+  routing target (`model_override`), with and without streaming. Chat already
+  did. A target that the groups do not hold is never called.
+- A target that the access groups refuse no longer counts toward
+  `routing.failover.max_attempts`. A request can now see more real provider
+  calls than before, up to that limit.
+- When the access groups refuse every target, the caller gets a 403
+  `permission_denied` that gives the key's access as the reason. Chat gave a
+  503 `all_providers_unavailable` before. If an allowed target is only down
+  for now, the answer stays a 503.
+- A streaming chat request with its own `models[]` moves on to the next model
+  when the key may use no target, as a non-streaming one does.
+
+Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
+`TestFailoverRefusalIsNotTheAnswerWhileAnAllowedTargetIsDown`,
+`TestFailoverTargetsAreHeldToTheKeysAccessGroups`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverReachesATargetTheAccessGroupsHold`,
+`TestChatFallsBackWhenTheKeyMayUseNoTarget`.
+
+**Who notices:** a key with access groups whose model has routing targets with
+a `model_override`. **What to do:** if the key may use a target, add the
+target's model to one of the key's groups.
+
+### Responses: background on Groq, the `store` field, and own-key labels
+
+- A `/v1/responses` request with `background: true` to Groq answers 400
+  `background_not_supported` before it is sent. Groq ran the whole request
+  first, and the gateway then refused the answer. Failover skips Groq and
+  OpenRouter for a background request.
+- A response that the gateway keeps says `"store": true`, also when the
+  provider answers `false`. A failed or incomplete streamed response is not
+  kept, and its last event stays as the provider sent it.
+- `x-agentcc-billing-mode: byok` is now also set on Responses, completions,
+  image, audio, search and OCR calls that an organization's own provider key
+  serves.
+
+Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
+`TestResponses_BackgroundFailoverSkipsATargetWithoutBackground`,
+`TestResponsesStream_StoredResponseLifecycle`,
+`TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`.
+
+**Who notices:** a caller that sends background requests to Groq. **What to
+do:** send them without `background`.
+
+### A config rollback reaches the gateway
+
+- The gateway keeps the org config that was saved or activated last. It kept
+  the one with the highest version number, so an older version that you
+  activated again did not take effect until the next sync.
+- `PUT /-/orgs/{org_id}/config` has a new field, `applied`. It is `false` when
+  the gateway kept a newer config than the one in the request. A save or an
+  activation then answers `gateway_synced: false` with a `gateway_warning`.
+
+Proof: `TestStoreSetKeepsTheLastSavedOrActivatedConfig`,
+`TestSetOrgConfigSaysWhetherThePushWasApplied`,
+`agentcc/tests/test_org_config_api.py`
+`test_a_push_the_gateway_did_not_apply_is_reported`.
+
+**Who notices:** an admin who activates an older config version. **What to
+do:** nothing.
+
+### Settings that cannot work are refused when you save them
+
+- A cache lifetime must be a number of seconds or one number with a unit
+  (`300`, `5m`, `1h`, `2d`), from 1 second. `0` still means the gateway's
+  default.
+- A negative budget limit, a provider timeout or concurrency above 2147483647,
+  a provider API key with characters outside ASCII, and an empty deny pattern
+  in an input-validation check answer 400.
+- A value that is already stored does not stop a save that leaves it out.
+- An unknown id of a custom property or a shadow experiment, or in a config
+  diff, answers 404, not 400.
+- Monthly analytics buckets are calendar months.
+
+Proof: `agentcc/tests/test_control_plane_values.py`.
+
+**Who notices:** a script that saves one of these values. **What to do:**
+correct the value that the message names.
 
 ### Provider lock and data policy: they hold on every endpoint with the shared provider lookup
 
@@ -1219,8 +1351,7 @@ way, a per-model budget counts the request under the requested model.
   counts, and Gemini grounding. Such an attempt is marked `usage_estimated`,
   because the fee is the gateway's estimate of your own provider's bill.
 - A request with a server tool, pinned to a provider that cannot run it,
-  gets 403 `model_not_permitted` with `metadata.reason`
-  `server_tool_unsupported`, and no upstream is called.
+  gets 400 `server_tool_unsupported`, and no upstream is called.
 - Gemini grounded responses are never stored in the response cache, because
   the Gemini API terms forbid it.
 
@@ -1966,7 +2097,7 @@ logs. Rename a dimension of your own that uses one.
   `model_map_matched`, `model_map_provider`, `model_max_output_tokens`,
   `no_perf_disclosure`, `original_model`, `original_provider`,
   `output_tokens`, `privacy_mode`, `privacy_redacted`, `prompt_tokens`,
-  `provider_lock_target`, `provider_locked`, `quality`, `race_winner`,
+  `provider_lock_target`, `provider_locked`, `quality`,
   `request_unavailable`, `response_content_type`, `response_size_bytes`,
   `routing_rule`, `routing_strategy`, `routing_strategy_applied`,
   `tools_filtered`, `tools_requested`, `translation_drops`,
