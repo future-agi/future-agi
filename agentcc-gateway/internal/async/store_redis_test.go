@@ -371,3 +371,48 @@ func TestRedisStore_GetForOrgExactOrgMatch(t *testing.T) {
 		t.Fatalf("GetForOrgErr(no-org job, \"\") = (%+v, %v), want %q", got, err, noOrgJob.ID)
 	}
 }
+
+func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
+	if DefaultMaxPayloadBytes <= 0 || DefaultMaxPayloadBytes >= 50<<20 {
+		t.Fatalf("DefaultMaxPayloadBytes = %d, want positive and well below 50 MiB", DefaultMaxPayloadBytes)
+	}
+
+	store := NewRedisStore(nil, "test:async:limit:")
+	store.SetMaxPayloadBytes(256)
+
+	redisCalls := 0
+	store.redis.exec = func(func(rdb redis.UniversalClient) error) error {
+		redisCalls++
+		return nil
+	}
+
+	oversized := &Job{
+		ID:        "job-oversized-1",
+		Status:    StatusQueued,
+		OrgID:     "org-1",
+		Metadata:  map[string]string{"blob": strings.Repeat("x", 300)},
+		ExpiresAt: time.Now().Add(time.Minute),
+	}
+	if err := store.PutErr(oversized); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("PutErr oversized = %v, want ErrPayloadTooLarge", err)
+	}
+	if err := store.redis.finishLease(Lease{JobID: oversized.ID, Owner: "w1", Fence: 1}, oversized); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("finishLease oversized = %v, want ErrPayloadTooLarge", err)
+	}
+	if redisCalls != 0 {
+		t.Fatalf("oversized async payloads made %d Redis calls, want 0", redisCalls)
+	}
+
+	small := &Job{
+		ID:        "job-small-1",
+		Status:    StatusQueued,
+		OrgID:     "org-1",
+		ExpiresAt: time.Now().Add(time.Minute),
+	}
+	if err := store.PutErr(small); err != nil {
+		t.Fatalf("PutErr small = %v, want nil", err)
+	}
+	if redisCalls != 1 {
+		t.Fatalf("in-limit async payload made %d Redis calls, want 1", redisCalls)
+	}
+}
