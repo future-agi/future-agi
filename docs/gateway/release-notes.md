@@ -386,7 +386,12 @@ settled as before, and respect `max_cost_usd_per_call`.
   this change.
 - If the gateway cannot accept the saved `tools` section, managed tools are off
   for that organization and its other settings still sync. The app logs
-  `tools_section_refused` with the field names.
+  `tools_section_refused` with the field names. Until the section is repaired,
+  `GET /agentcc/managed-tools/settings/` does not show the state in force, and
+  the other rules under `tools`, such as zero data retention, are not in force.
+- Do not set the switch for a single workspace (`workspace_override`) yet. It
+  does not work with normal API keys: with an override for any workspace, the
+  gateway refuses managed tools for every such key of the organization.
 
 Proof: `agentcc/tests/test_managed_tools_switch.py`,
 `agentcc/tests/test_managed_tools_switch_config_push.py`.

@@ -19,12 +19,12 @@ The request log's metadata carries `tool_capability`, `tool_vendor`, `tool_sku`,
 
 ## Configuration
 
-| Key                                       | Default                                  | Meaning                                                                                                                                        |
-| ----------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `managed.tool_markup_percent`             | `0`                                      | Markup on the card's vendor list price. `-1` inherits `managed.markup_percent`.                                                                |
-| `managed.tool_settlement_emit`            | `true`                                   | When `false`, a managed tool call is refused `503 managed_capability_unavailable` (`reason: settlement_emit_disabled`), never served unbilled. |
-| `tools.managed.enabled`                   | `true`                                   | The org's switch for managed tools. Set `false` to turn them off. `tools.managed.workspaces.<workspace_id>` overrides it for one workspace.    |
-| `tools.capabilities.<capability>.enabled` | on when the capability has a priced card | Set `false` to turn a capability off (`capability_not_enabled`). A capability with no priced card stays off unless set `true`.                 |
+| Key                                       | Default                                  | Meaning                                                                                                                                                                                                                 |
+| ----------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `managed.tool_markup_percent`             | `0`                                      | Markup on the card's vendor list price. `-1` inherits `managed.markup_percent`.                                                                                                                                         |
+| `managed.tool_settlement_emit`            | `true`                                   | When `false`, a managed tool call is refused `503 managed_capability_unavailable` (`reason: settlement_emit_disabled`), never served unbilled.                                                                          |
+| `tools.managed.enabled`                   | `true`                                   | The org's switch for managed tools. Set `false` to turn them off. Do not set `tools.managed.workspaces` yet: with an override for any workspace, the gateway refuses managed tools for every normal API key of the org. |
+| `tools.capabilities.<capability>.enabled` | on when the capability has a priced card | Set `false` to turn a capability off (`capability_not_enabled`). A capability with no priced card stays off unless set `true`.                                                                                          |
 
 ## Redis requirement
 

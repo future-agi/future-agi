@@ -10,8 +10,9 @@ from django.db import connection, connections, transaction
 from rest_framework.test import APIClient
 
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.services import config_push
+from agentcc.services import config_push, connector_virtual_bundles
 from agentcc.services.config_push import OrgConfigRejected, clear_last_bulk_sync
+from agentcc.services.guardrail_sync import push_active_org_config
 from agentcc.services.org_config_writer import lock_org, write_config_version
 from agentcc.tests.test_org_payload_limit_concurrency import (
     _wait_for_blocked_peer_or_done,
@@ -93,7 +94,12 @@ class TestSwitchSavedInTheOldPlace:
         assert active.tools == {"managed": old_config.tool_policy["managed"]}
         assert _served(organization)["tools"] == active.tools
 
-    def test_the_org_is_synced_with_it(self, organization, old_config):
+    @pytest.mark.parametrize("tools", [{}, {"managed": None}])
+    def test_the_org_is_synced_with_it(self, organization, old_config, tools):
+        AgentccOrgConfig.no_workspace_objects.filter(pk=old_config.pk).update(
+            tools=tools
+        )
+
         served = _served(organization)
 
         assert served["tool_policy"] == {"default_action": "allow"}
@@ -161,6 +167,10 @@ def test_a_change_the_gateway_cannot_accept_is_refused(
         ({"tools": {"managed": {"enabled": "maybe"}}}, "tools.managed.enabled"),
         ({"tool_policy": {"managed": {"unknown_key": 1}}}, "tools.managed.unknown_key"),
         ({"tool_policy": {"managed": "off"}}, "tools.managed"),
+        ({"tools": ["search"]}, "tools"),
+        ({"tools": []}, "tools"),
+        ({"tools": "off"}, "tools"),
+        ({"tools": 0}, "tools"),
     ],
 )
 def test_a_stored_tools_section_the_gateway_refuses_does_not_block_the_org(
@@ -168,8 +178,12 @@ def test_a_stored_tools_section_the_gateway_refuses_does_not_block_the_org(
 ):
     _stored(organization, routing={"strategy": "round_robin"}, **sections)
 
-    served = _served(organization)
+    with patch.object(config_push.logger, "warning") as warning:
+        served = _served(organization)
 
+    warning.assert_any_call(
+        "tools_section_refused", org_id=str(organization.id), fields=[field]
+    )
     assert served["routing"]["strategy"] == "round_robin"
     # Left out, it would turn managed tools on: the gateway's default is on.
     assert served["tools"] == OFF
@@ -257,6 +271,23 @@ class TestSwitchSavedBesideAnotherSave:
         assert (active.version, active.tools) == (3, OFF)
         assert "docs" in active.mcp["servers"]
 
+    def test_virtual_bundle(self, organization, workspace, user, config):
+        config.mcp = {"servers": {"docs": {"url": "https://mcp.example.com/mcp"}}}
+        config.save()
+
+        def bundle(start):
+            check = _then(start, config_push.validate_org_config)
+            with patch.object(connector_virtual_bundles, "validate_org_config", check):
+                connector_virtual_bundles.save_virtual_bundle(
+                    organization, slug="ops-bundle", connectors=["docs"], actor=user
+                )
+
+        _save_beside_the_switch(organization, workspace, user, bundle)
+
+        active = _active(organization)
+        assert (active.version, active.tools) == (3, OFF)
+        assert "ops-bundle" in active.mcp["virtual_servers"]
+
     def test_a_writer_that_locks_only_the_organization_row(
         self, organization, workspace, user
     ):
@@ -299,3 +330,34 @@ class TestSwitchSavedBesideAnotherSave:
         _save_beside_the_switch(organization, workspace, user, sync)
 
         assert _active(organization).tools == OFF
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_policy_sync_beside_a_config_push(auth_client, organization):
+    """A push takes the config writer lock and then the row, so the sync must too."""
+    if connection.vendor != "postgresql":
+        pytest.skip("requires PostgreSQL locks")
+    _stored(organization)
+    pushes, waited = [], []
+
+    def push():
+        try:
+            return push_active_org_config(organization, lambda org_id, config: True)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def start():
+            pushes.append(pool.submit(push))
+            waited.append(_wait_for_blocked_peer_or_done(pushes[0]))
+
+        prepare = _then(start, guardrail_policy.prepare_global_policy_eval_ids)
+        with patch.object(guardrail_policy, "prepare_global_policy_eval_ids", prepare):
+            response = auth_client.post(POLICY_SYNC_URL, {}, format="json")
+        pushed, _ = pushes[0].result(timeout=30)
+
+    assert waited == [True]
+    assert response.status_code == 200, response.content
+    assert response.json()["result"]["gateway_synced"] is True
+    assert pushed is True

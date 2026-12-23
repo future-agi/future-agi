@@ -3132,12 +3132,16 @@ def _tool_policy_payload(tool_policy):
 
 def tools_with_managed_switch(config):
     """Return a copy of ``config.tools``, carrying legacy ``tool_policy.managed``
-    forward when it has no ``managed`` entry."""
-    stored_tools = getattr(config, "tools", None)
-    tools = copy.deepcopy(stored_tools) if isinstance(stored_tools, dict) else {}
+    forward when it holds no switch. A value that is not an object is returned
+    as stored, for the contract to refuse."""
+    tools = copy.deepcopy(getattr(config, "tools", None))
+    if tools is None:
+        tools = {}
+    if not isinstance(tools, dict):
+        return tools
     tool_policy = getattr(config, "tool_policy", None)
     if (
-        "managed" not in tools
+        tools.get("managed") is None
         and isinstance(tool_policy, dict)
         and tool_policy.get("managed") is not None
     ):
@@ -3161,11 +3165,14 @@ def _tools_payload(config, *, close_refused=False):
                 "tools_section_refused",
                 org_id=str(config.organization_id),
                 fields=sorted(
-                    {".".join(str(part) for part in err["loc"]) for err in e.errors()}
+                    {
+                        ".".join(("tools", *(str(part) for part in err["loc"])))
+                        for err in e.errors()
+                    }
                 ),
             )
             return {"managed": {"enabled": False}}
-    return tools or None
+    return None if tools == {} else tools
 
 
 def _managed_models_payload(org_id, config, *, with_upstream_keys=True):

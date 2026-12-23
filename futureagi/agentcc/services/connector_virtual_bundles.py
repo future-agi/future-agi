@@ -24,6 +24,7 @@ from agentcc.org_config_defaults import (
 from agentcc.permissions import may_change_gateway
 from agentcc.services.config_push import (
     OrgConfigRejected,
+    lock_org_payload,
     push_org_config,
     validate_org_config,
 )
@@ -580,6 +581,7 @@ def save_virtual_bundle(
     )
 
     with transaction.atomic():
+        lock_org_payload(org.id)
         active_config = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
             .filter(organization=org, is_active=True, deleted=False)
