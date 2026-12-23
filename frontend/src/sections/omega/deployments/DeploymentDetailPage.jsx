@@ -56,6 +56,13 @@ const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
 const pendingTitle = (id) => `Deployment · ${id}`;
 
+/** What a health answer is for: after another change, or once a replica woke, the page asks again. */
+function healthPhaseOf(deployment) {
+  const { liveRevision, operation, status, replicas } = deployment ?? {};
+  const states = Array.isArray(replicas) ? replicas.map((r) => r?.state) : [];
+  return [liveRevision, operation?.seq, status, ...states].join(":");
+}
+
 function DetailBody({ id, tab }) {
   const navigate = useNavigate();
   const api = useDeploymentsApi();
@@ -69,7 +76,7 @@ function DetailBody({ id, tab }) {
         !holdOf(deployment) &&
         typeof api?.health === "function",
     ),
-    `${deployment?.liveRevision}:${deployment?.operation?.seq}:${deployment?.status}`,
+    healthPhaseOf(deployment),
   );
   const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
 
