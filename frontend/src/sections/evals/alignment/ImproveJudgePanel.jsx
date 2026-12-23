@@ -36,15 +36,13 @@ import {
 
 // The sentence the server sent (a 400 names where to add a model), else a
 // plain one; never an object.
-const improveErrorOf = (e) => {
+const improveErrorOf = (e, fallback = "Improve could not run. Try again.") => {
   const sent =
     e?.result ??
     e?.response?.data?.result ??
     e?.response?.data?.detail ??
     e?.message;
-  return typeof sent === "string" && sent
-    ? sent
-    : "Improve could not run. Try again.";
+  return typeof sent === "string" && sent ? sent : fallback;
 };
 
 const tabular = { fontVariantNumeric: "tabular-nums" };
@@ -54,8 +52,8 @@ const tabular = { fontVariantNumeric: "tabular-nums" };
  * based candidate edits from the drafting rows, the draft and the current
  * definition scored on the labelled rows, Save as v<N+1>. A reference-kind
  * built-in first gets an editable copy (`<name>_aligned`, reused once made).
- * "Current" is the version the eval scores with now (its newest saved one),
- * so a second round starts from what the first saved.
+ * "Current" is the version the eval scores with now (its default one), so a
+ * second round starts from what the first saved, unless it was rolled back.
  */
 const ImproveJudgePanel = ({
   templateId,
@@ -90,6 +88,7 @@ const ImproveJudgePanel = ({
   // Draft candidates spends judge calls and a writer call: confirmed first.
   const [draftConfirmOpen, setDraftConfirmOpen] = useState(false);
   const [saved, setSaved] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [draftText, setDraftText] = useState("");
   const improve = useImprove(target?.id);
   // The page's own versions read (useEvalVersions: one query per template).
@@ -100,18 +99,22 @@ const ImproveJudgePanel = ({
         ...(versionsData.versions ?? []).map((v) => v.version_number ?? 0),
       ) + 1
     : null;
-  // A version saved after the draft was scored (e.g. a tuned judge) is the
-  // current one now: saving this draft would drop it, so it is scored again.
+  // The version it scores with now: the flagged default, else the newest.
+  const liveVersion =
+    (versionsData?.versions ?? []).find((v) => v.is_default)?.version_number ??
+    (nextVersion > 1 ? nextVersion - 1 : null);
+  // Another version became the current one after the draft was scored: saving
+  // this draft would drop it, so it is scored again.
   const movedTo =
     result?.current?.version != null &&
-    nextVersion != null &&
+    liveVersion != null &&
     !saved &&
-    nextVersion - 1 !== result.current.version
-      ? nextVersion - 1
+    liveVersion !== result.current.version
+      ? liveVersion
       : null;
   const reason = splitReason(share, seed);
   const n = report.n ?? (report.labelled_rows ?? []).length;
-  // The judge of the current definition (its newest saved version's).
+  // The judge of the current definition (its default version's).
   const currentJudge =
     result?.current?.judge_model ??
     plan?.current?.judge_model ??
@@ -179,34 +182,54 @@ const ImproveJudgePanel = ({
   };
   const save = async () => {
     const draft = result.draft.instructions;
-    const { data } = await axios.post(
-      endpoints.develop.eval.createEvalVersion(target.id),
-      {
-        criteria: draft,
-        model: currentJudge,
-        config_snapshot: {
-          rule_prompt: draft,
+    setSaving(true);
+    try {
+      // A version copies the stored definition, and runs read its rule_prompt,
+      // so the draft is stored first (is_draft: only the POST makes a version).
+      await axios.put(endpoints.develop.eval.updateEvalTemplate(target.id), {
+        instructions: draft,
+        is_draft: true,
+      });
+      const { data } = await axios.post(
+        endpoints.develop.eval.createEvalVersion(target.id),
+        {
+          criteria: draft,
           model: currentJudge,
-          aligned_on: {
-            source_key: report.source_key,
-            split: result.split,
-            before: result.before,
-            after: result.after,
-            ...(result.current?.version
-              ? { from_version: result.current.version }
-              : {}),
+          config_snapshot: {
+            rule_prompt: draft,
+            model: currentJudge,
+            aligned_on: {
+              source_key: report.source_key,
+              split: result.split,
+              before: result.before,
+              after: result.after,
+              ...(result.current?.version
+                ? { from_version: result.current.version }
+                : {}),
+            },
           },
         },
-      },
-    );
-    const v = data?.result?.version_number;
-    setSaved({ version: v });
-    queryClient.invalidateQueries({
-      queryKey: ["evals", "versions", target.id],
-    });
-    // The saved version is the current one now (compare, the check).
-    refreshAgreement();
-    enqueueSnackbar(savedToast(target.name, v), { variant: "success" });
+      );
+      const v = data?.result?.version_number;
+      setSaved({ version: v });
+      queryClient.invalidateQueries({
+        queryKey: ["evals", "versions", target.id],
+      });
+      // The saved version is the current one now.
+      refreshAgreement();
+      enqueueSnackbar(savedToast(target.name, v), { variant: "success" });
+    } catch (e) {
+      enqueueSnackbar(
+        improveErrorOf(e, "The version could not be saved. Try again."),
+        { variant: "error" },
+      );
+    } finally {
+      // The stored definition may have changed even when the version failed.
+      queryClient.invalidateQueries({
+        queryKey: ["evals", "detail", target.id],
+      });
+      setSaving(false);
+    }
   };
 
   if (!mode) return null;
@@ -371,8 +394,8 @@ const ImproveJudgePanel = ({
               color="text.secondary"
               data-testid="w7-improve-moved"
             >
-              v{movedTo} was saved after this draft was scored. Score the draft
-              again to build on v{movedTo}.
+              v{movedTo} became the current version after this draft was scored.
+              Score the draft again to build on v{movedTo}.
             </Typography>
           ) : null}
           <Button
@@ -380,6 +403,7 @@ const ImproveJudgePanel = ({
             variant="contained"
             color="primary"
             disabled={
+              saving ||
               Boolean(saved) ||
               Boolean(movedTo) ||
               draftText.trim() !== result.draft.instructions

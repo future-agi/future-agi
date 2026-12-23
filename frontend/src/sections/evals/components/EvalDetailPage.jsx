@@ -61,10 +61,7 @@ import LLMPromptEditor from "./LLMPromptEditor";
 import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import FewShotExamples from "./FewShotExamples";
-import FewShotExamplesEditor, {
-  mergeFewShotPayload,
-  partitionFewShotItems,
-} from "./FewShotExamplesEditor";
+import { isStructuredFewShotExample } from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
 import { isEvalTemplateReadOnly } from "src/sections/common/EvalPicker/evalReadOnly";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
@@ -476,11 +473,15 @@ const EvalDetailPage = () => {
     setContextOptions(nextForm.contextOptions);
     setErrorLocalizerEnabled(nextForm.errorLocalizerEnabled);
     setMessages(nextForm.messages);
-    const { datasets: dsExamples, inlineExamples } = partitionFewShotItems(
-      nextForm.fewShotExamples || [],
+    // FewShotExamplesEditor is not offered: the judge reads only an example's
+    // input and output. Stored examples go back into every save unchanged.
+    const storedExamples = nextForm.fewShotExamples || [];
+    setFewShotExamples(
+      storedExamples.filter((item) => !isStructuredFewShotExample(item)),
     );
-    setFewShotExamples(dsExamples);
-    setInlineFewShotExamples(inlineExamples);
+    setInlineFewShotExamples(
+      storedExamples.filter((item) => isStructuredFewShotExample(item)),
+    );
     setAllowNa(Boolean(nextForm.allowNa));
   }, []);
 
@@ -994,10 +995,7 @@ const EvalDetailPage = () => {
         contextOptions,
         errorLocalizerEnabled,
         messages,
-        fewShotExamples: mergeFewShotPayload(
-          fewShotExamples,
-          inlineFewShotExamples,
-        ),
+        fewShotExamples: [...fewShotExamples, ...inlineFewShotExamples],
       };
       // Update the template first
       const payload = {
@@ -1043,7 +1041,7 @@ const EvalDetailPage = () => {
         messages: evalType === "llm" ? messages : undefined,
         few_shot_examples:
           evalType === "llm"
-            ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
+            ? [...fewShotExamples, ...inlineFewShotExamples]
             : undefined,
         allow_na: allowNaShown ? allowNa : undefined,
       };
@@ -1225,7 +1223,7 @@ const EvalDetailPage = () => {
         const buildFlags = { errorLocalizerAvailable, agentEvalLocked };
         const effectiveFewShot =
           evalType === "llm"
-            ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
+            ? [...fewShotExamples, ...inlineFewShotExamples]
             : fewShotExamples;
         const diffPayload = diffEvalUpdatePayload(
           buildEvalUpdatePayload(baselineFormState, buildFlags),
@@ -1266,10 +1264,11 @@ const EvalDetailPage = () => {
         setIsTesting(false);
       }, TEST_RESULT_TIMEOUT_MS);
     } catch (error) {
-      handleTestResult(
-        false,
-        getSafeActionErrorMessage(error, "Failed to run test"),
-      );
+      const message = getSafeActionErrorMessage(error, "Failed to run test");
+      // The line beside the button is cut to a few words; a refused composite
+      // save says what to change, so show all of it.
+      if (isComposite) enqueueSnackbar(message, { variant: "error" });
+      handleTestResult(false, message);
       setIsTesting(false);
     }
   }, [
@@ -1844,17 +1843,6 @@ const EvalDetailPage = () => {
                       }}
                       disabled={isSystemEval}
                     />
-                    {!isJevModel && (
-                      <FewShotExamplesEditor
-                        examples={inlineFewShotExamples}
-                        outputType={outputType}
-                        disabled={isSystemEval}
-                        onChange={(v) => {
-                          setInlineFewShotExamples(v);
-                          markDirty();
-                        }}
-                      />
-                    )}
                   </>
                 )}
 

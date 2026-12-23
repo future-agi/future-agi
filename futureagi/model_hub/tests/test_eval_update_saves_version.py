@@ -1701,6 +1701,77 @@ class TestSaveAlignsRow:
         assert fresh_row.owner == OwnerChoices.USER.value
         assert fresh_row.eval_tags == ["llm", "keep-tag"]
 
+    def test_draft_update_then_save_makes_one_version_with_the_new_rule_prompt(
+        self, auth_client
+    ):
+        """How Improve judge saves: runs build the judge from rule_prompt, which
+        the version copies from the row and never from the request."""
+        template_id = _create_template(
+            auth_client, _published_payload("llm", messages=None)
+        )
+        draft = "Evaluate {{response}} strictly.\nRequire an answer."
+
+        response = auth_client.put(
+            _update_url(template_id),
+            {"instructions": draft, "is_draft": True},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        response = auth_client.post(
+            _versions_create_url(template_id),
+            {"criteria": draft, "model": "turing_large"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+
+        _, v2 = _live_versions(template_id)
+        assert response.data["result"]["version_number"] == v2.version_number == 2
+        assert [v.id for v in _flagged_defaults(template_id)] == [v2.id]
+        assert v2.criteria == draft
+        assert v2.config_snapshot["rule_prompt"] == draft
+        row = EvalTemplate.objects.get(id=template_id)
+        assert row.config["rule_prompt"] == draft
+
+    def test_improve_starts_from_the_default_version_not_the_newest(
+        self, auth_client, organization, workspace
+    ):
+        """A saved draft that was rolled back must not come back: the next
+        improvement builds on the version the judge scores with."""
+        from model_hub.services.eval_improve import _current_template
+
+        template_id = _create_template(
+            auth_client, _published_payload("llm", messages=None)
+        )
+        v1 = _live_versions(template_id)[0]
+        draft = "Evaluate {{response}} strictly.\nRequire an answer."
+        response = auth_client.put(
+            _update_url(template_id),
+            {"instructions": draft, "is_draft": True},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        response = auth_client.post(
+            _versions_create_url(template_id),
+            {"criteria": draft, "model": "turing_large"},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        _, instructions, current = _current_template(
+            organization, workspace, template_id
+        )
+        assert (current["version"], instructions) == (2, draft)
+
+        response = auth_client.put(
+            f"/model-hub/eval-templates/{template_id}/versions/{v1.id}/set-default/",
+            {},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        _, instructions, current = _current_template(
+            organization, workspace, template_id
+        )
+        assert (current["version"], instructions) == (1, v1.criteria)
+
     @pytest.mark.parametrize("with_existing_v1", [False, True])
     def test_save_failed_align_via_apply_rolls_back_and_leaves_no_version(
         self, auth_client, organization, workspace, user, with_existing_v1

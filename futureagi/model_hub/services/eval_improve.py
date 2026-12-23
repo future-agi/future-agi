@@ -118,7 +118,8 @@ def _current_template(organization, workspace, template_id):
             workspace=workspace,
             deleted=False,
         )
-        .order_by("-version_number")
+        # The version it scores with: the flagged default, else the newest.
+        .order_by("-is_default", "-version_number")
         .first()
     )
     # All changes are on an in-memory copy. Saving remains the separate versions API.

@@ -127,6 +127,7 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
       <DatasetTestMode
         ref={ref}
         templateId={TEMPLATE_ID}
+        evalType="llm"
         initialDatasetId={DATASET_ID}
         variables={["input"]}
       />,
@@ -388,6 +389,7 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
       <DatasetTestMode
         ref={ref}
         templateId={TEMPLATE_ID}
+        evalType="llm"
         initialDatasetId={DATASET_ID}
         variables={["input"]}
         initialMapping={{ input: COL_NAME }}
@@ -527,4 +529,104 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
     );
     expect(leaderboardRow).toHaveTextContent("0.9");
   });
+
+  // dataset_preview_promote._resolve_template_and_pin answers 400 for every
+  // evaluator that is not a single "llm" or "code" one.
+  it.each([
+    { kind: "an agent", props: { evalType: "agent" }, offered: false },
+    {
+      kind: "a composite",
+      props: { evalType: "llm", isComposite: true },
+      offered: false,
+    },
+    { kind: "a code", props: { evalType: "code" }, offered: true },
+  ])(
+    "offers the ranked run after a test of $kind evaluator: $offered",
+    async ({ props, offered }) => {
+      axios.get.mockImplementation(baseGetMock());
+      axios.post.mockImplementation(async (url) => {
+        // PlaygroundEvalResponse (model_hub/types.py).
+        if (url === endpoints.develop.eval.evalPlayground) {
+          return {
+            data: {
+              status: true,
+              result: {
+                output: "Passed",
+                reason: "Strong",
+                model: "turing_large",
+                metadata: null,
+                output_type: "Pass/Fail",
+                log_id: null,
+                ran_working_copy: false,
+              },
+            },
+          };
+        }
+        // CompositeExecuteResponse (model_hub/types.py).
+        if (url === endpoints.develop.eval.executeCompositeEval(TEMPLATE_ID)) {
+          return {
+            data: {
+              status: true,
+              result: {
+                composite_id: TEMPLATE_ID,
+                composite_name: "Quality gate",
+                aggregation_enabled: true,
+                aggregation_function: "weighted_avg",
+                aggregate_score: 0.75,
+                aggregate_pass: true,
+                children: [
+                  {
+                    child_id: "88888888-8888-4888-8888-888888888888",
+                    child_name: "accuracy",
+                    order: 0,
+                    score: 0.75,
+                    output: 0.75,
+                    reason: "Strong",
+                    output_type: "score",
+                    status: "completed",
+                    error: null,
+                    log_id: null,
+                    weight: 1,
+                    error_localizer_result: null,
+                  },
+                ],
+                summary: null,
+                error_localizer_results: null,
+                total_children: 1,
+                completed_children: 1,
+                failed_children: 0,
+                evaluation_id: null,
+              },
+            },
+          };
+        }
+        throw new Error(`Unexpected POST ${url}`);
+      });
+
+      const ref = React.createRef();
+      render(
+        <DatasetTestMode
+          ref={ref}
+          templateId={TEMPLATE_ID}
+          initialDatasetId={DATASET_ID}
+          variables={["input"]}
+          {...props}
+        />,
+      );
+      await screen.findByTitle("Hello world");
+      await waitFor(() => expect(ref.current.isReady).toBe(true));
+      await act(async () => {
+        ref.current.runTest();
+      });
+      await screen.findByTestId("eval-result-display");
+
+      const shown = offered ? 1 : 0;
+      expect(
+        screen.queryAllByTestId("promote-preview-to-ranked-run"),
+      ).toHaveLength(shown);
+      expect(
+        screen.queryAllByTestId("dataset-preview-rank-notice"),
+      ).toHaveLength(shown);
+    },
+  );
 });

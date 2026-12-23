@@ -145,6 +145,7 @@ from model_hub.services import (
 from model_hub.services.composite_versions import (
     CompositeVersionNotRestorable,
     _resolve_child_pinned_versions,
+    _truncate_utf16,
     _validate_child_matches_axis,
 )
 from model_hub.services.eval_log_source_navigation import (
@@ -5787,6 +5788,27 @@ def _validate_retained_pin(child_id: str, existing_pin: Any) -> None:
         )
 
 
+def _validate_jury_seats(
+    parent: EvalTemplate, child_map: dict[str, EvalTemplate]
+) -> None:
+    # Every run refuses a jury whose seat has no child, so a child list that
+    # leaves such a seat would stop the whole composite.
+    jury = (parent.config or {}).get("jury") or {}
+    seat_ids = [
+        seat["id"]
+        for seat in jury.get("seats", [])
+        if seat["kind"] == "eval" and seat["child_id"] not in child_map
+    ]
+    if seat_ids:
+        # The app shows a message of 240 characters at most, so cut the list.
+        listed = _truncate_utf16(", ".join(seat_ids), 80)
+        raise ValueError(
+            f"Jury seats still use an evaluation you removed: {listed}. Point each "
+            "seat to another evaluation saved in this composite or remove it, save the "
+            "jury, then save again."
+        )
+
+
 class CompositeEvalDetailView(APIView):
     """
     GET /model-hub/eval-templates/<id>/composite/
@@ -6063,6 +6085,10 @@ class CompositeEvalDetailView(APIView):
                         return self._gm.bad_request(
                             "One or more child template IDs are invalid or not accessible."
                         )
+                    try:
+                        _validate_jury_seats(parent, child_map)
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
                     child_qs = [child_map[cid] for cid in req.child_template_ids]
                     # Prevent nested composites
                     for c in child_qs:

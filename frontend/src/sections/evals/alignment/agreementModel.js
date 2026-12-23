@@ -16,6 +16,16 @@ export { COPY_INSTRUCTIONS, copyNameOf } from "./editableCopy";
 export const NOT_BETTER =
   "The draft does not agree better on rows it never saw. Publishing it may only fit these labels.";
 
+const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const LABEL_SOURCE_KEY = new RegExp(`^${UUID}:${UUID}$`, "i");
+
+/**
+ * The address's `source` when it names a label source (`<uuid>:<uuid>`), else
+ * null: the test panel writes its own `source=dataset` in the same address.
+ */
+export const labelSourceOf = (value) =>
+  LABEL_SOURCE_KEY.test(value ?? "") ? value : null;
+
 /** 0.8438 -> "84%"; null -> "–". */
 export const pctText = (v) =>
   v == null || !Number.isFinite(Number(v)) ? "–" : `${Math.round(v * 100)}%`;

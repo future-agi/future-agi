@@ -747,6 +747,7 @@ const DatasetTestMode = React.forwardRef(
   (
     {
       templateId,
+      evalType,
       model = "turing_large",
       variables = [],
       codeParams = {},
@@ -782,6 +783,9 @@ const DatasetTestMode = React.forwardRef(
     // When sourceColumns is provided (workbench mode), skip dataset fetching
     // and use the provided columns for variable mapping instead.
     const isWorkbenchMode = !!sourceColumns?.length;
+    // The server ranks a preview only for a single LLM or code evaluator.
+    const canPromotePreview =
+      !isComposite && (evalType === "llm" || evalType === "code");
 
     // Keep ref to templateId for imperative calls
     const templateIdRef = useRef(templateId);
@@ -2090,7 +2094,7 @@ const DatasetTestMode = React.forwardRef(
         )}
 
         {/* Non-rankable preview notice & promote-to-ranked-run path */}
-        {!isWorkbenchMode && selectedDatasetId && (
+        {!isWorkbenchMode && selectedDatasetId && canPromotePreview && (
           <DatasetPreviewRankNotice
             datasetId={selectedDatasetId}
             datasetName={selectedDataset?.name || ""}
@@ -2129,6 +2133,7 @@ DatasetTestMode.displayName = "DatasetTestMode";
 
 DatasetTestMode.propTypes = {
   templateId: PropTypes.string,
+  evalType: PropTypes.string,
   variables: PropTypes.array,
   codeParams: PropTypes.object,
   runConfig: PropTypes.object,

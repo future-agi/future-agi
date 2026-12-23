@@ -141,6 +141,18 @@ describe("Test panel seeds from the viewed version", () => {
   });
 });
 
+describe("Dataset tab knows which evaluator it tests", () => {
+  // The Dataset tab offers the ranked run by these two.
+  it.each([
+    { evalType: "agent", isComposite: false },
+    { evalType: "llm", isComposite: true },
+  ])("hands it $evalType, composite $isComposite", async (props) => {
+    renderPlayground(props);
+    await userEvent.click(screen.getByRole("tab", { name: "Dataset" }));
+    expect(tabs.dataset.at(-1)).toMatchObject(props);
+  });
+});
+
 describe("Save Version reads the test mapping", () => {
   it("returns what the user mapped on both tabs, after leaving them", async () => {
     const { ref } = renderPlayground({ testMappingSeed: seedFor(1, null) });

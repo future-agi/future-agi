@@ -1733,6 +1733,7 @@ const TestPlayground = React.forwardRef(
                     key={`${urlDatasetId || "picker"}:${testSeedKey}`}
                     ref={datasetTestRef}
                     templateId={templateId}
+                    evalType={evalType}
                     initialDatasetId={urlDatasetId || undefined}
                     onDatasetSelect={handleDatasetSelect}
                     model={evalType === "code" ? "" : model}

@@ -19,11 +19,11 @@ vi.mock("../alignmentApi", () => ({
   },
 }));
 /* eslint-disable react/prop-types */
+// The tab must not mount ComparePanel or TrainJudgePanel: stand-ins show it.
 vi.mock("../ComparePanel", () => ({
-  default: ({ report }) => {
-    state.report = report;
-    return <div data-testid="compare-control">Compare with another judge</div>;
-  },
+  default: () => (
+    <div data-testid="compare-control">Compare with another judge</div>
+  ),
 }));
 vi.mock("../ImproveJudgePanel", () => ({
   default: ({ mode, report }) => {
@@ -136,20 +136,15 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-cand-0")).toHaveTextContent("rows: 50%");
   });
 
-  it("mounts compare, improvement, training and confidence panels for categorical reports", () => {
+  it("mounts improvement and confidence, never compare or training, for categorical reports", () => {
     state.data.improvement = {
       mode: "improve", judge_model: "turing_large", version: null, from_saved: false,
     };
     mount();
     expect(screen.getByTestId("improve-control")).toHaveTextContent("improve");
-    expect(screen.getByTestId("compare-control")).toBeInTheDocument();
-    expect(screen.getByTestId("train-control")).toHaveTextContent("improve");
     expect(screen.getByTestId("confidence-control")).toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "Compare, training and confidence reports are not served by this endpoint.",
-      ),
-    ).toBeNull();
+    expect(screen.queryByTestId("compare-control")).toBeNull();
+    expect(screen.queryByTestId("train-control")).toBeNull();
     expect(state.params).toEqual({
       source: null, dataset_id: null, label_id: null, include: "pairs",
     });
@@ -168,10 +163,24 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-kappa-strength")).toHaveTextContent(
       "Moderate (κ) · 3/4 exact match",
     );
-    expect(screen.getByTestId("compare-control")).toBeInTheDocument();
+    expect(screen.queryByTestId("compare-control")).toBeNull();
     expect(screen.getByTestId("improve-control")).toBeEmptyDOMElement();
-    expect(screen.getByTestId("train-control")).toBeEmptyDOMElement();
+    expect(screen.queryByTestId("train-control")).toBeNull();
     expect(screen.getByTestId("confidence-control")).toBeInTheDocument();
+  });
+
+  it("reads the address's source only when it is a label source key", () => {
+    // The test panel writes source=dataset&datasetId=… in the same address;
+    // asked for it, the server answers 404 "Label source not found.".
+    const { unmount } = mount(`?tab=agreement&source=dataset&datasetId=${DATASET}`);
+    expect(state.params).toEqual({
+      source: null, dataset_id: null, label_id: null, include: "pairs",
+    });
+    expect(screen.getByTestId("w7-headline")).toBeInTheDocument();
+    unmount();
+
+    mount(`?tab=agreement&source=${KEY}`);
+    expect(state.params.source).toBe(KEY);
   });
 
   it("uses the selected source for requests and links even with a different deep link", () => {
@@ -282,8 +291,8 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-dis-Example 1")).toHaveTextContent("Saved output");
     expect(screen.getByTestId("w7-dis-Example 1")).toHaveTextContent("A supplied review");
     expect(screen.getByTestId("improve-control")).toHaveTextContent("improve");
-    expect(screen.getByTestId("train-control")).toHaveTextContent("improve");
-    expect(screen.getByTestId("compare-control")).toBeInTheDocument();
+    expect(screen.queryByTestId("train-control")).toBeNull();
+    expect(screen.queryByTestId("compare-control")).toBeNull();
     expect(screen.getByTestId("w7-cell-Fail-Pass")).not.toBeDisabled();
   });
 

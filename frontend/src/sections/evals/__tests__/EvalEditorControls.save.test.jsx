@@ -132,20 +132,31 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
     vi.useRealTimers();
   });
 
-  it("persists structured few-shot examples on EvalDetailPage Save Version", async () => {
+  it("offers no structured few-shot editor, and Save Version keeps the stored examples as they are", async () => {
+    // The detail answer returns config.few_shot_examples as stored
+    // (EvalDetailResponse.config): what the API or an earlier save wrote.
+    const stored = [
+      { id: "ds-existing", name: "Existing FewShot DS" },
+      { input: "Summarize doc", output: "Accurate summary", score: "Passed" },
+      {
+        input: "Capital of France?",
+        output: "Berlin",
+        verdict: "fail",
+        score: 0,
+        label: "negative",
+        expected_output: "Paris",
+        rationale: "Wrong city",
+      },
+    ];
+    state.detail.config.few_shot_examples = stored;
     render(<EvalDetailPage />);
     await finishPopulation();
 
-    // Add a structured positive few-shot example
-    fireEvent.click(screen.getByRole("button", { name: /Add example/i }));
-    fireEvent.change(screen.getByLabelText(/Example 1 input/i), {
-      target: { value: "Summarize doc" },
-    });
-    fireEvent.change(screen.getByLabelText(/Example 1 output/i), {
-      target: { value: "Accurate summary" },
-    });
-    fireEvent.change(screen.getByLabelText(/Example 1 rationale/i), {
-      target: { value: "Grounded in source" },
+    expect(screen.queryByTestId("few-shot-examples-editor")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add example/i })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("LLM Prompt"), {
+      target: { value: "Judge strictly the faithfulness of {{output}}" },
     });
 
     const saveBtn = screen.getByRole("button", { name: "Save Version" });
@@ -156,21 +167,11 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
 
     expect(state.updateEval.mutateAsync).toHaveBeenCalledTimes(1);
     const updateBody = state.updateEval.mutateAsync.mock.calls[0][0];
-    expect(updateBody.few_shot_examples).toEqual([
-      { id: "ds-existing", name: "Existing FewShot DS" },
-      {
-        input: "Summarize doc",
-        output: "Accurate summary",
-        verdict: "pass",
-        score: 1,
-        label: "positive",
-        rationale: "Grounded in source",
-      },
-    ]);
+    expect(updateBody.few_shot_examples).toEqual(stored);
 
     expect(state.createVersion.mutateAsync).toHaveBeenCalledTimes(1);
     const snapshot = state.createVersion.mutateAsync.mock.calls[0][0].config_snapshot;
-    expect(snapshot.few_shot_examples).toEqual(updateBody.few_shot_examples);
+    expect(snapshot.few_shot_examples).toEqual(stored);
   });
 
   it("wires CompositeWeightsEditor into CompositeDetailPanel with live percentages and E735-4 omitted-weight preservation", () => {

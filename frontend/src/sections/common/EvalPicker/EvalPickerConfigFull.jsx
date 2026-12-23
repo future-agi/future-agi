@@ -3495,6 +3495,7 @@ const EvalPickerConfigFull = ({
                     ref={sourceRef}
                     decisionTest={decisionTest}
                     templateId={templateId}
+                    evalType={evalType}
                     // shared-edit(F68): include structured jury inputs in dataset mappings.
                     variables={datasetModeVariables}
                     model={evalType === "code" ? "" : model}
@@ -3606,6 +3607,7 @@ const EvalPickerConfigFull = ({
                     ref={sourceRef}
                     decisionTest={decisionTest}
                     templateId={templateId}
+                    evalType={evalType}
                     variables={variables}
                     model={evalType === "code" ? "" : model}
                     codeParams={sendableCodeParams}
