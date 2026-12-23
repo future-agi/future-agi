@@ -28,7 +28,9 @@ let overview;
 const show = (ui) =>
   render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
     >
       {ui}
     </QueryClientProvider>,
@@ -53,20 +55,23 @@ describe("UsageSummaryV2 when usage can't be read", () => {
       "the server could not work the amounts out",
       { ...OVERVIEW, plan: "payg", amounts_unavailable: true },
     ],
-  ])("shows no amount and keeps the notices when %s", async (_label, answer) => {
-    overview = answer;
-    show(<UsageSummaryV2 />);
-    expect(
-      await screen.findByText("Usage couldn't be loaded"),
-    ).toBeInTheDocument();
-    expect(await screen.findByText("Unpaid")).toBeInTheDocument();
-    expect(screen.queryByText(/\$|Pay-as-you-go|No usage data/)).toBeNull();
+  ])(
+    "shows no amount and keeps the notices when %s",
+    async (_label, answer) => {
+      overview = answer;
+      show(<UsageSummaryV2 />);
+      expect(
+        await screen.findByText("Usage couldn't be loaded"),
+      ).toBeInTheDocument();
+      expect(await screen.findByText("Unpaid")).toBeInTheDocument();
+      expect(screen.queryByText(/\$|Pay-as-you-go|No usage data/)).toBeNull();
 
-    overview = OVERVIEW;
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Team")).toBeInTheDocument();
-    expect(screen.queryByText("Usage couldn't be loaded")).toBeNull();
-  });
+      overview = OVERVIEW;
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("Team")).toBeInTheDocument();
+      expect(screen.queryByText("Usage couldn't be loaded")).toBeNull();
+    },
+  );
 
   it.each([
     [UsageChart, "The usage chart couldn't be loaded"],

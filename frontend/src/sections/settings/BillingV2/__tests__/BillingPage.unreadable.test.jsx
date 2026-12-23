@@ -100,10 +100,7 @@ describe("BillingPageV2 when a part can't be read", () => {
 
   it.each([
     ["the read fails", 500],
-    [
-      "the payment provider did not answer",
-      { invoices: [], incomplete: true },
-    ],
+    ["the payment provider did not answer", { invoices: [], incomplete: true }],
   ])("does not say there are no invoices when %s", async (_label, answer) => {
     renderPage({ invoices: answer });
     expect(
