@@ -279,7 +279,7 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 	cfg := ClientConfig{ServerID: "crash-loop", TransportType: "stdio"}
 	cfg.Command, cfg.Args = stdioHelperCommand("--marker", marker, "--exit-after-handshake")
 	c := NewClient(cfg)
-	c.reconnectBase = 50 * time.Millisecond
+	c.reconnectBase = 200 * time.Millisecond
 	t.Cleanup(func() { c.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
