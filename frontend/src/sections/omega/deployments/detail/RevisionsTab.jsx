@@ -6,7 +6,7 @@ import Typography from "@mui/material/Typography";
 
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
-import { HOLD_LABELS, servingRevision } from "../lib/deploymentStatus";
+import { holdStatusOf, servingRevision } from "../lib/deploymentStatus";
 import {
   absoluteTime,
   actionLabel,
@@ -39,13 +39,20 @@ const ENDED_EARLY = new Set(["failed", "cancelled"]);
 /**
  * "live" only for the revision that serves, whatever its record still says;
  * for the one that serves again later, what keeps it from serving ("stopped",
- * "paused", or on the way there or back).
+ * "paused", or on the way there or back). One that was live and that no other
+ * replaced is "not running" once nothing is live.
  */
 function shownStatus(deployment, revision) {
   const hold = holdOf(deployment)?.kind;
   const current = hold ? deployment.liveRevision : servingRevision(deployment);
-  if (revision.revision === current) return hold ?? "live";
-  return revision.status === "live" ? "superseded" : revision.status;
+  if (revision.revision === current)
+    return hold
+      ? { status: hold, ...holdStatusOf(deployment) }
+      : { status: "live" };
+  if (revision.status !== "live") return { status: revision.status };
+  return deployment.liveRevision === null
+    ? { status: "stopped", label: "Not running" }
+    : { status: "superseded" };
 }
 
 function RevisionRow({
@@ -56,7 +63,6 @@ function RevisionRow({
   onToggleDiff,
   onRollback,
 }) {
-  const status = shownStatus(deployment, revision);
   const env = Object.keys(revision.env || {});
   const secrets = revision.secretRefs || [];
   const { bundle } = revision;
@@ -101,8 +107,7 @@ function RevisionRow({
             Revision {revision.revision}
           </Typography>
           <StatusChip
-            status={status}
-            label={HOLD_LABELS[status]}
+            {...shownStatus(deployment, revision)}
             testId="revision-status"
           />
         </Box>
@@ -137,10 +142,9 @@ function RevisionRow({
               color="text.secondary"
               sx={{ overflowWrap: "anywhere" }}
             >
-              {/* Written when it failed: "Revision 1 is still live" in it is
-                  no longer so once the deployment is held. */}
-              {holdOf(deployment) ? "Reason at that time: " : ""}
-              {revision.message}
+              {/* Written when it failed: "Revision 1 is still live" in it
+                  need not be so any more. */}
+              Reason at that time: {revision.message}
             </Typography>
           )}
         </Box>

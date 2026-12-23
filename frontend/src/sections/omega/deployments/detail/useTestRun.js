@@ -15,14 +15,19 @@ import {
 } from "../lib/testRuns";
 
 const FIRST_QUESTION_MS = 2_000;
-const FIRST_MINUTE_MS = 60_000;
+const MINUTE_MS = 60_000;
 
-/** Every 5 s, every 10 s after the first minute, later when the server says so. */
-const nextQuestionMs = (startedAt, retryAfter) =>
-  Math.max(
-    Date.now() - startedAt < FIRST_MINUTE_MS ? 5_000 : 10_000,
-    (retryAfter ?? 0) * 1_000,
-  );
+/**
+ * Every 5 s, every 10 s after the first minute, every minute after ten, later
+ * when the server says so.
+ */
+function nextQuestionMs(startedAt, retryAfter) {
+  const age = Date.now() - startedAt;
+  let pause = MINUTE_MS;
+  if (age < MINUTE_MS) pause = 5_000;
+  else if (age < 10 * MINUTE_MS) pause = 10_000;
+  return Math.max(pause, (retryAfter ?? 0) * 1_000);
+}
 
 /**
  * The test of one deployment, for everything on its page that shows it. One

@@ -210,7 +210,7 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     screen.getAllByTestId("history-outcome").map((item) => item.textContent);
 
   it.each([
-    ["stopped", "Stopped", stoppedAfterFailure],
+    ["stopped", "Stopped", { ...stoppedAfterFailure, urlReach: "network" }],
     ["paused", "Paused", startAgainFailed],
   ])(
     "says that nothing serves while the deployment is %s",
@@ -234,11 +234,58 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
   ])("calls no revision live while it is %s", async (_, detail, words) => {
     await openPage(detail, { tab: "revisions" });
     expect(revisionWords()).toEqual(words);
-    // The server's reason ends with "Revision 1 is still live."
-    const page = screen.getByTestId("revisions-list").textContent;
-    expect(/Reason at that time: /.test(page)).toBe(
-      detail === stoppedAfterFailure,
+  });
+
+  it("marks the reason of a failed version as an old one, whatever serves now", async () => {
+    const [failed, first] = updateFailed.revisions;
+    expect(failed.message).toMatch(/Revision 1 is still live/);
+    await openPage(
+      {
+        ...updateFailed,
+        status: "live",
+        revision: 3,
+        liveRevision: 3,
+        revisions: [{ ...first, revision: 3 }, failed, first],
+      },
+      { tab: "revisions" },
     );
+    expect(screen.getByTestId("revisions-list")).toHaveTextContent(
+      `Reason at that time: ${failed.message}`,
+    );
+  });
+
+  it("does not call the only version superseded once nothing is live", async () => {
+    await openPage(
+      { ...live, status: "failed", liveRevision: null },
+      { tab: "revisions" },
+    );
+    expect(revisionWords()).toEqual(["Not running"]);
+  });
+
+  it("says Stopping until nothing of a stopped deployment answers", async () => {
+    const closing = {
+      ...stoppedAfterFailure,
+      stopped: { ...stoppedAfterFailure.stopped, closing: true },
+    };
+    const { unmount } = await openPage(closing);
+    expect(header()).toHaveTextContent("Stopping");
+    expect(notice()).toHaveTextContent("It may still answer for a moment.");
+    expect(notice()).not.toHaveTextContent("Nothing is serving");
+    unmount();
+    expect(listStatusOf(listRow(closing))).toEqual({
+      label: "Stopping",
+      role: "info",
+    });
+    await openPage(closing, { tab: "revisions" });
+    expect(revisionWords()).toEqual(["Failed", "Stopping"]);
+  });
+
+  it("does not say that nothing serves when a stop holds no call back", async () => {
+    // Without a public address only programs on its machine reach the agent, and
+    // a stop does not keep them out.
+    await openPage({ ...stoppedAfterFailure, urlReach: "deployment-host" });
+    expect(notice()).toHaveTextContent("This deployment is stopped.");
+    expect(notice()).not.toHaveTextContent("Nothing is serving");
   });
 
   it.each([
@@ -263,6 +310,10 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     expect(notice()).toHaveTextContent(
       /The last start again \(revision 1\) failed/,
     );
+    // The note above the tabs has the reason; once is enough.
+    const reason = startAgainFailed.operation.message;
+    expect(screen.getByTestId("hold-notice")).toHaveTextContent(reason);
+    expect(notice()).not.toHaveTextContent(reason);
   });
 
   it("does not say that a pause went live", async () => {
@@ -395,7 +446,9 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     };
     await openPage(building, { health: { health: { status: "unreachable" } } });
     await waitFor(() =>
-      expect(header()).toHaveTextContent("Live · Unreachable · Update building"),
+      expect(header()).toHaveTextContent(
+        "Live · Unreachable · Update building",
+      ),
     );
   });
 
@@ -418,7 +471,12 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     ["unavailable", ["serving"], "but it is not healthy.", "Error"],
     ["unreachable", ["serving"], ...silent],
     ["ok", ["failed"], ...silent],
-    ["ok", ["stopped"], "Revision 1 is still the live one. It is asleep.", "Warning"],
+    [
+      "ok",
+      ["stopped"],
+      "Revision 1 is still the live one. It is asleep.",
+      "Warning",
+    ],
     [undefined, ["serving"], "Revision 1 is still the live one.", "Warning"],
   ])(
     "after a failed update, with health %s and replicas %o",
@@ -471,7 +529,10 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     await waitFor(() => expect(notice()).toHaveTextContent(silent[0]));
     expect(
       deriveDeploymentStatus(
-        { ...updateFailed, health: { status: "unreachable", checkedAt: "2026-12-23T13:00:00Z" } },
+        {
+          ...updateFailed,
+          health: { status: "unreachable", checkedAt: "2026-12-23T13:00:00Z" },
+        },
         answers.health,
       ).health.state,
     ).toBe("healthy");
@@ -582,8 +643,39 @@ describe("What the page says of a deployment's traces", () => {
       ...live,
       observe: { ...linked, appliesFromRevision: 2 },
     });
-    expect(card()).toHaveTextContent("Saved: tracing is on from revision 2.");
-    expect(card()).not.toHaveTextContent("Every run");
+    expect(card()).toHaveTextContent(
+      "Tracing is on for revision 2 and later. Revision 1 runs with the setting it started with.",
+    );
+    // Every deploy sends the setting again: that is no change to speak of.
+    expect(card()).not.toHaveTextContent(
+      /Every run|Saved|Deploy a new version/,
+    );
+  });
+
+  it.each([
+    ["nothing else goes on", {}, true],
+    ["the next version is being built", { status: "building" }, false],
+    ["it is stopped", { stopped: stoppedAfterFailure.stopped }, false],
+    ["it is paused", { suspended: { at: live.updatedAt } }, false],
+  ])(
+    "advises a new version only when the server takes one: %s",
+    async (_, state, advised) => {
+      await openPage({ ...live, ...state, observe: offFrom2 });
+      expect(/Deploy a new version/.test(card().textContent)).toBe(advised);
+    },
+  );
+
+  it("speaks of the default alerts only while tracing is on", async () => {
+    const observe = { ...linked, alertsDeferred: true };
+    const { unmount } = await openPage({ ...live, observe });
+    expect(card()).toHaveTextContent("Its two default alerts start");
+    unmount();
+    await openPage({
+      ...live,
+      liveRevision: 2,
+      observe: { ...offFrom2, alertsDeferred: true },
+    });
+    expect(card()).not.toHaveTextContent("alerts");
   });
 
   it("says what is waiting also when nothing reaches Observe", async () => {
@@ -791,6 +883,43 @@ describe("Status words", () => {
     );
     const restarted = { ...listRow(live), status: "failed" };
     expect(listStatusOf(restarted).label).toBe("Live, last change failed");
+  });
+
+  it.each([
+    [{}, ["starting"], "Waking"],
+    [{}, ["failed", "stopped"], "Did not wake"],
+    [{}, ["failed", "starting"], "Waking"],
+    [{ status: "failed" }, ["failed"], "Did not wake, last deploy failed"],
+    // A change that runs starts containers too.
+    [
+      { status: "building" },
+      ["starting"],
+      "Live · 0/1 ready · Update building",
+    ],
+  ])(
+    "reads an agent that sleeps when idle, %o with %o, as %s",
+    (state, states, label) => {
+      const deployment = {
+        ...withReplicas({ min: 0, max: 2 }, ...states),
+        ...state,
+      };
+      expect(deriveDeploymentStatus(deployment).label).toBe(label);
+    },
+  );
+
+  it("does not hide a failed update behind an unhealthy or missing replica", () => {
+    const failed = { ...live, status: "failed" };
+    const unhealthy = { health: { status: "unavailable" } };
+    expect(deriveDeploymentStatus(failed, unhealthy).label).toBe(
+      "Live · Unhealthy, last deploy failed",
+    );
+    const down = {
+      ...withReplicas({ min: 1, max: 1 }, "failed"),
+      status: "failed",
+    };
+    expect(deriveDeploymentStatus(down).label).toBe(
+      "Live · 0/1 ready, last deploy failed",
+    );
   });
 
   it("says in the list that no replica is ready", () => {

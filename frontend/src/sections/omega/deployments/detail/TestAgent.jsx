@@ -20,6 +20,7 @@ import {
   servingRevision,
 } from "../lib/deploymentStatus";
 import { relativeTime } from "../lib/format";
+import { TRACING, tracingStateOf } from "../lib/observeState";
 import { formatLatency } from "../lib/runMetrics";
 import { RUN_NOT_KNOWN, TEST } from "../lib/testRuns";
 
@@ -150,12 +151,11 @@ function TestResult({ test }) {
 
 TestResult.propTypes = { test: PropTypes.object.isRequired };
 
-const LOOK = "Logs and Traces & Runs show what it does.";
-const TWICE =
-  "Look at Logs or Traces & Runs before you start another one: a second test does the work again.";
-
-/** A test that has not ended, as far as this page knows. */
-function OpenTest({ run }) {
+/**
+ * A test that has not ended, as far as this page knows. `traced`: its run shows
+ * in Traces & Runs too, not only in the logs.
+ */
+function OpenTest({ run, traced }) {
   const [token, setToken] = useState("");
   const { test, follows, needsToken, dismiss, followWith } = run;
   const { phase, status, runId, startedAt, note, reason } = test;
@@ -172,7 +172,8 @@ function OpenTest({ run }) {
     : outcomeOf(status).label;
   const next = follows
     ? "This page asks how it stands until it has ended."
-    : `This server does not tell this page how it ends. ${LOOK}`;
+    : `This server does not tell this page how it ends. ${traced ? "Logs and Traces & Runs show" : "Logs shows"} what it does.`;
+  const twice = `Look at Logs${traced ? " or Traces & Runs" : ""} before you start another one: a second test does the work again.`;
   return (
     <Alert
       severity={uncertain ? "warning" : "info"}
@@ -185,7 +186,7 @@ function OpenTest({ run }) {
           onClick={dismiss}
           sx={{ whiteSpace: "nowrap" }}
         >
-          {follows ? "Stop watching" : "Allow another test"}
+          Allow another test
         </Button>
       }
     >
@@ -195,13 +196,11 @@ function OpenTest({ run }) {
       <Reason>{reason || note}</Reason>
       <Reason>
         {phase === TEST.UNCERTAIN
-          ? `${reason ? "" : "No answer reached this page. "}${TWICE}`
+          ? `${reason ? "" : "No answer reached this page. "}${twice}`
           : !needsToken && next}
       </Reason>
       {needsToken && (
-        <Box
-          sx={{ display: "flex", alignItems: "flex-start", gap: 1, mt: 1 }}
-        >
+        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, mt: 1 }}>
           <TextField
             size="small"
             type="password"
@@ -229,7 +228,10 @@ function OpenTest({ run }) {
   );
 }
 
-OpenTest.propTypes = { run: PropTypes.object.isRequired };
+OpenTest.propTypes = {
+  run: PropTypes.object.isRequired,
+  traced: PropTypes.bool.isRequired,
+};
 
 /**
  * One real run of the live revision, through the server. A server that holds
@@ -283,7 +285,7 @@ function TestForm({ deployment, run, healthProbe = null }) {
     >
       <Typography typography="s2" color="text.secondary">
         Runs the live revision once. It is a real run: it does what the agent
-        does and counts like any other call.
+        does. The number of calls on this page leaves it out.
       </Typography>
       {entries.length > 1 && (
         <TextField
@@ -360,7 +362,12 @@ function TestForm({ deployment, run, healthProbe = null }) {
           Run test
         </LoadingButton>
       </Box>
-      {run.isOpen && <OpenTest run={run} />}
+      {run.isOpen && (
+        <OpenTest
+          run={run}
+          traced={tracingStateOf(deployment).state === TRACING.ON}
+        />
+      )}
       {test?.phase === TEST.REFUSED && (
         <Alert severity="error" data-testid="test-error">
           {test.error.message}

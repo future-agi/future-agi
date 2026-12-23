@@ -36,8 +36,10 @@ const withTest = (test) => ({
   test: { available: true, needsToken: false, followsRuns: true, ...test },
 });
 /** One call of the page's own client, answered with `status` and `body`. */
-const answering = (name, status, body) => (...args) =>
-  realApi(() => [status, body]).api[name](...args);
+const answering =
+  (name, status, body) =>
+  (...args) =>
+    realApi(() => [status, body]).api[name](...args);
 const gatewayTimeout = (name) =>
   answering(name, 504, { error: "omega_remote_timeout" });
 const refusal = (name, status, code, message) =>
@@ -105,9 +107,9 @@ describe("One test, one run", () => {
     await openPage(withTest(), { invokeEndpoint });
     await user.click(runButton(await openTest()));
     await closeTest();
-    expect(screen.getByTestId("deployment-test-endpoint-btn")).toHaveTextContent(
-      "Test running",
-    );
+    expect(
+      screen.getByTestId("deployment-test-endpoint-btn"),
+    ).toHaveTextContent("Test running");
     const again = await openTest();
     expect(runButton(again)).toBeDisabled();
     expect(again.getByTestId("test-open")).toHaveTextContent(
@@ -120,7 +122,12 @@ describe("One test, one run", () => {
     const invokeEndpoint = vi
       .fn(async () => calls.succeeded)
       .mockImplementationOnce(
-        refusal("invokeEndpoint", 409, "deployment_busy", "A change is running."),
+        refusal(
+          "invokeEndpoint",
+          409,
+          "deployment_busy",
+          "A change is running.",
+        ),
       );
     await openPage(withTest(), { invokeEndpoint });
     const dialog = await openTest();
@@ -188,7 +195,7 @@ describe("A test that goes on after its call", () => {
 
     await pass(5_100);
     expect(dialog.getByTestId("test-open")).toHaveTextContent(
-      "The agent is busy.",
+      "The agent did not answer just now. This page asks again.",
     );
     await pass(5_100);
     expect(testRun).toHaveBeenCalledTimes(3);
@@ -266,7 +273,10 @@ describe("A test that goes on after its call", () => {
     const question = { runId, accessToken: "example-token" };
     expect(testRun).toHaveBeenLastCalledWith(live.id, question);
     expect(
-      JSON.stringify([{ ...localStorage, ...sessionStorage }, useTestRuns.getState()]),
+      JSON.stringify([
+        { ...localStorage, ...sessionStorage },
+        useTestRuns.getState(),
+      ]),
     ).not.toContain("example-token");
 
     // After a reload nothing holds it, so the page asks for it again.
@@ -310,7 +320,9 @@ describe("A test that goes on after its call", () => {
     expect(dialog.getByTestId("test-open")).toHaveTextContent(
       "Waiting for an answer",
     );
-    await user.click(dialog.getByRole("button", { name: "Stop watching" }));
+    await user.click(
+      dialog.getByRole("button", { name: "Allow another test" }),
+    );
     expect(runButton(dialog)).toBeEnabled();
     testRun.mockClear();
     await pass(20_000);
@@ -336,6 +348,37 @@ describe("A test that goes on after its call", () => {
 });
 
 describe("A server that cannot tell how the test stands", () => {
+  it.each([
+    ["timeout", "agent_timeout", "The agent gave no answer within 20 seconds."],
+    ["unreachable", "agent_unreachable", "The connection broke off."],
+  ])(
+    "keeps the button off after a %s without a run id",
+    async (status, code, message) => {
+      const view = await openPage(withTest(), {
+        invokeEndpoint: vi.fn(async () => ({
+          status,
+          runId: null,
+          output: null,
+          error: { code, message },
+          ms: 20_004,
+        })),
+      });
+      const dialog = await openTest();
+      await user.click(runButton(dialog));
+      const open = await dialog.findByTestId("test-open");
+      expect(open).toHaveTextContent("The test may still be running");
+      expect(open).toHaveTextContent(message);
+      expect(runButton(dialog)).toBeDisabled();
+
+      await reload(view);
+      await openPage(withTest(), {});
+      const panel = within(
+        screen.getByTestId("deployment-test-endpoint-panel"),
+      );
+      expect(runButton(panel)).toBeDisabled();
+    },
+  );
+
   it("does not invite to press again when no answer arrives", async () => {
     const invokeEndpoint = vi.fn(gatewayTimeout("invokeEndpoint"));
     await openPage(withTest({ followsRuns: undefined }), { invokeEndpoint });
@@ -367,28 +410,56 @@ describe("A server that cannot tell how the test stands", () => {
     const open = await dialog.findByTestId("test-open");
     expect(open).toHaveTextContent("Still running");
     expect(open).toHaveTextContent(runId);
-    expect(open).toHaveTextContent("Logs and Traces & Runs show what it does.");
+    // This server sends no traces, so only the log has it.
+    expect(live.observe.link).toBe("off");
+    expect(open).toHaveTextContent("Logs shows what it does.");
     expect(runButton(dialog)).toBeDisabled();
     await pass(30_000);
     expect(testRun).not.toHaveBeenCalled();
   });
 
-  it("says why it cannot be followed any more", async () => {
-    const testRun = vi.fn(answering("testRun", 403, { error: "forbidden" }));
-    await openPage(withTest(), {
-      invokeEndpoint: vi.fn(async () => RUNNING),
-      testRun,
-    });
-    const dialog = await openTest();
-    await user.click(runButton(dialog));
-    await dialog.findByTestId("test-open");
-    await pass(2_100);
-    const open = dialog.getByTestId("test-open");
-    expect(open).toHaveTextContent("The test may still be running");
-    expect(open).toHaveTextContent(runId);
-    await pass(30_000);
-    expect(testRun).toHaveBeenCalledTimes(1);
-  });
+  it.each([
+    ["a member asks", answering("testRun", 403, { error: "forbidden" })],
+    [
+      "the deployment is gone",
+      refusal("testRun", 404, "not_found", "Not found."),
+    ],
+    [
+      "it was stopped",
+      refusal(
+        "testRun",
+        409,
+        "deployment_stopped",
+        "This deployment is stopped.",
+      ),
+    ],
+    [
+      "the agent refuses the question",
+      async () => ({
+        ...RUNNING,
+        status: "refused",
+        error: { code: "agent_refused", message: "It may ask for a sign-in." },
+      }),
+    ],
+  ])(
+    "stops asking, and says that the run may go on, when %s",
+    async (_, answer) => {
+      const testRun = vi.fn(answer);
+      await openPage(withTest(), {
+        invokeEndpoint: vi.fn(async () => RUNNING),
+        testRun,
+      });
+      const dialog = await openTest();
+      await user.click(runButton(dialog));
+      await dialog.findByTestId("test-open");
+      await pass(2_100);
+      const open = dialog.getByTestId("test-open");
+      expect(open).toHaveTextContent("The test may still be running");
+      expect(open).toHaveTextContent(runId);
+      await pass(30_000);
+      expect(testRun).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("The test form", () => {
