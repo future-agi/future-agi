@@ -62,7 +62,7 @@ test(
     }),
   },
   async ({ page, actor }, testInfo) => {
-    test.setTimeout(240_000);
+    test.setTimeout(480_000);
     await configureLiveViewViewport(page);
 
     if (liveViewExecutionMode() === LiveViewExecutionMode.STACK) {

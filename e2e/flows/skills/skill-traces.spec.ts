@@ -155,8 +155,8 @@ async ({ scenario: s, probe, page },info) => {
   await expect.poll(() => probe.ch<{name:string}>('SELECT name FROM spans FINAL WHERE trace_id={t:String} ORDER BY name', { t:id }), POLL.SPAN_VISIBLE)
     .toEqual([{name:'Python support request'}, {name:'prepare answer'}]);
   expect(await probe.pg('SELECT sdk_version,tracing_mode FROM model_hub_hubskillusagedaily WHERE skill_id=$1 AND channel=$2', [s.refund.id,'sdk'])).toEqual([{sdk_version:installedPythonSdkVersion(),tracing_mode:'off'}]);
-  await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
-  await captureState(page,info,'skill-runtime--tracing-off',() => expect(page.getByText(/ha(?:s|ve) tracing switched off/).first()).toBeVisible());
+  await awaitPageRead(page, isRuntimeRead(s.refund.id), 'skills-105.runtime', () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
+  await captureState(page,info,'skill-runtime--tracing-off',() => expect(page.getByText(/ha(?:s|ve) tracing switched off/).first()).toBeVisible(), isRuntimeRead(s.refund.id));
 });
 
 test('SKILLS-E2E-107: F7 read files without OpenTelemetry', meta(7, 'Load a skill without installing a telemetry stack',
