@@ -1,16 +1,50 @@
 """Cache keys shared by the listing, export and checker code, and one place to drop them."""
 
+import uuid
+from collections.abc import Callable
+from typing import Any
+
 from django.core.cache import cache
+from django.db import transaction
 
 EXPORT = "omega_hub:export"
 BLOCKLIST = "omega_hub:blocklist"
 TRENDING = "omega_hub:trending"
 CODE_HASHES = "omega_hub:code_hashes"
+KEPT_SECONDS = 300
+
+
+def _mark(name: str) -> str:
+    return f"{name}:mark"
+
+
+def kept(name: str, build: Callable[[], Any]) -> Any:
+    """What `build` returns, kept for five minutes or until `name` is invalidated. The mark is read
+    before building, so a copy made from rows older than an invalidation is kept under the old mark,
+    where nobody looks for it."""
+    mark = cache.get_or_set(_mark(name), lambda: uuid.uuid4().hex, None)
+    copy = cache.get(f"{name}:{mark}")
+    if copy is None:
+        copy = build()
+        cache.set(f"{name}:{mark}", copy, KEPT_SECONDS)
+    return copy
+
+
+def _invalidate(*names: str) -> None:
+    """At once, and again when the open transaction is saved: until then another request still reads
+    the old rows, and would keep them."""
+
+    def renew() -> None:
+        cache.set_many({_mark(name): uuid.uuid4().hex for name in names}, None)
+
+    renew()
+    transaction.on_commit(renew)
 
 
 def invalidate_listing() -> None:
-    cache.delete_many([EXPORT, TRENDING, CODE_HASHES])
+    cache.delete(TRENDING)
+    _invalidate(EXPORT, CODE_HASHES)
 
 
 def invalidate_blocklist() -> None:
-    cache.delete_many([BLOCKLIST, EXPORT])
+    _invalidate(BLOCKLIST, EXPORT)
