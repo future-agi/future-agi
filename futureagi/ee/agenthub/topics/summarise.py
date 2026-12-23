@@ -317,14 +317,14 @@ _CALL_WORDS = re.compile(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)')
 
 def _messages(content: str) -> list[tuple[str, str]]:
     """Who wrote each message that holds words of its own ("user" or
-    "agent"), and those words."""
+    "agent"), and those words; a trace with no input may read "{}"."""
     call = facets.CALL_LINE.search(content) is not None
     found = []
     for who, start, end in facets.speakers(content):
         if who in ("user", "agent"):
             text = content[start:end]
             words = " ".join(_CALL_WORDS.findall(text)) if call else _SAID.sub("", text)
-            if NOTE.sub("", words).strip():
+            if re.search(r"\w", NOTE.sub("", words)):
                 found.append((who, " ".join(words.split())))
     return found
 

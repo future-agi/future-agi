@@ -206,6 +206,8 @@ class TestFeelingAndBrokeTurn:
             # With no words of the user there is nothing to say.
             ("[Turn 1] User: \nAssistant: Hello?", "neutral", "", ""),
             (f"[Turn 1] User: {units.IMAGE_NOTE}", "neutral", "", ""),
+            # What a call reads as when its provider sends no input.
+            ("User: {}\nAssistant: {}", "neutral", "", ""),
         ],
     )
     def test_a_feeling_stands_only_on_the_users_own_words(
