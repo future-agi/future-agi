@@ -288,6 +288,26 @@ def test_a_simulate_cutoff_that_is_not_a_date_time_refuses_to_load():
     )
 
 
+# EVAL_BLOCK_EMAILS_ENABLED: emails about continuous evals blocked by plan limits
+# go out only when an operator turns them on.
+
+
+def test_eval_block_emails_are_off_when_unset(monkeypatch):
+    monkeypatch.delenv("EVAL_BLOCK_EMAILS_ENABLED", raising=False)
+    loaded = _load_settings(["EVAL_BLOCK_EMAILS_ENABLED"])
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "False"
+
+
+@pytest.mark.parametrize("value, expected", [("", "False"), ("True", "True")])
+def test_eval_block_emails_follow_the_switch(value, expected):
+    loaded = _load_settings(
+        ["EVAL_BLOCK_EMAILS_ENABLED"], EVAL_BLOCK_EMAILS_ENABLED=value
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == expected
+
+
 # SAML_LOGIN_ENABLED is the SAML kill switch. Production settings (not the test
 # settings, which force it on) must keep tenant-scoped SAML on when the
 # variable is unset or blank, honour an explicit off, and refuse a value that

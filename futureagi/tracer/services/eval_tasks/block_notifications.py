@@ -448,9 +448,15 @@ def check_and_notify_blocked_continuous_evals(
 ) -> dict[str, int]:
     """Scan continuous eval tasks for plan-blocked entries and email workspaces.
 
+    Does nothing unless ``EVAL_BLOCK_EMAILS_ENABLED`` is on. Nothing is recorded
+    while it is off, so the first run after it is first turned on looks back
+    only ``FIRST_RUN_LOOKBACK`` and does not report older blocks.
+
     Returns counters: ``emails_sent``, ``workspaces_skipped``, ``errors``.
     """
     summary = {"emails_sent": 0, "workspaces_skipped": 0, "errors": 0}
+    if not getattr(settings, "EVAL_BLOCK_EMAILS_ENABLED", False):
+        return summary
     if not email_delivery_configured():
         logger.info("continuous_eval_block_email_skipped_unconfigured")
         return summary

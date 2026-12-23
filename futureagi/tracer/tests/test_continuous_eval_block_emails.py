@@ -175,6 +175,7 @@ def _make_eval_log(
 def configured_email(settings):
     settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
     settings.APP_BASE_URL = "https://app.futureagi.com"
+    settings.EVAL_BLOCK_EMAILS_ENABLED = True
     settings.EVAL_BLOCK_EMAIL_CUTOFF = None
     mail.outbox.clear()
     return mail.outbox
@@ -754,7 +755,33 @@ class TestDedupeCooldownAndCutoff:
 
 
 class TestExclusions:
+    def test_off_sends_nothing_and_turning_it_on_ignores_older_blocks(
+        self, configured_email, settings
+    ):
+        settings.EVAL_BLOCK_EMAILS_ENABLED = False
+        now = timezone.now()
+        org, ws, _ = _make_org_and_workspace(name="Acme Off", ws_name="Main")
+        t = _make_task(_make_project(org, ws))
+        _make_eval_log(t, updated_at=now - timedelta(minutes=1))
+
+        off = check_and_notify_blocked_continuous_evals(now=now)
+        assert off == {"emails_sent": 0, "workspaces_skipped": 0, "errors": 0}
+        assert configured_email == []
+        assert not WorkspaceEvalBlockNotification.objects.filter(workspace=ws).exists()
+
+        settings.EVAL_BLOCK_EMAILS_ENABLED = True
+        later = now + timedelta(hours=1)
+        first_on = check_and_notify_blocked_continuous_evals(now=later)
+        assert first_on["emails_sent"] == 0
+        assert configured_email == []
+
+        _make_eval_log(t, updated_at=later - timedelta(minutes=1))
+        fresh = check_and_notify_blocked_continuous_evals(now=later)
+        assert fresh["emails_sent"] == 1
+        assert "1 blocked" in configured_email[0].alternatives[0][0]
+
     def test_skips_when_email_not_configured(self, settings):
+        settings.EVAL_BLOCK_EMAILS_ENABLED = True
         settings.EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
         now = timezone.now()
         org, ws, _ = _make_org_and_workspace(name="Acme OSS", ws_name="Main")

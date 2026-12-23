@@ -98,6 +98,14 @@ def _mapped_choice_score(value, choice_scores: dict) -> float | None:
     return None
 
 
+def _is_built_in(template) -> bool:
+    """Whether the seeder owns the evaluator, rather than an organization."""
+    return bool(
+        getattr(template, "eval_id", 0)
+        and getattr(template, "organization_id", None) is None
+    )
+
+
 def _eval_result_score(entry: EvalLogger) -> float | None:
     """Resolve an eval's normalized score, including config-mapped choices."""
     score = _numeric_score(entry.output_float)
@@ -110,6 +118,11 @@ def _eval_result_score(entry: EvalLogger) -> float | None:
     if template is None:
         return None
     choice_scores = getattr(template, "choice_scores", None) or {}
+    if _is_built_in(template):
+        # An upgrade can give a built-in evaluator a score table. Every answer
+        # graded with a table is stored with its score, so labels stored without
+        # one predate the table and must not become failures because of it.
+        choice_scores = {}
 
     raw = entry.output_str
     if raw:
@@ -242,7 +255,8 @@ def get_unclustered_eval_results(
 
     "Failed" = output_bool is False OR a score resolved from the typed output,
     JSON output, or the template's ``choice_scores`` mapping is below the
-    template's pass threshold.
+    template's pass threshold. A built-in evaluator's mapping is not applied to
+    answers stored without a score (see ``_eval_result_score``).
     Skips rows with null eval_explanation (deterministic evals without reasoning).
     Only the last _CLUSTER_WINDOW_DAYS of results are considered.
 
@@ -306,6 +320,8 @@ def get_unclustered_eval_results(
             "custom_eval_config_id",
             "custom_eval_config__name",
             "custom_eval_config__eval_template_id",
+            "custom_eval_config__eval_template__eval_id",
+            "custom_eval_config__eval_template__organization_id",
             "custom_eval_config__eval_template__choice_scores",
             "custom_eval_config__eval_template__pass_threshold",
         )

@@ -668,6 +668,7 @@ class TestSweepOrchestrationUnit:
     ):
         settings.FRONTEND_BASE_URL = "https://ui.example.test"
         settings.APP_BASE_URL = "https://fallback.example.test"
+        settings.EVAL_BLOCK_EMAILS_ENABLED = True
         settings.EVAL_BLOCK_EMAIL_CUTOFF = None
         t0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
         blocked_at = t0 - timedelta(minutes=10)
@@ -784,6 +785,7 @@ class TestSweepOrchestrationUnit:
     def test_dedupe_7day_renotify_separate_causes_and_cutoff(self, settings):
         settings.APP_BASE_URL = "https://app.futureagi.com"
         t0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
+        settings.EVAL_BLOCK_EMAILS_ENABLED = True
         settings.EVAL_BLOCK_EMAIL_CUTOFF = (t0 - timedelta(minutes=5)).isoformat()
         task, ws, _ = self._make_task_obj("Acme", "Prod", "Guard")
 
@@ -886,6 +888,7 @@ class TestSweepOrchestrationUnit:
 
     def test_internal_org_and_enterprise_custom_exclusions(self, settings):
         settings.APP_BASE_URL = "https://app.futureagi.com"
+        settings.EVAL_BLOCK_EMAILS_ENABLED = True
         settings.EVAL_BLOCK_EMAIL_CUTOFF = None
         now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 
@@ -964,7 +967,8 @@ class TestSweepOrchestrationUnit:
         assert res["emails_sent"] == 1
         assert sent_subjects == ["Evals in EntWS stopped: out of credits"]
 
-    def test_skips_when_email_not_configured(self):
+    def test_skips_when_email_not_configured(self, settings):
+        settings.EVAL_BLOCK_EMAILS_ENABLED = True
         with (
             patch.object(bn, "email_delivery_configured", return_value=False),
             patch.object(bn, "email_helper") as mock_send,
@@ -972,6 +976,20 @@ class TestSweepOrchestrationUnit:
             result = check_and_notify_blocked_continuous_evals()
         assert result == {"emails_sent": 0, "workspaces_skipped": 0, "errors": 0}
         mock_send.assert_not_called()
+
+    def test_reads_nothing_when_turned_off(self, settings):
+        settings.EVAL_BLOCK_EMAILS_ENABLED = False
+        with (
+            patch.object(bn, "email_delivery_configured", return_value=True),
+            patch.object(
+                bn.EvalTask.no_workspace_objects,
+                "select_related",
+                return_value=_qs([]),
+            ) as read_tasks,
+        ):
+            result = check_and_notify_blocked_continuous_evals()
+        assert result == {"emails_sent": 0, "workspaces_skipped": 0, "errors": 0}
+        read_tasks.assert_not_called()
 
     def test_migration_has_no_unmigrated_changes_for_tracer(self):
         loader = MigrationLoader(connection=None, load=True)
