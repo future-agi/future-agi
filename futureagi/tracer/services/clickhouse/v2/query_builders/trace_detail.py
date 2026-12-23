@@ -16,6 +16,7 @@ rewrite and ``_v2_rewrite_exclude`` stays empty.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
 
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
     from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.span_reader import CHSpan, SpanScalarMetrics
     from tracer.views.trace import TraceView
 
 logger = structlog.get_logger(__name__)
@@ -155,6 +157,57 @@ def _cycle_cut_span_ids(parents: dict[str, str | None]) -> set[str]:
             cuts.add(span_id)
         done |= path
     return cuts
+
+
+def link_span_entries(
+    span_map: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str]]:
+    """Link flat span entries into ``(roots, orphans, cycle_cuts)``.
+
+    A span in a loop of parent links (its own parent, or a ring of spans)
+    would hang under no root and drop out of the tree; one span per loop is
+    cut and placed in ``orphans``.
+    """
+    cycle_cuts = _cycle_cut_span_ids(
+        {sid: entry["_parent_id"] for sid, entry in span_map.items()}
+    )
+    roots: list[dict[str, Any]] = []
+    orphans: list[dict[str, Any]] = []
+    for sid, entry in span_map.items():
+        parent_id = entry["_parent_id"]
+        if parent_id is None:
+            roots.append(entry)
+        elif parent_id in span_map and sid not in cycle_cuts:
+            span_map[parent_id]["children"].append(entry)
+        else:
+            orphans.append(entry)
+    return roots, orphans, cycle_cuts
+
+
+def trace_summary_from_spans(
+    spans: Sequence[CHSpan | SpanScalarMetrics],
+) -> dict[str, Any] | None:
+    """Compute the trace drawer's summary from flat spans.
+
+    Returns ``None`` when any span id appears more than once, matching the
+    drawer's fail-closed behavior (``ambiguous_span_identity``).
+    """
+    if any(n > 1 for n in Counter(s.id for s in spans).values()):
+        return None
+    span_map: dict[str, dict[str, Any]] = {
+        s.id: {
+            "observation_span": {
+                **vars(s),
+                "span_attributes": getattr(s, "attrs_string", None) or {},
+            },
+            "children": [],
+            "_parent_id": s.parent_span_id or None,
+        }
+        for s in spans
+    }
+    roots, orphans, _ = link_span_entries(span_map)
+    summary, _ = compute_trace_summary_and_graph(roots + orphans)
+    return summary
 
 
 # The keys of a span entry that are not a part attached to the span: the span
@@ -636,8 +689,6 @@ def retrieve_trace_detail_ch(
 
     # Build span tree
     span_map = {}  # id -> span data
-    root_spans = []
-    orphan_spans = []
 
     import json as _json
 
@@ -941,22 +992,12 @@ def retrieve_trace_detail_ch(
     # Build tree: link children to parents. A span in a loop of parent links
     # (its own parent, or a ring of spans) would hang under no root and drop
     # out of the response; one span per loop is listed with the orphans.
-    cycle_cuts = _cycle_cut_span_ids(
-        {sid: entry["_parent_id"] for sid, entry in span_map.items()}
-    )
+    root_spans, orphan_spans, cycle_cuts = link_span_entries(span_map)
     if cycle_cuts:
         logger.warning(
             "trace_detail: parent-link loop listed as orphan",
             cut_spans=len(cycle_cuts),
         )
-    for sid, entry in span_map.items():
-        parent_id = entry["_parent_id"]
-        if parent_id is None:
-            root_spans.append(entry)
-        elif parent_id in span_map and sid not in cycle_cuts:
-            span_map[parent_id]["children"].append(entry)
-        else:
-            orphan_spans.append(entry)
 
     root_span_id = (
         str(root_spans[0]["observation_span"].get("id") or "") if root_spans else None

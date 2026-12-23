@@ -100,6 +100,7 @@ from tracer.serializers.eval_task import (
 )
 from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.eval_tasks.dataset_source import SOURCE_TYPE_DATASET
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
     soft_delete_eval_results,
@@ -245,6 +246,7 @@ class _BoundedEvalTaskListQuerySerializer(EvalTaskListQuerySerializer):
         min_value=1,
         max_value=_EVAL_TASK_ROOT_MAX_PAGE_SIZE,
     )
+    source_type = serializers.ChoiceField(choices=[SOURCE_TYPE_DATASET], required=False)
 
 
 class _BoundedEvalTaskListWithProjectNameQuerySerializer(
@@ -706,7 +708,6 @@ def _successful_usage_queryset(queryset):
 
 def _usage_logs_page_metadata(
     *,
-    include_summary,
     runs_period,
     period_sampled,
     page_number,
@@ -715,27 +716,22 @@ def _usage_logs_page_metadata(
     more_rows_exist,
     page_limit_reached=False,
 ):
-    """Publish internally consistent page-plus-one count metadata.
+    """Publish internally consistent period count and pagination metadata.
 
-    Summary reads know the selected-period count exactly unless their finite
-    5,000-row sample filled. Log-only reads deliberately skip that count, so
-    the current page plus its lookahead is the proven lower bound.
+    Both summary and log-only reads compute the capped selected-period count,
+    so ``runs_period`` is exact unless the shared 5,000-row sample cap filled.
     """
 
-    if include_summary and not period_sampled:
-        logs_count = runs_period
-        total_pages = max(1, (logs_count + page_size - 1) // page_size)
-        return logs_count, total_pages, False
-
-    if page_number > 1 and page_row_count == 0:
-        raise ValueError("Evaluation usage page is out of range.")
+    if not period_sampled:
+        total_pages = max(1, (runs_period + page_size - 1) // page_size)
+        if page_limit_reached:
+            total_pages = page_number
+        return runs_period, total_pages, False
 
     offset = (page_number - 1) * page_size if page_row_count else 0
     known_page_count = offset + page_row_count + int(more_rows_exist)
-    logs_count = max(runs_period if include_summary else 0, known_page_count)
-    count_is_lower_bound = (
-        period_sampled if include_summary else more_rows_exist
-    ) or page_limit_reached
+    logs_count = max(runs_period, known_page_count)
+    count_is_lower_bound = True
     lower_bound_pages = (logs_count + page_size - 1) // page_size
     total_pages = max(
         1,
@@ -2566,6 +2562,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
 
             queryset = self.get_queryset()
+            if query_data.get("source_type") == SOURCE_TYPE_DATASET:
+                queryset = queryset.filter(
+                    filters__source_type=SOURCE_TYPE_DATASET
+                ).exclude(run_type=RunType.CONTINUOUS)
             orm_page = self._eval_task_orm_page(
                 queryset, query_data, include_project_name=False
             )
@@ -3036,7 +3036,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             if include_summary:
                 total_runs, total_runs_is_lower_bound = _bounded_usage_count(base_qs)
                 period_rows, period_sampled = _bounded_period_usage_rows(period_qs)
-            runs_period = len(period_rows)
+                runs_period = len(period_rows)
+            else:
+                runs_period, period_sampled = _bounded_usage_count(period_qs)
 
             # ── Chart data — bucket by period and aggregate ──
             chart_data = []
@@ -3085,7 +3087,11 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
             has_more = more_rows_exist and not page_limit_reached
 
-            if not include_summary and page_number > 1 and not logs_page:
+            if (
+                page_number > 1
+                and not logs_page
+                and (not include_summary or period_sampled)
+            ):
                 return self._gm.bad_request("Evaluation usage page is out of range.")
 
             span_context_by_log = _bounded_usage_span_context(
@@ -3306,7 +3312,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
             logs_count, logs_total_pages, logs_count_is_lower_bound = (
                 _usage_logs_page_metadata(
-                    include_summary=include_summary,
                     runs_period=runs_period,
                     period_sampled=period_sampled,
                     page_number=page_number,
@@ -3327,7 +3332,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "count_is_lower_bound": logs_count_is_lower_bound,
                 "page_limit_reached": page_limit_reached,
             }
-            response = {
+            response: dict[str, Any] = {
                 "eval_task_id": str(eval_task_id),
                 "logs": logs_result,
                 # The selected window is never silently widened to all task

@@ -959,7 +959,7 @@ func TestConditionalRuleStampedWhereApplied(t *testing.T) {
 		rc := models.AcquireRequestContext()
 		rc.Model = tc.model
 		rc.Request = &models.ChatCompletionRequest{Model: tc.model}
-		p, _, err := h.resolveProvider(context.Background(), rc, tc.model)
+		p, _, err := h.resolveProvider(context.Background(), rc, nil, tc.model)
 		if err != nil || p == nil || p.ID() != "openai" {
 			t.Fatalf("%s: provider %v, err %v; want openai", tc.model, p, err)
 		}

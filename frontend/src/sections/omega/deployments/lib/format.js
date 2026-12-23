@@ -14,13 +14,25 @@ const STATUS_LABELS = {
 };
 
 export const STOPPED_LABEL = "Stopped";
+export const PAUSED_LABEL = "Paused";
+// The list does not say whether a paused deployment is on its way down or up.
+export const CHANGING_LABEL = "Updating";
 
-export const statusLabel = (status, { stopped } = {}) =>
-  stopped ? STOPPED_LABEL : STATUS_LABELS[status] || "Unknown";
+export const statusLabel = (status, { stopped, paused } = {}) => {
+  if (stopped) return STOPPED_LABEL;
+  if (paused) return isBusy(status) ? CHANGING_LABEL : PAUSED_LABEL;
+  return STATUS_LABELS[status] || "Unknown";
+};
 
-/** A stopped deployment keeps its status; its record (`stopped`) says so. */
+/**
+ * A stopped or paused deployment keeps its status; its record (`stopped`,
+ * `suspended`) says so.
+ */
 export const deploymentStatusLabel = (deployment) =>
-  statusLabel(deployment?.status, { stopped: deployment?.stopped });
+  statusLabel(deployment?.status, {
+    stopped: deployment?.stopped,
+    paused: deployment?.suspended,
+  });
 
 const HEALTH_LABELS = {
   ok: "Healthy",
@@ -36,6 +48,8 @@ const ACTION_LABELS = {
   deploy: "Deploy",
   rollback: "Rollback",
   token_rotation: "Token rotation",
+  suspend: "Pause",
+  unsuspend: "Start again",
 };
 
 export const actionLabel = (action) => ACTION_LABELS[action] || action;
