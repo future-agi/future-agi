@@ -22,6 +22,7 @@ import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
+import { isBusy } from "./lib/format";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -33,12 +34,14 @@ const STATUS_OPTIONS = [
   { value: "building", label: "Building" },
   { value: "deploying", label: "Deploying" },
   { value: "queued", label: "Queued" },
+  { value: "paused", label: "Paused" },
   { value: "stopped", label: "Stopped" },
   { value: "failed", label: "Failed" },
 ];
 
 function effectiveStatus(deployment) {
   if (deployment.stopped) return "stopped";
+  if (deployment.suspended && !isBusy(deployment.status)) return "paused";
   return deployment.status || "";
 }
 

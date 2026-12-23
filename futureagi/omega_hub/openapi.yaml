@@ -1159,17 +1159,16 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/review/submissions/{submissionId}/files/{path}:
     get:
-      summary: A submission file as plain text
+      summary: A whole submission file (text/plain, or image bytes with CSP default-src 'none')
       tags: *id003
       security:
         - bearerJwt: []
       responses:
         "200":
-          description: OK
+          description: File
           content:
-            application/json:
-              schema:
-                type: object
+            text/plain: {}
+            image/png: {}
         default:
           $ref: "#/components/responses/Error"
       parameters:
