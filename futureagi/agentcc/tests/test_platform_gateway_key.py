@@ -24,6 +24,7 @@ from agentcc.services.platform_key import (
     extract_plain_provider_key,
     get_or_provision_org_platform_key,
     is_gateway_policy_refusal,
+    is_org_rule_refusal,
 )
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 
@@ -261,6 +262,57 @@ def test_is_gateway_policy_refusal_never_maps_org_mismatch_to_guardrail():
         is_gateway_policy_refusal(_err(402, "billing_error", "payment_required"))
         is False
     )
+
+
+def _model_not_permitted(status_code=403, code="model_not_permitted", **error):
+    exc = RuntimeError("gateway error")
+    exc.status_code = status_code
+    # As the OpenAI SDK sets it: the ``error`` object itself.
+    exc.body = {"type": "permission_error", "code": code, **error}
+    return exc
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "org_provider_denied",
+        "data_policy_zdr",
+        "data_policy_collection",
+        "region_not_allowed",
+        "region_unpinnable_on_aggregator",
+        "preview_blocked_in_env",
+    ],
+)
+def test_an_org_rule_is_a_policy_refusal(reason):
+    refused = _model_not_permitted(metadata={"reason": reason})
+    assert is_org_rule_refusal(refused) is True
+    assert is_gateway_policy_refusal(refused) is True
+
+    refused.body = {"error": refused.body}
+    assert is_org_rule_refusal(refused) is True
+
+
+@pytest.mark.parametrize(
+    "err",
+    [
+        _model_not_permitted(metadata={"reason": "key_model_denied"}),
+        _model_not_permitted(metadata={"reason": "key_provider_denied"}),
+        _model_not_permitted(metadata={"reason": ["org_provider_denied"]}),
+        _model_not_permitted(metadata="org_provider_denied"),
+        _model_not_permitted(),
+        _model_not_permitted(code="provider_lock_not_allowed"),
+        _model_not_permitted(
+            code="permission_denied", metadata={"reason": "org_provider_denied"}
+        ),
+        _model_not_permitted(
+            status_code=502, metadata={"reason": "org_provider_denied"}
+        ),
+        RuntimeError("connection reset"),
+    ],
+)
+def test_a_limit_of_the_key_is_not_an_org_rule(err):
+    assert is_org_rule_refusal(err) is False
+    assert is_gateway_policy_refusal(err) is False
 
 
 def test_build_headers_and_extract_plain_key():

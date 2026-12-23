@@ -12,7 +12,9 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+import httpx
 import litellm
+import openai
 import pytest
 
 from agentic_eval.core.llm import llm as llm_module
@@ -64,6 +66,23 @@ def _gateway_raising(error):
     client = MagicMock()
     client.chat.completions.create.side_effect = error
     return client
+
+
+def _gateway_403(reason):
+    """The SDK's error for the gateway's 403 ``model_not_permitted``."""
+    error = {
+        "message": "the model is not permitted",
+        "type": "permission_error",
+        "param": None,
+        "code": "model_not_permitted",
+        "metadata": {"reason": reason},
+    }
+    response = httpx.Response(
+        403, request=httpx.Request("POST", "http://gateway.test/v1/chat/completions")
+    )
+    return openai.PermissionDeniedError(
+        "Error code: 403", response=response, body=error
+    )
 
 
 def _make_llm(*, is_judge=False):
@@ -149,6 +168,32 @@ class TestCallLlmGatewayStep:
             llm.call_llm(PROMPT, provider="openai")
         assert caught.value.status_code == 400
         direct.assert_not_called()
+
+    def test_an_org_rule_is_a_refusal_and_litellm_is_not_tried(self, gateway):
+        gateway.client = _gateway_raising(_gateway_403("org_provider_denied"))
+        llm = _make_llm()
+        with (
+            patch.object(llm, "_requires_managed_transport", return_value=False),
+            patch("agentic_eval.core.llm.llm.litellm.completion") as direct,
+            pytest.raises(ProviderRequestRefusalError) as caught,
+        ):
+            llm.call_llm(PROMPT, provider="openai")
+        assert caught.value.status_code == 403
+        gateway.client.chat.completions.create.assert_called_once()
+        direct.assert_not_called()
+
+    def test_a_limit_of_the_key_falls_back_to_litellm(self, gateway):
+        gateway.client = _gateway_raising(_gateway_403("key_model_denied"))
+        llm = _make_llm()
+        with (
+            patch.object(llm, "_requires_managed_transport", return_value=False),
+            patch(
+                "agentic_eval.core.llm.llm.litellm.completion",
+                return_value=_response("from litellm"),
+            ) as direct,
+        ):
+            assert llm.call_llm(PROMPT, provider="openai") == "from litellm"
+        direct.assert_called_once()
 
     def test_another_gateway_failure_falls_back_to_litellm(self, gateway):
         gateway.client = _gateway_raising(RuntimeError("gateway down"))

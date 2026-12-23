@@ -1008,7 +1008,8 @@ class LLM:
 
         With ``raise_on_transport_failure``, a run whose every attempt failed
         in transport (connection, timeout, gateway 5xx) raises
-        ``GatewayTransportError`` instead of returning None. Any other
+        ``GatewayTransportError`` instead of returning None. A refusal by the
+        organization's provider lock or data policy is raised. Any other
         failure, a missing client and a skipped gateway still return None."""
         if self._managed_route_active():
             # Managed route: the response, or a refusal; never None.
@@ -1055,6 +1056,8 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         last_error: BaseException | None = None
         all_transport = True
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
@@ -1084,6 +1087,8 @@ class LLM:
             try:
                 response = gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
+                if is_org_rule_refusal(gw_err):
+                    raise
                 last_error = gw_err
                 if not _is_gateway_transport_error(gw_err):
                     all_transport = False
@@ -1253,6 +1258,8 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
                 return await direct_metering.dispatch(
@@ -1262,6 +1269,8 @@ class LLM:
                     **kwargs,
                 )
             except Exception as gw_err:
+                if is_org_rule_refusal(gw_err):
+                    raise
                 logger.warning(
                     "async_gateway_attempt_failed",
                     error=gw_err.__class__.__name__
@@ -3254,10 +3263,14 @@ class LLM:
             if managed_transport:
                 raise
         except Exception as e:
+            from agentcc.services.platform_key import is_org_rule_refusal
+
             if vertex_token_exchange_error(e) is None:
                 refusal = extract_provider_refusal(e)
                 if refusal is not None and (
-                    managed_transport or refusal[0] in (400, 422)
+                    managed_transport
+                    or refusal[0] in (400, 422)
+                    or is_org_rule_refusal(e)
                 ):
                     status_code, sanitized_msg = refusal
                     logger.warning(

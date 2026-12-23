@@ -361,9 +361,14 @@ def is_provider_auth_error(exception: BaseException) -> bool:
     whole chain. A missing or unusable saved key is not a provider failure:
     it is skipped, and its wording (repeated by any wrapper) does not count,
     but a provider error elsewhere in the chain still matches by type or
-    status.
+    status. A refusal by the organization's own gateway rule is not one either:
+    the provider never saw the key.
     """
+    from agentcc.services.platform_key import is_org_rule_refusal
+
     chain = list(_iter_exception_chain(exception))
+    if any(is_org_rule_refusal(exc) for exc in chain):
+        return False
     backend_key_errors = [exc for exc in chain if _is_backend_key_error(exc)]
     for exc in chain:
         if exc in backend_key_errors:

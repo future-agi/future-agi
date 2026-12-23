@@ -233,6 +233,27 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### Provider lock and data policy: they hold on evaluations and prompt runs
+
+- This is about the model calls that prompt runs, dataset columns,
+  experiments and evaluations send through the gateway. When the gateway
+  refuses such a call because of the organization's `routing.provider_lock` or
+  `routing.data_policy`, the call now ends there. It is not sent to the
+  provider in another way, and no other model answers.
+- The run or the row ends with an error. A saved provider key is not marked
+  as rejected by such a refusal.
+- A 403 for another reason, such as a limit of the platform's own key, is
+  handled as before.
+
+Proof: `futureagi/agentic_eval/tests/test_org_rule_refusals.py`.
+
+**Who notices:** an organization with a provider lock or a data policy. An
+evaluation or a prompt run with a provider or a model that the rule refuses
+worked before, and now fails. **What to do:** choose a model that the rule
+allows, or change the rule. For `zdr` and `data_collection: deny` on your own
+keys, mark the provider as `zdr_attested`. For `allowed_regions`, set its
+`data_region`.
+
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 
 - `usage-timeseries`, `latency-stats`, `error-breakdown` and
