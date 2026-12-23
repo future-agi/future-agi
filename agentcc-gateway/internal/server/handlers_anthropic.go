@@ -414,7 +414,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		var statusCode int
 		if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 			var callErr error
-			respBody, statusCode, callErr = ap.CountAnthropicTokens(ctx, passThrough.Body(), anthropicHeaders)
+			respBody, statusCode, callErr = ap.CountAnthropicTokens(models.WithRemovedErrorSecretsSink(ctx, rc), passThrough.Body(), anthropicHeaders)
 			if callErr == nil {
 				// The answer is passed through as the provider sent it: the
 				// log records its status and the count (rc has no answer).
@@ -484,7 +484,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
 		}
-		respBody, statusCode, callErr = ap.CreateAnthropicMessage(callCtx, body, headers)
+		respBody, statusCode, callErr = ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, headers)
 		if callErr != nil {
 			hold.Rollback()
 			return callErr

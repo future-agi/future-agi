@@ -408,7 +408,10 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 			return false
 		}
 		if wire == "" || a.Provider == "" {
-			return db.StatedFree(alias, a.Provider, table)
+			if freeKey, ok := db.StatedFreeKey(alias, a.Provider, table); ok {
+				return orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil
+			}
+			return false
 		}
 		if db.StatedNonzero(alias, a.Provider, table) {
 			return false
@@ -420,7 +423,22 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 				return false
 			}
 		}
-		return db.StatedFree(alias, a.Provider, table) || db.StatedFree(wire, a.Provider, wireTable)
+		if freeKey, ok := db.StatedFreeKey(alias, a.Provider, table); ok {
+			if orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil {
+				return true
+			}
+		}
+		var freeKey string
+		var ok bool
+		if wireTable == "azure" || a.Provider == "azure" {
+			freeKey, ok = db.StatedFreeForProvider(wire, a.Provider, wireTable)
+		} else {
+			freeKey, ok = db.StatedFreeKey(wire, a.Provider, wireTable)
+		}
+		if !ok {
+			return false
+		}
+		return orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil
 	}
 	switch rc.EndpointType {
 	case "", "chat", "responses", "messages", "completion", "completions", "anthropic_messages", "genai_generate", "genai_stream":

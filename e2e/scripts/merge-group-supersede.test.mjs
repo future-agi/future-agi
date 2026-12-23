@@ -114,3 +114,13 @@ test("a change to any pinned workflow starts these self-tests", () => {
       assert.ok(paths.includes(`.github/workflows/${name}`), name);
   }
 });
+
+test("a change to any workflow file starts the harness self-tests", () => {
+  const harness = workflows["e2e-harness-selftest.yml"];
+  for (const { paths } of [harness.on.pull_request, harness.on.push]) {
+    assert.ok(
+      paths.includes(".github/workflows/*.yml"),
+      "e2e-harness-selftest.yml must trigger on any .github/workflows/*.yml change",
+    );
+  }
+});

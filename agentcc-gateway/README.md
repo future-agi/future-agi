@@ -756,7 +756,7 @@ names are exact, lowercase matches.
 | `mistral`     | `https://api.mistral.ai`             | `openai`             | `/v1`                     |
 | `together`    | `https://api.together.xyz`           | `openai`             | `/v1`                     |
 | `fireworks`   | `https://api.fireworks.ai/inference` | `openai`             | `/v1`                     |
-| `deepinfra`   | `https://api.deepinfra.com`          | `openai`             | `/v1`                     |
+| `deepinfra`   | `https://api.deepinfra.com`          | `openai`             | `/v1/openai`              |
 | `perplexity`  | `https://api.perplexity.ai`          | `openai`             | `/v1`                     |
 | `cerebras`    | `https://api.cerebras.ai`            | `openai`             | `/v1`                     |
 | `xai`         | `https://api.x.ai`                   | `openai`             | `/v1`                     |
@@ -816,6 +816,8 @@ A cache hit is not charged and has no `x-agentcc-cost` header (it is absent, not
 | Semantic | `weaviate`   | self-hosted vector   |                                                                                                                                 |
 
 Set per gateway: the default TTL and the maximum entries of the exact tier, and the semantic tier's similarity threshold and vector dimensions.
+
+A `memory` backend is limited by entries (`cache.max_entries`, default 10,000) and by memory (`cache.max_size_bytes`), and removes the least recently used replies until both fit. The default is a quarter of the Go memory limit and at least 64 MiB. `docker-compose.yml` and the Helm chart set that limit to 768 MiB, so each cache there keeps up to 192 MiB of replies. Where `GOMEMLIMIT` is not set, the gateway takes 80% of its container's memory at start: 410 MiB of replies for a 2 GiB container. A reply larger than the limit is served but not stored. A negative value turns the limit off. The value is in bytes, and the gateway warns at start about one below 1 MiB. The semantic `memory` backend has its own limit with the same default (`cache.semantic.max_size_bytes`), and the two add up. In a container under 1 GiB with both caches on, set both limits lower than the default. The environment variables `AGENTCC_CACHE_MAX_SIZE_BYTES` and `AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES` override the config file. An organization's own `cache.max_entries` is not applied.
 
 #### Edge caching and edge workers
 
