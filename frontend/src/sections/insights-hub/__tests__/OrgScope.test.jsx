@@ -6,6 +6,7 @@ import { fDateTime } from "src/utils/format-time";
 import OrgScope from "../OrgScope";
 import {
   ORG_FIELDS_FAILED,
+  ORG_FIELDS_READING,
   orgFieldsError,
   orgFieldsStale,
   orgFilterProperties,
@@ -272,6 +273,63 @@ describe("fields from an earlier read", () => {
     await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(false));
     expect(state.panels.at(-1).catalogErrorText).toBeNull();
   });
+
+  // The read a Retry starts takes seconds, and the line and the button stayed
+  // as they were meanwhile: pressed again, it only began anew.
+  it.each([
+    ["still an earlier read's", { stale: true, as_of }, readAt],
+    ["not read at all", null, null],
+  ])(
+    "say they are being read again after Retry, which is gone until then: %s",
+    async (_, again, from) => {
+      state.get.mockReset().mockResolvedValue({
+        data: { status: true, result: { fields: FIELDS, stale: true, as_of } },
+      });
+      render(<Harness onApply={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+      await screen.findByRole("dialog", { name: "Filter all projects" });
+      await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(true));
+      const calls = state.get.mock.calls.length;
+      for (const press of [1, 2]) {
+        let settle;
+        state.get.mockImplementation(
+          () =>
+            new Promise((resolve, reject) => {
+              settle = again
+                ? () =>
+                    resolve({
+                      data: {
+                        status: true,
+                        result: { fields: FIELDS, ...again },
+                      },
+                    })
+                : () => reject({ response: { status: 503 } });
+            }),
+        );
+        state.panels.at(-1).onCatalogRetry();
+        await waitFor(() =>
+          expect(state.panels.at(-1).catalogErrorText).toBe(ORG_FIELDS_READING),
+        );
+        const reading = state.panels.at(-1);
+        expect(reading.catalogError).toBe(true);
+        expect(reading.onCatalogRetry).toBeUndefined();
+        expect(reading.properties).toHaveLength(FIELDS.length);
+        expect(state.get).toHaveBeenCalledTimes(calls + press);
+        settle();
+        // Not read this time either: the line says so again, with Retry.
+        await waitFor(() =>
+          expect(state.panels.at(-1).catalogErrorText).toBe(
+            from
+              ? `The latest values could not load. These were read on ${from}.`
+              : ORG_FIELDS_FAILED,
+          ),
+        );
+        expect(state.panels.at(-1).onCatalogRetry).toEqual(
+          expect.any(Function),
+        );
+      }
+    },
+  );
 
   it("read as current ones only when the server says nothing", () => {
     expect(orgFieldsStale(undefined)).toBeNull();
