@@ -309,6 +309,24 @@ output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
 
+### A budget switched on in the middle of a period counts the earlier spend on large installs
+
+- When an organization's config changes, the gateway reads the spend of that
+  organization only. It read the summary of every organization, and on a large
+  install this took longer than its 5 seconds, so the budget did not count
+  what was spent before.
+- A slow answer is used, and a read that fails is tried again until it
+  succeeds. Until then, calls are not refused for spend that the gateway did
+  not record itself.
+
+Proof: `TestOrgReseedAsksForTheChangedOrgOnly`, `TestOrgReseedUsesASlowAnswer`,
+`TestOrgReseedRetriesOnlyThePeriodThatFailed`,
+`TestOrgReseedRefusedReadIsRetriedSlowlyAndLoggedOnce`,
+`TestOrgReseedFallsBackOnceForAControlPlaneWithoutOrgID`.
+
+**Who notices:** an organization that sets a budget below what it already spent
+this period: its calls are now refused within seconds. **What to do:** nothing.
+
 ### Model Hub provider and BYOK keys are encrypted at rest by default
 
 New and edited Model Hub provider keys, BYOK JSON credentials, dataset secrets

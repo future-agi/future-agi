@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -14,6 +16,10 @@ import (
 // that changes many orgs at once does not ask for all of them together.
 const orgReseedReads = 4
 
+// orgReseedRefusedRetry is the wait after a read the control plane refused
+// (refusedForGood).
+const orgReseedRefusedRetry = 5 * time.Minute
+
 // orgReseeder reads an org's recorded spend again after its config changed, so
 // a budget set in the middle of a period counts what the org spent before it.
 //
@@ -21,8 +27,9 @@ const orgReseedReads = 4
 // holds no call: until the spend is read, a budget is checked against what the
 // gateway itself has counted, and a failed read leaves those counters as they
 // are. Like the start-up seed it keeps trying, on the same schedule and under
-// the same read bounds, until every budget period of the org is read or the
-// gateway shuts down.
+// the same read bounds, until every budget period of the org is read, the org
+// has no budget left or the gateway shuts down. Only a read the control plane
+// refused waits longer (orgReseedRefusedRetry).
 type orgReseeder struct {
 	ctx    context.Context
 	url    string
@@ -61,18 +68,21 @@ func (r *orgReseeder) orgChanged(orgID string) {
 }
 
 func (r *orgReseeder) run(orgID string, changed chan struct{}) {
-	for r.seed(orgID, changed) || !r.finish(orgID, changed) {
+	logged := map[string]string{}
+	for r.seed(orgID, changed, logged) || !r.finish(orgID, changed) {
 	}
 }
 
 // seed reads and seeds each budget period of the org, and tries the periods
 // that failed again until none is left. It reports true when the config
-// changed before that: the org then needs a new pass.
-func (r *orgReseeder) seed(orgID string, changed <-chan struct{}) bool {
+// changed before that: the org then needs a new pass. logged is the last
+// failure logged for each period, so a failure is logged when it starts or
+// becomes another one, not on each try.
+func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[string]string) bool {
 	done := map[string]bool{}
 	backoff := seedFirstBackoff
-	for attempt := 1; ; attempt++ {
-		failed := false
+	for {
+		failed, refused := false, true
 		r.plugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
 			if done[period] {
 				return nil
@@ -80,20 +90,28 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}) bool {
 			summary, err := r.read(orgID, period)
 			if err != nil {
 				failed = true
-				// The first failure, then about every five minutes.
-				if attempt%10 == 1 && r.ctx.Err() == nil {
+				refused = refused && refusedForGood(err)
+				_, status := seedErrorClass(err)
+				reason := seedFailureReason(err)
+				if state := fmt.Sprint(reason, status); logged[period] != state && r.ctx.Err() == nil {
+					logged[period] = state
 					slog.Warn("org budget reseed failed; retrying; until then its budgets count only the spend the gateway recorded itself",
-						"org_id", orgID, "period", period, "attempt", attempt, "reason", seedFailureReason(err))
+						"org_id", orgID, "period", period, "reason", reason, "status", status)
 				}
 				return nil
 			}
 			done[period] = true
+			delete(logged, period)
 			return summary
 		})
 		if !failed {
 			return false
 		}
-		wait := time.NewTimer(backoff)
+		pause := backoff
+		if refused {
+			pause = orgReseedRefusedRetry
+		}
+		wait := time.NewTimer(pause)
 		select {
 		case <-wait.C:
 		case <-changed:
@@ -105,6 +123,13 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}) bool {
 		}
 		backoff = nextSeedBackoff(backoff)
 	}
+}
+
+// refusedForGood reports a 4xx answer that the same request will get again:
+// the token, the path or the query is wrong. A timeout or a rate limit is not.
+func refusedForGood(err error) bool {
+	_, status := seedErrorClass(err)
+	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
 }
 
 func (r *orgReseeder) read(orgID, period string) (*tenant.SpendSummary, error) {

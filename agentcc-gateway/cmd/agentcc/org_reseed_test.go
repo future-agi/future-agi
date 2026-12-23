@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -240,4 +241,93 @@ func TestOrgReseedBoundsItsReadsAndStopsAtShutdown(t *testing.T) {
 	}
 	shutdown()
 	waitFor(t, "every run to end at shutdown", 2*time.Second, g.idle)
+}
+
+func TestOrgReseedStopsWhenTheOrgHasNoBudgetLeft(t *testing.T) {
+	budgetsOff := func(g *reseedGateway) {
+		g.tenants.Set(reseedOrg, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: false, OrgLimit: 5}})
+	}
+	for name, change := range map[string]func(*reseedGateway){
+		"config removed": func(g *reseedGateway) { g.tenants.Delete(reseedOrg); g.reseeder.orgChanged(reseedOrg) },
+		"budgets off":    func(g *reseedGateway) { budgetsOff(g); g.reseeder.orgChanged(reseedOrg) },
+		"no notice":      budgetsOff,
+	} {
+		t.Run(name, func(t *testing.T) {
+			plane := newReseedPlane(t, func(w http.ResponseWriter, _ url.Values) bool {
+				http.Error(w, "down", http.StatusServiceUnavailable)
+				return true
+			})
+			g := newReseedGateway(t, plane)
+			g.setBudget("monthly")
+			waitFor(t, "the failed read", 2*time.Second, func() bool { return len(plane.asked()) == 1 })
+			change(g)
+			waitFor(t, "the end of the retries", 4*time.Second, g.idle)
+			wantAsked(t, plane, "monthly org")
+		})
+	}
+}
+
+// A control plane that refuses the request is asked again slowly, and any
+// failure is logged once for as long as it stays the same.
+func TestOrgReseedRefusedReadIsRetriedSlowlyAndLoggedOnce(t *testing.T) {
+	logs := &msgCapture{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(logs))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	planes := map[int]*reseedPlane{}
+	gateways := map[int]*reseedGateway{}
+	for _, status := range []int{401, 403, 404, 429, 503} {
+		planes[status] = newReseedPlane(t, func(w http.ResponseWriter, _ url.Values) bool {
+			http.Error(w, "no", status)
+			return true
+		})
+		gateways[status] = newReseedGateway(t, planes[status])
+		gateways[status].setBudget("monthly")
+	}
+	for _, status := range []int{429, 503} {
+		waitFor(t, "the second read after the first wait", 5*time.Second, func() bool { return len(planes[status].asked()) >= 2 })
+	}
+	time.Sleep(200 * time.Millisecond)
+	for _, status := range []int{401, 403, 404} {
+		if n := len(planes[status].asked()); n != 1 {
+			t.Errorf("%d reads after a %d, want 1 until the long wait ends", n, status)
+		}
+		// A config change does not wait for it, and logs no second line.
+		gateways[status].setBudget("monthly")
+		waitFor(t, "the read after a config change", 2*time.Second, func() bool { return len(planes[status].asked()) == 2 })
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := logs.count("WARN org budget reseed failed"); n != 5 {
+		t.Errorf("%d warnings for 5 organizations that each failed twice the same way, want 5", n)
+	}
+}
+
+// The recorded spend is a floor: it neither lowers what the gateway counted
+// during the read nor is added to it.
+func TestOrgReseedLateAnswerIsAFloor(t *testing.T) {
+	for _, tc := range []struct{ counted, remaining string }{{"9", "11.00"}, {"2", "13.00"}} {
+		t.Run(tc.counted, func(t *testing.T) {
+			release := make(chan struct{})
+			var open sync.Once
+			plane := newReseedPlane(t, func(http.ResponseWriter, url.Values) bool { <-release; return false })
+			t.Cleanup(func() { open.Do(func() { close(release) }) })
+			g := newReseedGateway(t, plane)
+			g.tenants.Set(reseedOrg, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, OrgLimit: 20, HardLimit: true}})
+			g.reseeder.orgChanged(reseedOrg)
+			waitFor(t, "the read", 2*time.Second, func() bool { return len(plane.asked()) == 1 })
+			call := failClosedRequest(reseedOrg)
+			call.Metadata["cost"] = tc.counted
+			g.plugin.ProcessResponse(context.Background(), call)
+			open.Do(func() { close(release) })
+			waitFor(t, "the end of the run", 2*time.Second, g.idle)
+			after := failClosedRequest(reseedOrg)
+			if err := g.plugin.ProcessRequest(context.Background(), after).Error; err != nil {
+				t.Fatalf("a call within the budget: %d %s", err.Status, err.Code)
+			}
+			if got := after.Metadata["org_budget_remaining"]; got != tc.remaining {
+				t.Fatalf("%s USD left of 20 after 7 recorded and %s counted during the read, want %s", got, tc.counted, tc.remaining)
+			}
+		})
+	}
 }
