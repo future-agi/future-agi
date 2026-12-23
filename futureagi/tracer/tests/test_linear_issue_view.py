@@ -21,6 +21,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import redis.exceptions
+from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -51,6 +53,7 @@ from tracer.views.feed.linear_issue_view import (
     _build_issue_description,
     _cluster_url,
     _linear_connection_for_request,
+    _link_claim_key,
 )
 
 # ---------------------------------------------------------------------------
@@ -858,3 +861,251 @@ def test_rca_comment_returns_false_on_lookup_db_error_and_restores_context(
         assert get_current_workspace() == sibling
     finally:
         clear_workspace_context()
+
+
+@pytest.mark.django_db
+def test_concurrent_create_while_claim_held_returns_409_without_calling_linear(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, "lin-claim-held")
+    cluster = _feed_cluster(organization, workspace, "E-CLAIM-HELD")
+    claim_key = _link_claim_key(cluster.pk)
+    cache.set(claim_key, "other-caller-token", timeout=45)
+    try:
+        resp, http_post = _create_issue(user, organization, workspace, cluster)
+        assert resp.status_code == 409
+        assert http_post.call_count == 0
+    finally:
+        cache.delete(claim_key)
+
+
+@pytest.mark.django_db
+def test_link_written_during_linear_call_is_kept_and_reported_as_already_linked(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, "lin-race-winner")
+    cluster = _feed_cluster(organization, workspace, "E-RACE-WINNER")
+    claim_key = _link_claim_key(cluster.pk)
+    winner_url = "https://linear.app/test/issue/ENG-1"
+    winner_id = "ENG-1"
+
+    def _simulate_concurrent_link(*args, **kwargs):
+        TraceErrorGroup.objects.filter(pk=cluster.pk).update(
+            external_issue_url=winner_url,
+            external_issue_id=winner_id,
+        )
+        return _linear_http_response(*args, **kwargs)
+
+    try:
+        with (
+            patch(
+                "tracer.views.feed.linear_issue_view.logger.error"
+            ) as mock_log_error,
+            patch(
+                "integrations.services.linear_service.requests.post",
+                side_effect=_simulate_concurrent_link,
+            ),
+        ):
+            request = APIRequestFactory().post(
+                f"/tracer/feed/issues/{cluster.cluster_id}/create-linear-issue/",
+                {"team_id": "team-local-test"},
+                format="json",
+            )
+            force_authenticate(request, user=user)
+            request.organization = organization
+            request.workspace = workspace
+            clear_workspace_context()
+            set_workspace_context(
+                workspace=workspace, organization=organization, user=user
+            )
+            try:
+                with patch(
+                    "tracer.views.feed.linear_issue_view.CredentialManager.decrypt",
+                    side_effect=_decrypt_stub,
+                ):
+                    resp = CreateLinearIssueView.as_view()(
+                        request, cluster_id=cluster.cluster_id
+                    )
+            finally:
+                clear_workspace_context()
+
+        assert resp.status_code == 200
+        assert resp.data["result"]["already_linked"] is True
+        assert resp.data["result"]["issue_url"] == winner_url
+        assert resp.data["result"]["issue_id"] == winner_id
+        cluster.refresh_from_db()
+        assert cluster.external_issue_url == winner_url
+        assert cluster.external_issue_id == winner_id
+        assert mock_log_error.called
+        assert mock_log_error.call_args.args[0] == "linear_issue_link_conflict"
+        assert "orphan_issue_id" in mock_log_error.call_args.kwargs
+        assert "orphan_issue_url" in mock_log_error.call_args.kwargs
+    finally:
+        cache.delete(claim_key)
+
+
+@pytest.mark.django_db
+def test_claim_held_during_linear_call_and_released_after_failure(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, "lin-claim-fail")
+    cluster = _feed_cluster(organization, workspace, "E-CLAIM-FAIL")
+    claim_key = _link_claim_key(cluster.pk)
+    observed = []
+
+    def _fail_in_linear(*args, **kwargs):
+        observed.append(cache.get(claim_key))
+        raise RuntimeError("linear down")
+
+    try:
+        request = APIRequestFactory().post(
+            f"/tracer/feed/issues/{cluster.cluster_id}/create-linear-issue/",
+            {"team_id": "team-local-test"},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        request.organization = organization
+        request.workspace = workspace
+        clear_workspace_context()
+        set_workspace_context(workspace=workspace, organization=organization, user=user)
+        try:
+            with (
+                patch(
+                    "tracer.views.feed.linear_issue_view.CredentialManager.decrypt",
+                    side_effect=_decrypt_stub,
+                ),
+                patch(
+                    "integrations.services.linear_service.requests.post",
+                    side_effect=_fail_in_linear,
+                ),
+            ):
+                resp = CreateLinearIssueView.as_view()(
+                    request, cluster_id=cluster.cluster_id
+                )
+        finally:
+            clear_workspace_context()
+
+        assert resp.status_code == 400
+        assert len(observed) == 1
+        assert observed[0] is not None
+        assert cache.get(claim_key) is None
+    finally:
+        cache.delete(claim_key)
+
+
+@pytest.mark.django_db
+def test_release_keeps_a_claim_taken_by_another_caller(user, organization, workspace):
+    _linear_connection(organization, workspace, user, "lin-claim-steal")
+    cluster = _feed_cluster(organization, workspace, "E-CLAIM-STEAL")
+    claim_key = _link_claim_key(cluster.pk)
+
+    def _replace_claim(*args, **kwargs):
+        cache.set(claim_key, "second-caller-token", timeout=45)
+        return _linear_http_response(*args, **kwargs)
+
+    try:
+        request = APIRequestFactory().post(
+            f"/tracer/feed/issues/{cluster.cluster_id}/create-linear-issue/",
+            {"team_id": "team-local-test"},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+        request.organization = organization
+        request.workspace = workspace
+        clear_workspace_context()
+        set_workspace_context(workspace=workspace, organization=organization, user=user)
+        try:
+            with (
+                patch(
+                    "tracer.views.feed.linear_issue_view.CredentialManager.decrypt",
+                    side_effect=_decrypt_stub,
+                ),
+                patch(
+                    "integrations.services.linear_service.requests.post",
+                    side_effect=_replace_claim,
+                ),
+            ):
+                resp = CreateLinearIssueView.as_view()(
+                    request, cluster_id=cluster.cluster_id
+                )
+        finally:
+            clear_workspace_context()
+
+        assert resp.status_code == 200
+        assert cache.get(claim_key) == "second-caller-token"
+    finally:
+        cache.delete(claim_key)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "exc_cls",
+    [redis.exceptions.ConnectionError, redis.exceptions.TimeoutError],
+)
+def test_claim_cache_unavailable_returns_503_without_calling_linear(
+    user, organization, workspace, exc_cls
+):
+    _linear_connection(organization, workspace, user, "lin-cache-err")
+    cluster = _feed_cluster(organization, workspace, "E-CACHE-ERR")
+    claim_key = _link_claim_key(cluster.pk)
+    try:
+        with patch(
+            "tracer.views.feed.linear_issue_view.cache.add",
+            side_effect=exc_cls("redis down"),
+        ):
+            resp, http_post = _create_issue(user, organization, workspace, cluster)
+        assert resp.status_code == 503
+        assert http_post.call_count == 0
+    finally:
+        cache.delete(claim_key)
+
+
+@pytest.mark.django_db
+def test_release_cache_error_keeps_success_response(user, organization, workspace):
+    _linear_connection(organization, workspace, user, "lin-rel-err")
+    cluster = _feed_cluster(organization, workspace, "E-REL-ERR")
+    claim_key = _link_claim_key(cluster.pk)
+    try:
+        with patch(
+            "tracer.views.feed.linear_issue_view.cache.get",
+            side_effect=redis.exceptions.ConnectionError("redis down"),
+        ):
+            resp, _ = _create_issue(user, organization, workspace, cluster)
+        assert resp.status_code == 200
+        cluster.refresh_from_db()
+        assert cluster.external_issue_url
+    finally:
+        cache.delete(claim_key)
+
+
+@pytest.mark.django_db
+def test_already_linked_after_claim_returns_existing_link(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, "lin-post-claim")
+    cluster = _feed_cluster(organization, workspace, "E-POST-CLAIM")
+    claim_key = _link_claim_key(cluster.pk)
+    existing_url = "https://linear.app/test/issue/ENG-99"
+    existing_id = "ENG-99"
+    real_add = cache.add
+
+    def _link_then_claim(key, value, timeout=None):
+        TraceErrorGroup.objects.filter(pk=cluster.pk).update(
+            external_issue_url=existing_url,
+            external_issue_id=existing_id,
+        )
+        return real_add(key, value, timeout=timeout)
+
+    try:
+        with patch(
+            "tracer.views.feed.linear_issue_view.cache.add",
+            side_effect=_link_then_claim,
+        ):
+            resp, http_post = _create_issue(user, organization, workspace, cluster)
+        assert resp.status_code == 200
+        assert resp.data["result"]["already_linked"] is True
+        assert resp.data["result"]["issue_url"] == existing_url
+        assert resp.data["result"]["issue_id"] == existing_id
+        assert http_post.call_count == 0
+    finally:
+        cache.delete(claim_key)
