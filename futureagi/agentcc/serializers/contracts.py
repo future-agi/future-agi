@@ -861,6 +861,33 @@ class OrgConfigBulkItemSerializer(serializers.Serializer):
     model_map = serializers.JSONField()
 
 
+ORG_CONFIG_BULK_MAX_PAGE_SIZE = 500
+
+
+class OrgConfigBulkQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=ORG_CONFIG_BULK_MAX_PAGE_SIZE,
+        help_text="Most orgs to return in one page. Without it, every org is "
+        "returned in one answer.",
+    )
+    after_id = serializers.UUIDField(
+        required=False,
+        help_text="Return the orgs after this org id: the next_after_id of the "
+        "page before. Needs limit.",
+    )
+
+    def validate(self, attrs):
+        # Without limit the answer is the full list, which a gateway reads as
+        # every org there is, so it must not start in the middle.
+        if "after_id" in attrs and "limit" not in attrs:
+            raise serializers.ValidationError(
+                {"limit": "limit is required with after_id."}
+            )
+        return attrs
+
+
 class OrgConfigBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = serializers.DictField(child=OrgConfigBulkItemSerializer())
@@ -868,6 +895,11 @@ class OrgConfigBulkResponseSerializer(serializers.Serializer):
         child=serializers.CharField(),
         help_text="Orgs with an active config that could not be built. The "
         "gateway keeps their last good config instead of dropping them.",
+    )
+    next_after_id = serializers.UUIDField(
+        required=False,
+        help_text="The after_id of the next page. Sent only with limit, while "
+        "more orgs remain.",
     )
 
 

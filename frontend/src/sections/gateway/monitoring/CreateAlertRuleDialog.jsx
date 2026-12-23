@@ -28,6 +28,7 @@ import {
 import { reportAlertingSaved } from "./alertingModel";
 import NotificationFilters from "../notification-filters/NotificationFilters";
 import { cleanFilters, hasFilters } from "../notification-filters/filterModel";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const CONDITIONS = [">", ">=", "<", "<=", "=="];
 const DUPLICATE_NAME_MESSAGE =
@@ -215,7 +216,7 @@ const CreateAlertRuleDialog = ({
       open={open}
       onClose={handleClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>{rule ? "Edit alert rule" : "Create alert rule"}</DialogTitle>
