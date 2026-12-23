@@ -117,9 +117,81 @@ func estimateStringTokens(s string) int {
 	// Char-based: ~1 token per 4 characters.
 	wordEst := (words * 13) / 10 // 1.3x
 	charEst := (chars + 3) / 4   // ceil(chars/4)
+	denseEst := denseTokenEstimate(s)
 
-	if wordEst > charEst {
-		return wordEst
+	best := charEst
+	if wordEst > best {
+		best = wordEst
 	}
-	return charEst
+	if denseEst > best {
+		best = denseEst
+	}
+	return best
+}
+
+// denseTokenEstimate returns a conservative token estimate for dense text
+// (JSON with numbers, hex strings, base64, non-ASCII/CJK) that BPE tokenizers
+// split into more tokens than the ~4 chars/token English average. Ordinary
+// English prose stays at or below the standard word and char estimates.
+func denseTokenEstimate(s string) int {
+	// Accumulate in twentieths of a token (20 = 1 token) so normal ASCII
+	// letters and whitespace stay at 5/20 (0.25 tokens/char = chars/4).
+	total := 0
+	for i := 0; i < len(s); {
+		if isASCIIWhitespace(s[i]) {
+			total += 5
+			i++
+			continue
+		}
+		start := i
+		hasLetter := false
+		hasDigit := false
+		hasMidUpper := false
+		nonASCII := 0
+		punct := 0
+		digits := 0
+		for i < len(s) && !isASCIIWhitespace(s[i]) {
+			b := s[i]
+			switch {
+			case b >= 0x80:
+				nonASCII++
+			case b >= '0' && b <= '9':
+				hasDigit = true
+				digits++
+			case b >= 'a' && b <= 'z':
+				hasLetter = true
+			case b >= 'A' && b <= 'Z':
+				hasLetter = true
+				if i > start {
+					hasMidUpper = true
+				}
+			default:
+				punct++
+			}
+			i++
+		}
+		tokLen := i - start
+		switch {
+		case tokLen >= 16 && nonASCII == 0 && (hasDigit || punct > 0 || hasMidUpper):
+			// Long unbroken non-prose ASCII tokens (base64, hashes, minified JSON)
+			// split at ~1.4-1.5 chars/token in BPE (~14/20 = 0.70 tokens/char).
+			total += tokLen * 14
+		case tokLen >= 4 && hasLetter && hasDigit && nonASCII == 0:
+			// Mixed alphanumeric tokens (random hex words, IDs) split at
+			// ~1.4-1.7 chars/token (~14/20 = 0.70 tokens/char).
+			total += tokLen * 14
+		default:
+			// Per-byte weights:
+			// - non-ASCII bytes (e.g. 3-byte CJK): 10/20 = 0.50 tokens/byte
+			// - digits and ASCII punctuation: 12/20 = 0.60 tokens/char
+			// - ASCII letters: 5/20 = 0.25 tokens/char
+			letters := tokLen - nonASCII - digits - punct
+			total += nonASCII*10 + (digits+punct)*12 + letters*5
+		}
+	}
+	return (total + 19) / 20
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
 }

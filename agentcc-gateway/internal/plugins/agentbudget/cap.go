@@ -239,6 +239,10 @@ func (p *Plugin) fit(rc *models.RequestContext, st *runState, e *estimate) *mode
 		return ErrCallCapUnenforceable(st.scope, modelOf(rc))
 	}
 	if e.micros <= st.capMicros {
+		if !hasExplicitOutputCap(rc.Request) &&
+			e.card.Inclusive == nil && e.card.Completion > 0 && e.maxOut > 0 {
+			setMaxTokens(rc.Request, e.maxOut)
+		}
 		return nil
 	}
 	if out, micros, ok := clampOutput(rc.Request, e, st.capMicros); ok {
@@ -290,4 +294,14 @@ func setMaxTokens(req *models.ChatCompletionRequest, n int) {
 		}
 	}
 	req.MaxTokens = &v
+}
+
+// hasExplicitOutputCap reports whether the request already carries a positive
+// max_tokens or max_completion_tokens limit.
+func hasExplicitOutputCap(req *models.ChatCompletionRequest) bool {
+	if req == nil {
+		return false
+	}
+	return (req.MaxTokens != nil && *req.MaxTokens > 0) ||
+		(req.MaxCompletionTokens != nil && *req.MaxCompletionTokens > 0)
 }

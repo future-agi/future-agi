@@ -143,3 +143,53 @@ func TestCallCapUnpricedUnderCap(t *testing.T) {
 		})
 	}
 }
+
+// Under a cost cap or run budget on a token-priced card, a call that omits
+// max_tokens gets max_tokens set to the assumed output cap so the upstream
+// provider cannot generate past the held output. Uncapped calls and
+// request-fee-only cards leave max_tokens untouched.
+func TestCallCapSetsMaxTokensWhenOmitted(t *testing.T) {
+	perCall := 0.10
+	for _, c := range []struct {
+		name      string
+		card      models.PriceCard
+		maxCost   *float64
+		budget    float64
+		maxTokens int
+		wantMax   int
+	}{
+		{name: "per-call cap sets default max_tokens when omitted", card: cardTokens, maxCost: &perCall, budget: -1, wantMax: 4096},
+		{name: "run budget sets default max_tokens when omitted", card: cardTokens, budget: 0.10, wantMax: 4096},
+		{name: "uncapped leaves max_tokens nil", card: cardTokens, budget: -1, wantMax: 0},
+		{name: "request-fee-only card leaves max_tokens nil", card: cardFee10k, maxCost: &perCall, budget: -1, wantMax: 0},
+		{name: "explicit max_tokens within cap preserved", card: cardTokens, maxCost: &perCall, budget: -1, maxTokens: 1000, wantMax: 1000},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := testPlugin(nil, c.card, nil)
+			rc := call(t, c.maxTokens)
+			if c.budget >= 0 {
+				inRun(rc, "run-"+t.Name(), c.budget)
+			}
+			rc.Agent.MaxCostUSD = c.maxCost
+			if apiErr := admit(p, rc, nil); apiErr != nil {
+				t.Fatalf("admit refused: %v", apiErr)
+			}
+			if header(rc, HeaderMaxTokensClamped) != "" {
+				t.Fatalf("unexpected clamped header %q", header(rc, HeaderMaxTokensClamped))
+			}
+			if c.wantMax == 0 {
+				if rc.Request.MaxTokens != nil {
+					t.Fatalf("max_tokens = %d, want nil", *rc.Request.MaxTokens)
+				}
+				return
+			}
+			if rc.Request.MaxTokens == nil || *rc.Request.MaxTokens != c.wantMax {
+				var got any
+				if rc.Request.MaxTokens != nil {
+					got = *rc.Request.MaxTokens
+				}
+				t.Fatalf("max_tokens = %v, want %d", got, c.wantMax)
+			}
+		})
+	}
+}
