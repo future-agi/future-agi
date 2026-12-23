@@ -335,6 +335,7 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
                 mode=data["mode"],
                 labels=data["labels"],
                 scope_filters=bind_request_my_annotations_principal(request, scope),
+                agent_description=config.agent_description if config else "",
                 redact_pii=bool(config and config.redact_pii),
                 sample_size=data["sample_size"],
                 spend=spend,
