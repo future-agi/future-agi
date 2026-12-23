@@ -357,6 +357,19 @@ describe("live conversation map", () => {
     ).toBeInTheDocument();
   });
 
+  it("rings a topic page's own failing part, never a nearby topic's", () => {
+    view({ size: "topic", topicId: "Refunds" });
+    expect(screen.getByText("Failing")).toBeInTheDocument();
+    cleanup();
+    const clusters = payload.clusters.map((c) =>
+      c.id === "Promo code" ? { ...c, neighbors: ["Refunds"] } : c,
+    );
+    const nearby = semanticCloud({ ...payload, clusters }, 7);
+    view({ size: "topic", topicId: "Promo code", model: nearby });
+    expect(screen.getByText("Nearby")).toBeInTheDocument();
+    expect(screen.queryByText("Failing")).toBeNull();
+  });
+
   it("says when a topic still sorting has no map yet", () => {
     reads.map = { meta: { state: "ok" }, clusters: [], points: [] };
     const page = (sorting) => (
