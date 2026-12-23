@@ -36,7 +36,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from tracer.services.topics import pg_memory
+from tracer.services.topics import freshness, pg_memory
 from tracer.utils.skill_files_read import (
     CONTAINER_KEYS,
     PREFIX,
@@ -525,9 +525,7 @@ def _counted_value_fn(measure: _Measure):
 def _degraded(reason: str) -> None:
     """An answer read past a part it could not read: a shared copy of it
     (``analytics.shared_read``) is kept only briefly."""
-    from tracer.services.topics import analytics
-
-    analytics.mark_degraded(reason)
+    freshness.mark_degraded(reason)
 
 
 # ── Eligibility (F131) ──────────────────────────────────────────────────────
@@ -2041,6 +2039,8 @@ def _suggest(
     run,
     topic_ids,
     exclude: set,
+    beside=(),
+    found: list | None = None,
 ) -> list[dict]:
     if measure.fallback:
         # The thumbs-down rate, or an id nothing reads: none is suggested.
@@ -2070,6 +2070,8 @@ def _suggest(
             unit_ids=unit_ids,
             topic_ids=topic_ids,
             exclude=exclude,
+            beside=beside,
+            found=found,
         )
     if not units:
         return []
@@ -2262,6 +2264,7 @@ def _kept_coverage(
     key = f"{KEYS_PREFIX}:{digest}"
     kept = None if fresh else cache.get(key)
     if isinstance(kept, tuple) and len(kept) == 4:
+        freshness.note_within(KEYS_KEPT_S)
         return kept
     found = _key_coverage(
         project,
@@ -2325,12 +2328,24 @@ def attribute_keys_read(
 
 
 def _suggest_live(
-    project, *, lens, measure: _Measure, window, unit_ids, topic_ids, exclude: set
+    project,
+    *,
+    lens,
+    measure: _Measure,
+    window,
+    unit_ids,
+    topic_ids,
+    exclude: set,
+    beside=(),
+    found: list | None = None,
 ) -> list[dict]:
     """Suggested on live Topics: the keys the scope's newest units hold, each
     scored on every unit a split of it reads (SPLIT_MAX_UNITS), so a
     suggestion's gap is the one Split view shows. Counted in the database:
-    the keys in one grouped read, then every key's values in another."""
+    the keys in one grouped read, then every key's values in another.
+    ``found`` takes that second read's units, with the values of ``beside``
+    (properties the caller may split by next) that the newest units hold,
+    for ``read_batch(known=...)``."""
     unit = _config_unit(project)
     coverage, observed, distinct, _ = _kept_coverage(
         project,
@@ -2351,6 +2366,12 @@ def _suggest_live(
     if not keys:
         return []
     reads = [_Read("attrs", (key,), "last_root_span") for key, *_ in keys]
+    read_ids = {_read_id(read) for read in reads}
+    more = [
+        read
+        for read in (_read_spec(prop) for prop in beside if eligible(prop)[0])
+        if _read_id(read) not in read_ids and any(coverage[key] for key in read.keys)
+    ]
     grouped = _grouped_live(
         project,
         lens=lens,
@@ -2358,12 +2379,14 @@ def _suggest_live(
         window=window,
         unit_ids=unit_ids,
         topic_ids=topic_ids,
-        reads=reads,
+        reads=reads + more,
         measure=measure,
         limit=SPLIT_MAX_UNITS,
     )
     if grouped is None:
         return []
+    if found is not None:
+        found.append(grouped)
     value_of = _counted_value_fn(measure)
     scored = []
     topic_ids_seen: set = set()
@@ -2390,11 +2413,13 @@ def suggest(
     source: str,
     run_id,
     topic_id,
+    beside=(),
+    found: list | None = None,
 ) -> list[dict]:
     """The properties whose values explain the biggest gaps on the measure,
     best first (≤3; E15 items). Deterministic; no model. On live Topics each
     gap is read on the units a split of the property reads, so it is the gap
-    Split view shows."""
+    Split view shows; ``beside`` and ``found``: ``_suggest_live``."""
     run = _run(project, run_id) if source == BRIDGE else None
     return _suggest(
         project,
@@ -2406,6 +2431,8 @@ def suggest(
         run=run,
         topic_ids=[str(topic_id)] if topic_id else None,
         exclude=set(),
+        beside=beside,
+        found=found,
     )
 
 
@@ -2713,10 +2740,13 @@ def read_batch(
     window,
     unit_ids,
     topic_ids,
+    known: _Grouped | None = None,
 ) -> Batch:
     """The units ``split`` reads for a live scope, read once with the values
     of every property in ``props`` that can split: one pass over the
-    assignments and facts instead of one per property."""
+    assignments and facts instead of one per property. ``known`` holds the
+    same scope's units on the same measure with some properties' values
+    read already (``suggest``'s ``found``): only the others are read."""
     from django.db.models.fields.json import KeyTransform
 
     from tracer.services.topics import store
@@ -2736,6 +2766,8 @@ def read_batch(
     # Counted by topic, value and reading in the database, as ``split``
     # counts them.
     if _group_plan(measure) is not None:
+        held = known.by_read if known is not None else {}
+        unread = [read for read in reads if _read_id(read) not in held]
         grouped = (
             _grouped_live(
                 project,
@@ -2744,20 +2776,26 @@ def read_batch(
                 window=window,
                 unit_ids=unit_ids,
                 topic_ids=topic_ids,
-                reads=reads,
+                reads=unread,
                 measure=measure,
                 limit=SPLIT_MAX_UNITS,
             )
-            if reads
+            if unread
             else None
         )
+        parts = [part for part in (known, grouped) if part is not None]
+        by_read = {key: rows for part in parts for key, rows in part.by_read.items()}
         return Batch(
             project=project,
             unit=unit,
             window=window,
             measure=measure,
-            truncated=grouped.truncated if grouped is not None else False,
-            grouped=grouped.by_read if grouped is not None else {},
+            truncated=any(part.truncated for part in parts),
+            grouped={
+                _read_id(read): by_read[_read_id(read)]
+                for read in reads
+                if _read_id(read) in by_read
+            },
         )
 
     def exprs(prefix: str) -> dict:

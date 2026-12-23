@@ -51,6 +51,7 @@ from django.db.models.functions import Cast
 from django.db.models.lookups import Exact
 from django.utils import timezone
 
+from tracer.services.topics import freshness
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -700,8 +701,10 @@ def one_votes_measure(read: _Read) -> _Read:
     one attribute found for the whole window (``analytics.window_votes``),
     whichever topic, subtopic, side of a release or window before it a rate
     is over. Each would otherwise look for its own, and where few sessions
-    vote that is a pass over up to VOTES_MAX_UNITS facts. The read takes the
-    project first, and ``window`` and ``measure_id`` by name."""
+    vote that is a pass over up to VOTES_MAX_UNITS facts. Every copy a rate
+    is kept in is as old as the attribute it reads (``freshness``), though
+    only the first of them looked for it. The read takes the project first,
+    and ``window`` and ``measure_id`` by name."""
 
     @functools.wraps(read)
     def reading(project, *args, window, measure_id, **kwargs):
@@ -712,9 +715,19 @@ def one_votes_measure(read: _Read) -> _Read:
             return body()
         from tracer.services.topics import analytics
 
-        token = _shared_votes.set(
-            functools.cache(lambda: analytics.window_votes(project, window))
-        )
+        @functools.cache
+        def found() -> dict:
+            with freshness.building() as made_of:
+                votes = analytics.window_votes(project, window)
+            entry: dict = made_of.entry(value=votes)
+            return entry
+
+        def shared() -> str | None:
+            votes = found()
+            freshness.note_kept(votes, freshness.MAX_AGE_S)
+            return cast(str | None, votes["value"])
+
+        token = _shared_votes.set(shared)
         try:
             return body()
         finally:

@@ -637,7 +637,8 @@ def test_which_rates_are_read_off_the_shared_counts():
     assert analytics.derived_parts("resolution_rate") == ("o_resolved",)
     assert analytics.derived_parts("ended_badly") == ("o_escalated", "o_unresolved")
     assert analytics.derived_parts("signal_reasked") == ("s_reasked",)
-    for measure in ("cost_per_session", "latency_p95", "error_share", None):
+    assert analytics.derived_parts("error_share") == ("hit_error",)
+    for measure in ("cost_per_session", "latency_p95", "confused_share", None):
         assert analytics.derived_parts(measure) is None
 
 

@@ -92,7 +92,9 @@ CATALOG = {
 @pytest.fixture(autouse=True)
 def no_cache(monkeypatch):
     monkeypatch.setattr(
-        moved, "cache", SimpleNamespace(get_or_set=lambda key, fn, timeout: fn())
+        moved,
+        "cache",
+        SimpleNamespace(get=lambda key: None, set=lambda key, value, timeout: None),
     )
 
 

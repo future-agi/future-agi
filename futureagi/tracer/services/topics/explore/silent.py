@@ -14,7 +14,7 @@ from typing import Any
 import structlog
 from django.core.cache import cache
 
-from tracer.services.topics import measures
+from tracer.services.topics import freshness, measures
 from tracer.services.topics.explore.moved import cache_key
 from tracer.services.topics.explore.trends import (
     BRIDGE,
@@ -320,6 +320,7 @@ def read_counts(store, project, config, window, before, unit_ids) -> dict:
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         hit = None
     if isinstance(hit, dict):
+        freshness.note_within(CACHE_S)
         return hit
     rows = {
         lens_id: {

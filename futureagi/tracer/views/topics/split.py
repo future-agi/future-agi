@@ -39,7 +39,7 @@ from tracer.serializers.topics_split import (
     TopicSplitSuggestResponseSerializer,
 )
 from tracer.services import instant_eval_rows
-from tracer.services.topics import analytics
+from tracer.services.topics import analytics, freshness
 from tracer.services.topics import split as split_service
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
@@ -357,7 +357,9 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
         refused = _narrow(self._gm, request, scope)
         if refused is not None:
             return refused
-        with analytics.collect_degraded() as marks:
+        with freshness.building() as made_of:
+            # Kept under the filters as asked, not the units they keep.
+            freshness.note_units(scope.unit_ids)
             suggested = split_service.suggest(
                 scope.project,
                 lens=scope.lens,
@@ -369,7 +371,7 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
                 topic_id=topic_id,
             )
             attributes, whole = _attributes(scope, topic_id)
-        kept_s = analytics.DEGRADED_CACHE_S if marks else SUGGEST_CACHE_S
+        kept_s = made_of.life(SUGGEST_CACHE_S)
         cache.set(key, suggested, timeout=kept_s)
         cache.set(f"{key}:attributes", attributes, timeout=kept_s)
         cache.set(f"{key}:attributes_whole", whole, timeout=kept_s)

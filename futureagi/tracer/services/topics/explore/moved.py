@@ -37,7 +37,7 @@ from django.db.models import Count
 
 from tracer.models.topics import Topic, TopicConfig
 from tracer.serializers.topics import BUILTIN_LENSES
-from tracer.services.topics import analytics, measures, scope, store
+from tracer.services.topics import analytics, freshness, measures, scope, store
 from tracer.services.topics.measures import one_votes_measure
 
 logger = structlog.get_logger(__name__)
@@ -884,7 +884,7 @@ def compute(
 ) -> dict:
     params = params or {}
     key = cache_key(
-        "topics-explore-moved",
+        "topics-explore-moved:v2",
         project,
         lens=lens,
         window=[w.isoformat() for w in window],
@@ -895,25 +895,25 @@ def compute(
         filters=params.get("filters") or [],
         source=source,
     )
-    # _compute always returns a dict, and the cache hands back what it stored.
-    return cast(
-        dict,
-        cache.get_or_set(
-            key,
-            lambda: _compute(
-                project,
-                lens=lens,
-                window=window,
-                compare=compare,
-                measure_id=measure_id,
-                unit_ids=unit_ids,
-                topic_id=topic_id,
-                params=params,
-                source=source,
-            ),
-            CACHE_S,
-        ),
-    )
+    # Explore's own copy of the card is as old as this one, and as short.
+    kept = cache.get(key)
+    if isinstance(kept, dict) and "value" in kept:
+        freshness.note_kept(kept, CACHE_S)
+        return cast(dict, kept["value"])
+    with freshness.building() as made_of:
+        out: dict = _compute(
+            project,
+            lens=lens,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+            topic_id=topic_id,
+            params=params,
+            source=source,
+        )
+    cache.set(key, made_of.entry(value=out), made_of.life(CACHE_S))
+    return out
 
 
 @one_votes_measure
@@ -993,12 +993,13 @@ def _compute(
                     prior_ids = scope.matching_unit_ids(
                         str(project.id), unit, params["filters"], prior_window
                     )
-                except (ValueError, TimeoutError):
+                except (ValueError, TimeoutError) as exc:
                     # The filters can't be read for last week (ScopeUnavailable).
                     logger.warning(
                         "topics_explore_moved_prior_scope_failed",
                         project_id=str(project.id),
                     )
+                    freshness.note_unread(exc)
                     prior_ids = _NO_PRIOR
                     note = FILTER_NOTE
             else:

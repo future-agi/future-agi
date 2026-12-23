@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 import types
 from datetime import UTC, datetime, timedelta
 
@@ -23,7 +24,8 @@ from tracer.models.topics import (
     TopicTaxonomySource,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import explore
+from tracer.services.topics import explore, freshness
+from tracer.services.topics.scope import UnitIds
 from tracer.tests._topics import topic
 
 pytestmark = pytest.mark.django_db
@@ -77,27 +79,45 @@ class Recorder:
         return self._record(level)
 
 
-@pytest.mark.parametrize("short", [False, True], ids=["whole", "short of a part"])
-def test_a_card_short_of_a_part_is_kept_only_briefly(
-    monkeypatch, observe_project, short
+@pytest.mark.parametrize(
+    "short,age,units_age,kept_for",
+    [
+        (False, 0, 0, explore.RESULT_TTL_S),
+        # Drawn from numbers read a while ago, or of units its filters kept
+        # then: for what is left of them, all of it, as no last build follows.
+        (False, 600, 0, 300),
+        (False, 0, 400, 500),
+        # Short of a part: read again soon, as a shared read is.
+        (True, 0, 0, freshness.DEGRADED_CACHE_S),
+        (True, 600, 0, freshness.DEGRADED_CACHE_S),
+        # Nothing is left of it: not kept.
+        (False, 1200, 0, None),
+    ],
+)
+def test_explores_copy_lives_as_the_numbers_in_it_and_as_whole_as_they_are(
+    monkeypatch, observe_project, short, age, units_age, kept_for
 ):
-    """Explore keeps its cards in a copy of its own: one drawn past a part
-    that could not be read is read again soon, as a shared read is."""
-    from tracer.services.topics import analytics
-
     module = fake_view(monkeypatch, "moved")
+    now = time.time()
 
     def compute(project, **kwargs):
+        freshness.note(now - age)
         if short:
-            analytics.mark_degraded("part")
+            freshness.mark_degraded("part")
         return {"items": [{"kind": "topic"}]}
 
     module.compute = compute
     kept = []
     monkeypatch.setattr(cache, "set", lambda key, out, ttl: kept.append((key, ttl)))
-    assert run(observe_project, "moved", keep_as="a-card")["state"] == "ok"
-    ttl = analytics.DEGRADED_CACHE_S if short else explore.RESULT_TTL_S
-    assert kept == [("a-card", ttl)]
+    unit_ids = None
+    if units_age:
+        unit_ids = UnitIds({"s1"})
+        unit_ids.read_at = now - units_age
+    found = run(observe_project, "moved", keep_as="a-card", unit_ids=unit_ids)
+    assert found["state"] == "ok"
+    assert kept == (
+        [] if kept_for is None else [("a-card", pytest.approx(kept_for, abs=2))]
+    )
 
 
 def test_views_are_exactly_the_contract_tuple():

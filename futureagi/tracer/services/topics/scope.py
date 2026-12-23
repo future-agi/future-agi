@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 import re
+import time
 import uuid
 import zlib
 from collections import Counter, defaultdict
@@ -34,6 +35,8 @@ from typing import NamedTuple
 import structlog
 from django.core.cache import cache
 from rest_framework import status
+
+from tracer.services.topics import freshness
 
 logger = structlog.get_logger(__name__)
 
@@ -336,6 +339,16 @@ class ScopeUnavailable(ValueError):
     """Filters the server can't resolve. The view answers 400
     (``unavailable_response``) with this message."""
 
+    # The read that couldn't: the filters' ids over one window (their key).
+    read = "filters"
+
+    @property
+    def passing(self) -> str | None:
+        """The read, when another of it may resolve them (this one ran out of
+        time): filters that keep too many units, or that can't be read, are
+        refused again however often it is asked (``freshness.note_unread``)."""
+        return self.read if str(self) == TOO_SLOW else None
+
 
 class UnitIds(set):
     """The ids of the units filters keep (``matching_unit_ids``): a set like
@@ -352,6 +365,10 @@ class UnitIds(set):
 
     digest: tuple[int, str] | None = None
     tiles: bool = False
+    # When they were read, the oldest of them when joined (``time.time()``):
+    # an answer that is not kept under the ids is no newer
+    # (``freshness.note_units``).
+    read_at: float | None = None
     # The ids as the reads narrowed to them bind them (``store._bound_ids``).
     bound: tuple[int, list[str] | str] | None = None
 
@@ -408,8 +425,9 @@ def _cache_key(project_id, unit, narrowing, start, end, limit) -> str:
 def _packed(ids: set[str]):
     """The ids as the cache keeps them: a sorted list up to CACHE_MAX_IDS,
     else ``{"z": zlib of the newline-joined ids}`` (with ``"all"``, the
-    window, for AllUnits, and ``"t"`` for ids that tile, ``UnitIds.tiles``,
-    kept so at any size); None when even that is over CACHE_MAX_BYTES."""
+    window, for AllUnits, ``"t"`` for ids that tile, ``UnitIds.tiles``, kept
+    so at any size, and ``"at"``, when they were read); None when even that
+    is over CACHE_MAX_BYTES."""
     ordered = sorted(ids)
     text = "\n".join(ordered)
     tiles = bool(getattr(ids, "tiles", False))
@@ -426,10 +444,13 @@ def _packed(ids: set[str]):
         packed["all"] = [ids.window[0].isoformat(), ids.window[1].isoformat()]
     if tiles:
         packed["t"] = True
+    read_at = getattr(ids, "read_at", None)
+    if read_at is not None:
+        packed["at"] = read_at
     return packed
 
 
-def _unpacked(hit) -> set[str] | None:
+def _unpacked(hit) -> UnitIds | None:
     """The ids a cache entry holds (``_packed``), or None when it holds
     none it can read."""
     if isinstance(hit, list | tuple):
@@ -445,6 +466,7 @@ def _unpacked(hit) -> set[str] | None:
         except (zlib.error, UnicodeDecodeError, TypeError, ValueError):
             return None
         ids.tiles = hit.get("t") is True
+        ids.read_at = hit.get("at")
         # The text is the sorted ids, one a line: what the digest names.
         ids.digest = (len(ids), _digest_of(text))
         return ids
@@ -763,6 +785,7 @@ def matching_unit_ids(
             counted_only=_counted_only,
         )
     except ScopeUnavailable as exc:
+        exc.read = key
         if owner:
             reason = str(exc)
             _cache_call(
@@ -789,8 +812,15 @@ def _cache_call(method: str, *args):
 
 def _kept(key: str) -> set[str] | None:
     """The ids kept under ``key``, or None."""
-    hit = _cache_call("get", key)
-    return _unpacked(hit) if hit is not None else None
+    ids = _unpacked(_cache_call("get", key))
+    if ids is None:
+        return None
+    if ids.read_at is None:
+        # The entry does not say when they were read (a plain list, or one
+        # kept before entries did): as long ago as it can be.
+        ids.read_at = time.time() - CACHE_SECONDS
+    freshness.note_units(ids)
+    return ids
 
 
 def _wait_for(key: str) -> set[str] | None:
@@ -798,8 +828,6 @@ def _wait_for(key: str) -> set[str] | None:
     them, waited for up to READ_WAIT_S. Raises its ScopeUnavailable when it
     was refused. None when it ended without keeping any (ids too many to
     keep, a failure) or took too long: the caller reads them itself."""
-    import time
-
     deadline = time.monotonic() + READ_WAIT_S
     while time.monotonic() < deadline:
         time.sleep(READ_POLL_S)
@@ -813,7 +841,9 @@ def _wait_for(key: str) -> set[str] | None:
                 return found
             refused = _cache_call("get", f"{key}:refused")
             if isinstance(refused, str) and refused:
-                raise ScopeUnavailable(refused)
+                unavailable = ScopeUnavailable(refused)
+                unavailable.read = key
+                raise unavailable
             return None
     return None
 
@@ -938,6 +968,7 @@ def _read_unit_ids(
     minutes), kept under ``key``. ``counted_only`` raises _NoCountRead for
     filters the count statement can't read (``_every_match``)."""
     start, end = window
+    began = time.time()
 
     from tracer.services import instant_eval_rows as rows_service
     from tracer.services.clickhouse.read_budget import is_read_budget_error
@@ -984,16 +1015,19 @@ def _read_unit_ids(
         # not narrow to 180,000 ids to give the same exact numbers.
         ids = AllUnits(ids, (start, end))
     ids.tiles = bool(tiles)
+    ids.read_at = began
     _keep(key, ids)
     return ids
 
 
 def _keep(key: str, ids: UnitIds) -> None:
-    """Keeps ``ids`` under ``key`` for CACHE_SECONDS (when they pack)."""
+    """Keeps ``ids`` under ``key`` for CACHE_SECONDS (when they pack), or for
+    what is left of the oldest of them (``freshness.left``) when less is."""
     packed = _packed(ids)
     if packed is not None:
+        read_at = time.time() if ids.read_at is None else ids.read_at
         try:
-            cache.set(key, packed, CACHE_SECONDS)
+            cache.set(key, packed, min(CACHE_SECONDS, freshness.left(read_at)))
         except Exception:  # noqa: BLE001
             logger.warning("topics_scope_cache_unwritable", exc_info=True)
 
@@ -1080,6 +1114,10 @@ def joined_unit_ids(
         else UnitIds(joined)
     )
     ids.tiles = True
+    # Kept anew, but no newer than the oldest of the parts, which may have
+    # been kept a while already.
+    known = [part_ids.read_at for part_ids in sets if part_ids.read_at is not None]
+    ids.read_at = min(known, default=None)
     _keep(_cache_key(project_id, unit, narrowing, start, end, None), ids)
     return ids
 
@@ -1803,8 +1841,6 @@ def org_filter_fields_read(
     they were read. Else it raises ScopeUnavailable. So is a caller within
     ORG_FIELDS_FAILED_S of the failure, without reading: ``again`` (the
     panel's Retry) reads whatever failed before it."""
-    import time
-
     start, end = window
     key = org_filter_fields_key(organization_id, project_ids, start, end)
 

@@ -372,9 +372,10 @@ def test_outcomes_are_counted_when_the_totals_do_not_add_up(
 # ─── What the rows read under a filter ───────────────────────────────────────
 # What users want was read in full: its users and its daily series, which
 # neither the row nor the hero card shows (the card's series is read by
-# itself), so both lists are read lean under a filter now.
-def test_both_lists_are_read_lean_under_a_filter(
-    auth_client, observe_project, stamped, monkeypatch
+# itself), so both lists are read lean, under a filter or not.
+@pytest.mark.parametrize("filtered", [True, False])
+def test_both_lists_are_read_lean(
+    auth_client, observe_project, stamped, monkeypatch, filtered
 ):
     live(observe_project)
     _fact(observe_project, "s-0", END - timedelta(hours=1))
@@ -385,14 +386,9 @@ def test_both_lists_are_read_lean_under_a_filter(
 
     monkeypatch.setattr(scope, "matching_unit_ids", matching)
 
-    _result(auth_client.get(URL, _filtered()))
+    _result(auth_client.get(URL, _filtered() if filtered else query()))
     assert stamped.contexts["short"].get("lean") is True
     assert stamped.contexts["want"].get("lean") is True
-
-    stamped.contexts.clear()
-    _result(auth_client.get(URL, query()))
-    assert "lean" not in stamped.contexts["short"]
-    assert "lean" not in stamped.contexts["want"]
 
 
 def test_the_cards_series_is_read_beside_the_rows_and_draws_the_sparklines(

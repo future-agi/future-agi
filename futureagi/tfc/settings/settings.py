@@ -989,6 +989,16 @@ def _topics_reader_connections(environ) -> int:
 
 TOPICS_READER_CONNECTIONS = _topics_reader_connections(os.environ)
 
+# The memory a Topics grouped read (a window's units by topic, their
+# distinct users) may use for its hashes and sorts, set for that read's
+# transaction only (tracer.services.topics.pg_memory.roomy), e.g. "64MB";
+# "0" (the default) leaves Postgres's own (4MB by default, where these
+# reads spill to disk). A parallel hash join takes it from the database's
+# shared memory (/dev/shm): raise it only where Postgres has room there
+# (Docker's default 64 MB is too little; a read that finds too little is
+# read again without parallel workers, pg_memory.parallel_fallback).
+TOPICS_READ_WORK_MEM = os.environ.get("TOPICS_READ_WORK_MEM", "0").strip()
+
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is
 # on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A

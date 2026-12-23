@@ -19,7 +19,7 @@ from rest_framework import status
 
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicSessionFact, TopicStatus
-from tracer.services.topics import analytics, store
+from tracer.services.topics import analytics, freshness, store
 from tracer.services.topics import measures as topic_measures
 from tracer.services.topics import scope as topic_scope
 from tracer.services.topics import split as split_service
@@ -515,6 +515,10 @@ def test_a_tie_at_the_bound_still_reads_the_limit_within_it(observe_project):
 
 # ── An answer read past a part it could not read ────────────────────────────
 WINDOW = (datetime(2026, 12, 1, tzinfo=UTC), datetime(2026, 12, 8, tzinfo=UTC))
+# How long a whole answer read just now is kept (less the moment its reading
+# took), and one short of a part.
+WHOLE = pytest.approx(analytics.OVERVIEW_CACHE_S, abs=5)
+BRIEFLY = freshness.DEGRADED_CACHE_S
 
 
 @pytest.fixture
@@ -545,8 +549,8 @@ def test_a_degraded_answer_is_kept_only_briefly(observe_project, kept_for):
 
     assert _shared(observe_project, {"a": 1}, degraded) == {"n": 1}
     assert _shared(observe_project, {"a": 2}, lambda: {"n": 2}) == {"n": 2}
-    assert kept_for == [analytics.DEGRADED_CACHE_S, analytics.OVERVIEW_CACHE_S]
-    assert analytics.DEGRADED_CACHE_S < analytics.OVERVIEW_CACHE_S
+    assert kept_for == [BRIEFLY, WHOLE]
+    assert BRIEFLY < analytics.OVERVIEW_CACHE_S
 
 
 def test_a_read_holding_a_degraded_read_is_degraded_too(observe_project, kept_for):
@@ -558,12 +562,12 @@ def test_a_read_holding_a_degraded_read_is_degraded_too(observe_project, kept_fo
         return _shared(observe_project, {"inner": 1}, inner) + 1
 
     assert _shared(observe_project, {"outer": 1}, outer) == 2
-    assert kept_for == [analytics.DEGRADED_CACHE_S, analytics.DEGRADED_CACHE_S]
+    assert kept_for == [BRIEFLY, BRIEFLY]
 
     # Outside a shared read a mark changes nothing.
     analytics.mark_degraded("part")
     _shared(observe_project, {"clean": 1}, lambda: 3)
-    assert kept_for[-1] == analytics.OVERVIEW_CACHE_S
+    assert kept_for[-1] == WHOLE
 
 
 def test_a_read_that_finds_a_degraded_copy_is_degraded_too(observe_project, kept_for):
@@ -585,7 +589,7 @@ def test_a_read_that_finds_a_degraded_copy_is_degraded_too(observe_project, kept
         == 2
     )
     assert computed == [1]
-    assert kept_for == [analytics.DEGRADED_CACHE_S, analytics.DEGRADED_CACHE_S]
+    assert kept_for == [BRIEFLY, BRIEFLY]
 
 
 def test_a_degraded_split_is_read_again_once_its_copy_lapses(
@@ -599,7 +603,7 @@ def test_a_degraded_split_is_read_again_once_its_copy_lapses(
         return dict(CANNED)
 
     monkeypatch.setattr(split_service, "split", fake_split)
-    monkeypatch.setattr(analytics, "DEGRADED_CACHE_S", 0)
+    monkeypatch.setattr(freshness, "DEGRADED_CACHE_S", 0)
     post_split(auth_client, observe_project)
     post_split(auth_client, observe_project)
     assert len(calls) == 2
@@ -620,7 +624,7 @@ def test_unreadable_keys_keep_a_blocked_split_briefly(
         )
 
     assert _shared(observe_project, {"padded": 1}, padded) == found
-    assert kept_for == [analytics.DEGRADED_CACHE_S]
+    assert kept_for == [BRIEFLY]
 
 
 def test_a_split_on_an_id_nothing_reads_is_a_settled_answer(
@@ -646,7 +650,7 @@ def test_a_split_on_an_id_nothing_reads_is_a_settled_answer(
     [row] = result["rows"]
     assert (row["sessions"], row["value"]) == (4, None)
     assert [cell["value"] for cell in row["cells"]] == [None, None]
-    assert kept_for == [analytics.OVERVIEW_CACHE_S]
+    assert kept_for == [WHOLE]
 
 
 def test_a_rate_of_an_id_nothing_reads_is_a_settled_answer(
@@ -656,7 +660,7 @@ def test_a_rate_of_an_id_nothing_reads_is_a_settled_answer(
     reading(observe_project, "s1")
     rate = rate_of(get_rate(auth_client, observe_project, measure="custom:measure"))
     assert (rate["value"], rate["n"]) == (None, 1)
-    assert kept_for == [analytics.OVERVIEW_CACHE_S]
+    assert kept_for == [WHOLE]
 
 
 def test_a_rate_its_measure_cannot_read_is_kept_briefly(
@@ -671,7 +675,7 @@ def test_a_rate_its_measure_cannot_read_is_kept_briefly(
     monkeypatch.setattr(topic_measures, "value", unreadable)
     rate = rate_of(get_rate(auth_client, observe_project, measure="resolution_rate"))
     assert rate["value"] is None
-    assert kept_for == [analytics.DEGRADED_CACHE_S]
+    assert kept_for == [BRIEFLY]
 
 
 def test_suggestions_without_their_attributes_are_kept_briefly(
@@ -691,7 +695,7 @@ def test_suggestions_without_their_attributes_are_kept_briefly(
 
     monkeypatch.setattr(split_service, "suggest", lambda *a, **k: [])
     monkeypatch.setattr(split_service, "attribute_keys_read", keys)
-    monkeypatch.setattr(analytics, "DEGRADED_CACHE_S", 0)
+    monkeypatch.setattr(freshness, "DEGRADED_CACHE_S", 0)
     body = {"project_id": str(observe_project.id), "start": START, "end": END}
 
     def attributes():

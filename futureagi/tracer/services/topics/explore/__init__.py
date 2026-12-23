@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 
 import structlog
 
-from tracer.services.topics import pg_memory
+from tracer.services.topics import freshness, pg_memory
 
 logger = structlog.get_logger(__name__)
 
@@ -32,9 +32,10 @@ logger = structlog.get_logger(__name__)
 # read, the grouping's taxonomy version and its rows' topics stamp, as the
 # Topics list keys its copy), so a reopen within the hour, or a read the
 # sweep worked out ahead (``explore.ahead``), is served without reading the
-# rows again. New reads, an edit or a new taxonomy give a new stamp.
+# rows again. New reads, an edit or a new taxonomy give a new stamp. As every
+# Topics copy, it shows nothing read longer ago than ``freshness`` allows.
 RESULT_PREFIX = "topics-explore-result:v1"
-RESULT_TTL_S = 1200
+RESULT_TTL_S = freshness.MAX_AGE_S
 KEPT_STATES = ("ok", "weak")
 # The request's own parameters that change a view's answer.
 KEYED_PARAMS = ("signal", "eval_id", "attributes", "split", "grid", "filters", "unit")
@@ -363,17 +364,19 @@ def storable(out: dict) -> bool:
     return out.get("state") in KEPT_STATES and not partial
 
 
-def keep(key: str | None, out: dict, *, degraded: bool = False) -> bool:
-    """Keeps a storable answer under ``key`` for RESULT_TTL_S, or only
-    briefly when it was drawn without a part that could not be read
-    (``analytics.mark_degraded``); whether it was kept."""
+def keep(key: str | None, out: dict, made_of: freshness.Build) -> bool:
+    """Keeps a storable answer under ``key`` for RESULT_TTL_S from when the
+    oldest of what it was drawn from (``made_of``) was read, or only briefly
+    when it was drawn without a part that could not be read
+    (``freshness.mark_degraded``); whether it was kept. No answer takes its
+    place once it goes, so it is kept for all that is left of it."""
     if not key or not storable(out):
+        return False
+    ttl = made_of.life(RESULT_TTL_S, part=1)
+    if ttl <= 0:
         return False
     from django.core.cache import cache
 
-    from tracer.services.topics import analytics
-
-    ttl = analytics.DEGRADED_CACHE_S if degraded else RESULT_TTL_S
     try:
         cache.set(key, out, ttl)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
@@ -435,12 +438,14 @@ def run(
         logger.warning("topics_explore_view_missing", view=view)
         return _cannot_draw(base)
     try:
-        from tracer.services.topics import analytics, faults
+        from tracer.services.topics import faults
 
         # The E2E fault switch (locked everywhere else) fails the calculation
         # on purpose, so "could not be drawn" can be recorded.
         faults.trip("explore", project.id, view=view)
-        with analytics.collect_degraded() as marks:
+        with freshness.building() as made_of:
+            # The answer is kept under the filters as asked, not their units.
+            freshness.note_units(unit_ids)
             result = compute(
                 project,
                 lens=lens,
@@ -462,5 +467,5 @@ def run(
     if out["sorting_note"] is None:
         out["sorting_note"] = sorting_note(project, lens, source=source)
     if keep_as and source == SOURCE_LIVE:
-        keep(keep_as, out, degraded=bool(marks))
+        keep(keep_as, out, made_of)
     return out

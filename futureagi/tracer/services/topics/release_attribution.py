@@ -56,7 +56,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.topics import measures, store
+from tracer.services.topics import freshness, measures, store
 from tracer.services.why import events as why_events
 
 logger = structlog.get_logger(__name__)
@@ -86,6 +86,8 @@ PROMPT_COMPONENT = "prompt"
 PROMPT_PREFIX = "Prompt "
 AGENT_KIND = "agent"
 RATE_UNIT = "pct"
+# The path from an assignment to its fact's fields.
+FACT = "fact__"
 MARKERS_TTL_S = 60
 ATTRIBUTION_TTL_S = 600
 # A topic's attribution another caller is reading is waited for this long
@@ -146,6 +148,8 @@ def markers_in(project, window) -> list[dict]:
     if read is None:
         read = _read_markers(project, wide_start, wide_end)
         cache.set(key, read, MARKERS_TTL_S)
+    else:
+        freshness.note_within(MARKERS_TTL_S)
     inside = [item for item in read if start <= item["at"] < end]
     inside.sort(key=lambda item: (item["at"], item["id"]))
     return inside[-MAX_MARKERS:]
@@ -269,13 +273,14 @@ def attribute(
 
 def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
     """The attribution kept under ``key``, else ``read()``, kept for
-    ATTRIBUTION_TTL_S. One read at a time: a topic page starts it beside its
-    filters' read (``topic_detail.read_markers_ahead``) and asks for it
-    again with its own parts, which then wait for that answer."""
+    ATTRIBUTION_TTL_S at most (``_keep``). One read at a time: a topic page
+    starts it beside its filters' read
+    (``topic_detail.read_markers_ahead``) and asks for it again with its own
+    parts, which then wait for that answer."""
     deadline = clock.monotonic() + ONCE_WAIT_S
     mark = f"{key}:running"
     while True:
-        cached: list[dict] | None = cache.get(key)
+        cached = _kept(key)
         if cached is not None:
             return cached
         if cache.add(mark, 1, ONCE_LOCK_S):
@@ -285,11 +290,29 @@ def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
             return read()
         clock.sleep(ONCE_POLL_S)
     try:
-        items = read()
-        cache.set(key, items, ATTRIBUTION_TTL_S)
+        with freshness.building() as made_of:
+            items = read()
+        _keep(key, items, made_of)
     finally:
         cache.delete(mark)
     return items
+
+
+def _kept(key: str) -> list[dict] | None:
+    """A topic's attribution kept under ``key``, noted as read when it was
+    in the page built from it (``freshness``)."""
+    held = cache.get(key)
+    if not isinstance(held, dict):
+        return None
+    freshness.note_kept(held, ATTRIBUTION_TTL_S)
+    items: list[dict] = held["items"]
+    return items
+
+
+def _keep(key: str, items: list[dict], made_of: freshness.Build) -> None:
+    """Keeps a topic's attribution for ATTRIBUTION_TTL_S, or less when some
+    of it (the release list, which units carry one) was kept already."""
+    cache.set(key, made_of.entry(items=items), made_of.life(ATTRIBUTION_TTL_S))
 
 
 EVAL_PREFIX = "eval:"
@@ -380,23 +403,25 @@ def attribute_many(
     population: _Population | None = None
     eval_changed: bool | None = None
     out: dict[str, list[dict]] = {}
+    moved = _moved(project)
     for topic_id in ids:
-        key = _attribution_key(project, lens, topic_id, measure_id, start, end, found)
-        cached = cache.get(key)
+        key = _attribution_key(
+            project, lens, topic_id, measure_id, start, end, found, moved
+        )
+        cached = _kept(key)
         if cached is not None:
             out[topic_id] = cached
             continue
-        if eval_changed is None:
-            eval_changed = _eval_changed(project, measure_id, start, end)
-        if eval_changed:
-            items = _unattributed(found)
-            cache.set(key, items, ATTRIBUTION_TTL_S)
-            out[topic_id] = items
-            continue
-        if population is None:
-            population = _Population(project, lens, (start, end))
-        items = _evaluate(population, topic_id, found, measure_id)
-        cache.set(key, items, ATTRIBUTION_TTL_S)
+        with freshness.building() as made_of:
+            if eval_changed is None:
+                eval_changed = _eval_changed(project, measure_id, start, end)
+            if eval_changed:
+                items = _unattributed(found)
+            else:
+                if population is None:
+                    population = _Population(project, lens, (start, end))
+                items = _evaluate(population, topic_id, found, measure_id)
+        _keep(key, items, made_of)
         out[topic_id] = items
     return out
 
@@ -410,7 +435,19 @@ def first_attributed(items) -> dict | None:
     return None
 
 
-def _attribution_key(project, lens, topic_id, measure_id, start, end, found) -> str:
+def _moved(project) -> str:
+    """What a job that moved sessions between topics said last
+    (``analytics.note_moved``): with them moves the release a topic follows."""
+    from tracer.services.topics import analytics
+
+    return analytics.moved_stamp([project]) or ""
+
+
+def _attribution_key(
+    project, lens, topic_id, measure_id, start, end, found, moved=None
+) -> str:
+    """Where a topic's attribution is kept; ``moved`` is ``_moved`` when the
+    caller has read it."""
     ids = ",".join(sorted(str(item["id"]) for item in found))
     parts = "|".join(
         [
@@ -420,10 +457,11 @@ def _attribution_key(project, lens, topic_id, measure_id, start, end, found) -> 
             _stamp(_hour_floor(start)),
             _stamp(_hour_ceil(end)),
             ids,
+            _moved(project) if moved is None else moved,
         ]
     )
     digest = hashlib.blake2s(parts.encode()).hexdigest()[:32]
-    return f"topics:relattr:v2:{project.pk}:{digest}"
+    return f"topics:relattr:v3:{project.pk}:{digest}"
 
 
 def _unit(project) -> str:
@@ -465,7 +503,9 @@ class _Population:
     def topic_units(self, topic_id: str):
         """``topic_facts``' units as their assignments joined to the facts
         (a fact has one live assignment a lens): their fields are under
-        ``fact__``."""
+        ``fact__``. A read of all of them looks each fact up from its
+        assignment, where ``topic_facts`` makes the database match the
+        window's facts to a list of the topic's."""
         members = store.assignments(
             self.project,
             self.lens,
@@ -492,7 +532,7 @@ class _Population:
         fact in the window carries the release's name as its version, else by
         prompt version when any carries the prompt version the release names,
         else by time. ``prefix`` is where the facts are reached from ("" on
-        facts, "fact__" on ``topic_units``)."""
+        facts, FACT on ``topic_units``)."""
         if marker["id"] not in self.basis:
             self.basis[marker["id"]] = self._basis(marker)
         basis = self.basis[marker["id"]]
@@ -529,6 +569,7 @@ class _Population:
         except Exception:  # noqa: BLE001 - a cache outage only costs a read
             kept = None
         if isinstance(kept, dict) and "basis" in kept:
+            freshness.note_within(MARKERS_TTL_S)
             basis = kept["basis"]
             return (basis[0], basis[1]) if basis else None
         found = self._read_basis(marker)
@@ -608,7 +649,7 @@ def _sides(units, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | N
     annotations = {}
     for side, condition in ((1, on), (0, off)):
         annotations[f"units_{side}"] = Count("id", filter=condition)
-        for name, aggregate in measures.aggregates(measure, "fact__").items():
+        for name, aggregate in measures.aggregates(measure, FACT).items():
             counted = aggregate.copy()
             counted.filter = condition
             annotations[f"{name}_{side}"] = counted
@@ -632,7 +673,8 @@ def _rate_gap(
     measure = _rate_measure(measure_id)
     parsed = measures.parse_id(measure)
     if parsed == "thumbs_down_rate":
-        # Its attribute is found on each side's own facts.
+        # Its attribute is the page's (``measures.one_votes_measure``), or
+        # outside a page the one each side's own facts hold.
         topic = population.topic_facts(topic_id)
         on, off = population.sides(marker)
         on_facts, off_facts = topic.filter(on), topic.filter(off)
@@ -641,7 +683,7 @@ def _rate_gap(
         value_on = measures.value(measure, on_facts)
         value_off = measures.value(measure, off_facts)
     else:
-        on, off = population.sides(marker, "fact__")
+        on, off = population.sides(marker, FACT)
         sides = _sides(population.topic_units(topic_id), on, off, parsed)
         n_on, value_on = sides.get(1, (0, None))
         n_off, value_off = sides.get(0, (0, None))

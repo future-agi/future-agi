@@ -37,7 +37,7 @@ from django.db.models import CharField, F, Func
 from django.db.models.fields.json import HasKey, KeyTextTransform, KeyTransform
 
 from tracer.models.topics import Topic
-from tracer.services.topics import measures, split, stats, store
+from tracer.services.topics import freshness, measures, split, stats, store
 from tracer.services.topics.explore import hurt_snapshot
 from tracer.services.topics.explore.moved import (
     BRIDGE,
@@ -1004,7 +1004,7 @@ def compute(
 ) -> dict:
     params = params or {}
     key = cache_key(
-        "topics-explore-hurt",
+        "topics-explore-hurt:v2",
         project,
         lens=lens,
         window=[w.isoformat() for w in window],
@@ -1017,9 +1017,11 @@ def compute(
         filters=params.get("filters") or [],
         source=source,
     )
-    cached = cache.get(key)
-    if cached is not None:
-        return cast(dict, cached)
+    # Explore's own copy of the card is as old as this one, and as short.
+    kept = cache.get(key)
+    if isinstance(kept, dict) and "value" in kept:
+        freshness.note_kept(kept, CACHE_S)
+        return cast(dict, kept["value"])
     # The landing's window ends on a new stamp every 30 s, so the exact key
     # above misses on a cold open: the sweep's copy of the default read
     # serves it instead, and nothing is written to the cache for it.
@@ -1031,18 +1033,20 @@ def compute(
         )
         if served is not None:
             return served
-    result = _compute(
-        project,
-        lens=lens,
-        window=window,
-        measure_id=measure_id,
-        unit_ids=unit_ids,
-        topic_id=topic_id,
-        params=params,
-        source=source,
-    )
+    with freshness.building() as made_of:
+        result = _compute(
+            project,
+            lens=lens,
+            window=window,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+            topic_id=topic_id,
+            params=params,
+            source=source,
+        )
     partial = bool((result.get("extra") or {}).get("partial"))
-    cache.set(key, result, PARTIAL_CACHE_S if partial else CACHE_S)
+    life = made_of.life(PARTIAL_CACHE_S if partial else CACHE_S)
+    cache.set(key, made_of.entry(value=result), life)
     return result
 
 

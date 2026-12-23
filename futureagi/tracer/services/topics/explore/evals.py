@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 
+from tracer.services.topics import freshness
 from tracer.services.topics.explore.trends import (
     BRIDGE,
     DAYS,
@@ -488,6 +489,7 @@ def _kept_for_topics(topic_id, body: dict, read: Callable[[], dict]) -> dict:
     except Exception:  # noqa: BLE001 - without the cache the figures are read
         kept = None
     if isinstance(kept, dict):
+        freshness.note_within(PROJECT_KEPT_S)
         return kept
     found = read()
     try:

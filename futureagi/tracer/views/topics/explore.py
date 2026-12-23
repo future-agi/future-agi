@@ -96,7 +96,8 @@ def _matching_unit_ids(project, unit: str, filters: list[dict], window):
     if matching_unit_ids is None:
         raise _FiltersUnavailable
     found = matching_unit_ids(str(project.id), unit, filters, window)
-    return None if found is None else set(found)
+    # A set as it came, which says when it was read (``scope.UnitIds``).
+    return found if found is None or isinstance(found, set) else set(found)
 
 
 class TopicExploreView(TopicsLicenseRequired, APIView):

@@ -12,6 +12,7 @@ units carry a prompt release.
 from __future__ import annotations
 
 import sys
+import time
 import types
 import uuid
 from datetime import timedelta
@@ -23,6 +24,7 @@ from django.utils import timezone
 from tracer.services.topics import (
     analytics,
     changes,
+    freshness,
     release_attribution,
     scope,
     split,
@@ -1209,9 +1211,12 @@ def test_a_release_gap_reads_both_sides_at_once(
     assert gap(str(uuid.uuid4())) is None
 
 
-def test_a_topics_attribution_under_way_is_waited_for(observe_project, monkeypatch):
+def test_a_topics_attribution_under_way_is_waited_for(
+    observe_project, monkeypatch, django_capture_on_commit_callbacks
+):
     """A topic page starts the attribution beside its filters' read; its own
     parts then wait for that answer rather than read it again."""
+    live(observe_project)
     found = [{"id": "m1", "name": "Prompt v2.4", "at": NOW - timedelta(days=3)}]
     answer = [{**found[0], "attributed": True, "rule": "rate_gap"}]
     monkeypatch.setattr(release_attribution, "markers_in", lambda *args: found)
@@ -1231,9 +1236,10 @@ def test_a_topics_attribution_under_way_is_waited_for(observe_project, monkeypat
 
     def sleep(seconds):
         # The other read keeps its answer, then lifts its mark.
-        cache.set(key, answer, 60)
+        cache.set(key, {"items": answer, "at": read_at, "degraded": ["part"]}, 60)
         cache.delete(f"{key}:running")
 
+    read_at = time.time() - 300
     monkeypatch.setattr(release_attribution.clock, "sleep", sleep)
 
     def attributed():
@@ -1245,13 +1251,23 @@ def test_a_topics_attribution_under_way_is_waited_for(observe_project, monkeypat
             measure_id="resolution_rate",
         )
 
-    assert attributed() == answer
+    # The page it is shown on is as old as it is, and short of the same part.
+    with freshness.building() as page:
+        assert attributed() == answer
+    assert (page.since, page.degraded) == (read_at, ["part"])
     assert evaluated == []
     # Read when nobody else does, once, and the mark lifted.
     cache.delete(key)
     assert attributed() == attributed() == answer
     assert len(evaluated) == 1
     assert cache.get(f"{key}:running") is None
+    # Again once a job has moved sessions between topics, and that can be read.
+    with django_capture_on_commit_callbacks(execute=True):
+        analytics.note_moved(observe_project)
+        assert attributed() == answer
+        assert len(evaluated) == 1
+    assert attributed() == answer
+    assert len(evaluated) == 2
 
 
 def test_an_eval_measure_names_no_release_while_its_eval_changed(

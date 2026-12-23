@@ -1932,6 +1932,33 @@ busy the first time, and respects an explicit versioning-off setting. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
 
+**Topics hour counts.** The Topics pages now add up counts kept per hour
+instead of reading every session of a period. Nothing needs doing: after the
+upgrade the workers count the hours you already have, newest first, on the
+`roll-topic-hour-counts` schedule. Until an hour is counted, and again after
+anything in it changes, the pages read it from its sessions, so their numbers
+are the same throughout; only a project with a lot of history is as slow as
+before for the first minutes. The upgrade itself holds writes to the two Topics
+tables, one table after the other, for the moment it takes to add its triggers;
+workers may go on running. While a long write keeps it from a table it lets go
+after 2 seconds and tries again, for about 4 minutes; if it gives up, run it
+again. After a rollback the triggers go on noting which hours change, a few
+small rows per batch of sessions, and the hours are counted when you upgrade
+again. While any of those triggers is missing or switched off, no hour is
+counted, the pages read every session as before, and the workers log
+`topics_hours_unmarked` with the triggers' names.
+
+To count everything at once, or to check the counts against the sessions (in
+Standalone, use `app` in place of `backend`):
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py backfill_topic_hour_counts --check
+```
+
+A day that differs is reported, read from its sessions from then on and counted
+again, and the command exits with an error. On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py backfill_topic_hour_counts --check`.
+
 **Agent provider keys.** Simulation agents now store their Vapi, Retell or
 Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
 this release stay readable as they are. Once every service runs the new
