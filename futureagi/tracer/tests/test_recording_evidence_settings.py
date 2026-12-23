@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse.read_deadline import ReadDeadline
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.simulation_recordings import (
     PROBE_OVERFLOW_SETTINGS,
     PROBE_ROW_SETTINGS,
