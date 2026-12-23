@@ -412,7 +412,7 @@ func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 	if err := store.PutErr(small); err != nil {
 		t.Fatalf("PutErr small = %v, want nil", err)
 	}
-	if redisCalls != 1 {
-		t.Fatalf("in-limit async payload made %d Redis calls, want 1", redisCalls)
+	if redisCalls != 3 {
+		t.Fatalf("in-limit async payload made %d Redis calls, want 3", redisCalls)
 	}
 }

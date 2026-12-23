@@ -291,7 +291,7 @@ func TestRedisTaskStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 
 	small := &Task{
 		ID:     "task-small-1",
-		Status: TaskStatus{State: TaskStatusSubmitted},
+		Status: TaskStatus{State: TaskStatusWorking},
 	}
 	if err := r.store(small); err != nil {
 		t.Fatalf("store small = %v, want nil", err)
