@@ -223,6 +223,73 @@ describe("AgentConstraintsTab", () => {
     expect(screen.queryByTestId("constraints-reset-defaults")).toBeNull();
   });
 
+  it("shows guardrails as a Rule, Applies to and State table", async () => {
+    serveAgent();
+    renderTab();
+
+    const table = await screen.findByRole("table", { name: "Guardrails" });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((cell) => cell.textContent),
+    ).toEqual(["Rule", "Applies to", "State"]);
+
+    const modelRow = within(table).getByTestId("guardrail-row-model");
+    expect(modelRow).toHaveTextContent("Stays openai/gpt-4o-mini");
+    expect(modelRow).toHaveTextContent("Model switches");
+    expect(
+      within(modelRow).getByRole("button", { name: "Locked" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    const mustPassRow = within(table).getByTestId("guardrail-row-must-pass");
+    expect(mustPassRow).toHaveTextContent("Must-pass scenarios");
+    expect(mustPassRow).toHaveTextContent("2 environments");
+    expect(
+      within(mustPassRow).getByTestId("constraints-must-pass-total"),
+    ).toHaveTextContent("9 marked");
+    expect(
+      within(table).getByTestId("guardrail-detail-must-pass"),
+    ).toHaveTextContent("Checkout QA");
+  });
+
+  it("keeps Show all on the must-pass environments in the guardrails table", async () => {
+    const user = userEvent.setup();
+    serveAgent({
+      must_pass_summary: {
+        total: 5,
+        environments: [1, 2, 3, 4, 5].map((n) => ({
+          id: `env-${n}`,
+          name: `Env ${n}`,
+          count: 1,
+        })),
+      },
+    });
+    renderTab();
+
+    const detail = await screen.findByTestId("guardrail-detail-must-pass");
+    expect(within(detail).queryByRole("link", { name: "Env 5" })).toBeNull();
+    await user.click(
+      within(detail).getByRole("button", { name: "Show all 5" }),
+    );
+    expect(
+      within(detail).getByRole("link", { name: "Env 5" }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(detail).getByRole("button", { name: "Show fewer" }),
+    );
+    expect(within(detail).queryByRole("link", { name: "Env 5" })).toBeNull();
+  });
+
+  it("shows no must-pass detail row when no environment tests the agent", async () => {
+    serveAgent({ must_pass_summary: { total: 0, environments: [] } });
+    renderTab();
+
+    const row = await screen.findByTestId("guardrail-row-must-pass");
+    expect(row).toHaveTextContent("No environments yet");
+    expect(row).toHaveTextContent("None marked");
+    expect(screen.queryByTestId("guardrail-detail-must-pass")).toBeNull();
+  });
+
   it("auto-saves surface toggle and lets the user reset to safe defaults", async () => {
     const user = userEvent.setup();
     serveAgent();
