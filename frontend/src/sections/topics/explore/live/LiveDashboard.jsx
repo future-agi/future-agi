@@ -331,15 +331,10 @@ function backfillLine(config) {
   return `Sorting the last 30 days · ${pct}% · ${asNumber(done)} of ${asNumber(total)} ${words.many}`;
 }
 
-// The message when the first sort finishes. A session that fits no topic is
-// read and counted too, so it never says that all of them are in one.
-function finishedLine(config) {
-  const words = unitWords(config);
-  const sorted = config.coverage?.sessions_sorted;
-  return Number.isFinite(sorted)
-    ? `Sorting finished. ${asNumber(sorted)} ${sorted === 1 ? words.one : words.many} from the last 7 days ${sorted === 1 ? "is" : "are"} counted.`
-    : `Sorting finished. The last 30 days of ${words.many} are counted.`;
-}
+// The message when the first sort finishes. The status beside it counts the
+// week the page reads, to the hour: a second count here, to the minute, would
+// not agree with it.
+const FINISHED = "Sorting finished. Topics now count the last 30 days.";
 
 // The one line of status on the toolbar: a coloured dot and the count
 // ("● 184k sessions"). Sorting and paused keep a state word, since a viewer
@@ -684,12 +679,11 @@ export default function LiveDashboard(props) {
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
-  // When the first sort finishes: "Sorting finished. N sessions from the
-  // last 7 days are counted."
+  // Said once, when the first sort finishes.
   const wasSorting = useRef(config.status === "backfilling");
   useEffect(() => {
     if (wasSorting.current && config.status === "live")
-      enqueueSnackbar(finishedLine(config), { variant: "success" });
+      enqueueSnackbar(FINISHED, { variant: "success" });
     wasSorting.current = config.status === "backfilling";
   }, [config]);
   if (selection.missing)

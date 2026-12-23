@@ -1864,9 +1864,10 @@ describe("the first sort", () => {
       );
     expect(finished()).toHaveLength(0);
     view.rerender(page({ client, config: {} }));
+    // No count of its own: the status beside it says how many.
     expect(finished()).toEqual([
       [
-        "Sorting finished. 508 sessions from the last 7 days are counted.",
+        "Sorting finished. Topics now count the last 30 days.",
         { variant: "success" },
       ],
     ]);
