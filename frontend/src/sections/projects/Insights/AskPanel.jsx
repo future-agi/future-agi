@@ -50,8 +50,12 @@ import ActionCreditNote from "./ActionCreditNote";
 const ANSWERED_FROM =
   "Answered from this report only. To check one thing in every session, use the Ask tab.";
 
-// `line` keeps the chips on one row, each shrinking to fit. In the hub they
-// are pills; Observe keeps its squarer corners.
+// A composer narrower than this has no room for its questions side by side.
+const NARROW = "@container (max-width: 639.95px)";
+
+// `line` keeps the chips on one row, each shrinking to fit; in a narrow
+// composer they keep their words and the row scrolls sideways instead. In the
+// hub they are pills; Observe keeps its squarer corners.
 function Chips({ items, onPick, disabled, line }) {
   const { inHub } = useInsightsHub();
   return (
@@ -60,7 +64,18 @@ function Chips({ items, onPick, disabled, line }) {
       useFlexGap
       flexWrap={line ? "nowrap" : "wrap"}
       gap={0.75}
-      sx={{ minWidth: 0 }}
+      sx={{
+        minWidth: 0,
+        // The room around the chips is for the ring of the focused one.
+        ...(line && {
+          [NARROW]: {
+            overflowX: "auto",
+            scrollbarWidth: "none",
+            p: "3px",
+            m: "-3px",
+          },
+        }),
+      }}
     >
       {items.map((text) => (
         <Box
@@ -74,6 +89,7 @@ function Chips({ items, onPick, disabled, line }) {
             py: 0.375,
             minWidth: 0,
             flexShrink: line ? 1 : 0,
+            ...(line && { [NARROW]: { flexShrink: 0 } }),
             whiteSpace: "nowrap",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -564,7 +580,7 @@ export default function AskPanel({ run, lens }) {
       >
         {/* Starting questions live inside the composer, on one line. */}
         {thread.length === 0 && (
-          <Box sx={{ px: 1.25, pt: 1 }}>
+          <Box sx={{ px: 1.25, pt: 1, containerType: "inline-size" }}>
             <Chips items={suggestions} onPick={ask} line disabled={blocked} />
           </Box>
         )}
