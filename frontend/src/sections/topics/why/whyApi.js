@@ -4715,7 +4715,9 @@ export function customDayRequest(body, day) {
 export function customSplitDay(explanation) {
   const request = explanation?.request ?? {};
   if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) return "";
-  if (comparesPreviousDays(explanation)) return "";
+  if (comparesPreviousDays(explanation) || isText(request.before_end)) {
+    return "";
+  }
   const split = timeOf(request.split_at);
   if (split === null || split % DAY_SPAN_MS !== 0) return "";
   return dayOfTime(split);
@@ -4730,8 +4732,9 @@ function wholeBucketEnd(t, bucket) {
 /**
  * What a topic's days were set against, as its page names it: "Previous 30
  * days" for as many days before them, "The 7 days before" for a shorter
- * range. "" for any other explanation: only a topic's page asks across the
- * time its range begins.
+ * range, "Same day last week" where those days end before the range starts
+ * (`before_end`). "" for any other explanation: only a topic's page asks
+ * across the time its range begins.
  */
 export function comparedDaysLabel(explanation) {
   const request = explanation?.request ?? {};
@@ -4742,6 +4745,13 @@ export function comparedDaysLabel(explanation) {
   const split = timeOf(request.split_at);
   const end = timeOf(request.window?.end);
   if (start === null || split === null || end === null) return "";
+  const until = timeOf(request.before_end);
+  if (until !== null && until < split) {
+    if (split - start !== PREVIOUS_MS) return dayRange(start, until - 1);
+    return until - start > DAY_SPAN_MS
+      ? "Same days last week"
+      : "Same day last week";
+  }
   const days = Math.round((split - start) / DAY_SPAN_MS);
   if (days < 1) return "";
   const noun = days === 1 ? "day" : "days";

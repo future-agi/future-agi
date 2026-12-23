@@ -23,24 +23,27 @@ const LIMIT = 42 * DAY;
 // Two stretches of a topic's days set against each other may reach further,
 // as the server takes them: 30 days and the 30 before them.
 const STRETCHES_LIMIT = 60 * DAY;
+// The longest question read by the hour.
+const HOURLY_LIMIT = 14 * DAY;
 
-// Where the days before the range start, when the page compares the range with
-// them (`compare`, as the topic read names it: {mode, start, end}); null with
-// no compare, or one that does not come before the range.
+// The days before the range that the page compares it with (`compare`, as the
+// topic read names it: {mode, start, end}), as `{ from, to }`; null with no
+// compare, or one that does not come before the range.
 function daysBefore(compare, lower) {
   if (!compare || compare.mode === "none") return null;
   const from = Date.parse(compare.start);
-  const to = Date.parse(compare.end);
-  return Number.isFinite(from) && Number.isFinite(to) && from < lower
-    ? from
-    : null;
+  const to = Math.min(Date.parse(compare.end), lower);
+  return from < to ? { from, to } : null;
 }
 
 /**
  * The question a topic's page asks about its measure: what set the range
  * apart from the days it is compared with (`compare`), read across the time
- * they meet (`split_at`), so the change explained is the one the page shows;
- * a release it is compared with is asked about as the release. With no
+ * the range starts (`split_at`), so the change explained is the one the page
+ * shows. A day set against the same day last week ends where that day did
+ * (`before_end`): the days between belong to neither, and are only looked in
+ * for what changed. A release it is compared with is asked about as the
+ * release. With no
  * compare, or one too long ago to read with the range, what moved the number
  * most inside the range. Null for a range that can't be read.
  */
@@ -77,8 +80,10 @@ export function topicWhyBody({
       end,
     });
   const before = runId || release ? null : daysBefore(compare, lower);
-  const from =
-    before !== null && upper - before <= STRETCHES_LIMIT ? before : lower;
+  const across = before !== null && upper - before.from <= STRETCHES_LIMIT;
+  const from = across ? before.from : lower;
+  // A range of a day or two is read by the hour, so that today is in it.
+  const byHour = upper - lower < 3 * DAY && upper - from <= HOURLY_LIMIT;
   return {
     project_id: projectId,
     ...(!runId && filters?.length ? { topic_filters: filters } : {}),
@@ -91,13 +96,19 @@ export function topicWhyBody({
     },
     start: new Date(from).toISOString(),
     end: new Date(upper).toISOString(),
-    ...(from < lower ? { split_at: new Date(lower).toISOString() } : {}),
-    bucket: upper - from < 3 * DAY ? "hour" : "day",
+    ...(across ? { split_at: new Date(lower).toISOString() } : {}),
+    ...(across && before.to < lower
+      ? { before_end: new Date(before.to).toISOString() }
+      : {}),
+    bucket: byHour ? "hour" : "day",
   };
 }
 
 const day = (time) => new Date(time).toISOString().slice(0, 10);
-const daysOf = (from, to) => `${day(from)} – ${day(Date.parse(to) - 1)}`;
+function daysOf(from, to) {
+  const [first, last] = [day(from), day(Date.parse(to) - 1)];
+  return first === last ? first : `${first} – ${last}`;
+}
 
 // The days a question reads, as the dialog says them: "2026-12-16 –
 // 2026-12-22 UTC, against 2026-12-09 – 2026-12-15".
@@ -105,7 +116,7 @@ function askedDays(body, compare) {
   if (body.compare === "before_marker")
     return `${daysOf(body.start, body.end)} UTC, against the days before ${compare?.marker?.name || "the release"}`;
   if (!body.split_at) return `${daysOf(body.start, body.end)} UTC`;
-  return `${daysOf(body.split_at, body.end)} UTC, against ${daysOf(body.start, body.split_at)}`;
+  return `${daysOf(body.split_at, body.end)} UTC, against ${daysOf(body.start, body.before_end ?? body.split_at)}`;
 }
 
 // A direct link opens a confirmation. Starting work is always a user action.

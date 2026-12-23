@@ -824,7 +824,7 @@ describe("Custom", () => {
 
   it("names the days a topic's range was set against", () => {
     const base = explanation();
-    const across = (start, split_at, end) =>
+    const across = (start, split_at, end, before_end) =>
       compareValue(
         explanation({
           request: {
@@ -864,9 +864,19 @@ describe("Two groups", () => {
     });
   };
   const grouped = () => {
+            before_end,
     const base = errors();
     return {
       ...base,
+    // Today against the same day last week, though it starts at a midnight.
+    expect(
+      across(
+        "2026-11-25T00:00:00Z",
+        "2026-12-02T00:00:00Z",
+        "2026-12-02T15:00:00Z",
+        "2026-11-25T15:00:00Z",
+      ),
+    ).toBe("Same day last week");
       request: { ...base.request, compare: { mode: "groups" }, split: SPLIT },
     };
   };

@@ -333,6 +333,16 @@ def _facts(project, metric, start, end):
     return facts.filter(pk__in=assigned.order_by().values("fact_id")).order_by()
 
 
+def _two_sides(project, metric, before, after):
+    """The sessions of two windows, ``(start, end)`` each: ``_facts`` from the
+    first one's start to the second one's end, without those of the days
+    between them (a day against the same day last week leaves six)."""
+    facts = _facts(project, metric, before[0], after[1])
+    if before[1] < after[0]:
+        facts = facts.exclude(started_at__gte=before[1], started_at__lt=after[0])
+    return facts
+
+
 def _saved(project, metric, start, end):
     rows = (
         InsightUnit.objects.filter(

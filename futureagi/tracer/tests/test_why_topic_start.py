@@ -15,7 +15,7 @@ from django.utils import timezone
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import Topic, TopicAssignment, TopicSessionFact
 from tracer.models.why import RELEASE, WhyExplanation
-from tracer.services.why import events, explanations, lanes
+from tracer.services.why import events, explanations, lanes, topic_series
 from tracer.tests._topics import live, topic
 from tracer.tests.test_why_markers import (
     VIEWER,
@@ -406,6 +406,58 @@ def test_a_topics_month_is_set_against_the_month_before(
         "end": now.isoformat(),
     }
     assert _start(auth_client, longer).status_code == 400
+
+
+def test_a_day_is_set_against_the_same_day_last_week_not_the_week_between(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Yesterday reads 60% and the same day last week 75%, as the page says.
+    The days between averaged 58%: they are looked in for what changed, and
+    are in neither level, nor in the split of the change."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    _seeded(observe_project, subject, now, [(7.5, 200, 150), (0.5, 200, 120)])
+    for ago in range(2, 7):
+        _seeded(observe_project, subject, now, [(ago, 40, 23)], lambda at: "between")
+    body = {
+        **_request(observe_project, subject.pk),
+        "start": (now - timedelta(days=8)).isoformat(),
+        "before_end": (now - timedelta(days=7)).isoformat(),
+        "split_at": (now - timedelta(days=1)).isoformat(),
+        "end": now.isoformat(),
+        "bucket": "hour",
+    }
+    released = _arrival("new", now - timedelta(days=3))
+
+    row = _row(_start(auth_client, body))
+    result, seen = _explained(row, monkeypatch, [released])
+
+    before, after = result["change"]["segments"]
+    assert (before["mean"], before["n"]) == (75.0, 200)
+    assert (after["mean"], after["n"]) == (60.0, 200)
+    assert before["start"] == row.request["window"]["start"]
+    assert before["end"] < row.request["before_end"]
+    shown = _on_the_page(observe_project, subject, now, 1)
+    assert (shown["previous"], shown["value"]) == (0.75, 0.6)
+    # What landed between can still be what set them apart.
+    assert seen[0] == (now - timedelta(days=8), now)
+    assert "new" in result["verdict"]["sentence"]
+    # Only the two days are split: no session of the days between is read.
+    metric = explanations._topic_metric(row, row.request["metric"])
+    sides = explanations._compared_sides(row)
+    read = topic_series._two_sides(observe_project, metric, *sides)
+    assert read.count() == 400
+    assert "between" not in json.dumps(result["decompose"])
+
+    # The days compared end by the split, on a live topic only.
+    for patch in (
+        {"before_end": now.isoformat()},
+        {"split_at": None, "before_end": body["before_end"]},
+        {"metric": {"type": "system_metric", "id": "error_rate"}},
+    ):
+        wrong = {k: v for k, v in {**body, **patch}.items() if v is not None}
+        response = _start(auth_client, wrong)
+        assert response.status_code == 400, response.content
+        assert "before_end" in response.content.decode()
 
 
 def _arrival(name, at):

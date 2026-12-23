@@ -447,7 +447,7 @@ def split_by(project, metric, before, after, key) -> dict | None:
         return None
     at = before[1]
     rows = (
-        topic_series._facts(project, metric, before[0], after[1])
+        topic_series._two_sides(project, metric, before, after)
         .annotate(
             level=KeyTextTransform(key, "attrs"),
             side=Case(
@@ -516,7 +516,7 @@ def cost_factors(project, metric, before, after) -> dict | None:
 
     at = before[1]
     rows = (
-        topic_series._facts(project, metric, before[0], after[1])
+        topic_series._two_sides(project, metric, before, after)
         .annotate(
             cost=measures._json_number("cost_usd", "metrics"),
             tokens=measures._json_number("tokens", "metrics"),

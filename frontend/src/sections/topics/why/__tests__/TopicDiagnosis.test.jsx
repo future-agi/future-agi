@@ -123,7 +123,8 @@ describe("Topic diagnosis", () => {
       end: week.end,
       bucket: "day",
     });
-    // Today against the same day last week: the days between are read too.
+    // Today against the same day last week: that day's level alone, though the
+    // days between are looked in too.
     expect(
       topicWhyBody({
         ...props,
@@ -137,9 +138,11 @@ describe("Topic diagnosis", () => {
       }),
     ).toMatchObject({
       start: "2026-01-07T00:00:00.000Z",
+      before_end: "2026-01-08T00:00:00.000Z",
       split_at: "2026-01-14T00:00:00.000Z",
-      bucket: "day",
+      bucket: "hour",
     });
+    expect(ask({ compare })).not.toHaveProperty("before_end");
     // No compare, or a saved report's sample: what moved most in the range.
     for (const patch of [
       {},
@@ -196,6 +199,24 @@ describe("Topic diagnosis", () => {
     );
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "2026-01-08 – 2026-01-14 UTC, against 2026-01-01 – 2026-01-07",
+    );
+  });
+
+  it("names the day a day is set against, not the week between", () => {
+    mount(
+      <TopicWhyButton
+        {...props}
+        start="2026-01-14T00:00:00Z"
+        end="2026-01-14T15:00:00Z"
+        compare={{
+          mode: "prev7",
+          start: "2026-01-07T00:00:00Z",
+          end: "2026-01-07T15:00:00Z",
+        }}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "2026-01-14 UTC, against 2026-01-07",
     );
   });
 

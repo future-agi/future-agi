@@ -279,6 +279,7 @@ def request_for(
     filters: list[dict] | None = None,
     split_at: datetime | None = None,
     split: dict | None = None,
+    before_end: datetime | None = None,
 ) -> dict:
     """What an explanation is asked about. The scope is the whole project
     (``{}``), or with ``filters`` (``[{key, op, value}]``, keys checked by
@@ -289,7 +290,8 @@ def request_for(
     (``{key, a, b}``, checked by the caller) names those groups. ``split_at``
     is a time the change is read across instead of searched for: when an Ask
     page saw its share step, or the start of the last days compared with
-    the days before them."""
+    the days before them; ``before_end`` is where those days end when that
+    is before ``split_at`` (the same day last week)."""
     scope: dict[str, Any] = {}
     if metric.get("type") == topic_series.TYPE:
         scope = {
@@ -315,6 +317,8 @@ def request_for(
         asked["compare"] = compare
     if split_at is not None:
         asked["split_at"] = split_at
+    if before_end is not None and before_end != split_at:
+        asked["before_end"] = before_end
     if split is not None:
         asked["split"] = {key: split[key] for key in ("key", "a", "b")}
     kept: dict = plain(asked)
@@ -673,21 +677,26 @@ def _compared_stretch(explanation) -> tuple[datetime, datetime] | None:
 
 def _compared_sides(explanation):
     """The two stretches of days ``_compared_stretch`` holds, ``(start, end)``
-    each, the earlier first; None for any other question."""
+    each, the earlier first; None for any other question. The earlier one can
+    end before the later one starts (``before_end``): today against the same
+    day last week. The days between are in neither."""
     stretch = _compared_stretch(explanation)
     if stretch is None:
         return None
-    split = _at(explanation.request["split_at"])
-    return (stretch[0], split), (split, stretch[1])
+    asked = explanation.request
+    split = _at(asked["split_at"])
+    until = _at(asked["before_end"]) if asked.get("before_end") else split
+    return (stretch[0], until), (split, stretch[1])
 
 
-def _topic_change(explanation, metric, start, at, end, closed) -> dict:
-    """The change between ``[start, at)`` and ``[at, end)`` over a topic's
-    sessions: each side's level over all of them, the change the topic's page
+def _topic_change(explanation, metric, sides, closed) -> dict:
+    """The change between the two stretches ``sides`` over a topic's
+    sessions: each one's level over all of them, the change the topic's page
     shows, and whether that page calls it one."""
     topic = _topic_metric(explanation, metric)
-    before = topic_series.level(explanation.project, topic, start, at)
-    after = topic_series.level(explanation.project, topic, at, end)
+    before, after = (
+        topic_series.level(explanation.project, topic, *side) for side in sides
+    )
     moved, p = topic_series.moved(topic, before, after)
     timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
     found: dict = change_points.level_split(timed, before, after, moved=moved, p=p)
@@ -729,16 +738,17 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     compare = explanation.request.get("compare") or {}
     same_weekday = compare.get("baseline", SAME_WEEKDAY) == SAME_WEEKDAY
     split_at = explanation.request.get("split_at")
+    sides = _compared_sides(explanation)
     if split_at and metric["type"] == series.ASK_ANSWER:
         # Across the time the Ask page saw the share step, by the rule the
         # page used, on the rows' counts rather than the hours' shares.
         change = change_points.share_split(
             closed, _at(split_at), same_weekday=same_weekday
         )
-    elif split_at and _compared_stretch(explanation) is not None:
+    elif sides is not None:
         # The two stretches a topic's page compares, by its own numbers and
         # its own rule for what counts as a change.
-        change = _topic_change(explanation, metric, start, _at(split_at), end, closed)
+        change = _topic_change(explanation, metric, sides, closed)
     elif split_at:
         # Across the time asked for (Compare's "Previous 7 days"): the days
         # after it against the days before it, with no break searched for.
@@ -1377,6 +1387,9 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
     if as_of:
         end = min(end, _at(as_of))
     before, after = split_windows(change, onset, start, end, bucket)
+    sides = _compared_sides(explanation)
+    if sides is not None:
+        before = sides[0]
     found = _events_back(explanation.result.get("events") or [])
     compared = explanation.result.get("comparisons") or {}
     skip: set[str] = set()
