@@ -22852,6 +22852,32 @@
     "output_cost_per_token_batches": 1e-06,
     "source": "https://developers.openai.com/api/docs/pricing"
   },
+  "deepgram/aura": {
+    "input_cost_per_character": 1.5e-05,
+    "litellm_provider": "deepgram",
+    "metadata": {
+      "calculation": "$0.015/1000 characters = $0.000015 per character",
+      "original_pricing_per_1k_characters": 0.015
+    },
+    "mode": "audio_speech",
+    "source": "https://deepgram.com/pricing",
+    "supported_endpoints": [
+      "/v1/audio/speech"
+    ]
+  },
+  "deepgram/aura-2": {
+    "input_cost_per_character": 3e-05,
+    "litellm_provider": "deepgram",
+    "metadata": {
+      "calculation": "$0.030/1000 characters = $0.00003 per character",
+      "original_pricing_per_1k_characters": 0.03
+    },
+    "mode": "audio_speech",
+    "source": "https://deepgram.com/pricing",
+    "supported_endpoints": [
+      "/v1/audio/speech"
+    ]
+  },
   "deepgram/base": {
     "input_cost_per_second": 0.00020833,
     "litellm_provider": "deepgram",
