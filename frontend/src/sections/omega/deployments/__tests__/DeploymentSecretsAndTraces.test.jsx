@@ -11,9 +11,9 @@ import {
 import DeploymentDetailPage from "../DeploymentDetailPage";
 import {
   DeploymentEnvSecretsPane,
-  DeploymentOverviewMetrics,
   DeploymentTracesPane,
 } from "../detail/DeploymentLiveWorkspace";
+import DeploymentOverview from "../detail/DeploymentOverview";
 import { deploymentPath } from "../lib/links";
 import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
@@ -399,7 +399,7 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
     expect(grid).not.toHaveTextContent("/healthz");
     expect(grid).not.toHaveTextContent("zero-downtime");
 
-    renderDeployments(<DeploymentOverviewMetrics deployment={dep} />);
+    renderDeployments(<DeploymentOverview deployment={dep} />);
     expect(screen.getAllByTestId("deployment-metrics-grid")[1]).not.toHaveTextContent(
       "/healthz",
     );

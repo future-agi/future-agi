@@ -4,7 +4,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ListToolbar from "src/components/list-toolbar";
@@ -22,6 +22,7 @@ import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
+import { deriveDeploymentStatus } from "./lib/deploymentStatus";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -37,9 +38,11 @@ const STATUS_OPTIONS = [
   { value: "failed", label: "Failed" },
 ];
 
-function effectiveStatus(deployment) {
-  if (deployment.stopped) return "stopped";
-  return deployment.status || "";
+/** A failed update of a deployment that still serves is both live and failed. */
+function matchesStatus(deployment, wanted) {
+  if (deployment.stopped) return wanted === "stopped";
+  if (wanted === "live") return deriveDeploymentStatus(deployment).isLive;
+  return deployment.status === wanted;
 }
 
 /** What Deployments can deploy, in the words the P23 switch decides. */
@@ -101,8 +104,6 @@ function SecretsButton() {
 function ListBody() {
   const words = useProjectWords();
   const list = useDeploymentList();
-  const [params] = useSearchParams();
-  const previewState = params.get("state");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const deployments = useMemo(() => list.data ?? [], [list.data]);
@@ -110,7 +111,7 @@ function ListBody() {
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return deployments.filter((item) => {
-      if (statusFilter && effectiveStatus(item) !== statusFilter) return false;
+      if (statusFilter && !matchesStatus(item, statusFilter)) return false;
       if (!needle) return true;
       return (
         item.name?.toLowerCase().includes(needle) ||
@@ -127,20 +128,12 @@ function ListBody() {
   };
 
   let content;
-  if (previewState === "loading" || list.isLoading) content = <LoadingRows />;
-  else if (previewState === "error" || errorWithoutData(list))
+  if (list.isLoading) content = <LoadingRows />;
+  else if (errorWithoutData(list))
     content = (
-      <DeploymentErrorState
-        error={
-          list.error || {
-            state: "unavailable",
-            message: "Unable to load deployments right now.",
-          }
-        }
-        onRetry={() => list.refetch()}
-      />
+      <DeploymentErrorState error={list.error} onRetry={() => list.refetch()} />
     );
-  else if (previewState === "empty" || deployments.length === 0)
+  else if (deployments.length === 0)
     content = (
       <StatePanel
         testId="deployments-empty"
@@ -223,13 +216,12 @@ function ListBody() {
     );
 
   const showHeaderCreate =
-    previewState !== "empty" &&
-    (deployments.length > 0 || (list.error && list.data != null));
+    deployments.length > 0 || (list.error && list.data != null);
 
   const needsEngineSetup = errorWithoutData(list) && isDeploymentsOff(list.error);
   const frameBadge = needsEngineSetup
     ? "Set up"
-    : deployments.length > 0 && previewState !== "empty"
+    : deployments.length > 0
       ? deployments.length
       : null;
 

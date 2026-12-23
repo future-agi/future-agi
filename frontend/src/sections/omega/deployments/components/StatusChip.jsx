@@ -73,18 +73,25 @@ Dot.propTypes = { tone: PropTypes.string, pulse: PropTypes.bool };
  * deployment only this host can reach says "Running on this host" instead of
  * "Live" (`hostOnly`, lib/reach.js). A deployment with a `stopped` record
  * says "Stopped" whatever its status (the raw status stays in `data-status`).
+ * `label` and `role` replace the status word where it alone would be wrong
+ * (listStatusOf).
  */
 export function StatusChip({
   status,
   testId = "deployment-status",
   hostOnly,
   stopped,
+  label: ownLabel,
+  role: ownRole,
 }) {
   const theme = useTheme();
   const isStopped = Boolean(stopped);
-  const local = hostOnly === true && status === "live" && !isStopped;
-  const label = local ? HOST_ONLY_STATUS : statusLabel(status, { stopped });
-  const role = isStopped ? "neutral" : STATUS_ROLE[status] || "neutral";
+  const local =
+    hostOnly === true && status === "live" && !isStopped && !ownLabel;
+  const label =
+    ownLabel || (local ? HOST_ONLY_STATUS : statusLabel(status, { stopped }));
+  const role =
+    ownRole || (isStopped ? "neutral" : STATUS_ROLE[status] || "neutral");
   const colors = statusColors(theme, role);
   return (
     <Box
@@ -119,6 +126,8 @@ StatusChip.propTypes = {
   testId: PropTypes.string,
   hostOnly: PropTypes.bool,
   stopped: PropTypes.object,
+  label: PropTypes.string,
+  role: PropTypes.string,
 };
 
 export function HealthChip({ status }) {

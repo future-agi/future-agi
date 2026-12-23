@@ -1,0 +1,52 @@
+// What a deployment's tracing does right now, from the server's `observe`
+// answer ({enabled, link, projectId, linkError}). Turned on and traces
+// arriving are two facts: a deployment can be traced while its link to Observe
+// is still being made, is broken, or was never set up on this server.
+
+import { observeLinkState } from "./runMetrics";
+
+export const TRACING = Object.freeze({
+  /** The server says nothing about tracing. */
+  UNKNOWN: "unknown",
+  OFF: "off",
+  ON: "on",
+  /** On, and the link to Observe is being made. */
+  LINKING: "linking",
+  /** On, but traces do not reach Observe. */
+  FAILING: "failing",
+  /** On, but this server sends nothing to Observe. */
+  NOT_LINKED: "not-linked",
+});
+
+const LABELS = {
+  [TRACING.OFF]: "Tracing off",
+  [TRACING.ON]: "Tracing on",
+  [TRACING.LINKING]: "Tracing on, linking to Observe",
+  [TRACING.FAILING]: "Tracing on, traces are not arriving",
+  [TRACING.NOT_LINKED]: "Tracing on, not linked to Observe",
+};
+
+const LINK_STATES = {
+  linked: TRACING.ON,
+  pending: TRACING.LINKING,
+  failing: TRACING.FAILING,
+};
+
+/** -> {state, label, projectId, projectName, reason}; label is null when unknown. */
+export function tracingStateOf(deployment) {
+  const observe = deployment?.observe;
+  const link = observeLinkState(deployment);
+  const state = !observe
+    ? TRACING.UNKNOWN
+    : observe.enabled === false
+      ? TRACING.OFF
+      : LINK_STATES[link.kind] ||
+        (observe.enabled === true ? TRACING.NOT_LINKED : TRACING.UNKNOWN);
+  return {
+    state,
+    label: LABELS[state] || null,
+    projectId: link.projectId || null,
+    projectName: observe?.projectName || null,
+    reason: link.reason || null,
+  };
+}

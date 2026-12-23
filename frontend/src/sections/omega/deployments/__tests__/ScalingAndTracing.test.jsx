@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deploymentCreateRequest } from "../../code/deploymentRequests";
 import {
   DeploymentEnvSecretsPane,
-  DeploymentOverviewMetrics,
   DeploymentTracesPane,
 } from "../detail/DeploymentLiveWorkspace";
+import DeploymentOverview from "../detail/DeploymentOverview";
 import {
   DEFAULT_SCALING,
   DEFAULT_TRACING,
@@ -478,8 +478,9 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     );
   });
 
-  it("renders Scaling & Concurrency summary on Overview tab", () => {
+  it("shows only the scaling limits the server holds on the Overview tab", () => {
     const dep = detailView({
+      scale: { min: 0, max: 10, generation: 3 },
       scaling: {
         minReplicas: 0,
         maxReplicas: 10,
@@ -493,10 +494,18 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
         sampleRate: 0.1,
       },
     });
-    renderDeployments(<DeploymentOverviewMetrics deployment={dep} />);
+    const { unmount } = renderDeployments(
+      <DeploymentOverview deployment={dep} />,
+    );
     const card = screen.getByTestId("deployment-overview-scaling-card");
-    expect(card).toHaveTextContent("0–10 replicas");
-    expect(card).toHaveTextContent("150 max");
-    expect(card).toHaveTextContent("Tracing → Production Fleet (10%)");
+    expect(card).toHaveTextContent("0 to 10 replicas.");
+    // Calls per replica, idle time and sampling rate are not in the server's
+    // answer, so no page may show them as facts.
+    expect(document.body).not.toHaveTextContent(/150|10%|idle/i);
+    unmount();
+
+    // A server without scaling sends no limits: no card, no invented default.
+    renderDeployments(<DeploymentOverview deployment={detailView()} />);
+    expect(screen.queryByTestId("deployment-overview-scaling-card")).toBeNull();
   });
 });

@@ -16,6 +16,7 @@ import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import { StatusChip } from "../components/StatusChip";
+import { listStatusOf } from "../lib/deploymentStatus";
 import { displayUrl, relativeTime } from "../lib/format";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
@@ -32,14 +33,14 @@ import {
 } from "./RunMetricCells";
 
 const COLUMNS = [
-  { label: "Name", width: "16%" },
-  { label: "Status", width: "11%" },
-  { label: "Live revision", width: "9%" },
-  { label: "URL", width: "13%" },
+  { label: "Name", width: "15%" },
+  { label: "Status", width: "15%" },
+  { label: "Live revision", width: "8%" },
+  { label: "URL", width: "12%" },
   { label: "Updated", width: "8%" },
   ...RUN_METRICS.map((metric, index) => ({
     label: metric.label,
-    width: ["7%", "7%", "13%", "8%"][index],
+    width: ["7%", "7%", "12%", "8%"][index],
   })),
   { label: "", width: "8%" },
 ];
@@ -51,6 +52,19 @@ function liveText(deployment) {
   if (!deployment.liveRevision) return EMPTY;
   return `Revision ${deployment.liveRevision}`;
 }
+
+function ListStatus({ deployment }) {
+  return (
+    <StatusChip
+      status={deployment.status}
+      hostOnly={isHostOnly(deployment)}
+      stopped={deployment.stopped}
+      {...listStatusOf(deployment)}
+    />
+  );
+}
+
+ListStatus.propTypes = { deployment: PropTypes.object.isRequired };
 
 /**
  * The deployment's address. Only this host can reach it today (lib/reach.js),
@@ -157,11 +171,7 @@ function DeploymentCard({ deployment, metrics, onOpen }) {
         }}
       >
         <NameCell deployment={deployment} tabIndex={-1} />
-        <StatusChip
-          status={deployment.status}
-          hostOnly={isHostOnly(deployment)}
-          stopped={deployment.stopped}
-        />
+        <ListStatus deployment={deployment} />
       </Box>
       <Box
         sx={{
@@ -303,11 +313,7 @@ export default function DeploymentsTable({ deployments }) {
                 <NameCell deployment={deployment} />
               </TableCell>
               <TableCell>
-                <StatusChip
-                  status={deployment.status}
-                  hostOnly={isHostOnly(deployment)}
-                  stopped={deployment.stopped}
-                />
+                <ListStatus deployment={deployment} />
               </TableCell>
               <TableCell
                 sx={{

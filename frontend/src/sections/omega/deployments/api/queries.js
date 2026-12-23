@@ -84,6 +84,13 @@ export const deploymentKeys = {
     id,
     "health",
   ],
+  metrics: (scope, id) => [
+    "omega-deployments",
+    scope,
+    "deployment",
+    id,
+    "metrics",
+  ],
   credentials: (scope) => ["omega-deployments", scope, "credentials"],
 };
 
@@ -160,6 +167,19 @@ export function useDeploymentHealth(id, enabled = true) {
     queryKey: deploymentKeys.health(scope, id),
     queryFn: () => api.health(id),
     enabled: Boolean(id) && enabled,
+    refetchInterval: healthPollInterval,
+    retry: retryRead,
+  });
+}
+
+/** The last hour of calls. An older server has no such route: no data then. */
+export function useDeploymentMetrics(id, enabled = true) {
+  const api = useDeploymentsApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: deploymentKeys.metrics(scope, id),
+    queryFn: () => api.metrics(id),
+    enabled: Boolean(id) && enabled && typeof api?.metrics === "function",
     refetchInterval: healthPollInterval,
     retry: retryRead,
   });

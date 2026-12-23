@@ -6,6 +6,7 @@ import Typography from "@mui/material/Typography";
 
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
+import { servingRevision } from "../lib/deploymentStatus";
 import {
   absoluteTime,
   actionLabel,
@@ -25,6 +26,12 @@ export const canRollBackTo = (deployment, revision) =>
   revision.revision !== deployment.liveRevision &&
   deployment.liveRevision !== null &&
   !isBusy(deployment.status);
+
+/** "live" only for the revision that serves, whatever its record still says. */
+function shownStatus(deployment, revision) {
+  if (revision.revision === servingRevision(deployment)) return "live";
+  return revision.status === "live" ? "superseded" : revision.status;
+}
 
 function RevisionRow({
   deployment,
@@ -75,7 +82,10 @@ function RevisionRow({
           <Typography typography="s1" fontWeight="fontWeightMedium">
             Revision {revision.revision}
           </Typography>
-          <StatusChip status={revision.status} testId="revision-status" />
+          <StatusChip
+            status={shownStatus(deployment, revision)}
+            testId="revision-status"
+          />
         </Box>
         <Box sx={{ minWidth: 0 }}>
           <Typography

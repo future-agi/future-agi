@@ -9,6 +9,7 @@ import { RouterLink } from "src/routes/components";
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
 
 import { deploymentPath } from "../lib/links";
+import { TRACING, tracingStateOf } from "../lib/observeState";
 import DeployIcon from "./DeployIcon";
 
 /**
@@ -22,7 +23,8 @@ import DeployIcon from "./DeployIcon";
  *    `linkError.message` names what fixes it (most failures EE retries by
  *    itself; a link Future AGI holds in another workspace cannot move), so
  *    this card adds no promise of its own;
- *  - off: this server does not link deployments to Observe.
+ *  - off: this server does not link deployments to Observe;
+ *  - tracing turned off for this deployment (`enabled` false).
  * With no relay at all (`observe` is null) there is nothing to show.
  */
 function observeHref(deployment, location = window.location) {
@@ -41,7 +43,8 @@ function observeHref(deployment, location = window.location) {
 export default function ObserveCard({ deployment }) {
   const observe = deployment?.observe;
   if (!observe) return null;
-  const href = observeHref(deployment);
+  const isOff = tracingStateOf(deployment).state === TRACING.OFF;
+  const href = isOff ? null : observeHref(deployment);
 
   if (href) {
     return (
@@ -82,8 +85,9 @@ export default function ObserveCard({ deployment }) {
     );
   }
 
-  const message =
-    observe.link === "off"
+  const message = isOff
+    ? "Tracing is off for this deployment, so no traces of its runs are kept."
+    : observe.link === "off"
       ? "This server does not send deployment traces to Observe. An administrator maps this workspace to Future AGI Observe to turn it on."
       : observe.link === "failing"
         ? `Traces do not reach Observe: ${observe.linkError?.message || "the link to Observe failed."}`
@@ -93,7 +97,9 @@ export default function ObserveCard({ deployment }) {
       <Typography
         typography="s2"
         color={
-          observe.link === "failing" ? "status.warning.fg" : "text.secondary"
+          observe.link === "failing" && !isOff
+            ? "status.warning.fg"
+            : "text.secondary"
         }
         data-testid="observe-link-state"
         data-link={observe.link}

@@ -30,6 +30,7 @@ export const deploymentRoutes = {
   list: () => ROOT,
   one: (id) => `${ROOT}/${segment(id)}`,
   health: (id) => `${ROOT}/${segment(id)}/health`,
+  metrics: (id) => `${ROOT}/${segment(id)}/metrics`,
   logs: (id) => `${ROOT}/${segment(id)}/logs`,
   revisions: (id) => `${ROOT}/${segment(id)}/revisions`,
   invoke: (id) => `${ROOT}/${segment(id)}/invoke`,
@@ -343,6 +344,11 @@ export function createDeploymentsApi({
       ),
     /** -> { health, liveRevision } */
     health: (id) => omegaJson(deploymentRoutes.health(id)),
+    /**
+     * -> the last hour: `requests` {calls, errorRate (0 to 1), p50Ms, p95Ms},
+     * or {available: false, reason} when this server cannot count calls.
+     */
+    metrics: (id) => omegaJson(deploymentRoutes.metrics(id)),
     /**
      * Vault credentials a deployment can reference by name. Values never
      * leave EE; this lists names, kinds and status only.
