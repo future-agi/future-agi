@@ -72,7 +72,7 @@ describe("WidgetPieCharts tooltip formatting", () => {
     const rawUnit = "<span>ms & s</span>";
     render(
       <WidgetPieCharts
-        groups={[makeGroup([{ name: "gold", value: 5 }])]}
+        groups={[makeGroup([{ name: "gold", value: 5 }], { aggregation: "avg" })]}
         colorFor={() => "#123456"}
         baseFormatConfig={{ unit: rawUnit }}
         fallbackDecimals={2}
@@ -90,9 +90,14 @@ describe("WidgetPieCharts tooltip formatting", () => {
   it("preserves plain numeric values with standard units", () => {
     render(
       <WidgetPieCharts
-        groups={[makeGroup([{ name: "gold", value: 5 }])]}
+        groups={[
+          makeGroup([{ name: "gold", value: 5 }], {
+            aggregation: "avg",
+            unit: "ms",
+          }),
+        ]}
         colorFor={() => "#123456"}
-        baseFormatConfig={{ unit: "ms" }}
+        baseFormatConfig={{}}
         fallbackDecimals={2}
       />,
     );
@@ -100,6 +105,6 @@ describe("WidgetPieCharts tooltip formatting", () => {
     expect(h.apex).toHaveBeenCalled();
     const { options } = h.apex.mock.calls[0][0];
 
-    expect(options.tooltip.y.formatter(5)).toBe("5 ms");
+    expect(options.tooltip.y.formatter(5)).toBe("5.00 ms");
   });
 });
