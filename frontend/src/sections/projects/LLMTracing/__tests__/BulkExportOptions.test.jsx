@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 import BulkExportButton from "../BulkExportButton";
+import BulkExportScheduleDialog from "../BulkExportScheduleDialog";
 
 const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 // Scheduled export controls follow the integrations role; act as an admin.
@@ -28,15 +29,35 @@ const columns = [
   { id: "output", name: "Output" },
 ];
 
-async function chooseOptions(button) {
-  get.mockResolvedValue({ data: { fields: columns } });
-  fireEvent.click(screen.getByRole("button", { name: button }));
+function renderScheduleDialog(filters = { filters: [] }) {
+  render(
+    <BulkExportScheduleDialog
+      schedule
+      projectId="project"
+      rowType="traces"
+      filters={filters}
+      format="csv"
+      initialFields={[]}
+      initialCompression="none"
+      onApply={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+}
+
+async function pickOptions() {
   await screen.findByLabelText("Trace Name");
   fireEvent.click(screen.getByLabelText("Select all fields"));
   fireEvent.click(screen.getByLabelText("Trace Name"));
   fireEvent.click(screen.getByLabelText("Trace Id"));
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Compression" }));
   fireEvent.click(await screen.findByRole("option", { name: "Gzip" }));
+}
+
+async function chooseOptions(button) {
+  get.mockResolvedValue({ data: { fields: columns } });
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  await pickOptions();
 }
 
 it("sends selection order and compression for a one-off export", async () => {
@@ -74,9 +95,10 @@ it("select all retains the empty-list all-fields contract", async () => {
 });
 
 it("includes options in the schedule form payload", async () => {
+  get.mockResolvedValue({ data: { fields: columns } });
   post.mockResolvedValue({ data: {} });
-  render(<BulkExportButton projectId="project" rowType="traces" />);
-  await chooseOptions("Schedule export");
+  renderScheduleDialog();
+  await pickOptions();
   for (const [label, value] of [
     ["Bucket", "export-bucket"],
     ["Region", "us-east-1"],
@@ -119,19 +141,19 @@ it.each([false, true])(
       },
     });
     post.mockResolvedValue({ data: {} });
-    render(
-      <BulkExportButton
-        projectId="project"
-        rowType="traces"
-        filters={filters}
-        attributeKeys={attributeKeys}
-      />,
-    );
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: scheduled ? "Schedule export" : "Export options",
-      }),
-    );
+    if (scheduled) {
+      renderScheduleDialog({ filters, attribute_keys: attributeKeys });
+    } else {
+      render(
+        <BulkExportButton
+          projectId="project"
+          rowType="traces"
+          filters={filters}
+          attributeKeys={attributeKeys}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Export options" }));
+    }
     await screen.findByLabelText("customer_tier");
     expect(get).toHaveBeenCalledWith("/tracer/bulk-exports/", {
       params: {

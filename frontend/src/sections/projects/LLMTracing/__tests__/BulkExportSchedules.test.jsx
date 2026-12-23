@@ -8,6 +8,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import BulkExportButton from "../BulkExportButton";
+import BulkExportScheduleDialog from "../BulkExportScheduleDialog";
 
 const { post, get, patch, del, enqueueSnackbar } = vi.hoisted(() => ({
   post: vi.fn(),
@@ -256,8 +257,19 @@ describe("schedule creation", () => {
   it("posts the prefix exactly as typed and shows a success toast", async () => {
     get.mockResolvedValue({ data: { fields: columns } });
     post.mockResolvedValueOnce({ data: { ...daily } });
-    renderButton();
-    fireEvent.click(screen.getByRole("button", { name: "Schedule export" }));
+    render(
+      <BulkExportScheduleDialog
+        schedule
+        projectId="project"
+        rowType="traces"
+        filters={{ filters: [] }}
+        format="csv"
+        initialFields={[]}
+        initialCompression="none"
+        onApply={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
     await screen.findByLabelText("Trace Name");
     for (const [label, value] of [
       ["Bucket", "export-bucket"],

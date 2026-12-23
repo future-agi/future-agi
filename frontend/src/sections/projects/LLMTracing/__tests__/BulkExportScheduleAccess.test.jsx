@@ -123,13 +123,12 @@ const bigQuery = [
   ["Service account JSON", '{"type": "service_account"}'],
 ];
 
-describe("scheduled exports for a role that cannot change them", () => {
-  it("disables Schedule export and keeps one-off exports and the list open", () => {
-    access.canManage = false;
+it.each([true, false])(
+  "offers one-off exports and the list but no new schedule, canManage=%s",
+  (canManage) => {
+    access.canManage = canManage;
     renderButton();
-    expect(
-      screen.getByRole("button", { name: "Schedule export" }),
-    ).toBeDisabled();
+    expect(screen.queryByText("Schedule export")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Export all rows" }),
     ).toBeEnabled();
@@ -139,8 +138,10 @@ describe("scheduled exports for a role that cannot change them", () => {
     expect(
       screen.getByRole("button", { name: "Manage schedules" }),
     ).toBeEnabled();
-  });
+  },
+);
 
+describe("scheduled exports for a role that cannot change them", () => {
   it("keeps Export options usable", async () => {
     access.canManage = false;
     get.mockResolvedValue({ data: { fields: columns } });
