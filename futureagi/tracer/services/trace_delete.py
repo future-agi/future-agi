@@ -227,7 +227,7 @@ def _retire_ch_only_dependents(
     from tracer.models.observation_span import EvalLogger
     from tracer.models.project import Project
     from tracer.models.trace_annotation import TraceAnnotation
-    from tracer.services.analysis_retention import retire_analysis_sources
+    from tracer.services.analysis_retention import _uuids, retire_analysis_sources
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
     from tracer.tasks.trace_delete_cascade import retire_ch_only_session_copies_task
 
@@ -242,28 +242,25 @@ def _retire_ch_only_dependents(
             .filter(pk=project.id)
             .values_list("pk", flat=True)
         )
-        # Deleted tasks too: an Ask run ended by an earlier delete, or earlier
-        # in this one, still has its results on the traces deleted only now.
-        task_ids = [
-            str(task_id)
-            for task_id in EvalTask._base_manager.filter(
-                project_id=project.id
-            ).values_list("id", flat=True)
-        ]
         # The Ask runs end before their results are swept, as in the Postgres
         # delete: a result being stored is waited for and swept with the rest,
         # and none is stored after it.
         retire_analysis_sources(project_id=project.id, trace_ids=ch_ids, cutoff=cutoff)
-        results = EvalLogger.no_workspace_objects.filter(
-            trace_id__in=ch_ids, eval_task_id__in=task_ids
+        # Of the project's tasks, those with a result on these traces, deleted
+        # ones too: an Ask run ended by an earlier delete, or earlier in this
+        # one, still has its results on the traces deleted only now.
+        results = EvalLogger.no_workspace_objects.filter(trace_id__in=ch_ids)
+        stored_by = results.order_by().values_list("eval_task_id", flat=True)
+        tasks = EvalTask._base_manager.filter(
+            project_id=project.id, id__in=_uuids(stored_by.distinct())
         )
+        task_ids = [str(pk) for pk in tasks.values_list("id", flat=True)]
+        results = results.filter(eval_task_id__in=task_ids)
         if cutoff is not None:
             # However new, what a run that has ended stored is of the old spans.
             # Only a task that goes on, or one made since, can have read the
             # trace sent again.
-            ended = EvalTask._base_manager.filter(
-                id__in=task_ids, deleted=True, created_at__lte=cutoff
-            )
+            ended = tasks.filter(deleted=True, created_at__lte=cutoff)
             ended_ids = [str(pk) for pk in ended.values_list("id", flat=True)]
             results = results.filter(
                 Q(created_at__lte=cutoff) | Q(eval_task_id__in=ended_ids)

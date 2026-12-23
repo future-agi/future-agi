@@ -13,6 +13,7 @@ from unittest import mock
 
 import pytest
 from django.db import close_old_connections, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tfc.temporal.eval_tasks.activities import _requeue_lost_entry_sync
@@ -465,6 +466,25 @@ def test_a_late_collector_delete_tells_the_runs_that_ended_since_by_their_age(
     for result in results:
         result.refresh_from_db()
     assert [result.deleted for result in results] == [True, False]
+
+
+def test_a_collector_delete_does_not_go_through_every_run_that_has_ended(
+    source, delete_collector_trace
+):
+    """A project keeps its ended Ask runs for good, and this holds the
+    project: it asks only about tasks with a result on the trace."""
+    entry, _ = add_membership(source)
+    other, _, _ = instant(source.project, timezone.now())
+    retention._retire_instant_task(
+        other.id, organization_id=source.project.organization_id
+    )
+
+    with CaptureQueriesContext(connection) as asked:
+        delete_collector_trace(cutoff=timezone.now())
+
+    entry.refresh_from_db()
+    assert entry.deleted
+    assert not [query for query in asked if str(other.id) in query["sql"]]
 
 
 @pytest.mark.parametrize("edge", ["trace", "version"])
