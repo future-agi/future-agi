@@ -215,6 +215,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 raw_span_ids_for_bulk=bulk_sync,
             )
             if not span_id_list:
+                _assert_dataset_creation_allowed(org)
                 raise ValueError(
                     SPANS_UNAVAILABLE if bulk_sync else "No rows match the selection."
                 )
@@ -990,6 +991,16 @@ def _first_root_span_id_per_trace(trace_ids, project_id):
     ]
 
 
+def _assert_dataset_creation_allowed(organization):
+    if check_if_dataset_creation_is_allowed is not None:
+        # Observe creations are never SDK uploads, so the limit binds them.
+        check = check_if_dataset_creation_is_allowed(organization)
+        if check.outcome == DatasetLimitOutcome.UNVERIFIED:
+            raise DatasetLimitCheckFailed
+        if check.outcome == DatasetLimitOutcome.LIMIT_REACHED:
+            raise DatasetLimitReached(check.limit)
+
+
 def create_new_dataset(new_dataset_name, organization, workspace, user_id):
     if Dataset.no_workspace_objects.filter(
         workspace_scope_q("workspace", workspace, organization),
@@ -999,13 +1010,7 @@ def create_new_dataset(new_dataset_name, organization, workspace, user_id):
     ).exists():
         raise ValueError(get_error_message("DATASET_EXIST_IN_ORG"))
 
-    if check_if_dataset_creation_is_allowed is not None:
-        # Observe creations are never SDK uploads, so the limit binds them.
-        check = check_if_dataset_creation_is_allowed(organization)
-        if check.outcome == DatasetLimitOutcome.UNVERIFIED:
-            raise DatasetLimitCheckFailed
-        if check.outcome == DatasetLimitOutcome.LIMIT_REACHED:
-            raise DatasetLimitReached(check.limit)
+    _assert_dataset_creation_allowed(organization)
 
     return Dataset.no_workspace_objects.create(
         id=uuid.uuid4(),
