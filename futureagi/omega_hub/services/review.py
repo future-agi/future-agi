@@ -249,7 +249,12 @@ def recheck(user, submission: Submission) -> Submission:
     ):
         raise HubError("OMEGA_HUB_BAD_STATE", 409)
     if not checker_presence.alive():
-        raise HubError("OMEGA_HUB_CHECKER_NOT_RUNNING", 503)
+        raise HubError(
+            "OMEGA_HUB_CHECKER_NOT_RUNNING",
+            503,
+            "No Hub checker is running, so the checks cannot run now. Nothing was changed. "
+            "Try again once one is running.",
+        )
     move(
         submission,
         Submission.Status.RECEIVED,

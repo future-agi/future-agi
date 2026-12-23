@@ -1172,10 +1172,6 @@ err_dict = {
         "The Hub checker is not configured. Nothing was stored.",
         "Configure OMEGA_HUB_CHECKER_TOKEN on the server.",
     ],
-    "OMEGA_HUB_CHECKER_NOT_RUNNING": [
-        "No Hub checker is running, so the checks cannot run now. Nothing was changed.",
-        "Try again once a Hub checker is running.",
-    ],
     # --- Omega Hub ---
     "OMEGA_HUB_UNAUTHENTICATED": [
         "Sign in to Future AGI to do this.",
