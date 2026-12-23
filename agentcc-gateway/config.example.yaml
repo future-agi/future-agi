@@ -1202,8 +1202,10 @@ guardrails:
 #   require_durable: false
 
 # Without Redis: the folder that keeps uploaded files, stored responses and
-# undelivered request logs over a restart. Use a volume that outlives the gateway, and one folder for each
-# gateway. Without it they are kept in memory.
+# undelivered request logs over a restart. Use a volume that outlives the
+# gateway, and one folder for each gateway. Without it they are kept in memory.
+# Files in it do not expire; a move to Redis does not take them along (README,
+# "State without Redis").
 # state_dir:
 #   path: "/var/lib/agentcc-gateway/state"   # env: AGENTCC_STATE_DIR
 #   max_mb: 4096                             # the most the folder may take (env: AGENTCC_STATE_DIR_MAX_MB)

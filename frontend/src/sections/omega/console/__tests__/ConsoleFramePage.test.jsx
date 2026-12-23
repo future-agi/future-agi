@@ -245,7 +245,7 @@ describe("ConsoleFramePage", () => {
 
     await post({ type: "embed.host-page", version: 1, target: "skills" });
 
-    expect(currentLocation.pathname).toBe("/dashboard/falcon-ai");
+    expect(currentLocation.pathname).toBe("/dashboard/skills");
     expect(screen.getByTestId("future-agi-page")).toBeInTheDocument();
   });
 

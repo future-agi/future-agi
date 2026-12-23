@@ -49,6 +49,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/rotation"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video/lifecycle"
 )
@@ -164,6 +165,12 @@ type Server struct {
 	scheduler    *scheduled.Scheduler
 	catalogue    *modeldb.Catalogue
 	onCloseStep  func(string)
+
+	// stateRoot is the folder that keeps files and responses, nil without one.
+	// It is held here because its lock ends when nothing refers to it.
+	stateRoot    *statedir.Root
+	stopCleaning context.CancelFunc // ends the removal of expired responses
+	cleaningDone chan struct{}
 }
 
 // routeStub is one routes_<concern>.go file's registration function.
@@ -969,8 +976,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// through this server's own chain under an in-process delegated person:
 	// its own request id, the batch trace, org config, providers, guardrails,
 	// budgets, credits and request log. No key is minted or forwarded. A
-	// cluster node with Redis keeps its batches there.
-	s.batchProcessor = s.newBatchProcessor(redisClient)
+	// cluster node with Redis keeps its batches there, on the state stores'
+	// own circuit breaker so large batch traffic cannot trip the main breaker.
+	s.batchProcessor = s.newBatchProcessor(stateRedis)
 	s.registerInternalInspection("internal.batch", "batch executor has no authenticated inspection context")
 	adminRouter.Handle("POST", "/-/delegated/v1/chat/completions", s.delegatedChatHandler)
 	adminRouter.Handle("POST", "/-/batches", s.submitBatchHandler)
@@ -1262,6 +1270,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// KeyAuth applies the pipeline's IP rules on every gated path, with its
 	// own ip_acl instance (keyGateIPACL). It also applies a scoped key's
 	// scope on every route (key_scope.go).
+	sessionStreams := newSessionStreamRoutes(cfg)
+	// Per-org in-flight cap runs right after KeyAuthScoped so one organization's
+	// slow or retrying upstream cannot fill the global MaxInFlight gate.
+	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), sessionStreams.match)(handler)
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
@@ -1270,7 +1282,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go).
-	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, newSessionStreamRoutes(cfg).match)(handler)
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, sessionStreams.match)(handler)
 	// Every IP rule (KeyAuth's and the pipeline's, through ClientIP) reads the
 	// client IP this resolves: the TCP peer, or with server.trusted_proxies
 	// the X-Forwarded-For entry its trusted proxies vouch for. With neither
@@ -1516,7 +1528,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled())
+	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
@@ -1532,6 +1544,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if shutdownErr != nil {
 		return fmt.Errorf("shutdown error: %w", shutdownErr)
 	}
+	s.closeStateDir()
 	slog.Info("gateway shut down cleanly")
 	return nil
 }

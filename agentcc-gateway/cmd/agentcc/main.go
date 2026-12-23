@@ -223,7 +223,14 @@ func main() {
 			}
 		}
 	}
-	stateRoot := openStateDir(cfg, redisClient)
+	// No signal is handled yet, so one ends the process and with it the wait.
+	stateRoot := openStateDir(context.Background(), cfg, redisClient)
+	if stateRoot != nil {
+		// The last request logs are written after the server has shut down and
+		// given up its own hold.
+		stateRoot.Hold()
+		defer stateRoot.Close()
+	}
 	// The request-log spool keeps the batches the control plane could not take
 	// (logspool): in the gateway's Redis or its state folder, sealed with the
 	// spool key.
@@ -554,6 +561,9 @@ func main() {
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
 		logFlusher.SetSpool(logSpool, logSpoolKey)
 		logFlusher.SetJournal(logJournal)
+		if spendSeed != nil {
+			logFlusher.HoldDrain(spendSeed.seeded)
+		}
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
 		wiring.events = logFlusher.EnqueueEvent
@@ -1109,11 +1119,16 @@ type spendSeeder struct {
 	ctx  context.Context
 	// background counts the goroutines run started (goBackground).
 	background sync.WaitGroup
+	// seeded is closed when the counters have the recorded spend. Until then
+	// the spooled request logs must not move to the control plane: each read
+	// of the recorded spend adds what is in the spool (readSpend).
+	seeded     chan struct{}
+	seededOnce sync.Once
 }
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool logspool.Spool, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
-		redisBudgetStore: redisBudgetStore, spool: spool, spoolKey: spoolKey, wake: make(chan struct{}, 1), ctx: context.Background()}
+		redisBudgetStore: redisBudgetStore, spool: spool, spoolKey: spoolKey, wake: make(chan struct{}, 1), ctx: context.Background(), seeded: make(chan struct{})}
 }
 
 // stopOn makes the seed stop when ctx ends (the server's shutdown): an
@@ -1195,6 +1210,35 @@ func (s *spendSeeder) readSummary(period string, attempt int, retryLog *seedRetr
 	return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
 }
 
+// readSpend is readSummary, and the spend in the request-log spool, read
+// directly before it: logs that came to the spool since the last attempt are
+// counted too.
+func (s *spendSeeder) readSpend(period string, attempt int, retryLog *seedRetryLog) (*tenant.SpendSummary, *logspool.Raw, error) {
+	spooled := s.readSpool()
+	summary, err := s.readSummary(period, attempt, retryLog)
+	return summary, spooled, err
+}
+
+func (s *spendSeeder) readSpool() *logspool.Raw {
+	if s.spool == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	defer cancel()
+	raw, err := s.spool.Snapshot(ctx, s.spoolKey)
+	if err != nil {
+		slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", err)
+		return nil
+	}
+	return raw
+}
+
+// markSeeded lifts the hold on the budgets, and on the spool's delivery.
+func (s *spendSeeder) markSeeded(orgs, attempts int) {
+	markSpendSeeded(s.budgetPlugin, orgs, attempts)
+	s.seededOnce.Do(func() { close(s.seeded) })
+}
+
 // seedAttemptTimeout bounds one attempt to read the spend summary, all its
 // pages together.
 const seedAttemptTimeout = 10 * time.Minute
@@ -1222,7 +1266,7 @@ const seedAttemptTimeout = 10 * time.Minute
 // summary read; Reseed runs the next attempt at once. The seed's shutdown
 // (stopOn) stops it, the hold still on.
 func (s *spendSeeder) run() {
-	cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, spool, spoolKey := s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore, s.spool, s.spoolKey
+	cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore := s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore
 	if budgetPlugin != nil {
 		budgetPlugin.RequireSpendSeed()
 	}
@@ -1231,21 +1275,10 @@ func (s *spendSeeder) run() {
 		period = "monthly"
 	}
 
-	// The spend still in the request-log spool (X), read BEFORE the summary
-	// (S): a batch delivered between the two reads is then counted twice,
-	// never not at all.
+	// The spend still in the request-log spool (X) is read BEFORE the summary
+	// (S): a batch that another gateway delivers between the two reads is then
+	// counted twice, never not at all.
 	var spooled *logspool.Raw
-	if spool != nil {
-		ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
-		raw, err := spool.Snapshot(ctx, spoolKey)
-		cancel()
-		if err != nil {
-			slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", err)
-		} else {
-			spooled = raw
-		}
-	}
-
 	var summary *tenant.SpendSummary
 	backoff := seedFirstBackoff
 	retryLog := newSeedRetryLog(time.Now)
@@ -1258,7 +1291,7 @@ func (s *spendSeeder) run() {
 			return
 		}
 		var err error
-		summary, err = s.readSummary(period, attempt, retryLog)
+		summary, spooled, err = s.readSpend(period, attempt, retryLog)
 		if err == nil {
 			break
 		}
@@ -1284,7 +1317,7 @@ func (s *spendSeeder) run() {
 			} else {
 				slog.Info("spend seed still failing: retrying in the background; org budgets fail closed until it succeeds")
 			}
-			s.goBackground(func() { s.retrySeedSummary(period, spooled, nextSeedBackoff(backoff), attempt+1, retryLog) })
+			s.goBackground(func() { s.retrySeedSummary(period, nextSeedBackoff(backoff), attempt+1, retryLog) })
 			return
 		}
 		s.sleep(backoff)
@@ -1293,21 +1326,21 @@ func (s *spendSeeder) run() {
 
 	if summary == nil {
 		// No control plane to read: nothing was recorded to seed.
-		markSpendSeeded(budgetPlugin, 0, attempt)
+		s.markSeeded(0, attempt)
 		return
 	}
 	start := logspool.SummaryPeriodStart(summary, period, time.Now())
 	summary = logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start)
 	seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period, summary)
-	s.seedOtherPeriods(period, spooled)
-	markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
+	s.seedOtherPeriods(period)
+	s.markSeeded(len(summary.Orgs), attempt)
 }
 
 // seedOtherPeriods seeds node and tenant budget levels that count over a period
 // other than the default, reading each distinct non-default period once from
 // the control plane. A read that fails is warned about and leaves those levels
 // counting from zero.
-func (s *spendSeeder) seedOtherPeriods(defaultPeriod string, spooled *logspool.Raw) {
+func (s *spendSeeder) seedOtherPeriods(defaultPeriod string) {
 	seen := map[string]bool{defaultPeriod: true}
 	var periods []string
 	addPeriod := func(p string) {
@@ -1333,6 +1366,7 @@ func (s *spendSeeder) seedOtherPeriods(defaultPeriod string, spooled *logspool.R
 		if s.stopped() {
 			return
 		}
+		spooled := s.readSpool()
 		ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
 		summary, err := tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, p)
 		cancel()
@@ -1571,14 +1605,14 @@ func spooledSpend(raw *logspool.Raw, period string) *logspool.Spend {
 // seed's foreground attempts all failed; the wait starts at backoff and grows
 // to seedMaxBackoff, cut short by Reseed. It returns when the seed's
 // shutdown comes, the hold still on.
-func (s *spendSeeder) retrySeedSummary(period string, spooled *logspool.Raw, backoff time.Duration, attempt int, retryLog *seedRetryLog) {
+func (s *spendSeeder) retrySeedSummary(period string, backoff time.Duration, attempt int, retryLog *seedRetryLog) {
 	cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore := s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore
 	for ; ; attempt++ {
 		s.sleep(backoff)
 		if s.stopped() {
 			return
 		}
-		summary, err := s.readSummary(period, attempt, retryLog)
+		summary, spooled, err := s.readSpend(period, attempt, retryLog)
 		if err != nil && s.stopped() {
 			return
 		}
@@ -1586,13 +1620,13 @@ func (s *spendSeeder) retrySeedSummary(period string, spooled *logspool.Raw, bac
 			start := logspool.SummaryPeriodStart(summary, period, time.Now())
 			seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period,
 				logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start))
-			s.seedOtherPeriods(period, spooled)
-			markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
+			s.seedOtherPeriods(period)
+			s.markSeeded(len(summary.Orgs), attempt)
 			return
 		}
 		if err == nil {
 			// No control plane to read: nothing was recorded to seed.
-			markSpendSeeded(budgetPlugin, 0, attempt)
+			s.markSeeded(0, attempt)
 			return
 		}
 		backoff = nextSeedBackoff(backoff)
