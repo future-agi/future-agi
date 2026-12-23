@@ -77,8 +77,9 @@ CHARS_PER_TOKEN = 4
 def read_tokens(
     contract: str | None = None, unit: str | None = None, unit_chars=None
 ) -> tuple[int, int]:
-    """Tokens reading one unit takes on ``contract``: a fixed upper-end figure
-    for the built-in engine and v1, the unit's size for v2."""
+    """Tokens reading one unit takes on ``contract``: a fixed figure for the
+    built-in engine and v1, what a chat of usual length takes (one of the
+    longest, about twice the input), the unit's size for v2."""
     from ee.agenthub.insights.agent import CONTRACT_V2
 
     if contract != CONTRACT_V2:
