@@ -50,7 +50,7 @@ const ACTIONS = {
     title: "Undo the yank",
     button: "Undo the yank",
     consequence:
-      "This version counts for latest and new installs again, and its public reason goes away. The publisher is told by email.",
+      "This version can be the latest one again, and its public reason goes away. The publisher is told by email.",
   },
   remove: {
     choice: "category",

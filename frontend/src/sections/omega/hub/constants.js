@@ -117,7 +117,7 @@ export const MODERATION_CONSEQUENCES = {
 // undone by the publisher, so each says so before the click.
 export const OWNER_CONSEQUENCES = {
   yank_version:
-    "This version is marked as yanked and excluded from latest and new installs by default. It remains available by its exact version, so replace any key it holds. Your reason is shown publicly. You cannot undo this yourself: publish a new version, or ask a Future AGI maintainer.",
+    "This version is marked as yanked and is no longer the latest one. It can still be downloaded by its exact version, so replace any key it holds. Your reason is shown publicly. You cannot undo this yourself: publish a new version, or ask a Future AGI maintainer.",
   unlist_entry:
     "The entry leaves the Hub: its page says so, and none of its versions can be downloaded. You cannot undo this yourself: publishing a new version lists it again, or ask a Future AGI maintainer.",
 };
