@@ -77,18 +77,24 @@ type APIError struct {
 	// relay's handshake refusals: those carry the provider's answer only in
 	// Code (provider_<status>, or the provider's error type or RPC status),
 	// from which routing's upstreamStatusOf reads a status when this is 0.
-	// Status is what the client gets (an upstream 5xx is a 502); retry,
-	// failover and circuit breaker status lists match either one. Never
-	// written to the client, except as x-agentcc-upstream-status when
-	// UpstreamStatusVisible is set.
+	// Status is what the client gets (an upstream 5xx is a 502); retry and
+	// circuit breaker status lists match either one, and a failover list
+	// judges a provider's 4xx by that status alone
+	// (routing.MatchesFailoverStatus). Never written to the client, except
+	// as x-agentcc-upstream-status when UpstreamStatusVisible is set.
 	UpstreamStatus int
 	// ProviderStatus is the HTTP status of the provider's own error answer
 	// that an adapter parsed into this error (the adapters' parse*Error);
 	// 0 on every other error. It marks the error as the provider's, so the
 	// answer the client gets can say which provider failed (the server's
-	// providerFailure); retry, failover and classification never read it.
-	// Never written to the client.
+	// providerFailure). Failover lists and auto routing read it before
+	// UpstreamStatus; retry and circuit breaker lists never read it. Never
+	// written to the client.
 	ProviderStatus int
+	// ContentModerated is set when the provider's error says, outside its
+	// code and message, that its moderation flagged the input. Failover
+	// reads it. Never written to the client.
+	ContentModerated bool `json:"-"`
 	// SyntheticType/SyntheticCode mark adapter-filled defaults when the
 	// provider omitted error.type or error.code in its JSON body.
 	SyntheticType bool `json:"-"`
