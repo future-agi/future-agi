@@ -1104,6 +1104,29 @@ types and statuses are unchanged; a plain rate limit and the gateway's own
 refusals carry none. A stream that fails after it started carries the same
 metadata in its error event.
 
+### Org config loads: a failed page is asked for again, and a size limit
+
+- When the control plane does not answer one page of the org configs in time, or
+  answers it with a 5xx or 429, the gateway asks for that page again, up to
+  three times. Before, it started again at the first page.
+- All org configs of one load together may have 500 MiB. The setting is
+  `control_plane.org_sync_max_bytes` (`AGENTCC_ORG_SYNC_MAX_BYTES`). Above it
+  the gateway keeps the configs it has, and no organization is dropped. A
+  gateway that has just started does not get ready: `/readyz` answers 503 with
+  `waiting for the first org config load from the control plane`.
+- The startup sync and the periodic sync no longer load the same org configs
+  one directly after the other.
+
+Proof: `internal/tenant` `TestOrgSync_*`,
+`TestRunControlPlaneSync_LoadsTheOrgConfigsOnce`, `internal/config`
+`TestControlPlaneConfig_EffectiveOrgSyncMaxBytes`.
+
+**Who notices:** an operator whose org configs together come near 500 MiB. The
+warning `the org configs are very large` comes first, at 100 MiB. **What to
+do:** look for the ERROR line `the org configs are too large to load`, which
+names the size, the limit and the setting. Then raise the setting together with
+the gateway's memory, or make the configs smaller.
+
 ### MCP tool-span content capture
 
 Full-content capture exports tool inputs and outputs to your organization's
