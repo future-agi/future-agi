@@ -400,7 +400,9 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
     before, since, returned = blocks
     if not since or (cut and not returned) or not (before or follow_up):
         return None
-    sides = [] if follow_up else [(before, _first_level(change, since))]
+    levels: list[dict | None] = list(change.get("segments") or [])
+    was, moved_to = (levels + [None, None])[:2]
+    sides = [] if follow_up else [(_held(was, before), _held(moved_to, since))]
     if cut:
         sides.append((since, returned))
     kind = _direction(request["metric"], float(onset["delta"]))
@@ -410,13 +412,15 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
         zip(sides, read, strict=True)
     ):
         came_back = follow_up or i > 0
-        after = _period(right, bucket)
+        earlier, after = _period(left, bucket), _period(right, bucket)
+        if not came_back:
+            earlier, after = _titled(was, earlier), _titled(moved_to, after)
         step = {
             "kind": ("recovery" if kind == "regression" else "return")
             if came_back
             else kind,
             "at": after["start"] if came_back else start,
-            "before": _period(left, bucket),
+            "before": earlier,
             "after": after,
             "quality": quality,
             "symptoms": _symptoms(old, new) if old and new else [],
@@ -433,14 +437,33 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
     return {"transitions": transitions, "bucket": bucket}
 
 
-def _first_level(change, since):
-    """The buckets of the level the number moved to, as the detector split it:
-    the one its page is titled with, not the mean of every level since."""
-    segments = change.get("segments") or []
-    if len(segments) < 2 or not segments[1].get("end"):
-        return since
-    end = _utc(segments[1]["end"])
-    return [point for point in since if _utc(point["t"]) <= end] or since
+def _held(segment, points):
+    """The buckets of one level of the change, as the detector split it: the
+    level its page is titled with, not the mean of every one before the
+    change or since. A level read over a whole stretch of sessions, which
+    says how many (``n``), has all of its side's buckets."""
+    if not segment or segment.get("n") is not None:
+        return points
+    if not segment.get("start") or not segment.get("end"):
+        return points
+    start, end = _utc(segment["start"]), _utc(segment["end"])
+    return [point for point in points if start <= _utc(point["t"]) <= end] or points
+
+
+def _titled(segment, period):
+    """``period`` at the level its page is titled with. One read over a whole
+    stretch of sessions (``change_points.level_split``) has that stretch's own
+    times and count: its split can fall inside a day, and a day of two
+    sessions weighs two sessions in it."""
+    if not segment or not isinstance(segment.get("mean"), (int, float)):
+        return period
+    found = {**period, "value": float(segment["mean"])}
+    if segment.get("n") is not None:
+        found["n"] = int(segment["n"])
+        found["start"] = _utc(segment["start"])
+        # A stretch's own end is the second before the next one.
+        found["end"] = _utc(segment["end"]) + timedelta(seconds=1)
+    return found
 
 
 def _marker_url(value):

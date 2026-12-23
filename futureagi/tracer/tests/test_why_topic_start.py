@@ -350,6 +350,44 @@ def test_the_change_explained_is_the_one_the_page_shows(
     assert "new" in result["verdict"]["sentence"]
 
 
+def test_failure_and_recovery_starts_from_the_levels_of_the_title(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """Two weeks of a topic split inside a day: the change's own section gives
+    the two levels of the title, over every session of each week, the hours of
+    the split day included."""
+    now = (timezone.now() - timedelta(days=1)).replace(
+        hour=15, minute=0, second=0, microsecond=0
+    )
+    before = [(14, 20, 18), (10, 60, 54), (7.2, 20, 2)]
+    after = [(6.9, 40, 4), (4, 60, 30), (0.2, 20, 10)]
+    # The same first and last days, outside the two weeks.
+    outside = [(14.1, 7, 0), (-0.1, 7, 7)]
+    split = now - timedelta(days=7)
+    _seeded(
+        observe_project,
+        subject,
+        now,
+        [*before, *after, *outside],
+        lambda at: "new" if at >= split else "old",
+    )
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch)
+    explanations.save(str(row.pk))
+    row.refresh_from_db()
+
+    was, moved_to = result["change"]["segments"]
+    assert (was["mean"], was["n"]) == (pytest.approx(74), 100)
+    assert (moved_to["mean"], moved_to["n"]) == (pytest.approx(100 * 44 / 120), 120)
+    [step] = row.result["change_journey"]["transitions"]
+    for side, level in (("before", was), ("after", moved_to)):
+        assert step[side]["value"] == level["mean"]
+        assert step[side]["n"] == level["n"]
+        assert step[side]["start"] == level["start"]
+    assert step["before"]["end"] == step["after"]["start"] == row.request["split_at"]
+
+
 def test_too_few_sessions_say_so_with_both_levels(
     auth_client, observe_project, subject, monkeypatch
 ):

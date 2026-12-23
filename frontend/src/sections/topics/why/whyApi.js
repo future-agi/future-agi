@@ -889,6 +889,15 @@ export function changeOf(result) {
   return { before, after: before + onset.delta, delta: onset.delta };
 }
 
+/**
+ * Whether the run holds two stretches of a topic's days against each other,
+ * as its page does ("vs the previous 7 days"): each level then counts its
+ * sessions (`n`), and the change's time is only where the later one starts.
+ */
+export function comparesStretches(result) {
+  return isNumber(result?.change?.segments?.[0]?.n);
+}
+
 const HOUR_MS = 60 * 60 * 1000;
 // How long after the onset the backend compares the two groups.
 export const COMPARE_AFTER_MS = 7 * 24 * HOUR_MS;

@@ -18,7 +18,13 @@ from tracer.models.why import (
     WhyExplanation,
 )
 from tracer.services.why import change_journey as journey
-from tracer.services.why import deployment_sample, explanations, series, topic_series
+from tracer.services.why import (
+    change_points,
+    deployment_sample,
+    explanations,
+    series,
+    topic_series,
+)
 from tracer.tests._topics import live, topic
 from tracer.tests.test_why_topic_series import URL
 from tracer.tests.test_why_topic_series import enabled as enabled
@@ -495,6 +501,25 @@ def test_the_period_after_a_change_is_the_level_its_title_names(
 
 
 @pytest.mark.django_db
+def test_the_period_before_a_change_is_the_level_it_moved_from(
+    observe_project, monkeypatch
+):
+    """The largest shift is asked about, so the page's first level starts at
+    the shift before it: an older level is not averaged into the baseline."""
+    monkeypatch.setattr(deployment_sample, "sample", lambda *args: [])
+    levels = [40] * 6 + [10, 11] * 3 + [70, 71] * 3
+    points = [_point(START + i * HOUR, value) for i, value in enumerate(levels)]
+    case = _issue(observe_project, delta=60)
+    change = change_points.detect(points, largest=True)
+    assert len(change["earlier"]) == 1 and change["onset"]["t"] == points[12]["t"]
+    case.result["change"] = explanations.plain(change)
+
+    [step] = journey.build(case, points)["transitions"]
+    assert (step["before"]["value"], step["after"]["value"]) == (10.5, 70.5)
+    assert (step["before"]["start"], step["before"]["n"]) == (points[6]["t"], 60)
+
+
+@pytest.mark.django_db
 def test_versions_are_read_nearest_the_change_when_there_are_too_many_records(
     observe_project, monkeypatch
 ):
@@ -506,6 +531,7 @@ def test_versions_are_read_nearest_the_change_when_there_are_too_many_records(
     # 80 records before the change, 20 after it.
     before = [_point(ONSET - (8 - i) * HOUR, 10) for i in range(8)]
     points = [*before, _point(ONSET, 50), _point(ONSET + HOUR, 50)]
+    case.result["change"]["segments"][0]["start"] = before[0]["t"].isoformat()
     asked = []
 
     def read(project, start, end, scope, limit):
