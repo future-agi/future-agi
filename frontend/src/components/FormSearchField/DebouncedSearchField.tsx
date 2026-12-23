@@ -57,12 +57,28 @@ export default function DebouncedSearchField({
   useEffect(() => {
     latest.current = onSearch;
   }, [onSearch]);
+  const reported = useRef<string | null>(null);
   const search = useCallback((next: string) => {
+    reported.current = next;
     setDraft(null);
     setSearched(next);
     latest.current(next);
   }, []);
   const report = useDebouncedFunction(search, SEARCH_DEBOUNCE_MS, ONE_SEARCH);
+  const { cancel } = report;
+
+  // The screen changed the search itself, so what was being typed goes: its
+  // search would undo the change. Our own search coming back is no change.
+  const shown = useRef(value);
+  useEffect(() => {
+    if (value === shown.current) return;
+    shown.current = value;
+    const isOurs = value === reported.current;
+    reported.current = null;
+    if (isOurs) return;
+    cancel(SEARCH_KEY);
+    setDraft(null);
+  }, [value, cancel]);
 
   const type = (next: string) => {
     setDraft(next);

@@ -151,6 +151,43 @@ describe("DebouncedSearchField", () => {
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
+  it("drops a search still waiting when the screen changes it another way", async () => {
+    const onSearch = vi.fn();
+    const field = (value: string) => (
+      <DebouncedSearchField
+        label="Search rows"
+        value={value}
+        onSearch={onSearch}
+      />
+    );
+    const { rerender } = render(field("ref"));
+    type("refund");
+    rerender(field(""));
+    expect(box()).toHaveValue("");
+    await settle();
+    expect(onSearch).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("");
+  });
+
+  it("keeps typing when its own earlier search comes back late", async () => {
+    const onSearch = vi.fn();
+    const field = (value: string) => (
+      <DebouncedSearchField
+        label="Search rows"
+        value={value}
+        onSearch={onSearch}
+      />
+    );
+    const { rerender } = render(field(""));
+    type("ref");
+    await settle();
+    type("refund");
+    rerender(field("ref"));
+    expect(box()).toHaveValue("refund");
+    await settle();
+    expect(onSearch.mock.calls).toEqual([["ref"], ["refund"]]);
+  });
+
   it("waits out the delay on blur when the screen doesn't hold the search", async () => {
     const onSearch = vi.fn();
     render(<DebouncedSearchField label="Search rows" onSearch={onSearch} />);
