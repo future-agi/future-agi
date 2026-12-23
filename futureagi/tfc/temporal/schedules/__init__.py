@@ -13,6 +13,7 @@ Pattern:
 # Config (no temporalio)
 import importlib.util
 
+from tfc.temporal.schedules.agentcc_alerts import AGENTCC_ALERT_SCHEDULES
 from tfc.temporal.schedules.agentcc_key_notices import (
     AGENTCC_KEY_NOTICE_SCHEDULES,
 )
@@ -78,6 +79,7 @@ ALL_SCHEDULES = [
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
     *MANAGED_TOOL_PRICING_SCHEDULES,
+    *AGENTCC_ALERT_SCHEDULES,
     *AGENTCC_KEY_NOTICE_SCHEDULES,
     *AGENTCC_MANAGED_SCHEDULES,
     *AGENTCC_KEY_ROTATION_SCHEDULES,

@@ -21463,9 +21463,14 @@ export type agentccGatewaysUpdateConfigResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysUpdateConfigResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysUpdateConfigResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysUpdateConfigResponseSuccess =
@@ -21474,6 +21479,7 @@ export type agentccGatewaysUpdateConfigResponseSuccess =
   };
 export type agentccGatewaysUpdateConfigResponseError = (
   | agentccGatewaysUpdateConfigResponse400
+  | agentccGatewaysUpdateConfigResponse409
   | agentccGatewaysUpdateConfigResponseDefault
 ) & {
   headers: ApiResponseHeaders;
