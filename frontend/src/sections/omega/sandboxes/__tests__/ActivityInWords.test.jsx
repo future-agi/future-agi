@@ -99,7 +99,8 @@ describe("how an action ended", () => {
     ["sandbox.snapshot.delete", "not_found", "Tried to delete a snapshot"],
     ["sandbox.code.context.create", "failed", "Tried to start a code session"],
     ["sandbox.code", "refused", "Tried to run code"],
-    ["sandbox.exec", "runtime_error", "Tried to run a command"],
+    ["sandbox.code.context.create", "timed_out", "Tried to start a code"],
+    ["sandbox.code.context.restart", "cancelled", "Tried to restart a code"],
   ])("%s with %s was not done", async (verb, outcome, words) => {
     const shown = await row(verb, {}, outcome);
     expect(shown).toHaveTextContent(words);
@@ -110,8 +111,36 @@ describe("how an action ended", () => {
     ["sandbox.exec", "failed", { exitCode: 2 }, "Ran a command"],
     ["sandbox.code", "error", {}, "Ran code"],
     ["sandbox.exec", "timed_out", { exitCode: -1 }, "Ran a command"],
+    ["sandbox.computer_pipe", "idle", { exitCode: -1 }, "Ran a command"],
+    ["sandbox.computer_pipe", "overflow", { exitCode: -1 }, "Ran a command"],
   ])("%s with %s did run", async (verb, outcome, detail, words) => {
     expect(await row(verb, detail, outcome)).toHaveTextContent(words);
+  });
+
+  it.each([
+    ["sandbox.exec", "Sent a command, and its end is not known"],
+    ["sandbox.computer_pipe", "Sent a command, and its end is not known"],
+    ["sandbox.code", "Sent code, and its end is not known"],
+  ])("%s whose connection broke may have run", async (verb, words) => {
+    const shown = await row(verb, { exitCode: -1 }, "runtime_error");
+    expect(shown).toHaveTextContent(words);
+    expect(shown).not.toHaveTextContent("Tried to");
+  });
+
+  it("says when a refused deletion of a folder may have removed some of it", async () => {
+    const all = { path: "old", recursive: true };
+    const one = { path: "old", recursive: false };
+    const [stuck, ...others] = await show(
+      line("sandbox.file.delete", all, "conflict", 1),
+      line("sandbox.file.delete", all, "not_found", 2),
+      line("sandbox.file.delete", one, "conflict", 3),
+      line("sandbox.file.delete", all, "ok", 4),
+    );
+    expect(stuck).toHaveTextContent("Tried to delete a file or folder");
+    expect(stuck).toHaveTextContent("some of it may be gone");
+    others.forEach((other) =>
+      expect(other).not.toHaveTextContent("may be gone"),
+    );
   });
 
   it("shows only what went wrong in red", async () => {
@@ -139,6 +168,22 @@ describe("how an action ended", () => {
     expect(shown.map((item) => item.dataset.verb)).toEqual([
       "sandbox.resume",
       "sandbox.start",
+      "sandbox.start",
+    ]);
+  });
+
+  it("keeps the start of an earlier try to wake up", async () => {
+    const shown = await show(
+      line("sandbox.resume", {}, "ok", 30),
+      line("sandbox.exec", {}, "ok", 31),
+      line("sandbox.start", { cause: "resume" }, "ok", 32),
+      line("sandbox.hibernate", {}, "ok", 60),
+      line("sandbox.start", { cause: "resume" }, "ok", 100),
+    );
+    expect(shown.map((item) => item.dataset.verb)).toEqual([
+      "sandbox.resume",
+      "sandbox.exec",
+      "sandbox.hibernate",
       "sandbox.start",
     ]);
   });

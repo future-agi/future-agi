@@ -174,22 +174,37 @@ export function networkLabel(network) {
   return NETWORK_LABELS[network] || EMPTY;
 }
 
-/** What each recorded action reads as: when it was done, and after "Tried to". */
+/**
+ * What each recorded action reads as: when it was done, after "Tried to", and
+ * when only its beginning is known.
+ */
 const VERBS = {
   "sandbox.create": ["Created", "create it"],
   "sandbox.restore": ["Restored from a snapshot", "restore a snapshot"],
   "sandbox.update": ["Settings changed", "change the settings"],
   "sandbox.resize": ["Changed the size", "change the size"],
   "sandbox.start": ["Container started", "start the container"],
-  "sandbox.exec": ["Ran a command", "run a command"],
+  "sandbox.exec": [
+    "Ran a command",
+    "run a command",
+    "Sent a command, and its end is not known",
+  ],
   "sandbox.exec.cancel": ["Cancelled a command", "cancel a command"],
   "sandbox.exec.signal": [
     "Sent a signal to a command",
     "send a signal to a command",
   ],
   "sandbox.exec.stdin": ["Sent input to a command", "send input to a command"],
-  "sandbox.computer_pipe": ["Ran a command", "run a command"],
-  "sandbox.code": ["Ran code", "run code"],
+  "sandbox.computer_pipe": [
+    "Ran a command",
+    "run a command",
+    "Sent a command, and its end is not known",
+  ],
+  "sandbox.code": [
+    "Ran code",
+    "run code",
+    "Sent code, and its end is not known",
+  ],
   "sandbox.code.context.create": [
     "Started a code session",
     "start a code session",
@@ -239,11 +254,12 @@ const VERBS = {
 
 /**
  * A recorded action in words. `done` is false for one that did not happen, for
- * example because the server refused it. One without words yet reads as "Other
- * activity": its internal name says nothing to a reader.
+ * example because the server refused it, and null when nobody knows. One without
+ * words yet reads as "Other activity": its internal name says nothing to a reader.
  */
 export function verbLabel(verb, done = true) {
   if (!Object.hasOwn(VERBS, verb ?? "")) return "Other activity";
-  const [past, tried] = VERBS[verb];
+  const [past, tried, unknown] = VERBS[verb];
+  if (done === null && unknown) return unknown;
   return done ? past : `Tried to ${tried}`;
 }

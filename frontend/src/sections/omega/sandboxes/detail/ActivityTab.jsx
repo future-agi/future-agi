@@ -21,40 +21,61 @@ import {
 const mono = { fontFamily: "monospace", fontSize: 11 };
 // What the server says, besides "ok", of something that worked.
 const FINE = new Set(["ok", "applied"]);
-// Outcomes that are a choice or a limit, not a failure, stay in the quiet colour.
-const QUIET_OUTCOMES = new Set(["cancelled", "timed_out", "closed", "pending"]);
 // A command or code with one of these ran, however it ended.
 const RUNS = new Set(["sandbox.exec", "sandbox.code", "sandbox.computer_pipe"]);
-const RAN = new Set(["failed", "error", "exited", "aborted"]);
+const FAILED = new Set(["failed", "error", "exited", "aborted", "overflow"]);
+// A choice or a limit, not a failure: these stay in the quiet colour.
+const ENDED = new Set(["cancelled", "timed_out", "closed", "idle"]);
 
 /** One line's outcome: did it happen, did it work, and what to say of it. */
 function readOutcome({ verb, outcome, detail }) {
   const ok =
     FINE.has(outcome) || (outcome === "exited" && detail?.exitCode === 0);
-  const quiet = ok || !outcome || QUIET_OUTCOMES.has(outcome);
+  const runs = RUNS.has(verb);
+  const quiet =
+    ok || !outcome || outcome === "pending" || (runs && ENDED.has(outcome));
+  let done = quiet || (runs && FAILED.has(outcome));
+  // The connection to it broke: it may have run in part, or not at all.
+  if (runs && outcome === "runtime_error") done = null;
   return {
     ok,
     quiet,
-    done: quiet || (RUNS.has(verb) && RAN.has(outcome)),
+    done,
     words: ok || !outcome ? "" : `${outcome.replace(/_/g, " ")} · `,
   };
 }
 
 const WAKE_MS = 2 * 60_000;
+// What starts and stops a sandbox.
+const LIFE = new Set([
+  "sandbox.create",
+  "sandbox.restore",
+  "sandbox.start",
+  "sandbox.pause",
+  "sandbox.hibernate",
+  "sandbox.resume",
+  "sandbox.stop-intent",
+  "sandbox.stop-kept-in-place",
+]);
 /**
  * Waking up is written as two lines, the container's start and "Resumed". The
- * start is left out when the other one is there.
+ * start is left out when "Resumed" is the next thing that happened to the
+ * sandbox. `lines` are the newest first.
  */
-const withoutWakeStarts = (lines) =>
-  lines.filter(
-    ({ verb, at, detail }) =>
-      verb !== "sandbox.start" ||
-      !["resume", "auto_resume"].includes(detail?.cause) ||
-      !lines.some((other) => {
-        const later = Date.parse(other.at) - Date.parse(at);
-        return other.verb === "sandbox.resume" && later >= 0 && later < WAKE_MS;
-      }),
-  );
+function withoutWakeStarts(lines) {
+  let next = null;
+  return lines.filter((line) => {
+    if (!LIFE.has(line.verb)) return true;
+    const resumed = next?.verb === "sandbox.resume" ? next : null;
+    next = line;
+    return !(
+      resumed &&
+      line.verb === "sandbox.start" &&
+      ["resume", "auto_resume"].includes(line.detail?.cause) &&
+      Date.parse(resumed.at) - Date.parse(line.at) < WAKE_MS
+    );
+  });
+}
 
 const sizeText = (cpus, memoryMb) =>
   typeof cpus === "number" && typeof memoryMb === "number"
@@ -70,7 +91,7 @@ function newSizeText(d) {
 const SIZED = new Set(["sandbox.create", "sandbox.restore", "sandbox.resize"]);
 
 /** The detail line of one audit entry: the command, file path or exit, never content. */
-function detailText(line) {
+function detailText(line, { done }) {
   const d = line.detail || {};
   const parts = [];
   if (SIZED.has(line.verb) && newSizeText(d)) parts.push(newSizeText(d));
@@ -79,6 +100,9 @@ function detailText(line) {
   if (typeof d.from === "string" && typeof d.to === "string")
     parts.push(`${d.from} → ${d.to}`);
   if (d.recursive === true) parts.push("and everything in it");
+  // Such a deletion stops at the first thing it can't remove.
+  if (d.recursive === true && !done && line.outcome !== "not_found")
+    parts.push("some of it may be gone");
   if (typeof d.bytes === "number") parts.push(formatBytes(d.bytes));
   if (d.reclaimedBytes > 0)
     parts.push(`${formatBytes(d.reclaimedBytes)} freed`);
@@ -99,8 +123,10 @@ export default function ActivityTab({ sandbox }) {
         onRetry={() => activity.refetch()}
       />
     );
-  const lines = withoutWakeStarts(activity.data ?? []).sort(
-    (a, b) => Date.parse(b.at) - Date.parse(a.at),
+  const lines = withoutWakeStarts(
+    [...(activity.data ?? [])].sort(
+      (a, b) => Date.parse(b.at) - Date.parse(a.at),
+    ),
   );
   if (lines.length === 0) {
     return (
@@ -131,7 +157,7 @@ export default function ActivityTab({ sandbox }) {
     >
       {lines.map((line, index) => {
         const outcome = readOutcome(line);
-        const detail = detailText(line);
+        const detail = detailText(line, outcome);
         return (
           <Box
             component="li"
