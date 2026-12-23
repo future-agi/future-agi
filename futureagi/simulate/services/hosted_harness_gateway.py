@@ -16467,8 +16467,10 @@ def prepare_dispatch_payload(
 def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str, Any]]:
     """The platform evals this job may select, filtered to its tenant and, once a contract exists, its modality.
 
-    A build seeded from a reading is offered what the reading was, the list for no
-    contract yet, or the seed no longer matches its job and the agent is read again.
+    A build seeded from a reading is offered what the reading was (the list for no
+    contract yet and no artifact-level filter), or the seed no longer matches its job
+    and the agent is read again. Recording evals are still filtered out at provision
+    time by `eligible_selections(..., artifact_level=job.artifact_level)`.
 
     The union-and-`any` logic moved into `harness_evals.briefing_evals`, which
     is the one place that knows the list format. What stays here is the job:
@@ -16482,7 +16484,7 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
             job.organization,
             job.workspace,
             "" if seeded else authored_modality(job),
-            artifact_level=getattr(job, "artifact_level", None),
+            artifact_level=None if seeded else getattr(job, "artifact_level", None),
         )
     except Exception:  # noqa: BLE001 - a catalogue is an offer; never fail a launch over it
         structlog_logger.exception(

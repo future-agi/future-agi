@@ -127,6 +127,9 @@ func readGeminiAt(b *builder, top map[string]json.RawMessage, prefix path) error
 			if v, _ := field(cfg, "maxOutputTokens", "max_output_tokens"); v != nil {
 				_ = json.Unmarshal(v, &req.MaxTokens)
 			}
+			if v, _ := field(cfg, "candidateCount", "candidate_count"); v != nil {
+				_ = json.Unmarshal(v, &req.N)
+			}
 			_ = json.Unmarshal(cfg["temperature"], &req.Temperature)
 			if v, _ := field(cfg, "topP", "top_p"); v != nil {
 				_ = json.Unmarshal(v, &req.TopP)
@@ -242,6 +245,8 @@ func geminiParts(b *builder, m *message, o map[string]json.RawMessage, at path) 
 				data := geminiString(inline, "data")
 				if isImage(mime) {
 					m.addImage("data:" + mime + ";base64," + data)
+				} else {
+					d.skipMedia(raw)
 				}
 			} else {
 				return readError(pat.to(dkey), "is not an object")
@@ -251,6 +256,8 @@ func geminiParts(b *builder, m *message, o map[string]json.RawMessage, at path) 
 			if file, ok := d.object(raw); ok {
 				if isImage(geminiString(file, "mimeType", "mime_type")) {
 					m.addImage(geminiString(file, "fileUri", "file_uri"))
+				} else {
+					d.skipMedia(raw)
 				}
 			} else {
 				return readError(pat.to(fkey), "is not an object")
