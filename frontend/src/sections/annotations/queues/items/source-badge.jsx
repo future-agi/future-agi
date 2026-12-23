@@ -16,6 +16,8 @@ const SOURCE_CONFIG = {
   observation_span: { label: "Span", color: "info" },
   prototype_run: { label: "Prototype", color: "success" },
   call_execution: { label: "Simulation", sx: simulationSx },
+  trace_session: { label: "Session", color: "warning" },
+  pairwise: { label: "Pairwise", color: "default" },
 };
 
 export default function SourceBadge({ sourceType }) {
