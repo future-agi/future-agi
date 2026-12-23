@@ -28,6 +28,13 @@ from ee.agenthub.insights.units import CUT_NOTE, NOTE, SESSION_CHARS
 
 # The built-in lenses, by Topics id, and the Insights lens each one asks.
 BUILT_IN = {"want": "usage", "short": "failures", "feel": "experience"}
+# What Topics asks beside that lens: a cause is shown only with a feeling.
+_ALSO_ASKED = {
+    "feel": (
+        " Take it only from what the user's own words show; if they show no "
+        "feeling about it, answer exactly 'none'."
+    )
+}
 # The map-only lens (CONTRACT C4): read in the same call when the map is on
 # for the organization, never shown in the Topics lens tabs.
 MAP_ONLY = {
@@ -186,7 +193,8 @@ def resolve_lenses(lenses) -> list[dict]:
                     "id": lens_id,
                     "key": lens_id,
                     "mode": "auto",
-                    "instruction": facets.LENSES[BUILT_IN[lens_id]].instruction,
+                    "instruction": facets.LENSES[BUILT_IN[lens_id]].instruction
+                    + _ALSO_ASKED.get(lens_id, ""),
                     "question": "",
                     "labels": [],
                 }
@@ -350,8 +358,11 @@ def _settled(reading: dict, lenses: list[dict]) -> dict:
             said["answer"], said["label"] = facets.shortfall(reading, **said)
         elif lens["mode"] == "list":
             continue
-        elif lens["id"] == "feel" and reading["feeling"] in ("", NEUTRAL):
-            said.update(answer="", label="")
+        elif lens["id"] == "feel":
+            if reading["feeling"] in ("", NEUTRAL) or facets.says_nothing(
+                said["answer"]
+            ):
+                said.update(answer="", label="")
         elif said["answer"] and not facets.answered(
             said["answer"], BUILT_IN.get(lens["id"], "custom")
         ):

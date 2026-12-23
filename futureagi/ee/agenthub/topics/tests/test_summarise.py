@@ -148,7 +148,14 @@ class TestReading:
 
         prompt = calls[0]["user"]
         # As the object to write, so that a small model writes one.
-        line = f'"{lens_id}": {{"answer": "{facets.LENSES[key].instruction}"'
+        asks = facets.LENSES[key].instruction
+        if lens_id == "feel":
+            # Topics groups by it only where the user's words show a feeling;
+            # a report asks for every conversation, as it always has.
+            assert "none" not in asks and not facets.LENSES[key].exclude
+            asks += summarise._ALSO_ASKED["feel"]
+            assert asks.endswith("show no feeling about it, answer exactly 'none'.")
+        line = f'"{lens_id}": {{"answer": "{asks}"'
         assert f'{line}, "label": 2-5 word label for the answer}}' in prompt
         assert '"q1" (question: "What was the user\'s goal?"): {"answer": ' in prompt
         assert 'exactly one of ["Free", "Pro", "Enterprise", "Other"]' in prompt

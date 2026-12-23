@@ -75,10 +75,7 @@ LENSES = {
         "What shapes the user's experience?",
         "What most shaped the user's experience, good or bad, as one sentence "
         "naming the cause, e.g. 'Frustrated because the agent kept asking for "
-        "the order number' or 'Pleased that the refund was quick'. Take it only "
-        "from what the user's own words show; if they show no feeling about it, "
-        "answer exactly 'none'.",
-        exclude=("none",),
+        "the order number' or 'Pleased that the refund was quick'.",
     ),
     "personas": Lens(
         "personas",
