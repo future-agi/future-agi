@@ -348,6 +348,37 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### Guardrails: a tool call that an access rule refused is not a match, and a block names its check
+
+- A tool call that an access rule refused (`tool_denied`), or that needs an
+  approval, counted as a guardrail match under Guardrails > Analytics and was
+  listed in its Logs as "Rule not recorded". Now only a call that a guardrail
+  blocked counts (`tool_call_blocked`, `tool_result_blocked`). The refused call
+  still shows as Denied in the request logs.
+- The record of a tool call names the guardrail checks that ran (`checked`) and
+  the one that blocked it (`blocked`), on the arguments and on the result. The
+  names are the settings of `mcp.guardrails`: `allowed_servers`,
+  `blocked_tools`, `validate_inputs`, `validate_outputs` and `custom_patterns`.
+  No text of the call is in these lists. Guardrails > Logs and Analytics show the
+  name, and the rule filter of Logs finds it. In the request logs, the details of
+  the call have it on the Metadata tab. `masked` and `shadow` stay empty: no check
+  of a tool call masks, or runs in shadow. A tool's rate limit is a limit, not a
+  check, and is in no list.
+- `avg_guardrail_latency_ms` of `GET /agentcc/analytics/guardrail-overview/`, and
+  `avg_latency_ms` of a rule in `.../guardrail-rules/`, are `null` when no check
+  was timed, not `0`. The console then leaves the Avg latency tile out.
+
+**Who notices:** an organization with MCP access rules: fewer guardrail matches.
+Request logs that were stored before the update keep their old mark. So the days
+before it keep the old number in Guardrails > Analytics until your log retention
+removes these logs; without a retention setting they stay. A script that reads
+one of these latencies can now get `null`. **What to do:** update the gateway
+too, so that a block names its check.
+
+Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
+`test_guardrail_latency_is_null_when_nothing_was_timed`,
+`TestToolCallRecordNamesItsGuardrailChecks`, `TestToolGuardVerdictNamesItsChecks`.
+
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
 The analytics of Connectors & MCP counted every tool call as a guardrail block,
@@ -364,36 +395,6 @@ Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 **Who notices:** everyone who reads MCP analytics, also for past days. The success
 rate goes up and the guardrail blocks go down. Errors go up by the calls refused
 for those other reasons. **What to do:** nothing.
-
-### Guardrails: a tool call that an access rule refused is not a match, and a block names its check
-
-- A tool call that an access rule refused (`tool_denied`), or that needs an
-  approval, counted as a guardrail match under Guardrails > Analytics and was
-  listed in its Logs as "Rule not recorded". Now only a call that a guardrail
-  blocked counts (`tool_call_blocked`, `tool_result_blocked`). The refused call
-  still shows as Denied in the request logs.
-- The record of a tool call names the guardrail checks that ran (`checked`) and
-  the one that blocked it (`blocked`), on the arguments and on the result. The
-  names are the settings of `mcp.guardrails`: `allowed_servers`,
-  `blocked_tools`, `validate_inputs`, `validate_outputs` and `custom_patterns`.
-  No text of the call is in these lists. The details of the call, and
-  Guardrails > Logs and Analytics, show the name, and the rule filter of Logs
-  finds it. `masked` and `shadow` stay empty: no check of a tool call masks, or
-  runs in shadow. A tool's rate limit is a limit, not a check, and is in no list.
-- `avg_guardrail_latency_ms` of `GET /agentcc/analytics/guardrail-overview/`, and
-  `avg_latency_ms` of a rule in `.../guardrail-rules/`, are `null` when no check
-  was timed, not `0`. The console then leaves the Avg latency tile out.
-
-**Who notices:** an organization with MCP access rules: fewer guardrail matches.
-Request logs that were stored before the update keep their old mark. So the days
-before it keep the old number in Guardrails > Analytics until your log retention
-removes these logs; without a retention setting they stay. A script that reads
-one of these latencies can now get `null`. **What to do:** update the gateway
-too, so that a block names its check.
-
-Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
-`test_guardrail_latency_is_null_when_nothing_was_timed`,
-`TestToolCallRecordNamesItsGuardrailChecks`, `TestToolGuardVerdictNamesItsChecks`.
 
 ### Threshold alert emails are sent, and Try again sends old webhook events
 
