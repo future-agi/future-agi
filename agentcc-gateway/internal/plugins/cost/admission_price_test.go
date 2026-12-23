@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -204,11 +206,16 @@ func TestAdmissionPriceWithAVendorsStatedCost(t *testing.T) {
 }
 
 // Each chat model of the price list, under the names callers write and
-// providers serve it under, is held at a price when it is recorded with one.
+// providers serve it under, is held at the amount it is recorded at.
 func TestAdmissionPriceFindsEachPriceTheRecordFinds(t *testing.T) {
+	const in, out = 1000, 100
 	db := modeldb.New(modeldb.BundledModels, nil)
 	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
 	dotted := regexp.MustCompile(`(claude-(?:[a-z]+-)?\d)-(\d)`)
+	// Listed with a price for an image they make, so a call for text is
+	// recorded as unpriced; it is held at its token price.
+	heldOnly := regexp.MustCompile(`(gemini-3\.1-pro-preview(-customtools)?|deep-research-pro-preview-12-2025)$`)
+	differ := 0
 	for key, m := range modeldb.BundledModels {
 		if m.Mode != "chat" {
 			continue
@@ -218,15 +225,33 @@ func TestAdmissionPriceFindsEachPriceTheRecordFinds(t *testing.T) {
 			{m.Provider, key}, {m.Provider, bare}, {m.Provider, dotted.ReplaceAllString(bare, "$1.$2")},
 			{"acme", key}, {"openrouter", m.Provider + "/" + bare},
 		} {
-			rc := newRC(sent[1], 1000, 100)
+			rc := newRC(sent[1], in, out)
 			rc.Provider, rc.EndpointType = sent[0], "chat"
 			rc.Request = &models.ChatCompletionRequest{Model: sent[1], Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
 			rc.Metadata["billing_mode"] = models.BillingModeBYOK
-			before := p.AdmissionPrice(rc, models.AttemptPrimary, sent[0], sent[1])
+			price := p.AdmissionPrice(rc, models.AttemptPrimary, sent[0], sent[1])
+			held := in*price.Card.Prompt + out*price.Card.Completion
+			if price.Tiered != nil {
+				if usd, ok := price.Tiered(in, out); ok {
+					held = usd
+				}
+			}
 			p.ProcessResponse(context.Background(), rc)
-			if before.Basis == NoPrice && rc.Metadata["cost_source"] != string(models.CostSourceUnpriced) {
-				t.Errorf("%s at %s: held at no price, recorded at $%s", sent[1], sent[0], rc.Metadata["cost"])
+
+			recorded, _ := strconv.ParseFloat(rc.Metadata["cost"], 64) // none for a free call
+			priced, booked := price.Basis != NoPrice, rc.Metadata["cost_source"] != string(models.CostSourceUnpriced)
+			if priced && !booked && heldOnly.MatchString(sent[1]) {
+				continue
+			}
+			if priced == booked && math.Abs(held-recorded) <= 1e-6 { // both are rounded to a micro-dollar
+				continue
+			}
+			if differ++; differ <= 10 {
+				t.Errorf("%s at %s: held at $%f (price found: %v), recorded at $%f (price found: %v)", sent[1], sent[0], held, priced, recorded, booked)
 			}
 		}
+	}
+	if differ > 10 {
+		t.Errorf("%d calls differ in all", differ)
 	}
 }

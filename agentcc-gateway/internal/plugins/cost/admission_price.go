@@ -90,11 +90,7 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 // or under a's provider, but that priceBYOKModelDBOrOrg still finds a price
 // for: a Claude model written with a dot, or another vendor's model.
 func (p *Plugin) borrowedCard(rc *models.RequestContext, a *models.Attempt) (models.PriceCard, models.CostSource) {
-	candidates := modelCandidates(rc, a.Model)
-	if movesDownModelChain(a.Kind) {
-		candidates = []string{a.Model}
-	}
-	for _, model := range candidates {
+	for _, model := range catalogueNames(rc, a) {
 		if price, ok := p.modelDB().ProviderPricingAt(model, a.Provider, p.priceTableName(rc, a.Provider), billingTime(rc)); ok && price.InputPerToken > 0 {
 			card := models.PriceCard{Prompt: price.InputPerToken, Completion: price.OutputPerToken, Source: models.PriceSourceModelDB}
 			return scaleCard(card, p.aliasFactor(rc)), models.CostSourceModelDB

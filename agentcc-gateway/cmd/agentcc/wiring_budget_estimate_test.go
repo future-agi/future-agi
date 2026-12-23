@@ -226,6 +226,21 @@ func TestOrgAdmissionEstimatorCapsTheOutput(t *testing.T) {
 	}
 }
 
+// A model whose output limit nobody states still holds some output, whatever
+// the node reserves by default.
+func TestOrgAdmissionEstimatorOfAModelWithAnUnknownOutputLimit(t *testing.T) {
+	org := &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{"house-model": {InputPerMTok: 100, OutputPerMTok: 100}}}}
+	for _, full := range []bool{false, true} {
+		rc := estimateRC("house-model", "house", models.BillingModeBYOK, "chat")
+		rc.Request.MaxTokens = nil
+		got := realEstimatorReserving(org, 0)(context.Background(), rc, budgetplugin.Attempt{Provider: "house", FullOutput: full})
+		if out := got.USD / 100e-6; got.State != budgetplugin.Estimated || math.Abs(out-4096) > 10 {
+			t.Errorf("full output %v: estimate = %+v, held for %.0f tokens, want 4096", full, got, out)
+		}
+	}
+}
+
 // A prompt past the length where a model's rates go up is held at the higher
 // ones, as it is charged.
 func TestOrgAdmissionEstimatorUsesTheRatesOfALongPrompt(t *testing.T) {

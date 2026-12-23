@@ -54,7 +54,10 @@ Content that the request only names counts almost nothing in the hold: an
 earlier response, a conversation, a file id, a video link. The gateway cannot
 read its size before the call. A call that runs over the end of a period is
 held in the period it started in; other replicas do not count it in the new
-one.
+one. Other replicas count a live speech session for its first 40 seconds only.
+
+A Responses call with `background: true` on the organization's own provider
+key is recorded without a cost, so a budget does not count it.
 
 Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
 `TestUnpricedCallHoldsAndBooksNothing`; `internal/plugins/cost`
