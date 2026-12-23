@@ -127,7 +127,17 @@ describe("a connection that goes silent without closing", () => {
       await vi.advanceTimersByTimeAsync(seconds * 1000);
     });
   async function quietCell(language) {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+        "performance",
+      ],
+    });
     const { api, calls } = connection();
     renderSandboxes(
       <CodeInterpreterPanel sandbox={sandboxView()} caps={CAPS} />,
@@ -148,6 +158,7 @@ describe("a connection that goes silent without closing", () => {
       expect(screen.getByTestId("code-cell-status")).toHaveTextContent(
         "no exit status",
       );
+      // The only line: how long the page waited says nothing about the limit.
       expect(screen.getByTestId("code-cell-note")).toHaveTextContent(
         /connection to the sandbox was lost.*The code may still run/,
       );

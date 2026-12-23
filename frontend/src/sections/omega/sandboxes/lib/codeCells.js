@@ -195,6 +195,8 @@ export function finishCell(cell, answer, elapsedMs) {
       timedOut,
       stopped,
       incomplete,
+      // This page stopped waiting: how long it waited says nothing of the cell.
+      gaveUp: Boolean(answer.gaveUp),
       truncated: Boolean(answer.truncated),
       failure: failure || (incomplete ? INCOMPLETE_RUN_MESSAGE : ""),
     },
@@ -262,14 +264,26 @@ function liveNotes(cell) {
 /** The lines under a cell that its output does not say. */
 export function cellNotes(cell) {
   if (cell.status !== "done") return liveNotes(cell);
-  const { timedOut, stopped, failure, truncated, incomplete, durationMs } =
-    cell.end;
+  const {
+    timedOut,
+    stopped,
+    failure,
+    truncated,
+    incomplete,
+    gaveUp,
+    durationMs,
+  } = cell.end;
   const limit = cell.limit ? formatSeconds(cell.limit) : null;
   const notes = [];
   // Python's own last words already say it.
   if (failure && !cell.outputs.some((output) => output.name === "KernelDied"))
     notes.push(failure);
-  if (incomplete && limit && durationMs > cell.limit * 1000 * NEAR_LIMIT)
+  if (
+    incomplete &&
+    !gaveUp &&
+    limit &&
+    durationMs > cell.limit * 1000 * NEAR_LIMIT
+  )
     notes.push(
       `That was about its time limit of ${limit}, so it was most likely stopped then.`,
     );

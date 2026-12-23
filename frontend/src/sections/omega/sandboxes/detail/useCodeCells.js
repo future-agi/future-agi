@@ -292,6 +292,7 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
         if (controller.signal.aborted && answer.incomplete)
           answer = {
             incomplete: true,
+            gaveUp: true,
             failure: GAVE_UP[controller.signal.reason],
           };
         finish(answer);
