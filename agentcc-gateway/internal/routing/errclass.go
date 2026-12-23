@@ -178,6 +178,35 @@ func MatchesStatusCode(codes []int, err error) bool {
 	return false
 }
 
+// MatchesFailoverStatus reports whether codes, a failover status list, moves a
+// request that failed with err to another provider or model. Unlike
+// MatchesStatusCode, a provider's 4xx is judged by that status alone: an
+// adapter that cannot parse its body answers 502, and the body's format must
+// not decide. A 401, 402, 403 or 404 of the gateway's own, and a provider's
+// content-moderation 403, never move a request.
+func MatchesFailoverStatus(codes []int, err error) bool {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	up := apiErr.ProviderStatus
+	if up == 0 {
+		up = upstreamStatusOf(apiErr)
+	}
+	// An outage of the gateway's own account keeps the 503 it was given.
+	gatewayAnswer := apiErr.ProviderStatus == 0 && models.IsGatewayCode(apiErr.Code)
+	if up >= http.StatusBadRequest && up < http.StatusInternalServerError && !gatewayAnswer {
+		return slices.Contains(codes, up) && !(up == http.StatusForbidden && isContentModerationBlock(apiErr))
+	}
+	if up == 0 {
+		switch apiErr.Status {
+		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound:
+			return false
+		}
+	}
+	return slices.Contains(codes, apiErr.Status) || slices.Contains(codes, up)
+}
+
 // IsProviderTimeout reports whether err indicates the provider did not
 // answer in time (gateway timeout, 408/504, context or network deadline).
 func IsProviderTimeout(err error) bool {

@@ -439,6 +439,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			continuation.retriever = retriever
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
+		stampProvider(err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				if statusCode >= 400 && statusCode <= 599 {
@@ -669,6 +670,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
+		stampProvider(err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()

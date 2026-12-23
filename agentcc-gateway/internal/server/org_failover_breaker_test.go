@@ -40,8 +40,8 @@ func orgOwnProviders(org string) map[string]*tenant.ProviderConfig {
 // Exercise the real org config path: an org's customer key runs the org's own
 // failover over the org's own providers, and breaker state must survive the
 // requests and a routing reload. The org's providers fail with a 5xx, which
-// the org's breaker counts; a key rejected by its provider is answered, not
-// routed around (TestOrgFailoverRejectedOwnKeyIsAnswered).
+// the org's breaker counts; a rejected key moves the request to the org's next
+// provider (TestOrgFailoverRejectedOwnKeyIsAnswered).
 func TestOrgConfiguredFailoverKeepsBreakers(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		for _, globalEnabled := range []bool{false, true} {
@@ -216,9 +216,9 @@ func TestOrgFailoverAllRefusedOverHTTP(t *testing.T) {
 	}
 }
 
-// A provider that rejects a customer's own key (401) is answered with that
-// provider's error on every request: it is not routed around, and neither the
-// org's breaker nor the operator's providers come into it.
+// When every one of the org's providers rejects its key (401), each request is
+// answered with the provider's error: neither the org's breaker nor the
+// operator's providers come into it.
 func TestOrgFailoverRejectedOwnKeyIsAnswered(t *testing.T) {
 	srv, gateway, keyed := orgBreakerGatewayWithConfig(t, http.StatusUnauthorized, func(cfg *config.Config) {
 		cfg.Providers["backup"] = cfg.Providers["primary"]

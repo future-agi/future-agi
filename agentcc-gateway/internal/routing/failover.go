@@ -11,8 +11,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// DefaultFailoverStatusCodes are HTTP status codes that trigger failover.
-var DefaultFailoverStatusCodes = []int{429, 500, 502, 503, 504}
+// DefaultFailoverStatusCodes are HTTP status codes that trigger failover. The
+// 401 to 404 are a provider that refuses the key, credit, access or model
+// (MatchesFailoverStatus): another provider or model can still answer.
+var DefaultFailoverStatusCodes = []int{401, 402, 403, 404, 429, 500, 502, 503, 504}
 
 // Failover handles automatic provider failover on errors.
 type Failover struct {
@@ -20,7 +22,6 @@ type Failover struct {
 	router            *Router
 	retryer           *Retryer
 	cbReg             *CircuitBreakerRegistry
-	codes             map[int]bool
 	useCircuitBreaker func(string) bool
 	// orgBreakers holds BYOK breakers keyed by (org, provider). breakerScope is
 	// the org a request-scoped copy records into; empty means no org breaker.
@@ -154,17 +155,11 @@ func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cb
 		cfg.MaxAttempts = 3
 	}
 
-	codes := make(map[int]bool, len(cfg.OnStatusCodes))
-	for _, c := range cfg.OnStatusCodes {
-		codes[c] = true
-	}
-
 	f := &Failover{
 		cfg:     cfg,
 		router:  router,
 		retryer: retryer,
 		cbReg:   cbReg,
-		codes:   codes,
 	}
 	if cbReg.IsEnabled() {
 		f.orgBreakers = cbReg.orgBreakers
@@ -274,15 +269,14 @@ func (f *Failover) IsEnabled() bool {
 }
 
 // ShouldFailover returns true if the error should trigger a failover
-// attempt: its status or its provider's own status is in the failover list,
-// or it is a provider timeout and on_timeout is set.
+// attempt: the failover list names its status (MatchesFailoverStatus), or it
+// is a provider timeout and on_timeout is set.
 func (f *Failover) ShouldFailover(err error) bool {
 	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}
 
-	var apiErr *models.APIError
-	if errors.As(err, &apiErr) && matchesStatus(f.codes, apiErr) {
+	if MatchesFailoverStatus(f.cfg.OnStatusCodes, err) {
 		return true
 	}
 	return f.cfg.OnTimeout && isProviderTimeout(err)
