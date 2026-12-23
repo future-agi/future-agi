@@ -15,7 +15,6 @@ from django.db.models import Case, F, IntegerField, Q, QuerySet, Value, When
 from django.http import HttpResponseNotModified
 from django.utils import timezone
 from drf_yasg import openapi
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.exceptions import NotFound, Throttled, ValidationError
 from rest_framework.parsers import MultiPartParser
@@ -128,6 +127,7 @@ from simulate.services.env_hub.publishing import (
     yank_hub_version,
 )
 from simulate.services.harness_credentials import request_scope
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 
@@ -636,7 +636,7 @@ class EnvHubPublicAPIView(APIView):
 class EnvHubPublicEnvironmentListView(EnvHubPublicAPIView):
     """GET /simulate/api/hub/public/environments/"""
 
-    @swagger_auto_schema(
+    @validated_request(
         security=[],
         manual_parameters=[
             openapi.Parameter(
@@ -724,7 +724,7 @@ class EnvHubPublicEnvironmentListView(EnvHubPublicAPIView):
 class EnvHubPublicEnvironmentDetailView(EnvHubPublicAPIView):
     """GET /simulate/api/hub/public/environments/{handle}/{name}/"""
 
-    @swagger_auto_schema(
+    @validated_request(
         security=[],
         manual_parameters=[
             openapi.Parameter(
@@ -791,7 +791,7 @@ class EnvHubPublicEnvironmentDetailView(EnvHubPublicAPIView):
 class EnvHubPublicEnvironmentTasksView(EnvHubPublicAPIView):
     """GET /simulate/api/hub/public/environments/{handle}/{name}/tasks/"""
 
-    @swagger_auto_schema(
+    @validated_request(
         security=[],
         manual_parameters=[
             openapi.Parameter(
@@ -840,7 +840,7 @@ class EnvHubPublicEnvironmentTasksView(EnvHubPublicAPIView):
 class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
     """GET /simulate/api/hub/public/environments/{handle}/{name}/replays/"""
 
-    @swagger_auto_schema(
+    @validated_request(
         security=[],
         manual_parameters=[
             openapi.Parameter(
@@ -970,7 +970,7 @@ class EnvHubSubmissionView(APIView):
         return super().handle_exception(exc)
 
     @viewer_denied("submit an environment package")
-    @swagger_auto_schema(
+    @validated_request(
         manual_parameters=[
             openapi.Parameter(
                 "file",
@@ -1275,7 +1275,7 @@ class EnvHubSubmissionDetailView(EnvHubPrivateAPIView):
             return _hub_error_response(exc)
         return super().handle_exception(exc)
 
-    @swagger_auto_schema(
+    @validated_request(
         responses={
             200: EnvHubSubmissionStatusResponseSerializer,
             403: ApiTextErrorResponseSerializer,
@@ -1360,8 +1360,10 @@ class EnvHubSubmissionReviewView(EnvHubPrivateAPIView):
             return _hub_error_response(exc)
         return super().handle_exception(exc)
 
-    @swagger_auto_schema(
-        request_body=EnvHubReviewRequestSerializer,
+    @validated_request(
+        request_serializer=EnvHubReviewRequestSerializer,
+        request_methods=["POST"],
+        strict_request_validation=False,
         responses={
             200: EnvHubReviewResponseSerializer,
             400: ApiTextErrorResponseSerializer,
@@ -1432,8 +1434,10 @@ class EnvHubEnvironmentPullView(EnvHubPrivateAPIView):
 
     http_method_names = ["post", "options"]
 
-    @swagger_auto_schema(
-        request_body=EnvHubPullRequestSerializer,
+    @validated_request(
+        request_serializer=EnvHubPullRequestSerializer,
+        request_methods=["POST"],
+        strict_request_validation=False,
         responses={
             200: EnvHubPullResponseSerializer,
             400: ApiTextErrorResponseSerializer,
@@ -1489,7 +1493,10 @@ class EnvHubEnvironmentForkView(EnvHubPrivateAPIView):
     http_method_names = ["post", "options"]
 
     @viewer_denied("fork an environment")
-    @swagger_auto_schema(
+    @validated_request(
+        request_serializer=EnvHubForkRequestSerializer,
+        request_methods=["POST"],
+        strict_request_validation=False,
         manual_parameters=[
             openapi.Parameter(
                 "Idempotency-Key",
@@ -1499,7 +1506,6 @@ class EnvHubEnvironmentForkView(EnvHubPrivateAPIView):
                 description="Idempotency key for safe fork retries.",
             ),
         ],
-        request_body=EnvHubForkRequestSerializer,
         responses={
             200: EnvHubForkResponseSerializer,
             201: EnvHubForkResponseSerializer,
@@ -1613,8 +1619,10 @@ class EnvHubEnvironmentModerateView(EnvHubPrivateAPIView):
         return super().handle_exception(exc)
 
     @viewer_denied("moderate an environment")
-    @swagger_auto_schema(
-        request_body=EnvHubModerateRequestSerializer,
+    @validated_request(
+        request_serializer=EnvHubModerateRequestSerializer,
+        request_methods=["POST"],
+        strict_request_validation=False,
         responses={
             200: EnvHubModerationResponseSerializer,
             400: ApiTextErrorResponseSerializer,
@@ -1867,8 +1875,10 @@ class EnvHubPublisherClaimView(EnvHubPrivateAPIView):
     http_method_names = ["post", "options"]
 
     @viewer_denied("claim a publisher namespace")
-    @swagger_auto_schema(
-        request_body=EnvHubPublisherClaimRequestSerializer,
+    @validated_request(
+        request_serializer=EnvHubPublisherClaimRequestSerializer,
+        request_methods=["POST"],
+        strict_request_validation=False,
         responses={
             201: EnvHubPublisherClaimResponseSerializer,
             400: ApiTextErrorResponseSerializer,

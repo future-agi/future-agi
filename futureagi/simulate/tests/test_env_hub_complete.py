@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import io
 import json
+import os
 import tarfile
 import uuid
 from collections.abc import Mapping
@@ -34,7 +35,13 @@ from simulate.models.env_hub import (
     EnvHubPackaging,
     EnvHubVisibility,
 )
-from simulate.services import harness_designs, harness_releases, rl_sessions
+from simulate.services import (
+    harness_designs,
+    harness_releases,
+    hosted_harness_gateway,
+    rl_sessions,
+)
+from simulate.services.env_hub import certification as certification_service
 from simulate.services.env_hub import preview as preview_service
 from simulate.services.env_hub import publishing
 from simulate.services.env_hub.certification import (
@@ -157,6 +164,7 @@ def _build_suite_release_dir(
     parent_digest: str | None = None,
     parity_matched: bool = True,
     known_failure_matched: bool = True,
+    fixture_digest: str | None = FIXTURE_DIGEST,
 ) -> dict[str, Any]:
     scenario_entries: list[dict[str, Any]] = []
     files: dict[str, bytes] = {}
@@ -190,14 +198,14 @@ def _build_suite_release_dir(
         splits_map[scenario_key] = split
 
     if proof_kind == "env_package_contrast_parity":
-        proofs_doc: dict[str, Any] = {
-            "parity_proof": {
-                "engine": harness_releases.ENV_PACKAGE_PROOF_ENGINE,
-                "parity_matched": parity_matched,
-                "known_failure_matched": known_failure_matched,
-                "fixture_digest": FIXTURE_DIGEST,
-            }
+        parity_proof: dict[str, Any] = {
+            "engine": harness_releases.ENV_PACKAGE_PROOF_ENGINE,
+            "parity_matched": parity_matched,
+            "known_failure_matched": known_failure_matched,
         }
+        if fixture_digest is not None:
+            parity_proof["fixture_digest"] = fixture_digest
+        proofs_doc: dict[str, Any] = {"parity_proof": parity_proof}
     elif proof_kind == "env_package_contrast_runtime":
         proofs_doc = {
             "runtime": {
@@ -1571,22 +1579,72 @@ def test_register_release_refuses_unproved_or_public_benchmark_env_package_contr
     assert bad_exc.value.code == "suite_runtime_unproved"
 
 
+@pytest.mark.parametrize(
+    "bad_fixture_digest",
+    [None, "", "not-a-digest", "sha256:1234"],
+)
+def test_register_release_refuses_missing_or_invalid_env_package_fixture_digest(
+    org_and_workspace,
+    tmp_path: Path,
+    bad_fixture_digest: str | None,
+) -> None:
+    organization, workspace = org_and_workspace
+    env_dir = tmp_path / "env"
+    suite_dir = tmp_path / "suite"
+    env_manifest = _build_env_release_dir(env_dir)
+    _build_suite_release_dir(
+        suite_dir,
+        environment_digest=env_manifest["digest"],
+        proof_kind="env_package_contrast_parity",
+        fixture_digest=bad_fixture_digest,
+    )
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases.register_release(
+            env_dir,
+            suite_dir,
+            organization=organization,
+            workspace=workspace,
+            allow_env_package_proof=True,
+        )
+
+    assert exc_info.value.code == "suite_runtime_unproved"
+
+
 def test_only_env_hub_certification_passes_allow_env_package_proof() -> None:
     """No production code outside env_hub/certification.py opts into env_package_contrast."""
-    simulate_root = Path(__file__).resolve().parent.parent
+    futureagi_root = Path(__file__).resolve().parents[2]
+    assert futureagi_root.name == "futureagi"
+    for expected_app in ("simulate", "omega_hub", "accounts", "tracer"):
+        assert (futureagi_root / expected_app).is_dir()
+
     allowed_paths = {
-        (simulate_root / "services" / "harness_releases.py").resolve(),
-        (simulate_root / "services" / "env_hub" / "certification.py").resolve(),
+        (futureagi_root / "simulate" / "services" / "harness_releases.py").resolve(),
+        (
+            futureagi_root / "simulate" / "services" / "env_hub" / "certification.py"
+        ).resolve(),
     }
+    skipped_dirs = {"tests", "__pycache__", ".git", ".venv", "venv", "node_modules"}
+    scanned_count = 0
+    found_allowed: set[Path] = set()
     offenders: list[str] = []
-    for py_file in simulate_root.rglob("*.py"):
-        if "tests" in py_file.parts:
-            continue
-        resolved = py_file.resolve()
-        if resolved in allowed_paths:
-            continue
-        if "allow_env_package_proof" in py_file.read_text(encoding="utf-8"):
-            offenders.append(str(py_file.relative_to(simulate_root)))
+    for dirpath, dirnames, filenames in os.walk(futureagi_root):
+        dirnames[:] = [name for name in dirnames if name not in skipped_dirs]
+        for filename in filenames:
+            if not filename.endswith(".py"):
+                continue
+            scanned_count += 1
+            py_file = Path(dirpath) / filename
+            if b"allow_env_package_proof" not in py_file.read_bytes():
+                continue
+            resolved = py_file.resolve()
+            if resolved in allowed_paths:
+                found_allowed.add(resolved)
+            else:
+                offenders.append(str(py_file.relative_to(futureagi_root)))
+
+    assert scanned_count > 100
+    assert found_allowed == allowed_paths
     assert offenders == []
 
 
@@ -1779,6 +1837,108 @@ def test_symlink_in_release_archive_is_refused(
         sym.linkname = "/etc/passwd"
         archive.addfile(sym)
     (output_dir / "environment.tar.gz").write_bytes(buffer.getvalue())
+
+    settled = complete_env_hub_job(
+        job, output_dir, exit_code=CertifierExitCode.CERTIFIED
+    )
+
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == CertificationErrorCode.RESULT_INVALID.value
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.environment_release is None
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_REFERENCE=TEMPLATE_REFERENCE,
+    ALK_E2B_TEMPLATE_BUILD_ID=TEMPLATE_BUILD_ID,
+)
+def test_nested_release_archives_unpack_via_shared_extract_adaptation(
+    org_and_workspace,
+    release_archives,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert not hasattr(certification_service, "_extract_tarball_safely")
+
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="shared-unpack",
+    )
+    job = start_certification_job(version, dispatch=False)
+    output_dir = tmp_path / "archive_result"
+    _build_complete_output(output_dir, version, as_archives=True)
+
+    observed_calls: list[tuple[str, int | None]] = []
+    real_extract = hosted_harness_gateway._extract_adaptation
+
+    def _spy_extract(
+        body: bytes, directory: str, *, max_bytes: int | None = None
+    ) -> bool:
+        observed_calls.append((Path(directory).name, max_bytes))
+        return real_extract(body, directory, max_bytes=max_bytes)
+
+    monkeypatch.setattr(hosted_harness_gateway, "_extract_adaptation", _spy_extract)
+
+    settled = complete_env_hub_job(
+        job, output_dir, exit_code=CertifierExitCode.CERTIFIED
+    )
+
+    assert settled.state == HostedHarnessJob.State.COMPLETED
+    assert observed_calls == [
+        ("environment", certification_service.ENV_HUB_RESULT_MAX_BYTES),
+        ("suite", certification_service.ENV_HUB_RESULT_MAX_BYTES),
+        ("public_suite", certification_service.ENV_HUB_RESULT_MAX_BYTES),
+    ]
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_REFERENCE=TEMPLATE_REFERENCE,
+    ALK_E2B_TEMPLATE_BUILD_ID=TEMPLATE_BUILD_ID,
+)
+@pytest.mark.parametrize(
+    "bad_archive_case",
+    ["traversal", "corrupt", "oversized_unpacked", "oversized_file"],
+)
+def test_unsafe_or_corrupt_nested_release_archive_is_refused(
+    org_and_workspace,
+    release_archives,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_archive_case: str,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name=f"bad-arch-{bad_archive_case[:12].replace('_', '-')}",
+    )
+    job = start_certification_job(version, dispatch=False)
+    output_dir = tmp_path / f"bad_archive_{bad_archive_case}"
+    _build_complete_output(output_dir, version, as_archives=True)
+
+    target_archive = output_dir / "environment.tar.gz"
+    if bad_archive_case == "traversal":
+        target_archive.write_bytes(_archive_bytes({"../escape.txt": b"escape"}))
+    elif bad_archive_case == "corrupt":
+        target_archive.write_bytes(b"not-a-valid-gzip-tarball")
+    elif bad_archive_case == "oversized_unpacked":
+        target_archive.write_bytes(_archive_bytes({"bomb.txt": b"a" * 4096}))
+        monkeypatch.setattr(certification_service, "ENV_HUB_RESULT_MAX_BYTES", 1024)
+    elif bad_archive_case == "oversized_file":
+        monkeypatch.setattr(certification_service, "ENV_HUB_RESULT_MAX_BYTES", 16)
 
     settled = complete_env_hub_job(
         job, output_dir, exit_code=CertifierExitCode.CERTIFIED

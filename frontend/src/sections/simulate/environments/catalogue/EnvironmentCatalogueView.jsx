@@ -143,19 +143,28 @@ export default function EnvironmentCatalogueView({
     return () => clearTimeout(timer);
   }, [searchInput, filters.q, updateParams]);
 
+  const highlightedEntryKey = useMemo(() => {
+    if (highlightedKey) return highlightedKey;
+    if (!highlightedHubRef) return null;
+    return (
+      results.find((entry) => entry.hub_ref === highlightedHubRef)?.entry_key ||
+      null
+    );
+  }, [highlightedKey, highlightedHubRef, results]);
+
   // Scroll the newly highlighted card into view once per highlight.
   useEffect(() => {
-    if (!highlightedKey) {
+    if (!highlightedEntryKey) {
       scrolledHighlightRef.current = null;
       return;
     }
-    if (scrolledHighlightRef.current === highlightedKey) return;
-    const node = cardRefs.current.get(highlightedKey);
+    if (scrolledHighlightRef.current === highlightedEntryKey) return;
+    const node = cardRefs.current.get(highlightedEntryKey);
     if (node) {
       node.scrollIntoView?.({ block: "nearest" });
-      scrolledHighlightRef.current = highlightedKey;
+      scrolledHighlightRef.current = highlightedEntryKey;
     }
-  }, [highlightedKey, results]);
+  }, [highlightedEntryKey, results]);
 
   const handleClearFilters = useCallback(() => {
     setSearchInput("");
@@ -256,6 +265,7 @@ export default function EnvironmentCatalogueView({
           }),
         { replace: true },
       );
+      scrolledHighlightRef.current = null;
       setHighlightedKey(null);
       setHighlightedHubRef(forkResult?.ref || null);
       setAddedBanner(null);
@@ -264,6 +274,11 @@ export default function EnvironmentCatalogueView({
     },
     [setSearchParams],
   );
+
+  const forkedEntry = useMemo(() => {
+    if (!forkedBanner?.ref) return null;
+    return results.find((entry) => entry.hub_ref === forkedBanner.ref) || null;
+  }, [forkedBanner, results]);
 
   const selectedEntry = useMemo(() => {
     if (!drawerState) return null;
@@ -627,9 +642,40 @@ export default function EnvironmentCatalogueView({
                 setForkedBanner(null);
                 setHighlightedHubRef(null);
               }}
-              sx={{ ...T12 }}
+              sx={{
+                ...T12,
+                "& .MuiAlert-message": {
+                  flex: 1,
+                  minWidth: 0,
+                  overflowWrap: "anywhere",
+                },
+              }}
             >
-              {`Forked copy ${forkedBanner.title || forkedBanner.ref} (${forkedBanner.ref}) is ready in your Organization catalogue.`}
+              <Stack
+                direction={{ xs: "column", sm: "row" }}
+                alignItems={{ xs: "flex-start", sm: "center" }}
+                justifyContent="space-between"
+                spacing={1}
+              >
+                <Box component="span" sx={{ minWidth: 0 }}>
+                  {`Forked copy ${forkedBanner.title || forkedBanner.ref} (${forkedBanner.ref}) is ready in your Organization catalogue.`}
+                </Box>
+                {forkedEntry && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => handleOpenEntry(forkedEntry, "start")}
+                    sx={{
+                      ...OUTLINED_BTN_SX,
+                      borderColor: "divider",
+                      flexShrink: 0,
+                    }}
+                  >
+                    Open forked copy
+                  </Button>
+                )}
+              </Stack>
             </Alert>
           )}
 

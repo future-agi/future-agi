@@ -75,6 +75,7 @@ interface CataloguePayload {
     hub_handle: string | null;
     hub_name: string | null;
     hub_version: string | null;
+    can_run: boolean;
     can_fork: boolean;
   }>;
   features: {
@@ -199,7 +200,7 @@ test(
         'Source = Organization filter displays the seeded private entry and produces active chip Source: Organization',
         'entry drawer shows ForkAction with source ref, Fork button, and clean 390 px layout with no horizontal overflow',
         'clicking Fork renders fork-action-result with Forked copy created, @handle/name-fork ref, Forked from lineage, and environment/suite digests',
-        'clicking View in Organization catalogue closes the drawer, keeps Source: Organization active, and displays catalogue-forked-banner naming the forked ref',
+        'clicking View in Organization catalogue closes the drawer, keeps Source: Organization active, displays catalogue-forked-banner naming the forked ref, and renders the highlighted forked card with the forked ref alongside the original card',
       ],
       backendChecks: [
         'POST /simulate/api/hub/environments/{handle}/{name}/fork/ carries an Idempotency-Key header and returns 201 with created=true, parent_version_id, and matching digests',
@@ -241,6 +242,7 @@ test(
     const sourcePackageDigest = sha256Digest(`b10-pkg-${runSuffix}`);
     const sourceArchiveSha256 = sha256Digest(`b10-arc-${runSuffix}`);
     const expectedSourceEntryKey = `release:${sourceEnvDigest}`;
+    const expectedForkEntryKey = `hub:${publisher.handle}/${expectedForkName}`;
 
     await probe.pg(
       `INSERT INTO simulate_harness_environment_release (
@@ -462,6 +464,7 @@ test(
       .locator('.MuiDrawer-paper')
       .filter({ has: page.locator('[data-catalogue-surface="drawer"]') });
     const orgCard = catalogueDrawer.locator(`li[data-entry-key="${expectedSourceEntryKey}"]`);
+    const forkedCard = catalogueDrawer.locator(`li[data-entry-key="${expectedForkEntryKey}"]`);
 
     await test.step(
       'open Environment Catalogue and filter Source = Organization',
@@ -528,6 +531,7 @@ test(
         });
         await expect(orgCard).toBeVisible({ timeout: UI_READY });
         await expect(orgCard).toContainText(sourceTitle);
+        await expect(orgCard).toContainText(sourceRef);
 
         await captureResponsiveThemes(page, testInfo, 'B10-01-org-catalogue');
       },
@@ -640,6 +644,35 @@ test(
           timeout: UI_READY,
         });
         await expect(orgCard).toBeVisible({ timeout: UI_READY });
+        await expect(orgCard).toContainText(sourceRef);
+        await expect(forkedCard).toBeVisible({ timeout: UI_READY });
+        await expect(forkedCard).toContainText(sourceTitle);
+        await expect(forkedCard).toContainText(expectedForkRef);
+        await expect(forkedCard).toContainText('Ready to run');
+        await expect(forkedCard).toHaveAttribute('data-highlighted', 'true', {
+          timeout: UI_READY,
+        });
+        await expect(
+          forkedBanner.getByRole('button', { name: 'Open forked copy', exact: true }),
+        ).toBeVisible({ timeout: UI_READY });
+
+        const refreshedCatalogue = await actor.api.get<CataloguePayload>(CATALOGUE_API, {
+          source: 'organization',
+        });
+        const forkedCatalogueEntry = refreshedCatalogue.results.find(
+          (item) => item.entry_key === expectedForkEntryKey,
+        );
+        expect(forkedCatalogueEntry).toMatchObject({
+          entry_key: expectedForkEntryKey,
+          name: sourceTitle,
+          source_kind: 'organization',
+          hub_ref: expectedForkRef,
+          hub_handle: publisher.handle,
+          hub_name: expectedForkName,
+          hub_version: VERSION_NUMBER,
+          can_run: true,
+          can_fork: true,
+        });
 
         await captureResponsiveThemes(page, testInfo, 'B10-04-org-catalogue-after-fork');
       },

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 import { HARNESS_CATALOGUE_KEY } from "src/api/harness/releases";
 import { envHubKeys } from "./keys";
 
@@ -65,9 +66,6 @@ export const normalizeEnvHubHandle = (handle) =>
     ? handle.slice(1)
     : String(handle || "");
 
-const moderateEntryPath = (handle, name) =>
-  `/simulate/api/hub/environments/${encodeURIComponent(normalizeEnvHubHandle(handle))}/${encodeURIComponent(name)}/moderate/`;
-
 export const reviewEnvHubSubmission = async ({
   submissionId,
   decision,
@@ -76,7 +74,9 @@ export const reviewEnvHubSubmission = async ({
   const trimmedNote = typeof note === "string" ? note.trim() : "";
   return (
     await axios.post(
-      `/simulate/api/hub/submissions/${encodeURIComponent(submissionId)}/review/`,
+      apiPath("/simulate/api/hub/submissions/{submission_id}/review/", {
+        submission_id: submissionId,
+      }),
       {
         decision,
         note: trimmedNote,
@@ -97,7 +97,15 @@ export const moderateEnvHubCommunityEntry = async ({
   const trimmedNote = typeof note === "string" ? note.trim() : "";
   if (trimmedCategory) payload.category = trimmedCategory;
   if (trimmedNote) payload.note = trimmedNote;
-  return (await axios.post(moderateEntryPath(handle, name), payload)).data;
+  return (
+    await axios.post(
+      apiPath("/simulate/api/hub/environments/{handle}/{name}/moderate/", {
+        handle: normalizeEnvHubHandle(handle),
+        name,
+      }),
+      payload,
+    )
+  ).data;
 };
 
 export const reportEnvHubEntry = async ({

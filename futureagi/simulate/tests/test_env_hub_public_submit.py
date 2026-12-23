@@ -114,6 +114,24 @@ def mock_release_storage(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
 
 
 @pytest.fixture
+def dispatch_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    from simulate.temporal import client as temporal_client
+
+    started: list[tuple[str, str]] = []
+    lock = threading.Lock()
+
+    def _start(job_id: Any, base_url: Any, *_args: Any, **_kwargs: Any) -> str:
+        with lock:
+            started.append((str(job_id), str(base_url)))
+        return f"hosted-harness-{job_id}"
+
+    monkeypatch.setattr(
+        temporal_client, "start_hosted_harness_gateway_workflow", _start
+    )
+    return started
+
+
+@pytest.fixture
 def org_and_workspace() -> tuple[Organization, Workspace]:
     organization = Organization.objects.create(
         name=f"EnvHubPublicOrg-{uuid.uuid4().hex[:8]}",
@@ -1250,6 +1268,7 @@ def test_per_publisher_open_limit_of_3_and_terminal_states_do_not_count(
 @override_settings(ENV_HUB_PRIVATE_PUBLISH=True, ENV_HUB_PUBLIC_PUBLISH=True)
 def test_concurrent_public_submissions_enforce_open_limit_via_publisher_lock(
     monkeypatch: pytest.MonkeyPatch,
+    dispatch_spy: list[tuple[str, str]],
 ) -> None:
     organization = Organization.objects.create(
         name=f"ConcurrentPubOrg-{uuid.uuid4().hex[:8]}",
@@ -1332,10 +1351,14 @@ def test_concurrent_public_submissions_enforce_open_limit_via_publisher_lock(
         EnvHubVersion.no_workspace_objects.filter(
             entry__publisher=publisher,
             entry__visibility=EnvHubVisibility.PUBLIC.value,
-            certification_status=EnvHubCertification.PENDING.value,
+            certification_status__in=(
+                EnvHubCertification.PENDING.value,
+                EnvHubCertification.CERTIFYING.value,
+            ),
         ).count()
         == PUBLIC_OPEN_SUBMISSIONS_LIMIT
     )
+    assert len(dispatch_spy) == 1
 
 
 # --- 6. Private-name conflict (XE-12) ---------------------------------------------------------

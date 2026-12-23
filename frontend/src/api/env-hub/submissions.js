@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 import { envHubKeys } from "./keys";
 
 export const ENV_HUB_CERTIFICATION_STATUS = Object.freeze({
@@ -57,7 +58,9 @@ export function formatSampleSize(checked, total, notCheckedCount = null) {
 export const getEnvHubSubmission = async (submissionId) =>
   (
     await axios.get(
-      `/simulate/api/hub/submissions/${encodeURIComponent(submissionId)}/`,
+      apiPath("/simulate/api/hub/submissions/{submission_id}/", {
+        submission_id: submissionId,
+      }),
     )
   ).data;
 

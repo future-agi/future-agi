@@ -2454,6 +2454,11 @@ def submit_package(
             object_key,
             validated.clean_archive_bytes,
         )
+        from simulate.services.env_hub.certification import (
+            dispatch_certification_on_commit,
+        )
+
+        dispatch_certification_on_commit(version.id)
 
     version.entry = entry
     entry.publisher = publisher

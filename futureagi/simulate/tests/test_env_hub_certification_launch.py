@@ -8,6 +8,7 @@ import json
 import tarfile
 import uuid
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from simulate.models import (
     EnvHubVersion,
     HarnessEnvironmentRelease,
     HarnessSuiteRelease,
+    HostedHarnessAttempt,
     HostedHarnessJob,
 )
 from simulate.models.env_hub import (
@@ -34,6 +36,7 @@ from simulate.models.env_hub import (
     EnvHubVisibility,
 )
 from simulate.services import harness_releases, hosted_harness_gateway
+from simulate.services.env_hub import certification as env_hub_certification
 from simulate.services.env_hub.certification import (
     ENV_HUB_BASE_ARCHIVE,
     ENV_HUB_BASE_DIR,
@@ -54,6 +57,7 @@ from simulate.services.env_hub.certification import (
     CertificationOutcome,
     CertifierExitCode,
     complete_env_hub_job,
+    dispatch_certification_on_commit,
     env_hub_certify_ttl_seconds,
     env_hub_egress_domains,
     env_hub_job_of,
@@ -919,16 +923,33 @@ def test_gateway_launch_enforces_isolation_zero_secrets_callback_egress_and_ttl(
         "_require_ephemeral_sandbox_key",
         lambda *args, **kwargs: ephemeral_key_calls.append((args, kwargs)) or ({}, None),
     )
+    export_plan_calls: list[Any] = []
+    monkeypatch.setattr(
+        hosted_harness_gateway,
+        "_plan_observability_export",
+        lambda *args, **kwargs: export_plan_calls.append((args, kwargs))
+        or hosted_harness_gateway._ExportPlan(),
+    )
+
+    assert not hasattr(env_hub_certification, "launch_env_hub_job")
+    assert "launch_env_hub_job" not in env_hub_certification.__all__
 
     gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
     attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
 
     assert attempt is not None
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    assert attempt.provider_ref == str(client.sandbox.id)
     assert secret_resolver_calls == []
     assert simulator_material_calls == []
     assert authoring_key_calls == []
     assert ephemeral_calls == []
     assert ephemeral_key_calls == []
+    assert export_plan_calls == []
+    assert any(
+        ENV_HUB_PACKAGE_DIR in command and ENV_HUB_RESULT_DIR in command
+        for command in client.sandbox.process.exec_calls
+    )
 
     # SandboxLaunchSpec: callback host ONLY, never unrestricted, exact certify TTL.
     launch_spec = client.params
@@ -1010,6 +1031,72 @@ def test_default_certify_ttl_is_1800_seconds(
     gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
 
     assert client.params.ttl_seconds == 1800
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_gateway_launch_with_fork_base_uses_shared_staged_uploads_and_prepare(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    base_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="shared-base-desk",
+        version_str="1.0.0",
+    )
+    EnvHubVersion.objects.filter(id=base_version.id).update(
+        certification_status=EnvHubCertification.CERTIFIED.value,
+        certified_at=timezone.now(),
+        environment_digest=SAMPLE_ENV_DIGEST,
+        suite_digest=SAMPLE_SUITE_DIGEST,
+    )
+    base_version.refresh_from_db()
+    fork_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="shared-fork-desk",
+        version_str="1.0.0",
+        parent_version=base_version,
+    )
+
+    job = start_certification_job(fork_version, dispatch=False)
+    gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
+    attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    assert client.sandbox.fs.uploads[ENV_HUB_PACKAGE_ARCHIVE] == (
+        release_archives[fork_version.object_key]
+    )
+    assert client.sandbox.fs.uploads[ENV_HUB_BASE_ARCHIVE] == (
+        release_archives[base_version.object_key]
+    )
+    assert any(
+        ENV_HUB_PACKAGE_DIR in command
+        and ENV_HUB_BASE_DIR in command
+        and ENV_HUB_RESULT_DIR in command
+        for command in client.sandbox.process.exec_calls
+    )
+    request = client.sandbox.process.session_request
+    assert request.command == (
+        f"python -m fi.alk.harness.env_certify "
+        f"--package {ENV_HUB_PACKAGE_DIR} --base {ENV_HUB_BASE_DIR} "
+        f"--output {ENV_HUB_RESULT_DIR}"
+    )
+    assert request.require_isolation is True
+    assert client.params.allowed_domains == (PLATFORM_CALLBACK_HOST,)
+    assert client.params.ttl_seconds == 1800
+    assert json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"]) == {}
+    assert json.loads(client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH]) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -1623,3 +1710,937 @@ def test_complete_env_hub_job_schedules_sandbox_key_retirement(
 
     assert settled.state == HostedHarnessJob.State.COMPLETED
     assert retired_job_ids == [job.id]
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_exit_3_dispatches_retry_on_commit_at_most_twice(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+
+    current_job = start_certification_job(version)
+    seen_job_ids = {current_job.id}
+    assert dispatch_spy == [(str(current_job.id), PLATFORM_CALLBACK_URL)]
+
+    for expected_retry in range(1, MAX_EXIT_3_RETRIES + 1):
+        gateway, client = _gateway_with_sandbox(
+            monkeypatch, exit_code=int(CertifierExitCode.UNMEASURED)
+        )
+        attempt = gateway.launch(current_job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+        client.sandbox.fs.serve_file = lambda _path, _timeout: _archive_bytes({})
+
+        with django_capture_on_commit_callbacks(execute=True):
+            settled = gateway.reconcile_completed(attempt)
+
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == CertificationErrorCode.CERTIFY_UNMEASURED.value
+
+        version.refresh_from_db()
+        assert version.certification_status == EnvHubCertification.CERTIFYING.value
+        assert version.certification_job_id is not None
+        assert version.certification_job_id not in seen_job_ids
+        assert version.certification_report["retry_count"] == expected_retry
+        assert version.certification_report["retries_exhausted"] is False
+
+        next_job = HostedHarnessJob.no_workspace_objects.get(
+            id=version.certification_job_id
+        )
+        assert env_hub_job_of(next_job) is not None
+        seen_job_ids.add(next_job.id)
+        assert len(dispatch_spy) == expected_retry + 1
+        assert dispatch_spy[-1] == (str(next_job.id), PLATFORM_CALLBACK_URL)
+        current_job = next_job
+
+    # Third exit 3 exhausts retry budget: transitions to REJECTED and does NOT re-dispatch.
+    gateway, client = _gateway_with_sandbox(
+        monkeypatch, exit_code=int(CertifierExitCode.UNMEASURED)
+    )
+    attempt = gateway.launch(current_job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+    client.sandbox.fs.serve_file = lambda _path, _timeout: _archive_bytes({})
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_final = gateway.reconcile_completed(attempt)
+
+    assert settled_final.state == HostedHarnessJob.State.FAILED
+    assert (
+        settled_final.failure["code"] == CertificationErrorCode.RETRIES_EXHAUSTED.value
+    )
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.certification_job_id == current_job.id
+    assert version.certification_report["retry_count"] == MAX_EXIT_3_RETRIES
+    assert version.certification_report["retries_exhausted"] is True
+    assert len(dispatch_spy) == MAX_EXIT_3_RETRIES + 1
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_exit_3_retry_dispatch_error_does_not_crash_completion(
+    org_and_workspace,
+    release_archives,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+) -> None:
+    from simulate.temporal import client as temporal_client
+
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+
+    def _fail_dispatch(*_args, **_kwargs):
+        raise HostedHarnessError(
+            "temporal_unavailable", "workflow dispatch unavailable", status_code=503
+        )
+
+    monkeypatch.setattr(
+        temporal_client, "start_hosted_harness_gateway_workflow", _fail_dispatch
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled = complete_env_hub_job(
+            job, None, exit_code=CertifierExitCode.UNMEASURED
+        )
+
+    assert settled.state == HostedHarnessJob.State.FAILED
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.PENDING.value
+    assert version.certification_job_id is None
+    assert version.certification_report["retry_count"] == 1
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_sandbox_isolation_unavailable_dispatches_retry_on_commit(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    first_job = start_certification_job(version)
+    gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
+    monkeypatch.setattr(
+        client.sandbox.process,
+        "execute_session_command",
+        lambda _session_id, _request: (_ for _ in ()).throw(
+            SandboxIsolationUnavailable("isolation marker missing")
+        ),
+    )
+    monkeypatch.setattr(
+        gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *_args: None,
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        gateway.launch(first_job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert version.certification_job_id is not None
+    assert version.certification_job_id != first_job.id
+    assert version.certification_report["retry_count"] == 1
+    assert len(dispatch_spy) == 2
+    assert dispatch_spy[1] == (str(version.certification_job_id), PLATFORM_CALLBACK_URL)
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_dispatch_certification_on_commit_queues_and_handles_contention(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version_one = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="dispatch-helper-one",
+    )
+    version_two = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="dispatch-helper-two",
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        dispatch_certification_on_commit(version_one.id)
+
+    version_one.refresh_from_db()
+    assert version_one.certification_status == EnvHubCertification.CERTIFYING.value
+    assert version_one.certification_job_id is not None
+    assert dispatch_spy == [
+        (str(version_one.certification_job_id), PLATFORM_CALLBACK_URL)
+    ]
+
+    # Second version for same publisher is skipped cleanly without raising.
+    with django_capture_on_commit_callbacks(execute=True):
+        dispatch_certification_on_commit(version_two.id)
+
+    version_two.refresh_from_db()
+    assert version_two.certification_status == EnvHubCertification.PENDING.value
+    assert version_two.certification_job_id is None
+    assert len(dispatch_spy) == 1
+
+
+# ---------------------------------------------------------------------------
+# 6. Queued publisher certification auto-dispatch after settlement
+# ---------------------------------------------------------------------------
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_dispatch_certification_on_commit_selects_oldest_eligible_queued_version(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher_a = _create_publisher(organization, handle="queue-alpha")
+    publisher_b = _create_publisher(organization, handle="queue-beta")
+    base_time = timezone.now() - timedelta(hours=2)
+
+    missing_archive_version = _create_pending_version(
+        publisher=publisher_a,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="queue-no-archive",
+    )
+    EnvHubVersion.no_workspace_objects.filter(id=missing_archive_version.id).update(
+        object_key="",
+        created_at=base_time,
+    )
+
+    deleted_version = _create_pending_version(
+        publisher=publisher_a,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="queue-deleted-version",
+    )
+    EnvHubVersion.all_objects.filter(id=deleted_version.id).update(
+        deleted=True,
+        created_at=base_time + timedelta(minutes=1),
+    )
+
+    deleted_entry_version = _create_pending_version(
+        publisher=publisher_a,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="queue-deleted-entry",
+    )
+    EnvHubEntry.all_objects.filter(id=deleted_entry_version.entry_id).update(
+        deleted=True
+    )
+    EnvHubVersion.all_objects.filter(id=deleted_entry_version.id).update(
+        created_at=base_time + timedelta(minutes=2)
+    )
+
+    rejected_version = _create_pending_version(
+        publisher=publisher_a,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="queue-rejected",
+        certification_status=EnvHubCertification.REJECTED.value,
+    )
+    EnvHubVersion.no_workspace_objects.filter(id=rejected_version.id).update(
+        created_at=base_time + timedelta(minutes=3)
+    )
+
+    other_publisher_version = _create_pending_version(
+        publisher=publisher_b,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="queue-other-pub",
+    )
+    EnvHubVersion.no_workspace_objects.filter(id=other_publisher_version.id).update(
+        created_at=base_time + timedelta(minutes=4)
+    )
+
+    older_eligible = _create_pending_version(
+        publisher=publisher_a,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="queue-eligible-older",
+    )
+    newer_eligible = _create_pending_version(
+        publisher=publisher_a,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="queue-eligible-newer",
+    )
+    EnvHubVersion.no_workspace_objects.filter(id=older_eligible.id).update(
+        created_at=base_time + timedelta(minutes=10)
+    )
+    EnvHubVersion.no_workspace_objects.filter(id=newer_eligible.id).update(
+        created_at=base_time + timedelta(minutes=20)
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        dispatch_certification_on_commit(publisher_id=None)
+        dispatch_certification_on_commit(publisher_id="")
+        dispatch_certification_on_commit(publisher_id="not-a-uuid")
+    assert dispatch_spy == []
+
+    with django_capture_on_commit_callbacks(execute=True):
+        dispatch_certification_on_commit(publisher_id=str(publisher_a.id))
+
+    older_eligible.refresh_from_db()
+    newer_eligible.refresh_from_db()
+    other_publisher_version.refresh_from_db()
+    missing_archive_version.refresh_from_db()
+
+    assert older_eligible.certification_status == EnvHubCertification.CERTIFYING.value
+    assert older_eligible.certification_job_id is not None
+    assert dispatch_spy == [
+        (str(older_eligible.certification_job_id), PLATFORM_CALLBACK_URL)
+    ]
+    assert newer_eligible.certification_status == EnvHubCertification.PENDING.value
+    assert newer_eligible.certification_job_id is None
+    assert (
+        other_publisher_version.certification_status
+        == EnvHubCertification.PENDING.value
+    )
+    assert (
+        missing_archive_version.certification_status
+        == EnvHubCertification.PENDING.value
+    )
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_dispatch_certification_on_commit_orders_same_timestamp_by_id(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization, handle="queue-tiebreak")
+    shared_created_at = timezone.now() - timedelta(minutes=5)
+
+    first_created = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="tiebreak-one",
+    )
+    second_created = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="tiebreak-two",
+    )
+    EnvHubVersion.no_workspace_objects.filter(
+        id__in=[first_created.id, second_created.id]
+    ).update(created_at=shared_created_at)
+
+    expected_first = min(first_created, second_created, key=lambda version: version.id)
+    expected_second = (
+        second_created if expected_first.id == first_created.id else first_created
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        dispatch_certification_on_commit(publisher_id=publisher.id)
+
+    expected_first.refresh_from_db()
+    expected_second.refresh_from_db()
+    assert expected_first.certification_status == EnvHubCertification.CERTIFYING.value
+    assert expected_first.certification_job_id is not None
+    assert expected_second.certification_status == EnvHubCertification.PENDING.value
+    assert expected_second.certification_job_id is None
+    assert dispatch_spy == [
+        (str(expected_first.certification_job_id), PLATFORM_CALLBACK_URL)
+    ]
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_REFERENCE=SANDBOX_TEMPLATE_NAME,
+    ALK_E2B_TEMPLATE_BUILD_ID=SANDBOX_TEMPLATE_BUILD_ID,
+)
+def test_complete_env_hub_job_dispatches_next_queued_version_on_certified(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+    tmp_path: Path,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization, handle="queue-cert")
+    base_time = timezone.now() - timedelta(minutes=30)
+
+    first_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="cert-first",
+    )
+    second_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="cert-second",
+    )
+    third_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="cert-third",
+    )
+    EnvHubVersion.no_workspace_objects.filter(id=second_version.id).update(
+        created_at=base_time + timedelta(minutes=1)
+    )
+    EnvHubVersion.no_workspace_objects.filter(id=third_version.id).update(
+        created_at=base_time + timedelta(minutes=2)
+    )
+
+    first_job = start_certification_job(first_version)
+    output_dir = tmp_path / "cert-first"
+    _write_certified_output(output_dir, first_version)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled = complete_env_hub_job(
+            first_job, output_dir, exit_code=CertifierExitCode.CERTIFIED
+        )
+
+    assert settled.state == HostedHarnessJob.State.COMPLETED
+    first_version.refresh_from_db()
+    second_version.refresh_from_db()
+    third_version.refresh_from_db()
+    assert first_version.certification_status == EnvHubCertification.CERTIFIED.value
+    assert second_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert second_version.certification_job_id is not None
+    assert second_version.certification_job_id != first_job.id
+    assert third_version.certification_status == EnvHubCertification.PENDING.value
+    assert third_version.certification_job_id is None
+    assert dispatch_spy == [
+        (str(first_job.id), PLATFORM_CALLBACK_URL),
+        (str(second_version.certification_job_id), PLATFORM_CALLBACK_URL),
+    ]
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+@pytest.mark.parametrize(
+    "exit_code",
+    [CertifierExitCode.REJECTED, CertifierExitCode.INVALID_INPUT],
+)
+def test_complete_env_hub_job_dispatches_next_queued_version_on_rejected(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+    tmp_path: Path,
+    exit_code: CertifierExitCode,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    first_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="reject-first",
+    )
+    queued_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="reject-queued",
+    )
+    first_job = start_certification_job(first_version)
+    rejection_cert = _certificate_document(
+        first_version,
+        status=CertificationOutcome.REJECTED.value,
+        checks=[
+            {
+                "id": "C3",
+                "status": "failed",
+                "code": "vacuous_nop",
+                "detail": "nop baseline passed",
+            }
+        ],
+        environment_digest="",
+        suite_digest="",
+        public_suite_digest=None,
+    )
+    (tmp_path / "certificate.json").write_text(
+        json.dumps(rejection_cert), encoding="utf-8"
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled = complete_env_hub_job(first_job, tmp_path, exit_code=exit_code)
+
+    assert settled.state == HostedHarnessJob.State.COMPLETED
+    first_version.refresh_from_db()
+    queued_version.refresh_from_db()
+    assert first_version.certification_status == EnvHubCertification.REJECTED.value
+    assert queued_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert queued_version.certification_job_id is not None
+    assert queued_version.certification_job_id != first_job.id
+    assert dispatch_spy == [
+        (str(first_job.id), PLATFORM_CALLBACK_URL),
+        (str(queued_version.certification_job_id), PLATFORM_CALLBACK_URL),
+    ]
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_complete_env_hub_job_exit_3_retries_same_version_then_dispatches_queued(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization, handle="queue-exit3")
+    first_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="exit3-first",
+    )
+    queued_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="exit3-queued",
+    )
+
+    current_job = start_certification_job(first_version)
+    seen_job_ids = {current_job.id}
+
+    for expected_retry in range(1, MAX_EXIT_3_RETRIES + 1):
+        with django_capture_on_commit_callbacks(execute=True):
+            settled = complete_env_hub_job(
+                current_job, None, exit_code=CertifierExitCode.UNMEASURED
+            )
+        assert settled.state == HostedHarnessJob.State.FAILED
+        first_version.refresh_from_db()
+        queued_version.refresh_from_db()
+        assert first_version.certification_status == EnvHubCertification.CERTIFYING.value
+        assert first_version.certification_job_id is not None
+        assert first_version.certification_job_id not in seen_job_ids
+        assert first_version.certification_report["retry_count"] == expected_retry
+        assert queued_version.certification_status == EnvHubCertification.PENDING.value
+        assert queued_version.certification_job_id is None
+        seen_job_ids.add(first_version.certification_job_id)
+        current_job = HostedHarnessJob.no_workspace_objects.get(
+            id=first_version.certification_job_id
+        )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_final = complete_env_hub_job(
+            current_job, None, exit_code=CertifierExitCode.UNMEASURED
+        )
+
+    assert settled_final.state == HostedHarnessJob.State.FAILED
+    assert (
+        settled_final.failure["code"] == CertificationErrorCode.RETRIES_EXHAUSTED.value
+    )
+    first_version.refresh_from_db()
+    queued_version.refresh_from_db()
+    assert first_version.certification_status == EnvHubCertification.REJECTED.value
+    assert first_version.certification_report["retries_exhausted"] is True
+    assert queued_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert queued_version.certification_job_id is not None
+    assert queued_version.certification_job_id not in seen_job_ids
+    assert dispatch_spy[-1] == (
+        str(queued_version.certification_job_id),
+        PLATFORM_CALLBACK_URL,
+    )
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_complete_env_hub_job_dispatches_next_queued_version_on_canceled_and_superseded(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization, handle="queue-cancel-superseded")
+    base_time = timezone.now() - timedelta(minutes=20)
+
+    first_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="cancel-first",
+    )
+    second_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="superseded-second",
+    )
+    third_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="deleted-third",
+    )
+    fourth_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="final-fourth",
+    )
+    for offset, candidate in enumerate(
+        (first_version, second_version, third_version, fourth_version), start=1
+    ):
+        EnvHubVersion.no_workspace_objects.filter(id=candidate.id).update(
+            created_at=base_time + timedelta(minutes=offset)
+        )
+
+    # 1. Canceled job dispatches second_version.
+    first_job = start_certification_job(first_version)
+    first_job.cancel_requested_at = timezone.now()
+    first_job.save(update_fields=["cancel_requested_at", "updated_at"])
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_canceled = complete_env_hub_job(
+            first_job, None, exit_code=CertifierExitCode.CERTIFIED
+        )
+
+    assert settled_canceled.state == HostedHarnessJob.State.CANCELED
+    first_version.refresh_from_db()
+    second_version.refresh_from_db()
+    assert first_version.certification_status == EnvHubCertification.REJECTED.value
+    assert second_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert second_version.certification_job_id is not None
+    second_job = HostedHarnessJob.no_workspace_objects.get(
+        id=second_version.certification_job_id
+    )
+    assert dispatch_spy[-1] == (str(second_job.id), PLATFORM_CALLBACK_URL)
+
+    # 2. Superseded job (version already certified) dispatches third_version.
+    EnvHubVersion.no_workspace_objects.filter(id=second_version.id).update(
+        certification_status=EnvHubCertification.CERTIFIED.value,
+        certified_at=timezone.now(),
+        environment_digest=SAMPLE_ENV_DIGEST,
+        suite_digest=SAMPLE_SUITE_DIGEST,
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_superseded = complete_env_hub_job(
+            second_job, None, exit_code=CertifierExitCode.CERTIFIED
+        )
+
+    assert settled_superseded.state == HostedHarnessJob.State.FAILED
+    third_version.refresh_from_db()
+    assert third_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert third_version.certification_job_id is not None
+    third_job = HostedHarnessJob.no_workspace_objects.get(
+        id=third_version.certification_job_id
+    )
+    assert dispatch_spy[-1] == (str(third_job.id), PLATFORM_CALLBACK_URL)
+
+    # 3. Missing/deleted version falls back to job metadata publisher_id and dispatches fourth_version.
+    EnvHubVersion.all_objects.filter(id=third_version.id).update(deleted=True)
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_deleted = complete_env_hub_job(
+            third_job, None, exit_code=CertifierExitCode.CERTIFIED
+        )
+
+    assert settled_deleted.state == HostedHarnessJob.State.FAILED
+    fourth_version.refresh_from_db()
+    assert fourth_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert fourth_version.certification_job_id is not None
+    assert dispatch_spy[-1] == (
+        str(fourth_version.certification_job_id),
+        PLATFORM_CALLBACK_URL,
+    )
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_reconcile_env_hub_job_failure_dispatches_queued_on_failure_canceled_and_missing(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization, handle="queue-reconcile")
+    base_time = timezone.now() - timedelta(minutes=20)
+
+    first_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="reconcile-missing",
+    )
+    second_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="reconcile-canceled",
+    )
+    third_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="reconcile-deleted",
+    )
+    fourth_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="reconcile-next",
+    )
+    for offset, candidate in enumerate(
+        (first_version, second_version, third_version, fourth_version), start=1
+    ):
+        EnvHubVersion.no_workspace_objects.filter(id=candidate.id).update(
+            created_at=base_time + timedelta(minutes=offset)
+        )
+
+    # 1. Missing result / failure settles first_job -> dispatches second_version.
+    first_job = start_certification_job(first_version)
+    first_attempt = register_attempt(
+        first_job.id,
+        endpoint_base_url=PLATFORM_CALLBACK_URL,
+        provider_ref="sbx-reconcile-missing",
+    ).attempt
+    first_attempt.terminal_stage = "completed"
+    first_attempt.save(update_fields=["terminal_stage", "updated_at"])
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_missing = record_cleanup(
+            first_attempt.id,
+            provider_ref="sbx-reconcile-missing",
+            verified_absent=True,
+        )
+
+    assert settled_missing.state == HostedHarnessJob.State.FAILED
+    first_version.refresh_from_db()
+    second_version.refresh_from_db()
+    assert first_version.certification_status == EnvHubCertification.REJECTED.value
+    assert second_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert second_version.certification_job_id is not None
+    second_job = HostedHarnessJob.no_workspace_objects.get(
+        id=second_version.certification_job_id
+    )
+    assert dispatch_spy[-1] == (str(second_job.id), PLATFORM_CALLBACK_URL)
+
+    # 2. Canceled failure settles second_job -> dispatches third_version.
+    second_attempt = register_attempt(
+        second_job.id,
+        endpoint_base_url=PLATFORM_CALLBACK_URL,
+        provider_ref="sbx-reconcile-canceled",
+    ).attempt
+    second_job.cancel_requested_at = timezone.now()
+    second_job.save(update_fields=["cancel_requested_at", "updated_at"])
+    second_attempt.terminal_stage = "failed"
+    second_attempt.save(update_fields=["terminal_stage", "updated_at"])
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_canceled = record_cleanup(
+            second_attempt.id,
+            provider_ref="sbx-reconcile-canceled",
+            verified_absent=True,
+        )
+
+    assert settled_canceled.state == HostedHarnessJob.State.CANCELED
+    second_version.refresh_from_db()
+    third_version.refresh_from_db()
+    assert second_version.certification_status == EnvHubCertification.REJECTED.value
+    assert third_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert third_version.certification_job_id is not None
+    third_job = HostedHarnessJob.no_workspace_objects.get(
+        id=third_version.certification_job_id
+    )
+    assert dispatch_spy[-1] == (str(third_job.id), PLATFORM_CALLBACK_URL)
+
+    # 3. Missing/deleted version falls back to metadata publisher_id -> dispatches fourth_version.
+    third_attempt = register_attempt(
+        third_job.id,
+        endpoint_base_url=PLATFORM_CALLBACK_URL,
+        provider_ref="sbx-reconcile-deleted",
+    ).attempt
+    third_attempt.terminal_stage = "failed"
+    third_attempt.save(update_fields=["terminal_stage", "updated_at"])
+    EnvHubVersion.all_objects.filter(id=third_version.id).update(deleted=True)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        settled_deleted = record_cleanup(
+            third_attempt.id,
+            provider_ref="sbx-reconcile-deleted",
+            verified_absent=True,
+        )
+
+    assert settled_deleted.state == HostedHarnessJob.State.FAILED
+    fourth_version.refresh_from_db()
+    assert fourth_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert fourth_version.certification_job_id is not None
+    assert dispatch_spy[-1] == (
+        str(fourth_version.certification_job_id),
+        PLATFORM_CALLBACK_URL,
+    )
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+)
+def test_reconcile_isolation_unavailable_retries_same_version_then_dispatches_queued(
+    org_and_workspace,
+    release_archives,
+    dispatch_spy,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization, handle="queue-iso")
+    first_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="iso-first",
+    )
+    queued_version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="iso-queued",
+    )
+
+    current_job = start_certification_job(first_version)
+    seen_job_ids = {current_job.id}
+
+    def _launch_with_isolation_unavailable(target_job: HostedHarnessJob) -> None:
+        gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
+        monkeypatch.setattr(
+            client.sandbox.process,
+            "execute_session_command",
+            lambda _session_id, _request: (_ for _ in ()).throw(
+                SandboxIsolationUnavailable("isolation marker missing")
+            ),
+        )
+        monkeypatch.setattr(
+            gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._read_harness_spend",
+            lambda *_args: None,
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway._read_harness_usage",
+            lambda *_args: None,
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            gateway.launch(target_job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    for expected_retry in range(1, MAX_EXIT_3_RETRIES + 1):
+        _launch_with_isolation_unavailable(current_job)
+        first_version.refresh_from_db()
+        queued_version.refresh_from_db()
+        assert first_version.certification_status == EnvHubCertification.CERTIFYING.value
+        assert first_version.certification_job_id is not None
+        assert first_version.certification_job_id not in seen_job_ids
+        assert first_version.certification_report["retry_count"] == expected_retry
+        assert queued_version.certification_status == EnvHubCertification.PENDING.value
+        assert queued_version.certification_job_id is None
+        seen_job_ids.add(first_version.certification_job_id)
+        current_job = HostedHarnessJob.no_workspace_objects.get(
+            id=first_version.certification_job_id
+        )
+
+    _launch_with_isolation_unavailable(current_job)
+    first_version.refresh_from_db()
+    queued_version.refresh_from_db()
+    assert first_version.certification_status == EnvHubCertification.REJECTED.value
+    assert first_version.certification_report["retries_exhausted"] is True
+    assert queued_version.certification_status == EnvHubCertification.CERTIFYING.value
+    assert queued_version.certification_job_id is not None
+    assert queued_version.certification_job_id not in seen_job_ids
+    assert dispatch_spy[-1] == (
+        str(queued_version.certification_job_id),
+        PLATFORM_CALLBACK_URL,
+    )
