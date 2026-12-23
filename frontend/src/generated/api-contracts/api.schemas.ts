@@ -5400,6 +5400,7 @@ export interface GatewayMCPFeaturesApi {
   catalog?: boolean;
   credential_vault?: boolean;
   client_oauth?: boolean;
+  siem_export?: boolean;
 }
 
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
@@ -72230,6 +72231,25 @@ export interface DashboardBreakdownApi {
   data_type?: DashboardBreakdownApiDataType;
 }
 
+export type DashboardGroupByApiType =
+  (typeof DashboardGroupByApiType)[keyof typeof DashboardGroupByApiType];
+
+export const DashboardGroupByApiType = {
+  attribute: "attribute",
+  tag: "tag",
+} as const;
+
+export interface DashboardGroupByApi {
+  type: DashboardGroupByApiType;
+  /** @minLength 1 */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  limit?: number;
+}
+
 export interface DashboardQueryApi {
   workflow?: DashboardQueryApiWorkflow;
   project_ids?: string[];
@@ -72240,6 +72260,7 @@ export interface DashboardQueryApi {
   metrics: DashboardMetricApi[];
   filters?: DashboardQueryApiFiltersItem[];
   breakdowns?: DashboardBreakdownApi[];
+  group_by?: DashboardGroupByApi;
   /** Deprecated compatibility parameter; accepted but ignored. The response explicitly labels exact, rollup, or unavailable provenance. */
   allow_sampled?: boolean;
 }
@@ -105848,7 +105869,15 @@ export type TracerEvalTaskListEvalTasksParams = {
    * @maximum 100
    */
   page_size?: number;
+  source_type?: TracerEvalTaskListEvalTasksSourceType;
 };
+
+export type TracerEvalTaskListEvalTasksSourceType =
+  (typeof TracerEvalTaskListEvalTasksSourceType)[keyof typeof TracerEvalTaskListEvalTasksSourceType];
+
+export const TracerEvalTaskListEvalTasksSourceType = {
+  dataset: "dataset",
+} as const;
 
 export type TracerEvalTaskListEvalTasksWithProjectNameParams = {
   project_id?: string;

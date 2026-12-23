@@ -134041,6 +134041,15 @@
                         "default": 30,
                         "maximum": 100,
                         "minimum": 1
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "dataset"
+                        ]
                     }
                 ],
                 "responses": {
@@ -189835,6 +189844,10 @@
                 },
                 "client_oauth": {
                     "title": "Client oauth",
+                    "type": "boolean"
+                },
+                "siem_export": {
+                    "title": "Siem export",
                     "type": "boolean"
                 }
             }
@@ -362929,6 +362942,36 @@
             },
             "additionalProperties": false
         },
+        "DashboardGroupBy": {
+            "required": [
+                "type",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "attribute",
+                        "tag"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "default": 5,
+                    "maximum": 10,
+                    "minimum": 1
+                }
+            },
+            "additionalProperties": false
+        },
         "DashboardQuery": {
             "required": [
                 "time_range",
@@ -363068,6 +363111,9 @@
                         "$ref": "#/definitions/DashboardBreakdown"
                     },
                     "default": []
+                },
+                "group_by": {
+                    "$ref": "#/definitions/DashboardGroupBy"
                 },
                 "allow_sampled": {
                     "title": "Allow sampled",
