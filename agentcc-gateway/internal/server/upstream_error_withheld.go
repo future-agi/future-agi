@@ -83,7 +83,9 @@ func withheldProviderError(rc *models.RequestContext, statusCode int, err error)
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	if !withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) &&
+	if apiErr.Message == upstreamErrorWithheld {
+		logUpstreamErrorWithheld(rc, statusCode)
+	} else if !withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) &&
 		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Type)) &&
 		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Code)) {
 		return err

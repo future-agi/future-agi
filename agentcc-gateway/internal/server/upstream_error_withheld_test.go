@@ -1213,17 +1213,14 @@ func TestAssistantsProviderErrorFromPlainBodyWithCredentialIsWithheld(t *testing
 
 					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
 
+					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, withheldStatus)
 					var payload models.ErrorResponse
 					if err := json.Unmarshal([]byte(body), &payload); err != nil {
 						t.Fatalf("not an OpenAI error body: %v\n%s", err, body)
 					}
-					wantStatus := http.StatusBadGateway
-					if tc.withheld {
-						wantStatus = withheldStatus
-					}
-					if resp.StatusCode != wantStatus || payload.Error.Type != models.ErrTypeUpstream {
+					if resp.StatusCode != http.StatusBadGateway || payload.Error.Type != models.ErrTypeUpstream {
 						t.Errorf("error = %d %q, want %d %q",
-							resp.StatusCode, payload.Error.Type, wantStatus, models.ErrTypeUpstream)
+							resp.StatusCode, payload.Error.Type, http.StatusBadGateway, models.ErrTypeUpstream)
 					}
 					assertWithheldMessage(t, resp.StatusCode, body, payload.Error.Message, tc.withheld)
 					credentials := []string{withheldFixtureValue, withheldFixtureEscaped}

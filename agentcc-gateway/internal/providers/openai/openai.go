@@ -1468,10 +1468,11 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// Fallback: use raw body as message.
 	// When a non-JSON upstream error body quotes a registered or provider key
 	// (raw, escaped, or shortened across the 500-byte cut), withhold the body
-	// and answer with the fixed error while keeping the mapped HTTP status.
+	// and answer with the fixed error while keeping the fallback 502 status
+	// and upstream status metadata.
 	if nonJSONBodyContainsSecret(body, secrets...) {
 		return &models.APIError{
-			Status:          mapProviderStatus(status),
+			Status:          http.StatusBadGateway,
 			Type:            models.ErrTypeUpstream,
 			Code:            fmt.Sprintf("provider_%d", status),
 			SynthesizedType: true,

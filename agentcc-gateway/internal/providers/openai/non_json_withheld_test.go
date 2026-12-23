@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -34,8 +35,14 @@ func TestParseProviderErrorWithholdsNonJSONBodiesQuotingKeys(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := parseProviderError(tc.status, []byte(tc.body), orgKey)
-			if err.Status != tc.status {
-				t.Errorf("Status = %d, want %d", err.Status, tc.status)
+			if err.Status != http.StatusBadGateway {
+				t.Errorf("Status = %d, want %d", err.Status, http.StatusBadGateway)
+			}
+			if err.UpstreamStatus != tc.status || err.ProviderStatus != tc.status {
+				t.Errorf("UpstreamStatus/ProviderStatus = %d/%d, want %d", err.UpstreamStatus, err.ProviderStatus, tc.status)
+			}
+			if wantCode := fmt.Sprintf("provider_%d", tc.status); err.Code != wantCode {
+				t.Errorf("Code = %q, want %q", err.Code, wantCode)
 			}
 			if err.Type != models.ErrTypeUpstream {
 				t.Errorf("Type = %q, want %q", err.Type, models.ErrTypeUpstream)
