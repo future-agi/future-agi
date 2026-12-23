@@ -1,3 +1,4 @@
+import copy
 import json
 import uuid as uuid_module
 from collections import Counter, defaultdict
@@ -3769,9 +3770,117 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     if requested_evals is not None
                     else visible_original_evals
                 )
+                requested_config_updates = (
+                    validated_data.get("eval_config_updates") or []
+                )
+                pending_config_saves = []
+                any_eval_config_changed = False
+                if requested_config_updates:
+                    from tracer.services.eval_tasks.config_hash import (
+                        resolved_config_hash,
+                    )
+                    from tracer.views.custom_eval_config import (
+                        live_linked_task_ids,
+                        validated_config_update,
+                    )
+
+                    seen_update_ids = set()
+                    batch_names: set[str] = set()
+                    for item in requested_config_updates:
+                        item_id = item["id"]
+                        if item_id in seen_update_ids:
+                            return self._gm.bad_request(
+                                f"Duplicate eval config update for id {item_id}."
+                            )
+                        seen_update_ids.add(item_id)
+                        if item_id not in new_evals:
+                            return self._gm.bad_request(
+                                f"Eval config {item_id} is not in this task's "
+                                "evaluators."
+                            )
+                        try:
+                            cfg = (
+                                CustomEvalConfig.objects.using("default")
+                                .select_for_update(of=("self",))
+                                .get(
+                                    id=item_id,
+                                    project_id=eval_task.project_id,
+                                    deleted=False,
+                                )
+                            )
+                        except CustomEvalConfig.DoesNotExist:
+                            return self._gm.bad_request(
+                                f"Eval config {item_id} not found for task project."
+                            )
+                        update_payload = {
+                            k: v for k, v in item.items() if k != "id"
+                        }
+                        cfg_serializer, cfg_error = validated_config_update(
+                            request, cfg, update_payload
+                        )
+                        if cfg_error is not None or cfg_serializer is None:
+                            return self._gm.bad_request(cfg_error)
+
+                        candidate = copy.copy(cfg)
+                        for key, val in cfg_serializer.validated_data.items():
+                            setattr(candidate, key, val)
+
+                        row_changed = any(
+                            getattr(
+                                candidate,
+                                "eval_template_id"
+                                if field_name == "eval_template"
+                                else field_name,
+                            )
+                            != getattr(
+                                cfg,
+                                "eval_template_id"
+                                if field_name == "eval_template"
+                                else field_name,
+                            )
+                            for field_name in cfg_serializer.validated_data
+                        )
+                        if not row_changed:
+                            continue
+
+                        if live_linked_task_ids(
+                            cfg.id, exclude_task_id=eval_task.id
+                        ).exists():
+                            return self._gm.bad_request(
+                                "This evaluator is also used by another task. "
+                                "To change it for this task only, add it as a new "
+                                "evaluator with a different name."
+                            )
+
+                        new_name = cfg_serializer.validated_data.get("name")
+                        if new_name is not None and new_name != cfg.name:
+                            name_taken = (
+                                new_name in batch_names
+                                or CustomEvalConfig.objects.using("default")
+                                .filter(
+                                    project_id=eval_task.project_id,
+                                    name=new_name,
+                                    deleted=False,
+                                )
+                                .exclude(id=cfg.id)
+                                .exists()
+                            )
+                            if name_taken:
+                                return self._gm.bad_request(
+                                    f"An evaluator named '{new_name}' already "
+                                    "exists in this project."
+                                )
+                            batch_names.add(new_name)
+
+                        if resolved_config_hash(candidate) != resolved_config_hash(
+                            cfg
+                        ):
+                            any_eval_config_changed = True
+                        pending_config_saves.append(cfg_serializer)
+
                 evals_changed = (
                     requested_evals is not None and new_evals != visible_original_evals
-                )
+                ) or any_eval_config_changed
                 # Resolve against the locked task once. The guard and save must use
                 # these very same values: a second wire parse can turn an implicit
                 # integer rate of 100 into 100.0, changing the population hash.
@@ -3864,6 +3973,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 before_rate = eval_task.sampling_rate
                 before_policy = eval_task.sampling_policy
                 eval_task = task_serializer.save()
+                for cfg_serializer in pending_config_saves:
+                    cfg_serializer.save()
                 self._record_sampling_audit(eval_task, before_rate, before_policy)
                 if requested_evals is not None:
                     if preserved_hidden_evals and eval_task.sampling_policy:

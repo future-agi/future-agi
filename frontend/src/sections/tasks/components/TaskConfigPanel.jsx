@@ -486,7 +486,20 @@ const TaskConfigPanel = ({
 
       let finalEval = { ...evalConfig, template_id: tplId };
       try {
-        if (customEvalConfigId) {
+        if (customEvalConfigId && mode === "edit") {
+          finalEval = {
+            ...evalConfig,
+            id: customEvalConfigId,
+            template_id: tplId,
+            templateId: tplId,
+            config: {
+              ...(evalConfig.config || {}),
+              ...corePayload.config,
+            },
+            mapping: serialized.mapping,
+            pendingUpdate: corePayload,
+          };
+        } else if (customEvalConfigId) {
           const { data: resp } = await axios.patch(
             endpoints.project.updateEvalTaskConfig(customEvalConfigId),
             corePayload,
@@ -537,7 +550,7 @@ const TaskConfigPanel = ({
       }
       setEditingIndex(null);
     },
-    [project, addEval, updateEval, editingIndex, configuredEvals],
+    [project, mode, addEval, updateEval, editingIndex, configuredEvals],
   );
 
   const handleEditEval = useCallback((index) => {
