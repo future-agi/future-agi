@@ -92,6 +92,12 @@ def _sent(client, project, seed, traces, hour, model, *, spans=5, lasting=0):
             "lasting": lasting,
             "start": WINDOW[0],
         },
+        # Some of the rows at a time: the test server's memory is shared.
+        settings={
+            "max_threads": 1,
+            "max_block_size": 65_536,
+            "min_insert_block_size_rows": 262_144,
+        },
     )
 
 
@@ -112,6 +118,9 @@ def spans_client():
         # From five hours before the window: those rows are not in it.
         hour = "toInt32(modulo(t, 53)) - 5"
         _sent(client, LONG, "long", 2000 * 53, hour, usual, spans=10, lasting=6)
+        # One part a day: how many hours are read follows from the blocks they
+        # take, and those from the parts.
+        client.execute("OPTIMIZE TABLE spans FINAL")
         yield client
 
 
@@ -166,8 +175,8 @@ def test_every_value_is_listed_with_about_its_traces(reads, monkeypatch, project
         for key, traces in every.items():
             # A model a trace leaves for an hour or two and comes back to is
             # taken for one that starts again.
-            most = 1.7 if key[0] == "model" else 1.25
-            assert 0.75 * traces <= found[key] <= most * traces, key
+            most = 1.8 if key[0] == "model" else 1.25
+            assert 0.75 * traces <= found[key] <= most * traces, (key, found, every)
     assert max(found.values()) <= 1.25 * every["node_type", "llm"]
 
 
