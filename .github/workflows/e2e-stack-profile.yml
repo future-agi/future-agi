@@ -606,6 +606,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/stack-images"
           built=("futureagi/code-executor:$IMAGE_TAG")
           if [[ $BUILD_BACKEND == true ]]; then built+=("futureagi/future-agi:$IMAGE_TAG" "futureagi/fi-collector:$IMAGE_TAG"); fi
+          if [[ $BUILD_BACKEND == true && $E2E_STACK == distributed ]]; then built+=("futureagi-e2e-attachments-s3:$IMAGE_TAG"); fi
           if [[ $BUILD_FRONTEND == true ]]; then built+=("futureagi/frontend:$IMAGE_TAG"); fi
           if [[ $BUILD_GATEWAY == true ]]; then built+=("futureagi/agentcc-gateway:$IMAGE_TAG"); fi
           if [[ $E2E_STACK == standalone ]]; then built+=("futureagi/standalone:$IMAGE_TAG"); fi

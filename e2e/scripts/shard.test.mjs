@@ -105,29 +105,48 @@ test("the split balances time, not test or file count", () => {
 test("the last shard always carries once-per-stack load; restoring runs add shards 2 and 3", () => {
   // Shard 2 still boots from zero; shard 3 compares the dump after its suite;
   // the last shard runs the flow catalog check and Python/TS SDK live suites.
-  assert.deepEqual(
-    startingLoads(8, "distributed", "true"),
-    [0, 140, 195, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
-  );
+  assert.deepEqual(startingLoads(8, "distributed", "true"), [
+    0,
+    140,
+    195,
+    0,
+    0,
+    0,
+    0,
+    LAST_SHARD_LOADS.distributed,
+  ]);
   for (const restores of ["", "false", "TRUE"])
-    assert.deepEqual(
-      startingLoads(8, "distributed", restores),
-      [0, 0, 0, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
-    );
+    assert.deepEqual(startingLoads(8, "distributed", restores), [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      LAST_SHARD_LOADS.distributed,
+    ]);
   // Two shards carry only the last-shard load; DB reuse requires shards 2 and 3.
-  assert.deepEqual(
-    startingLoads(2, "distributed", "true"),
-    [0, LAST_SHARD_LOADS.distributed],
-  );
+  assert.deepEqual(startingLoads(2, "distributed", "true"), [
+    0,
+    LAST_SHARD_LOADS.distributed,
+  ]);
   assert.deepEqual(startingLoads(1, "distributed", "true"), [0]);
-  assert.deepEqual(
-    startingLoads(6, "standalone", "true"),
-    [0, 165, 270, 0, 0, LAST_SHARD_LOADS.standalone],
-  );
+  assert.deepEqual(startingLoads(6, "standalone", "true"), [
+    0,
+    165,
+    270,
+    0,
+    0,
+    LAST_SHARD_LOADS.standalone,
+  ]);
   // A stack without measured loads splits evenly.
   assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
   assert.deepEqual(Object.keys(DB_REUSE_LOADS), ["distributed", "standalone"]);
-  assert.deepEqual(Object.keys(LAST_SHARD_LOADS), ["distributed", "standalone"]);
+  assert.deepEqual(Object.keys(LAST_SHARD_LOADS), [
+    "distributed",
+    "standalone",
+  ]);
 });
 
 test("whether a run restores is read from the environment unless it is given", () => {
@@ -249,7 +268,12 @@ test("a leg's share carries DB reuse loads only in a run that restores, and alwa
 test("entitled Error Feed specs are excluded and skipped/cohort-only specs carry zero weight", (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "shard-weights-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const { E2E_STACK, E2E_DB_RESTORES, SKILLS_COHORT, E2E_INCLUDE_ERROR_FEED_STACK } = process.env;
+  const {
+    E2E_STACK,
+    E2E_DB_RESTORES,
+    SKILLS_COHORT,
+    E2E_INCLUDE_ERROR_FEED_STACK,
+  } = process.env;
   t.after(() => {
     for (const [name, value] of Object.entries({
       E2E_STACK,
@@ -278,7 +302,10 @@ test("entitled Error Feed specs are excluded and skipped/cohort-only specs carry
   );
   write("flows/skills/cohort.spec.ts", "test('SKILLS-E2E-001: x', () => {});");
   write("harness/unit.spec.ts", "test('harness', () => {});");
-  write("scripts/skills-coverage.json", JSON.stringify({ host: ["SKILLS-E2E-001"] }));
+  write(
+    "scripts/skills-coverage.json",
+    JSON.stringify({ host: ["SKILLS-E2E-001"] }),
+  );
   const recorded = path.join(dir, ".test-durations.json");
   writeFileSync(
     recorded,
@@ -290,15 +317,23 @@ test("entitled Error Feed specs are excluded and skipped/cohort-only specs carry
       "harness/unit.spec.ts": 1,
     }),
   );
-  assert.deepEqual(listEntitledErrorFeedSpecs(dir), ["flows/error-feed/entitled.spec.ts"]);
-  assert.deepEqual(listStandaloneSkippedSpecs(dir), ["flows/error-feed/dist-only.spec.ts"]);
-  assert.deepEqual(listSkillsCohortOnlySpecs(dir), ["flows/skills/cohort.spec.ts"]);
+  assert.deepEqual(listEntitledErrorFeedSpecs(dir), [
+    "flows/error-feed/entitled.spec.ts",
+  ]);
+  assert.deepEqual(listStandaloneSkippedSpecs(dir), [
+    "flows/error-feed/dist-only.spec.ts",
+  ]);
+  assert.deepEqual(listSkillsCohortOnlySpecs(dir), [
+    "flows/skills/cohort.spec.ts",
+  ]);
 
   process.env.E2E_STACK = "standalone";
   process.env.E2E_DB_RESTORES = "false";
   process.env.SKILLS_COHORT = "ordinary";
   delete process.env.E2E_INCLUDE_ERROR_FEED_STACK;
-  const shares = [1, 2].map((i) => shardTestMatch(`${i}/2`, dir, recorded, [0, 0]));
+  const shares = [1, 2].map((i) =>
+    shardTestMatch(`${i}/2`, dir, recorded, [0, 0]),
+  );
   assert.ok(!flat(shares).includes("flows/error-feed/entitled.spec.ts"));
   assert.ok(flat(shares).includes("flows/error-feed/dist-only.spec.ts"));
   assert.ok(flat(shares).includes("flows/skills/cohort.spec.ts"));
@@ -490,10 +525,14 @@ test("the README states the shard counts the workflow sets", () => {
       "utf8",
     ),
   );
-  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8")
-    .replace(/\s+/g, " ");
+  const readme = readFileSync(
+    new URL("../README.md", import.meta.url),
+    "utf8",
+  ).replace(/\s+/g, " ");
   for (const name of ["E2E_SHARDS", "E2E_STANDALONE_SHARDS"]) {
-    const stated = readme.match(new RegExp("`" + name + "`[^,;]*?, currently (\\d+)"));
+    const stated = readme.match(
+      new RegExp("`" + name + "`[^,;]*?, currently (\\d+)"),
+    );
     assert.ok(stated, `README names ${name} with its current count`);
     assert.equal(stated[1], workflow.env[name], name);
   }
@@ -912,12 +951,17 @@ test("mapConcurrent caps in-flight work, keeps result order, and waits for in-fl
   const out = await mapConcurrent(items, 3, async (value, index) => {
     active += 1;
     peak = Math.max(peak, active);
-    await new Promise((resolve) => setTimeout(resolve, (items.length - index) * 2));
+    await new Promise((resolve) =>
+      setTimeout(resolve, (items.length - index) * 2),
+    );
     active -= 1;
     return value * 2;
   });
   assert.equal(peak, 3);
-  assert.deepEqual(out, items.map((v) => v * 2));
+  assert.deepEqual(
+    out,
+    items.map((v) => v * 2),
+  );
 
   // On failure: no new items are claimed after the error, and in-flight work
   // finishes before mapConcurrent rejects so temp-dir cleanup cannot race.
@@ -939,7 +983,10 @@ test("mapConcurrent caps in-flight work, keeps result order, and waits for in-fl
   );
   assert.equal(inflightFinished, true);
   assert.deepEqual(started, [0, 1]);
-  await assert.rejects(() => mapConcurrent([1], 0, async (x) => x), /positive integer/);
+  await assert.rejects(
+    () => mapConcurrent([1], 0, async (x) => x),
+    /positive integer/,
+  );
 });
 
 test("ghDownloadAsync retries transient failures and digest mismatches within one budget and cleans up on error", async () => {
@@ -2332,7 +2379,10 @@ test("the report job requires proof that the once-per-stack steps ran and passed
   );
   assert.match(download.run, /\bnode scripts\/shard-report\.mjs receipts\b/);
   assert.match(download.run, /\bnpx playwright test --list --reporter json\b/);
-  assert.match(download.run, /\bnpx playwright merge-reports --reporter html,json all-blob-reports\b/);
+  assert.match(
+    download.run,
+    /\bnpx playwright merge-reports --reporter html,json all-blob-reports\b/,
+  );
   assert.equal(download.if, undefined);
   // Overlapped receipts + merge-reports + playwright --list must fail closed if
   // ANY of the three commands exits non-zero.
@@ -2464,6 +2514,31 @@ test("shards from different attempts join one report only with the same pulled i
   // never compared, on one attempt or across attempts.
   checkStackImages([stackRecord(a), stackRecord(b), stackRecord(c)], [1, 1, 1]);
   checkStackImages([stackRecord(a), stackRecord(b), stackRecord(c)], [2, 1, 2]);
+  // The attachment byte store is built on every shard too, so a re-run shard
+  // with its own build joins; not marked built, it would be drift.
+  const store = (digest, built = true) => ({
+    ref: "futureagi-e2e-attachments-s3:e2e-ci",
+    built,
+    digests: [`futureagi-e2e-attachments-s3@sha256:${digest.repeat(64)}`],
+  });
+  checkStackImages(
+    [
+      [...stackRecord(a), store("1")],
+      [...stackRecord(b), store("2")],
+    ],
+    [1, 2],
+  );
+  assert.throws(
+    () =>
+      checkStackImages(
+        [
+          [...stackRecord(a), store("1", false)],
+          [...stackRecord(b), store("2", false)],
+        ],
+        [1, 2],
+      ),
+    /\(futureagi-e2e-attachments-s3:e2e-ci\)/,
+  );
   // Shards of one attempt ran together: a mutable tag that moved between two
   // of them does not fail the run (as before re-run shards could join).
   checkStackImages(
@@ -2738,10 +2813,11 @@ test("both workflows record and upload each shard's pulled images under one name
   );
   assert.ok(report.includes("checkStackImages(images, attempts);"));
   // Every image a build tags is marked built in the record. E2E CI builds
-  // its five from e2e/stack/docker-bake.hcl and wraps two of them.
+  // five from e2e/stack/docker-bake.hcl, wraps two of them, and builds the
+  // attachment byte store.
   for (const [file, count] of [
-    ["e2e-ci.yml", 2],
-    ["e2e-stack-profile.yml", 5],
+    ["e2e-ci.yml", 3],
+    ["e2e-stack-profile.yml", 6],
     ["../../e2e/stack/docker-bake.hcl", 5],
   ]) {
     const text = readFileSync(
@@ -2751,7 +2827,7 @@ test("both workflows record and upload each shard's pulled images under one name
     const tagged = new Set(
       [
         ...text.matchAll(
-          /(?:tags: |-t "|tags\s*=\s*\[")(futureagi\/[a-z-]+):(?:\$\{\{ env\.IMAGE_TAG \}\}|\$IMAGE_TAG|\$\{IMAGE_TAG\})/g,
+          /(?:tags: |-t "|tags\s*=\s*\[")(futureagi[a-z0-9/-]*):(?:\$\{\{ env\.IMAGE_TAG \}\}|\$IMAGE_TAG|\$\{IMAGE_TAG\})/g,
         ),
       ].map((m) => m[1]),
     );
@@ -2762,6 +2838,11 @@ test("both workflows record and upload each shard's pulled images under one name
   assert.ok(
     ci.includes(
       'if [[ $E2E_STACK == standalone ]]; then built+=("futureagi/standalone:$IMAGE_TAG"); fi',
+    ),
+  );
+  assert.ok(
+    ci.includes(
+      'if [[ $BUILD_BACKEND == true && $E2E_STACK == distributed ]]; then built+=("futureagi-e2e-attachments-s3:$IMAGE_TAG"); fi',
     ),
   );
 });
@@ -2797,5 +2878,9 @@ test("E2E stack pins every node:22-alpine image reference to one digest", () => 
       digests.add(m[1]);
     }
   }
-  assert.equal(digests.size, 1, `expected one shared digest, got ${[...digests]}`);
+  assert.equal(
+    digests.size,
+    1,
+    `expected one shared digest, got ${[...digests]}`,
+  );
 });
