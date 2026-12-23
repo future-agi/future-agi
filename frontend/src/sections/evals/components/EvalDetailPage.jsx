@@ -61,7 +61,6 @@ import LLMPromptEditor from "./LLMPromptEditor";
 import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import FewShotExamples from "./FewShotExamples";
-import { isStructuredFewShotExample } from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
 import { isEvalTemplateReadOnly } from "src/sections/common/EvalPicker/evalReadOnly";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
@@ -231,7 +230,6 @@ const EvalDetailPage = () => {
   const [customTagInput, setCustomTagInput] = useState("");
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
-  const [inlineFewShotExamples, setInlineFewShotExamples] = useState([]);
   const [templateFormat, setTemplateFormat] = useState(
     () =>
       evalData?.template_format ||
@@ -473,15 +471,9 @@ const EvalDetailPage = () => {
     setContextOptions(nextForm.contextOptions);
     setErrorLocalizerEnabled(nextForm.errorLocalizerEnabled);
     setMessages(nextForm.messages);
-    // FewShotExamplesEditor is not offered: the judge reads only an example's
-    // input and output. Stored examples go back into every save unchanged.
-    const storedExamples = nextForm.fewShotExamples || [];
-    setFewShotExamples(
-      storedExamples.filter((item) => !isStructuredFewShotExample(item)),
-    );
-    setInlineFewShotExamples(
-      storedExamples.filter((item) => isStructuredFewShotExample(item)),
-    );
+    // The judge gets every stored example, so the selector lists them all,
+    // also literal ones without a dataset. The others are saved unchanged.
+    setFewShotExamples(nextForm.fewShotExamples || []);
     setAllowNa(Boolean(nextForm.allowNa));
   }, []);
 
@@ -995,7 +987,7 @@ const EvalDetailPage = () => {
         contextOptions,
         errorLocalizerEnabled,
         messages,
-        fewShotExamples: [...fewShotExamples, ...inlineFewShotExamples],
+        fewShotExamples,
       };
       // Update the template first
       const payload = {
@@ -1039,10 +1031,7 @@ const EvalDetailPage = () => {
         error_localizer_enabled: errorLocalizerActive,
         template_format: templateFormat,
         messages: evalType === "llm" ? messages : undefined,
-        few_shot_examples:
-          evalType === "llm"
-            ? [...fewShotExamples, ...inlineFewShotExamples]
-            : undefined,
+        few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
         allow_na: allowNaShown ? allowNa : undefined,
       };
       const testMapping = testPlaygroundRef.current?.getTestMapping?.() ?? null;
@@ -1120,7 +1109,6 @@ const EvalDetailPage = () => {
     jevMapping,
     messages,
     fewShotExamples,
-    inlineFewShotExamples,
     allowNa,
     allowNaShown,
     updateEval,
@@ -1221,16 +1209,9 @@ const EvalDetailPage = () => {
         const baselineFormState =
           baselineFormStateRef.current || deriveEvalFormStateFromRow(evalData);
         const buildFlags = { errorLocalizerAvailable, agentEvalLocked };
-        const effectiveFewShot =
-          evalType === "llm"
-            ? [...fewShotExamples, ...inlineFewShotExamples]
-            : fewShotExamples;
         const diffPayload = diffEvalUpdatePayload(
           buildEvalUpdatePayload(baselineFormState, buildFlags),
-          buildEvalUpdatePayload(
-            { ...currentFormState, fewShotExamples: effectiveFewShot },
-            buildFlags,
-          ),
+          buildEvalUpdatePayload(currentFormState, buildFlags),
           evalType,
         );
         const savedCfg = evalData?.config || {};
@@ -1302,7 +1283,6 @@ const EvalDetailPage = () => {
     contextOptions,
     messages,
     fewShotExamples,
-    inlineFewShotExamples,
     allowNa,
     allowNaShown,
     updateEval,

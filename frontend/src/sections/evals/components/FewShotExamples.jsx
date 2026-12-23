@@ -12,6 +12,14 @@ import { useQuery } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 
+// An example stored through the API has no dataset name: show its own text, so
+// that the user can tell which one to remove.
+const getSelectedLabel = (item) => {
+  if (item.name) return item.name;
+  const text = item.input || item.output || item.id || "Example";
+  return typeof text === "string" ? text : JSON.stringify(text);
+};
+
 /**
  * Few-shot dataset selector for LLM-As-A-Judge evaluations.
  *
@@ -113,8 +121,8 @@ const FewShotExamples = ({
           value.map((opt, index) => (
             <Chip
               {...getTagProps({ index })}
-              key={opt.id}
-              label={opt.name}
+              key={opt.id ?? index}
+              label={getSelectedLabel(opt)}
               size="small"
               icon={<Iconify icon="solar:database-linear" width={13} />}
             />

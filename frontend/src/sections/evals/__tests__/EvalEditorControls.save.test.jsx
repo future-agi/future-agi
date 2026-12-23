@@ -9,6 +9,25 @@ import CompositeDetailPanel from "../components/CompositeDetailPanel";
 const state = vi.hoisted(() => ({
   detail: null,
   versions: { versions: [] },
+  // GetDatasetsView (futureagi/model_hub/views/develop_dataset.py).
+  datasets: {
+    datasets: [
+      {
+        id: "ds-existing",
+        name: "Existing FewShot DS",
+        number_of_datapoints: 4,
+        number_of_experiments: 0,
+        number_of_optimisations: 0,
+        derived_datasets: 0,
+        created_at: "2026-01-01 00:00",
+        dataset_type: "GenerativeLLM",
+        source: "build",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ],
+    total_pages: 1,
+    total_count: 1,
+  },
   updateEval: { mutateAsync: vi.fn(async () => ({})), isPending: false },
   createVersion: {
     mutateAsync: vi.fn(async () => ({ id: "v2", version_number: 2 })),
@@ -20,11 +39,17 @@ const state = vi.hoisted(() => ({
 
 vi.mock("src/utils/axios", () => ({
   default: {
-    get: vi.fn(async () => ({ data: { result: {} } })),
+    get: vi.fn(async (url) =>
+      url === "/model-hub/develops/get-datasets/"
+        ? { data: { status: true, result: state.datasets } }
+        : { data: { result: {} } },
+    ),
     post: vi.fn(async () => ({ data: { result: {} } })),
     patch: vi.fn(async () => ({ data: { result: {} } })),
   },
-  endpoints: {},
+  endpoints: {
+    develop: { getDatasets: () => "/model-hub/develops/get-datasets/" },
+  },
 }));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "Owner" }),
@@ -76,7 +101,6 @@ vi.mock("../components/LLMPromptEditor", () => ({
     />
   ),
 }));
-vi.mock("../components/FewShotExamples", () => ({ default: () => null }));
 vi.mock("../components/TestPlayground", () => {
   const Mock = React.forwardRef(() => null);
   Mock.displayName = "TestPlaygroundMock";
@@ -172,6 +196,38 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
     expect(state.createVersion.mutateAsync).toHaveBeenCalledTimes(1);
     const snapshot = state.createVersion.mutateAsync.mock.calls[0][0].config_snapshot;
     expect(snapshot.few_shot_examples).toEqual(stored);
+  });
+
+  it("lists stored examples without a dataset, and a removed one is left out of the save", async () => {
+    // Literal examples as the API stores them (few_shot_examples in
+    // futureagi/model_hub/types.py), next to one the web app wrote.
+    const dataset = { id: "ds-existing", name: "Existing FewShot DS" };
+    const removed = { input: "Summarize doc", output: "Accurate summary" };
+    const kept = {
+      input: "Capital of France?",
+      output: "Berlin",
+      score: "Failed",
+    };
+    state.detail.config.few_shot_examples = [dataset, removed, kept];
+    render(<EvalDetailPage />);
+    await finishPopulation();
+
+    expect(screen.getByText("Existing FewShot DS")).toBeInTheDocument();
+    expect(screen.getByText("Capital of France?")).toBeInTheDocument();
+    fireEvent.keyUp(
+      screen.getByText("Summarize doc").closest(".MuiChip-root"),
+      { key: "Delete" },
+    );
+    expect(screen.queryByText("Summarize doc")).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save Version" }));
+    });
+
+    const updateBody = state.updateEval.mutateAsync.mock.calls[0][0];
+    expect(updateBody.few_shot_examples).toEqual([dataset, kept]);
+    const version = state.createVersion.mutateAsync.mock.calls[0][0];
+    expect(version.config_snapshot.few_shot_examples).toEqual([dataset, kept]);
   });
 
   it("wires CompositeWeightsEditor into CompositeDetailPanel with live percentages and E735-4 omitted-weight preservation", () => {

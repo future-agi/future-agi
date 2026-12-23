@@ -1,3 +1,4 @@
+/* eslint-disable react/prop-types */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { Link, Route, Routes } from "react-router-dom";
@@ -8,8 +9,14 @@ import { useAgentPlaygroundStore } from "../../store";
 
 // Only the panels around the canvas are replaced: the version query, its cache
 // and the store are the real ones.
-vi.mock("../NodeSelectionPanel", () => ({ default: () => null }));
-vi.mock("../GraphView", () => ({ default: () => null }));
+vi.mock("../NodeSelectionPanel", () => ({
+  default: ({ disabled }) => (
+    <button type="button" disabled={disabled}>
+      Add step
+    </button>
+  ),
+}));
+vi.mock("../GraphView", () => ({ default: () => <div>Canvas</div> }));
 vi.mock("../EmptyView", () => ({ default: () => null }));
 vi.mock("../NodeDrawer", () => ({ NodeDrawer: () => null }));
 vi.mock("../GlobalVariablesPanel/GlobalVariablePanel", () => ({
@@ -174,5 +181,80 @@ describe("AgentBuilder — reading the version", () => {
 
     await waitFor(() => expect(canvasUrl()).toBe(NEW_URL));
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  // Leaves the next read of a version open until the returned function is
+  // called with its answer.
+  const holdNextRead = () => {
+    let answer;
+    request.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    return (response) => act(async () => answer(response));
+  };
+
+  it("opens no step and adds none until the version is read again", async () => {
+    const firstVisit = openBuilder();
+    expect(await screen.findByText("Canvas")).toBeInTheDocument();
+    firstVisit.unmount();
+
+    const answerRead = holdNextRead();
+    openBuilder();
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.queryByText("Canvas")).toBeNull();
+    expect(screen.getByText("Add step")).toBeDisabled();
+
+    await answerRead(versionAnswer("version-1", NEW_URL));
+    expect(await screen.findByText("Canvas")).toBeInTheDocument();
+    expect(screen.getByText("Add step")).toBeEnabled();
+    expect(canvasUrl()).toBe(NEW_URL);
+  });
+
+  it("opens the version it already has when reading it again fails", async () => {
+    const firstVisit = openBuilder();
+    expect(await screen.findByText("Canvas")).toBeInTheDocument();
+    firstVisit.unmount();
+
+    request.mockImplementationOnce(() =>
+      Promise.reject(new Error("Network Error")),
+    );
+    openBuilder();
+
+    expect(await screen.findByText("Canvas")).toBeInTheDocument();
+    expect(screen.getByText("Add step")).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(canvasUrl()).toBe(OLD_URL);
+  });
+
+  it("keeps the canvas open for a new draft and while it is read later", async () => {
+    openBuilder();
+    expect(await screen.findByText("Canvas")).toBeInTheDocument();
+
+    const draftKey = [
+      "agent-playground",
+      "version-detail",
+      "agent-1",
+      "version-2",
+    ];
+    client.setQueryData(draftKey, versionAnswer("version-2", NEW_URL));
+    fireEvent.click(screen.getByText("New draft"));
+    expect(screen.getByText("Canvas")).toBeInTheDocument();
+    expect(screen.getByText("Add step")).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(1);
+
+    // Saving an agent asks for its version again while the canvas is open.
+    const answerRead = holdNextRead();
+    act(() => {
+      client.invalidateQueries({ queryKey: draftKey });
+    });
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.getByText("Canvas")).toBeInTheDocument();
+    expect(screen.getByText("Add step")).toBeEnabled();
+    await answerRead(versionAnswer("version-2", NEW_URL));
   });
 });
