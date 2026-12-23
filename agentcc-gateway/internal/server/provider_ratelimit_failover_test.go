@@ -70,13 +70,13 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.RateLimiting.Enabled = true
-	cfg.Routing.DefaultStrategy = "weighted"
+	cfg.Routing.DefaultStrategy = "cost-optimized" // no prices: ranks by priority, so primary is always first
 	cfg.Routing.Failover.Enabled = true
 	cfg.Routing.Failover.MaxAttempts = 2
 	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
 		"gpt-4o": {
-			{Provider: "primary", Weight: 100},
-			{Provider: "backup", Weight: 1},
+			{Provider: "primary", Priority: 1},
+			{Provider: "backup", Priority: 2},
 		},
 	}
 	cfg.Providers["primary"] = config.ProviderConfig{
@@ -124,8 +124,8 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 		return w
 	}
 
-	// Request 1 succeeds on one provider; Request 2 fails over to the other
-	// provider when the first hits RPM=1; Request 3 gets HTTP 429 (not 503!)
+	// Request 1 succeeds on primary; Request 2 fails over to backup because
+	// primary is at RPM=1; Request 3 gets HTTP 429 (not 503!)
 	// because every candidate provider is at capacity.
 	w1 := send()
 	if w1.Code != http.StatusOK {
@@ -146,22 +146,18 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 	if w3.Code != http.StatusTooManyRequests {
 		t.Fatalf("req #3 (all providers saturated): %d %s, want 429 (not 503)", w3.Code, w3.Body.String())
 	}
-	scope := w3.Header().Get("x-agentcc-ratelimit-scope")
-	if scope != "provider:primary" && scope != "provider:backup" {
-		t.Errorf("req #3 x-agentcc-ratelimit-scope = %q, want provider:primary or provider:backup", scope)
+	if scope := w3.Header().Get("x-agentcc-ratelimit-scope"); scope != "provider:backup" {
+		t.Errorf("req #3 x-agentcc-ratelimit-scope = %q, want provider:backup, the last one tried", scope)
 	}
 	if w3.Header().Get("Retry-After") == "" {
 		t.Errorf("req #3 missing Retry-After header")
 	}
 
 	rendered := reg.Render()
-	if !strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 1`) &&
-		!strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"} 1`) {
-		t.Errorf("prometheus metrics missing single actual provider fallback:\n%s", rendered)
-	}
-	if strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 2`) ||
-		strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"} 2`) {
-		t.Errorf("total-exhaustion 429 must not increment provider_fallback_total:\n%s", rendered)
+	// Only request 2 fell back; the total-exhaustion 429 does not count.
+	if !strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 1`+"\n") ||
+		strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"}`) {
+		t.Errorf("want exactly one provider fallback, from primary:\n%s", rendered)
 	}
 	if !strings.Contains(rendered, `agentcc_ratelimit_rejections_total{dimension="rpm",scope="provider"} 1`) {
 		t.Errorf("prometheus metrics missing single provider rejection after exhaustion:\n%s", rendered)
