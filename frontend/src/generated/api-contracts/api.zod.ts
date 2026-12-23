@@ -14500,6 +14500,12 @@ export const AgentccRequestLogsListQueryParams = zod.object({
   min_status_code: zod.number().optional(),
   max_status_code: zod.number().optional(),
   is_error: zod.boolean().optional(),
+  error_category: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated error categories. Only a refused MCP tool call is stored with one (denied).",
+    ),
   cache_hit: zod.boolean().optional(),
   fallback_used: zod.boolean().optional(),
   guardrail_triggered: zod.boolean().optional(),
@@ -14835,6 +14841,13 @@ export const AgentccRequestLogsVolumeQueryParams = zod.object({
   min_status_code: zod.number().optional(),
   max_status_code: zod.number().optional(),
   is_error: zod.boolean().optional(),
+  error_category: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated error categories to count, as in the Errors view.",
+    ),
   cache_hit: zod.boolean().optional(),
   fallback_used: zod.boolean().optional(),
   guardrail_triggered: zod.boolean().optional(),
@@ -14850,13 +14863,6 @@ export const AgentccRequestLogsVolumeQueryParams = zod.object({
   q: zod.string().optional(),
   search: zod.string().optional(),
   ordering: zod.string().min(1).optional(),
-  error_category: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Comma-separated error categories to count, as in the Errors view.",
-    ),
   start: zod.iso
     .datetime({ offset: true })
     .optional()

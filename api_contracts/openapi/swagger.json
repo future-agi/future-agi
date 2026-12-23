@@ -22018,6 +22018,13 @@
                         "type": "boolean"
                     },
                     {
+                        "name": "error_category",
+                        "in": "query",
+                        "description": "Comma-separated error categories. Only a refused MCP tool call is stored with one (denied).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
                         "name": "cache_hit",
                         "in": "query",
                         "required": false,
@@ -22565,6 +22572,14 @@
                         "type": "boolean"
                     },
                     {
+                        "name": "error_category",
+                        "in": "query",
+                        "description": "Comma-separated error categories to count, as in the Errors view.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "cache_hit",
                         "in": "query",
                         "required": false,
@@ -22653,14 +22668,6 @@
                     {
                         "name": "ordering",
                         "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    {
-                        "name": "error_category",
-                        "in": "query",
-                        "description": "Comma-separated error categories to count, as in the Errors view.",
                         "required": false,
                         "type": "string",
                         "minLength": 1

@@ -94114,6 +94114,10 @@ export type AgentccRequestLogsListParams = {
   min_status_code?: number;
   max_status_code?: number;
   is_error?: boolean;
+  /**
+   * Comma-separated error categories. Only a refused MCP tool call is stored with one (denied).
+   */
+  error_category?: string;
   cache_hit?: boolean;
   fallback_used?: boolean;
   guardrail_triggered?: boolean;
@@ -94260,6 +94264,11 @@ export type AgentccRequestLogsVolumeParams = {
   min_status_code?: number;
   max_status_code?: number;
   is_error?: boolean;
+  /**
+   * Comma-separated error categories to count, as in the Errors view.
+   * @minLength 1
+   */
+  error_category?: string;
   cache_hit?: boolean;
   fallback_used?: boolean;
   guardrail_triggered?: boolean;
@@ -94278,11 +94287,6 @@ export type AgentccRequestLogsVolumeParams = {
    * @minLength 1
    */
   ordering?: string;
-  /**
-   * Comma-separated error categories to count, as in the Errors view.
-   * @minLength 1
-   */
-  error_category?: string;
   /**
    * Window start; 24 hours before end by default.
    */

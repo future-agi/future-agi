@@ -22614,6 +22614,10 @@
           "is_error": {
             "type": "boolean"
           },
+          "error_category": {
+            "type": "string",
+            "description": "Comma-separated error categories. Only a refused MCP tool call is stored with one (denied)."
+          },
           "cache_hit": {
             "type": "boolean"
           },
@@ -22692,6 +22696,7 @@
             "min_status_code",
             "max_status_code",
             "is_error",
+            "error_category",
             "cache_hit",
             "fallback_used",
             "guardrail_triggered",
