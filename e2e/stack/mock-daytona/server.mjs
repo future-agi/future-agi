@@ -158,9 +158,17 @@ const scaleJobs = new Map();
 const scaleCapabilities = new Map();
 const scaleTimers = new Map();
 
+const SHELL_VALUE_RE = `(?:'(?:[^']|'"'"')*'|"(?:[^"\\\\]|\\\\.)*"|\\S+)`;
+const REDACT_ENV_RE = new RegExp(
+  `(ALK_SANDBOX_TOKEN|AGENTCC_API_KEY|ALK_AUTHORING_GATEWAY_API_KEY)=(${SHELL_VALUE_RE})`,
+  'g',
+);
+const RL_TOKEN_RE = new RegExp(`ALK_SANDBOX_TOKEN=(${SHELL_VALUE_RE})`);
+const MAX_EVENT_BATCH = 100;
+
 function redactCommandForJournal(command) {
   if (typeof command !== 'string') return command;
-  return command.replace(/(ALK_SANDBOX_TOKEN|AGENTCC_API_KEY|ALK_AUTHORING_GATEWAY_API_KEY)=('[^']*'|\S+)/g, '$1=[REDACTED]');
+  return command.replace(REDACT_ENV_RE, '$1=[REDACTED]');
 }
 
 function platformUrlFor(rawUrl) {
@@ -173,15 +181,37 @@ function canonicalDigest(value) {
 }
 
 function parseJobScenarios(job) {
-  const raw = Array.isArray(job?.scenarios) ? job.scenarios : Array.isArray(job?.executions) ? job.executions : [];
+  const raw = Array.isArray(job?.metadata?.execution_manifest)
+    ? job.metadata.execution_manifest
+    : Array.isArray(job?.scenarios)
+      ? job.scenarios
+      : Array.isArray(job?.executions)
+        ? job.executions
+        : [];
   const out = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const scenarioKey = String(item.scenario_key ?? item.execution_key ?? item.key ?? '').trim();
+    const scenarioKey = String(item.execution_key ?? item.scenario_key ?? item.key ?? '').trim();
     const scenarioId = String(item.scenario_id ?? item.id ?? '').trim();
     if (scenarioKey && scenarioId) out.push({ scenario_key: scenarioKey, scenario_id: scenarioId });
   }
   return out;
+}
+
+function addScaleTimer(sandboxId, cancelFn) {
+  let set = scaleTimers.get(sandboxId);
+  if (!set) {
+    set = new Set();
+    scaleTimers.set(sandboxId, set);
+  }
+  set.add(cancelFn);
+}
+
+function removeScaleTimer(sandboxId, cancelFn) {
+  const set = scaleTimers.get(sandboxId);
+  if (!set) return;
+  set.delete(cancelFn);
+  if (set.size === 0) scaleTimers.delete(sandboxId);
 }
 
 async function runScaleHarnessLifecycle(sandboxId, cmdEntry) {
@@ -190,18 +220,21 @@ async function runScaleHarnessLifecycle(sandboxId, cmdEntry) {
   const delayMs = nextDelayMs(BOOT_MIN_MS, BOOT_MAX_MS);
   if (delayMs > 0) {
     const aborted = await new Promise((resolve) => {
+      let cancelFn;
       const timer = setTimeout(() => {
-        scaleTimers.delete(sandboxId);
+        removeScaleTimer(sandboxId, cancelFn);
         resolve(false);
       }, delayMs);
-      scaleTimers.set(sandboxId, () => {
+      cancelFn = () => {
         clearTimeout(timer);
-        scaleTimers.delete(sandboxId);
+        removeScaleTimer(sandboxId, cancelFn);
         resolve(true);
-      });
+      };
+      addScaleTimer(sandboxId, cancelFn);
     });
     if (aborted || !sandboxes.has(sandboxId)) return;
   }
+  if (!sandboxes.has(sandboxId)) return;
   if (!cap || !PLATFORM_URL) {
     cmdEntry.exitCode = 0;
     return;
@@ -267,11 +300,15 @@ async function runScaleHarnessLifecycle(sandboxId, cmdEntry) {
       makeEvent('running', 'stage_changed', { from: 'queued', to: 'running' }),
       ...scenarios.map((sc) => makeEvent('running', 'scenario_started', { scenario_key: sc.scenario_key })),
     ];
-    await postJson(cap.endpoints.events, {
-      schema_version: 'futureagi.harness-event.v1',
-      events: startEvents,
-    });
+    for (let i = 0; i < startEvents.length; i += MAX_EVENT_BATCH) {
+      if (!sandboxes.has(sandboxId)) return;
+      await postJson(cap.endpoints.events, {
+        schema_version: 'futureagi.harness-event.v1',
+        events: startEvents.slice(i, i + MAX_EVENT_BATCH),
+      });
+    }
 
+    if (!sandboxes.has(sandboxId)) return;
     const manifestEntries = [
       await putArtifact('build', JSON.stringify({ status: 'ok', synthetic: true }), 'application/json'),
       await putArtifact('result', JSON.stringify({ status: 'completed', synthetic: true }), 'application/json'),
@@ -279,6 +316,7 @@ async function runScaleHarnessLifecycle(sandboxId, cmdEntry) {
     ];
 
     for (const sc of scenarios) {
+      if (!sandboxes.has(sandboxId)) return;
       let transcriptArtifactId = null;
       if (artifactLevel !== 'metadata-only') {
         const transcriptEntry = await putArtifact(
@@ -325,6 +363,7 @@ async function runScaleHarnessLifecycle(sandboxId, cmdEntry) {
       });
     }
 
+    if (!sandboxes.has(sandboxId)) return;
     await postJson(cap.endpoints.events, {
       schema_version: 'futureagi.harness-event.v1',
       events: [makeEvent('completed', 'terminal', { stage: 'completed', reason: null })],
@@ -550,8 +589,13 @@ function lookupFile(sandboxId, path) {
 }
 
 function unquoteShellWord(word) {
-  if (!word.startsWith("'")) return word;
-  return word.slice(1, -1).replace(/'"'"'/g, "'");
+  if (word.startsWith("'") && word.endsWith("'")) {
+    return word.slice(1, -1).replace(/'"'"'/g, "'");
+  }
+  if (word.startsWith('"') && word.endsWith('"')) {
+    return word.slice(1, -1).replace(/\\(.)/g, '$1');
+  }
+  return word;
 }
 
 function cappedFileHeadResponse(sandboxId, command) {
@@ -630,7 +674,7 @@ const server = http.createServer(async (req, res) => {
     return reply(res, 200, sandbox(id, body.labels));
   }
   const signedPreview = path.match(/^\/api\/sandbox\/([^/]+)\/ports\/(\d+)\/signed-preview-url$/);
-  if (signedPreview && req.method === 'GET') {
+  if (SCALE_MODE && signedPreview && req.method === 'GET') {
     const [, id, rawPort] = signedPreview;
     if (!sandboxes.has(id)) return reply(res, 404, { message: 'sandbox not found', statusCode: 404 });
     return reply(res, 200, {
@@ -645,11 +689,23 @@ const server = http.createServer(async (req, res) => {
     const [, id, proxy] = control;
     if (proxy) return reply(res, 200, { url: TOOLBOX });
     if (req.method === 'DELETE') {
-      scaleTimers.get(id)?.();
+      const timers = scaleTimers.get(id);
+      if (timers) {
+        for (const cancel of [...timers]) cancel();
+        scaleTimers.delete(id);
+      }
       sandboxes.delete(id);
       scaleJobs.delete(id);
       scaleCapabilities.delete(id);
       bundleSandboxes.delete(id);
+      modelGrants.delete(id);
+      const prefix = `${id}:`;
+      for (const k of [...sessions.keys()]) {
+        if (k.startsWith(prefix)) sessions.delete(k);
+      }
+      for (const k of [...uploads.keys()]) {
+        if (k.startsWith(prefix)) uploads.delete(k);
+      }
       return reply(res, 200, sandbox(id, {}, 'destroyed'));
     }
     if (!sandboxes.has(id)) return reply(res, 404, { message: 'sandbox not found', statusCode: 404 });
@@ -705,7 +761,7 @@ const server = http.createServer(async (req, res) => {
           : { id: cmdId, command: redactCommandForJournal(body.command) };
         sessions.get(key).push(cmdEntry);
         if (SCALE_MODE && box && sessionId === RL_SERVE_SESSION && typeof body.command === 'string') {
-          const tokenMatch = body.command.match(/ALK_SANDBOX_TOKEN=('[^']*'|\S+)/);
+          const tokenMatch = body.command.match(RL_TOKEN_RE);
           if (tokenMatch) box.ors.token = unquoteShellWord(tokenMatch[1]);
         }
         // No guest runs in this mock: leave non-reading commands pending, never invent certification success.
@@ -860,7 +916,7 @@ async function handleOrsPreviewRequest(req, res) {
   if (subPath === '/health' && req.method === 'GET') {
     return reply(res, 200, { status: 'ok', isolation: 'per_user' });
   }
-  if (ors.token && req.headers.authorization !== `Bearer ${ors.token}`) {
+  if (!ors.token || req.headers.authorization !== `Bearer ${ors.token}`) {
     return reply(res, 401, { detail: 'unauthorized' });
   }
   const rawBody = req.method === 'POST' ? (await readBody(req)).toString('utf8') : '';
@@ -949,10 +1005,16 @@ async function handleOrsPreviewRequest(req, res) {
   return reply(res, 404, { detail: `mock-daytona preview has no route ${req.method} ${subPath}` });
 }
 
-if (TLS_CERT && TLS_KEY) {
+if (SCALE_MODE && TLS_CERT && TLS_KEY) {
   const tlsServer = https.createServer(
     { cert: readFileSync(TLS_CERT), key: readFileSync(TLS_KEY) },
-    (req, res) => { void handleOrsPreviewRequest(req, res); },
+    (req, res) => {
+      handleOrsPreviewRequest(req, res).catch((err) => {
+        console.error(`mock-daytona preview error: ${err?.message || err}`);
+        if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
+        if (!res.writableEnded) res.end(JSON.stringify({ detail: 'internal preview error' }));
+      });
+    },
   );
   tlsServer.listen(TLS_PORT, '0.0.0.0');
 }

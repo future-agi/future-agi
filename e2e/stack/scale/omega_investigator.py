@@ -44,7 +44,7 @@ class InvestigatorConfig:
             poll_interval_seconds=float(
                 src.get("SCALE_OMEGA_POLL_INTERVAL_SECONDS", "0.5")
             ),
-            batch_limit=max(1, int(src.get("SCALE_OMEGA_BATCH_LIMIT", "10"))),
+            batch_limit=min(10, max(1, int(src.get("SCALE_OMEGA_BATCH_LIMIT", "10")))),
             llm_base_url=(
                 src.get("AGENTCC_INTERNAL_URL")
                 or src.get("OPENAI_BASE_URL")
@@ -198,11 +198,34 @@ def build_investigation_result(
     return result
 
 
+def build_scale_grouping_commands(claim: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Build valid bounded ``defer`` commands covering every pending occurrence in ``claim``."""
+    raw_ids = list(claim.get("pending_ids") or [])
+    if not raw_ids:
+        for snap in claim.get("pending_snapshots") or []:
+            if isinstance(snap, Mapping):
+                for occ in snap.get("occurrences") or []:
+                    if isinstance(occ, Mapping) and occ.get("occurrence_id"):
+                        raw_ids.append(str(occ["occurrence_id"]))
+    unique_ids = list(dict.fromkeys(str(item) for item in raw_ids if item))
+    if not unique_ids:
+        return []
+    return [
+        {
+            "type": "defer",
+            "occurrence_ids": unique_ids[i : i + 100],
+            "reason": "scale_fixture",
+        }
+        for i in range(0, len(unique_ids), 100)
+    ]
+
+
 def poll_once(config: InvestigatorConfig, deps: InvestigatorDeps) -> PollSummary:
     """Run one claim -> local LLM -> publish -> grouping drain pass."""
     if deps.close_old_connections is not None:
         deps.close_old_connections()
 
+    grouping_limit = min(10, max(1, config.batch_limit))
     claimed_resp = deps.claim_due_investigations(
         worker_id=config.worker_id,
         engine_version=config.engine_version,
@@ -244,7 +267,7 @@ def poll_once(config: InvestigatorConfig, deps: InvestigatorDeps) -> PollSummary
         feature_claims = list(
             (
                 deps.claim_feature_jobs(
-                    worker_id=config.worker_id, limit=config.batch_limit
+                    worker_id=config.worker_id, limit=grouping_limit
                 )
                 or {}
             ).get("claims")
@@ -271,7 +294,7 @@ def poll_once(config: InvestigatorConfig, deps: InvestigatorDeps) -> PollSummary
         grouping_claims = list(
             (
                 deps.claim_grouping_work(
-                    worker_id=config.worker_id, limit=config.batch_limit
+                    worker_id=config.worker_id, limit=grouping_limit
                 )
                 or {}
             ).get("claims")
@@ -348,6 +371,12 @@ def _load_django_deps(config: InvestigatorConfig) -> InvestigatorDeps:
         ]
 
     def drain_grouping_claim(claim: Mapping[str, Any]) -> Any:
+        commands = build_scale_grouping_commands(claim)
+        if not commands:
+            logger.warning(
+                "scale_grouping_claim_empty attempt_id=%s", claim.get("attempt_id")
+            )
+            return None
         attempt_uuid = uuid.UUID(str(claim["attempt_id"]))
         raw = {"groups": []}
         req = {
@@ -371,7 +400,7 @@ def _load_django_deps(config: InvestigatorConfig) -> InvestigatorDeps:
             attempt_id=attempt_uuid,
             lease_token=claim["lease_token"],
             expected_revision=claim["checkpoint_revision"],
-            checkpoint={"scale_commands": []},
+            checkpoint={"scale_commands": commands},
         )
         return publish_grouping(
             attempt_id=attempt_uuid,
@@ -379,7 +408,7 @@ def _load_django_deps(config: InvestigatorConfig) -> InvestigatorDeps:
             idempotency_key=f"scale:{claim['attempt_id']}",
             snapshot_digest=claim["snapshot_digest"],
             registry_revision=claim["registry_revision"],
-            commands=[],
+            commands=commands,
             receipt_ids=[settled["receipt_id"]],
         )
 
@@ -395,6 +424,29 @@ def _load_django_deps(config: InvestigatorConfig) -> InvestigatorDeps:
         drain_grouping_claim=drain_grouping_claim,
         close_old_connections=close_old_connections,
     )
+
+
+def run_poll_loop(
+    config: InvestigatorConfig,
+    deps: InvestigatorDeps,
+    *,
+    should_stop: Callable[[], bool],
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    """Continuously poll until ``should_stop()`` returns True, surviving transient DB errors."""
+    while not should_stop():
+        try:
+            summary = poll_once(config, deps)
+        except Exception:
+            logger.exception("scale_omega_poll_once_failed")
+            sleep_fn(config.poll_interval_seconds)
+            continue
+        if (
+            summary.investigations_claimed == 0
+            and summary.features_completed == 0
+            and summary.groupings_published == 0
+        ):
+            sleep_fn(config.poll_interval_seconds)
 
 
 def main() -> int:
@@ -417,14 +469,7 @@ def main() -> int:
         config.worker_id,
         config.engine_version,
     )
-    while not stop:
-        summary = poll_once(config, deps)
-        if (
-            summary.investigations_claimed == 0
-            and summary.features_completed == 0
-            and summary.groupings_published == 0
-        ):
-            time.sleep(config.poll_interval_seconds)
+    run_poll_loop(config, deps, should_stop=lambda: stop)
     return 0
 
 

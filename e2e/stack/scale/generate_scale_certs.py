@@ -7,6 +7,7 @@ and license signing private key stay in memory only and are discarded on exit.
 from __future__ import annotations
 
 import argparse
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -47,6 +48,9 @@ def generate_ca_and_server_cert(
     ca_common_name: str = "scale-fixture-tls CA",
 ) -> ScaleTlsBundle:
     """Mint an ephemeral CA + server certificate and write the combined CA bundle."""
+    cleaned_sans = [s.strip() for s in san_dns if s and s.strip()]
+    if not cleaned_sans:
+        raise ValueError("at least one DNS SAN is required")
     target = Path(out_dir)
     target.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC)
@@ -89,7 +93,7 @@ def generate_ca_and_server_cert(
     )
 
     server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    cn = san_dns[0] if san_dns else "mock-daytona"
+    cn = cleaned_sans[0]
     server_subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
     server_cert = (
         x509.CertificateBuilder()
@@ -104,7 +108,7 @@ def generate_ca_and_server_cert(
             critical=True,
         )
         .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName(name) for name in san_dns]),
+            x509.SubjectAlternativeName([x509.DNSName(name) for name in cleaned_sans]),
             critical=False,
         )
         .add_extension(
@@ -136,9 +140,22 @@ def generate_ca_and_server_cert(
     ca_bundle_path = target / "ca-bundle.pem"
 
     ca_cert_path.write_bytes(ca_pem)
+    ca_cert_path.chmod(0o644)
     server_cert_path.write_bytes(server_pem)
-    server_key_path.write_bytes(server_key_pem)
-    server_key_path.chmod(0o600)
+    server_cert_path.chmod(0o644)
+    key_fd = os.open(
+        server_key_path,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        0o600,
+    )
+    try:
+        os.fchmod(key_fd, 0o600)
+        fh = os.fdopen(key_fd, "wb")
+    except Exception:
+        os.close(key_fd)
+        raise
+    with fh:
+        fh.write(server_key_pem)
 
     bundle_parts: list[bytes] = []
     if google_ca_path is not None:
@@ -147,6 +164,7 @@ def generate_ca_and_server_cert(
             bundle_parts.append(google_ca.read_bytes().strip() + b"\n")
     bundle_parts.append(ca_pem.strip() + b"\n")
     ca_bundle_path.write_bytes(b"".join(bundle_parts))
+    ca_bundle_path.chmod(0o644)
 
     return ScaleTlsBundle(
         ca_cert_path=ca_cert_path,
@@ -202,12 +220,19 @@ def write_license_env_file(path: str | Path, license_bundle: EphemeralLicense) -
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     escaped_pub = license_bundle.public_key_pem.strip().replace("\n", "\\n")
-    out.write_text(
+    content = (
         f"EE_LICENSE_KEY={license_bundle.license_key}\n"
-        f"EE_LICENSE_PUBLIC_KEY={escaped_pub}\n",
-        encoding="utf-8",
+        f"EE_LICENSE_PUBLIC_KEY={escaped_pub}\n"
     )
-    out.chmod(0o600)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        fh = os.fdopen(fd, "w", encoding="utf-8")
+    except Exception:
+        os.close(fd)
+        raise
+    with fh:
+        fh.write(content)
     return out
 
 

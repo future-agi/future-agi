@@ -196,3 +196,74 @@ def test_poll_once_isolates_per_claim_llm_failures() -> None:
     assert summary.investigations_failed == 1
     assert len(published) == 1
     assert published[0]["result"]["attempt_id"] == "attempt-pass"
+
+
+def test_config_and_poll_clamp_grouping_limit_and_build_defer_commands() -> None:
+    clamped = omega_investigator.InvestigatorConfig.from_env(
+        {"SCALE_OMEGA_BATCH_LIMIT": "50"}
+    )
+    assert clamped.batch_limit == 10
+
+    seen_limits: list[int] = []
+    deps = omega_investigator.InvestigatorDeps(
+        claim_due_investigations=lambda **_kw: {"claims": []},
+        publish_investigation=lambda **_kw: {"status": "ok"},
+        canonical_wire_result_digest=_fake_digest,
+        call_local_llm=lambda _claim: ("ok", 1, 1),
+        claim_feature_jobs=lambda **kw: (
+            seen_limits.append(kw["limit"]) or {"claims": []}
+        ),
+        complete_feature_job=lambda **_kw: None,
+        build_feature_rows=lambda _snap: [],
+        claim_grouping_work=lambda **kw: (
+            seen_limits.append(kw["limit"]) or {"claims": []}
+        ),
+        drain_grouping_claim=lambda _claim: None,
+    )
+    omega_investigator.poll_once(
+        omega_investigator.InvestigatorConfig(batch_limit=25), deps
+    )
+    assert seen_limits == [10, 10]
+
+    occ_ids = [f"occ-{i}" for i in range(105)]
+    cmds = omega_investigator.build_scale_grouping_commands({"pending_ids": occ_ids})
+    assert len(cmds) == 2
+    assert set(cmds[0]) == {"type", "occurrence_ids", "reason"}
+    assert cmds[0]["type"] == "defer"
+    assert len(cmds[0]["occurrence_ids"]) == 100
+    assert len(cmds[1]["occurrence_ids"]) == 5
+
+    snap_cmds = omega_investigator.build_scale_grouping_commands(
+        {"pending_snapshots": [{"occurrences": [{"occurrence_id": "occ-a"}]}]}
+    )
+    assert snap_cmds == [
+        {"type": "defer", "occurrence_ids": ["occ-a"], "reason": "scale_fixture"}
+    ]
+    assert omega_investigator.build_scale_grouping_commands({}) == []
+
+
+def test_run_poll_loop_survives_transient_poll_exception() -> None:
+    calls = 0
+    sleeps: list[float] = []
+
+    def flaky_claim(**_kw: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ConnectionError("pgbouncer restarted")
+        return {"claims": []}
+
+    deps = omega_investigator.InvestigatorDeps(
+        claim_due_investigations=flaky_claim,
+        publish_investigation=lambda **_kw: {"status": "ok"},
+        canonical_wire_result_digest=_fake_digest,
+        call_local_llm=lambda _claim: ("ok", 1, 1),
+    )
+    omega_investigator.run_poll_loop(
+        omega_investigator.InvestigatorConfig(poll_interval_seconds=0.25),
+        deps,
+        should_stop=lambda: calls >= 2,
+        sleep_fn=sleeps.append,
+    )
+    assert calls == 2
+    assert sleeps == [0.25, 0.25]

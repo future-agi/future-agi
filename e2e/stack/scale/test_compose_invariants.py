@@ -95,11 +95,24 @@ def test_ports_and_env_file_are_reset_on_critical_services() -> None:
         "backend",
         "agentcc-gateway",
         "scale-omega-investigator",
+        "worker-sql-workbench",
         *EXPECTED_WORKERS,
     ):
         assert _is_reset_empty_list(services[name]["env_file"]), (
             f"{name} must reset env_file directly (not inside YAML merge anchor)"
         )
+
+    sql_wb = services["worker-sql-workbench"]
+    sql_vols = sql_wb["volumes"]
+    assert isinstance(sql_vols, _TaggedValue) and sql_vols.tag == "override"
+    assert "scale-fixture-tls:/run/scale-fixture-tls:ro" in sql_vols.value
+    assert "./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro" in sql_vols.value
+    assert "scale-fixture-init" in sql_wb["depends_on"]
+
+    # Scratch-based agentcc-gateway has no Python runtime; do not mount preflight.py into it.
+    gw_vols = services["agentcc-gateway"]["volumes"]
+    assert isinstance(gw_vols, _TaggedValue) and gw_vols.tag == "override"
+    assert not any("preflight.py" in str(v) for v in gw_vols.value)
 
 
 def test_six_per_queue_workers_replace_monolithic_and_reading_workers() -> None:

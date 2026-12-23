@@ -49,6 +49,9 @@ def test_generate_ca_and_server_cert_creates_valid_tls_bundle(tmp_path: Path) ->
 
     key_mode = stat.S_IMODE(bundle.server_key_path.stat().st_mode)
     assert key_mode == 0o600
+    assert stat.S_IMODE(bundle.ca_cert_path.stat().st_mode) == 0o644
+    assert stat.S_IMODE(bundle.server_cert_path.stat().st_mode) == 0o644
+    assert stat.S_IMODE(bundle.ca_bundle_path.stat().st_mode) == 0o644
 
     server_cert = x509.load_pem_x509_certificate(bundle.server_cert_path.read_bytes())
     san = server_cert.extensions.get_extension_for_oid(
@@ -141,3 +144,10 @@ def test_cli_writes_tls_files_and_license_env(tmp_path: Path) -> None:
     content = license_env.read_text(encoding="utf-8")
     assert "EE_LICENSE_KEY=" in content
     assert "EE_LICENSE_PUBLIC_KEY=-----BEGIN PUBLIC KEY-----\\n" in content
+
+
+def test_generate_ca_and_server_cert_rejects_empty_sans(tmp_path: Path) -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="DNS SAN"):
+        generate_scale_certs.generate_ca_and_server_cert(tmp_path, san_dns=("", "  "))

@@ -102,22 +102,20 @@ def audit_environ(
         value = env[name].strip()
         if not value:
             continue
+        if REAL_CREDENTIAL_VALUE_RE.search(value):
+            violations.append(f"real_credential_shape:{name}")
+            continue
         if not SENSITIVE_NAME_RE.search(name):
             continue
         expected_placeholder = placeholder_values.get(name)
         if expected_placeholder is not None:
             if value == expected_placeholder:
                 continue
-            if REAL_CREDENTIAL_VALUE_RE.search(value):
-                violations.append(f"real_credential_shape:{name}")
-            else:
-                violations.append(f"unapproved_env:{name}")
+            violations.append(f"unapproved_env:{name}")
             continue
         if name not in allowlist:
             violations.append(f"unapproved_env:{name}")
             continue
-        if REAL_CREDENTIAL_VALUE_RE.search(value):
-            violations.append(f"real_credential_shape:{name}")
     return violations
 
 

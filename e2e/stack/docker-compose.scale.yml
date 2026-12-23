@@ -300,6 +300,12 @@ services:
   worker-sql-workbench:
     cpuset: "0-5"
     env_file: !reset []
+    depends_on:
+      scale-fixture-init:
+        condition: service_completed_successfully
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
     environment:
       <<: *scale-common-env
 
@@ -473,7 +479,6 @@ services:
     ports: !reset []
     volumes: !override
       - ./e2e/stack/gateway.scale.yaml:/app/config.yaml:ro
-      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
     environment:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-scale-internal-key}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-scale-webhook-secret}

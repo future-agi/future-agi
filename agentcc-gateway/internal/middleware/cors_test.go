@@ -70,6 +70,8 @@ func TestCORS_SimpleRequest(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Expose-Headers"); got == "" {
 		t.Error("expected non-empty Expose-Headers")
+	} else if !strings.Contains(got, "X-Agentcc-Provider-Latency-Ms") {
+		t.Errorf("expected X-Agentcc-Provider-Latency-Ms in Expose-Headers, got %q", got)
 	}
 }
 
@@ -171,7 +173,7 @@ func TestCORS_BrowserEvidenceExposure(t *testing.T) {
 	// existing browser-readable evidence cannot accidentally be dropped.
 	exposed := strings.Join([]string{
 		"X-Agentcc-Request-Id", "X-Agentcc-Trace-Id", "X-Agentcc-Provider",
-		"X-Agentcc-Model-Used", "X-Agentcc-Latency-Ms", "X-Agentcc-Cost",
+		"X-Agentcc-Model-Used", "X-Agentcc-Latency-Ms", "X-Agentcc-Provider-Latency-Ms", "X-Agentcc-Cost",
 		"X-Agentcc-Metadata-Error", "X-Agentcc-Cache", "X-Agentcc-Timeout-Ms", "X-RateLimit-Limit",
 		"X-RateLimit-Remaining", "X-RateLimit-Reset", "X-Agentcc-Client-Request-Id",
 		"X-Agentcc-Config-Ignored", "X-Agentcc-Guardrail-Triggered",

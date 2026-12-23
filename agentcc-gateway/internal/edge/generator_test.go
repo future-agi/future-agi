@@ -493,6 +493,7 @@ globalThis.fetch = async (url, init) => {
       "x-agentcc-cost": "0.004200",
       "x-agentcc-credits-used": "0.004200",
       "x-agentcc-credits-remaining": "9.995800",
+      "x-agentcc-provider-latency-ms": "42",
       "x-ratelimit-limit-requests": "60",
       "x-ratelimit-remaining-requests": "59",
       "x-ratelimit-reset-requests": "60",
@@ -528,6 +529,7 @@ const r1 = await invoke("/v1/chat/completions", { "Authorization": "Bearer sk-or
 assert.equal(r1.status, 200);
 assert.equal(r1.headers.get("x-agentcc-edge-cache"), "miss");
 assert.equal(r1.headers.get("x-agentcc-cost"), "0.004200");
+assert.equal(r1.headers.get("x-agentcc-provider-latency-ms"), "42");
 assert.equal(r1.headers.get("x-ratelimit-remaining-requests"), "59");
 assert.equal(lastUpstreamHeaders.get("x-agentcc-edge-worker-version"), "2");
 assert.equal(JSON.parse(r1.text).org, "orgA");
@@ -547,6 +549,7 @@ assert.ok(r2Vary.includes("x-goog-api-key"));
 assert.equal(r2.headers.get("x-agentcc-cost"), null);
 assert.equal(r2.headers.get("x-agentcc-credits-used"), null);
 assert.equal(r2.headers.get("x-agentcc-credits-remaining"), null);
+assert.equal(r2.headers.get("x-agentcc-provider-latency-ms"), null);
 assert.equal(r2.headers.get("x-ratelimit-limit-requests"), null);
 assert.equal(r2.headers.get("x-ratelimit-remaining-requests"), null);
 assert.equal(r2.headers.get("x-ratelimit-reset-requests"), null);

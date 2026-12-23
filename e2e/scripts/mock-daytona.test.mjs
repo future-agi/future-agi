@@ -566,6 +566,111 @@ test('Daytona scale mode posts fenced events, artifacts, receipts and manifest t
   assert.ok(!journalDump.includes(capToken), 'capability token must never be journaled');
 });
 
+test('Daytona scale mode parses metadata.execution_manifest with execution_key precedence and chunks >100 events', async (t) => {
+  const received = { events: [], results: [], manifests: [] };
+  const http = await import('node:http');
+  const platform = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks);
+    const body = req.method === 'PUT' ? raw : JSON.parse(raw.toString('utf8') || '{}');
+    if (req.url.endsWith('/events/')) {
+      // Enforce real HarnessEventBatchSerializer max_length=100 contract.
+      if (body.events.length > 100) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ detail: 'too many events in batch' }));
+        return;
+      }
+      received.events.push(body);
+    } else if (req.url.endsWith('/results/')) {
+      received.results.push(body);
+    } else if (req.url.endsWith('/artifacts/manifest/')) {
+      received.manifests.push(body);
+    }
+    res.writeHead(req.method === 'PUT' ? 201 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ accepted: true }));
+  });
+  platform.listen(0, '127.0.0.1');
+  await once(platform, 'listening');
+  t.after(() => platform.close());
+
+  const { base } = await startMockDaytona(t, {
+    MOCK_DAYTONA_SCALE_MODE: '1',
+    MOCK_DAYTONA_BOOT_MIN_MS: '0',
+    MOCK_DAYTONA_BOOT_MAX_MS: '0',
+    PLATFORM_URL: `http://127.0.0.1:${platform.address().port}`,
+  });
+
+  const post = async (path, data) => (await fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  })).json();
+
+  const jobId = '44444444-4444-4444-8444-444444444444';
+  const attemptId = '55555555-5555-4555-8555-555555555555';
+  const scenarioId = '66666666-6666-4666-8666-666666666666';
+  const executionManifest = Array.from({ length: 105 }, (_, i) => ({
+    execution_key: `sc-shared#t${i}`,
+    scenario_key: 'sc-shared',
+    scenario_id: scenarioId,
+    trial_index: i,
+  }));
+
+  const box = await post('/api/sandbox', { labels: { 'futureagi.job': jobId } });
+  const form = new FormData();
+  form.append('files[0].path', '/work/job.json');
+  form.append('files[0].file', new Blob([JSON.stringify({
+    job_id: jobId,
+    artifact_level: 'metadata-only',
+    metadata: { provided_bundle: true, execution_manifest: executionManifest },
+  })]), 'job.json');
+  form.append('files[1].path', '/run/futureagi/capabilities.json');
+  form.append('files[1].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.attempt-capability.v1',
+    job_id: jobId,
+    attempt_id: attemptId,
+    attempt_number: 1,
+    fence: 'fence-manifest',
+    token: 'tok-manifest',
+    endpoints: {
+      events: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/events/`,
+      results: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/results/`,
+      artifacts: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/artifacts/`,
+    },
+  })]), 'capabilities.json');
+  assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
+
+  await post(`/toolbox/${box.id}/process/session`, { sessionId: 'alk-harness' });
+  const { cmdId } = await post(`/toolbox/${box.id}/process/session/alk-harness/exec`, {
+    command: 'python -m fi.alk.harness.hosted_entrypoint /work/job.json',
+    runAsync: true,
+  });
+  let cmdStatus;
+  for (let i = 0; i < 80; i++) {
+    cmdStatus = await (await fetch(`${base}/toolbox/${box.id}/process/session/alk-harness/command/${cmdId}`)).json();
+    if (cmdStatus.exitCode !== undefined) break;
+    await delay(25);
+  }
+  assert.equal(cmdStatus.exitCode, 0);
+  // 106 start events (1 stage_changed + 105 scenario_started) -> 2 batches (100 + 6), plus 1 terminal batch.
+  assert.equal(received.events.length, 3);
+  assert.equal(received.events[0].events.length, 100);
+  assert.equal(received.events[1].events.length, 6);
+  assert.equal(received.events[2].events.length, 1);
+  assert.equal(received.results.length, 105);
+  const receiptKeys = new Set(received.results.map((r) => r.scenario_key));
+  assert.equal(receiptKeys.size, 105);
+  assert.ok(receiptKeys.has('sc-shared#t0') && receiptKeys.has('sc-shared#t104'));
+});
+
+test('Daytona keeps signed-preview-url disabled outside scale mode', async (t) => {
+  const { base } = await startMockDaytona(t);
+  const box = await (await fetch(`${base}/api/sandbox`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: {} }),
+  })).json();
+  const resp = await fetch(`${base}/api/sandbox/${box.id}/ports/8788/signed-preview-url`);
+  assert.equal(resp.status, 404);
+});
+
 test('Daytona scale mode serves signed preview URL and HTTPS ORS endpoints with X-Mock-Delay-Ms', async (t) => {
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, rmSync } = await import('node:fs');
@@ -615,8 +720,16 @@ test('Daytona scale mode serves signed preview URL and HTTPS ORS endpoints with 
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: { 'futureagi.rl_session': '1' } }),
   })).json();
 
-  // Start rl-serve session with bearer token in env exports (as DaytonaProcessProxy builds it).
-  const rlToken = 'rl-sandbox-secret-token';
+  // Preview auth must fail closed (401) before rl-serve configures a token.
+  const prePreviewResp = await fetch(`${base}/api/sandbox/${box.id}/ports/8788/signed-preview-url?expiresInSeconds=3600`);
+  assert.equal(prePreviewResp.status, 200);
+  const prePreview = await prePreviewResp.json();
+  const unauthedBeforeServe = await httpsRequest('POST', `${prePreview.url}/rl/serve`, { 'Content-Type': 'application/json' }, {});
+  assert.equal(unauthedBeforeServe.status, 401);
+
+  // Start rl-serve session with shell-escaped single quote in token (matching Python shlex.quote).
+  const rlToken = "rl-sandbox'secret-token";
+  const quotedRlToken = "'rl-sandbox'\"'\"'secret-token'";
   assert.equal((await fetch(`${base}/toolbox/${box.id}/process/session`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'rl-serve' }),
   })).status, 200);
@@ -624,10 +737,12 @@ test('Daytona scale mode serves signed preview URL and HTTPS ORS endpoints with 
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      command: `export ALK_SANDBOX_TOKEN='${rlToken}' ALK_SANDBOX_PORT=8788 && python -m fi.alk.harness.sandbox_server`,
+      command: `export ALK_SANDBOX_TOKEN=${quotedRlToken} ALK_SANDBOX_PORT=8788 && python -m fi.alk.harness.sandbox_server`,
       runAsync: true,
     }),
   })).status, 200);
+  const journalAfterExec = JSON.stringify(await (await fetch(`${base}/journal`)).json());
+  assert.ok(!journalAfterExec.includes('secret-token'), 'shell-escaped token must be fully redacted in journal');
 
   // Exact Daytona SDK 0.207.0 signed preview URL route and SignedPortPreviewUrl schema.
   const previewResp = await fetch(`${base}/api/sandbox/${box.id}/ports/8788/signed-preview-url?expiresInSeconds=3600`);
@@ -637,6 +752,10 @@ test('Daytona scale mode serves signed preview URL and HTTPS ORS endpoints with 
   assert.equal(preview.port, 8788);
   assert.ok(typeof preview.token === 'string' && preview.token.length > 0);
   assert.equal(preview.url, `https://127.0.0.1:${tlsPort}/preview/${box.id}`);
+
+  // Missing or wrong bearer token must return 401.
+  assert.equal((await httpsRequest('POST', `${preview.url}/rl/serve`, { 'Content-Type': 'application/json' }, {})).status, 401);
+  assert.equal((await httpsRequest('POST', `${preview.url}/rl/serve`, { Authorization: 'Bearer wrong', 'Content-Type': 'application/json' }, {})).status, 401);
 
   // 1. GET /health
   const health = await httpsRequest('GET', `${preview.url}/health`);

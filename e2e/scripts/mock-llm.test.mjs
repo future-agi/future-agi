@@ -238,4 +238,39 @@ test('scale error injection returns mock_injected_429 and mock_injected_500 erro
   assert.ok(runA.some(([s, c]) => s === 429 && c === 'mock_injected_429'));
   assert.ok(runA.some(([s, c]) => s === 500 && c === 'mock_injected_500'));
   assert.ok(runA.some(([s]) => s === 200));
+
+  // Streaming requests still receive injected JSON 429/500 fault envelopes.
+  mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 1, errorRate500: 0, seed: 'stream-429' });
+  const stream429 = await callAsync('POST', '/v1/chat/completions', {
+    model: 'gpt-4o', stream: true, messages: [{ role: 'user', content: 'hi' }],
+  });
+  assert.equal(stream429.status, 429);
+  assert.equal(stream429.body.error.code, 'mock_injected_429');
+
+  // Gemini generateContent path receives scale latency header and Gemini-shaped error envelope.
+  const geminiPath = '/v1beta/models/gemini-2.0-flash:generateContent';
+  mod.configureScale({ latencyMinMs: 2, latencyMaxMs: 4, errorRate429: 0, errorRate500: 1, seed: 'gem-500' });
+  const gem500 = await callAsync('POST', geminiPath, { contents: [{ parts: [{ text: 'hi' }] }] });
+  assert.equal(gem500.status, 500);
+  assert.equal(gem500.body.error.status, 'INTERNAL');
+  assert.match(String(gem500.body.error.message), /mock_injected_500/);
+  assert.match(String(gem500.headers['X-Mock-Delay-Ms']), /^[234]$/);
+
+  // readScaleConfig clamps malformed, negative, out-of-range, and inverted values safely.
+  assert.deepEqual(
+    mod.readScaleConfig({
+      MOCK_LLM_LATENCY_MIN_MS: 'abc',
+      MOCK_LLM_LATENCY_MAX_MS: '-5',
+      MOCK_LLM_ERROR_RATE_429: '9',
+      MOCK_LLM_ERROR_RATE_500: 'NaN',
+    }),
+    { latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 1, errorRate500: 0, seed: '0' },
+  );
+  assert.deepEqual(
+    mod.readScaleConfig({
+      MOCK_LLM_LATENCY_MIN_MS: '50',
+      MOCK_LLM_LATENCY_MAX_MS: '10',
+    }),
+    { latencyMinMs: 50, latencyMaxMs: 50, errorRate429: 0, errorRate500: 0, seed: '0' },
+  );
 });

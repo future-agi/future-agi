@@ -640,8 +640,9 @@ export function handleRequest(req, res) {
         req.method,
         path,
       );
-      const respond = () =>
-        scaleStatus
+      const respond = () => {
+        if (res.writableEnded || res.destroyed) return;
+        return scaleStatus
           ? json(
               res,
               scaleStatus,
@@ -649,8 +650,15 @@ export function handleRequest(req, res) {
               extraHeaders,
             )
           : answer(req, res, path, serving, raw, { extraHeaders });
-      if (delayMs > 0) setTimeout(respond, delayMs);
-      else respond();
+      };
+      if (delayMs > 0) {
+        const timer = setTimeout(respond, delayMs);
+        if (typeof res.on === "function") {
+          res.on("close", () => {
+            if (!res.writableEnded) clearTimeout(timer);
+          });
+        }
+      } else respond();
       return;
     }
     if (scoped.invalid) {
@@ -665,8 +673,9 @@ export function handleRequest(req, res) {
     const attempt = recorded.get(scoped.scenario).length;
     const status =
       scoped.status || (attempt <= (scoped.failures ?? 0) ? 503 : 0);
-    const respond = () =>
-      status
+    const respond = () => {
+      if (res.writableEnded || res.destroyed) return;
+      return status
         ? json(res, status, {
             error: {
               message: `mock-llm scenario ${scoped.scenario} answers ${status}`,
@@ -674,8 +683,15 @@ export function handleRequest(req, res) {
             },
           })
         : answer(req, res, path, serving, raw, scoped);
-    if (scoped.latencyMs) setTimeout(respond, scoped.latencyMs);
-    else respond();
+    };
+    if (scoped.latencyMs) {
+      const timer = setTimeout(respond, scoped.latencyMs);
+      if (typeof res.on === "function") {
+        res.on("close", () => {
+          if (!res.writableEnded) clearTimeout(timer);
+        });
+      }
+    } else respond();
   });
 }
 

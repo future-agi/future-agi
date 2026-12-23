@@ -92,6 +92,23 @@ def test_real_credential_shape_inside_allowlisted_var_fails() -> None:
     assert synthetic_openai_shape not in " ".join(violations)
 
 
+@pytest.mark.parametrize(
+    ("var_name", "value"),
+    [
+        ("OPENAI_KEY", "sk-proj-" + ("B" * 28)),
+        ("API_KEY", "AIza" + ("C" * 34)),
+        ("SECRET_KEY", "AKIA" + ("D" * 16)),
+        ("UNMATCHED_ENV_NAME", "ghp_" + ("E" * 36)),
+    ],
+)
+def test_real_credential_shape_fails_regardless_of_env_var_name(
+    var_name: str, value: str
+) -> None:
+    violations = preflight.audit_environ({var_name: value})
+    assert violations == [f"real_credential_shape:{var_name}"]
+    assert value not in " ".join(violations)
+
+
 def test_egress_probe_passes_when_all_targets_fail() -> None:
     assert (
         preflight.check_egress_blocked(
