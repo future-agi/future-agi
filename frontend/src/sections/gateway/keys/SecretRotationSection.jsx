@@ -23,6 +23,10 @@ export default function SecretRotationSection({
   const endGrace = useEndApiKeyGracePeriod();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const graceActive = live && previousSecretActive(keyData);
+  // Both usage fields come from the request logs. With no count, nothing says
+  // whether the previous secret was used, so neither row may read as unused.
+  const requestCount = keyData?.previousSecretRequestCount ?? null;
+  const usageKnown = requestCount !== null;
 
   const confirmEndGrace = () => {
     if (!keyData?.id || endGrace.isPending) return;
@@ -77,11 +81,13 @@ export default function SecretRotationSection({
         <DetailRow label="Previous secret last used">
           <EventTime
             value={keyData.previousSecretLastUsedAt}
-            fallback="Not since the rotation"
+            fallback={usageKnown ? "Not since the rotation" : "Unknown"}
           />
         </DetailRow>
         <DetailRow label="Requests with the previous secret">
-          {`${Number(keyData.previousSecretRequestCount ?? 0).toLocaleString()} since the rotation`}
+          {usageKnown
+            ? `${Number(requestCount).toLocaleString()} since the rotation`
+            : "Unknown"}
         </DetailRow>
       </Box>
       <ConfirmDialog

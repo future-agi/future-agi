@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -137,6 +138,9 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		}
 
 		mode := mapMode(entry.Mode)
+		if mode == ModeChat && IsSafetyClassifierModel(key) {
+			mode = ModeModeration
+		}
 
 		if zero != nil && (mode == ModeChat || mode == ModeEmbedding) {
 			state := priceNonzero
@@ -243,6 +247,35 @@ func mapMode(s string) ModelMode {
 	default:
 		return ModeChat
 	}
+}
+
+// safetyClassifierMarkers identify non-generative safety, prompt-injection,
+// and content-moderation classifier models that vendors may expose on chat
+// endpoints and therefore appear with mode "chat" in upstream catalogs.
+var safetyClassifierMarkers = []string{
+	"prompt-guard",
+	"llama-guard",
+	"llamaguard",
+	"gpt-oss-safeguard",
+	"granite-guardian",
+	"content-safety",
+	"shieldgemma",
+	"omni-moderation",
+	"text-moderation",
+	"mistral-moderation",
+}
+
+// IsSafetyClassifierModel reports whether id names a non-generative safety,
+// prompt-guard, or moderation classifier model that must not be selected as a
+// general chat model.
+func IsSafetyClassifierModel(id string) bool {
+	lower := strings.ToLower(id)
+	for _, marker := range safetyClassifierMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeProvider(p string) string {

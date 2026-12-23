@@ -186,6 +186,7 @@ func (h *Handlers) chatPreRoute(w http.ResponseWriter, r *http.Request, rc *mode
 // A provider's failure is answered naming that provider (providerFailure).
 func (h *Handlers) failChat(w http.ResponseWriter, rc *models.RequestContext, err error) {
 	err = providerFailure(rc, err)
+	setAutoDiagnosticHeaders(w.Header(), rc)
 	setFailedChargeEvidenceHeaders(w, rc)
 	h.idempotencyFinish(rc, errorStatus(err), w.Header(), nil)
 	models.WriteErrorFromError(w, err)

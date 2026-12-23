@@ -45,8 +45,11 @@ export function normalizeApiKey(key) {
     secretRotatedAt: key.secretRotatedAt ?? key.secret_rotated_at ?? null,
     previousSecretLastUsedAt:
       key.previousSecretLastUsedAt ?? key.previous_secret_last_used_at ?? null,
+    // null when the count is unknown (request log storage is off), never 0.
     previousSecretRequestCount:
-      key.previousSecretRequestCount ?? key.previous_secret_request_count ?? 0,
+      key.previousSecretRequestCount ??
+      key.previous_secret_request_count ??
+      null,
   };
 }
 

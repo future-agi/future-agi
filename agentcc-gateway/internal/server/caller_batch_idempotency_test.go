@@ -284,4 +284,56 @@ func TestCallerBatchIdempotencyKeyReplicated(t *testing.T) {
 	if n := callsNow() - before; n != 2 {
 		t.Fatalf("the retry ran %d more upstream calls, want none", n-2)
 	}
+
+	// Idempotent Redis batches must appear in both GET /v1/batches (scoped to
+	// caller key) and GET /-/batches (cluster admin inventory).
+	listKeyW := callerAPIReq(t, srv, http.MethodGet, "/v1/batches", rawA1, nil)
+	if listKeyW.Code != http.StatusOK {
+		t.Fatalf("GET /v1/batches = %d %s, want 200", listKeyW.Code, listKeyW.Body.String())
+	}
+	var listKeyResp struct {
+		Batches []struct {
+			ID     string `json:"batch_id"`
+			Status string `json:"status"`
+			KeyID  string `json:"key_id"`
+		} `json:"batches"`
+	}
+	if err := json.Unmarshal(listKeyW.Body.Bytes(), &listKeyResp); err != nil {
+		t.Fatalf("decode GET /v1/batches: %v", err)
+	}
+	foundA1 := map[string]bool{}
+	for _, b := range listKeyResp.Batches {
+		foundA1[b.ID] = true
+		if b.KeyID != keyA1.ID {
+			t.Errorf("GET /v1/batches leaked another key's batch: %+v", b)
+		}
+	}
+	if !foundA1[first] || !foundA1[runID] || foundA1[otherID] {
+		t.Fatalf("GET /v1/batches for keyA1 = %v; want %s and %s, without %s", foundA1, first, runID, otherID)
+	}
+
+	adminReq := httptest.NewRequest(http.MethodGet, "/-/batches", nil)
+	adminReq.Header.Set("Authorization", "Bearer "+cfg.Admin.Token)
+	adminW := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(adminW, adminReq)
+	if adminW.Code != http.StatusOK {
+		t.Fatalf("GET /-/batches = %d %s, want 200", adminW.Code, adminW.Body.String())
+	}
+	var adminResp struct {
+		Batches []struct {
+			ID string `json:"batch_id"`
+		} `json:"batches"`
+	}
+	if err := json.Unmarshal(adminW.Body.Bytes(), &adminResp); err != nil {
+		t.Fatalf("decode GET /-/batches: %v", err)
+	}
+	foundAdmin := map[string]bool{}
+	for _, b := range adminResp.Batches {
+		foundAdmin[b.ID] = true
+	}
+	for _, wantID := range []string{first, otherID, runID} {
+		if !foundAdmin[wantID] {
+			t.Errorf("GET /-/batches missing idempotent batch %s (got %v)", wantID, foundAdmin)
+		}
+	}
 }

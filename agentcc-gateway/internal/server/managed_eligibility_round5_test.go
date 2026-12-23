@@ -148,6 +148,44 @@ func TestManagedEligibilityInternalListenerCapsAndAuthOff(t *testing.T) {
 	}
 }
 
+// With admin routes on their own listener, the internal listener still answers
+// the trusted service's eligibility query, and no other caller finds the route
+// outside the admin listener.
+func TestManagedEligibilityInternalListenerWithDedicatedAdminListener(t *testing.T) {
+	g, _ := identGateway(t, func(cfg *config.Config) { cfg.Admin.ListenAddr = "127.0.0.1:0" })
+	org := managedOptIn()
+	org.ManagedModels.DenyModels = []string{"vendor/denied"}
+	if err := g.tenants.Set("org-named", org); err != nil {
+		t.Fatal(err)
+	}
+	installEligibilityModels(g)
+	const path = "/-/orgs/org-named/managed/eligibility"
+
+	w := eligibilityServiceRequest(g.srv.internalServer.Handler, http.MethodPost, path, "org-named", identTestBearer)
+	if w.Code != http.StatusOK {
+		t.Fatalf("service query on the internal listener: %d %s, want 200", w.Code, w.Body)
+	}
+	var doc managedEligibilityResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(doc.Eligible, []string{"vendor/allowed"}) || doc.Refused["vendor/denied"] != "managed_model_not_allowed" {
+		t.Fatalf("service query answered %+v, want vendor/allowed eligible and vendor/denied refused", doc)
+	}
+
+	for name, handler := range map[string]http.Handler{
+		"public": g.srv.httpServer.Handler, "internal": g.srv.internalServer.Handler,
+	} {
+		w := eligibilityServiceRequest(handler, http.MethodPost, path, "org-named", adminToken)
+		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"code":"not_found"`) {
+			t.Errorf("admin token on the %s listener: %d %s, want 404 not_found", name, w.Code, w.Body)
+		}
+	}
+	if w := eligibilityServiceRequest(g.srv.AdminHandler(), http.MethodPost, path, "org-named", adminToken); w.Code != http.StatusOK {
+		t.Errorf("admin token on the admin listener: %d %s, want 200", w.Code, w.Body)
+	}
+}
+
 func TestManagedEligibilityCapExemptionIsExactAndAuthenticated(t *testing.T) {
 	g, _ := identGateway(t, nil)
 	org := eligibilityCapsOrg(t, `{"budgets":{"enabled":true,"admission_caps_enabled":true,"fail_mode":"closed","no_max_tokens":"clamp","policy_revision":1,"key_ids":{"internal-service":{"limit":0,"period":"daily","hard":true,"action":"block"}}}}`)

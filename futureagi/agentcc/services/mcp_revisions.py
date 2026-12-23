@@ -77,6 +77,9 @@ _ORG_CONFIG_COPY_FIELDS = (
     "audit",
     "model_database",
     "model_map",
+    "managed_models",
+    "tools",
+    "identity",
 )
 
 

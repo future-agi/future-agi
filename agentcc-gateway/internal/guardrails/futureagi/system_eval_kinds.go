@@ -187,9 +187,4 @@ var systemEvalKinds = map[string]systemEval{
 	"231": {"payment_agent_policy", guardrails.JudgesSays},
 	"232": {"payment_policy_adherence", guardrails.JudgesSays},
 	"233": {"trajectory_quality", guardrails.JudgesSays},
-	"290": {"scenario_pass_rate", guardrails.JudgesSays},
-	"291": {"persona_robustness", guardrails.JudgesSays},
-	"292": {"edge_case_recovery_rate", guardrails.JudgesSays},
-	"293": {"turns_to_completion", guardrails.JudgesSays},
-	"295": {"escalation_rate_under_stress", guardrails.JudgesSays},
 }

@@ -578,6 +578,28 @@ def test_detail_shows_the_previous_secret_last_use_from_request_logs(auth_client
 
 
 @pytest.mark.django_db
+def test_detail_reports_unknown_previous_secret_usage_when_log_storage_off(
+    auth_client, user
+):
+    from agentcc.models import AgentccOrgConfig
+
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        privacy={"gateway_log_storage_mode": "off"},
+    )
+    key = _make_key(user.organization)
+    with patch.object(auth_bridge, "get_gateway_client", return_value=_gateway()):
+        auth_client.post(f"{API_KEYS_URL}{key.id}/rotate-secret/")
+
+    detail = auth_client.get(f"{API_KEYS_URL}{key.id}/").json()["result"]
+    assert detail["previous_secret_active"] is True
+    assert detail["previous_secret_request_count"] is None
+    assert detail["previous_secret_last_used_at"] is None
+
+
+@pytest.mark.django_db
 @patch("agentcc.views.api_key.auth_bridge")
 def test_a_viewer_cannot_rotate_or_end_a_grace_period(
     mock_bridge, organization, workspace

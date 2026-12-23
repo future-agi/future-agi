@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from django.conf import settings
 
+from agentcc.services import gateway_client
 from agentcc.services.gateway_client import (
     GatewayClient,
     resolve_gateway_internal_url,
@@ -41,6 +42,8 @@ class GatewayAdminClient:
         admin_token: str | None = None,
     ) -> None:
         self.base_url = _resolve_base_url(base_url)
+        # None keeps admin calls on the base URL above.
+        self.admin_base_url = base_url or gateway_client.AGENTCC_ADMIN_URL or None
         self.admin_token = _resolve_admin_token(admin_token)
 
     def request(
@@ -51,7 +54,9 @@ class GatewayAdminClient:
         json: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        client = GatewayClient(self.base_url, self.admin_token)
+        client = GatewayClient(
+            self.base_url, self.admin_token, admin_base_url=self.admin_base_url
+        )
         result = client._request(method, path, params=params, json_body=json)
         return result if isinstance(result, dict) else {}
 

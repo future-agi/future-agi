@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+import copy
+from unittest.mock import MagicMock, patch
 
 import pytest
 from rest_framework import status
@@ -10,11 +11,18 @@ from rest_framework import status
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.contracts import GatewayConfigPatchRequestSerializer
+from agentcc.services import (
+    config_push,
+    connector_virtual_bundles,
+    managed_tool_usage,
+    mcp_revisions,
+)
 from agentcc.services.config_push import (
     OrgConfigRejected,
     _build_payload,
     validate_org_config,
 )
+from agentcc.views import connector_catalog
 from tfc.utils.serializer_fields import JsonValueField
 
 UPDATE_CONFIG = "/agentcc/gateways/default/update-config/"
@@ -251,3 +259,116 @@ class TestManagedModelsUpdateConfig:
         )
         assert active.pk == before.pk
         mock_push.assert_not_called()
+
+
+@pytest.fixture
+def gateway():
+    """The gateway client every push goes through, recording each push."""
+    client = MagicMock()
+    with patch.object(config_push, "get_gateway_client", return_value=client):
+        yield client
+
+
+def _active_config(org):
+    return AgentccOrgConfig.no_workspace_objects.get(
+        organization=org, is_active=True, deleted=False
+    )
+
+
+def _sync_routing_policies(org, user, client):
+    response = client.post("/agentcc/routing-policies/sync/", {}, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def _connect_server(org, user, client):
+    connector_catalog._persist_org_mcp_server(
+        org,
+        server_id="linear",
+        server_entry={"url": "https://mcp.linear.app/mcp"},
+        actor=user,
+        change_description="Add connector linear",
+    )
+
+
+def _remove_server(org, user, client):
+    connector_catalog._remove_org_mcp_servers(
+        org, canonical_app_id="github", raw_app_id="github", actor=user
+    )
+
+
+def _save_bundle(org, user, client):
+    connector_virtual_bundles.save_virtual_bundle(
+        org, slug="ops-bundle", connectors=["github"], actor=user
+    )
+
+
+def _edit_mcp(org, user, client):
+    def updater(config):
+        config.mcp = {**config.mcp, "pinning": {"mode": "quarantine"}}
+
+    mcp_revisions.write_config_version_with(
+        org, updater, description="Pin tools", user=user
+    )
+
+
+KEPT_SECTIONS = {
+    "managed_models": {"enabled": True, "deny_models": ["example-model"]},
+    "tools": {"policy": {"zdr_required": True}},
+    "identity": {"require_human_sponsor": True},
+}
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestUnrelatedSavesKeepTheSections:
+    @pytest.mark.parametrize(
+        "save",
+        [
+            _sync_routing_policies,
+            _connect_server,
+            _remove_server,
+            _save_bundle,
+            _edit_mcp,
+        ],
+    )
+    def test_the_new_version_and_its_push_keep_the_sections(
+        self, save, organization, user, auth_client, gateway
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": {"github": {"url": "https://api.github.com/mcp"}},
+            },
+            **copy.deepcopy(KEPT_SECTIONS),
+        )
+
+        save(organization, user, auth_client)
+
+        active = _active_config(organization)
+        assert active.version == 2
+        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == KEPT_SECTIONS
+        sent = gateway.set_org_config.call_args_list[-1].args[1]
+        assert sent["managed_models"] == KEPT_SECTIONS["managed_models"]
+
+    def test_the_managed_tools_switch_keeps_the_sections(
+        self, organization, user, workspace
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            **copy.deepcopy(KEPT_SECTIONS),
+        )
+
+        managed_tool_usage.apply_settings_change(
+            organization, workspace, {"enabled": False}, user
+        )
+
+        active = _active_config(organization)
+        assert active.version == 2
+        assert {name: getattr(active, name) for name in KEPT_SECTIONS} == KEPT_SECTIONS
+        settings = managed_tool_usage.settings_for(organization, workspace)
+        assert settings["org_enabled"] is False

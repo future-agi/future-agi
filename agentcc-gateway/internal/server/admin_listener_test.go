@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,5 +194,72 @@ func TestEmptyAdminListenAddrKeepsAdminRoutesOnPublicPort(t *testing.T) {
 	code, body := doAdminTestRequest(t, http.MethodGet, publicURL+"/-/config", srv.cfg.Admin.Token)
 	if code != http.StatusOK {
 		t.Fatalf("public GET /-/config with empty admin.listen_addr = %d (body=%s), want 200", code, string(body))
+	}
+}
+
+func TestDedicatedAdminListenerServesRouteStubAdminRoutes(t *testing.T) {
+	srv, publicURL, adminURL := startGatewayWithAdminListener(t, "127.0.0.1:0")
+
+	// Managed stub routes register on adminRouter and return managed_models_disabled
+	// (not not_found) with a valid admin token, and 401 without one.
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/-/orgs/org-1/credits"},
+		{http.MethodGet, "/-/catalog"},
+		{http.MethodDelete, "/-/orgs/org-1/credits/pause"},
+	} {
+		code, body := doAdminTestRequest(t, tc.method, adminURL+tc.path, srv.cfg.Admin.Token)
+		if code != http.StatusNotFound || !strings.Contains(string(body), `"code":"managed_models_disabled"`) {
+			t.Errorf("admin %s %s = %d (body=%s), want 404 managed_models_disabled", tc.method, tc.path, code, string(body))
+		}
+
+		unauthCode, _ := doAdminTestRequest(t, tc.method, adminURL+tc.path, "")
+		if unauthCode != http.StatusUnauthorized {
+			t.Errorf("admin %s %s without token = %d, want 401", tc.method, tc.path, unauthCode)
+		}
+
+		pubCode, pubBody := doAdminTestRequest(t, tc.method, publicURL+tc.path, srv.cfg.Admin.Token)
+		if pubCode != http.StatusNotFound || !strings.Contains(string(pubBody), `"code":"not_found"`) {
+			t.Errorf("public %s %s = %d (body=%s), want 404 not_found", tc.method, tc.path, pubCode, string(pubBody))
+		}
+	}
+
+	// Non-managed admin stub routes are served on adminRouter and absent from publicURL.
+	for _, tc := range []struct {
+		method     string
+		path       string
+		wantStatus int
+	}{
+		{http.MethodGet, "/-/capabilities", http.StatusOK},
+		{http.MethodGet, "/-/orgs/org-1/catalog/access", http.StatusOK},
+		{http.MethodGet, "/-/orgs/org-1/caps/daily", http.StatusBadRequest},
+		{http.MethodPost, "/-/orgs/org-1/alerting/channels/test", http.StatusBadRequest},
+	} {
+		code, body := doAdminTestRequest(t, tc.method, adminURL+tc.path, srv.cfg.Admin.Token)
+		if code != tc.wantStatus {
+			t.Errorf("admin %s %s = %d (body=%s), want %d", tc.method, tc.path, code, string(body), tc.wantStatus)
+		}
+		if strings.Contains(string(body), `"code":"not_found"`) {
+			t.Errorf("admin %s %s returned not_found: %s", tc.method, tc.path, string(body))
+		}
+
+		pubCode, pubBody := doAdminTestRequest(t, tc.method, publicURL+tc.path, srv.cfg.Admin.Token)
+		if pubCode != http.StatusNotFound || !strings.Contains(string(pubBody), `"code":"not_found"`) {
+			t.Errorf("public %s %s = %d (body=%s), want 404 not_found", tc.method, tc.path, pubCode, string(pubBody))
+		}
+	}
+
+	// Data-plane routes from mixed stubs stay on publicURL and are not mounted on adminURL.
+	for _, path := range []string{"/v1/capabilities", "/v1/models"} {
+		pubCode, pubBody := doAdminTestRequest(t, http.MethodGet, publicURL+path, "")
+		if pubCode != http.StatusOK {
+			t.Errorf("public GET %s = %d (body=%s), want 200", path, pubCode, string(pubBody))
+		}
+		adminCode, adminBody := doAdminTestRequest(t, http.MethodGet, adminURL+path, srv.cfg.Admin.Token)
+		if adminCode != http.StatusNotFound || !strings.Contains(string(adminBody), `"code":"not_found"`) {
+			t.Errorf("admin GET %s = %d (body=%s), want 404 not_found", path, adminCode, string(adminBody))
+		}
 	}
 }

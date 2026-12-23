@@ -996,8 +996,21 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	// Per-concern routes, each in its own routes_<concern>.go file.
+	// When a dedicated admin listener is configured, /-/ admin routes from
+	// stubs register on adminRouter so they are served on admin.listen_addr
+	// and never exposed on the public data-plane listener.
+	if adminRouter != router {
+		router.adminTarget = adminRouter
+	}
 	for _, rs := range routeStubs {
 		rs.register(s, router)
+	}
+	router.adminTarget = nil
+	// The internal service listener serves the main router, and managed
+	// eligibility is the one /-/ route its credential may call, so that route
+	// stays here too, for that credential only.
+	if adminRouter != router && cfg.Security.InternalListenAddr != "" {
+		router.Handle("POST", "/-/orgs/{org_id}/managed/eligibility", s.handleInternalManagedEligibility)
 	}
 	if s.mcp != nil {
 		s.mcp.SetSearchEmbeddingRoute(&mcpSearchEmbeddingRoute{handlers: handlers, admit: searchAdmission(redisClient)})
@@ -1299,6 +1312,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.configureInternalListener(handler)
 	if adminAddr != "" {
 		var adminHandler http.Handler = adminRouter
+		adminHandler = s.trustedAccountPoolAdminMiddleware(adminHandler)
 		adminHandler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(adminHandler)
 		adminHandler = middleware.RequestID(adminHandler)
 		adminHandler = middleware.Recovery(adminHandler)
