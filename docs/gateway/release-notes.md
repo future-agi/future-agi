@@ -142,6 +142,35 @@ Proof: `TestStoreSetKeepsTheLastSavedOrActivatedConfig`,
 **Who notices:** an admin who activates an older config version. **What to
 do:** nothing.
 
+### A gateway loads the org configs in pages, and is ready after the first load
+
+- The gateway asks the control plane for 100 organizations at a time. Before,
+  one answer held all of them: with about 1,000 organizations it took longer
+  than the gateway waits, and above 10 MiB the gateway could not read it. Until
+  a load succeeded, the gateway refused every organization's key.
+- The pages are applied together. If one fails, the last good configs stay and
+  the gateway tries again.
+- `/readyz` answers 503 until the first load is applied. The reason it gives is
+  `waiting for the first org config load from the control plane`. An
+  organization whose config cannot be built does not hold it back. A new
+  install whose database has no tables yet still reports ready, and so does a
+  gateway without a control plane.
+- Each load logs its number of organizations and pages, its size and its time.
+  A load above 100 MiB logs one warning.
+- The key sync no longer waits for the org configs: a long load does not delay
+  the refusal of a revoked key.
+
+Proof: `internal/tenant` `TestOrgSync_*`,
+`TestPeriodicSync_ALongOrgLoadDoesNotDelayTheKeySync`, `internal/server`
+`TestReadyz_WaitsForTheFirstOrgConfigLoad`, `cmd/agentcc`
+`TestReadiness_WaitsForTheOrgConfigsOfManyOrgs`.
+
+**Who notices:** whoever runs a gateway with a control plane: a gateway that
+starts can report ready later, by the time its organizations take to load, and
+stays not ready while the control plane cannot answer
+`/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
+backend can be updated in either order; the pages need both.
+
 ### Settings that cannot work are refused when you save them
 
 - A cache lifetime must be a number of seconds or one number with a unit
@@ -160,7 +189,7 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
 
-### Provider lock and data policy: they hold on every endpoint with the shared provider lookup
+### Provider lock and data policy: they hold on every endpoint that calls a provider
 
 An organization's `routing.provider_lock` and `routing.data_policy` applied
 to chat completions and Messages only. They now also apply to:
@@ -172,6 +201,20 @@ to chat completions and Messages only. They now also apply to:
   provider of a model fallback on completions and the Gemini routes.
 - The failover of a scheduled chat job. Such a job can now fail when the
   rules allow none of the providers left to try.
+- Assistants, threads and vector stores, a list and a read too, because
+  OpenAI keeps these objects. A delete, and the cancel of a run, still pass.
+- A chat call with a provider key in the header. The platform makes these for
+  an organization, for example in an evaluation.
+- `/v1/decisions` and `/v1/systemone`. A call with an internal key is held to
+  the rules of the organization of that key.
+- The speech WebSocket routes of Deepgram and Cartesia. The refusal comes
+  before the WebSocket opens, as JSON. When the organization has more than
+  one provider for the vendor, the next allowed one serves the session.
+- Video jobs, when they are submitted.
+- The copy of a chat request that a mirror sends. A refused copy is skipped
+  and logged at debug level with reason `org_policy`. The request itself does not change.
+- An asynchronous chat job in the shared store, again when it runs. When the
+  rules changed after the submit, the job fails with the 403.
 
 A call that the rules refuse gets chat's answer: 403 `model_not_permitted`,
 with the rule in `metadata.reason`. The Gemini routes give it in Google's
@@ -207,13 +250,41 @@ may use no target, the answer is the key's 403 in any order of the targets.
   refuse it, the call gets the 403, also when another provider of the
   organization lists the model. For an organization key, routing picks the
   first provider by name.
-- Not covered yet: assistants, threads, vector stores, videos, the speech
-  WebSocket routes, `/v1/decisions`, `/v1/systemone`, and the copy of a chat
-  request that a request mirror sends. An asynchronous chat job is checked
-  when it is submitted, and not again when it runs.
+- A video job keeps the provider it was accepted for. A rule that is set
+  later does not stop it. Its status, cancel and delete keep working. A
+  repeat of the submit is refused.
+- An organization whose rules refuse `openai` can no longer list or read the
+  assistants, threads and vector stores it has there through the gateway. It
+  can still delete them by id and cancel a run. The limits of the key hold on
+  these calls as before.
+- `zdr`, `data_collection` and `allowed_regions` read the settings of the
+  organization's own provider with that name. An organization that has one of
+  these rules and no settings for the provider now gets the 403 where another
+  credential pays: a video submit, a speech session on the platform's
+  credential, and a chat call or a decision with a provider key in the header.
+  An entry counts only when it is enabled and has its own key.
+- A call with a provider key in the header is judged on the gateway's own name
+  of the provider: `gemini` for Google AI Studio, `together` for Together AI and
+  `fireworks` for Fireworks AI. Use these names in the lock. Two names of one
+  vendor, such as `kimi` and `moonshot`, are two providers for the lock.
+- `GET /v1/responses/{id}` still asks the provider for the state of a
+  background response that it accepted before a rule was set.
+- A speech session that is open when a rule is set continues until it ends.
+- `block_preview_in_envs` holds on chat, embeddings and rerank only, and on the
+  copies that a mirror sends.
 
 Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestOrgRulesHoldOnToolSearchEmbeddings`,
+`TestKeyRefusalComesBeforeTheOrgRules`,
+`TestCallerCannotNameARemovingOperation`,
+`TestSpeechSessionUsesAProviderTheOrgRulesAllow`,
+`TestPlatformSpeechSessionIsHeldToTheOrgRules`,
+`TestInternalDecisionIsHeldToTheRulesOfItsKeysOrg`,
+`TestVideoJobKeepsTheProviderItWasAcceptedFor`,
+`TestMirrorCopyIsHeldToTheOrgRules`,
+`TestMirrorCopyToAPreviewModelIsHeldToItsEnvironment`,
+`TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns`,
+`TestBatchLinesAreHeldToTheOrgRules`,
 `TestFailoverTargetsAreHeldToTheOrgRules`,
 `TestResolutionFallbackIsHeldToTheOrgRules`,
 `TestScheduledFailoverIsHeldToTheOrgRules`,
@@ -225,14 +296,20 @@ Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestOrgRulesNeverMoveACallToCredits`.
 
 **Who notices:** an organization with a provider lock or a data policy that
-calls these endpoints, or runs scheduled jobs with failover. A key with its
+calls these endpoints, or runs scheduled jobs with failover. Its evaluations
+and other runs of the platform are held to the rules too. A key with its
 own provider list, in chat over the organization's own providers with a
 strategy or failover, gets fewer 503 answers. **What to do:** before the
 upgrade, check that the lock allows each provider these calls use.
 Remove a model from the providers that the lock denies, so that routing picks
-an allowed one.
+an allowed one. Before a rule refuses `openai`, note the ids of the
+assistants, threads and vector stores you have there: you need them to delete
+these later.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
-`zdr_attested`. For `allowed_regions`, set its `data_region`.
+`zdr_attested`. For `allowed_regions`, set its `data_region`. Evaluations need
+this too: save the provider, enabled and with its key, in the gateway under
+the gateway's name for it, also when its key is already in Settings > AI
+Providers.
 
 ### Alerts are sent in the background
 
@@ -315,6 +392,21 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
+### Analytics and log pages: a query ends after 60 seconds
+
+Each database query of the gateway's Analytics, Logs and Sessions pages, and of
+MCP analytics, now ends after 60 seconds. Before, a query without an end kept
+running after the user had left the page. The answer is a 400 with the code
+`query_timeout`: "This took too long. Choose a shorter time range." The details
+of one request, exports, log ingestion and the gateway's own sync have no such
+limit.
+
+**Who notices:** a self-hosted install whose pages need more than 60 seconds for
+one query. **What to do:** choose a shorter time range, or set
+`AGENTCC_READ_QUERY_TIMEOUT_SECONDS` on the backend. `0` switches the limit off.
+
+Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
+
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,
@@ -376,6 +468,31 @@ output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
 
+### A budget switched on in the middle of a period counts the earlier spend on large installs
+
+- When an organization's config changes, the gateway reads the spend of that
+  organization only. It read the summary of every organization, and on a large
+  install this took longer than its 5 seconds, so the budget did not count
+  what was spent before.
+- A slow answer is used, and a read that fails is tried again, with longer
+  waits, while the organization has a budget. Until one succeeds, calls are
+  not refused for spend that the gateway did not record itself. A control
+  plane that is older than this release is asked only once per change.
+- Without Redis, a budget that is changed to a longer period also counts the
+  earlier spend of that period.
+- Budgets for teams and tags still start from zero, and so does a key budget
+  that names the key by its ID or prefix instead of its name.
+
+Proof: `TestOrgReseedAsksForTheChangedOrgOnly`, `TestOrgReseedUsesASlowAnswer`,
+`TestOrgReseedRetriesOnlyThePeriodThatFailed`,
+`TestOrgReseedRetriesSlowlyAndLogsAFailureOnce`,
+`TestReseedOrg_LongerPeriodCountsItsEarlierSpend`,
+`TestOrgReseedFallsBackOnceForAControlPlaneWithoutOrgID`.
+
+**Who notices:** an organization that sets a budget below what it already spent
+this period: its calls are now refused once the spend is read, normally within
+seconds. **What to do:** nothing.
+
 ### Model Hub provider and BYOK keys are encrypted at rest by default
 
 New and edited Model Hub provider keys, BYOK JSON credentials, dataset secrets
@@ -411,6 +528,100 @@ waiting does not help until the period resets or the limit is raised; the
 that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
+
+### An organization's budget holds what each call in flight can cost
+
+Versions v1.68.0 and v1.68.1 are affected, and no version before them: one
+call in flight could hold an organization's whole limit, so other calls were
+refused with a budget error although little was spent, most often right after
+a start or at a new budget period.
+
+- Every call counts against a blocking budget while it runs, at an estimate
+  of its cost, on every replica that shares Redis. The estimate uses the
+  price the call is recorded at: the organization's own, else the
+  catalogue's, else that of the second price list.
+- Messages, Responses, Gemini and text completions are now estimated like
+  chat. Before, each of them held the cost of the largest call so far, or the
+  whole limit, so parallel calls were refused with money left.
+- The estimate counts the request's output limit up to 4,096 tokens
+  (`managed.reserve_default_output_tokens`). Chat counted all of it before.
+- A call whose cost only its answer tells holds `budgets.default_hold_usd`, a
+  new setting of config.yaml, $0.10 by default: a transcription, a
+  translation, OCR, a body the gateway cannot read, and a text call to
+  OpenRouter, Perplexity or xAI for a model that has no price here. The last
+  one applies when the provider's type or name is `openrouter`, `perplexity`
+  or `xai`, the gateway calls the vendor's own address, and
+  `ignore_provider_cost` is not set.
+- With no room left beside the calls in flight, a call answers 429
+  `budget_throttled` with `Retry-After: 1`. The budget is not spent. A call
+  that runs alone is accepted while there is money left.
+- Any other call to a model with no price holds nothing, also when the
+  provider's answer states a cost, and also an embedding or image call to
+  OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
+  with none, the call adds $0 and is marked `unpriced`. Before, it was charged
+  up to the whole limit. A price of 0 is a price.
+- When a call had a price before it was sent and its answer is recorded with no
+  cost, the budget counts the estimate of the attempt that answered, and the
+  call is marked `unpriced`. An example is a text call to
+  `gemini-3.1-pro-preview` on Vertex. Before, it was charged what it held. The
+  default hold is never charged.
+- A chat model that is listed with a price for an image it makes, such as that
+  one, holds the price of its tokens.
+- Before a fallback or failover target is called, the hold is raised to what
+  that call can cost. With no room for it the target is skipped, with the
+  reason `skipped_budget` in the request log, and the caller gets the error of
+  the provider before it. When no provider was called, the caller gets 429
+  `budget_throttled`.
+- Levels with only per-model limits are enforced for parallel calls.
+- `budgets.admission_estimate` (strict mode, off by default) can now be saved.
+  It checks Messages, Responses, Gemini and text completions like chat, counts
+  the full output limit, and refuses a call it cannot price with 400
+  `budget_unenforceable`.
+
+Spend can pass a hard limit by one call that runs alone, plus, for each
+parallel call, what it costs above its hold: the error of the token estimate,
+output above 4,096 tokens, or a cost above the default hold. Without Redis
+this is so on each replica.
+
+The hold prices the whole prompt at the normal input rate. A call that writes
+to the provider's prompt cache costs more than that, so it can pass the limit
+by the difference: for Claude, a quarter of the input price, or the full input
+price for the one-hour cache. The real cost is booked when the call ends.
+
+Content that the request only names counts almost nothing in the hold: an
+earlier response, a conversation, a file id, a video link. The gateway cannot
+read its size before the call. A call that runs over the end of a period is
+held in the period it started in; other replicas do not count it in the new
+one. Other replicas count a live speech session for its first 40 seconds only.
+
+A Responses call with `background: true` on the organization's own provider
+key is recorded without a cost, so a budget does not count it.
+
+An estimate that is counted because the answer has no cost includes the
+request's output limit up to 4,096 tokens, so a short answer is counted too
+high, and a longer one too low. In strict mode it includes the full limit.
+
+When a provider other than OpenRouter, Perplexity or xAI states the cost of a
+model that has no price here, the call holds nothing, so calls at the same time
+can pass the limit by their cost. An organization that wants a hold sets its
+own price for the model.
+
+Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
+`TestUnpricedCallHoldsAndBooksNothing`, `TestUnpricedAnswer*`;
+`internal/plugins/cost` `TestAdmissionPrice*`; `cmd/agentcc`
+`TestABurstStopsAtTheLimit`, `TestAListedModelRecordedWithNoCostClosesTheBudget`,
+`TestParallelCallsWithAHighOutputLimitAreAdmitted`,
+`TestStrictAdmissionCountsTheWholeOutputLimit`,
+`TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`
+`TestModelFallbackWaitsForBudgetRoom`,
+`TestResponsesFailoverWaitsForBudgetRoom`,
+`TestNoBudgetRoomForAnyTargetIsTheAnswer`.
+
+**Who notices:** an organization with a hard budget: parallel calls stop near
+the limit and not before it, and calls to a model with no price no longer
+spend the budget. **What to do:** retry `budget_throttled` after its
+`Retry-After`. Set a price for each model that must count. To keep chat at its
+full output limit, turn on `budgets.admission_estimate`.
 
 ### Guardrail checks fail closed by default
 
