@@ -141,6 +141,8 @@ class OrgMoverSerializer(serializers.Serializer):
     to = serializers.FloatField()
     delta = serializers.FloatField()
     improved = serializers.BooleanField()
+    # Whether the change can be told from the usual ups and downs. Additive.
+    significant = serializers.BooleanField(required=False)
     # The measure per day over the 14 days ending at the window's end.
     sparkline = serializers.ListField(
         child=serializers.FloatField(allow_null=True), allow_empty=True

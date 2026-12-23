@@ -595,9 +595,10 @@ describe("Trends", () => {
     ).toBeNull();
     expect(screen.getByText("+1 more · steady")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    // Steady is no change: its 3% takes a sign, not an arrow.
     expect(
       screen.getByRole("button", {
-        name: "Other: 6,216 this week, ↓ 3%, Steady",
+        name: "Other: 6,216 this week, −3%, Steady",
       }),
     ).toBeVisible();
     expect(

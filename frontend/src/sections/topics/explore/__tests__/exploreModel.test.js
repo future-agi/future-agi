@@ -11,6 +11,7 @@ import {
   exploreData,
   highlights,
   metric,
+  signedChange,
   splitGroups,
   stepText,
   waterfall,
@@ -168,6 +169,11 @@ describe("change and amount formats", () => {
     expect(deltaText(0.078, "pct")).toBe("↑ 8 pp");
     expect(deltaText(-0.31, "pct")).toBe("↓ 31 pp");
     expect(deltaText(-0.001, "pct")).toBe("↓ <1 pp");
+  });
+
+  it("writes a change nobody can vouch for with a sign, not an arrow", () => {
+    expect(signedChange(deltaText(-0.02, "pct"))).toBe("−2 pp");
+    expect(signedChange(deltaText(0.0062, "usd"))).toBe("+$0.0062");
   });
 
   it("prints money and score changes to two significant figures", () => {

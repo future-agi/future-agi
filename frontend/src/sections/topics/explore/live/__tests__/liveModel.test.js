@@ -466,6 +466,17 @@ describe("live Topics", () => {
     expect(row).toBe('"Fix CI",10,50,60,70,-10,6,1,1,2');
   });
 
+  it("calls no change strong that the server can't tell from noise", () => {
+    const up = { value: 0.71, previous: 0.5, delta: 0.21 };
+    expect(strongChange({ ...up, significant: true }, "pct")).toBe(true);
+    expect(strongChange({ ...up, significant: false }, "pct")).toBe(false);
+    // A saved report's change carries no verdict: by its size, as before.
+    expect(strongChange(up, "pct")).toBe(true);
+    const measure = { unit: "pct", higher_is_better: false };
+    expect(worsened({ ...up, significant: false }, measure)).toBe(false);
+    expect(worsened({ ...up, significant: true }, measure)).toBe(true);
+  });
+
   it("opens scoped live actions without serializing customer filters", () => {
     const url = liveTopicPath(
       { ...scope, basic: true },

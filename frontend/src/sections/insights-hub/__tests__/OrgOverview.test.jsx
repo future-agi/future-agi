@@ -235,7 +235,7 @@ describe("All projects", () => {
     });
     expect(within(row).getByText("support-agent")).toBeVisible();
     expect(within(row).getByText("Chat")).toBeVisible();
-    expect(within(row).getByText("▼ 5 pts")).toBeVisible();
+    expect(within(row).getByText("−5 pts")).toBeVisible();
     // The regression's own drop beside what is worth a look.
     expect(within(row).getByText("▼ 31 pts")).toBeVisible();
     const voice = screen.getByRole("row", {
@@ -601,6 +601,30 @@ describe("All projects", () => {
     });
   });
 
+  // Ranked by size, a mover can still be noise: no arrow, no red.
+  it("draws a mover that can't be told from noise without an arrow or a colour", () => {
+    const [found] = DATA.movers;
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={{ ...DATA, movers: [{ ...found, significant: false }] }}
+            range={RANGE}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    expect(mover).toHaveTextContent("−7 pts");
+    expect(mover).not.toHaveTextContent(/[▲▼]/);
+    expect(mover.querySelector("polyline")).toHaveAttribute(
+      "stroke",
+      theme.palette.status.neutral.solid,
+    );
+  });
+
   it("opens a topic live even without the page's window", () => {
     setup(null);
     fireEvent.click(
@@ -626,6 +650,8 @@ describe("orgOverviewModel", () => {
     expect(measureText(null)).toBe("–");
     expect(pointsText(0.01)).toBe("▲ 1 pt");
     expect(pointsText(-0.12)).toBe("▼ 12 pts");
+    expect(pointsText(-0.12, false)).toBe("−12 pts");
+    expect(pointsText(0.01, false)).toBe("+1 pt");
   });
   it("draws an outcome mix as one bar's topic", () => {
     expect(outcomeTopic("A", mix(3, 1))).toMatchObject({ sessions: 4 });

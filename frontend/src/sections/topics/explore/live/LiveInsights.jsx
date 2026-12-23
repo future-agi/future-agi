@@ -56,6 +56,7 @@ import {
   anchorText,
   compactUsd,
   shortDay,
+  signedChange,
   stepText,
   waterfall,
 } from "../exploreModel";
@@ -885,9 +886,12 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
   const daily = Array.isArray(item.daily) ? item.daily : [];
   const peak = Math.max(1, ...daily);
   const change = item.is_new ? null : item.pct_change;
-  const badge = Number.isFinite(change)
+  const amount = Number.isFinite(change)
     ? `${change < 0 ? "↓" : "↑"} ${Math.round(Math.abs(change) * 100) || "<1"}%`
     : null;
+  // An arrow only where the change is one: a steady topic's takes a sign.
+  const moving = ["grow", "fade"].includes(item.kind);
+  const badge = amount && !moving ? signedChange(amount) : amount;
   const kind = KIND_WORDS[item.kind];
   const bar = (n, j, color) => (
     <Box
@@ -962,7 +966,9 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
           {formatCount(item.this_week)}
         </Typography>
         {badge && (
-          <Pill tone={short && change > 0 ? "bad" : "neutral"}>{badge}</Pill>
+          <Pill tone={short && moving && change > 0 ? "bad" : "neutral"}>
+            {badge}
+          </Pill>
         )}
       </Stack>
     </ButtonBase>

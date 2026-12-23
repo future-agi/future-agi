@@ -1537,6 +1537,8 @@ def _mover_candidates(live: list[tuple]) -> list[dict]:
                     "to": float(value),
                     "delta": delta,
                     "improved": delta > 0,
+                    # Ranked whether or not it is; coloured only when it is.
+                    "significant": bool(measure.get("significant")),
                     "sparkline": [],
                 }
             )

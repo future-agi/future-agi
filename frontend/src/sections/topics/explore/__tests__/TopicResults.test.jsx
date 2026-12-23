@@ -302,6 +302,22 @@ describe("live topics table", () => {
     expect(none).toHaveTextContent("72%");
   });
 
+  // A topic 21 points up on a handful of sessions had a green arrow, while
+  // its explanation called it not a real change.
+  it.each(["bars", "table"])(
+    "draws no arrow or colour on a change the server can't tell from noise (%s)",
+    (view) => {
+      const small = row("write", "Write new content", 12, 0.71, 0.5);
+      small.measure.significant = false;
+      const real = row("refund", "Refund status", 12500, 0.61, 0.92);
+      real.measure.significant = true;
+      renderTable({ source: "live" }, [small, real], view);
+      expect(screen.getAllByText(/[↑↓]/)).toHaveLength(1);
+      expect(screen.getByText("↓ 31")).toBeVisible();
+      if (view === "table") expect(screen.getByText("+21 pp")).toBeVisible();
+    },
+  );
+
   it("names a row by its description and share, and its New chip's day", async () => {
     renderTable({ source: "live" }, [
       row("cancel", "Cancel subscription", 7200, 0.29, 0.29, {

@@ -26,7 +26,12 @@ import OutcomeBar from "../OutcomeBars";
 import TopicRowMenu, { ROW_MENU_CLASS } from "../TopicRowMenu";
 import TopicTrend from "../TopicTrend";
 import { Delta, TopicChip } from "../TopicAttention";
-import { deltaText, metric } from "../exploreModel";
+import {
+  UNPROVEN_CHANGE,
+  deltaText,
+  metric,
+  signedChange,
+} from "../exploreModel";
 import { chipTip, shownChips, strongChange, worsened } from "./liveModel";
 import { silentChipTip } from "../topic/topicPageModel";
 
@@ -85,6 +90,26 @@ function tableSortLabel(label, key, direction) {
   if (key === "name") return `${label} ${direction === "asc" ? "A–Z" : "Z–A"}`;
   return `${label}, ${direction === "asc" ? "lowest" : "highest"} first`;
 }
+
+// A change too small to call out, or one the server can't tell from the usual
+// ups and downs: grey, with a sign for the arrow the others have.
+function QuietChange({ delta, unit, unproven }) {
+  return (
+    <Typography
+      component="span"
+      variant="s1"
+      color="text.secondary"
+      title={unproven ? UNPROVEN_CHANGE : undefined}
+    >
+      {signedChange(deltaText(delta, unit))}
+    </Typography>
+  );
+}
+QuietChange.propTypes = {
+  delta: PropTypes.number.isRequired,
+  unit: PropTypes.string,
+  unproven: PropTypes.bool,
+};
 
 export default function LiveTopicTable({
   model,
@@ -280,13 +305,11 @@ export default function LiveTopicTable({
                       {...whyOf(topic)}
                     />
                   ) : Number.isFinite(delta) && Math.abs(delta) > 1e-8 ? (
-                    <Typography
-                      component="span"
-                      variant="s1"
-                      color="text.secondary"
-                    >
-                      {deltaText(delta, measure.unit)}
-                    </Typography>
+                    <QuietChange
+                      delta={delta}
+                      unit={measure.unit}
+                      unproven={topic.measure.significant === false}
+                    />
                   ) : (topic.chips ?? []).includes("new") &&
                     topic.measure?.previous == null ? (
                     // Nothing before it to compare with.

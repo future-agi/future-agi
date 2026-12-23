@@ -101,11 +101,14 @@ export function measureText(value) {
   return Number(value.toFixed(1)).toLocaleString("en-US");
 }
 
-/** A change in a rate as "▲ 3 pts" or "▼ 12 pts". */
-export function pointsText(delta) {
+/** A change in a rate as "▲ 3 pts" or "▼ 12 pts"; one that can't be told from
+ * the usual ups and downs (`proven` false) with a sign for its arrow
+ * ("+3 pts"). */
+export function pointsText(delta, proven = true) {
   if (!Number.isFinite(delta)) return "";
   const points = Math.round(Math.abs(delta) * 100);
-  return `${delta > 0 ? "▲" : "▼"} ${points} ${points === 1 ? "pt" : "pts"}`;
+  const [up, down] = proven ? ["▲ ", "▼ "] : ["+", "−"];
+  return `${delta > 0 ? up : down}${points} ${points === 1 ? "pt" : "pts"}`;
 }
 
 /** An outcome mix as the topic an outcome bar draws, or null with none. */

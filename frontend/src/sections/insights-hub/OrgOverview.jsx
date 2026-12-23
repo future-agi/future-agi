@@ -57,15 +57,15 @@ function weekTip(row) {
 }
 
 // A change of a point or more; one the data can't tell from noise is drawn
-// muted rather than hidden.
-function DeltaChip({ delta, good, label, muted = false }) {
+// muted and with no arrow rather than hidden.
+function DeltaChip({ delta, good, muted = false }) {
   if (!Number.isFinite(delta) || Math.round(delta * 100) === 0) return null;
   let color = good ? "status.success.solid" : "status.danger.solid";
   if (muted) color = "text.secondary";
   const chip = (
     <Chip
       size="small"
-      label={label ?? pointsText(delta)}
+      label={pointsText(delta, !muted)}
       sx={{ color, bgcolor: "action.hover" }}
     />
   );
@@ -79,9 +79,12 @@ function DeltaChip({ delta, good, label, muted = false }) {
 DeltaChip.propTypes = {
   delta: PropTypes.number,
   good: PropTypes.bool,
-  label: PropTypes.string,
   muted: PropTypes.bool,
 };
+
+// A mover's colour: none for one that can't be told from noise.
+const moverTone = ({ significant, improved }) =>
+  significant === false ? "quiet" : improved ? "good" : "bad";
 
 // The measure a day, as a line in the colour of the change.
 function Spark({ values, tone }) {
@@ -98,10 +101,8 @@ function Spark({ values, tone }) {
     coords.push(`${i * step},${28 - ((v - low) / span) * 24}`);
   });
   const path = coords.join(" ");
-  const color =
-    tone === "good"
-      ? theme.palette.status.success.solid
-      : theme.palette.status.danger.solid;
+  const { success, danger, neutral } = theme.palette.status;
+  const color = { good: success, bad: danger }[tone]?.solid ?? neutral.solid;
   return (
     <Box component="svg" width={120} height={30} aria-hidden="true">
       <polyline points={path} fill="none" stroke={color} strokeWidth={1.5} />
@@ -748,15 +749,12 @@ export default function OrgOverview({
                 >
                   {`${measureText(mover.from)} → ${measureText(mover.to)}`}
                 </Typography>
-                <Spark
-                  values={mover.sparkline ?? []}
-                  tone={mover.improved ? "good" : "bad"}
-                />
+                <Spark values={mover.sparkline ?? []} tone={moverTone(mover)} />
                 <Box sx={{ textAlign: "right" }}>
                   <DeltaChip
                     delta={mover.delta}
                     good={mover.improved}
-                    label={pointsText(mover.delta)}
+                    muted={mover.significant === false}
                   />
                 </Box>
               </ButtonBase>

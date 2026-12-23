@@ -1760,9 +1760,9 @@ describe("a new topic's metric strip", () => {
 
 describe("live topic metric strip", () => {
   // Each chip is written as the design writes a change: points on a rate
-  // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count
-  // ("↑ 6%").
-  it("shows each change as a short chip, coloured only when it matters", () => {
+  // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count.
+  // One the server can't tell from noise takes a sign for its arrow ("+6%").
+  it("draws an arrow and a colour only on the changes that count", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("12,480")).toBeVisible();
@@ -1779,8 +1779,9 @@ describe("live topic metric strip", () => {
     expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
     expect(cost.closest("a")).toBeNull();
     // Sessions and users never take a colour on this lens.
-    const volume = within(strip).getAllByText("↑ 6%");
+    const volume = within(strip).getAllByText("+6%");
     expect(volume).toHaveLength(2);
+    expect(within(strip).getAllByText(/^[↑↓]/)).toHaveLength(2);
     volume.forEach((chip) => {
       expect(chip.closest(".MuiChip-root")).not.toHaveClass(
         "MuiChip-colorError",
@@ -1790,7 +1791,7 @@ describe("live topic metric strip", () => {
       );
     });
     // Escalated moves by its share, in points.
-    const escalated = within(strip).getByText("↑ 1 pp");
+    const escalated = within(strip).getByText("+1 pp");
     expect(escalated.closest(".MuiChip-root")).not.toHaveClass(
       "MuiChip-colorError",
     );
@@ -1829,8 +1830,8 @@ describe("live topic metric strip", () => {
     });
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
-    // "↑ <1 pp", as deltaText writes it, never a "–" that says no change.
-    const small = within(strip).getByText("↑ <1 pp");
+    // "+<1 pp", as deltaText writes it, never a "–" that says no change.
+    const small = within(strip).getByText("+<1 pp");
     expect(small.closest(".MuiChip-root")).not.toHaveClass(
       "MuiChip-colorSuccess",
     );

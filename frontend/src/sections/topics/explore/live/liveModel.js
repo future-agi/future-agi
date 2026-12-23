@@ -736,10 +736,13 @@ export function rankedHighlights(rows, payload, measureId) {
 }
 
 // A change big enough to show as a chip: 5 points or more on a rate, or a
-// tenth or more of the value before on any other measure.
+// tenth or more of the value before on any other measure. One the server
+// can't tell from the usual ups and downs (`significant` false: too few
+// sessions, or too small a move for as many) is never one, however big.
 export function strongChange(reading, unit) {
   const delta = reading?.delta;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return false;
+  if (reading.significant === false) return false;
   if (unit === "pct") return Math.abs(delta) >= 0.05 - 1e-9;
   const previous = reading?.previous;
   if (!Number.isFinite(previous)) return false;

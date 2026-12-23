@@ -62,6 +62,16 @@ export function deltaText(value, unit) {
   return `${value < 0 ? "↓" : "↑"} ${formatted}`;
 }
 
+/**
+ * A change's text with a sign for its arrow ("+2 pp", "−$0.0062"): how one
+ * the server can't tell from the usual ups and downs is written. Arrows and
+ * colours are kept for the ones it can.
+ */
+export const signedChange = (text) =>
+  text.replace(/^↓ /, "−").replace(/^↑ /, "+");
+/** Why such a change carries no arrow, for its tooltip. */
+export const UNPROVEN_CHANGE = "Within the usual ups and downs";
+
 const COMPACT_USD = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumSignificantDigits: 3,
