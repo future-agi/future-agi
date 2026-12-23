@@ -2913,7 +2913,8 @@ def _row_releases(project, lens: str, rows: list[dict], *, end, measure_id) -> N
     uses) over the DAILY_DAYS its daily chart draws, as ``{id, name, at}``,
     or None. The Over time view's cards draw only that release. The rule is
     read for the rows that moved the wrong way most first, as many as
-    ``attribute_many`` reads; a read that fails names no release."""
+    ``attribute_many`` reads; a read that fails names no release, and the list
+    is kept only briefly so (``freshness.mark_missed``)."""
     for row in rows:
         row["release"] = None
     if not rows:
@@ -2949,6 +2950,7 @@ def _row_releases(project, lens: str, rows: list[dict], *, end, measure_id) -> N
         return (0, sign * float(delta))
 
     ordered = [row["id"] for row in sorted(rows, key=worse_first)]
+    missed = f"releases:{project.id}:{lens}:{measure_id}"
     try:
         found = attribute_many(
             project,
@@ -2959,7 +2961,9 @@ def _row_releases(project, lens: str, rows: list[dict], *, end, measure_id) -> N
         )
     except Exception:  # noqa: BLE001 - the cards then draw no release
         logger.warning("topics_overview_release_unread", exc_info=True)
+        freshness.mark_missed(missed)
         return
+    freshness.not_missed(missed)
     for row in rows:
         release = first_attributed(found.get(row["id"]))
         if release is not None:

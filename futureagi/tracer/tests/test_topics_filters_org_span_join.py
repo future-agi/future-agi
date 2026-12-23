@@ -237,6 +237,48 @@ def test_filters_that_go_on_running_out_of_time_are_a_settled_answer(
     assert short_of(BEFORE)
 
 
+@pytest.mark.parametrize("joined", [False, True], ids=["read whole", "in weeks"])
+def test_filters_read_since_they_ran_out_of_time_are_missed_anew(
+    reads, monkeypatch, joined
+):
+    """They run out of time once, are read, and run out of time again some
+    minutes later: a new miss, not one that never ended."""
+    window = SPAN if joined else WEEK
+    if joined:
+        lean_reads(monkeypatch)
+    down = [True]
+    # What reads the ids: the count statement, week by week, or the list.
+    name = "_ch" if joined else "pick_rows"
+    real = getattr(rows_service, name)
+
+    def read(*args, **kwargs):
+        if down[0]:
+            raise TimeoutError
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(rows_service, name, read)
+
+    def short_of() -> bool:
+        with freshness.building() as page:
+            try:
+                real_matching("p1", "sessions", [MODEL], window)
+            except scope.ScopeUnavailable as exc:
+                freshness.note_unread(exc)
+        return bool(page.degraded)
+
+    key = scope._window_key("p1", "sessions", [MODEL], window)
+    missed = f"{freshness.MISSED_PREFIX}:{key}"
+    assert short_of()
+    cache.set(missed, cache.get(missed) - freshness.DEGRADED_CACHE_S - 1, 60)
+    down[0] = False
+    assert not short_of()
+    # Its ids have gone from the cache.
+    for part in (window, WEEK, BEFORE):
+        cache.delete(scope._window_key("p1", "sessions", [MODEL], part))
+    down[0] = True
+    assert short_of()
+
+
 def test_every_unit_of_both_weeks_is_every_unit_of_the_14_days():
     every = scope.joined_unit_ids(
         "p1",

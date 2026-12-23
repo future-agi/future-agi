@@ -959,14 +959,23 @@ def _no_card() -> None:
     return None
 
 
-def _guarded(project, fn: Callable) -> Callable:
+def _missed_as(kind: str, project, filters) -> str:
+    """What a part of the project's row is remembered as when it could not be
+    read (``freshness.mark_missed``): each filter's by itself, as one the
+    database has no time for says nothing of the page without it."""
+    name = f"{kind}:{project.id}"
+    return f"{name}:{_filters_digest([], '', filters)}" if filters else name
+
+
+def _guarded(project, fn: Callable, filters=None) -> Callable:
     """``fn``, answering _UNREAD (logged) when it fails: one project's topics
     never blank the page, which is then kept only briefly, so they are read
-    again soon (``freshness.mark_missed``). Scope errors still answer the
-    request. A query the database had no shared memory for was already read
-    again with parallel workers off where it failed
-    (``pg_memory.parallel_fallback``, which ``overview`` reads under), so a
-    project that still fails is left without numbers at once."""
+    again soon (``freshness.mark_missed``, until the row's topics are read
+    whole, ``_live_row``). Scope errors still answer the request. A query the
+    database had no shared memory for was already read again with parallel
+    workers off where it failed (``pg_memory.parallel_fallback``, which
+    ``overview`` reads under), so a project that still fails is left without
+    numbers at once."""
 
     def run():
         try:
@@ -975,7 +984,7 @@ def _guarded(project, fn: Callable) -> Callable:
             raise
         except Exception:  # noqa: BLE001 - never blanks the page
             logger.exception("topics_org_project_unread", project_id=str(project.id))
-            freshness.mark_missed(f"project:{project.id}")
+            freshness.mark_missed(_missed_as("project", project, filters))
             return _UNREAD
 
     return run
@@ -1068,11 +1077,13 @@ def _topic_reads(
             )
         return _hero(found)
 
-    calls: dict[str, Callable] = {"want": _guarded(project, rows(WANT))}
+    calls: dict[str, Callable] = {"want": _guarded(project, rows(WANT), filters)}
     calls["short"] = (
-        _guarded(project, rows(SHORT)) if _lens_enabled(config, SHORT) else list
+        _guarded(project, rows(SHORT), filters)
+        if _lens_enabled(config, SHORT)
+        else list
     )
-    card_call = _guarded(project, card)
+    card_call = _guarded(project, card, filters)
     if not filters or matching is None or len(matching) > 0:
         calls["card"] = card_call
     return calls, card_call
@@ -1295,6 +1306,8 @@ def _live_row(
         card = card_call()
     if card is _UNREAD:
         return row, extra
+    # All of them were read, not one beside another that always fails.
+    freshness.not_missed(_missed_as("project", project, filters))
     row["new_topics"] = sum(
         1 for topic in [*want, *short] if "new" in (topic.get("chips") or [])
     )
@@ -1599,8 +1612,9 @@ def _sparklines(movers: list[dict], *, window, filters, mods) -> None:
             continue
         except Exception:  # noqa: BLE001 - a mover without its line still shows
             logger.exception("topics_org_sparkline_unread", project_id=str(project.id))
-            freshness.mark_missed(f"sparkline:{project.id}")
+            freshness.mark_missed(_missed_as("sparkline", project, filters))
             continue
+        freshness.not_missed(_missed_as("sparkline", project, filters))
         for mover in group:
             days = (series or {}).get(mover["topic_id"]) or []
             mover["sparkline"] = [day.get("measure") for day in days][-SPARKLINE_DAYS:]

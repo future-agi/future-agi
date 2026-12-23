@@ -24,6 +24,7 @@ The hour counts those reads sum are tested in ``test_topics_hour_counts``.
 
 from __future__ import annotations
 
+import functools
 import os
 import threading
 import time
@@ -366,6 +367,160 @@ def test_all_projects_short_of_one_is_read_again_soon(world, later, monkeypatch)
     assert read()["projects"][0]["new_topics"] == 1
     assert lives[2:] == [org_overview.CACHE_SECONDS]
     assert cache.get(last) is not None and later == []
+
+
+def _failing(name: str, real, down: list):
+    """``real``, which fails while ``name`` is in ``down``."""
+
+    @functools.wraps(real)
+    def call(*args, **kwargs):
+        if name in down:
+            raise RuntimeError("down")
+        return real(*args, **kwargs)
+
+    return call
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("filtered", [False, True], ids=["every session", "filtered"])
+@pytest.mark.parametrize("part", ["card", "lines"])
+def test_a_part_read_since_it_was_missed_is_missed_anew(
+    world, later, monkeypatch, part, filtered
+):
+    """A project's card, or a mover's line, fails once, is read for some
+    minutes, and fails once more: that page is not kept as a whole one, nor in
+    the place of the last whole one. A part still missed after it is."""
+    monkeypatch.setattr(org_overview, "MOVER_MIN_UNITS", 1)
+    project, down = world["project"], []
+    filters: list = []
+    if filtered:
+        filters = [{"column_id": "model", "filter_config": {"filter_value": "m"}}]
+        units = set(store.facts(project).values_list("unit_id", flat=True))
+        monkeypatch.setattr(scope, "matching_unit_ids", lambda *args, **kw: set(units))
+    key = org_overview._cache_key([project], WINDOW, "prev7", filters)
+    last = analytics.last_key("org", "all", {"key": key})
+    monkeypatch.setattr(changes, "cards", _failing("card", changes.cards, down))
+    lines, daily = org_overview._sparklines, analytics.daily
+
+    def sparklines(movers, **kwargs):
+        # The page's last read of the days, once every other is done.
+        assert movers
+        with monkeypatch.context() as patched:
+            patched.setattr(analytics, "daily", _failing("lines", daily, down))
+            lines(movers, **kwargs)
+
+    monkeypatch.setattr(org_overview, "_sparklines", sparklines)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+
+    def read(*missing) -> tuple[bool, dict]:
+        """The page read ahead without those parts: whether it is kept only
+        briefly, and its last build."""
+        down[:] = missing
+        with monkeypatch.context() as patched:
+            lives: list = []
+            patched.setattr(
+                org_overview, "_cache_set", lambda key, value, life: lives.append(life)
+            )
+            org_overview._read_ahead(
+                [project], window=WINDOW, compare="prev7", filters=filters
+            )
+        (life,) = lives
+        return life <= freshness.DEGRADED_CACHE_S, cache.get(last)["value"]
+
+    short, good = read()
+    assert not short
+    assert read(part) == (True, good)
+    # Whole again a minute later; the part is missed again eight minutes on.
+    now += 60
+    assert read() == (False, good)
+    now += 480
+    assert read(part) == (True, good)
+    # Still missed once that page has gone: that is how the page is now.
+    now += freshness.DEGRADED_CACHE_S + 1
+    short, page = read(part)
+    assert not short and page != good
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_part_that_always_fails_beside_one_that_does_not_settles(
+    world, later, monkeypatch
+):
+    """Where it falls short never reads, What users want always does: its
+    being read is no sign that the other one's miss was a passing one."""
+    project = world["project"]
+    real = analytics.topic_rows
+
+    @functools.wraps(real)
+    def rows(project, lens, **kwargs):
+        if lens == "short":
+            raise RuntimeError("down")
+        return real(project, lens, **kwargs)
+
+    monkeypatch.setattr(analytics, "topic_rows", rows)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    short: list = []
+    for _ in range(3):
+        with freshness.building() as page:
+            org_overview._compute([project], window=WINDOW, compare="prev7", filters=[])
+        short.append(bool(page.degraded))
+        now += freshness.DEGRADED_CACHE_S + 1
+    assert short == [True, False, False]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_list_whose_releases_were_not_read_is_read_again_soon(
+    world, later, monkeypatch
+):
+    """Its rows name no release only until the next read can say: it is no
+    whole answer, nor the list's last build, unless they still fail then."""
+    from tracer.services.topics import release_attribution
+
+    release = {"id": "m1", "name": "Prompt v2.4", "at": at(days=3)}
+    refunds = str(world["refunds"].id)
+    down = [True]
+
+    def attribute_many(project, lens, ids, **kwargs):
+        if down[0]:
+            raise RuntimeError("canceling statement due to statement timeout")
+        return {refunds: [{**release, "attributed": True, "rule": "rate_gap"}]}
+
+    monkeypatch.setattr(release_attribution, "attribute_many", attribute_many)
+    lives: list = []
+    lasts: list = []
+    life, call = freshness.life, analytics._cache_call
+
+    def cache_call(method, *args):
+        if method == "set" and args[0].startswith(analytics.STALE_PREFIX):
+            lasts.append(not args[0].endswith(":handed"))
+        return call(method, *args)
+
+    monkeypatch.setattr(
+        freshness, "life", lambda *a: lives.append(life(*a)) or lives[-1]
+    )
+    monkeypatch.setattr(analytics, "_cache_call", cache_call)
+
+    def named() -> str | None:
+        row = by_name(_list(world, daily_measure=True))["Refunds"]
+        return (row["release"] or {}).get("name")
+
+    assert named() is None
+    assert (lives, lasts) == ([freshness.DEGRADED_CACHE_S], [False])
+    # The next batch's list reads them, and is a whole one.
+    what = f"releases:{world['project'].id}:want:resolution_rate"
+    missed = f"{freshness.MISSED_PREFIX}:{what}"
+    cache.set(missed, cache.get(missed) - freshness.DEGRADED_CACHE_S - 1, 60)
+    down[0] = False
+    _new_batch(world)
+    assert named() == "Prompt v2.4"
+    assert lives[1] > freshness.DEGRADED_CACHE_S and lasts[1:] == [True]
+    # Missed once more after it: the list before is not lost to it.
+    down[0] = True
+    _new_batch(world, minutes=6)
+    assert named() == "Prompt v2.4"
+    later.pop()()
+    assert (lives[2:], lasts[2:]) == ([freshness.DEGRADED_CACHE_S], [False])
 
 
 @pytest.mark.django_db(transaction=True)

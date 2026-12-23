@@ -164,8 +164,8 @@ def mark_missed(what: str) -> None:
     when the answer short of it has gone is taken to stay so (filters no read
     of the window has time for, a project whose topics always fail): the next
     answer is kept as a whole one, a page's last build with it, and not read
-    again every DEGRADED_CACHE_S for nothing. After MISSED_S a miss is new
-    again."""
+    again every DEGRADED_CACHE_S for nothing. Once ``what`` has been read
+    (``not_missed``), and after MISSED_S, a miss is new again."""
     from django.core.cache import cache
 
     key = f"{MISSED_PREFIX}:{what}"
@@ -179,6 +179,17 @@ def mark_missed(what: str) -> None:
         pass
     if first is None or now - first <= DEGRADED_CACHE_S:
         mark_degraded("missed")
+
+
+def not_missed(what: str) -> None:
+    """``what`` was read just now, so a miss of it before (``mark_missed``)
+    was a passing one, and says nothing of the next."""
+    from django.core.cache import cache
+
+    try:
+        cache.delete(f"{MISSED_PREFIX}:{what}")
+    except Exception:  # noqa: BLE001 - it goes by itself after MISSED_S
+        pass
 
 
 def mark_degraded(*reasons: str) -> None:

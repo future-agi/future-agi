@@ -1022,7 +1022,10 @@ def _read_unit_ids(
 
 def _keep(key: str, ids: UnitIds) -> None:
     """Keeps ``ids`` under ``key`` for CACHE_SECONDS (when they pack), or for
-    what is left of the oldest of them (``freshness.left``) when less is."""
+    what is left of the oldest of them (``freshness.left``) when less is.
+    They were read just now, whether they pack or not: a read of them that
+    ran out of time before was a passing one."""
+    freshness.not_missed(key)
     packed = _packed(ids)
     if packed is not None:
         read_at = time.time() if ids.read_at is None else ids.read_at
