@@ -1965,7 +1965,12 @@ class TestReviewItem:
                         "label_id": str(label.id),
                         "target_annotator_id": str(second_user.id),
                         "comment": "Sentiment should be negative.",
-                    }
+                    },
+                    {
+                        "label_id": str(label.id),
+                        "target_annotator_id": str(third_user.id),
+                        "comment": "Double-check your sentiment rationale.",
+                    },
                 ],
             },
             format="json",
@@ -1980,10 +1985,15 @@ class TestReviewItem:
         overall = next(
             c for c in comments if c.label_id is None and c.target_annotator_id is None
         )
-        targeted = next(
+        targeted_second = next(
             c
             for c in comments
             if c.label_id == label.id and c.target_annotator_id == second_user.id
+        )
+        targeted_third = next(
+            c
+            for c in comments
+            if c.label_id == label.id and c.target_annotator_id == third_user.id
         )
 
         detail_resp = auth_client.get(annotate_detail_url(queue_id, item_ids[0]))
@@ -1994,7 +2004,9 @@ class TestReviewItem:
         assert disc_resp.status_code == status.HTTP_200_OK
         disc_comments = _result(disc_resp)["review_comments"]
         assert [c["id"] for c in disc_comments] == detail_ids
-        label_row = next(c for c in disc_comments if c["id"] == str(targeted.id))
+        label_row = next(
+            c for c in disc_comments if c["id"] == str(targeted_second.id)
+        )
         assert label_row["action"] == QueueItemReviewComment.ACTION_REQUEST_CHANGES
         assert label_row["thread_status"] == QueueItemReviewThread.STATUS_OPEN
         assert label_row["blocking"] is True
@@ -2010,7 +2022,8 @@ class TestReviewItem:
             second_client.stop_workspace_injection()
         assert second_resp.status_code == status.HTTP_200_OK
         second_ids = [c["id"] for c in _result(second_resp)["review_comments"]]
-        assert str(targeted.id) in second_ids
+        assert set(second_ids) == {str(overall.id), str(targeted_second.id)}
+        assert str(targeted_third.id) not in second_ids
 
         third_client = WorkspaceAwareAPIClient()
         third_client.force_authenticate(user=third_user)
@@ -2021,8 +2034,8 @@ class TestReviewItem:
             third_client.stop_workspace_injection()
         assert third_resp.status_code == status.HTTP_200_OK
         third_ids = [c["id"] for c in _result(third_resp)["review_comments"]]
-        assert third_ids == [str(overall.id)]
-        assert str(targeted.id) not in third_ids
+        assert set(third_ids) == {str(overall.id), str(targeted_third.id)}
+        assert str(targeted_second.id) not in third_ids
 
     def test_review_rejects_legacy_label_comment_aliases(
         self,
