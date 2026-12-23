@@ -485,13 +485,21 @@ end
 ` + budgetHoldSweepLua + `
 local spent = tonumber(redis.call('HGET', key, 'total') or '0')
 local held_total = tonumber(redis.call('HGET', held_key, 'total') or '0')
-if limit > 0 and (spent + held_total + amount) > limit then
-    return -1
+if limit > 0 then
+    if (spent + held_total) >= limit then
+        return -1
+    end
+    if held_total > 0 and (spent + held_total + amount) > limit then
+        return -1
+    end
 end
 if model_field ~= '' and model_limit > 0 then
     local model_spent = tonumber(redis.call('HGET', key, model_field) or '0')
     local model_held = tonumber(redis.call('HGET', held_key, model_field) or '0')
-    if (model_spent + model_held + amount) > model_limit then
+    if (model_spent + model_held) >= model_limit then
+        return -2
+    end
+    if model_held > 0 and (model_spent + model_held + amount) > model_limit then
         return -2
     end
 end

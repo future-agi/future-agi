@@ -608,7 +608,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	effectiveSpend := spend + held
 	holdAmt := 0.0
 	if c.action == tenant.BudgetActionBlock {
-		holdAmt = p.concurrencyHoldEstimate(rc, observedMax, c.limit, c.estimate)
+		holdAmt = p.concurrencyHoldEstimate(rc, spend, observedMax, c.limit, c.estimate)
 	}
 	refusalLevel := budgetpkg.RefusalLevel(c.level, c.key)
 	period := budgetpkg.RefusalPeriod(c.period)

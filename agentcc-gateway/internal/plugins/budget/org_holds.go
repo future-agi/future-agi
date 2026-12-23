@@ -3,6 +3,7 @@ package budget
 import (
 	"fmt"
 	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -134,7 +135,7 @@ func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
 // concurrencyHoldEstimate returns the USD amount reserved while a request is
 // in flight against a hard org/key/team/user/tag budget level so concurrent
 // bursts cannot overshoot without bound.
-func (p *Plugin) concurrencyHoldEstimate(rc *models.RequestContext, observedMax, limit, explicitEstimate float64) float64 {
+func (p *Plugin) concurrencyHoldEstimate(rc *models.RequestContext, spend, observedMax, limit, explicitEstimate float64) float64 {
 	if explicitEstimate > 0 {
 		return explicitEstimate
 	}
@@ -170,10 +171,17 @@ func (p *Plugin) concurrencyHoldEstimate(rc *models.RequestContext, observedMax,
 		est = observedMax
 	}
 	if est <= 0 && limit > 0 {
-		// Unpriced model with no prior settled spend: hold the full limit for
-		// the first in-flight call so an unbounded burst cannot race past it
-		// before the first call settles and records its actual cost.
-		est = limit
+		if spend <= 0 {
+			// Unpriced model with no prior settled spend: hold the full limit for
+			// the first in-flight call so an unbounded burst cannot race past it
+			// before the first call settles and records its actual cost.
+			est = limit
+		} else if remaining := limit - spend; remaining > 0 {
+			// Once spend is above zero, never hold the full limit; cap the
+			// fallback hold to the remaining budget so a single call is not
+			// refused while still bounding concurrent bursts.
+			est = remaining
+		}
 	}
 	if math.IsNaN(est) || math.IsInf(est, 0) || est < 0 {
 		return 0
@@ -215,11 +223,21 @@ func (p *Plugin) placeOrgHolds(rc *models.RequestContext, pending []orgPendingHo
 				start := budgetpkg.PeriodStart(period, now)
 				rc.Metadata["org_budget_blocked"] = "true"
 				stampRefusal(rc, refusalLevel, period, start, "block")
-				msg := fmt.Sprintf("org budget exceeded: concurrent limit reached for $%s %s limit", usdAmount(h.limit), h.period)
-				if h.level != "org" {
-					msg = fmt.Sprintf("%s '%s' budget exceeded: concurrent limit reached for $%s %s limit", h.level, h.key, usdAmount(h.limit), h.period)
+				scope := orgScope(h.level, h.key)
+				msg := fmt.Sprintf(
+					"Budget temporarily reserved by in-flight requests for %s ($%s %s limit). Retry once active requests finish, or raise the limit in Gateway > Budgets.",
+					scope, usdAmount(h.limit), h.period,
+				)
+				apiErr := withBudgetRefusal(&models.APIError{
+					Status:  http.StatusTooManyRequests,
+					Type:    models.ErrTypeInsufficientQuota,
+					Code:    "org_budget_exceeded",
+					Message: msg,
+				}, "The gateway did not send this request because active in-flight requests are temporarily holding the remaining spending budget.", period, budgetResetAt(period, start), now)
+				if apiErr.Refusal != nil {
+					apiErr.Refusal.Retryable = true
 				}
-				return orgBudgetBlock(orgScope(h.level, h.key), msg, period, start, now)
+				return apiErr
 			}
 			if !ok {
 				holdID = ""
