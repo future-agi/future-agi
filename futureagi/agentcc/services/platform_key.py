@@ -353,7 +353,7 @@ def is_gateway_policy_refusal(err: BaseException) -> bool:
     Includes the organization's provider lock and data policy (403), guardrail
     refusals (403), budget/rate-limit refusals (429), and
     fail-closed gateway policy refusals (``503 guardrail_unavailable``,
-    ``402 call_cap_unenforceable``).
+    ``503 budget_state_unavailable``, ``402 call_cap_unenforceable``).
 
     Never treats ``403 org_mismatch``, ``403 provider_key_header_not_allowed``,
     ``403 key_scope_denied``, or generic permission/upstream errors as policy
@@ -379,7 +379,8 @@ def is_gateway_policy_refusal(err: BaseException) -> bool:
             "rate_limit_error",
         )
     if status == 503:
-        return err_code == "guardrail_unavailable"
+        # Sent another way, a call that a budget holds would not count in it.
+        return err_code in ("guardrail_unavailable", "budget_state_unavailable")
     if status == 402:
         return err_code == "call_cap_unenforceable"
     return False

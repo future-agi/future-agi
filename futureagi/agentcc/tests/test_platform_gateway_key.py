@@ -230,6 +230,10 @@ def test_is_gateway_policy_refusal_never_maps_org_mismatch_to_guardrail():
         is True
     )
     assert (
+        is_gateway_policy_refusal(_err(503, "server_error", "budget_state_unavailable"))
+        is True
+    )
+    assert (
         is_gateway_policy_refusal(
             _err(402, "invalid_request_error", "call_cap_unenforceable")
         )

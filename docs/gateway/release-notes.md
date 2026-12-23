@@ -22,13 +22,16 @@ no test is not listed here as a feature.
   throttle are not held, as before.
 - A spend summary of the day, week or month before, as when the period ends
   during the read, is read again and no longer counted in the new period.
+- The app no longer sends its own model calls (prompt runs, evaluations) to the
+  provider directly when a budget holds them: they fail, and can be run again.
 - `/readyz`, `/-/health` and the log name the periods that are held.
 
 Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
 `TestAPeriodThatCannotBeReadDoesNotHoldTheOthers`,
 `TestNodeBudgetAndLateOrgConfigOfAnotherPeriodAreHeldUntilRead`,
 `TestSpendOfAnotherDayIsReadAgain`,
-`TestDefaultPeriodOfANodeWithoutBudgetsHidesNoSpend`.
+`TestDefaultPeriodOfANodeWithoutBudgetsHidesNoSpend`,
+`test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
 
 **Who notices:** callers with a blocking daily, weekly or total budget, in the
 first moments after a gateway starts, and for as long as the control plane does
