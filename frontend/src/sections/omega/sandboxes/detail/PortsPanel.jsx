@@ -126,7 +126,7 @@ export default function PortsPanel({ sandbox }) {
           data-testid="ports-empty"
         >
           No services in this sandbox. A service is started with the sandboxes
-          API; a server started in the Terminal is not listed here.
+          API; a server started on the Run tab is not listed here.
         </Typography>
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
