@@ -305,15 +305,5 @@
     "issue": "TH-13800",
     "owner": "omega_hub",
     "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_billing_yaml_product_keys.py": 1
-    },
-    "reason": "^Skipped:\\ the\\ cloud\\ overlay\\ checked\\ out\\ predates\\ the\\ hosted\\ sandbox\\ job\\ limit$",
-    "why": "Cloud overlay compatibility: the cloud overlay checked out predates the hosted sandbox job limit in billing.yaml. 1 test measured in Backend CI job 152029093979.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
   }
 ]
