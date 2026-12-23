@@ -131,6 +131,16 @@ func (r *Raw) Delivered(before []string) bool {
 	return slices.ContainsFunc(before, func(id string) bool { return !r.undelivered[id] })
 }
 
+// Oldest is when the first of r's requests started, now if there is none.
+func (r *Raw) Oldest(now time.Time) time.Time {
+	for _, l := range r.Lines {
+		if l.StartedAt.Before(now) {
+			now = l.StartedAt
+		}
+	}
+	return now
+}
+
 // SameAs reports whether r still is the spool's spend when ids wait (Waiting)
 // and the spool's budget period starts at tombStart.
 func (r *Raw) SameAs(ids []string, tombStart time.Time) bool {

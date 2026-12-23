@@ -26,6 +26,8 @@ const firstRereadWait = 250 * time.Millisecond
 type waitingLogs struct {
 	spool *logspool.Store // nil on a gateway that keeps no logs in Redis
 	key   []byte
+	// longestCall is how long a request can run.
+	longestCall time.Duration
 
 	mu sync.Mutex
 	// last is the last full read. An org's own read is made for each org, and
@@ -67,6 +69,29 @@ func (w *waitingLogs) addTo(ctx context.Context, period string, read func() (*te
 		case <-time.After(wait):
 		}
 	}
+}
+
+// recordedAfter is how long after a request ended its log is surely with the
+// control plane, unless it waits in Redis. It is sent within seconds.
+const recordedAfter = time.Hour
+
+// recorded is the time before which every request's log is with the control plane
+// (tenant.SpendReader.Read). None is known to be when the logs that wait cannot be
+// read.
+func (w *waitingLogs) recorded(ctx context.Context) time.Time {
+	until := time.Now().Add(-recordedAfter)
+	if w == nil {
+		return until
+	}
+	until = until.Add(-w.longestCall)
+	if w.spool == nil {
+		return until
+	}
+	raw, err := w.now(ctx)
+	if err != nil {
+		return time.Time{}
+	}
+	return raw.Oldest(until)
 }
 
 func (w *waitingLogs) ids(ctx context.Context) ([]string, error) {

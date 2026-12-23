@@ -7,6 +7,41 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The recorded spend of a very long period is read in pieces
+
+- After a restart, and when an organization's budget changes, the gateway asks
+  the control plane what was spent in the budget's period. The control plane had
+  30 seconds to add it up. With very many requests in the period, such as a total
+  over years, it never did: each try began anew, and a call held to a blocking
+  budget of that period was refused until the period ended, for a total for good.
+- Such a period is now read by month, day or hour, each with its own 30 seconds,
+  and the parts are added up. A try that is cut off is followed by one that goes on
+  from the last finished part. Requests of the last hours, and those since the
+  oldest request log that still waits in Redis, are read anew by each try, so none
+  is missed.
+- `GET /agentcc/spend-summary/` takes `since` and `until`: it then counts only the
+  requests of the period that started from `since` on and before `until`, and names
+  both in its answer.
+- Not changed: a period that fits one answer is read with one request as before.
+  Until the period is read, its blocking budgets answer 503
+  `budget_state_unavailable`, those of other periods do not wait for it, and an
+  organization does not wait for another one's.
+
+Proof: `TestALongPeriodIsReadInPieces`, `TestACutOffReadGoesOnFromTheLastPiece`,
+`TestWhatIsNotRecordedYetIsReadAgain`,
+`TestPiecesAreShortOnlyWhereTheyHaveToBe`,
+`TestAControlPlaneThatKnowsNoPieces`,
+`TestALongPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
+`TestALongPeriodThatIsNeverReadHoldsOnlyItsOwnBudget`,
+`TestALogDeliveredBetweenTwoTriesOfALongPeriodIsCounted`,
+`test_the_windows_together_are_the_whole_summary`.
+
+**Who notices:** operators of an install with very many request logs. After a
+restart, calls held to a long period's blocking budget are served again after some
+minutes. **What to do:** update the control plane with the gateway, or before it.
+An older one cannot answer for a part of a period: the log then says so, and such a
+period stays unread, as before.
+
 ### After a restart, budgets of every period wait for their recorded spend
 
 - At start the gateway reads what was already spent, so that a used-up budget

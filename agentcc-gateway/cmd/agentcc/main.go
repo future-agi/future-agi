@@ -1113,7 +1113,8 @@ type spendSeeder struct {
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
-		redisBudgetStore: redisBudgetStore, waiting: &waitingLogs{spool: spool, key: spoolKey}, ctx: context.Background(),
+		redisBudgetStore: redisBudgetStore, ctx: context.Background(),
+		waiting: &waitingLogs{spool: spool, key: spoolKey, longestCall: max(cfg.Server.MaxRequestTimeout, cfg.Async.MaxJobTimeout)},
 		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{}}
 }
 
@@ -1204,7 +1205,10 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 	l.wake = s.awake()
 	l.attemptStarted(attempt)
 	period := l.period
-	summary, err := s.fetch(period)
+	if l.reader == nil {
+		l.reader = tenant.NewSpendReader(s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period, "", nil)
+	}
+	summary, err := s.fetch(l.reader, period)
 	if err != nil {
 		return err
 	}
@@ -1227,17 +1231,18 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 // fetch reads the spend the control plane recorded in a period, with that of the
 // request logs that wait to be delivered to it. Each page has its own timeout
 // (tenant.SpendSummaryPageTimeout); seedAttemptTimeout bounds the whole read,
-// and the seed's shutdown cuts it off.
-func (s *spendSeeder) fetch(period string) (*tenant.SpendSummary, error) {
+// and the seed's shutdown cuts it off. The reader is the same for each attempt:
+// one goes on where the last one was cut off (tenant.SpendReader).
+func (s *spendSeeder) fetch(reader *tenant.SpendReader, period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
 	defer cancel()
 	return s.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
-		return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
+		return reader.Read(ctx, s.waiting.recorded)
 	})
 }
 
 // seedAttemptTimeout bounds one attempt to read the spend summary, all its
-// pages together.
+// pages and pieces together.
 const seedAttemptTimeout = 10 * time.Minute
 
 // run seeds the budget counters from the spend the control plane
@@ -1367,6 +1372,8 @@ type seedRetryLog struct {
 	blocks  func() bool // whether a call can be held for them; nil is yes
 	// wake ends the wait after the running attempt (spendSeeder.awake).
 	wake <-chan struct{}
+	// reader reads the period's spend, for all attempts.
+	reader *tenant.SpendReader
 
 	mu       sync.Mutex // the seed and its alarm (spendSeeder.alarm) both log
 	started  time.Time  // when the seed started: the alarm counts from it

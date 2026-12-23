@@ -160,6 +160,11 @@ class SpendSummaryView(APIView):
     send it as cursor to get the next page, until it is empty. Every
     organization is on one page. With org_id=ID it has that organization only.
 
+    With since=T, until=T or both it counts the requests of the period that
+    started in [since, until), and names both. The answers for windows that
+    cover the period add up to the one for all of it, so a caller can read a
+    period that is too long for one answer in pieces.
+
     Response:
     {
       "status": true,
@@ -205,6 +210,15 @@ class SpendSummaryView(APIView):
                 bucket_start__gte=start,
                 deleted=False,
             )
+            window = {}
+            if since := request.validated_query_data.get("since"):
+                logs = logs.filter(started_at__gte=since)
+                buckets = buckets.filter(bucket_start__gte=since)
+                window["since"] = since.isoformat()
+            if until := request.validated_query_data.get("until"):
+                logs = logs.filter(started_at__lt=until)
+                buckets = buckets.filter(bucket_start__lt=until)
+                window["until"] = until.isoformat()
             if only_org := request.validated_query_data.get("org_id"):
                 logs = logs.filter(organization_id=only_org)
                 buckets = buckets.filter(organization_id=only_org)
@@ -377,6 +391,7 @@ class SpendSummaryView(APIView):
                 {
                     "period": period,
                     "period_start": start.isoformat(),
+                    **window,
                     "orgs": result,
                     **paging,
                 }
