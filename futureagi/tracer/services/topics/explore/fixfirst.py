@@ -7,6 +7,11 @@ and one action. The words call the total "unresolved", as the design does
 (explore.js:835-839); ``extra.lost_note`` says it holds those escalations
 too. The fields keep the name ``lost``.
 
+Everything unresolved holds the sessions in no topic too (unsorted, in a
+hidden topic, or in one still sorting): nothing here can fix them as a group,
+so they are never ranked, but a share of "everything unresolved" is a share of
+theirs as well, and they have a row of their own (``extra.other_lost``).
+
 Topics where handing over to a person is expected (``Topic.expected_handoff``)
 are never ranked and never count toward the total; they come back after the
 ranked rows with ``ranked: false`` and in ``extra.not_ranked``.
@@ -149,17 +154,17 @@ def not_ranked_note(greyed: list[dict]) -> str | None:
     return f"Not ranked: {', '.join(names)} ({NOT_RANKED_REASON})"
 
 
-def rank(items: list[dict], hidden_lost: int = 0) -> tuple[list[dict], dict]:
+def rank(items: list[dict], other_lost: int = 0) -> tuple[list[dict], dict]:
     """Ranked items first (by lost, then sessions, then name), each with its
     running share of everything lost; then the expected hand-offs, not
     ranked. Returns (items, extra numbers): the total lost and its two parts
-    (unresolved, hidden topics' included, and escalated with no tool)."""
+    (unresolved, those in no topic included, and escalated with no tool)."""
     ranked = sorted(
         [i for i in items if not i.get("expected_handoff") and i["lost"] > 0],
         key=lambda i: (-i["lost"], -i["sessions"], i["name"]),
     )
     greyed = [i for i in items if i.get("expected_handoff")]
-    total = sum(i["lost"] for i in ranked) + (hidden_lost or 0)
+    total = sum(i["lost"] for i in ranked) + (other_lost or 0)
     running = 0
     out = []
     for item in ranked:
@@ -178,7 +183,7 @@ def rank(items: list[dict], hidden_lost: int = 0) -> tuple[list[dict], dict]:
     escalated = sum(int(i.get("no_tool_escalated") or 0) for i in ranked)
     extra = {
         "total_lost": total,
-        "total_unresolved": unresolved + (hidden_lost or 0),
+        "total_unresolved": unresolved + (other_lost or 0),
         "total_no_tool_escalated": escalated,
         "top3_share": round(top3 / total, 4) if total else 0.0,
         "not_ranked": [{"topic_id": i["topic_id"], "name": i["name"]} for i in greyed],
@@ -209,18 +214,17 @@ def answer_for(
     total: int,
     row_lens: str,
     *,
-    hidden_count: int = 0,
     many: str = "sessions",
 ) -> dict:
     """The answer (explore.js:832-837): the top topic when it is 45% or more
     of everything lost, else the top 3 (top 2 on falls-short). When every
-    lost unit is in hidden topics, their Others row is the answer."""
+    lost unit is in no topic, their Other row is the answer."""
     ranked = [i for i in ranked if i.get("ranked", True)]
     if not total:
         return {"text": NOTHING, "value": 0, "tone": "neutral"}
     if not ranked:
         return {
-            "text": f"Others ({hidden_count:,}) · {compact(total)} {many} unresolved",
+            "text": f"{analytics.OTHER_LABEL} · {compact(total)} {many} unresolved",
             "value": total,
             "tone": "neutral",
         }
@@ -245,9 +249,11 @@ def answer_for(
 
 
 def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
-    """TopicRows of the lens (sorting topics left out), the project's value
-    of the lens measure, and the hidden topics' unresolved sessions."""
+    """TopicRows of the lens (sorting topics and the lens's own Other left
+    out), the project's value of the lens measure, and the sessions and the
+    unresolved ones in none of those topics, off the same grouped read."""
     m = default_measure(row_lens)
+    context: dict = {}
     rows = analytics.topic_rows(
         project,
         row_lens,
@@ -255,6 +261,7 @@ def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
         compare=compare,
         measure_id=m,
         unit_ids=unit_ids,
+        _context=context,
     )
     rows = [
         r
@@ -262,6 +269,7 @@ def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
         if (r.get("status") or "active") == "active"
         and not r.get("sorting")
         and "sorting" not in (r.get("chips") or [])
+        and not analytics._is_other(r)
     ]
     ids = [r["id"] for r in rows]
     info = {
@@ -278,26 +286,22 @@ def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
     project_value = measures.value(
         m, store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
     )
-    hidden = store.assignments(
-        project, row_lens, window=window, unit_ids=unit_ids
-    ).filter(topic__status="hidden")
-    hidden_n = hidden.count()
+    groups = context.get("now") or {}
+    rest = [group for key, group in groups.items() if key not in info]
     return {
         "rows": rows,
         "project_value": None if project_value is None else float(project_value),
         "hib": bool(measures.higher_is_better(m)),
-        "hidden_lost": hidden.filter(
-            fact__outcome__in=["unresolved", "abandoned"]
-        ).count(),
-        "hidden_count": hidden.values("topic_id").distinct().count(),
-        "sessions": sum(int(r.get("sessions") or 0) for r in rows) + hidden_n,
+        "other_lost": sum(int(g.get("o_unresolved") or 0) for g in rest),
+        "sessions": sum(int(g.get("n") or 0) for g in groups.values()),
     }
 
 
 def bridge_rows(facts: list[dict], result: dict) -> dict:
     """TopicRow-like rows from a report sample: the run's level-1 categories
     (not hidden, merged or muted) with their outcome counts; ``new`` when
-    the run's changes mark the category new. Pure."""
+    the run's changes mark the category new; and ``other_lost``, the
+    unresolved sessions in none of them. Pure."""
     result = result or {}
     names = {}
     for category in result.get("categories") or []:
@@ -318,11 +322,13 @@ def bridge_rows(facts: list[dict], result: dict) -> dict:
     }
     groups: dict = {}
     resolved_all = 0
+    other_lost = 0
     for fact in facts:
         bucket = OUTCOME_BUCKET.get(str(fact.get("outcome") or "").lower(), "unclear")
         resolved_all += bucket == "resolved"
         key = str(fact.get("topic_id")) if fact.get("topic_id") is not None else None
         if key not in names:
+            other_lost += bucket == "unresolved"
             continue
         group = groups.setdefault(
             key,
@@ -351,7 +357,7 @@ def bridge_rows(facts: list[dict], result: dict) -> dict:
             }
         )
     mean = resolved_all / len(facts) if facts else None
-    return {"rows": rows, "project_value": mean}
+    return {"rows": rows, "project_value": mean, "other_lost": other_lost}
 
 
 def load_run(project, params: dict):
@@ -370,8 +376,6 @@ def gather_bridge(project, run, lens: str) -> dict:
     data.update(
         {
             "hib": True,
-            "hidden_lost": 0,
-            "hidden_count": 0,
             "sessions": len(facts),
             "sample": {"n": len(facts), "run_id": str(run.id)},
         }
@@ -425,14 +429,13 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
         )
         for row in data["rows"]
     ]
-    items, numbers = rank(items, data["hidden_lost"])
+    items, numbers = rank(items, data["other_lost"])
     total = numbers["total_lost"]
     k = rule_k(row_lens)
     ranked_lost = [i["lost"] for i in items if i.get("ranked", True)]
     extra = {
         **numbers,
-        "hidden_lost": data["hidden_lost"],
-        "hidden_count": data["hidden_count"],
+        "other_lost": data["other_lost"],
         "sessions": data["sessions"],
         "row_lens": row_lens,
         # The dashed rule under the rows the answer adds up.
@@ -446,13 +449,7 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
     return envelope(
         title=TITLE,
         scope_tag=f"{lens_name(config, row_lens)} · {total:,} {many} unresolved",
-        answer=answer_for(
-            items,
-            total,
-            row_lens,
-            hidden_count=int(data["hidden_count"] or 0),
-            many=many,
-        ),
+        answer=answer_for(items, total, row_lens, many=many),
         state=state,
         note=None,
         items=items,

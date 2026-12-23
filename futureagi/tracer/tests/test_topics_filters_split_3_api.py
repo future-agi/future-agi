@@ -255,6 +255,7 @@ def test_a_split_answers_the_contract_shape(auth_client, observe_project):
         "note",
         "values",
         "rows",
+        "other",
         "quiet_count",
         "sessions_total",
         "floor",

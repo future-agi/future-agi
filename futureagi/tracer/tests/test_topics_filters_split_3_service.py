@@ -16,11 +16,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tracer.models.insights import InsightConfig, InsightRun
-from tracer.models.topics import TopicSessionFact
+from tracer.models.topics import TopicSessionFact, TopicStatus
 from tracer.services.topics import measures as topic_measures
 from tracer.services.topics import split as split_service
 from tracer.services.topics import store
-from tracer.tests._topics import topic
+from tracer.tests._topics import live, topic
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 pytestmark = pytest.mark.django_db
@@ -734,6 +734,7 @@ def test_the_result_has_exactly_the_contract_keys(observe_project, monkeypatch):
         "note",
         "values",
         "rows",
+        "other",
         "quiet_count",
         "sessions_total",
         "floor",
@@ -1212,6 +1213,82 @@ def test_a_grouped_read_equals_the_units_read_one_by_one(
     monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
     one_by_one = [parity_reads(observe_project, measure_id, t, f) for t, f in scopes]
     assert grouped == one_by_one
+
+
+@pytest.mark.parametrize("one_by_one", [False, True], ids=["grouped", "one-by-one"])
+def test_a_split_of_the_whole_lens_counts_the_sessions_in_no_topic(
+    observe_project, monkeypatch, one_by_one
+):
+    """The unsorted sessions and a hidden topic's are in the values' counts and
+    in a row of their own, whichever read counts them; none of its values is
+    called out, and a page that splits one topic has no such row."""
+    project = observe_project
+    live(project)
+    if one_by_one:
+        monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
+    refunds = topic(project, "Refunds")
+    hidden = topic(project, "Old topic", status=TopicStatus.HIDDEN)
+    for owner, country, resolved, unresolved in (
+        (refunds, "US", 30, 10),
+        (refunds, "DE", 5, 35),
+        (hidden, "RU", 2, 0),
+        (None, "RU", 0, 90),
+        (None, "US", 40, 0),
+        (None, "DE", 40, 0),
+    ):
+        for outcome, n in (("resolved", resolved), ("unresolved", unresolved)):
+            for _ in range(n):
+                fact = live_fact(
+                    project, refunds, attrs={"country": country}, outcome=outcome
+                )
+                store.assign(
+                    project,
+                    "want",
+                    fact,
+                    str(owner.id) if owner else None,
+                    assigned_by="human",
+                    taxonomy_version=1,
+                )
+
+    def split(**kwargs):
+        return split_service.split(
+            project,
+            lens="want",
+            prop={"key": "country", "type": "attribute", "value_type": "string"},
+            measure_id="resolution_rate",
+            window=WINDOW,
+            unit_ids=None,
+            source="live",
+            run_id=None,
+            filters=[],
+            **kwargs,
+        )
+
+    result = split(topic_ids=None, with_other=True)
+    assert [(v["v"], v["sessions"]) for v in result["values"]] == [
+        ("RU", 92),
+        ("DE", 80),
+        ("US", 80),
+    ]
+    assert result["sessions_total"] == 252
+    (row,) = result["rows"]
+    assert row["topic_id"] == str(refunds.id) and row["sessions"] == 80
+    assert cell_of(row, "DE")["worse"]
+    other = result["other"]
+    assert other["sessions"] == 172 and other["quiet"] and other["gap"] is None
+    assert cell_of(other, "RU")["value"] == pytest.approx(2 / 92, abs=1e-4)
+    assert not any(cell["worse"] or cell["better"] for cell in other["cells"])
+
+    one = split(topic_ids=[str(refunds.id)], with_other=True)
+    assert one["other"] is None and one["sessions_total"] == 80
+    # Who is hit hardest and the suggestions read the topics alone.
+    assert split(topic_ids=None)["other"] is None
+
+    # A lens with an Other topic of its own counts them there.
+    own = topic(project, "other")
+    result = split(topic_ids=None, with_other=True)
+    assert result["other"] is None
+    assert row_of(result, str(own.id))["sessions"] == 172
 
 
 def thumbs_facts(project):

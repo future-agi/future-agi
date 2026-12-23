@@ -127,10 +127,10 @@ def test_rank_leaves_expected_handoffs_out():
         item("b", "Refund status", 300),
         item("z", "Nothing lost", 0),
     ]
-    out, extra = fixfirst.rank(items, hidden_lost=200)
+    out, extra = fixfirst.rank(items, other_lost=200)
     ranked = [i for i in out if i["ranked"]]
     assert [i["topic_id"] for i in ranked] == ["a", "b"]
-    assert extra["total_lost"] == 1000  # 500 + 300 + 200 hidden, no hand-off
+    assert extra["total_lost"] == 1000  # 500 + 300 + 200 in no topic, no hand-off
     greyed = [i for i in out if not i["ranked"]]
     assert [i["topic_id"] for i in greyed] == ["h"]
     assert greyed[0]["running_share"] is None
@@ -139,11 +139,11 @@ def test_rank_leaves_expected_handoffs_out():
     assert out.index(greyed[0]) > out.index(ranked[-1])
 
 
-def test_running_share_is_monotone_and_ends_short_of_the_hidden_part():
+def test_running_share_is_monotone_and_ends_short_of_those_in_no_topic():
     items = [
         item(str(i), f"T{i}", lost) for i, lost in enumerate([400, 300, 200, 100, 50])
     ]
-    out, extra = fixfirst.rank(items, hidden_lost=150)
+    out, extra = fixfirst.rank(items, other_lost=150)
     shares = [i["running_share"] for i in out]
     assert shares == sorted(shares)
     total = extra["total_lost"]
@@ -216,9 +216,9 @@ def test_answer_with_nothing_lost():
     )
 
 
-def test_answer_when_every_lost_unit_is_in_hidden_topics():
-    out = fixfirst.answer_for([], 18, "want", hidden_count=3, many="runs")
-    assert out["text"] == "Others (3) · 18 runs unresolved"
+def test_answer_when_every_lost_unit_is_in_no_topic():
+    out = fixfirst.answer_for([], 18, "want", many="runs")
+    assert out["text"] == "Other · 18 runs unresolved"
     assert out["value"] == 18
 
 
@@ -291,8 +291,7 @@ def test_compute_live(monkeypatch):
             "rows": rows,
             "project_value": 0.8,
             "hib": True,
-            "hidden_lost": 300,
-            "hidden_count": 2,
+            "other_lost": 300,
             "sessions": 60000,
         },
     )
@@ -322,14 +321,14 @@ def test_compute_live(monkeypatch):
     assert items["h"]["ranked"] is False
     extra = out["extra"]
     assert extra["total_lost"] == 5232 + 3920 + 3200 + 2400 + 2200 + 300
-    # The two parts of "lost": unresolved (hidden topics' too) and the
+    # The two parts of "lost": unresolved (those in no topic too) and the
     # escalations on the no-tool topic.
     assert extra["total_unresolved"] == 5232 + 3920 + 2700 + 2400 + 2200 + 300
     assert extra["total_no_tool_escalated"] == 500
     assert extra["lost_note"] == fixfirst.LOST_NOTE
     assert extra["not_ranked"] == [{"topic_id": "h", "name": "Talk to a human"}]
     assert extra["not_ranked_note"] == "Not ranked: Talk to a human (hand-off expected)"
-    assert extra["hidden_count"] == 2
+    assert extra["other_lost"] == 300
     assert extra["sessions"] == 60000
     assert extra["rule_k"] == 3
     assert extra["rule_share"] == round((5232 + 3920 + 3200) / extra["total_lost"], 4)
@@ -356,8 +355,7 @@ def test_a_hand_off_marked_between_reads_drops_out(monkeypatch):
             ],
             "project_value": 0.8,
             "hib": True,
-            "hidden_lost": 0,
-            "hidden_count": 0,
+            "other_lost": 0,
             "sessions": 2000,
         }
 
@@ -469,7 +467,9 @@ def test_bridge_ranks_a_report_sample(monkeypatch):
     assert items["c6"]["fix_kind"] == "eval"  # 20% is below it
     assert {i["fix_kind"] for i in out["items"]} <= {"new", "route", "eval"}
     assert out["extra"]["sample"] == {"n": 30, "run_id": str(run.id)}
-    assert out["extra"]["hidden_lost"] == 0
+    # The sample's own Other category: five unresolved, beside the 12 above.
+    assert out["extra"]["other_lost"] == 5
+    assert out["extra"]["total_lost"] == 17
 
 
 def test_bridge_without_a_run_cannot_draw(monkeypatch):
@@ -490,48 +490,33 @@ def test_bridge_without_a_run_cannot_draw(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_hidden_topics_unresolved_sessions_are_read_for_the_others_row(
-    monkeypatch, observe_project
-):
-    # The live read, not faked: a hidden topic's unresolved (and abandoned)
-    # sessions are its Others row; resolved ones are not.
-    from tracer.models.topics import TopicAssignment, TopicSessionFact
-    from tracer.tests._topics import topic
+def test_everything_unresolved_holds_the_sessions_in_no_topic(observe_project):
+    # The live read, not faked. Most of what real traffic leaves unresolved can
+    # sit in no topic: unsorted, in a hidden topic or in one still sorting.
+    from tracer.models.topics import TopicStatus
+    from tracer.tests._topics import live, topic
+    from tracer.tests.test_topics_overview_2_reads import fact
 
     project = observe_project
-    old = topic(project, "Old topic", status="hidden")
-    at = WEEK[0] + (WEEK[1] - WEEK[0]) / 2
-    for outcome in ("unresolved", "abandoned", "resolved"):
-        fact = TopicSessionFact.objects.create(
-            project=project,
-            unit="sessions",
-            unit_id=str(uuid.uuid4()),
-            started_at=at,
-            last_seen_at=at,
-            read_at=at,
-            outcome=outcome,
-        )
-        TopicAssignment.objects.create(
-            project=project,
-            lens="want",
-            fact=fact,
-            unit_id=fact.unit_id,
-            started_at=at,
-            topic=old,
-            assigned_by="centroid",
-            taxonomy_version=1,
-        )
-    monkeypatch.setattr(
-        fixfirst, "analytics", SimpleNamespace(topic_rows=lambda *a, **k: [])
+    live(project)
+    refunds = topic(project, "Refunds", first_seen_at=WEEK[0])
+    hidden = topic(project, "Old topic", status=TopicStatus.HIDDEN)
+    sorting = topic(
+        project,
+        "Just added",
+        status=TopicStatus.CANDIDATE,
+        sort_progress={"started_at": "2026-12-05T00:00:00Z", "done": 1, "total": 9},
     )
-    config = SimpleNamespace(status="live", unit="sessions", lenses=[])
+    at = WEEK[0] + (WEEK[1] - WEEK[0]) / 2
+    for owner, outcomes in (
+        (refunds, ["unresolved"] * 2 + ["resolved"] * 3),
+        (hidden, ["unresolved", "abandoned", "resolved"]),
+        (sorting, ["unresolved"]),
+        (None, ["unresolved"] * 4 + ["abandoned"] + ["resolved"] * 9),
+    ):
+        for outcome in outcomes:
+            fact(project, owner, at, outcome=outcome)
 
-    data = fixfirst.gather_live(project, config, "want", WEEK, "prev7", None)
-
-    assert data["hidden_lost"] == 2
-    assert data["hidden_count"] == 1
-    assert data["sessions"] == 3
-    monkeypatch.setattr(fixfirst, "load_config", lambda project: config)
     out = fixfirst.compute(
         project,
         lens="want",
@@ -543,6 +528,12 @@ def test_hidden_topics_unresolved_sessions_are_read_for_the_others_row(
         params={},
         source="live",
     )
-    assert out["items"] == []
-    assert out["extra"]["hidden_lost"] == 2
-    assert out["answer"]["text"] == "Others (1) · 2 sessions unresolved"
+    (item,) = out["items"]
+    assert (item["name"], item["lost"]) == ("Refunds", 2)
+    assert item["running_share"] == 0.2
+    extra = out["extra"]
+    assert extra["other_lost"] == 8 and extra["total_lost"] == 10
+    assert extra["top3_share"] == extra["rule_share"] == 0.2
+    assert extra["sessions"] == 23
+    assert out["scope_tag"] == "What users want · 10 sessions unresolved"
+    assert out["answer"]["text"] == "Top 3 · 20% of 10 unresolved"

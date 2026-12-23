@@ -64,8 +64,9 @@ TOPICS = {
 
 
 def test_shares_ratio_overspend_and_could_run_cheaper():
-    # 1,000 sessions, $10,000 in all (Other included in the totals).
-    totals = _row(1000, 10_000, unserved=0)
+    # 1,000 sessions, $10,000 in all (Other included in the totals): $400 of
+    # what went unresolved was in no topic.
+    totals = _row(1000, 10_000, unserved=1_500)
     per_topic = {
         # 7% of sessions, 21% of spend: 3x its traffic.
         "refund": _row(70, 2_100, resolved=40, unserved=600),
@@ -99,8 +100,15 @@ def test_shares_ratio_overspend_and_could_run_cheaper():
         "human",
     ]
     assert out["extra"]["spend_usd"] == 10_000
-    assert out["extra"]["unresolved_spend_usd"] == pytest.approx(800)
-    assert out["extra"]["unresolved_share"] == pytest.approx(0.08)
+    # Everything unresolved, in a topic or not, but the expected hand-offs.
+    assert out["extra"]["unresolved_spend_usd"] == pytest.approx(1_200)
+    assert out["extra"]["unresolved_share"] == pytest.approx(0.12)
+    # What the rows leave out is named, so that their shares add up.
+    assert out["extra"]["other"] == {
+        "sessions": 180,
+        "session_share": pytest.approx(0.18),
+        "spend_share": pytest.approx(0.24),
+    }
     assert out["answer"]["text"] == "Refund status · 21% of spend · 7% of sessions"
     assert out["answer"]["tone"] == "bad"
     assert out["title"] == "Where the money goes"
@@ -230,9 +238,9 @@ def test_live_totals_include_other_and_unserved_counts_no_tool_escalations(
     for i, outcome in enumerate(outcomes):
         fact = _fact(project, at, outcome, 2.0, no_tool=(i == 5))
         _assign(project, fact, refund)
-    # Other: 30 sessions at $1, never listed but in the totals.
-    for _ in range(30):
-        fact = _fact(project, at, "resolved", 1.0)
+    # Other: 30 sessions at $1, never listed but in the totals; 5 unresolved.
+    for i in range(30):
+        fact = _fact(project, at, "unresolved" if i < 5 else "resolved", 1.0)
         _assign(project, fact, None)
 
     out = compute(
@@ -254,3 +262,6 @@ def test_live_totals_include_other_and_unserved_counts_no_tool_escalations(
     assert item["spend_share"] == pytest.approx(20 / 50)
     assert out["extra"]["spend_usd"] == pytest.approx(50)
     assert out["extra"]["total"] == 40
+    assert out["extra"]["unresolved_spend_usd"] == pytest.approx(17)
+    assert out["extra"]["other"]["sessions"] == 30
+    assert out["extra"]["other"]["spend_share"] == pytest.approx(30 / 50)

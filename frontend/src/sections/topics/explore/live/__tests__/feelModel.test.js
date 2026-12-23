@@ -111,6 +111,13 @@ describe("the feel picture's model", () => {
     expect(rows.map((row) => row.topic.id)).toEqual(["refunds", "other"]);
   });
 
+  it("never calls out the sessions in no request", () => {
+    const rest = { ...request("other", 0.4, {}), is_other: true };
+    const [row] = feelRows([rest], FRUSTRATED, 0.2);
+    expect(row.value).toBe(0.4);
+    expect(row.callOut).toBeNull();
+  });
+
   it("draws the average where the share sits on the bar", () => {
     expect(averageAt(FRUSTRATED, 0.2)).toBeCloseTo(0.8);
     expect(averageAt(SATISFIED, 0.6)).toBeCloseTo(0.6);

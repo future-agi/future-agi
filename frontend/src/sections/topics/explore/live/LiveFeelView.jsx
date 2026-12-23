@@ -18,7 +18,7 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { panel, titleStyle } from "../TopicAttention";
-import { compactCount } from "./liveModel";
+import { compactCount, otherRow, otherTip } from "./liveModel";
 import {
   FEELINGS,
   averageAt,
@@ -182,6 +182,44 @@ function FeelLegend({ one = "session" }) {
 }
 FeelLegend.propTypes = { one: PropTypes.string };
 
+// One request's row: a link to its page, or (`to` null) plain cells.
+function FeelRow({ to, label, title, children }) {
+  const sx = { ...columns, width: "100%", py: 0.75, textAlign: "left" };
+  if (!to)
+    return (
+      <Box
+        data-testid="feel-other"
+        title={title}
+        sx={{ ...sx, color: "text.secondary" }}
+      >
+        {children}
+      </Box>
+    );
+  return (
+    <ButtonBase
+      component={RouterLink}
+      to={to}
+      aria-label={label}
+      sx={{
+        ...sx,
+        "&:hover": { bgcolor: "action.hover" },
+        "&.Mui-focusVisible": {
+          outline: "2px solid",
+          outlineColor: "border.focus",
+        },
+      }}
+    >
+      {children}
+    </ButtonBase>
+  );
+}
+FeelRow.propTypes = {
+  to: PropTypes.string,
+  label: PropTypes.string.isRequired,
+  title: PropTypes.string,
+  children: PropTypes.node,
+};
+
 export default function LiveFeelView({
   feelings,
   feelTopics = [],
@@ -194,7 +232,14 @@ export default function LiveFeelView({
   const totals = feelingTotals(feelings, feelTopics);
   const data = read?.data;
   const average = data?.totals?.measure?.value;
-  const rows = feelRows(data?.topics, share, average);
+  // The sessions in none of the requests are a row too, so the rows add up
+  // to the bar over them.
+  const other = otherRow(data);
+  const rows = feelRows(
+    [...(data?.topics ?? []), ...(other ? [other] : [])],
+    share,
+    average,
+  );
   const line = averageAt(share, average);
   const word = share.feeling;
   const how = feelHow(share, sort, average, units.many);
@@ -247,22 +292,14 @@ export default function LiveFeelView({
         </Box>
         <Box sx={{ pb: 1 }}>
           {rows.map((row) => (
-            <ButtonBase
+            <FeelRow
               key={row.topic.id}
-              component={RouterLink}
-              to={topicPath(row.topic)}
-              aria-label={`${row.topic.name}: ${formatPercent(row.value)} ${word}`}
-              sx={{
-                ...columns,
-                width: "100%",
-                py: 0.75,
-                textAlign: "left",
-                "&:hover": { bgcolor: "action.hover" },
-                "&.Mui-focusVisible": {
-                  outline: "2px solid",
-                  outlineColor: "border.focus",
-                },
-              }}
+              // Those in none of the requests have no page to open.
+              to={row.topic === other ? null : topicPath(row.topic)}
+              label={`${row.topic.name}: ${formatPercent(row.value)} ${word}`}
+              title={
+                row.topic === other ? otherTip("want", units.many) : undefined
+              }
             >
               <Stack
                 direction="row"
@@ -313,7 +350,7 @@ export default function LiveFeelView({
                   </Tooltip>
                 )}
               </Stack>
-            </ButtonBase>
+            </FeelRow>
           ))}
         </Box>
       </>

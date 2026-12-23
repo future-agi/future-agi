@@ -1973,10 +1973,11 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
   const ranked = items.filter((item) => item.ranked !== false);
   const notRanked =
     extra.not_ranked ?? items.filter((item) => item.ranked === false);
-  // Hidden topics' lost sessions add up in one "Others (N)" row.
-  const hiddenLost = Number(extra.hidden_lost ?? 0);
-  const hiddenCount = Number(extra.hidden_count ?? 0);
-  const peak = Math.max(1, hiddenLost, ...ranked.map((item) => item.lost ?? 0));
+  // The unresolved sessions in none of these topics add up in one row, Other,
+  // so the shares are of everything unresolved.
+  const otherLost = Number(extra.other_lost ?? 0);
+  const many = units?.many ?? "sessions";
+  const peak = Math.max(1, otherLost, ...ranked.map((item) => item.lost ?? 0));
   const worse = (item) => (item.chips ?? []).includes("got_worse");
   const shown = ranked;
   // The dashed rule sits under the rows the answer adds up: the top 2 on
@@ -2043,12 +2044,12 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
             )}
           </React.Fragment>
         ))}
-        {hiddenLost > 0 && (
+        {otherLost > 0 && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <RowTip
               lines={[
-                `Others (${formatCount(hiddenCount)})`,
-                `${formatCount(hiddenLost)} unresolved, added up across hidden topics`,
+                "Other",
+                `${formatCount(otherLost)} unresolved ${many} in none of the topics: not like enough to any of them, or in a hidden one`,
               ]}
               go={
                 onSort
@@ -2059,10 +2060,10 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
               <ButtonBase
                 onClick={onSort}
                 disabled={!onSort}
-                aria-label={`Others (${formatCount(hiddenCount)}): ${formatCount(hiddenLost)} unresolved in hidden topics`}
+                aria-label={`Other: ${formatCount(otherLost)} unresolved in none of the topics`}
                 sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
               >
-                <NameCell name={`Others (${formatCount(hiddenCount)})`} />
+                <NameCell name="Other" />
                 <Box
                   sx={{
                     ...trackCell,
@@ -2076,14 +2077,14 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
                       flexShrink: 0,
                       height: 10,
                       minWidth: 2,
-                      width: `${(80 * hiddenLost) / peak}%`,
+                      width: `${(80 * otherLost) / peak}%`,
                       borderRadius: "2px",
                       border: "1px dashed",
                       borderColor: "border.strong",
                     }}
                   />
                   <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                    {compactCount(hiddenLost)}
+                    {compactCount(otherLost)}
                   </Box>
                 </Box>
                 <Box sx={{ textAlign: "right", color: "text.secondary" }}>
@@ -2134,7 +2135,7 @@ FixFirstView.propTypes = {
   open: PropTypes.func.isRequired,
   // Ask these sessions for a topic, or null (filters are applied).
   ask: PropTypes.func,
-  // Opens the Outcome bars by most unresolved (the Others row).
+  // Opens the Outcome bars by most unresolved (the Other row).
   onSort: PropTypes.func,
   sessionsOf: PropTypes.func,
   units: PropTypes.object,
@@ -2200,8 +2201,9 @@ function spendChips(item, mostEscalated) {
   return chips.slice(0, 2);
 }
 
-function SpendView({ data, items, open }) {
+function SpendView({ data, items, open, units }) {
   const extra = data.extra ?? {};
+  const { other } = extra;
   const voice = Boolean(extra.voice);
   const spendOf = (item) => (voice ? item.call_hours : item.spend_usd);
   const unservedOf = (item) =>
@@ -2364,6 +2366,18 @@ function SpendView({ data, items, open }) {
           );
         })}
       </Box>
+      {/* The sessions the rows leave out, so the shares add up. */}
+      {other?.sessions > 0 && (
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          display="block"
+          data-testid="spend-other"
+          sx={{ mt: 1 }}
+        >
+          {`${extra.row_lens === "short" ? "No problem, or in no topic" : "Other"}: ${formatPercent(other.spend_share)} of ${what} for ${formatPercent(other.session_share)} of ${units?.many ?? "sessions"}`}
+        </Typography>
+      )}
     </>
   );
 }
@@ -2371,6 +2385,7 @@ SpendView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
   open: PropTypes.func.isRequired,
+  units: PropTypes.object,
 };
 
 // ---- Struggles with no error: errors to the left, the signal to the right
@@ -3712,9 +3727,9 @@ export default function LiveInsights({
   // says so while a view shows.
   const refusal = filterRefusal(query.error);
   // A view draws its rows; Fix first also draws when every lost unit is in
-  // hidden topics, as their Others row.
+  // no topic, as their Other row.
   const drawn =
-    rows.length > 0 || (view === "fixfirst" && Number(extra.hidden_lost) > 0);
+    rows.length > 0 || (view === "fixfirst" && Number(extra.other_lost) > 0);
   return (
     <Box sx={panel}>
       <Stack

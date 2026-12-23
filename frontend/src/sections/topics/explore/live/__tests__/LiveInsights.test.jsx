@@ -948,7 +948,7 @@ describe("What to fix first", () => {
         total_lost: 25344,
         top3_share: 0.49,
         not_ranked: [{ topic_id: "human", name: "Talk to a human" }],
-        hidden_lost: 0,
+        other_lost: 0,
       },
     });
     const { onOpen } = setup("fixfirst");
@@ -1072,7 +1072,7 @@ describe("What to fix first", () => {
         not_ranked: [{ topic_id: "human", name: "Talk to a human" }],
         not_ranked_note: "Not ranked: Talk to a human (hand-off expected)",
         lost_note: lostNote,
-        hidden_lost: 0,
+        other_lost: 0,
       },
     });
     setup("fixfirst");
@@ -2165,7 +2165,7 @@ describe("What to fix first, by the kind of fix", () => {
           action: { id: "open_topic", label: "Open topic" },
         }),
       ],
-      extra: { top3_share: 0.7, hidden_lost: 250, hidden_count: 4 },
+      extra: { top3_share: 0.7, other_lost: 250 },
     });
     const { onOpen } = setup("fixfirst");
     fireEvent.click(
@@ -2195,10 +2195,10 @@ describe("What to fix first, by the kind of fix", () => {
       name: /^Track an order: 100 unresolved/,
     });
     expect(within(track).getByText("Always low")).toBeVisible();
-    // Hidden topics add up in one Others row.
+    // Those in none of these topics add up in one Other row.
     expect(
       screen.getByRole("button", {
-        name: "Others (4): 250 unresolved in hidden topics",
+        name: "Other: 250 unresolved in none of the topics",
       }),
     ).toBeVisible();
   });
@@ -2252,17 +2252,17 @@ describe("What to fix first, by the kind of fix", () => {
     );
   });
 
-  it("draws the Others row when every lost unit is in hidden topics", () => {
+  it("draws the Other row when every lost unit is in no topic", () => {
     reads.views.fixfirst = envelope("fixfirst", {
-      answer: { text: "Others (3) · 18 runs unresolved" },
+      answer: { text: "Other · 18 runs unresolved" },
       items: [],
-      extra: { total_lost: 18, hidden_lost: 18, hidden_count: 3 },
+      extra: { total_lost: 18, other_lost: 18 },
     });
     setup("fixfirst");
-    expect(screen.getByText("Others (3) · 18 runs unresolved")).toBeVisible();
+    expect(screen.getByText("Other · 18 runs unresolved")).toBeVisible();
     expect(
       screen.getByRole("button", {
-        name: "Others (3): 18 unresolved in hidden topics",
+        name: "Other: 18 unresolved in none of the topics",
       }),
     ).toBeVisible();
     expect(
@@ -2275,7 +2275,7 @@ describe("What to fix first, by the kind of fix", () => {
       items: ["a", "b", "c", "d"].map((id) =>
         row({ topic_id: id, name: `Topic ${id}`, chips: ["always_low"] }),
       ),
-      extra: { total_lost: 400, rule_k: 2, rule_share: 0.5, hidden_lost: 0 },
+      extra: { total_lost: 400, rule_k: 2, rule_share: 0.5, other_lost: 0 },
     });
     setup("fixfirst");
     expect(
@@ -2315,9 +2315,14 @@ describe("Where the money goes, row by row", () => {
       extra: {
         spend_usd: 7840,
         voice: false,
+        other: { sessions: 649, session_share: 0.72, spend_share: 0.69 },
       },
     });
     const { onOpen } = setup("spend");
+    // What the rows leave out, so their shares add up.
+    expect(screen.getByTestId("spend-other")).toHaveTextContent(
+      /^Other: 69% of spend for 72% of sessions$/,
+    );
     const address = screen.getByRole("button", {
       name: /^Change delivery address/,
     });

@@ -54,49 +54,68 @@ function oriented(cell, measure) {
  * gap.
  */
 export function splitRows(breakdown, topics, measure) {
-  const values = new Map((breakdown?.values ?? []).map((v) => [v.v, v]));
+  const values = valuesOf(breakdown);
   const shown = new Map((topics ?? []).map((t) => [String(t.id), t]));
-  const rows = [];
-  for (const row of breakdown?.rows ?? []) {
-    const topic = shown.get(String(row.topic_id));
-    if (!topic) continue;
-    const cells = (row.cells ?? []).map((cell) => {
-      const value = values.get(cell.v) ?? { v: cell.v, label: cell.v };
-      return {
-        v: cell.v,
-        name: valueName(value),
-        sessions: Number(cell.sessions) || 0,
-        value: Number.isFinite(cell.value) ? cell.value : null,
-        worse: Boolean(cell.worse),
-        better: Boolean(cell.better),
-        tooFew: Boolean(cell.too_few),
-        other: Boolean(value.is_other),
-        unset: Boolean(value.is_unset),
-      };
-    });
-    for (const cell of cells) {
-      cell.rest = restOf(cells, cell);
-      cell.gap = oriented(cell, measure);
-    }
-    const worse = cells.filter((cell) => cell.worse);
-    const worst = row.quiet
-      ? null
-      : worse.reduce(
-          (low, cell) =>
-            low === null || (cell.gap ?? 0) < (low.gap ?? 0) ? cell : low,
-          null,
-        );
-    rows.push({
-      topic,
-      sessions: Number(row.sessions) || 0,
-      value: Number.isFinite(row.value) ? row.value : null,
-      gapLabel: row.gap_label || "",
-      quiet: Boolean(row.quiet) || !worst,
-      cells,
-      worst,
-    });
+  return (breakdown?.rows ?? [])
+    .filter((row) => shown.has(String(row.topic_id)))
+    .map((row) =>
+      entryOf(row, shown.get(String(row.topic_id)), values, measure),
+    );
+}
+
+/**
+ * The split's sessions in none of the topics, as one more entry, or null when
+ * it has none. It is no topic: it opens nothing and no value of it is called
+ * out. On Where AI falls short most of them had no problem.
+ */
+export function restRow(breakdown, lensId, measure) {
+  const row = breakdown?.other;
+  if (!(row?.sessions > 0)) return null;
+  const name = lensId === "short" ? "No problem, or in no topic" : "Other";
+  const topic = { id: "other", name, is_other: true };
+  return entryOf(row, topic, valuesOf(breakdown), measure);
+}
+
+const valuesOf = (breakdown) =>
+  new Map((breakdown?.values ?? []).map((v) => [v.v, v]));
+
+// One row of the split joined to its topic.
+function entryOf(row, topic, values, measure) {
+  const cells = (row.cells ?? []).map((cell) => {
+    const value = values.get(cell.v) ?? { v: cell.v, label: cell.v };
+    return {
+      v: cell.v,
+      name: valueName(value),
+      sessions: Number(cell.sessions) || 0,
+      value: Number.isFinite(cell.value) ? cell.value : null,
+      worse: Boolean(cell.worse),
+      better: Boolean(cell.better),
+      tooFew: Boolean(cell.too_few),
+      other: Boolean(value.is_other),
+      unset: Boolean(value.is_unset),
+    };
+  });
+  for (const cell of cells) {
+    cell.rest = restOf(cells, cell);
+    cell.gap = oriented(cell, measure);
   }
-  return rows;
+  const worse = cells.filter((cell) => cell.worse);
+  const worst = row.quiet
+    ? null
+    : worse.reduce(
+        (low, cell) =>
+          low === null || (cell.gap ?? 0) < (low.gap ?? 0) ? cell : low,
+        null,
+      );
+  return {
+    topic,
+    sessions: Number(row.sessions) || 0,
+    value: Number.isFinite(row.value) ? row.value : null,
+    gapLabel: row.gap_label || "",
+    quiet: Boolean(row.quiet) || !worst,
+    cells,
+    worst,
+  };
 }
 
 // 1, 2 or 5 times a power of ten: a step that reads well on an axis.

@@ -81,7 +81,9 @@ NO_SUBTOPICS_NOTE = "This topic has no sub-topics yet"
 GONE_NOTE = "This topic is no longer here"
 PROJECT_AVERAGE = "Project average"
 THIS_TOPIC = "This topic"
-NO_PROBLEM = "No problem found"
+# The sessions in none of Where AI falls short's topics: most had no problem,
+# the others fell short in a way none of the topics is.
+NO_PROBLEM = "No problem, or in no topic"
 OTHER = "Other"
 # A day's start step when the compare window has no label of its own: the
 # same day a week before, as analytics.compare_window names it. Previous 30

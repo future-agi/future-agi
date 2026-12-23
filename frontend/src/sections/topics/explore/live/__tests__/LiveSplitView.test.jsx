@@ -131,6 +131,53 @@ describe("Split view", () => {
     ).toBeVisible();
   });
 
+  // Two thirds of the first real run were in no topic: a split that left them
+  // out ranked its values by the rest.
+  describe("the sessions in none of the topics", () => {
+    const withRest = {
+      ...BREAKDOWN,
+      other: {
+        topic_id: "__other__",
+        sessions: 649,
+        value: 0.72,
+        gap_label: "",
+        quiet: true,
+        cells: [
+          { v: "v2.4", sessions: 350, value: 0.6 },
+          { v: "v2.3", sessions: 299, value: 0.86 },
+        ],
+      },
+    };
+    const rest = () => document.querySelector('[data-split-row="other"]');
+
+    it("are the last row, with nothing to open or called out", () => {
+      view({ breakdown: withRest });
+      expect(rest()).toHaveTextContent(/^Other72%/);
+      expect(rest()).not.toHaveAttribute("href");
+      expect(rest().querySelector("[data-tone]")).toBeNull();
+      expect(
+        rest().querySelector('[title*="v2.4 · 60%"][title*="350 sessions"]'),
+      ).not.toBeNull();
+      expect(within(rest()).getByText("Other")).toHaveAttribute(
+        "title",
+        "649 sessions in none of the topics",
+      );
+    });
+
+    it("say they may have had no problem where the AI falls short", () => {
+      view({
+        breakdown: withRest,
+        lens: { id: "short", name: "Where AI falls short" },
+      });
+      expect(rest()).toHaveTextContent(/^No problem, or in no topic/);
+    });
+
+    it("are left out while a search is for topics, and when there are none", () => {
+      view({ breakdown: withRest, withOther: false });
+      expect(rest()).toBeNull();
+    });
+  });
+
   it("keys each value's mark and rings the fold of small values", () => {
     view();
     const key = screen.getByLabelText("Values of Prompt Version");

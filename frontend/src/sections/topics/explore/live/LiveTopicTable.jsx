@@ -10,6 +10,7 @@ import {
   TableHead,
   TableRow,
   TableSortLabel,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
@@ -111,6 +112,74 @@ QuietChange.propTypes = {
   unproven: PropTypes.bool,
 };
 
+/**
+ * The sessions in none of the listed topics (`otherRow`), after them: the
+ * same numbers, with nothing to open and nothing called out.
+ */
+function OtherTableRow({ row, max, model, tip, feel }) {
+  const { measure } = model;
+  const delta = row.measure?.delta;
+  const quiet = { ...right, color: "text.secondary" };
+  return (
+    <TableRow data-testid="other-table-row" sx={{ height: ROW_HEIGHT.default }}>
+      <TableCell>
+        <Tooltip title={tip} arrow describeChild placement="top-start">
+          <Typography component="span" variant="s1" color="text.secondary">
+            {row.name}
+          </Typography>
+        </Tooltip>
+      </TableCell>
+      <TableCell sx={quiet}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="flex-end"
+          gap={1}
+        >
+          <Box sx={{ width: 120, display: "flex" }}>
+            {(row.outcomes || (feel && row.feelings)) && (
+              <OutcomeBar
+                topic={row}
+                max={max}
+                soft
+                muted
+                dense
+                labels={model.outcome_labels}
+                feel={feel}
+              />
+            )}
+          </Box>
+          <span>{formatCount(row.sessions)}</span>
+        </Stack>
+      </TableCell>
+      <TableCell sx={quiet}>{formatPercent(row.share)}</TableCell>
+      <TableCell sx={quiet}>
+        {metric(row.measure?.value, measure.unit)}
+      </TableCell>
+      <TableCell sx={quiet}>
+        {Number.isFinite(delta) && Math.abs(delta) > 1e-8 ? (
+          <QuietChange delta={delta} unit={measure.unit} />
+        ) : (
+          "–"
+        )}
+      </TableCell>
+      <TableCell sx={quiet}>
+        {Number.isFinite(row.users) ? formatCount(row.users) : "–"}
+      </TableCell>
+      <TableCell sx={quiet}>{metric(cell(row, "cost"), "usd")}</TableCell>
+      <TableCell />
+      <TableCell sx={{ width: 40, p: 0 }} />
+    </TableRow>
+  );
+}
+OtherTableRow.propTypes = {
+  row: PropTypes.object.isRequired,
+  max: PropTypes.number.isRequired,
+  model: PropTypes.object.isRequired,
+  tip: PropTypes.string.isRequired,
+  feel: PropTypes.bool,
+};
+
 export default function LiveTopicTable({
   model,
   topics,
@@ -119,6 +188,8 @@ export default function LiveTopicTable({
   handoffs,
   askDenied,
   limit,
+  other = null,
+  otherNote = "",
   noProblem = null,
   sort: heldSort,
   onSort,
@@ -131,7 +202,11 @@ export default function LiveTopicTable({
   const sort = onSort ? heldSort ?? UNSORTED : ownSort;
   const { measure } = model;
   const units = model.unit_label?.many || "sessions";
-  const max = Math.max(1, ...topics.map((t) => t.sessions || 0));
+  const max = Math.max(
+    1,
+    other?.sessions || 0,
+    ...topics.map((t) => t.sessions || 0),
+  );
   const rows = sortRows(topics, sort.key, sort.direction).slice(0, limit);
   const columns = [
     { key: "name", label: "Topic" },
@@ -368,8 +443,18 @@ export default function LiveTopicTable({
               </TableRow>
             );
           })}
-          {/* Where it falls short: the sessions with no problem, so the
-              rows add up to every session, as the bars' last row does. */}
+          {/* The sessions in none of the topics, then (where it falls short)
+              those with no problem, so the rows add up to every session, as
+              the bars' last rows do. */}
+          {other && (
+            <OtherTableRow
+              row={other}
+              max={max}
+              model={model}
+              tip={otherNote}
+              feel={feel}
+            />
+          )}
           {noProblem?.sessions > 0 && (
             <TableRow
               data-testid="no-problem-table-row"
@@ -402,6 +487,9 @@ LiveTopicTable.propTypes = {
   handoffs: PropTypes.object.isRequired,
   askDenied: PropTypes.bool,
   limit: PropTypes.number.isRequired,
+  // The sessions in none of the topics (otherRow), and what they are.
+  other: PropTypes.object,
+  otherNote: PropTypes.string,
   // Where it falls short: {sessions, share} that went fine.
   noProblem: PropTypes.object,
   // The header sort {key, direction, label} when the page holds it, and

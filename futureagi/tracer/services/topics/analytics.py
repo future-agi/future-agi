@@ -1734,6 +1734,16 @@ def _feelings(group: dict) -> dict | None:
     return counts if any(counts.values()) else None
 
 
+def _cost(group: dict) -> dict | None:
+    """What a group's units cost: all of them, and each of those whose cost is
+    known. None when none is."""
+    known = int(group.get("cost_n") or 0)
+    if not known:
+        return None
+    total = float(group.get("cost_sum") or 0)
+    return {"total_usd": total, "per_session_usd": total / known}
+
+
 def _signal_rates(group: dict) -> dict:
     n = int(group.get("n") or 0)
     return {s: _ratio(int(group.get(f"s_{s}") or 0), n) or 0.0 for s in SIGNAL_KEYS}
@@ -2172,7 +2182,6 @@ def topic_rows(
                 "q": None,
                 "significant": False,
             }
-        cost_n = int(now_group.get("cost_n") or 0)
         rows.append(
             {
                 "id": tid,
@@ -2187,15 +2196,7 @@ def topic_rows(
                 "outcomes": _outcomes(now_group),
                 "feelings": _feelings(now_group),
                 "measure": change,
-                "cost": (
-                    {
-                        "total_usd": float(now_group.get("cost_sum") or 0),
-                        "per_session_usd": float(now_group.get("cost_sum") or 0)
-                        / cost_n,
-                    }
-                    if cost_n
-                    else None
-                ),
+                "cost": _cost(now_group),
                 "sparkline": [
                     {"date": point["date"], "value": point["sessions"]}
                     for point in series.get(tid, [])
@@ -2321,6 +2322,52 @@ def sort_rows(rows: list[dict], sort: str | None, hib: bool) -> list[dict]:
         ordered = sorted(rows, key=by_sessions)
     others = [r for r in ordered if _is_other(r)]
     return [r for r in ordered if not _is_other(r)] + others
+
+
+def other_row(
+    lens: str,
+    now: dict,
+    prev: dict,
+    *,
+    measure_id: str | None,
+    matched: int,
+    unplaced: int = 0,
+    clean: int = 0,
+) -> dict:
+    """The window's units in none of the listed topics, as a row beside them,
+    so that the rows add up to every unit: unsorted or in a hidden topic
+    (``topic_aggregates``' None group), and the ``unplaced`` the lens holds no
+    row of. It is no kind of request, so its change is never tested with the
+    topics' own.
+
+    Where it falls short, most of them had no problem and have a row of their
+    own (``clean``): what is left fell short in a way none of the topics is.
+    Their outcomes and measure can't be told from the others' here, so the row
+    holds none."""
+    group = now.get(None) or {}
+    units = int(group.get("n") or 0) + unplaced
+    row: dict = {
+        "sessions": units,
+        "label": OTHER_LABEL,
+        "share": _ratio(units, matched) or 0.0,
+        "users": None,
+        "outcomes": None,
+        "feelings": None,
+        "measure": None,
+        "cost": None,
+    }
+    if lens == "short":
+        units = max(0, units - clean)
+        return {**row, "sessions": units, "share": _ratio(units, matched) or 0.0}
+    if group:
+        row.update(
+            users=int(group["users"]) if group.get("users") is not None else None,
+            outcomes=_outcomes(group),
+            feelings=_feelings(group),
+            measure=_change(measure_id, group, prev.get(None) or {}, None),
+            cost=_cost(group),
+        )
+    return row
 
 
 def _lens_sorting(config, lens: str) -> dict | None:
@@ -2912,7 +2959,25 @@ def _overview_body(
     compared = context["compare"]
     agg_measure = context["agg_measure"]
 
-    other_units = int((now.get(None) or {}).get("n") or 0)
+    sorting = _lens_sorting(config, lens) or store.sorting_progress(
+        project, config, lens
+    )
+    # Units the lens holds no row of (a reading in another embedding model
+    # waits for the nightly refit) are in no topic either; while a sort is
+    # under way they are only not sorted yet, as its progress says.
+    unplaced = 0
+    if sorting is None and not any(_is_other(row) for row in rows):
+        placed = sum(int(group.get("n") or 0) for group in now.values())
+        unplaced = max(0, matched - placed)
+    other = other_row(
+        lens,
+        now,
+        context["prev"],
+        measure_id=agg_measure,
+        matched=matched,
+        unplaced=unplaced,
+        clean=totals["clean"],
+    )
     no_problem = None
     if lens == "short":
         clean = totals["clean"]
@@ -2981,7 +3046,7 @@ def _overview_body(
             ),
         },
         "topics": rows,
-        "other": {"sessions": other_units, "label": OTHER_LABEL},
+        "other": other,
         "no_problem": no_problem,
         "feelings": feelings,
         "totals": {
@@ -2998,8 +3063,7 @@ def _overview_body(
             },
         },
         "filters_note": filters_note,
-        "sorting": _lens_sorting(config, lens)
-        or store.sorting_progress(project, config, lens),
+        "sorting": sorting,
         "updated_at": _iso(last_sorted_at),
     }
     return result, [row["id"] for row in rows]
@@ -3324,7 +3388,11 @@ def bridge_overview(
             "marker": None,
         },
         "topics": sort_rows(rows, sort, hib),
-        "other": {"sessions": len(grouped.get(None, [])), "label": OTHER_LABEL},
+        "other": {
+            **other_row(lens, {}, {}, measure_id=None, matched=matched),
+            "sessions": len(grouped.get(None, [])),
+            "share": _ratio(len(grouped.get(None, [])), matched) or 0.0,
+        },
         "no_problem": None,
         "feelings": None,
         "totals": {

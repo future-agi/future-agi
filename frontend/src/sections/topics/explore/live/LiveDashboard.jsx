@@ -79,6 +79,8 @@ import {
   rankedHighlights,
   strongChange,
   liveCsv,
+  otherRow,
+  otherTip,
   mapGroupings,
   opensSavedWhy,
   opensUnfilteredWhy,
@@ -1179,11 +1181,23 @@ function ReadyDashboard({
   const baselines = compareChoices.map((b) =>
     b.id === compare.id && comparedWith ? { ...b, label: comparedWith } : b,
   );
+  // The sessions in none of the topics, as the list's last row; a search is
+  // for topics, so it leaves them out. On Where AI falls short a split's own
+  // row holds those with no problem too, so its values are not Other's.
+  const other = topicQuery(query)
+    ? null
+    : otherRow(source, {
+        split: lensId === "short" ? null : breakdown,
+        basic,
+      });
   // Topics in scope, none with a session: the page says so rather than
-  // list every topic at 0. Filters that match no session say so too, with
-  // or without topic rows.
+  // list every topic at 0, unless the sessions are all in no topic or had no
+  // problem. Filters that match no session say so too, with or without topic
+  // rows.
+  const uncounted =
+    (source?.other?.sessions ?? 0) + (source?.no_problem?.sessions ?? 0);
   const noSessions =
-    (topics.length > 0 && !topics.some((t) => t.sessions > 0)) ||
+    (topics.length > 0 && !topics.some((t) => t.sessions > 0) && !uncounted) ||
     (filters.length > 0 && source?.totals?.matched_sessions === 0);
   const counted = unitWords(config);
   // The toolbar's menus in the page's words: what each grouping holds, the
@@ -1534,7 +1548,7 @@ function ReadyDashboard({
       lensId,
       lens?.name,
     );
-    saveCsv(liveCsv(model, shown), fileName);
+    saveCsv(liveCsv(model, shown, other), fileName);
     enqueueSnackbar(
       `Exported ${formatCount(shown.length)} topics to ${fileName} in your downloads.`,
       { variant: "success" },
@@ -1617,6 +1631,7 @@ function ReadyDashboard({
       <LiveSplitView
         breakdown={breakdown}
         topics={shown}
+        withOther={!topicQuery(query)}
         measure={model.measure}
         lens={lens}
         units={counted}
@@ -1838,6 +1853,7 @@ function ReadyDashboard({
               simulateReady={simulateReady}
               onMore={jump}
               filtered={narrowed}
+              elsewhere={uncounted > 0}
               onHover={setHovered}
             />
           ))}
@@ -1875,6 +1891,8 @@ function ReadyDashboard({
               handoffs={handoffs}
               releases={releases}
               highlight={hovered}
+              other={other}
+              otherNote={otherTip(lensId, counted.many)}
               noProblem={
                 !query && lensId === "short" ? source?.no_problem : null
               }

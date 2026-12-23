@@ -22,6 +22,7 @@ import {
   OTHER_NAME,
   blockedSuggestions,
   position,
+  restRow,
   scopeLine,
   splitNotes,
   splitRows,
@@ -284,7 +285,7 @@ function Dot({ cell, topic, splitName, unit, units, marks, scale }) {
   const mark = marks.of(cell);
   const size = mark.shape === "triangle" || mark.shape === "down" ? 13 : 10;
   const rest = Number.isFinite(cell.rest)
-    ? ` (rest of this topic ${metric(cell.rest, unit)})`
+    ? ` (rest of this ${topic.is_other ? "row" : "topic"} ${metric(cell.rest, unit)})`
     : "";
   const notes = [
     cell.other && "many small values folded together, never called out",
@@ -374,12 +375,18 @@ function DotRow({ entry, scale, unit, units, marks, to, splitName, compact }) {
   const said = worst
     ? `${worst.name} ${gapWords(worst.gap, unit)} worse`
     : entry.gapLabel || "no clear gap";
+  // The sessions in no topic have no page to open.
+  const link = to
+    ? {
+        component: RouterLink,
+        to,
+        "aria-label": `${topic.name}, ${said}`,
+      }
+    : {};
   return (
     <Box
-      component={RouterLink}
-      to={to}
+      {...link}
       data-split-row={topic.id}
-      aria-label={`${topic.name}, ${said}`}
       sx={{
         display: "grid",
         gridTemplateColumns: GRID,
@@ -389,18 +396,24 @@ function DotRow({ entry, scale, unit, units, marks, to, splitName, compact }) {
         minHeight: compact ? 34 : 44,
         borderBottom: "1px solid",
         borderColor: "divider",
-        color: "text.primary",
+        color: to ? "text.primary" : "text.secondary",
         textDecoration: "none",
-        "&:hover": { bgcolor: "action.hover" },
-        "&:focus-visible": focusRing,
+        ...(to && {
+          "&:hover": { bgcolor: "action.hover" },
+          "&:focus-visible": focusRing,
+        }),
       }}
     >
       <Stack {...row} sx={{ minWidth: 0 }}>
         <Typography
           variant="s1"
           noWrap
-          title={topic.name}
-          sx={{ fontWeight: 500 }}
+          title={
+            to
+              ? topic.name
+              : `${formatCount(entry.sessions)} ${units.many} in none of the topics`
+          }
+          sx={{ fontWeight: to ? 500 : 400 }}
         >
           {topic.name}
         </Typography>
@@ -456,7 +469,7 @@ function DotRow({ entry, scale, unit, units, marks, to, splitName, compact }) {
       </Box>
       <Box
         sx={{ textAlign: "right", minWidth: 0 }}
-        title={gapTipOf(entry, values, splitName, unit, units)}
+        title={to ? gapTipOf(entry, values, splitName, unit, units) : undefined}
       >
         {worst ? (
           <Box
@@ -500,7 +513,8 @@ DotRow.propTypes = {
   unit: PropTypes.string,
   units: PropTypes.object.isRequired,
   marks: PropTypes.object.isRequired,
-  to: PropTypes.string.isRequired,
+  // The topic's page; none for the sessions in no topic.
+  to: PropTypes.string,
   splitName: PropTypes.string.isRequired,
   compact: PropTypes.bool,
 };
@@ -791,6 +805,7 @@ QuietToggle.propTypes = {
 export default function LiveSplitView({
   breakdown,
   topics,
+  withOther = true,
   measure,
   lens,
   units = { one: "session", many: "sessions" },
@@ -822,7 +837,8 @@ export default function LiveSplitView({
   const rows = splitRows(breakdown, topics, measure);
   const hot = rows.filter((entry) => !entry.quiet);
   const calm = rows.filter((entry) => entry.quiet);
-  const scale = splitScale(rows, unit);
+  const rest = withOther ? restRow(breakdown, lens?.id, measure) : null;
+  const scale = splitScale(rest ? [...rows, rest] : rows, unit);
   const clear = unit === "pct" ? "8 points" : "12%";
   const notes = splitNotes(breakdown);
   if (MULTI_KEY.test(property.key ?? "")) notes.push(MULTI_NOTE);
@@ -837,7 +853,7 @@ export default function LiveSplitView({
       units={units}
       marks={marks}
       splitName={splitName}
-      to={topicPath(entry.topic)}
+      to={entry === rest ? undefined : topicPath(entry.topic)}
       compact={compact}
     />
   );
@@ -922,6 +938,8 @@ export default function LiveSplitView({
             />
           )}
           {showQuiet && calm.map((entry) => dotRow(entry, true))}
+          {/* Those in none of the topics, so the values' counts add up. */}
+          {rest && dotRow(rest, true)}
         </Box>
       </Box>
       <Footer>
@@ -935,6 +953,8 @@ LiveSplitView.propTypes = {
   breakdown: PropTypes.object.isRequired,
   /** The topics the page shows, joined to the split's rows by id. */
   topics: PropTypes.array.isRequired,
+  /** Draws the sessions in none of the topics too (not while searching). */
+  withOther: PropTypes.bool,
   measure: PropTypes.object,
   lens: PropTypes.object,
   /** What the project counts: {one, many}. */

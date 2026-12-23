@@ -293,7 +293,11 @@ def test_the_list_counts_other_and_totals(world):
     result = overview(world)
 
     # The hidden topic's 2 units and Other's own 2.
-    assert result["other"] == {"sessions": 4, "label": "Other"}
+    other = result["other"]
+    assert (other["sessions"], other["label"]) == (4, "Other")
+    # All four topics' rows and Other's are every session.
+    assert other["sessions"] + sum(t["sessions"] for t in result["topics"]) == 16
+    assert other["outcomes"]["unresolved"] == 2 and other["users"] == 2
     assert result["totals"]["sessions"] == 16
     assert result["totals"]["matched_sessions"] == 16
     assert result["totals"]["measure"]["value"] == pytest.approx(9 / 16)

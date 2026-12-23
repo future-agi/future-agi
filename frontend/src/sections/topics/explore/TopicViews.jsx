@@ -132,6 +132,63 @@ function SortingBar() {
 }
 
 /**
+ * Under the bars: the sessions in none of the topics (`otherRow`), on the
+ * same scale, so the rows add up to every session ("Other · 63%"). It opens
+ * nothing and is drawn calm: it is no topic.
+ */
+function OtherRow({ other, max, model, grid, slot, tip, feel }) {
+  const { measure } = model;
+  return (
+    <Box
+      data-testid="other-row"
+      sx={{
+        ...grid,
+        py: 1,
+        pr: "48px",
+        minHeight: 40,
+        typography: "s1",
+        color: "text.secondary",
+        borderTop: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      <Tooltip title={tip} arrow describeChild placement="top-start">
+        <span>{`${other.name} · ${formatPercent(other.share)}`}</span>
+      </Tooltip>
+      <Tooltip
+        title={`${formatCount(other.sessions)} ${model.unit_label?.many || "sessions"}`}
+        arrow
+        describeChild
+      >
+        <Box sx={right}>{compactCount(other.sessions)}</Box>
+      </Tooltip>
+      <Box className="topic-bar">
+        <OutcomeBar
+          topic={other}
+          max={max}
+          soft
+          muted
+          labels={model.outcome_labels}
+          feel={feel}
+        />
+      </Box>
+      <Box sx={{ ...right, pr: `${slot + 6}px` }}>
+        {metric(other.measure?.value, measure.unit)}
+      </Box>
+    </Box>
+  );
+}
+OtherRow.propTypes = {
+  other: PropTypes.object.isRequired,
+  max: PropTypes.number.isRequired,
+  model: PropTypes.object.isRequired,
+  grid: PropTypes.object.isRequired,
+  slot: PropTypes.number.isRequired,
+  tip: PropTypes.string.isRequired,
+  feel: PropTypes.bool,
+};
+
+/**
  * Under the bars of Where AI falls short: the sessions with no problem,
  * a hatched grey bar on the same scale ("No problem · 72%").
  */
@@ -295,6 +352,8 @@ function TopicGrid({
   askDenied,
   limit,
   highlight = null,
+  other = null,
+  otherNote = "",
   noProblem = null,
   tableSort,
   onTableSort,
@@ -327,7 +386,11 @@ function TopicGrid({
   const measured =
     view === "matrix" &&
     topics.some((t) => t.daily.some((p) => Number.isFinite(p.value)));
-  const max = Math.max(1, ...topics.map((t) => t.sessions));
+  const max = Math.max(
+    1,
+    other?.sessions ?? 0,
+    ...topics.map((t) => t.sessions),
+  );
   const cellMax =
     (split || measured) && measure.unit === "pct"
       ? 1
@@ -384,6 +447,8 @@ function TopicGrid({
         handoffs={handoffs}
         askDenied={askDenied}
         limit={limit}
+        other={other}
+        otherNote={otherNote}
         noProblem={noProblem}
         sort={tableSort}
         onSort={onTableSort}
@@ -742,6 +807,17 @@ function TopicGrid({
               </Box>
             );
           })}
+        {!empty && bars && live && other && (
+          <OtherRow
+            other={other}
+            max={max}
+            model={model}
+            grid={grid}
+            slot={slot}
+            tip={otherNote}
+            feel={feel}
+          />
+        )}
         {!empty && bars && live && noProblem?.sessions > 0 && (
           <NoProblemRow
             noProblem={noProblem}
@@ -765,6 +841,10 @@ TopicGrid.propTypes = {
   limit: PropTypes.number.isRequired,
   // The topic whose attention card is under the pointer: its row is marked.
   highlight: PropTypes.string,
+  // Live Topics: the sessions in none of the topics (otherRow), drawn after
+  // them, and what they are.
+  other: PropTypes.object,
+  otherNote: PropTypes.string,
   // Where AI falls short: {sessions, share} with no problem, drawn under
   // the bars.
   noProblem: PropTypes.object,
@@ -881,7 +961,10 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
               </Stack>
             ) : (
               <OutcomeLegend
-                topics={topics}
+                // Its shares are of every session drawn, Other's too.
+                topics={
+                  props.other?.outcomes ? [...topics, props.other] : topics
+                }
                 soft={model.source === "live"}
                 live={model.source === "live"}
                 labels={model.outcome_labels}

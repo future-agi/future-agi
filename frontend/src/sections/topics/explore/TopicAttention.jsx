@@ -1669,16 +1669,18 @@ function Loading({ onMore }) {
 }
 Loading.propTypes = { onMore: PropTypes.func.isRequired };
 
-// Topics in scope, none with a session: nothing is worth attention.
-function Empty({ onMore, units, filtered }) {
+// Topics in scope, none with a session: nothing is worth attention. With
+// sessions all in none of them (`elsewhere`), it says that.
+function Empty({ onMore, units, filtered, elsewhere }) {
+  let none = `No ${units.many} in this period`;
+  if (elsewhere) none = `None of the topics has ${units.many} in this period`;
+  else if (filtered) none = `No ${units.many} match these filters`;
   return (
     <Box component="section" aria-label="Worth your attention">
       <Heading onMore={onMore} />
       <Box sx={{ ...panel, px: 2, py: 3, textAlign: "center" }}>
         <Typography variant="s1" color="text.secondary">
-          {filtered
-            ? `No ${units.many} match these filters`
-            : `No ${units.many} in this period`}
+          {none}
         </Typography>
       </Box>
     </Box>
@@ -1688,6 +1690,7 @@ Empty.propTypes = {
   onMore: PropTypes.func.isRequired,
   units: PropTypes.object.isRequired,
   filtered: PropTypes.bool,
+  elsewhere: PropTypes.bool,
 };
 
 export default function TopicAttention({
@@ -1704,6 +1707,7 @@ export default function TopicAttention({
   busy,
   onMore,
   filtered,
+  elsewhere = false,
   onHover,
 }) {
   // Live Topics passes null while the server ranks its cards, so a guessed
@@ -1725,6 +1729,7 @@ export default function TopicAttention({
         onMore={onMore}
         units={units}
         filtered={topics.some((t) => t.filtered)}
+        elsewhere={elsewhere}
       />
     ) : null;
   const live = Boolean(lead.live);
@@ -2158,6 +2163,8 @@ TopicAttention.propTypes = {
   onMore: PropTypes.func.isRequired,
   // The page's own filters are on; else each live row's server note says.
   filtered: PropTypes.bool,
+  // Some of the scope's sessions are in none of the topics.
+  elsewhere: PropTypes.bool,
   // (topic id | null): the card under the pointer, whose row the list marks.
   onHover: PropTypes.func,
 };

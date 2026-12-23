@@ -168,8 +168,9 @@ const otherLast = (topic) => (topic.id === "other" || topic.is_other ? 1 : 0);
 /**
  * The rows: each request with its feelings, its share of the chosen
  * feeling and whether it sits 5 points or more past the average the wrong
- * way (above it, or below it for Satisfied). Other goes last; the server's
- * order is kept otherwise.
+ * way (above it, or below it for Satisfied). Other goes last and, being no
+ * one kind of request, is never called out; the server's order is kept
+ * otherwise.
  */
 export function feelRows(topics, share, average) {
   const better = share.feeling === "satisfied";
@@ -200,7 +201,10 @@ export function feelRows(topics, share, average) {
           share: read ? counts[i] / read : 0,
         })),
         value,
-        callOut: gap !== null && gap >= CALL_OUT_POINTS ? gap : null,
+        callOut:
+          gap !== null && gap >= CALL_OUT_POINTS && !topic.is_other
+            ? gap
+            : null,
       };
     });
   return rows

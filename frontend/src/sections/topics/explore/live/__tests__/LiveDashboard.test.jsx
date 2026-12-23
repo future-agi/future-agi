@@ -1534,6 +1534,58 @@ describe("the toolbar's menus", () => {
   });
 });
 
+// The first run on real sessions put two thirds of them in no topic; the list,
+// its export and its empty state counted none of them.
+describe("the sessions in none of the topics", () => {
+  const OTHER = {
+    sessions: 649,
+    label: "Other",
+    share: 0.56,
+    users: 40,
+    outcomes: {
+      resolved: 400,
+      partial: 0,
+      escalated: 0,
+      unresolved: 249,
+      unclear: 0,
+    },
+    feelings: null,
+    measure: { value: 0.62, previous: null, delta: null, significant: false },
+    cost: null,
+  };
+  const withOther = (topics) => ({
+    ...overviewOf(topics, { sessions: 1157, matched_sessions: 1157 }),
+    other: OTHER,
+  });
+
+  it("end the list, and the search for a topic leaves them out", async () => {
+    serve({ overview: () => ok(withOther([REFUNDS])) });
+    setup();
+    await table();
+    expect(screen.getByTestId("other-row")).toHaveTextContent("Other · 56%");
+    expect(screen.getByTestId("other-row")).toHaveTextContent("649");
+    const find = { name: "Find a topic by name" };
+    fireEvent.click(screen.getByRole("button", find));
+    fireEvent.change(screen.getByRole("textbox", find), {
+      target: { value: "refund" },
+    });
+    await waitFor(() => expect(screen.queryByTestId("other-row")).toBeNull());
+    await table();
+  });
+
+  it("are never no sessions, when no topic has any", async () => {
+    const empty = { ...REFUNDS, sessions: 0, outcomes: null };
+    serve({ overview: () => ok(withOther([empty])) });
+    setup();
+    await table();
+    expect(screen.getByTestId("other-row")).toBeVisible();
+    expect(screen.queryByText("No sessions in this period")).toBeNull();
+    expect(
+      screen.getByText("None of the topics has sessions in this period"),
+    ).toBeVisible();
+  });
+});
+
 // How users feel was drawn as an ordinary grouping (four feelings, by
 // resolution rate); the design draws the requests split by feeling.
 describe("How users feel, by request", () => {
@@ -1567,13 +1619,14 @@ describe("How users feel, by request", () => {
     confused: 50,
     frustrated: 100,
   };
-  const answerFeel = () =>
+  const answerFeel = (other = null) =>
     state.get.mockImplementation((url, config) => {
       reads.push(url);
       const kind = url.split("/").filter(Boolean).pop();
       if (kind === "overview" && config?.params?.lens === "want")
-        return ok(
-          overviewOf(
+        return ok({
+          other,
+          ...overviewOf(
             [
               wantTopic("refunds", "Refunds", 0.3, {
                 satisfied: 200,
@@ -1594,7 +1647,7 @@ describe("How users feel, by request", () => {
               measure: { value: 0.2 },
             },
           ),
-        );
+        });
       if (kind === "overview")
         return ok({
           ...overviewOf([
@@ -1668,6 +1721,34 @@ describe("How users feel, by request", () => {
           config.params.sort === "measure",
       ),
     ).toBe(true);
+  });
+
+  // The rows read 7%, 0%, 0% under a 12% total: nearly every frustrated
+  // session was in no request, and no row said so.
+  it("ends with the sessions in none of the requests, never called out", async () => {
+    answerFeel({
+      sessions: 400,
+      label: "Other",
+      share: 0.29,
+      feelings: { satisfied: 100, neutral: 60, confused: 0, frustrated: 240 },
+      measure: { value: 0.6, previous: null, delta: null, significant: false },
+    });
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    const last = await within(picture).findByTestId("feel-other");
+    expect(last).toHaveTextContent(/^Other400/);
+    expect(last).toHaveTextContent("60%");
+    expect(
+      within(last).getByRole("img", {
+        name: "Satisfied 25%, Neutral 15%, Confused 0%, Frustrated 60%",
+      }),
+    ).toBeInTheDocument();
+    expect(within(last).queryByTestId("feel-call-out")).toBeNull();
+    expect(last).not.toHaveAttribute("href");
   });
 
   it("reads the other built-in groupings ahead once this one has landed", async () => {
