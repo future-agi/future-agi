@@ -396,8 +396,9 @@ func eachListedCall(t *testing.T, p *Plugin, in, out int) {
 			}
 		}
 	}
-	// Listed with a price for an image they make, so a call for text is
-	// recorded as unpriced; it is held at its token price.
+	// Listed with a price per output image. The answers here hold only usage,
+	// so the gateway cannot know that they have no image and records them as
+	// unpriced; the calls are held at their token price.
 	known := []string{
 		"deep-research-pro-preview-12-2025", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
 		"vertex_ai/deep-research-pro-preview-12-2025", "vertex_ai/gemini-3.1-pro-preview", "vertex_ai/gemini-3.1-pro-preview-customtools",
