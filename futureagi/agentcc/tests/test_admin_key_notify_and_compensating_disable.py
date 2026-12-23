@@ -119,6 +119,7 @@ def test_admin_save_active_key_notifies_gateway_only_after_commit(
         "owner": "new-owner@example.com",
         "models": ["gpt-4.1"],
         "providers": ["anthropic"],
+        "allowed_ips": [],
         "metadata": {"env": "prod", "org_id": str(organization.id)},
     }
 

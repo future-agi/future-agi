@@ -334,6 +334,24 @@ def test_open_seen_redis_uses_the_collector_database():
         client.close()
 
 
+def test_open_separate_seen_redis_is_none_unless_its_url_is_set():
+    from tracer.services.trajectory_seen_contract import open_separate_seen_redis
+
+    with override_settings(FI_TRAJECTORY_SEEN_REDIS_URL=""):
+        assert open_separate_seen_redis() is None
+    with override_settings(
+        REDIS_URL="redis://localhost:16379/5",
+        FI_TRAJECTORY_SEEN_REDIS_URL="redis://seen-redis:6380/3",
+    ):
+        client = open_separate_seen_redis()
+    try:
+        kwargs = client.connection_pool.connection_kwargs
+        where = (kwargs["host"], kwargs["port"], kwargs["db"])
+        assert where == ("seen-redis", 6380, 3)
+    finally:
+        client.close()
+
+
 # ---------------------------------------------------------------------------
 # Reference audit on a live store
 # ---------------------------------------------------------------------------

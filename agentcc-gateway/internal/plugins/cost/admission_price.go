@@ -19,7 +19,7 @@ const (
 	// the request holds (images, characters, search units, a query).
 	WholeCall
 	// AfterTheCall: the call has a price, and only its answer tells the units
-	// (seconds, pages) or the price itself (a vendor's stated cost).
+	// (seconds, pages) or the price itself (a cost the provider states).
 	AfterTheCall
 )
 
@@ -41,7 +41,8 @@ type Admission struct {
 // provider providerID, will be recorded at, read before it is sent so that a
 // budget holds it at the price it is charged. It runs the price lookups of
 // priceAttempt, in their order, on a request whose answer names the model it
-// was sent.
+// was sent; but a price of the second list comes before a cost that only the
+// answer states, since it says how much to hold.
 func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) Admission {
 	// A copy, since attempts can start at once: only what the lookups read.
 	ahead := &models.RequestContext{
@@ -54,20 +55,41 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 	for k, v := range rc.Metadata {
 		ahead.Metadata[k] = v
 	}
-	a := &models.Attempt{Kind: kind, Provider: providerID, Model: model, CredentialType: models.CredentialBYOK}
-	if priced, unit := p.admissionUnits(ahead, a); unit {
+	sent := []models.Attempt{{Kind: kind, Provider: providerID, Model: model, CredentialType: models.CredentialBYOK}}
+	markFallbackHops(ahead, sent, 0)
+	a := &sent[0]
+	priced, unit := p.listedPrice(ahead, a)
+	if priced.Basis != NoPrice {
 		return priced
 	}
+	if !prepaidKey(ahead) {
+		if second := p.secondPricer(ahead, a, unit); second != nil {
+			if priced, _ := second.listedPrice(ahead, a); priced.Basis != NoPrice {
+				return priced
+			}
+		}
+	}
+	// Any other provider that may state a cost holds nothing: many serve
+	// models that cost nothing, whose calls would take the room of paid ones.
+	if !unit && readsReportedCost(rc.EndpointType) && p.reportedVendor(ahead) != "" {
+		return Admission{Basis: AfterTheCall}
+	}
+	return Admission{}
+}
+
+// listedPrice is AdmissionPrice from the org's own prices and p's price list;
+// unit reports whether the endpoint is charged by its own unit.
+func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (priced Admission, unit bool) {
+	if priced, unit = p.admissionUnits(ahead, a); unit {
+		return priced, true
+	}
 	card, source := p.cardFor(ahead, a, true, false, nil)
-	perToken := rc.EndpointType != "decision" && rc.EndpointType != "embedding" // as priceAttempt
+	perToken := ahead.EndpointType != "decision" && ahead.EndpointType != "embedding" // as priceAttempt
 	if source == models.CostSourceUnpriced && perToken {
 		card, source = p.borrowedCard(ahead, a)
 	}
 	if source == models.CostSourceUnpriced && !p.isStatedFree(ahead, a, nil) {
-		if readsReportedCost(rc.EndpointType) && p.reportedVendor(ahead) != "" {
-			return Admission{Basis: AfterTheCall}
-		}
-		return Admission{}
+		return Admission{}, false
 	}
 	if free := card; !card.Billable() {
 		free.ExplicitFree = true
@@ -75,7 +97,7 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 			card = free
 		}
 	}
-	priced := Admission{Basis: PerToken, Card: card}
+	priced = Admission{Basis: PerToken, Card: card}
 	if perToken {
 		priced.Tiered = func(promptTokens, completionTokens int) (float64, bool) {
 			usage := &models.Usage{PromptTokens: promptTokens, CompletionTokens: completionTokens}
@@ -83,20 +105,7 @@ func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKi
 			return usd, ok
 		}
 	}
-	return priced
-}
-
-// borrowedCard is the card of a model that has no entry under the name a sends
-// or under a's provider, but that priceBYOKModelDBOrOrg still finds a price
-// for: a Claude model written with a dot, or another vendor's model.
-func (p *Plugin) borrowedCard(rc *models.RequestContext, a *models.Attempt) (models.PriceCard, models.CostSource) {
-	for _, model := range catalogueNames(rc, a) {
-		if price, ok := p.modelDB().ProviderPricingAt(model, a.Provider, p.priceTableName(rc, a.Provider), billingTime(rc)); ok && price.InputPerToken > 0 {
-			card := models.PriceCard{Prompt: price.InputPerToken, Completion: price.OutputPerToken, Source: models.PriceSourceModelDB}
-			return scaleCard(card, p.aliasFactor(rc)), models.CostSourceModelDB
-		}
-	}
-	return models.PriceCard{}, models.CostSourceUnpriced
+	return priced, false
 }
 
 // admissionUnits is AdmissionPrice for an endpoint charged by its own unit
@@ -123,4 +132,17 @@ func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (p
 		return Admission{Basis: AfterTheCall}, true
 	}
 	return Admission{Basis: WholeCall, USD: usd}, true
+}
+
+// borrowedCard is the card of a model that has no entry under the name a sends
+// or under a's provider, but that priceBYOKModelDBOrOrg still finds a price
+// for: a Claude model written with a dot, or another vendor's model.
+func (p *Plugin) borrowedCard(rc *models.RequestContext, a *models.Attempt) (models.PriceCard, models.CostSource) {
+	for _, model := range catalogueNames(rc, a) {
+		if price, ok := p.modelDB().ProviderPricingAt(model, a.Provider, p.priceTableName(rc, a.Provider), billingTime(rc)); ok && price.InputPerToken > 0 {
+			card := models.PriceCard{Prompt: price.InputPerToken, Completion: price.OutputPerToken, Source: models.PriceSourceModelDB}
+			return scaleCard(card, p.aliasFactor(rc)), models.CostSourceModelDB
+		}
+	}
+	return models.PriceCard{}, models.CostSourceUnpriced
 }

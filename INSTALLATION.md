@@ -82,7 +82,10 @@ branch other than `main`, add `--from-source`; see
 
 1. Copies `.env.example` to `.env` if missing, generates the secrets of a fresh
    install (see [Secrets](#secrets-that-must-be-changed)) and records the
-   setup. Nothing else in `.env` is required for a local install.
+   setup. Nothing else in `.env` is required for a local install. On Linux and
+   macOS, `.env` is kept private (`0600`); if `.env` is a symlink, re-running
+   the installer replaces the link itself with a private regular file
+   containing the preserved values rather than following the symlink target.
 2. Checks the host ports, the Docker VM's memory, CPUs and architecture, and
    that Docker can see the checkout.
 3. Pulls the images, or builds them with `--from-source`.
@@ -1610,15 +1613,18 @@ When you upgrade from an earlier release, note these changes:
 
 - **UI and LLM gateway default to `127.0.0.1`.** Standalone, Distributed and
   `docker-compose.frontend.yml` now default `FI_UI_BIND` and `FI_GATEWAY_BIND`
-  to `127.0.0.1` instead of `0.0.0.0`. An upgraded install keeps what it had:
-  when the UI or gateway container publishes its port on every interface and
-  `.env` (or `deploy/.env.production`) does not set the variable, a manual
-  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=0.0.0.0` and/or
-  `FI_GATEWAY_BIND=0.0.0.0` and say so. Set them to `127.0.0.1` afterwards to
-  keep the UI and gateway to the host. Fresh installs, and upgrades that run
-  without those tools (a plain `git pull && docker compose up -d`, an
-  automatic update, or after `docker compose down` removed the containers),
-  get `127.0.0.1`: remote
+  to `127.0.0.1`; releases up to v1.68.0 listened on every interface. An
+  upgraded install keeps what it had: when the UI or gateway container
+  publishes its port on every interface and `.env` (or
+  `deploy/.env.production`) does not set the variable, a manual
+  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=` and/or
+  `FI_GATEWAY_BIND=` and say so. The empty value means every IPv4 and IPv6
+  interface; only an unset variable means `127.0.0.1`. They write `0.0.0.0` or
+  `::` instead when the port was published on IPv4 only or IPv6 only. Set both
+  to `127.0.0.1` afterwards to keep the UI and gateway to the host. Fresh
+  installs, and upgrades that run without those tools (a plain
+  `git pull && docker compose up -d`, an automatic update, or after
+  `docker compose down` removed the containers), get `127.0.0.1`: remote
   browsers and clients on `:3000` or `:8090` then get connection refused until
   `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
   callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
@@ -1637,11 +1643,25 @@ When you upgrade from an earlier release, note these changes:
     working. To keep the old behaviour, add `FI_UI_BIND=0.0.0.0` (and
     `FI_GATEWAY_BIND=0.0.0.0` for remote gateway callers) to
     `deploy/.env.production` before the `up`.
-  - **Security.** `0.0.0.0` publishes plain HTTP on every interface, and
-    Docker's published ports bypass host firewalls such as `ufw`. Restrict
-    the ports to your proxy (cloud firewall, security group or the
-    `DOCKER-USER` chain) and keep them off the internet, or leave the
+  - **Security.** `0.0.0.0` and an empty value publish plain HTTP on every
+    interface, and Docker's published ports bypass host firewalls such as
+    `ufw`. Restrict the ports to your proxy (cloud firewall, security group or
+    the `DOCKER-USER` chain) and keep them off the internet, or leave the
     variables unset and put the proxy on the host.
+- **Service provider error rate alerts measure providers with errors.** The
+  metric is now the share of providers that had at least one error, as the
+  alert pages describe it; v1.68 and earlier measured the share that had none.
+  Static alerts saved before v1.68 are converted and fire as before. Alerts
+  created on a v1.68 release keep their numbers and are now judged on the
+  share with errors, so one tuned to the values that release charted can fire
+  all the time or never: review their thresholds after the upgrade. The
+  migration prints how many there are, deleted ones included, on a line that
+  ends `already current, now read on the share with errors: <count>`, and no
+  such line when there are none.
+- **Hugging Face dataset imports use each organization's own key.**
+  `HUGGINGFACE_API_TOKEN` no longer has any effect. If `.env` sets it, save a
+  Hugging Face key under **Settings › AI Providers** in every organization
+  that imports gated or private datasets, before you upgrade.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
@@ -2241,7 +2261,7 @@ When the trajectory item store is in use (ClickHouse schema `040` applied and
 the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
 pointers into the `trajectory_items` table instead of its full input and
 output. The two tables must be backed up and restored together, and the
-collectors' Redis "seen" sets must be cleared after a restore.
+seen store's Redis "seen" sets must be cleared after a restore.
 
 Back up and restore:
 
@@ -2255,9 +2275,21 @@ Back up and restore:
    `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
    (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
    It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
-   collector reuses an item the restore removed. It prints counts only. Seen
-   sets are a cache: the reset removes no stored item, and collectors write
-   each active item once more.
+   collector reuses an item the restore removed. It acts on the seen store's
+   own Redis when `FI_TRAJECTORY_SEEN_REDIS_URL` names one, else on the
+   collectors' Redis, and prints that Redis (host, port and database, never a
+   password), whether it was verified as the collectors' seen store, and how
+   many seen-set keys it removed. With the collectors stopped it compares
+   with the last store they named. It changes nothing, exits non-zero and
+   says what to check when `FI_TRAJECTORY_SEEN_REDIS_URL` is not a usable
+   URL, or when the check answers no: a Redis cannot be read, a running
+   collector could not read its own store id, running collectors name
+   different stores, the Redis holds no store id although a collector has
+   named one, the collectors named another Redis, or a separate store
+   (`FI_TRAJECTORY_SEEN_REDIS_URL` set) was never named by any collector. The
+   [CH25 migration guide](futureagi/docs/CH25_MIGRATION.md) lists these with
+   their codes. Seen sets are a cache: the reset removes no stored item, and
+   collectors write each active item once more.
 5. Start the collectors.
 6. Run `python manage.py trajectory_audit --since <backup time>` and expect
    `"violations": 0`.

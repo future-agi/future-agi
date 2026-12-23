@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -490,6 +491,11 @@ func (p *GuardrailPlugin) buildOrgSnapshot(orgID string, revision uint64, cfg *t
 		}
 		// Handled by static engine rules.
 		if p.engine != nil && p.engine.HasRule(name) {
+			continue
+		}
+		if math.IsNaN(check.ConfidenceThreshold) || math.IsInf(check.ConfidenceThreshold, 0) || check.ConfidenceThreshold < 0 || check.ConfidenceThreshold > 1 {
+			failed = append(failed, name)
+			snap.checks[name] = unbuiltOrgCheck{name: name}
 			continue
 		}
 		g, err := p.buildOrgCheck(orgID, name, check)

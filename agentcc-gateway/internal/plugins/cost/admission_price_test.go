@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -205,19 +207,156 @@ func TestAdmissionPriceWithAVendorsStatedCost(t *testing.T) {
 	}
 }
 
+// A call whose price the first list lacks is held at the price the second list
+// books it at. Where that list has none either, only a trusted vendor's call
+// has a price that its answer tells.
+func TestAdmissionPriceAfterAMissInThePriceList(t *testing.T) {
+	zero := 0.0
+	unusable := map[string]modeldb.ModelOverride{
+		"acme/new-rerank": {Provider: "acme", Mode: "rerank", Pricing: &modeldb.PricingOverride{InputPerQuery: &zero}},
+	}
+	for _, tc := range []struct {
+		name, endpoint, provider, model string
+		in, out                         int
+		overrides                       map[string]modeldb.ModelOverride
+		change                          func(*Plugin, *models.RequestContext)
+		want                            PriceBasis
+		cost                            string // recorded after the call, on an answer that states no cost
+	}{
+		{name: "the second list", model: "new-model", in: 1000, out: 100, want: PerToken, cost: "0.001200"},
+		{name: "the second list, a long prompt", model: "new-model", in: 300_000, out: 1000, want: PerToken, cost: "1.205000"},
+		{name: "the second list, a trusted vendor", provider: "openrouter", model: "acme/new-model", in: 1000, out: 100, want: PerToken, cost: "0.001200"},
+		{name: "the second list states it is free", model: "free-model", in: 1000, out: 100, want: PerToken},
+		{name: "the second list, an embedding", endpoint: "embedding", model: "new-embed", in: 1000, want: PerToken, cost: "0.000500"},
+		{name: "the second list, a rerank", endpoint: "rerank", model: "new-rerank", want: WholeCall, cost: "0.002000"},
+		{name: "a price of 0 the operator set is the first list's answer", endpoint: "rerank", model: "new-rerank", overrides: unusable, want: NoPrice},
+		{name: "a first list price comes before the second's", provider: "openai", model: "gpt-4o", in: 1000, out: 100, want: PerToken, cost: "0.003500"},
+		{name: "free in the first list, priced in the second", provider: "ollama", model: "llama3", in: 1000, out: 100, want: PerToken},
+		{name: "a cost only a trusted vendor's answer states", provider: "openrouter", model: "nobody-lists-this", in: 1000, out: 100, want: AfterTheCall},
+		{name: "a cost only another provider's answer states", model: "nobody-lists-this", in: 1000, out: 100, want: NoPrice},
+		{name: "an endpoint whose answer states no cost", endpoint: "embedding", model: "nobody-lists-this", in: 1000, want: NoPrice},
+		{name: "a prepaid key, the second list has a price", model: "new-model", in: 1000, out: 100, want: NoPrice, change: prepaid},
+		{name: "a prepaid key, a provider that can state a cost", model: "nobody-lists-this", in: 1000, out: 100, want: NoPrice, change: prepaid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := fallbackPlugin(nil, tc.overrides)
+			if tc.provider == "" {
+				tc.provider = "acme"
+			}
+			rc := newRC(tc.model, tc.in, tc.out)
+			switch tc.endpoint {
+			case "":
+				tc.endpoint = "chat"
+			case "embedding":
+				rc = embeddingRC(tc.model, tc.provider, nil)
+			case "rerank":
+				rc = modalityRC("rerank", tc.model)
+				rc.RerankResponse = &models.RerankResponse{}
+			}
+			rc.Provider, rc.EndpointType = tc.provider, tc.endpoint
+			rc.Metadata["billing_mode"] = models.BillingModeBYOK
+			if tc.change != nil {
+				tc.change(p, rc)
+			}
+
+			price := p.AdmissionPrice(rc, models.AttemptPrimary, tc.provider, tc.model)
+			if price.Basis != tc.want {
+				t.Fatalf("basis = %v, want %v", price.Basis, tc.want)
+			}
+			held := price.USD
+			if price.Basis == PerToken {
+				held = float64(tc.in)*price.Card.Prompt + float64(tc.out)*price.Card.Completion
+				if price.Tiered != nil {
+					if usd, ok := price.Tiered(tc.in, tc.out); ok {
+						held = usd
+					}
+				}
+				if price.Card.ExplicitFree != (tc.cost == "") {
+					t.Errorf("free = %v, want %v", price.Card.ExplicitFree, tc.cost == "")
+				}
+			}
+			p.ProcessResponse(context.Background(), rc)
+			if rc.Metadata["cost"] != tc.cost {
+				t.Fatalf("recorded %q, want %q", rc.Metadata["cost"], tc.cost)
+			}
+			if tc.cost != "" && fmt.Sprintf("%.6f", held) != tc.cost {
+				t.Errorf("held $%.6f before the call, recorded $%s after it", held, tc.cost)
+			}
+		})
+	}
+}
+
+func prepaid(_ *Plugin, rc *models.RequestContext) {
+	rc.Metadata["key_type"], rc.Metadata["auth_key_id"] = "managed", "key-1"
+}
+
+// The first model sent can be a fallback already: nothing serves the model
+// asked for. It is held at its own price, as it is booked, and not at the
+// price the org set for the model asked for.
+func TestAdmissionPriceOfAFallbackSentFirst(t *testing.T) {
+	store := tenant.NewStore()
+	store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{"asked-for": {InputPerMTok: 100, OutputPerMTok: 100}}}})
+	p := fallbackPlugin(store, nil)
+	rc := newRC("asked-for", 1000, 100)
+	rc.Provider, rc.EndpointType, rc.ResolvedModel = "acme", "chat", "new-model"
+	rc.Metadata["billing_mode"], rc.Metadata[tenant.MetadataKeyOrgID] = models.BillingModeBYOK, "org-1"
+	rc.Metadata["fallback_model"] = "new-model"
+
+	price := p.AdmissionPrice(rc, models.AttemptPrimary, "acme", "new-model")
+	rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "acme", Model: "new-model",
+		CredentialType: models.CredentialBYOK, Outcome: models.OutcomeSuccess})
+	p.ProcessResponse(context.Background(), rc)
+	held := fmt.Sprintf("%.6f", 1000*price.Card.Prompt+100*price.Card.Completion)
+	if rc.Metadata["cost"] != "0.001200" || held != rc.Metadata["cost"] {
+		t.Errorf("held $%s, recorded $%s, want $0.001200 for both", held, rc.Metadata["cost"])
+	}
+}
+
 // Each chat model of the price list, under the names callers write and
 // providers serve it under, is held at the amount it is recorded at.
+// With a second price list, the names only that one has and the names both
+// have, at different prices, are held at the recorded amount too.
 func TestAdmissionPriceFindsEachPriceTheRecordFinds(t *testing.T) {
-	const in, out = 1000, 100
-	db := modeldb.New(modeldb.BundledModels, nil)
-	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	// The first list has every other name. The second has them all, at three
+	// times the price where the first has the name too. A bare name keeps its
+	// price: one set for it would also go before a provider's own entry.
+	first, dearer := map[string]*modeldb.ModelInfo{}, map[string]modeldb.ModelOverride{}
+	for i, key := range slices.Sorted(maps.Keys(modeldb.BundledModels)) {
+		if i%2 == 0 {
+			m := modeldb.BundledModels[key]
+			first[key] = m
+			if !strings.Contains(key, "/") {
+				continue
+			}
+			in, out := 3*m.Pricing.InputPerToken, 3*m.Pricing.OutputPerToken
+			dearer[key] = modeldb.ModelOverride{Pricing: &modeldb.PricingOverride{InputPerToken: &in, OutputPerToken: &out}}
+		}
+	}
+	secondDB := modeldb.New(modeldb.BundledModels, dearer)
+	for name, list := range map[string]map[string]*modeldb.ModelInfo{"one list": modeldb.BundledModels, "two lists": first} {
+		for _, tokens := range [][2]int{{1000, 100}, {300_000, 10_000}} { // the second at the rates of a long prompt
+			t.Run(fmt.Sprintf("%s, %d tokens", name, tokens[0]), func(t *testing.T) {
+				t.Parallel()
+				db := modeldb.New(list, nil)
+				p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+				if name == "two lists" {
+					p.SetFallbackModelDB(func() *modeldb.ModelDB { return secondDB })
+				}
+				eachListedCall(t, p, tokens[0], tokens[1])
+			})
+		}
+	}
+}
+
+// eachListedCall compares what p holds and records for a call of in and out
+// tokens to each listed chat model.
+func eachListedCall(t *testing.T, p *Plugin, in, out int) {
+	t.Helper()
 	dotted := regexp.MustCompile(`(claude-(?:[a-z]+-)?\d)-(\d)`)
-	// Listed with a price for an image they make, so a call for text is
-	// recorded as unpriced; it is held at its token price.
-	heldOnly := regexp.MustCompile(`(gemini-3\.1-pro-preview(-customtools)?|deep-research-pro-preview-12-2025)$`)
-	differ := 0
+	differ, heldOnly := 0, map[string]bool{}
 	for key, m := range modeldb.BundledModels {
-		if m.Mode != "chat" {
+		if m.Mode != "chat" || (key == "gemini-2.0-flash-exp" && in > 128_000) { // listed at $0 past that length
 			continue
 		}
 		bare := key[strings.IndexByte(key, '/')+1:]
@@ -230,17 +369,20 @@ func TestAdmissionPriceFindsEachPriceTheRecordFinds(t *testing.T) {
 			rc.Request = &models.ChatCompletionRequest{Model: sent[1], Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
 			rc.Metadata["billing_mode"] = models.BillingModeBYOK
 			price := p.AdmissionPrice(rc, models.AttemptPrimary, sent[0], sent[1])
-			held := in*price.Card.Prompt + out*price.Card.Completion
-			if price.Tiered != nil {
+			held := float64(in)*price.Card.Prompt + float64(out)*price.Card.Completion
+			// The dearer of the two is held. A short call is compared at the
+			// card alone: Tiered would hide a wrong card.
+			if price.Tiered != nil && in > 100_000 {
 				if usd, ok := price.Tiered(in, out); ok {
-					held = usd
+					held = max(held, usd)
 				}
 			}
 			p.ProcessResponse(context.Background(), rc)
 
 			recorded, _ := strconv.ParseFloat(rc.Metadata["cost"], 64) // none for a free call
 			priced, booked := price.Basis != NoPrice, rc.Metadata["cost_source"] != string(models.CostSourceUnpriced)
-			if priced && !booked && heldOnly.MatchString(sent[1]) {
+			if priced && !booked {
+				heldOnly[key] = true
 				continue
 			}
 			if priced == booked && math.Abs(held-recorded) <= 1e-6 { // both are rounded to a micro-dollar
@@ -251,7 +393,34 @@ func TestAdmissionPriceFindsEachPriceTheRecordFinds(t *testing.T) {
 			}
 		}
 	}
+	// Listed with a price for an image they make, so a call for text is
+	// recorded as unpriced; it is held at its token price.
+	known := []string{
+		"deep-research-pro-preview-12-2025", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
+		"vertex_ai/deep-research-pro-preview-12-2025", "vertex_ai/gemini-3.1-pro-preview", "vertex_ai/gemini-3.1-pro-preview-customtools",
+	}
+	if got := slices.Sorted(maps.Keys(heldOnly)); !slices.Equal(got, known) {
+		t.Errorf("held at a price and recorded with none: %v, want %v", got, known)
+	}
 	if differ > 10 {
 		t.Errorf("%d calls differ in all", differ)
+	}
+}
+
+// The org's own price for a model comes before a cost the answer states, for
+// the hold and for the record: an org that wants such calls held sets one.
+func TestAnOrgsOwnPriceComesBeforeAStatedCost(t *testing.T) {
+	store := tenant.NewStore()
+	store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{Enabled: true,
+		CustomPricing: map[string]*tenant.CustomPricing{"house-model": {InputPerMTok: 10, OutputPerMTok: 20}}}})
+	for _, provider := range []string{"acme", "openrouter"} {
+		p := fallbackPlugin(store, nil)
+		rc := answeredRC(t, provider, "house-model", `{"prompt_tokens":1000,"completion_tokens":100,"cost":0.5}`)
+		price := p.AdmissionPrice(rc, models.AttemptPrimary, provider, "house-model")
+		p.ProcessResponse(context.Background(), rc)
+		held := fmt.Sprintf("%.6f", 1000*price.Card.Prompt+100*price.Card.Completion)
+		if rc.Metadata["cost"] != "0.012000" || held != rc.Metadata["cost"] {
+			t.Errorf("%s: held $%s, recorded $%s, want $0.012000 for both", provider, held, rc.Metadata["cost"])
+		}
 	}
 }

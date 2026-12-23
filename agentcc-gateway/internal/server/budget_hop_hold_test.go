@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,10 +22,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// hopBudget is a hard $1 org budget and the price of a call by where it goes.
-func hopBudget(price func(a budgetplugin.Attempt) float64) *budgetplugin.Plugin {
+// hopBudget is a hard $1 budget of org and the price of a call by where it goes.
+func hopBudget(org string, price func(a budgetplugin.Attempt) float64) *budgetplugin.Plugin {
 	tenants := tenant.NewStore()
-	tenants.Set("fallback-org", &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, DefaultPeriod: "monthly", OrgLimit: 1, HardLimit: true}})
+	tenants.Set(org, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{Enabled: true, DefaultPeriod: "monthly", OrgLimit: 1, HardLimit: true}})
 	p := budgetplugin.New(nil, budgetplugin.NewPricingLookup(nil), false, tenants)
 	p.SetAdmissionEstimator(func(_ context.Context, rc *models.RequestContext, a budgetplugin.Attempt) budgetplugin.CallEstimate {
 		if a.Model == "" {
@@ -36,15 +37,29 @@ func hopBudget(price func(a budgetplugin.Attempt) float64) *budgetplugin.Plugin 
 }
 
 // holdBeside admits a call that stays in flight and returns its end.
-func holdBeside(t *testing.T, p *budgetplugin.Plugin) (end func()) {
+func holdBeside(t *testing.T, p *budgetplugin.Plugin, org string) (end func()) {
 	t.Helper()
-	rc := models.AcquireRequestContext()
-	rc.Model, rc.Provider = "beside", "elsewhere"
-	rc.Metadata["org_id"], rc.Metadata["key_org_id"] = "fallback-org", "fallback-org"
-	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
-		t.Fatalf("the call beside was refused: %s", res.Error.Message)
+	end, refusal := admitBeside(p, org, "beside")
+	if refusal != nil {
+		t.Fatalf("the call beside was refused: %s", refusal.Message)
 	}
-	return rc.RunFinalizers
+	return end
+}
+
+// admitBeside asks org's budget for another call, of model.
+func admitBeside(p *budgetplugin.Plugin, org, model string) (end func(), refusal *models.APIError) {
+	rc := models.AcquireRequestContext()
+	rc.Model, rc.Provider = model, "elsewhere"
+	rc.Metadata["org_id"], rc.Metadata["key_org_id"] = org, org
+	res := p.ProcessRequest(context.Background(), rc)
+	return rc.RunFinalizers, res.Error
+}
+
+// hasRoom reports whether org's budget has room for a call of model now.
+func hasRoom(p *budgetplugin.Plugin, org, model string) bool {
+	end, refusal := admitBeside(p, org, model)
+	end()
+	return refusal == nil
 }
 
 func skippedForBudget(attempts []models.Attempt) (n int) {
@@ -63,13 +78,13 @@ func skippedForBudget(attempts []models.Attempt) (n int) {
 func TestModelFallbackWaitsForBudgetRoom(t *testing.T) {
 	forEachFallbackSource(t, func(t *testing.T, stream, orgChains bool) {
 		srv, gateway, up := newFallbackAdmissionServer(t, stream, orgChains, map[string][]string{"primary": {"fallback"}}, nil)
-		budget := hopBudget(func(a budgetplugin.Attempt) float64 {
+		budget := hopBudget("fallback-org", func(a budgetplugin.Attempt) float64 {
 			return map[string]float64{"primary": 0.01, "fallback": 0.6, "beside": 0.5}[a.Model]
 		})
 		log := &attemptsCapture{}
 		srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), budget, log)
 
-		end := holdBeside(t, budget)
+		end := holdBeside(t, budget, "fallback-org")
 		status, body := probeRequest(t, gateway, "primary", fallbackAdmissionKey, stream)
 		if !strings.Contains(body, `"provider_status":503`) || strings.Contains(body, "budget") {
 			t.Errorf("status = %d, body = %s; want the first provider's error", status, body)
@@ -126,7 +141,7 @@ func TestResponsesFailoverWaitsForBudgetRoom(t *testing.T) {
 				cfg.Providers[name] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-5"}}
 			}
 			srv, gateway := newProbeServer(t, cfg, tenant.NewStore())
-			budget := hopBudget(func(a budgetplugin.Attempt) float64 {
+			budget := hopBudget("fallback-org", func(a budgetplugin.Attempt) float64 {
 				switch {
 				case a.Model == "beside":
 					return 0.5
@@ -150,7 +165,7 @@ func TestResponsesFailoverWaitsForBudgetRoom(t *testing.T) {
 				return resp.StatusCode, string(body)
 			}
 
-			end := holdBeside(t, budget)
+			end := holdBeside(t, budget, "fallback-org")
 			if status, body := post(); !strings.Contains(body, "503") || strings.Contains(body, "budget") {
 				t.Errorf("status = %d, body = %s; want the first provider's error", status, body)
 			}
@@ -165,6 +180,149 @@ func TestResponsesFailoverWaitsForBudgetRoom(t *testing.T) {
 				t.Errorf("status = %d, body = %s, %d calls in all; want the second provider's answer once there is room", status, body, calls.Load())
 			}
 		})
+	}
+}
+
+// heldAttempts is the budget, and notes each provider an attempt is held for,
+// with "+" when a call of "most" then has no room beside it.
+type heldAttempts struct {
+	*budgetplugin.Plugin
+	seen []string
+}
+
+func (b *heldAttempts) HoldAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError {
+	refusal := b.Plugin.HoldAttempt(ctx, rc, kind, provider, model)
+	if !hasRoom(b.Plugin, orgPolicyOrg, "most") {
+		provider += "+"
+	}
+	b.seen = append(b.seen, provider)
+	return refusal
+}
+
+// A failover target that the org's rules refuse is not sent, so the budget
+// holds nothing for it, however dear it is.
+func TestTargetRefusedByTheOrgRulesHoldsNoBudget(t *testing.T) {
+	targets := []orgPolicyTarget{{"allowed-a", http.StatusServiceUnavailable}, {"refused-b", http.StatusOK}, {"allowed-c", http.StatusOK}}
+	for _, rule := range orgPolicyFailoverRules {
+		for _, route := range failoverRoutes {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%t", rule.name, route.name, stream), func(t *testing.T) {
+					srv, _, _ := newOrgPolicyFailoverGateway(t, &rule.routing, targets, "")
+					budget := &heldAttempts{Plugin: hopBudget(orgPolicyOrg, func(a budgetplugin.Attempt) float64 {
+						switch {
+						case a.Model == "most":
+							return 0.9
+						case a.Model == "all":
+							return 1
+						case orgRuleRefuses(a.Provider):
+							return 0.6
+						}
+						return 0.01
+					})}
+					srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), budget)
+
+					w := orgPolicyPost(srv, orgPolicyKey, route.path, fmt.Sprintf(route.body, orgPolicyModel, stream))
+					if w.Code != http.StatusOK || w.Header().Get("x-agentcc-provider") != "allowed-c" {
+						t.Fatalf("answer %s by %q, want 200 by allowed-c", failoverAnswer(w), w.Header().Get("x-agentcc-provider"))
+					}
+					if want := []string{"allowed-a", "allowed-c"}; !slices.Equal(budget.seen, want) {
+						t.Errorf("held for %q, want %q with room for $0.90 beside each", budget.seen, want)
+					}
+					if !hasRoom(budget.Plugin, orgPolicyOrg, "all") {
+						t.Error("the call still holds budget after its end")
+					}
+				})
+			}
+		}
+	}
+}
+
+// When the budget has no room for any target that may serve the call, nothing
+// is sent and the caller is told to retry, also when the org's rules refuse
+// another target.
+func TestNoBudgetRoomForAnyTargetIsTheAnswer(t *testing.T) {
+	const ok = http.StatusOK
+	rule := orgPolicyFailoverRules[0] // the provider lock
+	for name, targets := range map[string][]orgPolicyTarget{
+		"no_room_for_either":   {{"allowed-a", ok}, {"allowed-b", ok}},
+		"no_room_then_refused": {{"allowed-a", ok}, {"refused-b", ok}},
+		"refused_then_no_room": {{"refused-b", ok}, {"allowed-a", ok}},
+	} {
+		for _, route := range failoverRoutes {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%t", name, route.name, stream), func(t *testing.T) {
+					srv, hosts, _ := newOrgPolicyFailoverGateway(t, &rule.routing, targets, "")
+					budget := hopBudget(orgPolicyOrg, func(a budgetplugin.Attempt) float64 {
+						switch {
+						case a.Model == "beside":
+							return 0.5
+						case a.Provider == "allowed-a", a.Provider == "allowed-b":
+							return 0.6
+						}
+						return 0.01
+					})
+					srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), budget)
+					post := func() *httptest.ResponseRecorder {
+						return orgPolicyPost(srv, orgPolicyKey, route.path, fmt.Sprintf(route.body, orgPolicyModel, stream))
+					}
+
+					end := holdBeside(t, budget, orgPolicyOrg)
+					if got := failoverAnswer(post()); !strings.HasPrefix(got, "429 budget_throttled ") {
+						t.Errorf("answer %s, want the budget's 429", got)
+					}
+					for id, host := range hosts {
+						if n := len(host.calls()); n != 0 {
+							t.Errorf("%s got %d calls, want none", id, n)
+						}
+					}
+					end()
+					if w := post(); w.Code != ok || w.Header().Get("x-agentcc-provider") != "allowed-a" {
+						t.Errorf("answer %s by %q, want 200 by allowed-a once there is room", failoverAnswer(w), w.Header().Get("x-agentcc-provider"))
+					}
+				})
+			}
+		}
+	}
+}
+
+// An endpoint that is not routed checks the org's rules before the budget: a
+// call they refuse holds nothing, and one they allow is held until its end.
+func TestEndpointRefusedByTheOrgRulesHoldsNoBudget(t *testing.T) {
+	rule := orgPolicyRules()[0] // the provider lock
+	for _, endpoint := range orgPolicyEndpoints() {
+		switch endpoint.name {
+		case "images", "embeddings", "completions", "responses", "responses_stream", "gemini_generate":
+		default:
+			continue
+		}
+		for _, refuse := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/refuse=%t", endpoint.name, refuse), func(t *testing.T) {
+				setUp, status, sent := rule.allow, http.StatusOK, 1
+				if refuse {
+					setUp, status, sent = rule.refuse, http.StatusForbidden, 0
+				}
+				srv, calls := orgPolicyGateway(t, endpoint.format, setUp)
+				held := 0
+				budget := hopBudget(orgPolicyOrg, func(a budgetplugin.Attempt) float64 {
+					if a.Model == "all" {
+						return 1
+					}
+					held++
+					return 0.01
+				})
+				srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), budget)
+
+				if w := endpoint.call(srv); w.Code != status || int(calls.Load()) != sent {
+					t.Fatalf("answer %s after %d calls, want %d after %d", failoverAnswer(w), calls.Load(), status, sent)
+				}
+				if held != sent {
+					t.Errorf("held %d times, want %d", held, sent)
+				}
+				if !hasRoom(budget, orgPolicyOrg, "all") {
+					t.Error("the call still holds budget after its end")
+				}
+			})
+		}
 	}
 }
 

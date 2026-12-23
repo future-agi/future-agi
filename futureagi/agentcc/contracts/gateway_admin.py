@@ -1307,6 +1307,7 @@ class CreateKeyRequest(GatewayAdminContractModel):
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class UpdateKeyRequest(GatewayAdminContractModel):
@@ -1316,6 +1317,7 @@ class UpdateKeyRequest(GatewayAdminContractModel):
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class KeyResponse(GatewayAdminContractModel):
@@ -1330,6 +1332,7 @@ class KeyResponse(GatewayAdminContractModel):
     providers: list[str] | None = None
     allowed_models: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_models', 'allowedModels'))
     allowed_providers: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_providers', 'allowedProviders'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
     metadata: dict[str, str] | None = None
     created_at: str | None = Field(None, validation_alias=AliasChoices('created_at', 'createdAt'))
     updated_at: str | None = Field(None, validation_alias=AliasChoices('updated_at', 'updatedAt'))
@@ -1366,6 +1369,7 @@ class SyncedKey(GatewayAdminContractModel):
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
     previous_key_hash: str | None = Field(None, validation_alias=AliasChoices('previous_key_hash', 'previousKeyHash'))
     previous_key_expires_at: str | None = Field(None, validation_alias=AliasChoices('previous_key_expires_at', 'previousKeyExpiresAt'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class ImportKeysRequest(GatewayAdminContractModel):

@@ -220,13 +220,16 @@ def tombstone_trace_spans(project_id, trace_ids):
 
     The body of ``tombstone_trace_spans_task``: ``_TOMBSTONE_TRACE_CHUNK``
     traces per ``collector_tombstones`` call, each paged through with no cap,
-    so a delete of any size leaves no live span. Each chunk's live spans are
-    counted again after its tombstones are written; any still live (rows the
-    reads did not see yet) count as a failure (``SpansStillLive``). A failure
-    is logged with counts and the error class only, then raised without its
-    message (a ClickHouse error can quote span content) so the worker retries
-    the task. A retry is idempotent: a span already tombstoned is no longer
-    live. Returns the number of tombstones written.
+    so a delete of any size leaves no live span. The traces' own ``traces``
+    rows are marked deleted first, for what reads that table
+    (``collector_tombstones.tombstone_trace_rows``). Each chunk's live spans
+    are counted again after its tombstones are written; any still live (rows
+    the reads did not see yet) count as a failure (``SpansStillLive``). A
+    failure is logged with counts and the error class only, then raised without
+    its message (a ClickHouse error can quote span content) so the worker
+    retries the task. A retry is idempotent: a span or trace row already
+    tombstoned is no longer live. Returns the number of span tombstones
+    written.
     """
     from tracer.services.clickhouse.v2 import collector_tombstones
 
@@ -235,6 +238,10 @@ def tombstone_trace_spans(project_id, trace_ids):
     for start in range(0, len(ids), _TOMBSTONE_TRACE_CHUNK):
         chunk = ids[start : start + _TOMBSTONE_TRACE_CHUNK]
         try:
+            # Before the spans: a session delete's retry finds its traces by
+            # their live spans, so a trace row left for after them would never
+            # be marked once that write had failed.
+            collector_tombstones.tombstone_trace_rows(project_id, chunk)
             written += collector_tombstones.tombstone_spans(
                 project_id, chunk, limit=sys.maxsize
             )
@@ -456,7 +463,10 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
         return True
     except Exception as exc:  # noqa: BLE001 - best-effort by design
         # Best-effort: PG keeps the spans. Nothing re-sends a batch that failed
-        # twice; an operator run of ch25_doctor --fix copies it again. The log
+        # twice. ch25_doctor --fix copies back spans ClickHouse lacks: it heals
+        # the days with fewer live spans than PG. It does not repair a failed
+        # update, whose old row stays until the span's next write, or an old
+        # key whose tombstone was in the batch, which stays live. The log
         # carries the row count and the error class, never the message: a
         # ClickHouse error or a traceback's frames can quote span content.
         log.warning(

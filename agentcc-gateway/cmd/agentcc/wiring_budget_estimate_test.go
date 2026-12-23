@@ -323,3 +323,91 @@ func TestOrgAdmissionEstimatorOfTheOtherEndpoints(t *testing.T) {
 		t.Errorf("one image: %+v, want $0.04", got)
 	}
 }
+
+// A model the price list lacks: the second list's price is held, and a call
+// whose cost only its answer states is not taken for one with no price.
+func TestOrgAdmissionEstimatorAfterAMissInThePriceList(t *testing.T) {
+	bundled := modeldb.New(modeldb.BundledModels, nil)
+	in, out := 1e-6, 2e-6
+	second := modeldb.New(nil, map[string]modeldb.ModelOverride{
+		"acme/listed-second": {Provider: "acme", Mode: "chat", Pricing: &modeldb.PricingOverride{InputPerToken: &in, OutputPerToken: &out}},
+	})
+	getDB := func() *modeldb.ModelDB { return bundled }
+	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
+	cost.SetFallbackModelDB(func() *modeldb.ModelDB { return second })
+	cost.SetStatedCostProviders(func(rc *models.RequestContext) bool { return rc.Provider == "acme" })
+	estimate := orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096)
+	for _, tc := range []struct {
+		model, provider string
+		want            budgetplugin.EstimateState
+		atLeast         float64
+	}{
+		{"listed-second", "acme", budgetplugin.Estimated, 1000 * out}, // max_tokens is 1,000
+		{"nobody-lists-this", "acme", budgetplugin.Unpriced, 0},       // may state a cost, and holds nothing
+	} {
+		got := estimate(context.Background(), estimateRC(tc.model, tc.provider, models.BillingModeBYOK, "chat"), budgetplugin.Attempt{Provider: tc.provider})
+		if got.State != tc.want || got.USD < tc.atLeast || got.USD > tc.atLeast*1.1 {
+			t.Errorf("%s on %s: estimate = %+v, want state %d and about $%v", tc.model, tc.provider, got, tc.want, tc.atLeast)
+		}
+	}
+}
+
+// Many calls at once to an in-house model take none of the room of paid ones,
+// although its provider may state a cost.
+func TestCallsWithNoPriceLeaveRoomForPaidOnes(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	getDB := func() *modeldb.ModelDB { return db }
+	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
+	cost.SetStatedCostProviders(func(*models.RequestContext) bool { return true })
+	p := burstPlugin(1, false)
+	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096))
+
+	paid := func() *models.RequestContext { return estimateRC("gpt-4o", "openai", models.BillingModeBYOK, "chat") } // $0.01
+	spent := paid()
+	spent.Metadata["auth_key_id"], spent.Metadata["cost"] = burstKey, "0.985"
+	spent.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 1, CompletionTokens: 1}}
+	p.ProcessResponse(context.Background(), spent)
+
+	inHouse := func() *models.RequestContext {
+		return estimateRC("nobody-lists-this", "acme", models.BillingModeBYOK, "chat")
+	}
+	if got := burst(t, p, 200, inHouse); got != 200 {
+		t.Errorf("admitted %d of 200 calls with no price", got)
+	}
+	// $0.015 is left: room for one of these beside the 200, not for two.
+	if first, second := burst(t, p, 1, paid), burst(t, p, 1, paid); first != 1 || second != 0 {
+		t.Errorf("admitted %d and %d paid calls, want 1 and 0", first, second)
+	}
+}
+
+// The same call holds nothing while it runs and is booked at the cost that its
+// answer states.
+func TestAStatedCostIsBookedAndNotHeld(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	getDB := func() *modeldb.ModelDB { return db }
+	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
+	cost.SetStatedCostProviders(func(*models.RequestContext) bool { return true })
+	p := burstPlugin(0.505, false)
+	p.SetDefaultHold(0.5) // with it held, no other call has room
+	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096))
+	paid := func() *models.RequestContext { return estimateRC("gpt-4o", "openai", models.BillingModeBYOK, "chat") } // $0.01
+
+	stated := estimateRC("nobody-lists-this", "acme", models.BillingModeBYOK, "chat")
+	if got := burst(t, p, 1, func() *models.RequestContext { return stated }); got != 1 {
+		t.Fatal("the call was refused")
+	}
+	// Of the $0.505, a $0.01 call takes its part only if the first holds none.
+	if got := burst(t, p, 1, paid); got != 1 {
+		t.Error("no room beside the call: it holds something")
+	}
+	var usage models.Usage
+	if err := json.Unmarshal([]byte(`{"prompt_tokens":1000,"completion_tokens":100,"cost":0.6}`), &usage); err != nil {
+		t.Fatal(err)
+	}
+	stated.Response = &models.ChatCompletionResponse{Usage: &usage}
+	cost.ProcessResponse(context.Background(), stated)
+	p.ProcessResponse(context.Background(), stated)
+	if got := burst(t, p, 1, paid); stated.Metadata["cost"] != "0.600000" || got != 0 {
+		t.Errorf("recorded $%s and then admitted %d calls, want $0.600000 and 0", stated.Metadata["cost"], got)
+	}
+}

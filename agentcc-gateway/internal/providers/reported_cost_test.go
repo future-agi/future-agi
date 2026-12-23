@@ -129,3 +129,39 @@ func TestReportedCostVendors_HaveOfficialHosts(t *testing.T) {
 		}
 	}
 }
+
+// Any OpenAI-format provider may have its usage.cost used as a last resort,
+// unless its config ignores it or its vendor's own reader judges it.
+func TestAcceptsStatedCost(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		id   string
+		cfg  config.ProviderConfig
+		want bool
+	}{
+		{"custom provider", "acme", config.ProviderConfig{BaseURL: "https://api.acme.example", APIFormat: "openai"}, true},
+		{"vendor type at a proxy", "openrouter", config.ProviderConfig{Type: "openrouter", BaseURL: "https://llm-proxy.internal/api"}, true},
+		{"trusted vendor", "openrouter", config.ProviderConfig{Type: "openrouter"}, false},
+		{"ignore_provider_cost", "acme", config.ProviderConfig{BaseURL: "https://api.acme.example", APIFormat: "openai", IgnoreProviderCost: true}, false},
+		{"trusted vendor, ignore_provider_cost", "openrouter", config.ProviderConfig{Type: "openrouter", IgnoreProviderCost: true}, false},
+		{"another format, which cannot say it is ignored", "acme", config.ProviderConfig{BaseURL: "https://api.acme.example", APIFormat: "anthropic", IgnoreProviderCost: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := tc.cfg
+			config.ApplyProviderPreset(&cfg)
+			p, err := createProvider(tc.id, cfg)
+			if err != nil {
+				t.Fatalf("creating provider: %v", err)
+			}
+			defer func() { _ = p.Close() }()
+			if got := AcceptsStatedCost(p, tc.id); got != tc.want {
+				t.Fatalf("AcceptsStatedCost = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	if AcceptsStatedCost(nil, "acme") {
+		t.Error("no provider was accepted")
+	}
+}

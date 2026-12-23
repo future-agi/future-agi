@@ -742,6 +742,7 @@ func main() {
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
+	costPlugin.SetStatedCostProviders(srv.AcceptsStatedCost)
 	// A cluster keeps delegated envelopes' nonces in Redis, so every replica
 	// refuses an envelope another one served. A single replica keeps them in
 	// process.
@@ -784,6 +785,12 @@ func main() {
 		go syncer.Run(syncCtxBg)
 	} else {
 		slog.Info("model catalogue sync off; pricing from the bundled catalogue")
+	}
+	if url := cfg.ModelDatabase.FallbackURL(); url != "" {
+		var fallbackDB atomic.Pointer[modeldb.ModelDB]
+		fallback := modeldb.NewFallbackCatalogue(&fallbackDB)
+		costPlugin.SetFallbackModelDB(fallbackDB.Load)
+		go modeldb.NewSyncer(fallback, url, cfg.ModelDatabase.CatalogueSyncInterval).Run(syncCtxBg)
 	}
 
 	// Pub/sub accelerates local invalidation; durable identity checks enforce
@@ -841,10 +848,11 @@ func main() {
 		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
 		targets := shutdownDrainTargets{
-			stopServer:      srv.Shutdown,
-			drainMCPCredits: wiring.mcpCreditsDrain,
-			closeLogging:    loggingPlugin.CloseContext,
-			droppedLogs:     loggingPlugin.Dropped,
+			stopServer:                 srv.Shutdown,
+			drainMCPCredits:            wiring.mcpCreditsDrain,
+			drainCapabilitySettlements: wiring.capabilitySettlementsDrain,
+			closeLogging:               loggingPlugin.CloseContext,
+			droppedLogs:                loggingPlugin.Dropped,
 		}
 		if wiring.creditsPlugin != nil {
 			targets.drainCredits = wiring.creditsPlugin.Drain

@@ -1315,6 +1315,10 @@ describe("filter panel", () => {
       await screen.findByRole("region", { name: "Filters" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument();
+    // The page behind stays readable, as on the environment screens.
+    expect(
+      document.querySelector(".MuiBackdrop-root").style.backgroundColor,
+    ).toBe("transparent");
     await userEvent.click(option("Type", "Embeddings"));
     await userEvent.click(screen.getByRole("button", { name: "Show 1 model" }));
     await waitFor(() =>

@@ -164,6 +164,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// Resolve provider.
 	var provider providers.Provider
 	var orgModelResolved bool
+	sentModel := req.Model
 
 	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 		// A provider the org lists the model under (host != ""): this route does
@@ -196,6 +197,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		} else if upstreamModel != req.Model {
+			sentModel = upstreamModel
 			if body, err = rewriteRequestModel(body, upstreamModel); err != nil {
 				models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 				return
@@ -205,6 +207,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// The body is passed through as written: one the org's own provider took
 	// under the id it registered names that id.
 	if sent := passThroughModel(rc, req.Model); sent != req.Model {
+		sentModel = sent
 		if body, err = rewriteRequestModel(body, sent); err != nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 			return
@@ -218,11 +221,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// Resolve ownership from the final instance, including early org-model
 	// matches and org overrides.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, sentModel, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -520,9 +519,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
-				err = h.responsesSkippedError(callRC.Model, err, withoutBackground)
+				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground)
 				h.recordProviderRateLimitRejection(callRC, err)
-				return budgetHopError(callRC, err)
+				return err
 			}
 			if res != nil {
 				if res.FallbackUsed {
@@ -727,9 +726,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
-				err = h.responsesSkippedError(callRC.Model, err, withoutBackground)
+				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground)
 				h.recordProviderRateLimitRejection(callRC, err)
-				return budgetHopError(callRC, err)
+				return err
 			}
 			if res != nil {
 				if res.FallbackUsed {
