@@ -24,6 +24,7 @@ from django.utils import timezone
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from tfc.constants.roles import OrganizationRoles
+from tfc.routers import primary_required
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
@@ -190,6 +191,7 @@ def _still_live(project, ch_ids) -> set[str]:
         return set(ch_ids)
 
 
+@primary_required
 def _retire_ch_only_dependents(
     project, ch_ids: list[str], *, cutoff=None, span_ids=()
 ) -> None:

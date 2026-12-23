@@ -17,6 +17,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tfc.temporal.eval_tasks.activities import _requeue_lost_entry_sync
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
@@ -485,6 +486,24 @@ def test_a_collector_delete_does_not_go_through_every_run_that_has_ended(
     entry.refresh_from_db()
     assert entry.deleted
     assert not [query for query in asked if str(other.id) in query["sql"]]
+
+
+def test_a_collector_delete_takes_a_result_the_read_replica_does_not_have_yet(
+    lagging_replica,  # noqa: F811
+    source,
+    delete_collector_trace,
+):
+    """The run's only result on the trace was stored just before the delete.
+    The delete succeeds, so nothing looks for it again."""
+    lagging_replica.freeze()
+    entry, member = add_membership(source)
+    assert not _results(source).exists()
+
+    delete_collector_trace(cutoff=timezone.now())
+
+    for row in (source.task, entry, member):
+        row.refresh_from_db(using="default")
+        assert row.deleted
 
 
 @pytest.mark.parametrize("edge", ["trace", "version"])
