@@ -17,6 +17,7 @@ import pytest
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core_evals.run_prompt.error_handler import is_provider_auth_error
+from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
     ModelHandlerContext,
 )
@@ -294,3 +295,67 @@ def test_an_experiment_call_still_falls_back_on_a_refusal_of_the_key(key_refusal
 
     assert result.choices[0].message.content == "direct"
     direct_call.assert_called_once()
+
+
+def _experiment_row(gateway):
+    """The model call of an experiment row, from the experiment down to the
+    gateway. Only the row's limits, its credit and the key lookup are stood in."""
+    run_prompt = RunPrompt(
+        model="gpt-4o-mini",
+        messages=MESSAGES,
+        organization_id=ORG_ID,
+        output_format="string",
+        temperature=0.0,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+        max_tokens=100,
+        top_p=1.0,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+    )
+    with (
+        patch("agentcc.services.platform_key.get_org_gateway_client", gateway.for_org),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_response.LiteLLMModelManager"
+        ) as models,
+        patch(
+            "model_hub.services.experiment_row_budget.budget_for_prompt",
+            return_value=None,
+        ),
+        patch("model_hub.services.credit_ledger_port.call_meter"),
+        patch(
+            "model_hub.services.credit_ledger_port.run_metered",
+            side_effect=lambda _meter, call, **_kwargs: (call(), None),
+        ),
+    ):
+        models.return_value.get_provider.return_value = "openai"
+        models.return_value.get_api_key.return_value = "sk-own-test-key"
+        models.return_value.api_key_entry = None
+        models.return_value.uses_gateway_provider_key = True
+        return provider_policy.prompt_response(
+            run_prompt, MagicMock(), "row-1", "column-1"
+        )
+
+
+def test_an_org_rule_ends_an_experiment_row(direct):
+    gateway = _Gateway(ORG_RULE)
+
+    with pytest.raises(Exception, match="provider lock"):
+        _experiment_row(gateway)
+
+    assert gateway.calls == 1
+    assert direct.count() == 0
+
+
+@each_key_refusal
+def test_an_experiment_row_still_falls_back_on_a_refusal_of_the_key(
+    direct, key_refusal
+):
+    gateway = _Gateway(key_refusal)
+
+    response, _info = _experiment_row(gateway)
+
+    assert response == "direct"
+    assert gateway.calls == 1
+    assert direct.count() == 1
