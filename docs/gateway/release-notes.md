@@ -342,9 +342,13 @@ Providers.
   or a JSON schema gets a 400. Full example:
   <https://docs.futureagi.com/docs/command-center/features/cost-tracking#custom-model-pricing>.
   The trace collector's bundled price for `mistral/mistral-large-latest`
-  changes too, and so does the platform's own price list, which had $0.50 and
-  $1.50. Platform features that price this model from that list cost more from
-  now on, and the cost shown for earlier run-prompt columns goes up with it.
+  changes too.
+- The platform's own price of `mistral/mistral-large-latest` changes from $0.50
+  and $1.50 to $0.70 and $2.10. Platform features that use this model, such as
+  evaluations, cost more from now on. An experiment row with a cost limit
+  reaches it after fewer tokens. Past charges do not change. A dataset
+  calculates the cost of a run prompt each time it shows it, so past runs on
+  this model show the new price. That is display only.
 - A refresh of the managed providers' models keeps the daily price list, and
   the daily fetch and a config reload keep the managed models. Each dropped
   the other's before.
@@ -368,7 +372,8 @@ Proof: `TestVertexGeminiIsPricedOnEachRouteWhenItsAnswerHasNoImage`,
 key. Its recorded cost goes up, except for Mistral Large as described above,
 and that cost counts toward its budgets.
 Platform features that bill from the cost the gateway reports, such as the
-agent evaluator and Falcon chat, follow the new price.
+agent evaluator and Falcon chat, follow the new price. An organization that uses
+`mistral/mistral-large-latest` in the platform pays its new price too.
 **What to do:** check the limit of a budget that covers these models.
 
 ### Alerts are sent in the background
