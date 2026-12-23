@@ -392,9 +392,9 @@ def test_agent_loop_redacts_secret_values_in_confirmation_prompt_and_metadata():
     assert res1["finish_reason"] == "confirmation_required"
     assert captured_exec_args == []
 
-    # 1. Streamed token + final content must show [Filtered] and omit raw secret.
+    # 1. Streamed question + final content must show [Filtered] and omit raw secret.
     token_texts = [
-        e["data"]["content"] for e in sent_events if e.get("type") == "token"
+        e["data"]["delta"] for e in sent_events if e.get("type") == "text_delta"
     ]
     assert len(token_texts) == 1
     assert "[Filtered]" in token_texts[0]

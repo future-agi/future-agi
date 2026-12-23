@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
+from ee.agenthub.untrusted_content import data_block, neutralize
 from ee.falcon_ai._compat import acts_in_organization
 from ee.falcon_ai.access_change_gate import (
     PENDING_REFUSED_ACCESS_KEY,
@@ -27,6 +28,7 @@ from ee.falcon_ai.access_change_gate import (
     user_message_authorizes_effect,
 )
 from ee.falcon_ai.context_manager import (
+    REPLAYED_ASSISTANT_BLOCK_LABEL,
     ContextManager,
     PromptBudgetExceededError,
     frame_tool_result,
@@ -613,9 +615,17 @@ class AgentLoop:
         elif tools_override is not None:
             self.tools = tools_override
         else:
+            mode_tools = load_tools_for_mode(self.mode, active_skill=skill)
+            # A plain "yes" names no topic, so the page alone picks its mode.
+            # Offer the confirmed tools again, or the held calls cannot run.
+            offered = {tool.name for tool in mode_tools}
+            confirmed_names = {name for name, _ in self._confirmed_destructive_calls}
+            for name in sorted(confirmed_names - offered):
+                if confirmed_tool := tool_registry.get(name):
+                    mode_tools.append(confirmed_tool)
             # Entitlement checks may query the database, so run them off the loop.
             self.tools = await database_sync_to_async(drop_unentitled_tools)(
-                load_tools_for_mode(self.mode, active_skill=skill),
+                mode_tools,
                 self.tool_context.organization,
             )
 
@@ -772,6 +782,19 @@ class AgentLoop:
             precontent_blocks,
             file_images,
         )
+        # History cuts a long reply, and with it the arguments of a held call.
+        # Show them in full, or the repeat never matches what was confirmed.
+        last_reply = next(
+            (m for m in reversed(messages) if m["role"] == "assistant"), None
+        )
+        if self._confirmed_destructive_calls and last_reply:
+            held_calls = "\n".join(
+                f"{item.get('tool_name')}: {_canonical_tool_args(item.get('args'))}"
+                for item in pending_confirmations
+            )
+            last_reply["content"] += "\n\nExact held calls:\n" + data_block(
+                REPLAYED_ASSISTANT_BLOCK_LABEL, neutralize(held_calls)
+            )
 
         # No mid-conversation system messages — causes 400 errors with Anthropic API.
         # Tool-use reasoning guidance is in the main system prompt instead.
@@ -1314,15 +1337,17 @@ class AgentLoop:
             for exec_info in tool_executions:
                 if exec_info.get("refused_access_change"):
                     continue
-                if not _requires_turn_confirmation(
-                    exec_info["tool"], outside_content=turn_has_outside_content
-                ):
-                    continue
                 canonical_args = _canonical_tool_args(exec_info["args"])
                 args_digest = hashlib.sha256(canonical_args.encode("utf-8")).hexdigest()
                 call_key = (exec_info["tool_name"], args_digest)
+                # Use up the confirmation even when this turn holds no outside
+                # content yet, so a repeat of the same call is held again.
                 if call_key in self._confirmed_destructive_calls:
                     self._confirmed_destructive_calls.discard(call_key)
+                    continue
+                if not _requires_turn_confirmation(
+                    exec_info["tool"], outside_content=turn_has_outside_content
+                ):
                     continue
                 exec_info["requires_confirmation"] = True
                 safe_params = exec_info.get(
@@ -1635,21 +1660,22 @@ class AgentLoop:
                     for item in suspended_destructive_calls
                 )
                 confirmation_prompt = (
-                    "Confirmation required before running destructive action(s):\n"
+                    "Confirmation required before running:\n"
                     f"{proposals}\n\n"
-                    "Reply with confirmation to proceed, or cancel to abort."
+                    'Reply "yes" to proceed, or "cancel" to stop.'
                 )
-                if full_content and not full_content.endswith("\n"):
-                    full_content += "\n\n"
-                full_content += confirmation_prompt
+                # Stream the question as reply text: chat clients show only that,
+                # and what they show must equal the saved message.
+                question = ("\n\n" if full_content else "") + confirmation_prompt
+                full_content += question
                 self.partial_content = full_content
                 self.final_turn_content = confirmation_prompt
                 await send_callback(
                     {
-                        "type": "token",
+                        "type": "text_delta",
                         "data": {
+                            "delta": question,
                             "message_id": assistant_message_id,
-                            "content": confirmation_prompt,
                         },
                     }
                 )
