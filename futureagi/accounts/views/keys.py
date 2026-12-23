@@ -100,10 +100,11 @@ def _managed_keys(organization, request: Request | None = None):
     organization-level (system or unbound) keys or another workspace's keys.
     """
     bound_key = _workspace_bound_caller_key(request)
-    if bound_key is not None:
+    bound_workspace_id = bound_key.workspace_id if bound_key is not None else None
+    if bound_workspace_id is not None:
         return OrgApiKey.no_workspace_objects.filter(
             organization=organization,
-            workspace_id=bound_key.workspace_id,
+            workspace_id=bound_workspace_id,
         ).exclude(type__in=("platform_emit", "system"))
     keys = OrgApiKey.objects.filter(
         organization=organization
@@ -143,7 +144,8 @@ def _resolve_key_for_mutation(
             RefusesWorkspaceBoundKey.message
         )
         return refused
-    if not can_switch_key(request.user, apikey, is_admin=False):
+    user = request.user
+    if not isinstance(user, User) or not can_switch_key(user, apikey, is_admin=False):
         return _switch_denied(request, apikey)
     return apikey
 
