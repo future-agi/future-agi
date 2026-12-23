@@ -373,6 +373,11 @@ export default function FixFinishedView({
   const infraEnded =
     fix.state === "failed" &&
     (!fix.failure?.code || OUR_FAILURES.has(fix.failure.code));
+  // Suppress the inline log excerpt for platform-side OUR_FAILURES so raw
+  // internal error strings (e.g. missing operator env vars) are not echoed
+  // under the headline; operators can still inspect the Logs tab.
+  const showInlineLogExcerpt =
+    infraEnded && !(fix.failure?.code && OUR_FAILURES.has(fix.failure.code));
   const tabs = verify
     ? TABS.filter((t) => t.id !== "changes")
     : ready
@@ -383,7 +388,7 @@ export default function FixFinishedView({
   const current = tabs.find((t) => t.id === tab) ? tab : "trials";
   const fixLogQuery = useFixRunSandboxLogs(fix?.id, {
     enabled: Boolean(
-      fix?.id && (current === "logs" || (infraEnded && !fixLog)),
+      fix?.id && (current === "logs" || (showInlineLogExcerpt && !fixLog)),
     ),
     live: false,
   });
@@ -412,7 +417,7 @@ export default function FixFinishedView({
             canRun,
             codingAgentEnabled,
           )}
-          fixLog={infraEnded ? resolvedLog : null}
+          fixLog={showInlineLogExcerpt ? resolvedLog : null}
           onOpenLogs={onOpenLogs ?? (() => onTab?.("logs"))}
           diagnosis={
             hasDiagnosis ? <FinishedDiagnosis fix={fix} embedded /> : null

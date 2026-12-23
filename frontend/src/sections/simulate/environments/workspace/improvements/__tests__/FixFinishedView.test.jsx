@@ -844,12 +844,30 @@ describe("FixFinishedView", () => {
         message: "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set",
       },
     });
+    const terminalLog = {
+      kind: "engine",
+      steps: [
+        {
+          id: "failure",
+          label: "Failure",
+          status: "failed",
+          lines: [
+            {
+              id: "ep-failure",
+              level: "error",
+              text: "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set",
+            },
+          ],
+        },
+      ],
+    };
     renderUi(
       <FixFinishedView
         fix={fix}
         tab="trials"
         onTab={vi.fn()}
         renderTab={() => null}
+        fixLog={terminalLog}
       />,
     );
     expect(
@@ -861,6 +879,63 @@ describe("FixFinishedView", () => {
     expect(
       screen.queryByText(/AGENT_FIX_E2B_TEMPLATE_REFERENCE/),
     ).toBeNull();
+    expect(screen.queryByTestId("log-excerpt")).toBeNull();
+  });
+
+  it("keeps the inline failure message for a user-owned failure (fix_agent_crashed) and keeps View full log for uncoded failures", () => {
+    const userFix = fixOf("fix-failed", {
+      retryable: true,
+      failure: {
+        code: "fix_agent_crashed",
+        message: "the agent exited on start",
+      },
+    });
+    const { unmount } = renderUi(
+      <FixFinishedView
+        fix={userFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This epoch stopped on something only you can change: The agent exited on start.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+
+    const uncodedFix = fixOf("fix-failed", {
+      retryable: true,
+      failure: { code: "", message: "unexpected error" },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={uncodedFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+        fixLog={{
+          kind: "engine",
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                { id: "ep-failure", level: "error", text: "unexpected error" },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "Unexpected error",
+    );
+    expect(
+      screen.getByRole("button", { name: "View full log" }),
+    ).toBeInTheDocument();
   });
 
   it("shows a problem-on-our-side banner for fix_verify_unavailable and fix_recheck_prepare_failed", () => {
