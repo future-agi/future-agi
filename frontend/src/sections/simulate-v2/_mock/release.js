@@ -121,15 +121,17 @@ export const isRlEnv = (env) => {
 };
 
 /**
- * Why an environment has no RL endpoint, in one short line; null when it has
- * one. Said once, on the release card (the RL training row); the RL
- * training tab is left out for these.
+ * Why a trainer can't run sessions on this environment, as dev's rl-access
+ * says it; null when it can. Dev still lists these on RL training and keeps
+ * the RL training row and drawer: the row names the reason once locked, and
+ * Ways to train marks your agent outside Not supported. The Training runs
+ * tab is left out for them.
  */
 export const rlUnavailableReasonOf = (env) => {
   if (!env) return null;
   if (benchGraderOf(env)?.testOnly) return BENCH_TEST_ONLY;
   if (isRlEnv(env)) return null;
-  return "Not for voice · sessions are text and tool calls";
+  return "RL sessions run chat environments only; this environment is a voice environment.";
 };
 
 /**

@@ -21,6 +21,7 @@ import {
   checksStateOf,
   rewardLabelOf,
   rlKeyPatch,
+  rlUnavailableReasonOf,
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import { envSlugOf } from "../../_mock/rlRuns";
@@ -324,7 +325,11 @@ export default function RlTrainingGuide({ env, envState, patch, onGo }) {
         ))}
       </Box>
 
-      <WaysToTrain env={env} envState={envState} />
+      <WaysToTrain
+        env={env}
+        envState={envState}
+        refusal={locked ? rlUnavailableReasonOf(env) : null}
+      />
 
       {dialog === "lock" && (
         <RlLockDialog
@@ -370,10 +375,12 @@ const wayStatus = (way) => {
 };
 
 // What each way needs, and whether it works here.
-function WaysToTrain({ env, envState }) {
+function WaysToTrain({ env, envState, refusal }) {
   const [open, setOpen] = useState(false);
   const ways = rlWaysOf(env, envState);
-  const outside = ways.find((w) => w.id === "whole_agent");
+  // Locked but refused (voice): dev marks only your agent outside, with why.
+  const way = ways.find((w) => w.id === "whole_agent");
+  const outside = refusal ? { ...way, enabled: false, reason: refusal } : way;
   const hosted = ways.find((w) => w.id === "train_my_model");
   const cell = { px: 1.5, py: 0.75, typography: "s3", minWidth: 0 };
   const rows = [
@@ -471,4 +478,5 @@ function WaysToTrain({ env, envState }) {
 WaysToTrain.propTypes = {
   env: PropTypes.object.isRequired,
   envState: PropTypes.object.isRequired,
+  refusal: PropTypes.string,
 };

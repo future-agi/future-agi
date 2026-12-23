@@ -35,7 +35,6 @@ import { paths } from "src/routes/paths";
 import { clickable, focusRing } from "../../components/clickable";
 import { neutralCheckboxSx } from "../../components/primitives";
 import { envLabelOf } from "../../_mock/envVersionKinds";
-import { isRlEnv } from "../../_mock/release";
 import { rlOverviewRowOf } from "../../_mock/rlOverview";
 import {
   hideRunsPatch,
@@ -111,14 +110,21 @@ function FilterSelect({ label, value, onChange, options }) {
       sx={selectSx}
     >
       {options.map((o) => (
-        <MenuItem key={o.value} value={o.value} sx={{ typography: "s2", gap: 1.5 }}>
+        <MenuItem
+          key={o.value}
+          value={o.value}
+          sx={{ typography: "s2", gap: 1.5 }}
+        >
           <Box component="span" sx={{ flex: 1 }}>
             {o.label}
           </Box>
           {o.count != null && (
             <Box
               component="span"
-              sx={{ color: "text.subtitle", fontVariantNumeric: "tabular-nums" }}
+              sx={{
+                color: "text.subtitle",
+                fontVariantNumeric: "tabular-nums",
+              }}
             >
               {o.count}
             </Box>
@@ -165,7 +171,9 @@ export default function RlTrainingList() {
   const [confirm, setConfirm] = useState(null); /* { kind, rows } */
 
   const envs = useMemo(
-    () => (state.myEnvironments || []).filter(isRlEnv),
+    // Every environment, voice too, as dev's workspace/runs/ lists them: a
+    // voice one is refused when a trainer starts, and its setup says why.
+    () => state.myEnvironments || [],
     [state.myEnvironments],
   );
   const perEnv = useMemo(
@@ -215,9 +223,7 @@ export default function RlTrainingList() {
   /* Environments with nothing yet keep one quiet row with their next step,
      after the runs — only when nothing is filtered. */
   const idle =
-    !filtering && at === pages - 1
-      ? perEnv.filter((g) => !g.runs.length)
-      : [];
+    !filtering && at === pages - 1 ? perEnv.filter((g) => !g.runs.length) : [];
 
   const toggle = (id) =>
     setClosed((prev) => {
@@ -243,7 +249,9 @@ export default function RlTrainingList() {
   const compare = (rows) =>
     navigate(
       `${envPath(rows[0].env.id)}?rlCompare=${[...rows]
-        .sort((x, y) => Date.parse(x.run.startedAt) - Date.parse(y.run.startedAt))
+        .sort(
+          (x, y) => Date.parse(x.run.startedAt) - Date.parse(y.run.startedAt),
+        )
         .map((r) => encodeURIComponent(r.run.id))
         .join(",")}`,
     );
@@ -262,7 +270,8 @@ export default function RlTrainingList() {
       ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
     );
   const pageIds = pageRows.map((r) => r.id);
-  const allPicked = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
+  const allPicked =
+    pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
   const somePicked = pageIds.some((id) => selected.includes(id));
   const compareWhy = compareReasonOf(picked);
   const deletable = picked.filter((r) => r.run.status !== "Running");
@@ -277,7 +286,9 @@ export default function RlTrainingList() {
     );
     setSelected([]);
     enqueueSnackbar(
-      rows.length === 1 ? `${rows[0].run.name} deleted` : `${rows.length} runs deleted`,
+      rows.length === 1
+        ? `${rows[0].run.name} deleted`
+        : `${rows.length} runs deleted`,
       { variant: "info" },
     );
   };
@@ -308,7 +319,11 @@ export default function RlTrainingList() {
   const activePrev = active ? previousRunOf(active.runs, active.run) : null;
   const menuItems = active
     ? [
-        { label: "Open", icon: "solar:arrow-right-linear", onClick: () => openRun(active) },
+        {
+          label: "Open",
+          icon: "solar:arrow-right-linear",
+          onClick: () => openRun(active),
+        },
         {
           label: activePrev ? `Compare with ${activePrev.name}` : "Compare",
           icon: "solar:sort-horizontal-linear",
@@ -358,7 +373,9 @@ export default function RlTrainingList() {
         </TableCell>
         <TableCell sx={{ whiteSpace: "nowrap" }}>
           <Stack direction="row" alignItems="baseline" spacing={0.75}>
-            <Typography sx={{ typography: "s2", fontWeight: 500, color: "text.primary" }}>
+            <Typography
+              sx={{ typography: "s2", fontWeight: 500, color: "text.primary" }}
+            >
               {run.name}
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -381,7 +398,10 @@ export default function RlTrainingList() {
           <Box component="span" sx={{ color: "text.primary" }}>
             {pctText(run.passRate)}
           </Box>
-          <Typography component="span" sx={{ typography: "s3", color: "text.tertiary", ml: 0.75 }}>
+          <Typography
+            component="span"
+            sx={{ typography: "s3", color: "text.tertiary", ml: 0.75 }}
+          >
             {`${run.passed}/${run.scored}`}
           </Typography>
         </TableCell>
@@ -391,7 +411,10 @@ export default function RlTrainingList() {
         <TableCell sx={{ whiteSpace: "nowrap" }}>
           <StatusBadge status={run.status} label={run.status} />
         </TableCell>
-        <TableCell sx={{ width: 44, pr: 1.5 }} onClick={(e) => e.stopPropagation()}>
+        <TableCell
+          sx={{ width: 44, pr: 1.5 }}
+          onClick={(e) => e.stopPropagation()}
+        >
           <IconButton
             size="small"
             aria-label={`Actions for ${run.name}`}
@@ -408,7 +431,9 @@ export default function RlTrainingList() {
   const statusCount = (s) => allRows.filter((r) => r.run.status === s).length;
 
   return (
-    <Box sx={{ p: 2, display: "flex", flexDirection: "column", minHeight: "100%" }}>
+    <Box
+      sx={{ p: 2, display: "flex", flexDirection: "column", minHeight: "100%" }}
+    >
       <PageHeader
         sx={{ mb: 0 }}
         title="RL training"
@@ -416,22 +441,18 @@ export default function RlTrainingList() {
       />
 
       {!envs.length ? (
-        <Box sx={{ flex: 1, display: "grid", placeItems: "center", minHeight: 360 }}>
+        <Box
+          sx={{
+            flex: 1,
+            display: "grid",
+            placeItems: "center",
+            minHeight: 360,
+          }}
+        >
           <EmptyContent
-            icon="solar:graph-up-linear"
+            icon="solar:tuning-2-linear"
             title="No chat environments yet"
             description="RL training runs on chat environments. Build one in Environment."
-            action={
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                onClick={() => navigate(paths.dashboard.simulate.environments)}
-                sx={{ mt: 0.5 }}
-              >
-                Go to Environments
-              </Button>
-            }
           />
         </Box>
       ) : (
@@ -448,7 +469,11 @@ export default function RlTrainingList() {
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
-                    <Iconify icon="solar:magnifer-linear" width={16} sx={{ color: "text.subtitle" }} />
+                    <Iconify
+                      icon="solar:magnifer-linear"
+                      width={16}
+                      sx={{ color: "text.subtitle" }}
+                    />
                   </InputAdornment>
                 ),
               }}
@@ -459,10 +484,18 @@ export default function RlTrainingList() {
               value={filters.env}
               onChange={setFilter("env")}
               options={[
-                { value: "all", label: "All environments", count: allRows.length },
+                {
+                  value: "all",
+                  label: "All environments",
+                  count: allRows.length,
+                },
                 ...perEnv
                   .filter((g) => g.runs.length)
-                  .map((g) => ({ value: g.env.id, label: g.env.name, count: g.runs.length })),
+                  .map((g) => ({
+                    value: g.env.id,
+                    label: g.env.name,
+                    count: g.runs.length,
+                  })),
               ]}
             />
             <FilterSelect
@@ -532,7 +565,11 @@ export default function RlTrainingList() {
                   {selected.length === 1 ? " run selected" : " runs selected"}
                 </Box>
               </Typography>
-              <Button variant="outlined" size="small" onClick={() => setSelected([])}>
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => setSelected([])}
+              >
                 Clear
               </Button>
               <Tooltip arrow title={compareWhy || ""}>
@@ -542,21 +579,37 @@ export default function RlTrainingList() {
                     size="small"
                     disabled={!!compareWhy}
                     onClick={() => compare(picked)}
-                    startIcon={<Iconify icon="solar:sort-horizontal-linear" width={14} />}
+                    startIcon={
+                      <Iconify icon="solar:sort-horizontal-linear" width={14} />
+                    }
                   >
                     Compare
                   </Button>
                 </span>
               </Tooltip>
-              <Tooltip arrow title={deletable.length ? "" : "Your trainer is still sending these runs"}>
+              <Tooltip
+                arrow
+                title={
+                  deletable.length
+                    ? ""
+                    : "Your trainer is still sending these runs"
+                }
+              >
                 <span>
                   <Button
                     variant="outlined"
                     size="small"
                     disabled={!deletable.length}
-                    onClick={() => setConfirm({ kind: "delete", rows: deletable })}
-                    startIcon={<Iconify icon="solar:trash-bin-trash-linear" width={14} />}
-                    sx={{ color: "status.danger.fg", "&:hover": { bgcolor: "status.danger.bg" } }}
+                    onClick={() =>
+                      setConfirm({ kind: "delete", rows: deletable })
+                    }
+                    startIcon={
+                      <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+                    }
+                    sx={{
+                      color: "status.danger.fg",
+                      "&:hover": { bgcolor: "status.danger.bg" },
+                    }}
                   >
                     {deletable.length && deletable.length < picked.length
                       ? `Delete ${deletable.length}`
@@ -568,7 +621,11 @@ export default function RlTrainingList() {
           )}
 
           <Box sx={{ overflowX: "auto" }}>
-            <Table size="small" sx={TABLE_SX} aria-label={`${shown.length} runs`}>
+            <Table
+              size="small"
+              sx={TABLE_SX}
+              aria-label={`${shown.length} runs`}
+            >
               <TableHead>
                 <TableRow>
                   <TableCell padding="checkbox" sx={{ width: 36, pl: 1.5 }}>
@@ -583,7 +640,9 @@ export default function RlTrainingList() {
                             : [...new Set([...ids, ...pageIds])],
                         )
                       }
-                      inputProps={{ "aria-label": "Select all runs on this page" }}
+                      inputProps={{
+                        "aria-label": "Select all runs on this page",
+                      }}
                       sx={{ p: 0.5, ...neutralCheckboxSx }}
                     />
                   </TableCell>
@@ -591,7 +650,13 @@ export default function RlTrainingList() {
                     const head = (
                       <TableCell
                         key={c.id}
-                        sortDirection={sort.by === c.id ? (sort.desc ? "desc" : "asc") : false}
+                        sortDirection={
+                          sort.by === c.id
+                            ? sort.desc
+                              ? "desc"
+                              : "asc"
+                            : false
+                        }
                         sx={c.num ? { textAlign: "right" } : undefined}
                       >
                         {c.sort === false ? (
@@ -599,7 +664,9 @@ export default function RlTrainingList() {
                         ) : (
                           <TableSortLabel
                             active={sort.by === c.id}
-                            direction={sort.by === c.id && !sort.desc ? "asc" : "desc"}
+                            direction={
+                              sort.by === c.id && !sort.desc ? "asc" : "desc"
+                            }
                             onClick={() => sortBy(c.id)}
                           >
                             {c.label}
@@ -734,7 +801,12 @@ export default function RlTrainingList() {
         slotProps={{ paper: { sx: { minWidth: 220 } } }}
       >
         {menuItems.map((it) => (
-          <Tooltip key={it.label} arrow placement="left" title={it.disabled ? it.why : ""}>
+          <Tooltip
+            key={it.label}
+            arrow
+            placement="left"
+            title={it.disabled ? it.why : ""}
+          >
             <Box>
               <MenuItem
                 disabled={it.disabled}
@@ -742,15 +814,26 @@ export default function RlTrainingList() {
                   setMenuFor(null);
                   it.onClick();
                 }}
-                sx={{ typography: "s2", ...(it.danger && { color: "status.danger.fg" }) }}
+                sx={{
+                  typography: "s2",
+                  ...(it.danger && { color: "status.danger.fg" }),
+                }}
               >
-                <ListItemIcon sx={{ minWidth: 28, ...(it.danger && { color: "status.danger.fg" }) }}>
+                <ListItemIcon
+                  sx={{
+                    minWidth: 28,
+                    ...(it.danger && { color: "status.danger.fg" }),
+                  }}
+                >
                   <Iconify icon={it.icon} width={16} />
                 </ListItemIcon>
                 <ListItemText
                   primary={it.label}
                   primaryTypographyProps={{
-                    sx: { typography: "s2", ...(it.danger && { color: "status.danger.fg" }) },
+                    sx: {
+                      typography: "s2",
+                      ...(it.danger && { color: "status.danger.fg" }),
+                    },
                   }}
                 />
               </MenuItem>
@@ -788,7 +871,6 @@ export default function RlTrainingList() {
           </Button>
         }
       />
-
     </Box>
   );
 }

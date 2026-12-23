@@ -4513,20 +4513,20 @@ export default function EnvironmentWorkspace() {
                   : null
           }
         />
-        {rlTab && (
-          <RlTrainingDrawer
-            open={rlSetupOpen}
-            onClose={() => setRlSetup(false)}
-            env={worldEnv}
-            envState={envState}
-            patch={rlPatch}
-            onGo={go}
-            onSeeRuns={() => {
-              setRlSetup(false);
-              go("rl-training");
-            }}
-          />
-        )}
+        {/* Every environment has it, as on dev; a voice one has no
+            Training runs tab, so its footer opens Runs. */}
+        <RlTrainingDrawer
+          open={rlSetupOpen}
+          onClose={() => setRlSetup(false)}
+          env={worldEnv}
+          envState={envState}
+          patch={rlPatch}
+          onGo={go}
+          onSeeRuns={() => {
+            setRlSetup(false);
+            go(rlTab ? "rl-training" : "runs");
+          }}
+        />
         <RunFromCodeDrawer
           open={!!codeOpen}
           initialTab={codeOpen || "cli"}

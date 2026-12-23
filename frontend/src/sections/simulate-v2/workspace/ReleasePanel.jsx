@@ -11,7 +11,6 @@ import {
   RELEASE_CHECKS,
   canLockSplit,
   checksStateOf,
-  isRlEnv,
   rewardLabelOf,
   rlUnavailableReasonOf,
   runChecksPatch,
@@ -343,34 +342,25 @@ export default function ReleasePanel({
       </Stack>
 
       {/* ── RL training: one line; it opens the RL training drawer
-          (?rlSetup=1). An environment without one says why here, and only
-          here. ── */}
-      {isRlEnv(env) ? (
-        <RlAccessRow
-          env={env}
-          envState={envState}
-          unsaved={unsaved}
-          onOpen={
-            onGo
-              ? () =>
-                  setParams(
-                    (prev) => {
-                      const next = new URLSearchParams(prev);
-                      next.set("rlSetup", "1");
-                      return next;
-                    },
-                    { replace: true },
-                  )
-              : null
-          }
-        />
-      ) : (
-        <RlAccessRow
-          env={env}
-          envState={envState}
-          unavailable={rlUnavailableReasonOf(env)}
-        />
-      )}
+          (?rlSetup=1), on every environment as on dev. ── */}
+      <RlAccessRow
+        env={env}
+        envState={envState}
+        refusal={rlUnavailableReasonOf(env)}
+        onOpen={
+          onGo
+            ? () =>
+                setParams(
+                  (prev) => {
+                    const next = new URLSearchParams(prev);
+                    next.set("rlSetup", "1");
+                    return next;
+                  },
+                  { replace: true },
+                )
+            : null
+        }
+      />
 
       {confirmLock && (
         <RlLockDialog
@@ -405,11 +395,11 @@ ReleasePanel.propTypes = {
 
 /* The release's RL training, one line: locked → open, with its runs (the
    same list Runs › Training runs shows); not locked → what it needs first.
-   Both open the RL training drawer. `unavailable` = this kind of
-   environment has none: the reason, no button. */
-function RlAccessRow({ env, envState, onOpen, unavailable }) {
-  const locked = unavailable ? null : envState.lockedRelease;
-  const runs = useRlRuns(env, unavailable ? null : envState);
+   Both open the RL training drawer. `refusal` = trainers can't run here
+   (voice): once locked, the row names it in place of the runs, as dev does. */
+function RlAccessRow({ env, envState, onOpen, refusal }) {
+  const locked = envState.lockedRelease;
+  const runs = useRlRuns(env, refusal ? null : envState);
   // Edited since the lock: training stays on the locked version (dev's "lock is stale").
   const stale =
     !!locked && checksStateOf(env, envState).version !== locked.version;
@@ -431,16 +421,19 @@ function RlAccessRow({ env, envState, onOpen, unavailable }) {
           flex: 1,
         }}
       >
-        {unavailable ||
-          (locked
-            ? [
-                RL_ROW_COPY.openOn(envLabelOf(env, envState, locked.version)),
-                runs.length ? RL_ROW_COPY.runs(runs.length) : null,
-                stale ? RL_ROW_COPY.stale : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : RL_ROW_COPY.notLocked)}
+        {locked
+          ? [
+              RL_ROW_COPY.openOn(envLabelOf(env, envState, locked.version)),
+              ...(refusal
+                ? [refusal]
+                : [
+                    runs.length ? RL_ROW_COPY.runs(runs.length) : null,
+                    stale ? RL_ROW_COPY.stale : null,
+                  ]),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : RL_ROW_COPY.notLocked}
       </Typography>
       {onOpen && (
         <Button
@@ -460,5 +453,5 @@ RlAccessRow.propTypes = {
   envState: PropTypes.object.isRequired,
   unsaved: PropTypes.bool,
   onOpen: PropTypes.func,
-  unavailable: PropTypes.string,
+  refusal: PropTypes.string,
 };

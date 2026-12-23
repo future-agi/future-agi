@@ -547,7 +547,7 @@ describe("isRlEnv", () => {
     expect(rlUnavailableReasonOf({ surface: "multi" })).toBe(null);
     expect(rlUnavailableReasonOf({ surface: "mcp" })).toBe(null);
     expect(rlUnavailableReasonOf({ surface: "voice" })).toBe(
-      "Not for voice · sessions are text and tool calls",
+      "RL sessions run chat environments only; this environment is a voice environment.",
     );
   });
 });
