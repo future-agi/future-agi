@@ -101,7 +101,8 @@ type Server struct {
 	ready                atomic.Bool
 	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
-	// key list from the control plane, when one syncs keys (readyHandler).
+	// key list from the control plane, when one syncs keys (readyHandler),
+	// and until the tenant store has loaded its org configs.
 	hosted                 bool
 	hostedRedisReady       func(context.Context) error
 	redisConfigured        bool
@@ -273,17 +274,30 @@ func (s *Server) PriceTableName(orgID, providerID string) string {
 // instance when it served (an internal key never uses it), else the
 // config.yaml provider.
 func (s *Server) ReportedCostVendor(rc *models.RequestContext) string {
-	if p, ok := rc.ServedBy.(providers.Provider); ok && p != nil {
-		return providers.ReportedCostVendor(p, rc.Provider)
-	}
-	if s.handlers == nil {
-		return ""
-	}
-	p, ok := s.handlers.servingProvider(rc)
+	p, ok := s.servedBy(rc)
 	if !ok {
 		return ""
 	}
 	return providers.ReportedCostVendor(p, rc.Provider)
+}
+
+// AcceptsStatedCost reports whether the cost plugin may record the usage.cost
+// in rc's response when nothing else prices rc, judged on the same instance
+// as ReportedCostVendor. See providers.AcceptsStatedCost for the rule.
+func (s *Server) AcceptsStatedCost(rc *models.RequestContext) bool {
+	p, ok := s.servedBy(rc)
+	return ok && providers.AcceptsStatedCost(p, rc.Provider)
+}
+
+// servedBy is the provider instance that served rc (ReportedCostVendor).
+func (s *Server) servedBy(rc *models.RequestContext) (providers.Provider, bool) {
+	if p, ok := rc.ServedBy.(providers.Provider); ok && p != nil {
+		return p, true
+	}
+	if s.handlers == nil {
+		return nil, false
+	}
+	return s.handlers.servingProvider(rc)
 }
 
 // SetKeyRevocationPublisher attaches a pub/sub broadcaster for multi-replica
@@ -666,6 +680,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 				rc.Request = &queued
 			}
 			provider = p
+		}
+		// The submit checked the org's rules as they were then. They can have
+		// changed since, and the provider was resolved again.
+		if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
+			return nil, nil, apiErr
 		}
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
@@ -1564,6 +1583,9 @@ func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
 // table yet (AppHasNoKeyTable: no key made in the app) counts as one, so a
 // new install whose migrations run after the gateway is ready (the Helm
 // chart's post-install bootstrap job under `helm install --wait`) can finish.
+// In the same way it is not ready until its first load of the org configs was
+// applied (tenant.Store.OrgConfigsLoaded): before that it refuses the keys of
+// every org. An org whose config could not be built does not hold it back.
 // A ready replica whose control plane is pre-733 says so
 // ("control_plane": "pre-733", auth.KeyStore.ControlPlanePre733) until the
 // first 733 answer latches 733 key semantics, so ops can see it.
@@ -1642,6 +1664,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		writeBody(http.StatusServiceUnavailable, map[string]any{
 			"status": "not_ready",
 			"reason": "waiting for the first key sync from the control plane",
+		})
+	case s.waitForKeyList && !s.TenantStore.OrgConfigsLoaded() && !s.keyStore.AppHasNoKeyTable():
+		writeBody(http.StatusServiceUnavailable, map[string]any{
+			"status": "not_ready",
+			"reason": "waiting for the first org config load from the control plane",
 		})
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
 		body := map[string]any{

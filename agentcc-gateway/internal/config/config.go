@@ -868,6 +868,19 @@ type ModelDatabaseConfig struct {
 	Overrides             map[string]ModelOverrideConfig `yaml:"overrides" json:"overrides"`
 	CatalogueURL          string                         `yaml:"catalogue_url" json:"catalogue_url"`
 	CatalogueSyncInterval time.Duration                  `yaml:"catalogue_sync_interval" json:"catalogue_sync_interval"`
+	// FallbackCatalogueURL is a second price list, fetched on the same
+	// interval and read only for a BYOK call the first has no price for.
+	// Empty (the default) is off. Read it through FallbackURL.
+	FallbackCatalogueURL string `yaml:"fallback_catalogue_url" json:"fallback_catalogue_url"`
+}
+
+// FallbackURL is the fallback catalogue to fetch, or "" for none: a URL equal
+// to catalogue_url would fetch the same prices twice.
+func (c *ModelDatabaseConfig) FallbackURL() string {
+	if c.FallbackCatalogueURL == c.CatalogueURL {
+		return ""
+	}
+	return c.FallbackCatalogueURL
 }
 
 // IsValidationEnabled returns whether model validation is enabled (default true).
@@ -1587,7 +1600,21 @@ type BudgetsConfig struct {
 	Keys          map[string]BudgetLevelConfig `yaml:"keys" json:"keys,omitempty"`
 	Tags          map[string]BudgetLevelConfig `yaml:"tags" json:"tags,omitempty"`
 	Hold          BudgetHoldConfig             `yaml:"hold" json:"hold"`
+	// DefaultHoldUSD is what a call holds of an org's blocking budgets while
+	// it is in flight when it has a price but its cost cannot be estimated
+	// before it is sent (a transcription, a page count). A call to a trusted
+	// vendor (OpenRouter, Perplexity, xAI) for a model with no price holds it
+	// too, as the answer states the cost. A model with no price at any other
+	// provider holds nothing, also when the answer states a cost.
+	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
+
+// DefaultReserveOutputTokens is managed.reserve_default_output_tokens when it
+// is not set.
+const DefaultReserveOutputTokens = 4096
+
+// DefaultBudgetHoldUSD is budgets.default_hold_usd when it is not set.
+const DefaultBudgetHoldUSD = 0.10
 
 // Budget hold policies for an unpriced call (BudgetHoldConfig.Unpriced).
 const (
@@ -2003,7 +2030,7 @@ func loadDefaults() *Config {
 			CatalogRefresh:             6 * time.Hour,
 			RequireRedis:               true,
 			HoldTTL:                    15 * time.Minute,
-			ReserveDefaultOutputTokens: 4096,
+			ReserveDefaultOutputTokens: DefaultReserveOutputTokens,
 			UnpricedReserveUSD:         0.10,
 			UpstreamKeyMode:            UpstreamKeyModeShared,
 			AccountMissingRetryAfter:   30 * time.Second,
@@ -2090,7 +2117,8 @@ func loadDefaults() *Config {
 			},
 		},
 		Budgets: BudgetsConfig{
-			Hold: BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			Hold:           BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			DefaultHoldUSD: DefaultBudgetHoldUSD,
 		},
 		Tools: ToolsConfig{ReserveDefaultUSD: 0.10},
 		Runs: RunsConfig{
@@ -3356,6 +3384,9 @@ func checkPrivateAllowEntry(entry string) error {
 // validateRunAndToolKeys checks the global run, identity, security, response,
 // telemetry and tool keys the splice added.
 func (c *Config) validateRunAndToolKeys() error {
+	if d := c.Budgets.DefaultHoldUSD; !(d >= 0) || math.IsInf(d, 1) {
+		return fmt.Errorf("budgets.default_hold_usd must be a number that is not negative; got %v", d)
+	}
 	h := c.Budgets.Hold
 	switch h.Unpriced {
 	case "", BudgetUnpricedReserveDefault, BudgetUnpricedRefuse:

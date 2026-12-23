@@ -135,7 +135,8 @@ func TestControlPlaneRefusesKeysThatAreNotAPersons(t *testing.T) {
 }
 
 // The bulk lists are not upstream calls, the org config list is not served
-// (an answer would replace the org configs a scenario pushed), and
+// before a scenario registers org configs (an answer would replace the ones
+// it pushed), and
 // POST /__reset keeps the registered keys.
 func TestControlPlaneSyncIsNotAnUpstreamCall(t *testing.T) {
 	m := newTestMock(t, "")
@@ -155,5 +156,39 @@ func TestControlPlaneSyncIsNotAnUpstreamCall(t *testing.T) {
 	v := decode(t, b)
 	if len(v["keys"].([]any)) != 1 || v["list_fetches"] != 1.0 {
 		t.Fatalf("after reset: %s", b)
+	}
+}
+
+// Once org configs are registered, an empty set too, the list serves them.
+func TestControlPlaneListsRegisteredOrgConfigs(t *testing.T) {
+	m := newTestMock(t, "")
+	list := func() map[string]any {
+		t.Helper()
+		resp, b := m.do(t, "GET", orgConfigListPath, "", "Authorization", "Bearer scn-admin")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list: %d %s", resp.StatusCode, b)
+		}
+		v := decode(t, b)
+		if v["status"] != true {
+			t.Fatalf("list = %v", v)
+		}
+		return v["result"].(map[string]any)
+	}
+	register := func(body string, want int) {
+		t.Helper()
+		if resp, b := m.do(t, "POST", "/__control-plane/org-configs", body); resp.StatusCode != want {
+			t.Fatalf("register %s: %d %s, want %d", body, resp.StatusCode, b, want)
+		}
+	}
+
+	register(`{}`, http.StatusBadRequest)
+	register(`{"org_configs": {}}`, http.StatusOK)
+	if got := list(); len(got) != 0 {
+		t.Fatalf("list of an empty registration = %v", got)
+	}
+	register(`{"org_configs": {"org-a": {"routing": {}}}}`, http.StatusOK)
+	register(`{"org_configs": {"org-b": {}}}`, http.StatusOK)
+	if got := list(); len(got) != 2 || got["org-a"].(map[string]any)["routing"] == nil {
+		t.Fatalf("list = %v, want org-a with its config and org-b", got)
 	}
 }
