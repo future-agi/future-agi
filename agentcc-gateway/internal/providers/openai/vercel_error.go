@@ -44,6 +44,7 @@ func (p *Provider) parseError(status int, retryAfter string, body []byte, secret
 	if p != nil && len(body) > 500 && models.ContainsSecretValue(body, p.apiKey) {
 		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
 		e.ProviderStatus = status
+		e.RecordRemovedSecrets(string(body), append([]string{p.apiKey}, secrets...)...)
 		return e
 	}
 	if p.isManagedVercel() && (status == http.StatusUnauthorized || status == http.StatusPaymentRequired || status == http.StatusForbidden) {

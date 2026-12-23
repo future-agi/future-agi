@@ -348,7 +348,7 @@ When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, 
 - `appendonly yes`
 - `appendfsync everysec`
 
-At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /readyz`. Classifications are:
+At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
 
 - `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
 - `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
@@ -756,7 +756,7 @@ names are exact, lowercase matches.
 | `mistral`     | `https://api.mistral.ai`             | `openai`             | `/v1`                     |
 | `together`    | `https://api.together.xyz`           | `openai`             | `/v1`                     |
 | `fireworks`   | `https://api.fireworks.ai/inference` | `openai`             | `/v1`                     |
-| `deepinfra`   | `https://api.deepinfra.com`          | `openai`             | `/v1`                     |
+| `deepinfra`   | `https://api.deepinfra.com`          | `openai`             | `/v1/openai`              |
 | `perplexity`  | `https://api.perplexity.ai`          | `openai`             | `/v1`                     |
 | `cerebras`    | `https://api.cerebras.ai`            | `openai`             | `/v1`                     |
 | `xai`         | `https://api.x.ai`                   | `openai`             | `/v1`                     |
@@ -816,6 +816,8 @@ A cache hit is not charged and has no `x-agentcc-cost` header (it is absent, not
 | Semantic | `weaviate`   | self-hosted vector   |                                                                                                                                 |
 
 Set per gateway: the default TTL and the maximum entries of the exact tier, and the semantic tier's similarity threshold and vector dimensions.
+
+A `memory` backend is limited by entries (`cache.max_entries`, default 10,000) and by memory (`cache.max_size_bytes`), and removes the least recently used replies until both fit. The default is a quarter of the Go memory limit and at least 64 MiB. `docker-compose.yml` and the Helm chart set that limit to 768 MiB, so each cache there keeps up to 192 MiB of replies. Where `GOMEMLIMIT` is not set, the gateway takes 80% of its container's memory at start: 410 MiB of replies for a 2 GiB container. A reply larger than the limit is served but not stored. A negative value turns the limit off. The value is in bytes, and the gateway warns at start about one below 1 MiB. The semantic `memory` backend has its own limit with the same default (`cache.semantic.max_size_bytes`), and the two add up. In a container under 1 GiB with both caches on, set both limits lower than the default. The environment variables `AGENTCC_CACHE_MAX_SIZE_BYTES` and `AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES` override the config file. An organization's own `cache.max_entries` is not applied.
 
 #### Edge caching and edge workers
 
@@ -979,7 +981,8 @@ A nonempty organization `allowed_providers` list narrows the global
 provider-lock allow list for that organization (targets must satisfy both the
 global allow list, when configured, and any nonempty organization allow list).
 Organization `allowed_providers` and `deny_providers` apply only when the
-organization's `provider_lock.enabled` is true.
+organization's `provider_lock.enabled` is true. When they, or the organization's
+data policy, refuse one provider of a model, the call goes to another that lists it and that the rules allow.
 Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
 An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
 

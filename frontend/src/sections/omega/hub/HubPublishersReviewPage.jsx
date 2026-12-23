@@ -135,6 +135,18 @@ function Actions({ publisher }) {
           >
             {publisher.tier === "community" ? "Verify" : "Remove verification"}
           </Button>
+          {publisher.tier === "community" && publisher.verificationRequest && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={verificationDisabled}
+              // The server's "not verified" turns a waiting request down.
+              onClick={() => run("unverify")}
+            >
+              Decline
+            </Button>
+          )}
         </Box>
       )}
       {publisher.tier !== "official" && (

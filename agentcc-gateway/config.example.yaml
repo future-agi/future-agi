@@ -753,6 +753,11 @@ routing:
 #   enabled: true
 #   default_ttl: 5m                        # Default cache entry TTL
 #   max_entries: 10000                     # Max entries in LRU cache
+#   max_size_bytes: 0                      # Max memory of the replies in the memory backend, beside max_entries.
+#                                          # 0 = a quarter of the Go memory limit (80% of the container's memory
+#                                          # unless GOMEMLIMIT is set, as docker-compose.yml and the Helm chart do:
+#                                          # 768 MiB, so 192 MiB here), at least 64 MiB; negative = no limit.
+#                                          # semantic.max_size_bytes is the same for the semantic memory backend.
 #   # Per-request headers:
 #   #   x-agentcc-cache-ttl: "10m"           # Override TTL for this request
 #   #   x-agentcc-cache-namespace: "prod"    # Isolate cache by namespace
@@ -1180,7 +1185,7 @@ guardrails:
 # At startup the gateway runs one durability probe using INFO memory and INFO
 # persistence (with CONFIG GET fallback), logs the classification once naming
 # each dependent store, publishes agentcc_state_store_durable{store,reason},
-# and exposes the result under /readyz (state_store). RDB-only snapshots warn
+# and shows the result on the admin's /-/health (state_store). RDB-only snapshots warn
 # as snapshot_only because writes since the last save can be lost on restart.
 # Set require_durable: true (or AGENTCC_REDIS_REQUIRE_DURABLE=true /
 # --require-durable-state-store) to fail closed at startup unless Redis reports

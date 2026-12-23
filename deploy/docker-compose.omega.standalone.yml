@@ -167,6 +167,9 @@ services:
       OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL: ${OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL:-1}
       OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-ee/host-events-secrets.json
       OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+      OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+      OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
+      OMEGA_REQUIRE_SIGNED_TENANT_ASSERTION: ${OMEGA_REQUIRE_SIGNED_TENANT_ASSERTION:-}
     volumes:
       - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/omega-ee/host-events-secrets.json:ro
       - omega_ee_data:/var/lib/omega-ee

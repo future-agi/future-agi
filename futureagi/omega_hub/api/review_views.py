@@ -127,8 +127,11 @@ class ReviewDiffView(MaintainerView):
 
 
 class ReviewFileView(MaintainerView):
-    """A submission file as plain text; never rendered as HTML (SPEC §5.2)."""
+    """A submission file: a picture with its own type, anything else as plain text; never
+    rendered as HTML (SPEC §5.2)."""
 
+    # The whole file: the bundle's own caps bound its size, so nothing is cut here. A picture goes
+    # out with its own type so that the review page can show it.
     def get(self, request, submission_id, path):
         clean = posixpath.normpath(path)
         if clean != path or clean.startswith(("/", "..")):
@@ -138,8 +141,8 @@ class ReviewFileView(MaintainerView):
         if data is None:
             raise HubError("OMEGA_HUB_NOT_FOUND", 404)
         return bytes_response(
-            data[: 64 * 1024],
-            "text/plain; charset=utf-8",
+            data,
+            bundles.content_type_of(path),
             {
                 "Content-Security-Policy": "default-src 'none'",
                 "Cache-Control": "no-store",
