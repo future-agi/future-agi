@@ -389,12 +389,25 @@ func (h *Handlers) nodeTimeout(model string) time.Duration {
 // timeout, else the server default. Only an async job, which writes no
 // synchronous response, runs to it unclamped (requestTimeout).
 func (h *Handlers) nodeModelTimeout(model string) time.Duration {
-	if mt := h.modelTimeouts.Load(); mt != nil {
-		if d, ok := (*mt)[model]; ok && d > 0 {
-			return d
-		}
+	if d, ok := h.configModelTimeout(model); ok {
+		return d
 	}
 	return h.defaultTimeout
+}
+
+// configModelTimeout is the config.yaml timeout of model: of the id as the
+// request names it, else of the model without its provider
+// (orgModelTimeoutFor holds the same rule for an org).
+func (h *Handlers) configModelTimeout(model string) (time.Duration, bool) {
+	mt := h.modelTimeouts.Load()
+	if mt == nil {
+		return 0, false
+	}
+	if d := (*mt)[model]; d > 0 {
+		return d, true
+	}
+	d := (*mt)[h.modelWithoutProvider(nil, model)]
+	return d, d > 0
 }
 
 // debugLog logs the finished attempt at debug level, the one view of an
