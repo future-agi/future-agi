@@ -10,7 +10,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Divider,
   IconButton,
   Stack,
   Tab,
@@ -504,7 +503,8 @@ const RowPanelShell = ({
               ),
             )}
           </Tabs>
-          <Divider />
+          {/* No <Divider/> here: the theme's tab rail (MuiTabs inset
+              shadow) is the line; a second one read as a 2px stroke. */}
         </>
       )}
       <Box
