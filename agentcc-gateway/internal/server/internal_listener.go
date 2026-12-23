@@ -221,8 +221,18 @@ func (s *Server) cancelGraceTimeout() time.Duration {
 
 func (s *Server) trackInFlight(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.inFlightWG.Add(1)
-		defer s.inFlightWG.Done()
+		s.inFlightMu.Lock()
+		s.inFlight++
+		s.inFlightMu.Unlock()
+		defer func() {
+			s.inFlightMu.Lock()
+			s.inFlight--
+			if s.inFlight == 0 && s.inFlightZero != nil {
+				close(s.inFlightZero)
+				s.inFlightZero = nil
+			}
+			s.inFlightMu.Unlock()
+		}()
 		if s.reqBaseCtx != nil {
 			ctx, cancel := context.WithCancelCause(r.Context())
 			if s.reqBaseCtx.Err() != nil {
@@ -244,15 +254,22 @@ func (s *Server) trackInFlight(next http.Handler) http.Handler {
 }
 
 func (s *Server) waitInFlight(grace time.Duration) bool {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		s.inFlightWG.Wait()
-	}()
+	s.inFlightMu.Lock()
+	if s.inFlight == 0 {
+		s.inFlightMu.Unlock()
+		return true
+	}
+	ch := s.inFlightZero
+	if ch == nil {
+		ch = make(chan struct{})
+		s.inFlightZero = ch
+	}
+	s.inFlightMu.Unlock()
+
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
-	case <-done:
+	case <-ch:
 		return true
 	case <-timer.C:
 		return false

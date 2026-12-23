@@ -73,7 +73,9 @@ type Server struct {
 	shuttingDown         bool
 	reqBaseCtx           context.Context
 	cancelRequests       context.CancelCauseFunc
-	inFlightWG           sync.WaitGroup
+	inFlightMu           sync.Mutex
+	inFlight             int
+	inFlightZero         chan struct{}
 	shutdownCancelGrace  time.Duration
 	internalServer       *http.Server
 	internalInitErr      error
