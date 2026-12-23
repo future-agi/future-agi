@@ -3661,6 +3661,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "rows only say which projects to resolve"
             ),
         ),
+        "_earlier_sessions": filed(
+            PROJECT_SET,
+            why=(
+                "the sessions of one project that began before a time, which "
+                "count_started leaves out of Topics' coverage. The settings and "
+                "enable views resolve the project from the caller's "
+                "project_queryset_for_request before anything is counted"
+            ),
+        ),
     },
     "tracer.services.topics.unit_data": {
         "_eval_rows": _EVAL_ROWS_OF_A_CONFIG,

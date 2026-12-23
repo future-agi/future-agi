@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
@@ -24,6 +25,7 @@ from tracer.models.topics import (
     TopicStatus,
 )
 from tracer.services.topics import store
+from tracer.services.topics.sweep import window_filter
 
 pytestmark = pytest.mark.django_db
 
@@ -610,25 +612,82 @@ def test_report_facts_read_a_runs_kept_units(observe_project, organization, work
     assert row["feeling"] == "" and row["signals"] == {} and row["attrs"] == {}
 
 
-def test_coverage_refreshes_after_a_sweep_and_never_understates_total(
-    observe_project, monkeypatch
+@pytest.fixture
+def began(monkeypatch):
+    """How many sessions Observe holds that began in the week, and what was
+    asked to count them."""
+    from tracer.services.topics import session_source
+
+    half_past = NOW.replace(minute=30, second=0, microsecond=0)
+    week = SimpleNamespace(count=0, asked=[], now=half_past)
+    monkeypatch.setattr(store, "timezone", SimpleNamespace(now=lambda: week.now))
+
+    def count_started(project_id, unit, filters, start):
+        week.asked.append((unit, filters, start))
+        if isinstance(week.count, Exception):
+            raise week.count
+        return week.count
+
+    monkeypatch.setattr(session_source, "count_started", count_started)
+    return week
+
+
+def coverage_of(project) -> tuple:
+    found = store.coverage(project)
+    return found["sessions_sorted"], found["sessions_total"]
+
+
+def test_coverage_sets_the_read_against_those_that_began_in_the_week(
+    observe_project, began
 ):
-    from types import SimpleNamespace
+    """Counted once an hour, up to that hour: a session read in between takes
+    one from those not read, and one that began since is not missing yet."""
+    began.count = 3
+    fact(observe_project, "first")
+    assert coverage_of(observe_project) == (1, 3)
+    fact(observe_project, "second")
+    assert coverage_of(observe_project) == (2, 3)
+    fact(observe_project, "just now", started=began.now - timedelta(minutes=5))
+    assert coverage_of(observe_project) == (3, 4)
+    # Read, but begun before the week: in neither number.
+    fact(observe_project, "long", started=NOW - timedelta(days=9))
+    assert coverage_of(observe_project) == (3, 4)
 
-    from tracer.services import instant_eval_rows
+    hour = began.now.replace(minute=0)
+    week = (hour - timedelta(days=7), hour)
+    assert began.asked == [("sessions", [window_filter(*week)], week[0])]
+    # The next hour has a count of its own.
+    began.now += timedelta(hours=1)
+    began.count = 5
+    assert coverage_of(observe_project) == (3, 5)
 
-    totals = iter((1, 2, 2))
 
-    def count(*args, **kwargs):
-        return SimpleNamespace(count=next(totals))
-
-    monkeypatch.setattr(instant_eval_rows, "count_population", count)
-    fact(observe_project, "initial")
-    assert store.coverage(observe_project)["sessions_total"] == 1
-    assert store.coverage(observe_project)["sessions_total"] == 1
-    fact(observe_project, "later")
-    assert store.coverage(observe_project)["sessions_total"] == 2
+def test_coverage_counts_the_week_again_when_its_count_cannot_hold(
+    observe_project, began
+):
+    began.count = 2
+    fact(observe_project, "first")
+    fact(observe_project, "second")
+    assert coverage_of(observe_project) == (2, 2)
+    # One was erased, here and in Observe.
+    store.tombstone_units(str(observe_project.pk), ["first"])
+    began.count = 1
+    assert coverage_of(observe_project) == (1, 1)
+    # One that began in the week came late.
+    fact(observe_project, "late")
+    began.count = 2
+    assert coverage_of(observe_project) == (2, 2)
+    assert len(began.asked) == 3
+    # More read than Observe holds: no total, and not asked for by every page.
     fact(observe_project, "newer")
-    coverage = store.coverage(observe_project)
-    assert coverage["sessions_sorted"] == 3
-    assert coverage["sessions_total"] is None
+    assert coverage_of(observe_project) == (3, None)
+    assert coverage_of(observe_project) == (3, None)
+    assert len(began.asked) == 4
+
+
+def test_coverage_without_a_count_has_no_total(observe_project, began):
+    began.count = RuntimeError("ClickHouse is away")
+    fact(observe_project, "first")
+    for _ in range(3):
+        assert coverage_of(observe_project) == (1, None)
+    assert len(began.asked) == 1

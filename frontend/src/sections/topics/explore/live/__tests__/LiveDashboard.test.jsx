@@ -753,6 +753,23 @@ describe("the status line", () => {
     );
   });
 
+  // Read by choice: the rest are not waiting to be read.
+  it("does not call the sessions a chosen share leaves out unread", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 1024 });
+    serve({ overview: () => ok(week) });
+    setup({
+      config: {
+        coverage_rate: 0.1,
+        coverage: { sessions_sorted: 1024, sessions_total: 10240 },
+      },
+    });
+    await table();
+    expect(status()).toHaveTextContent(/^1k sessions$/);
+    expect(status()).toHaveAccessibleDescription(
+      /^Live: 1,024 of 10,240 sessions this week counted\..* 10% coverage$/,
+    );
+  });
+
   // Counts under 10,000 were exact ("6,233 runs"); the design compacts
   // from 1,000 up.
   it("compacts a count from a thousand up, as the design does", async () => {
@@ -1998,6 +2015,19 @@ describe("a scope with no sessions", () => {
 });
 
 describe("the first sort", () => {
+  it("says how many it read when it reads a share by choice", () => {
+    enqueueSnackbar.mockClear();
+    const client = newClient();
+    const share = { coverage_rate: 0.1 };
+    const sorting = { status: "backfilling", backfill: { done: 8, total: 50 } };
+    const view = setup({ client, config: { ...share, ...sorting } });
+    view.rerender(page({ client, config: share }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Sorting finished. 508 sessions this week are read.",
+      { variant: "success" },
+    );
+  });
+
   it("says once when the first sort finishes", () => {
     enqueueSnackbar.mockClear();
     const client = newClient();

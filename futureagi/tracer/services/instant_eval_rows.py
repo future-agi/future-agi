@@ -219,12 +219,14 @@ def _builder(project_id: str, row_type: str, ui_filters: list[dict]):
     )
 
 
-def _ch(sql: str, params: dict) -> list[dict]:
+def _ch(sql: str, params: dict, *, cap_ms: int | None = None) -> list[dict]:
+    """The statement's rows; with ``cap_ms``, raising once it ran that long."""
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
+    cap: dict[str, Any] = {} if cap_ms is None else {"server_execution_cap_ms": cap_ms}
     return (
         V2AnalyticsQueryService()
-        .execute_ch_query(sql, params, timeout_ms=None, settings={})
+        .execute_ch_query(sql, params, timeout_ms=None, settings={}, **cap)
         .data
     )
 

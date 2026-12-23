@@ -295,13 +295,17 @@ function panelCount(filtered, pending, totals, words) {
   };
 }
 
-// How many of the last 7 days' sessions Topics has not read (the newest wait
-// for the next pass; one it could not read stays out), or 0 when it has read
-// them all or the total is not known.
+// Whether the project reads a share of its sessions by choice.
+const sampled = (config) => config.coverage_rate < 1;
+
+// How many of the sessions that began in the last 7 days Topics has not read
+// (the newest wait for the next pass; one it could not read stays out), or 0
+// when it has read them all, the total is not known, or the project reads a
+// share by choice: those left out are not waiting to be read.
 function unreadCount(config) {
   const { sessions_sorted: sorted, sessions_total: total } =
     config.coverage ?? {};
-  return Number.isFinite(sorted) && Number.isFinite(total)
+  return !sampled(config) && Number.isFinite(sorted) && Number.isFinite(total)
     ? Math.max(0, total - sorted)
     : 0;
 }
@@ -352,9 +356,9 @@ function finishedLine(config) {
   const sorted = config.coverage?.sessions_sorted;
   if (!Number.isFinite(sorted)) return "Sorting finished.";
   const unread = unreadCount(config);
-  const read = unread
-    ? `${asNumber(sorted)} of ${asNumber(sorted + unread)}`
-    : `All ${asNumber(sorted)}`;
+  let read = `All ${asNumber(sorted)}`;
+  if (unread) read = `${asNumber(sorted)} of ${asNumber(sorted + unread)}`;
+  else if (sampled(config)) read = asNumber(sorted);
   return `Sorting finished. ${read} ${words.many} this week are read.`;
 }
 

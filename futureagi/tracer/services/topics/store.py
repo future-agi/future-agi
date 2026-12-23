@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 import structlog
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import F, Lookup, Max, Q
+from django.db.models import Count, F, Lookup, Max, Q
 from django.utils import timezone
 
 from tracer.models.topics import (
@@ -55,6 +55,7 @@ SESSIONS = "sessions"
 MERGE_HOPS = 10
 COVERAGE_DAYS = 7
 COVERAGE_TTL_S = 600
+COVERAGE_KEPT_S = 3600
 OPEN_STATUSES = (TopicStatus.ACTIVE, TopicStatus.CANDIDATE)
 # Fields a caller may not set through upsert_fact.
 _FACT_KEYS_FIXED = frozenset(
@@ -857,12 +858,17 @@ def topics_for_units(
 
 
 def _coverage_total(
-    project, config, unit: str, window: Window, sorted_count: int
+    project, config, unit: str, window: Window, read_count: int
 ) -> int | None:
-    """Count only the matching scope and refresh when the sorted count moves.
+    """How many units of the scope the live sort reads began in ``window``, of
+    which ``read_count`` are read; None when that is not known.
 
-    The source and the worker are independent. A stale or incomplete count
-    cannot serve as a denominator for the later worker snapshot.
+    A session is counted where it began, as every count of a page counts it: a
+    long one read before the window, with a turn in it since, is in neither
+    number. ``window`` ends at a full hour, so its count holds until the next.
+    The source and the worker are independent: it is counted again when some
+    that were read are gone since, or when more are read than it holds, and one
+    that still holds fewer cannot serve as a denominator.
     """
     identity = json.dumps(
         [
@@ -874,27 +880,37 @@ def _coverage_total(
         default=str,
     )
     digest = hashlib.sha256(identity.encode()).hexdigest()[:24]
-    key = f"topics-coverage-total:{_pid(project)}:{digest}:{sorted_count}"
-    cached = cache.get(key)
-    if isinstance(cached, int) and cached >= sorted_count:
-        return cached
+    ends = int(window[1].timestamp())
+    key = f"topics-coverage-started:{_pid(project)}:{digest}:{ends}"
+    kept = cache.get(key)
+    if isinstance(kept, dict) and kept["read"] <= read_count:
+        held: int | None = kept["total"]
+        if held is None or held >= read_count:
+            return held
+    total: int | None = None
     try:
-        from ee.agenthub.topics.discover import scope_with_window
-        from tracer.services import instant_eval_rows as rows
-        from tracer.services.topics.sweep import environment_scope
+        from tracer.services.topics import session_source
+        from tracer.services.topics.sweep import sweep_filters, window_filter
 
-        scope = list(getattr(config, "scope_filters", None) or [])
-        scope += environment_scope(getattr(config, "environment", "") or "")
-        population = rows.count_population(
-            _pid(project), unit, scope_with_window(scope, window)
+        filters = (
+            [window_filter(*window)]
+            if config is None
+            else sweep_filters(config, *window)
         )
-        total = int(population.count)
-        if total < sorted_count or getattr(population, "lower_bound", False):
-            return None
+        found = session_source.count_started(_pid(project), unit, filters, window[0])
+        total = found if found >= read_count else None
     except Exception:  # noqa: BLE001 - an unknown total is shown as unknown
-        logger.warning("topics_coverage_total_unavailable", project_id=_pid(project))
-        return None
-    cache.set(key, total, timeout=COVERAGE_TTL_S)
+        logger.warning(
+            "topics_coverage_total_unavailable",
+            project_id=_pid(project),
+            exc_info=True,
+        )
+    # One that could not be told is not asked for again by every page.
+    cache.set(
+        key,
+        {"total": total, "read": read_count},
+        timeout=COVERAGE_TTL_S if total is None else COVERAGE_KEPT_S,
+    )
     return total
 
 
@@ -936,19 +952,31 @@ def sorting_progress(project, config, lens: str | None = None) -> dict | None:
 
 def coverage(project) -> dict:
     """``{sessions_total, sessions_sorted, last_sorted_at, sorting}`` over
-    the last 7 days: the units in scope, the ones read, when the last was
-    read (ISO), and the progress of a sort under way (else None)."""
+    the last 7 days: the units in scope that began in them, the ones read, when
+    the last was read (ISO), and the progress of a sort under way (else None).
+
+    The total is the read ones and those not read that began before this hour:
+    one that began since waits to be over, so nothing is missing yet."""
     config = config_for(project)
     unit = getattr(config, "unit", None) or SESSIONS
     now = timezone.now()
-    window = (now - timedelta(days=COVERAGE_DAYS), now)
-    sorted_count = facts(project, unit=unit, window=window).count()
+    until = now.replace(minute=0, second=0, microsecond=0)
+    week = timedelta(days=COVERAGE_DAYS)
+    counts = facts(project, unit=unit, window=(until - week, now)).aggregate(
+        read=Count("id", filter=Q(started_at__gte=now - week)),
+        before=Count("id", filter=Q(started_at__lt=until)),
+    )
+    total = _coverage_total(
+        project, config, unit, (until - week, until), counts["before"]
+    )
     last = TopicSessionFact.no_workspace_objects.filter(
         project_id=_pid(project)
     ).aggregate(latest=Max("read_at"))["latest"]
     return {
-        "sessions_total": _coverage_total(project, config, unit, window, sorted_count),
-        "sessions_sorted": sorted_count,
+        "sessions_total": (
+            None if total is None else counts["read"] + total - counts["before"]
+        ),
+        "sessions_sorted": counts["read"],
         "last_sorted_at": last.isoformat() if last else None,
         "sorting": sorting_progress(project, config),
     }
