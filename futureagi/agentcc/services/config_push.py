@@ -1198,10 +1198,55 @@ def provider_row_error(cred):
     return None
 
 
+class ProviderLeftOut(ValueError):
+    def __init__(self, event, reason, **log_fields):
+        self.event = event
+        self.log_fields = log_fields
+        super().__init__(reason)
+
+
+def _pushed_provider_entry(cred):
+    from integrations.services.credentials import CredentialManager
+
+    try:
+        decrypted: object = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+    except Exception:
+        decrypted = None
+    if not isinstance(decrypted, dict):
+        raise ProviderLeftOut(
+            "provider_credential_decrypt_failed",
+            "the stored credential cannot be read",
+        )
+
+    raw, unsupported = _provider_raw(cred, decrypted)
+    if unsupported:
+        raise ProviderLeftOut(
+            "provider_credential_fields_unsupported",
+            f"unsupported credential field: {', '.join(unsupported)}",
+            fields=unsupported,
+        )
+    try:
+        return _provider_entry(cred.provider_name, raw)
+    except ProviderConfigRefused as e:
+        raise ProviderLeftOut(
+            "provider_config_refused",
+            "the gateway cannot accept the value of: "
+            f"{', '.join(e.fields) or 'its config'}",
+            fields=list(e.fields),
+        ) from None
+
+
+def provider_left_out_reason(cred):
+    try:
+        _pushed_provider_entry(cred)
+    except ProviderLeftOut as e:
+        return f"not pushed: {e}"
+    return None
+
+
 def _assemble_providers(org_id):
     """Build providers dict from AgentccProviderCredential rows for an org."""
     from agentcc.models.provider_credential import AgentccProviderCredential
-    from integrations.services.credentials import CredentialManager
 
     credentials = AgentccProviderCredential.no_workspace_objects.filter(
         organization_id=org_id,
@@ -1211,40 +1256,14 @@ def _assemble_providers(org_id):
     providers = {}
     for cred in credentials:
         try:
-            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-        except Exception:
+            providers[cred.provider_name] = _pushed_provider_entry(cred)
+        except ProviderLeftOut as e:
             logger.warning(
-                "provider_credential_decrypt_failed",
+                e.event,
                 org_id=str(org_id),
                 provider=cred.provider_name,
+                **e.log_fields,
             )
-            continue
-
-        raw, unsupported = _provider_raw(cred, decrypted)
-        if unsupported:
-            # A credential name the gateway has no field for (api_secret, or
-            # another spelling of a key) may hold the row's only key, so the
-            # row is not sent without it. Its names only, never the values.
-            logger.warning(
-                "provider_credential_fields_unsupported",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=unsupported,
-            )
-            continue
-        try:
-            providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
-        except ProviderConfigRefused as e:
-            # One row the contract refuses (one saved before its values were
-            # checked) is left out, so the organization's other providers
-            # still push.
-            logger.warning(
-                "provider_config_refused",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=list(e.fields),
-            )
-            continue
     return providers
 
 
