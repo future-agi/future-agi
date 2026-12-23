@@ -248,31 +248,6 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
-### Deployment grants end with their agent key
-
-An agent key can have deployment grants, each a gateway key of its own.
-
-- Revoking or deleting an agent key in the console also revokes the deployment
-  grants made from it.
-- So does replacing it with **Rotate key**, a revoke or a delete in Django
-  admin, and a revoke on the gateway that a key sync learns of. An earlier
-  expiry set in Django admin shortens the grants too.
-- After **Rotate secret**, the grants made before the rotation end together with
-  the old secret.
-
-They kept working until they expired, at most 7 days after they were made. The
-grants of a key that was stopped before this version still run until then.
-
-When the revoke of the old key fails during **Rotate key**, the answer now always
-carries the new secret, with a warning.
-
-Proof: `agentcc/tests/test_deployment_grants_and_adoption.py`.
-
-**Who notices:** a deployment that runs on a grant of an agent key that you
-stop or rotate. After **Rotate secret** it works until the old secret ends; then
-its calls are refused. **What to do:** choose a grace period that is long enough
-for your deployments, and start each of them again before it ends.
-
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,
@@ -399,6 +374,31 @@ organization sets `enabled: true`. Nothing else changes: managed calls still
 need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
+
+### Deployment grants end with their agent key
+
+An agent key can have deployment grants, each a gateway key of its own.
+
+- Revoking or deleting an agent key in the console also revokes the deployment
+  grants made from it.
+- So does replacing it with **Rotate key**, a revoke or a delete in Django
+  admin, and a revoke on the gateway that a key sync learns of. An earlier
+  expiry set in Django admin shortens the grants too.
+- After **Rotate secret**, the grants made before the rotation end together with
+  the old secret.
+
+They kept working until they expired, at most 7 days after they were made. The
+grants of a key that was stopped before this version still run until then.
+
+When the revoke of the old key fails during **Rotate key**, the answer now always
+carries the new secret, with a warning.
+
+Proof: `agentcc/tests/test_deployment_grants_and_adoption.py`.
+
+**Who notices:** a deployment that runs on a grant of an agent key that you
+stop or rotate. After **Rotate secret** it works until the old secret ends; then
+its calls are refused. **What to do:** choose a grace period that is long enough
+for your deployments, and start each of them again before it ends.
 
 ### Scoped allow for the connectors runtime
 
