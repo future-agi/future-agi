@@ -1,5 +1,6 @@
 import math
 import traceback
+from copy import copy
 from datetime import datetime, timedelta
 
 import structlog
@@ -55,6 +56,7 @@ from tracer.serializers.monitor import (
     UserAlertMonitorMetricOptionsResponseSerializer,
     UserAlertMonitorPreviewGraphSerializer,
     UserAlertMonitorSerializer,
+    UserAlertMonitorThresholdPreviewResponseSerializer,
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
@@ -69,6 +71,7 @@ from tracer.utils.monitor_graphs import (
     monitor_graph_postgres_budget,
     start_monitor_graph_deadline,
 )
+from tracer.utils.monitor_preview import get_threshold_preview
 from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
@@ -909,6 +912,85 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.error(f"Failed to get monitor metric options: {e}", exc_info=True)
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_MONITOR"))
 
+    def _threshold_preview(self, request, *, editing=False):
+        deadline = start_monitor_graph_deadline()
+        try:
+            with monitor_graph_postgres_budget(
+                deadline, timeout_cap_ms=MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS
+            ):
+                # The detail route validates edits against the visible saved
+                # instance (including name uniqueness), without saving it.
+                instance = self.get_object() if editing else None
+                if instance is not None:
+                    data = self._scope_safe_update_data(
+                        request, instance, partial=False
+                    )
+                else:
+                    org = self._current_organization()
+                    if org is None:
+                        return self._gm.forbidden_response(
+                            "Organization context is required."
+                        )
+                    data = request.data.copy()
+                    data["organization"] = org.id
+                    data.pop("workspace", None)
+                    if getattr(request, "workspace", None):
+                        data["workspace"] = request.workspace.id
+                    data["created_by"] = request.user.id
+                serializer = self.get_serializer(instance, data=data)
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
+                # Model defaults match creation; serializer defaults/validation
+                # match save. No model save, alert log or notification runs.
+                monitor = copy(instance) if instance is not None else UserAlertMonitor()
+                for field, value in serializer.validated_data.items():
+                    setattr(monitor, field, value)
+            return self._gm.success_response(
+                get_threshold_preview(monitor, deadline=deadline)
+            )
+        except (Http404, PermissionDenied):
+            raise
+        except MonitorConfigError as exc:
+            return self._gm.bad_request(f"Invalid monitor configuration: {exc}")
+        except MonitorGraphUnavailable:
+            return self._gm.custom_error_response(
+                drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Monitor preview is temporarily unavailable. Please retry.",
+                code="monitor_preview_unavailable",
+            )
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            raise
+        except Exception:
+            logger.warning("monitor_threshold_preview_failed")
+            return self._gm.internal_server_error_response("Failed to preview monitor")
+
+    @validated_request(
+        request_body=UserAlertMonitorSerializer,
+        responses={
+            200: UserAlertMonitorThresholdPreviewResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["post"], url_path="preview")
+    def preview(self, request, *args, **kwargs):
+        """Preview an unsaved definition over at most seven days / 168 intervals."""
+        return self._threshold_preview(request)
+
+    @validated_request(
+        request_body=UserAlertMonitorSerializer,
+        responses={
+            200: UserAlertMonitorThresholdPreviewResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["post"], url_path="preview")
+    def preview_edit(self, request, *args, **kwargs):
+        """Preview unsaved edits without changing the saved monitor."""
+        return self._threshold_preview(request, editing=True)
+
     @validated_request(
         request_body=UserAlertMonitorPreviewGraphSerializer,
         responses={
@@ -1298,4 +1380,6 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request(f"Error resolving logs: {str(e)}")
 
 
+UserAlertMonitorView.preview._read_query_post = True
+UserAlertMonitorView.preview_edit._read_query_post = True
 UserAlertMonitorView.preview_graph._read_query_post = True
