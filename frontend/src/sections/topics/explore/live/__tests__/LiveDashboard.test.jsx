@@ -739,6 +739,20 @@ describe("the status line", () => {
     expect(status()).toHaveTextContent(/^184k sessions$/);
   });
 
+  // Topics is behind by the sessions it has not read, which no count holds.
+  it("says how many of the week's sessions are not read", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 1024 });
+    serve({ overview: () => ok(week) });
+    setup({
+      config: { coverage: { sessions_sorted: 1024, sessions_total: 1026 } },
+    });
+    await table();
+    expect(status()).toHaveTextContent(/^1k sessions · 2 not read$/);
+    expect(status()).toHaveAccessibleDescription(
+      /^Live: 1,024 of 1,026 sessions this week counted\./,
+    );
+  });
+
   // Counts under 10,000 were exact ("6,233 runs"); the design compacts
   // from 1,000 up.
   it("compacts a count from a thousand up, as the design does", async () => {
@@ -1947,7 +1961,7 @@ describe("the first sort", () => {
     view.rerender(page({ client, config: {} }));
     expect(finished()).toEqual([
       [
-        "Sorting finished. All 508 sessions are in topics.",
+        "Sorting finished. 508 of 1,200 sessions this week are read.",
         { variant: "success" },
       ],
     ]);

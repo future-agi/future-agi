@@ -295,19 +295,35 @@ function panelCount(filtered, pending, totals, words) {
   };
 }
 
+// How many of the last 7 days' sessions Topics has not read (the newest wait
+// for the next pass; one it could not read stays out), or 0 when it has read
+// them all or the total is not known.
+function unreadCount(config) {
+  const { sessions_sorted: sorted, sessions_total: total } =
+    config.coverage ?? {};
+  return Number.isFinite(sorted) && Number.isFinite(total)
+    ? Math.max(0, total - sorted)
+    : 0;
+}
+
 // What the status counts: the sessions of the period the page read, the
 // same total its table counts ("182k sessions"; before that read, the
-// sessions sorted in the last 7 days). Filters count how many of them match
-// ("Filtered · 0 of 184k sessions") once the page has read them, and say
-// they are being counted until then. Another period still unread says the
-// 7-day count is one.
+// sessions sorted in the last 7 days), and beside it how many of that week
+// are not read, which no count on the page holds ("· 2 not read"). Filters
+// count how many of them match ("Filtered · 0 of 184k sessions") once the page
+// has read them, and say they are being counted until then. Another period
+// still unread says the 7-day count is one.
 function countText(config, view) {
   const words = unitWords(config);
   const units = (n) => `${compactCount(n)} ${n === 1 ? words.one : words.many}`;
   const { sessions_sorted: sorted } = config.coverage ?? {};
   const week = Number.isFinite(sorted) ? units(sorted) : null;
   const { all, matched } = view ?? {};
-  if (defaultScope(view)) return Number.isFinite(all) ? units(all) : week;
+  if (defaultScope(view)) {
+    const read = Number.isFinite(all) ? units(all) : week;
+    const unread = resortProgress(config) == null ? unreadCount(config) : 0;
+    return read && unread ? `${read} · ${compactCount(unread)} not read` : read;
+  }
   // Both counts compact ("Filtered · 1.3k of 184k sessions"), as the
   // design's count line reads; the filters in words sit in the tooltip.
   if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
@@ -329,13 +345,17 @@ function backfillLine(config) {
   return `Sorting the last 30 days · ${pct}% · ${asNumber(done)} of ${asNumber(total)} ${words.many}`;
 }
 
-// The message when the first sort finishes.
+// The message when the first sort finishes: how many of the last 7 days'
+// sessions it read. Not that they are in topics: those like none are in Other.
 function finishedLine(config) {
   const words = unitWords(config);
-  const sorted = config.coverage?.sessions_sorted ?? config.backfill?.done;
-  return Number.isFinite(sorted)
-    ? `Sorting finished. All ${asNumber(sorted)} ${words.many} are in topics.`
-    : `Sorting finished. All ${words.many} are in topics.`;
+  const sorted = config.coverage?.sessions_sorted;
+  if (!Number.isFinite(sorted)) return "Sorting finished.";
+  const unread = unreadCount(config);
+  const read = unread
+    ? `${asNumber(sorted)} of ${asNumber(sorted + unread)}`
+    : `All ${asNumber(sorted)}`;
+  return `Sorting finished. ${read} ${words.many} this week are read.`;
 }
 
 // The one line of status on the toolbar: a coloured dot and the count
@@ -677,8 +697,8 @@ export default function LiveDashboard(props) {
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
-  // When the first sort finishes: "Sorting finished. All N sessions are in
-  // topics."
+  // When the first sort finishes: "Sorting finished. All N sessions this week
+  // are read."
   const wasSorting = useRef(config.status === "backfilling");
   useEffect(() => {
     if (wasSorting.current && config.status === "live")
