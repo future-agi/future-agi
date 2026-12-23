@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -36,7 +37,8 @@ type RunStates interface {
 }
 
 // RunCallCounter counts a run's tool calls under a cap, atomically across
-// replicas (redisstate.ToolCallBudgetStore). Reserve returns -1 when the
+// replicas (redisstate.ToolCallBudgetStore), or in the memory of the only
+// gateway (redisstate.MemoryToolCallCounts). Reserve returns -1 when the
 // call is admitted, a nonnegative index when the cap is reached, -2 when the
 // hold id was already used. Finish settles (executed) or voids a hold once.
 type RunCallCounter interface {
@@ -149,9 +151,13 @@ func runGuardDenial(d *Denial) *Denial {
 
 // runStateUnavailable is the closed answer to a run state that cannot be
 // read: the MCP contract's policy_unavailable, with nothing sent.
-func runStateUnavailable() *Denial {
-	return &Denial{Type: models.ErrTypeServer, Code: CodePolicyUnavailable,
+func runStateUnavailable(err error) *Denial {
+	d := &Denial{Type: models.ErrTypeServer, Code: CodePolicyUnavailable,
 		Message: "The run's state could not be checked. No tool call was sent. Retry shortly."}
+	if errors.Is(err, redisstate.ErrToolCallsNeedRedis) {
+		d.Message = limitsNeedRedis
+	}
+	return d
 }
 
 // unavailable is nil (served unchecked) when the org sets
@@ -162,7 +168,9 @@ func (g *EnvelopeRunGuard) unavailable(cc *CallContext, scope, what string, err 
 			"request_id", cc.RequestID, "org_id", cc.Principal.OrgID, "scope", scope, "check", what, "error", err)
 		return nil
 	}
-	return runStateUnavailable()
+	slog.Warn("mcp run guard: run state unavailable; tool call refused",
+		"request_id", cc.RequestID, "org_id", cc.Principal.OrgID, "scope", scope, "check", what, "error", err)
+	return runStateUnavailable(err)
 }
 
 // errNoRunCounter is the count step's error when no counter is wired.

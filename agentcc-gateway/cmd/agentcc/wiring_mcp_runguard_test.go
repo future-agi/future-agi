@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -74,12 +75,44 @@ func TestMCPRunGuardWithoutRedisFailsAnEnvelopeClosed(t *testing.T) {
 	if d := g.Check(cc); d == nil || d.Code != mcp.CodePolicyUnavailable {
 		t.Fatalf("envelope cap with no Redis: denial = %+v, want %s", d, mcp.CodePolicyUnavailable)
 	}
+	if d := g.Check(cc); !strings.Contains(d.Message, "AGENTCC_REDIS_ADDRESS") || strings.Contains(d.Message, "Retry") {
+		t.Fatalf("the refusal must name what the operator can set, and promise nothing of a retry: %q", d.Message)
+	}
 	open := runGuardCall(t, `{"budgets":{"enabled":false,"fail_mode":"open"},"routing":{"agents":{"envelopes":{"defaults":{"max_calls":3}}}}}`)
 	if d := g.Check(open); d != nil {
 		t.Fatalf("budgets.fail_mode=open must serve the call: %+v", d)
 	}
 	if d := g.Check(runGuardCall(t, `{}`)); d != nil {
 		t.Fatalf("a run with no envelope and no run store must be served as today: %+v", d)
+	}
+}
+
+// The only gateway of an install without Redis (mcp.ratelimit.local, as the
+// Standalone image sets it) counts a run's calls itself: calls up to the limit
+// are served, the next is refused for the limit, and another run is not.
+func TestMCPRunGuardCountsLocallyOnTheOnlyGateway(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.MCP.Enabled = true
+	cfg.MCP.RateLimit.Local = true
+	deps := &mcp.Deps{}
+	if err := initMCPRunGuard(&wiringDeps{cfg: cfg}, deps); err != nil {
+		t.Fatal(err)
+	}
+	check := func(run, call string) *mcp.Denial {
+		cc := runGuardCall(t, `{"routing":{"agents":{"envelopes":{"defaults":{"max_calls":2}}}}}`)
+		cc.Agent.RunID, cc.ToolCallID = run, call
+		return deps.RunGuard.Check(cc)
+	}
+	for _, call := range []string{"tc_1", "tc_2"} {
+		if d := check("run-1", call); d != nil {
+			t.Fatalf("call %s within the limit: %+v", call, d)
+		}
+	}
+	if d := check("run-1", "tc_3"); d == nil || d.Code != mcp.CodeEnvelopeExceeded {
+		t.Fatalf("call past the limit = %+v, want %s", d, mcp.CodeEnvelopeExceeded)
+	}
+	if d := check("run-2", "tc_4"); d != nil {
+		t.Fatalf("first call of another run: %+v", d)
 	}
 }
 

@@ -12,7 +12,7 @@ func initMCPBudget(d *wiringDeps, deps *mcp.Deps) error {
 	if d.cfg == nil || !d.cfg.MCP.Enabled {
 		return nil
 	}
-	limits := mcp.NewToolLimits(redisstate.NewToolCallBudgetStore(d.redis))
+	limits := mcp.NewToolLimits(toolCallCounts(d, redisstate.NewToolCallBudgetStore(d.redis)))
 	deps.RateLimiter = limits
 	deps.ToolBudget = limits
 	return nil
