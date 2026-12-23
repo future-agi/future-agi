@@ -285,6 +285,42 @@ func TestNoBudgetRoomForAnyTargetIsTheAnswer(t *testing.T) {
 	}
 }
 
+// The same for a background call and a target that cannot run one.
+func TestNoBudgetRoomIsTheAnswerBesideATargetWithoutBackground(t *testing.T) {
+	const ok = http.StatusOK
+	for name, targets := range map[string][]orgPolicyTarget{
+		"no_room_then_unsupported": {{"allowed-a", ok}, {"openrouter", ok}},
+		"unsupported_then_no_room": {{"openrouter", ok}, {"allowed-a", ok}},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", name, stream), func(t *testing.T) {
+				srv, hosts, _ := newOrgPolicyFailoverGateway(t, nil, targets, "")
+				budget := hopBudget(orgPolicyOrg, func(a budgetplugin.Attempt) float64 {
+					switch {
+					case a.Model == "beside":
+						return 0.5
+					case a.Provider == "allowed-a":
+						return 0.6
+					}
+					return 0.01
+				})
+				srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), budget)
+				defer holdBeside(t, budget, orgPolicyOrg)()
+
+				w := orgPolicyPost(srv, orgPolicyKey, "/v1/responses", fmt.Sprintf(`{"model":%q,"stream":%t,"input":"hi","background":true}`, orgPolicyModel, stream))
+				if got := failoverAnswer(w); !strings.HasPrefix(got, "429 budget_throttled ") {
+					t.Errorf("answer %s, want the budget's 429", got)
+				}
+				for id, host := range hosts {
+					if n := len(host.calls()); n != 0 {
+						t.Errorf("%s got %d calls, want none", id, n)
+					}
+				}
+			})
+		}
+	}
+}
+
 // An endpoint that is not routed checks the org's rules before the budget: a
 // call they refuse holds nothing, and one they allow is held until its end.
 func TestEndpointRefusedByTheOrgRulesHoldsNoBudget(t *testing.T) {
@@ -334,6 +370,9 @@ func TestAttemptLimitErrorOfABudgetSkip(t *testing.T) {
 	rc.BudgetHopRefusal = &models.APIError{Status: http.StatusTooManyRequests, Code: "budget_throttled", RetryAfterSec: 1}
 	if err := h.attemptLimitError(httptest.NewRecorder(), rc, routing.SkipHop(nil, models.ReasonSkippedBudget)); err != error(rc.BudgetHopRefusal) {
 		t.Errorf("nothing sent: %v, want the budget's refusal", err)
+	}
+	if err := h.attemptLimitError(httptest.NewRecorder(), rc, routing.SkipHop(nil, models.ReasonPolicy)); err != error(rc.BudgetHopRefusal) {
+		t.Errorf("nothing sent, the other target may not serve the call: %v, want the budget's refusal", err)
 	}
 	down := errors.New("down")
 	if err := h.attemptLimitError(httptest.NewRecorder(), rc, routing.SkipHop(down, models.ReasonSkippedBudget)); err != down {

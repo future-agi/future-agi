@@ -249,10 +249,12 @@ func (h *Handlers) holdAttemptBudget(ctx context.Context, rc *models.RequestCont
 }
 
 // budgetHopError is the error of a run that sent nothing because the org's
-// budgets had no room for it: the budget's own refusal. Any other error is
+// budgets had no room for it: the budget's own refusal, also when the run
+// skipped other targets that may not serve the call. Any other error is
 // returned as it is.
 func budgetHopError(rc *models.RequestContext, err error) error {
-	if reason, prev, skipped := routing.SkippedHop(err); skipped && prev == nil && reason == models.ReasonSkippedBudget && rc.BudgetHopRefusal != nil {
+	reason, prev, skipped := routing.SkippedHop(err)
+	if skipped && prev == nil && rc.BudgetHopRefusal != nil && (reason == models.ReasonSkippedBudget || reason == models.ReasonPolicy) {
 		return rc.BudgetHopRefusal
 	}
 	return err
