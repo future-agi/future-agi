@@ -62,6 +62,11 @@ from accounts.services.auth_security_rate import (
 from accounts.services.organization_access import (
     select_login_membership as _select_login_membership,
 )
+from accounts.services.signin_unlock import (
+    consume_owner_signin_pass,
+    has_owner_signin_pass,
+    request_signin_unlock,
+)
 from accounts.services.simulate_access import restrict_simulate_to_environments
 from accounts.services.token_service import (
     CredentialStateChanged,
@@ -175,6 +180,10 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if account_blocked:
                 _, account_block_key = account_attempt_keys(email)
                 cache.set(account_block_key, block, timeout)
+                try:
+                    request_signin_unlock(email)
+                except Exception:
+                    logger.exception("signin_unlock_email_failed")
             return self._gm.bad_request(
                 {
                     "error": (
@@ -214,16 +223,18 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             remember_me = validated_data.get("remember_me", False)
             client_ip = get_auth_peer(request)
 
-            # Check if user is blocked: for this peer, or for every peer
+            # Check if user is blocked: for this peer, or for every peer.
+            # A verified mailbox owner who redeemed a one-time unlock link gets
+            # a single-use pass for this peer while the account-wide block
+            # remains in force for all other peers. Peek before reCAPTCHA so a
+            # failed reCAPTCHA check never burns the single-use pass.
             attempts_key, block_key = login_attempt_keys(email, client_ip)
             account_attempts_key, account_block_key = account_attempt_keys(email)
             blocks = [cache.get(key) for key in (block_key, account_block_key)]
             block_expiry = max((b.get("expiry", 0) for b in blocks if b), default=0)
-            if block_expiry:
-                current_time = time.time()
-
-                if current_time < block_expiry:
-                    return self._account_blocked(block_expiry - current_time)
+            block_active = bool(block_expiry and time.time() < block_expiry)
+            if block_active and not has_owner_signin_pass(email, client_ip):
+                return self._account_blocked(block_expiry - time.time())
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
@@ -236,14 +247,32 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     }
                 )
 
+            used_owner_pass = False
+            if block_active:
+                if consume_owner_signin_pass(email, client_ip):
+                    used_owner_pass = True
+                else:
+                    return self._account_blocked(block_expiry - time.time())
+
             # One attempt from the account count of the email, every peer's
             # together, reserved before the lookup and the password check.
             # Past the account's limit the sign-in is answered as blocked and
-            # no password is checked.
+            # no password is checked (unless this peer claimed an owner pass).
             account_failures = reserve_account_attempt(email)
             if account_failures is None:
-                return self._account_blocked(django_settings.FAILED_ATTEMPTS_TIMEOUT)
-            reserved_for = email
+                if used_owner_pass or consume_owner_signin_pass(email, client_ip):
+                    used_owner_pass = True
+                    account_failures = account_failure_limit()
+                else:
+                    try:
+                        request_signin_unlock(email)
+                    except Exception:
+                        logger.exception("signin_unlock_email_failed")
+                    return self._account_blocked(
+                        django_settings.FAILED_ATTEMPTS_TIMEOUT
+                    )
+            else:
+                reserved_for = email
 
             try:
                 # Query without an is_active filter: a deactivated account is

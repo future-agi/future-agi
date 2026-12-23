@@ -28,6 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from temporalio.exceptions import TemporalError
 
+from accounts.permissions import RefusesMcpKey
 from agentic_eval.core.utils.functions import normalize_val
 from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from model_hub.models.choices import (
@@ -4733,7 +4734,8 @@ class ExperimentRerunView(APIView):
 
 class DownloadExperimentsView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    # A file response of the experiment's dataset cells and outputs.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @swagger_auto_schema(

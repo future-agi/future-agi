@@ -68,6 +68,9 @@ param(
   [switch]$NoTelemetry
 )
 
+# Disable statement tracing so .env values and generated credentials are
+# never echoed when invoked from a session with Set-PSDebug -Trace active.
+Set-PSDebug -Trace 0
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 

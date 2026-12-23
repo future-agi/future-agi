@@ -341,6 +341,9 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 			continue
 		}
 		prefixed := name + "/" + dashed
+		if db.priceOverridden[dashed] && !strings.Contains(dashed, "/") && !db.priceOverridden[prefixed] {
+			continue
+		}
 		if m := db.models[prefixed]; m != nil {
 			if db.isSourcedEntry(m, prefixed, dashed, provider, table) {
 				return db.pricingOf(m, at), true
@@ -348,9 +351,21 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 			return nil, false
 		}
 	}
-	// A Bedrock inference profile prices as its regional model, never as
-	// another provider path's final segment.
+	// A Bedrock inference profile checks any price set on the full profile
+	// before falling back to its regional model, never to another provider
+	// path's final segment.
 	if bedrockInferenceProfile.MatchString(dashed) {
+		for _, full := range []string{db.PriceKey(dashed, provider, table), dashed, strings.TrimPrefix(dashed, "bedrock/")} {
+			if full == "" {
+				continue
+			}
+			if m := db.models[full]; m != nil {
+				if db.isSourcedEntry(m, full, dashed, provider, table) {
+					return db.pricingOf(m, at), true
+				}
+				return nil, false
+			}
+		}
 		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
 		if m := db.models[regional]; m != nil && m.Provider == "bedrock" && db.isSourcedEntry(m, regional, regional, provider, table) {
 			return db.pricingOf(m, at), true

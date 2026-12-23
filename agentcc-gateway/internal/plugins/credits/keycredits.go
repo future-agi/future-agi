@@ -558,6 +558,8 @@ type DrainSummary struct {
 	PendingTTLReleasesRemaining int
 	PendingTTLSettlesFlushed    int
 	PendingTTLSettlesRemaining  int
+	OrgSettlementsFlushed       int
+	OrgSettlementsRemaining     int
 	TimedOut                    bool
 }
 
@@ -633,6 +635,25 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 			summary.PendingTTLSettlesFlushed += settleBefore - settleAfter
 		}
 		summary.PendingTTLSettlesRemaining += settleAfter
+	}
+
+	if q := p.settlementQueue(); q != nil {
+		before := q.PendingCount()
+		if before > 0 {
+			if ctx != nil && ctx.Err() != nil {
+				summary.TimedOut = true
+				summary.OrgSettlementsRemaining = before
+			} else {
+				remaining := q.Flush(ctx)
+				if before > remaining {
+					summary.OrgSettlementsFlushed = before - remaining
+				}
+				summary.OrgSettlementsRemaining = remaining
+				if remaining > 0 && ctx != nil && ctx.Err() != nil {
+					summary.TimedOut = true
+				}
+			}
+		}
 	}
 	return summary
 }
