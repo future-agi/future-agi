@@ -11,13 +11,18 @@ is kept out of them too.
 
 Where Python cannot reproduce the gateway's decision it redacts everything
 instead: an unknown mode or malformed section, a pattern Python's ``re``
-cannot compile, and a POSIX class (``[[:alpha:]]``), which RE2 reads as a
-class and Python as a set of characters. The ``redactPatterns`` alias the
-admin API accepts counts as well. Each choice redacts more than the gateway,
-never less.
+cannot compile, one the gateway cannot (it then redacts everything too), and a
+POSIX class (``[[:alpha:]]``), which RE2 reads as a class and Python as a set
+of characters. The ``redactPatterns`` alias the
+admin API accepts counts as well. Each of these choices redacts at least what
+the gateway does. The exception is a pattern Python compiles, Go refuses and
+``go_pattern_error`` misses, such as large nested repeats: the gateway
+redacts everything for it and this only what matches.
 """
 
 import re
+
+from agentcc.guardrail_config_validation import go_pattern_error
 
 FULL = "full"
 PATTERNS = "patterns"
@@ -78,7 +83,7 @@ def _compile(entry):
     texts = [text for text in texts if text]
     if not texts:
         return None
-    if any("[:" in text for text in texts):
+    if any("[:" in text or go_pattern_error(text) for text in texts):
         return False
     try:
         return [re.compile(text) for text in texts]

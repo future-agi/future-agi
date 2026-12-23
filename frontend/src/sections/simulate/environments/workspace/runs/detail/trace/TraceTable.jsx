@@ -18,9 +18,12 @@ import {
   useMediaQuery,
 } from "@mui/material";
 
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+
 import {
   CALL_DETAILS_COL_WIDTH,
   CHECKBOX_COL_WIDTH,
+  EVAL_COL_MIN_WIDTH,
   defaultTraceColumns,
   headCellSx,
   bandCellSx,
@@ -31,6 +34,7 @@ import {
   bodyCellSx,
   callDetailsWidthSx,
   CLOSED_GROUP_VIEW,
+  metricColWidthSx,
   neutralCheckboxSx,
   pinnedEdgeSx,
   pinnedLeftSx,
@@ -357,12 +361,14 @@ export default function TraceTable({
                     : isBenchmark && key === "scenario"
                       ? "Task"
                       : TRACE_COLUMNS.find((c) => c.key === key).label;
+                const metricSx = metricColWidthSx(key);
                 return (
                   <TableCell
                     key={key}
                     sx={{
                       ...headSx,
                       width: TRACE_HEAD_WIDTH[key],
+                      ...(metricSx && metricSx),
                       ...(key === "callDetails" && pinnedCallDetailsHeadSx),
                     }}
                   >
@@ -382,20 +388,29 @@ export default function TraceTable({
                     ? renderEvalHeaderAction(e)
                     : null;
                 const name = (
-                  <Typography
-                    noWrap
-                    sx={{
-                      typography: "s2",
-                      fontWeight: "fontWeightMedium",
-                      color: "text.secondary",
-                      ...(action && { flex: 1, minWidth: 0 }),
-                    }}
-                  >
-                    {e.name}
-                  </Typography>
+                  <OverflowTooltip title={e.name}>
+                    <Typography
+                      noWrap
+                      sx={{
+                        typography: "s2",
+                        fontWeight: "fontWeightMedium",
+                        color: "text.secondary",
+                        ...(action && { flex: 1, minWidth: 0 }),
+                      }}
+                    >
+                      {e.name}
+                    </Typography>
+                  </OverflowTooltip>
                 );
                 return (
-                  <TableCell key={e.id} sx={{ ...headSx, width: 150 }}>
+                  <TableCell
+                    key={e.id}
+                    sx={{
+                      ...headSx,
+                      width: EVAL_COL_MIN_WIDTH,
+                      minWidth: EVAL_COL_MIN_WIDTH,
+                    }}
+                  >
                     {action ? (
                       <Stack direction="row" alignItems="center" spacing={0.5}>
                         {name}

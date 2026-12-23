@@ -1257,7 +1257,7 @@ def map_model(
     if topic_id:
         result = _focus(project, lens, result, str(topic_id), this_start, end)
     if unit_ids is not None:
-        result = _matched(project, lens, result, unit_ids, (day0, end), this_start)
+        result = _matched(project, lens, result, unit_ids, (this_start, end))
     return result
 
 
@@ -1732,21 +1732,19 @@ def _counted_parts(project, lens, focus: dict, topic_id: str, window) -> None:
     focus["lobes"] = lobes
 
 
-def _matched(project, lens, model: dict, unit_ids, window, this_start) -> dict:
+def _matched(project, lens, model: dict, unit_ids, week) -> dict:
     """The build with the hub's filters drawn on it: dots that don't match
-    fade (``matches``), and ``meta.matched`` counts this week's matching
+    fade (``matches``), and ``meta.matched`` counts the week's matching
     units. The layout and every group stay as they are."""
     from tracer.services.topics import store
 
     wanted = {str(u) for u in unit_ids}
-    base = store.assignments(project, lens, window=window, include_other=True)
+    base = store.assignments(
+        project, lens, window=week, unit_ids=unit_ids, include_other=True
+    )
     if lens == "short":
         base = base.filter(topic_id__isnull=False)
-    matched = 0
-    if wanted:
-        matched = base.filter(
-            started_at__gte=this_start, unit_id__in=list(wanted)
-        ).count()
+    matched = base.count() if wanted else 0
     return {
         **model,
         "meta": {**model["meta"], "matched": matched},

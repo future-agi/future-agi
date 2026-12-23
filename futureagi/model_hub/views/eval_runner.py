@@ -15,7 +15,7 @@ import structlog
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import Error as DjangoDbError
 from django.db import close_old_connections, models, transaction
-from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import APIException
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -70,6 +70,7 @@ from model_hub.serializers.contracts import (
     DatasetEvalStatsResponseSerializer,
     ModelHubStringResultResponseSerializer,
 )
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.develop_optimisation import UserEvalMetricSerializer
 from model_hub.serializers.eval_runner import (
     CustomEvalTemplateCreateSerializer,
@@ -77,6 +78,7 @@ from model_hub.serializers.eval_runner import (
     EvalUserTemplateSerializer,
 )
 from model_hub.services import eval_template_audit
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.http_evaluation_fence import (  # noqa: E402
     fence_http_evaluation_write,
@@ -95,6 +97,10 @@ from model_hub.utils.eval_version_choices import version_choice_config  # noqa: 
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.evaluation_connections import (  # noqa: E402
     evaluation_connection_budget,
+)
+from model_hub.utils.feedback_run_scope import (  # noqa: E402
+    STARTED_BY_SCHEDULE,
+    feedback_workspace_for_run,
 )
 from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
@@ -127,6 +133,7 @@ from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 _UNSET = object()
+_FEEDBACK_WORKSPACE_UNSET = object()
 
 
 def _resolve_column_completion_status(column, dataset):
@@ -1142,6 +1149,7 @@ class EvaluationRunner:
         organization_id=None,
         workspace_id=None,
         version_number=None,
+        feedback_workspace_id=_FEEDBACK_WORKSPACE_UNSET,
         update_metric_status=True,
         use_working_copy=False,
         log_version_lookup_failure=True,
@@ -1183,6 +1191,15 @@ class EvaluationRunner:
         self.source_configs = {} if source_configs is None else source_configs
         self.organization_id = organization_id
         self.workspace_id = workspace_id
+        # Keep admitted run scope separate from template-derived display context.
+        # feedback_workspace_id binds feedback only; workspace_id still selects
+        # provider keys and knowledge bases.
+        self._feedback_run_scope = (
+            organization_id,
+            workspace_id
+            if feedback_workspace_id is _FEEDBACK_WORKSPACE_UNSET
+            else feedback_workspace_id,
+        )
         self.actor_user_id = actor_user_id
         self.version_number = version_number
         self.use_working_copy = bool(use_working_copy)
@@ -1215,9 +1232,67 @@ class EvaluationRunner:
         """
         if self.eval_template is None:
             return []
+        # Dataset runs use the persisted metric/dataset binding, not ambient
+        # workspace context or the (possibly SYSTEM-owned) eval template.
+        run_organization_id, run_workspace_id = getattr(
+            self, "_feedback_run_scope", (None, None)
+        )
+        organization_id = run_organization_id
+        workspace_id = run_workspace_id
+        metric = self.user_eval_metric
+        if self.user_eval_metric_id and metric is None:
+            logger.warning("feedback_retrieval_missing_metric_binding")
+            return []
+        if metric is not None:
+            organization_id = getattr(metric, "organization_id", None)
+            dataset = getattr(metric, "dataset", None)
+            dataset_workspace_id = getattr(dataset, "workspace_id", None)
+            same_org = bool(organization_id) and str(
+                getattr(dataset, "organization_id", None)
+            ) == str(organization_id)
+            # A metric run is scheduled: its stored metric workspace, else the
+            # organization's default workspace. A dataset with no workspace is
+            # bound only to the default workspace; ambient context and run
+            # input never choose the workspace.
+            workspace_id = (
+                feedback_workspace_for_run(
+                    organization_id,
+                    dataset_workspace_id,
+                    started_by=STARTED_BY_SCHEDULE,
+                    workspace_id=getattr(metric, "workspace_id", None),
+                )
+                if same_org
+                else None
+            )
+            if (
+                not same_org
+                or not workspace_id
+                or (
+                    self.dataset is not None
+                    and (
+                        str(self.dataset.organization_id) != str(organization_id)
+                        or str(self.dataset.workspace_id) != str(dataset_workspace_id)
+                    )
+                )
+                or (
+                    run_organization_id
+                    and str(run_organization_id) != str(organization_id)
+                )
+                or (run_workspace_id and str(run_workspace_id) != str(workspace_id))
+                or (
+                    self.user_eval_metric_id
+                    and str(getattr(metric, "id", None))
+                    != str(self.user_eval_metric_id)
+                )
+                or (
+                    self.organization_id
+                    and str(self.organization_id) != str(organization_id)
+                )
+                or (self.workspace_id and str(self.workspace_id) != str(workspace_id))
+            ):
+                logger.warning("feedback_retrieval_invalid_metric_binding")
+                return []
         feedback_ids: list[str] | None = None
-        organization_id = self.organization_id
-        workspace_id = None
         dataset = None
         if self.optimize is not None:
             from model_hub.utils.optimization_scope import optimization_feedback_ids
@@ -1245,11 +1320,16 @@ class EvaluationRunner:
             # workspaces also retain the exact vector workspace predicate.
             if dataset.workspace_id and not dataset.workspace.is_default:
                 workspace_id = dataset.workspace_id
+            else:
+                workspace_id = None
         all_examples = FewShotExamples()
         if not organization_id:
             logger.warning(
                 "No organization_id available for filtering in get_few_shot_examples - returning empty examples"
             )
+            return all_examples
+        if feedback_ids is None and not workspace_id:
+            logger.warning("feedback_retrieval_missing_workspace")
             return all_examples
 
         embedding_manager = None
@@ -5962,8 +6042,12 @@ class DatasetEvalStatsView(APIView):
             )
         ]
 
-    @swagger_auto_schema(
-        responses={200: DatasetEvalStatsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
+        responses={
+            200: DatasetEvalStatsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -5973,6 +6057,10 @@ class DatasetEvalStatsView(APIView):
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if dataset is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            # None covers every live row; a list (possibly empty) is the
+            # union of the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Get all evaluation columns for this dataset
             organization_id = dataset.organization_id
@@ -6022,6 +6110,7 @@ class DatasetEvalStatsView(APIView):
                             template,
                             str(dataset.id),
                             user_eval_metric_ids,
+                            row_ids=row_ids,
                             organization_id=organization_id,
                         ),
                         templates,
@@ -6037,6 +6126,10 @@ class DatasetEvalStatsView(APIView):
 
             return self._gm.success_response(final_data)
 
+        except APIException as e:
+            # Scope refusals: an unknown split or version, or a saved version
+            # whose historical results are not kept.
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
         except (ValidationError, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

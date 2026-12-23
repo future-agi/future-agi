@@ -15,6 +15,8 @@ API_FORMAT_HELP_TEXT = (
     "self-hosted/custom providers may register adapters outside the built-in "
     "openai/anthropic/gemini/google set."
 )
+# The largest timeout or pool size a provider's integer columns hold.
+MAX_PROVIDER_LIMIT = 2_147_483_647
 PROVIDER_KEY_HELP_TEXT = "Provider key/name used by the gateway, not a database UUID."
 
 # Keep response wrappers explicit even when the envelope is just status/result:
@@ -533,7 +535,15 @@ class GatewayProviderUpdateRequestSerializer(serializers.Serializer):
                     continue
                 if not value.is_finite():
                     continue
-            if isinstance(value, (int, float, Decimal)) and value < 0:
+            if not isinstance(value, (int, float, Decimal)):
+                continue
+            if value > MAX_PROVIDER_LIMIT:
+                return {
+                    "config": serializers.ValidationError(
+                        {key: f"Must be {MAX_PROVIDER_LIMIT} or less."}
+                    ).detail
+                }
+            if value < 0:
                 column = "default_timeout_seconds" if key == "default_timeout" else key
                 if stored is None or value != getattr(stored, column):
                     return {
@@ -794,6 +804,7 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     key_prefix = serializers.CharField(allow_blank=True)
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
+    allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
     metadata = serializers.DictField()
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"
@@ -847,6 +858,33 @@ class OrgConfigBulkItemSerializer(serializers.Serializer):
     model_map = serializers.JSONField()
 
 
+ORG_CONFIG_BULK_MAX_PAGE_SIZE = 500
+
+
+class OrgConfigBulkQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=ORG_CONFIG_BULK_MAX_PAGE_SIZE,
+        help_text="Most orgs to return in one page. Without it, every org is "
+        "returned in one answer.",
+    )
+    after_id = serializers.UUIDField(
+        required=False,
+        help_text="Return the orgs after this org id: the next_after_id of the "
+        "page before. Needs limit.",
+    )
+
+    def validate(self, attrs):
+        # Without limit the answer is the full list, which a gateway reads as
+        # every org there is, so it must not start in the middle.
+        if "after_id" in attrs and "limit" not in attrs:
+            raise serializers.ValidationError(
+                {"limit": "limit is required with after_id."}
+            )
+        return attrs
+
+
 class OrgConfigBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = serializers.DictField(child=OrgConfigBulkItemSerializer())
@@ -854,6 +892,11 @@ class OrgConfigBulkResponseSerializer(serializers.Serializer):
         child=serializers.CharField(),
         help_text="Orgs with an active config that could not be built. The "
         "gateway keeps their last good config instead of dropping them.",
+    )
+    next_after_id = serializers.UUIDField(
+        required=False,
+        help_text="The after_id of the next page. Sent only with limit, while "
+        "more orgs remain.",
     )
 
 

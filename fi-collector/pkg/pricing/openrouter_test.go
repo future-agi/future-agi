@@ -44,8 +44,8 @@ func TestTableOpenRouterCost(t *testing.T) {
 	}
 }
 
-// OpenRouter's exact slug rate comes after the org's exact price and the
-// exact table key, but before direct-provider fallbacks.
+// OpenRouter's exact slug rate comes after the org's exact price, and before
+// direct table keys and direct-provider fallbacks.
 func TestOpenRouterTokenCostPrecedence(t *testing.T) {
 	ctx := observePricingContext()
 
@@ -77,10 +77,15 @@ func TestOpenRouterTokenCostPrecedence(t *testing.T) {
 		t.Fatalf("TokenCost openai/gpt-4o = %v ok=%v, want %v", c, ok, want)
 	}
 
-	// An exact table key wins over the openrouter/ entry.
+	// For OpenRouter traffic, the openrouter/ entry wins over a direct
+	// provider-qualified table key; TokenCost still uses the direct key.
 	c, ok = p.OpenRouterTokenCost(ctx, "org", "anthropic/exact-slug", 1000, 0, "project")
+	if want := 1000 * 1e-9; !ok || !nearCost(c, want) {
+		t.Fatalf("openrouter exact key = %v ok=%v, want %v", c, ok, want)
+	}
+	c, ok = p.TokenCost(ctx, "org", "anthropic/exact-slug", 1000, 0, "project")
 	if want := 1000 * 7e-6; !ok || !nearCost(c, want) {
-		t.Fatalf("exact key = %v ok=%v, want %v", c, ok, want)
+		t.Fatalf("direct exact key = %v ok=%v, want %v", c, ok, want)
 	}
 
 	// The org's own price for the exact name wins over the openrouter/ entry.

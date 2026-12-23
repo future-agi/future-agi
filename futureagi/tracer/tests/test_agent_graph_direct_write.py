@@ -731,25 +731,28 @@ def test_agent_graph_snapshot_without_path_order_marker_is_a_miss(monkeypatch):
     )
     accept = schedule.call_args.kwargs["accept_snapshot"]
     builder = AgentGraphQueryBuilderV2(project_id=PROJECT_ID, filters=[])
-    current = builder.format_result(
-        [
-            {
-                "row_kind": "node",
-                "source_node": "think",
-                "source_type": "llm",
-                "target_node": "",
-                "target_type": "",
-                "item_count": 2,
-                "avg_latency_ms": 1,
-                "total_tokens": 0,
-                "total_cost": 0,
-                "error_count": 0,
-                "trace_count": 1,
-                "known_cost_fact_count": 0,
-            },
-            _sequence_row("llm:think", "llm:think", 1, 1),
-        ],
-        [],
+    current = graph_dispatch.stamp_exact_window_bounds(
+        "observe-agent-graph",
+        builder.format_result(
+            [
+                {
+                    "row_kind": "node",
+                    "source_node": "think",
+                    "source_type": "llm",
+                    "target_node": "",
+                    "target_type": "",
+                    "item_count": 2,
+                    "avg_latency_ms": 1,
+                    "total_tokens": 0,
+                    "total_cost": 0,
+                    "error_count": 0,
+                    "trace_count": 1,
+                    "known_cost_fact_count": 0,
+                },
+                _sequence_row("llm:think", "llm:think", 1, 1),
+            ],
+            [],
+        ),
     )
     # An older worker ignores payload_version and writes the same graph
     # without the marker (its path_edges always empty); with the money

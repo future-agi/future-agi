@@ -731,6 +731,35 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     ).toHaveTextContent("Gateway log storage this month: $14.00");
   });
 
+  it("shows '$0.00' (not 'Unmeasured') when cost_complete is true and monthly_cost_usd is 0", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...BUSINESS_RETENTION_REPLY.data.result,
+          monthly_cost_usd: 0,
+          cost_complete: true,
+          data_types: BUSINESS_RETENTION_REPLY.data.result.data_types.map(
+            (row) =>
+              row.data_type === "traces"
+                ? {
+                    ...row,
+                    days: 365,
+                    measured: false,
+                    monthly_cost_usd: null,
+                  }
+                : { ...row, measured: true, monthly_cost_usd: 0 },
+          ),
+        },
+      },
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    const footer = await screen.findByTestId("retention-footer-summary");
+    const extraCost = within(footer).getByTestId("retention-footer-extra-cost");
+    expect(extraCost).toHaveTextContent("Extra retention this month: $0.00");
+    expect(extraCost.textContent).not.toContain("Unmeasured");
+  });
+
   it("keeps Team org with is_v2_subscription=false (Startup contract) read-only and maps startup alias to Team", async () => {
     mockGet.mockResolvedValue({
       data: {

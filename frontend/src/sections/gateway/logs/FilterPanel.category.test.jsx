@@ -132,4 +132,28 @@ describe("an applied category's chip", () => {
       expect(labels.join(" ")).not.toContain("error_category");
     },
   );
+
+  it("keeps the logs behind readable with a transparent backdrop", () => {
+    renderWithRouter(<LogsFilters />, { route: LOGS });
+    expect(
+      document.querySelector(".MuiBackdrop-root").style.backgroundColor,
+    ).toBe("transparent");
+  });
+
+  it("keeps the multi-value pickers at the 28px field height", () => {
+    renderWithRouter(<LogsFilters />, { route: LOGS });
+    expect(
+      document.querySelector(
+        ".MuiDrawer-paper .MuiAutocomplete-inputRoot.MuiInputBase-sizeSmall",
+      ),
+    ).not.toBeNull();
+    // Without the drawer rule a small multi-value picker pads to 36px. jsdom
+    // doesn't rank rules by specificity, so check the rule itself is on the page.
+    const css = [...document.querySelectorAll("style")]
+      .map((tag) => tag.textContent)
+      .join("");
+    expect(css).toMatch(
+      /\.MuiAutocomplete-root \.MuiAutocomplete-inputRoot\.MuiInputBase-sizeSmall\{padding-top:2px;padding-bottom:2px;\}/,
+    );
+  });
 });

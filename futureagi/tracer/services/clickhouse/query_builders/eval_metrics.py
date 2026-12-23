@@ -15,7 +15,8 @@ Supports three eval output types:
 - **bool (PASS_FAIL):** ``avgIf(if(output_bool = 1, 100, 0), output_bool IS NOT NULL)``
   per time bucket (pass rate as a percentage); traffic still counts every row.
 - **str_list (CHOICES):** For each choice, counts how often the choice
-  appears in ``output_str_list``, expressed as a percentage of total evals.
+  appears in ``output_str_list``, expressed as a percentage of completed evals;
+  traffic still counts every row.
 """
 
 from collections.abc import Iterable
@@ -303,24 +304,28 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
 
         # Build per-choice columns. ClickHouse stores output_str_list as a JSON
         # string, so parse it before calling has(); output_str is kept as the
-        # single-choice fallback for older rows/imports.
+        # single-choice fallback for older rows/imports. A row that is pending,
+        # running, skipped or errored has no choice yet, so it is left out of
+        # both sides of the percentage, as in the pass/fail query.
+        raw_table, live_predicate = self._EVAL_LOGGER_SOURCE(
+            "raw_eval_logger", include_cdc_tombstone_guard=True
+        )
+        completed = eval_completed_predicate(raw_table)
         choice_cols: list[str] = []
         choice_array_expr = "JSONExtract(output_str_list, 'Array(String)')"
         for i, choice in enumerate(self.choices):
             param_name = f"choice_{i}"
             self.params[param_name] = choice
             choice_cols.append(
-                f"countIf(has({choice_array_expr}, %({param_name})s) "
-                f"OR output_str = %({param_name})s) * 100.0 "
-                f"/ greatest(count(), 1) AS `choice_{i}`"
+                f"countIf({completed} AND "
+                f"(has({choice_array_expr}, %({param_name})s) "
+                f"OR output_str = %({param_name})s)) * 100.0 "
+                f"/ greatest(countIf({completed}), 1) AS `choice_{i}`"
             )
 
         choice_select = ",\n            ".join(choice_cols)
 
         filter_frag = self._filter_fragment()
-        raw_table, live_predicate = self._EVAL_LOGGER_SOURCE(
-            "raw_eval_logger", include_cdc_tombstone_guard=True
-        )
         query = f"""
         SELECT
             {bucket_fn}(created_at) AS time_bucket,
