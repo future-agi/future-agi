@@ -134041,6 +134041,15 @@
                         "default": 30,
                         "maximum": 100,
                         "minimum": 1
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "dataset"
+                        ]
                     }
                 ],
                 "responses": {
@@ -189835,6 +189844,10 @@
                 },
                 "client_oauth": {
                     "title": "Client oauth",
+                    "type": "boolean"
+                },
+                "siem_export": {
+                    "title": "Siem export",
                     "type": "boolean"
                 }
             }
