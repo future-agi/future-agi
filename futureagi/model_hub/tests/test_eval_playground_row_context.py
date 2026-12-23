@@ -625,8 +625,8 @@ def test_trace_request_with_project_id_pins_lookup_to_that_project(preview):
     the playground lookup to the previewed project."""
     preview.org_projects.append(OTHER_PROJECT_ID)
     preview.template.config = {"data_injection": {"trace_context": True}}
-    preview.reader.newest_trace_project.side_effect = (
-        lambda _tid, pids: OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    preview.reader.newest_trace_project.side_effect = lambda _tid, pids: (
+        OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
     )
     other_spans = [_span(project_id=OTHER_PROJECT_ID, output=json.dumps("other"))]
     default_spans = preview.reader.list_by_trace_bounded.return_value.spans
@@ -667,8 +667,8 @@ def test_trace_request_with_project_id_pins_derived_session_context(preview):
     derived session_context lookup to that project."""
     preview.org_projects.append(OTHER_PROJECT_ID)
     preview.template.config = {"data_injection": {"session_context": True}}
-    preview.reader.newest_trace_project.side_effect = (
-        lambda _tid, pids: OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    preview.reader.newest_trace_project.side_effect = lambda _tid, pids: (
+        OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
     )
 
     kwargs = preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
@@ -701,8 +701,8 @@ def test_tool_call_loop_preview_pins_project_id_and_rejects_unowned(
     """Tool-call-loop preview pins lookup to project_id and refuses unowned
     projects with HTTP 400."""
     preview.org_projects.append(OTHER_PROJECT_ID)
-    preview.reader.newest_trace_project.side_effect = (
-        lambda _tid, pids: OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    preview.reader.newest_trace_project.side_effect = lambda _tid, pids: (
+        OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
     )
     seen_get_trace: list[tuple[str, str]] = []
 
