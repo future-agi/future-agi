@@ -36,10 +36,12 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.request_log import AgentccRequestLog
 from agentcc.org_config_defaults import default_cost_tracking_config
 from agentcc.services.config_push import (
+    lock_org_payload,
     push_org_config,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import lock_org_config_writer
+from agentcc.services.org_config_writer import lock_org
 from tfc.utils.audit import log_audit
 
 if TYPE_CHECKING:
@@ -419,11 +421,16 @@ def apply_settings_change(
     change: ManagedToolSettingsChange,
     actor: User | None,
 ) -> AgentccOrgConfig:
-    """Persist ``change`` as a new active ``AgentccOrgConfig`` version and audit it."""
+    """Persist ``change`` as a new active ``AgentccOrgConfig`` version and audit it.
+
+    Raises ``OrgConfigRejected`` when the gateway cannot accept the result."""
     if org is None or workspace is None or workspace.organization_id != org.pk:
         raise UsageQueryError("workspace", "Workspace not found in organization.")
 
     with transaction.atomic():
+        # Every config writer takes one of these, and some take two, in this order.
+        lock_org(org.pk)
+        lock_org_payload(org.pk)
         lock_org_config_writer(org)
         current = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()

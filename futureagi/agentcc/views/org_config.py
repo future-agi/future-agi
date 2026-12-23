@@ -55,6 +55,7 @@ from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
     lock_org_payload,
+    tools_with_managed_switch,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import (
@@ -577,7 +578,9 @@ class AgentccOrgConfigViewSet(
                     # active one's, credentials included, as every other
                     # config write does.
                     managed_models=active.managed_models if active else {},
-                    tools=active.tools if active else {},
+                    # The managed-tools switch can still be in the active
+                    # version's tool_policy, which this save replaces.
+                    tools=tools_with_managed_switch(active) if active else {},
                     identity=active.identity if active else {},
                     is_active=True,
                     created_by=request.user,

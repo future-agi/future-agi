@@ -375,6 +375,26 @@ need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
 
+### The managed tools switch and the saved tools settings reach the gateway
+
+- `PUT /agentcc/managed-tools/settings/` now turns managed tools on or off on
+  the gateway. Before, the switch had no effect, and the gateway stopped
+  getting config updates of an organization that had used it.
+- The other saved settings under `tools` are sent too: `tools.capabilities`
+  and `tools.policy`. An install that already runs a build from dev and has
+  saved `tools.capabilities` or `tools.policy` gets them on its gateway after
+  this change.
+- If the gateway cannot accept the saved `tools` section, managed tools are off
+  for that organization and its other settings still sync. The app logs
+  `tools_section_refused` with the field names.
+
+Proof: `agentcc/tests/test_managed_tools_switch.py`,
+`agentcc/tests/test_managed_tools_switch_config_push.py`.
+
+**Who notices:** an organization that used the switch, or that has saved
+`tools` settings. **What to do:** read the switch once with
+`GET /agentcc/managed-tools/settings/` and check that it is what you want.
+
 ### Scoped allow for the connectors runtime
 
 `mcp.egress.connectors_runtime` (`AGENTCC_CONNECTORS_RUNTIME_ADDR`) lets the
