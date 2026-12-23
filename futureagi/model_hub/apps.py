@@ -87,6 +87,12 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "bootstrap_install",
         # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
         "bootstrap_postgres",
+        # Stages content-addressed archive fixtures for production certification.
+        "certification_archive_fixture",
+        # Admits a manual production certification campaign for an organization.
+        "certification_campaign",
+        # Stores a production certification credential set in the vault.
+        "certification_credential_set",
         "createcachetable",
         # Explicit unreleased media cutover; command also requires the feature
         # disabled, quiescence acknowledgement and a fixed legacy cutoff.
