@@ -8,8 +8,9 @@ import { SWITCHOVER, switchoverOf } from "../../lib/switchover";
 
 /**
  * The switch-over part of a Roll back or Redeploy question: what callers will
- * notice, and the choice to keep answering them. The choice starts switched on
- * where the server offers it.
+ * notice, and the choice to keep answering them where the server offers it.
+ * The choice starts switched off: the second copy has its own data, so an
+ * agent that saves its own must not get one because somebody only confirmed.
  *
  * `body` is what the request adds for it: nothing unless the choice is shown
  * and on. `pending`: a request is out. The server starts the second copy then
@@ -17,7 +18,7 @@ import { SWITCHOVER, switchoverOf } from "../../lib/switchover";
  */
 export function useSwitchover(deployment, revision, pending) {
   const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
-  const [wanted, setWanted] = useState(true);
+  const [wanted, setWanted] = useState(false);
   const shown = useRef(null);
   if (!pending || !shown.current) shown.current = switchoverOf(deployment);
   const mode = shown.current;

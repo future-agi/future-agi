@@ -136,6 +136,7 @@ export default function RollbackDialog({
             error={rollback.error}
             kind="rollback"
             withSecondCopy={Boolean(sent.current.keepTraffic)}
+            canSwitchOff={switchover.offered}
             onRetry={() => rollback.mutate()}
             onRefresh={async () => {
               await refresh();

@@ -32,42 +32,68 @@ export function switchoverOf(deployment) {
     : SWITCHOVER.GAP;
 }
 
-/** What to do when the second copy itself is in the way. */
-export const WITHOUT_SECOND_COPY =
-  "switch the choice above off to go on without a second copy";
+/** The sign-in step before a request failed: the request itself never left. */
+const NOT_SENT = new Set([
+  "session_exchange_throttled",
+  "session_exchange_unavailable",
+  "invalid_session_exchange_response",
+]);
+
+/** The request left and no answer came back: the server may have taken it. */
+const isUnanswered = ({ code, status }) =>
+  code
+    ? code === "network_error" || code === "omega_remote_unreachable"
+    : !status || status === 502 || status === 504;
 
 /**
  * Why a switch asked for with a second copy has no good answer yet, or null
- * for the refusals that mean the same without one. `refresh`: look at the
- * deployment before sending it again. Otherwise nothing was changed.
- * `waiting`: nothing went wrong so far.
+ * for the refusals that mean the same without one.
+ *
+ * `refresh`: look at the deployment before sending it again. `retry`: the same
+ * request can be sent again. `waiting`: nothing went wrong so far.
+ * `canSwitchOff`: the choice is on screen, so the text may point at it.
  */
-export function secondCopyProblem(error) {
+export function secondCopyProblem(error, canSwitchOff) {
   if (!error) return null;
-  if (error.code === "deployment_busy")
+  if (NOT_SENT.has(error.code))
     return {
-      refresh: true,
-      message: `Another change is still running, or the second copy is still starting. Refresh in a minute to see where it is. If this comes back, ${WITHOUT_SECOND_COPY}.`,
+      retry: true,
+      message: `This request was not sent, so it changed nothing. ${error.message}`,
     };
-  // The server answers once the second copy runs. What stands between it and
+  // The server answers once the second copy runs. The gateway between it and
   // the browser may stop waiting earlier; the server goes on all the same.
-  if (error.status === 504)
+  if (error.code === "omega_remote_timeout")
     return {
       refresh: true,
       waiting: true,
       message:
         "The second copy needs more time to start. The switch goes on by itself once it runs, and this page can take a minute to show it. If it cannot start, nothing changes.",
     };
-  if (!error.status || error.status === 502)
+  if (isUnanswered(error))
     return {
       refresh: true,
       message:
         "The answer was lost, so the switch may be under way. Refresh to see where it is.",
     };
-  if (["limit_reached", "validation", "internal"].includes(error.code))
+  // Often the switch sent a moment ago, which holds the deployment until its
+  // second copy runs. Going on without a second copy would be refused as well.
+  if (error.code === "deployment_busy")
     return {
-      refresh: false,
-      message: `A second copy of the agent could not be started, so nothing was changed. Try again later, or ${WITHOUT_SECOND_COPY}.`,
+      refresh: true,
+      message:
+        "A change to this deployment is still running, so this one was not started. Refresh in a minute to see where it is.",
+    };
+  // The deployment lost its public address or its room for a second copy after
+  // the question was drawn. The page it reloads makes no such offer.
+  if (error.code === "validation")
+    return {
+      refresh: true,
+      message:
+        "This agent cannot run a second copy for the switch any more, so nothing was changed. Refresh to see what it can do now.",
+    };
+  if (error.code === "limit_reached" || error.code === "internal")
+    return {
+      message: `A second copy of the agent could not be started, so nothing was changed. Try again later${canSwitchOff ? ", or switch the choice above off to go on without a second copy" : ""}.`,
     };
   return null;
 }

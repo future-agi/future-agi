@@ -177,8 +177,12 @@ export function fakeApi(overrides = {}) {
  * Omega client (fetch, then the answer's body, then OmegaError) as it does in
  * the browser, so a page shows what a customer reads for that answer.
  * `answer(route, init)` returns `[status, body]`; the body is sent as JSON.
+ * `mintAssertion` is the sign-in step before each request; it can fail.
  */
-export function realApi(answer) {
+export function realApi(
+  answer,
+  { mintAssertion = async () => ({ token: "t" }) } = {},
+) {
   const fetchImpl = vi.fn(async (url, init) => {
     const route = String(url).slice(DEFAULT_OMEGA_API_BASE.length);
     const [status, body] = answer(route, init);
@@ -190,7 +194,7 @@ export function realApi(answer) {
   const { omegaJson } = createOmegaClient({
     basePath: DEFAULT_OMEGA_API_BASE,
     fetchImpl,
-    mintAssertion: async () => ({ token: "t" }),
+    mintAssertion,
   });
   return { api: createDeploymentsApi({ omegaJson }), fetchImpl };
 }

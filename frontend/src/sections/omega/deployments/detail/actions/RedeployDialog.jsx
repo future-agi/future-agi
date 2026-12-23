@@ -69,6 +69,7 @@ export default function RedeployDialog({ deployment, onClose }) {
             error={action.error}
             kind="redeploy"
             withSecondCopy={withSecondCopy.current}
+            canSwitchOff={switchover.offered}
             onRetry={action.retry}
             onRefresh={async () => {
               await action.refresh();

@@ -8,9 +8,6 @@ import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import { OMEGA_PART } from "src/sections/omega/shell/rollout";
-import { switchoverSentence } from "src/sections/omega/shell/switches";
-import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import { isHostOnly } from "../../lib/reach";
 
@@ -55,6 +52,7 @@ function describe(kind, deployment) {
       };
     }
     case "restart":
+    default:
       return {
         title: `Restart revision ${n}?`,
         body: `Revision ${n} restarts with the same files and settings. ${name} may not answer for a short time, and work that is running now may be cut off.`,
@@ -63,21 +61,11 @@ function describe(kind, deployment) {
         done: `Restarting revision ${n}`,
         color: "primary",
       };
-    default:
-      return {
-        title: `Redeploy revision ${n}?`,
-        body: `Revision ${n} is built and deployed again from the same bundle and settings.`,
-        label: `Redeploy revision ${n}`,
-        pending: "Redeploying…",
-        done: `Redeploying revision ${n}`,
-        color: "primary",
-      };
   }
 }
 
 export default function ActionDialog({ kind, deployment, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
-  const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
   const copy = describe(kind, deployment);
   const expectedRevision = deployment.liveRevision;
 
@@ -89,10 +77,7 @@ export default function ActionDialog({ kind, deployment, onClose }) {
   });
 
   const submit = () => {
-    if (kind === "resume") action.start({});
-    else if (kind === "redeploy")
-      action.start({ revisionId: expectedRevision, expectedRevision });
-    else action.start({ expectedRevision });
+    action.start(kind === "resume" ? {} : { expectedRevision });
   };
 
   return (
@@ -110,14 +95,6 @@ export default function ActionDialog({ kind, deployment, onClose }) {
       >
         <Typography typography="s1" color="text.secondary">
           {copy.body}
-          {kind === "redeploy" && (
-            <>
-              {" "}
-              <span data-testid="switchover-note">
-                {switchoverSentence(noDowntime, deployment.liveRevision)}
-              </span>
-            </>
-          )}
         </Typography>
         {action.error && (
           <ActionError
@@ -157,8 +134,7 @@ export default function ActionDialog({ kind, deployment, onClose }) {
 }
 
 ActionDialog.propTypes = {
-  kind: PropTypes.oneOf(["pause", "start", "resume", "restart", "redeploy"])
-    .isRequired,
+  kind: PropTypes.oneOf(["pause", "start", "resume", "restart"]).isRequired,
   deployment: PropTypes.object.isRequired,
   onClose: PropTypes.func.isRequired,
 };

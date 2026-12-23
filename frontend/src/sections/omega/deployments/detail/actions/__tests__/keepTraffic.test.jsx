@@ -12,6 +12,7 @@ import {
   revisionView,
 } from "../../../__tests__/helpers";
 import { session, workspace } from "../../../__tests__/session-mock";
+import { createAssertionMinter } from "../../../../shared/sessionAssertion";
 import { deploymentKeys } from "../../../api/queries";
 import { secondCopyProblem, switchoverOf } from "../../../lib/switchover";
 import { CONFLICT_COPY } from "../actionCopy";
@@ -53,9 +54,14 @@ const offered = (overrides = {}) =>
     ...overrides,
   });
 
-/** Open the page's question; `answers` are the replies to what it sends. */
+/**
+ * Open the page's question; `answers` are the replies to what it sends.
+ * `exchange.fails` is what the sign-in step before each request fails with.
+ */
 async function open(kind, deployment, answers = []) {
   const sent = [];
+  const exchange = { fails: null };
+  let current = deployment;
   const answer = (body, init) => {
     sent.push({ body, key: headerOf(init, "Idempotency-Key") });
     const next = answers[Math.min(sent.length, answers.length) - 1];
@@ -64,10 +70,24 @@ async function open(kind, deployment, answers = []) {
   };
   const { api } = realApi(
     actionRouter({
-      get: () => [200, { deployment }],
+      get: () => [200, { deployment: current }],
       rollback: answer,
       redeploy: answer,
     }),
+    {
+      mintAssertion: createAssertionMinter({
+        post: async () => {
+          if (exchange.fails) throw exchange.fails;
+          return {
+            data: {
+              tokenType: "Bearer",
+              accessToken: "omega_delegate_test",
+              expiresIn: 45,
+            },
+          };
+        },
+      }),
+    },
   );
   const { queryClient } = renderDeployments(<DeploymentDetailPage />, {
     api,
@@ -75,18 +95,72 @@ async function open(kind, deployment, answers = []) {
   });
   await userEvent.click(await screen.findByTestId(`deployment-${kind}-btn`));
   const box = within(await screen.findByRole("dialog"));
+  const choice = () => box.queryByRole("checkbox");
   return {
     api,
     box,
-    queryClient,
+    exchange,
     sent,
     note: () => box.getByTestId("switchover-note"),
-    choice: () => box.queryByRole("checkbox"),
+    choice,
+    toggle: () => userEvent.click(choice()),
     confirm: () => userEvent.click(box.getByTestId(`confirm-${kind}`)),
+    /** The deployment changes on the server and the page reads it. */
+    change: (next) => {
+      current = next;
+      act(() =>
+        queryClient.setQueryData(
+          deploymentKeys.one(workspace.currentWorkspaceId ?? "none", ID),
+          next,
+        ),
+      );
+    },
   };
 }
 
 describe("Keep answering calls during a switch", () => {
+  // The second copy has its own data: an agent that saves its own must not get
+  // one because somebody only confirmed the question.
+  it.each([
+    ["rollback", 1, { expectedRevision: 2 }],
+    ["redeploy", 2, { revisionId: 2, expectedRevision: 2 }],
+  ])(
+    "%s offers it switched off: only confirming asks for no second copy",
+    async (kind, revision, plain) => {
+      const q = await open(kind, offered());
+      expect(q.choice()).not.toBeChecked();
+      expect(q.choice()).toBeEnabled();
+      expect(q.note()).toHaveTextContent(`${GAP} ${revision} starts`);
+
+      await q.confirm();
+      await waitFor(() => expect(q.sent).toHaveLength(1));
+      expect(q.sent[0].body).toEqual(plain);
+    },
+  );
+
+  it.each(["rollback", "redeploy"])(
+    "%s says what a second copy means before a person switches it on",
+    async (kind) => {
+      const q = await open(kind, offered());
+      expect(q.choice()).toHaveAccessibleName(
+        "Keep answering new conversations and runs",
+      );
+      const says = (text) =>
+        expect(q.choice()).toHaveAccessibleDescription(
+          expect.stringContaining(text),
+        );
+      says(
+        "It has its own data: it does not know what the agent saved on its disk, and what it saves is not seen by the first copy.",
+      );
+      says("Leave this off if the agent keeps files or notes of its own.");
+      says("It counts as usage while it runs");
+      says("it can stay on for some time after the switch");
+      says(
+        "Messages in conversations that are already open, and calls to the agent's store, can fail for a short time.",
+      );
+    },
+  );
+
   it.each([
     [
       "rollback",
@@ -99,19 +173,11 @@ describe("Keep answering calls during a switch", () => {
       { revisionId: 2, expectedRevision: 2 },
     ],
   ])(
-    "%s offers it switched on, and sends it",
+    "%s asks for it once a person switches it on",
     async (kind, sentence, plain) => {
       const q = await open(kind, offered());
+      await q.toggle();
       expect(q.choice()).toBeChecked();
-      expect(q.choice()).toHaveAccessibleName(
-        "Keep answering new conversations and runs",
-      );
-      expect(q.choice()).toHaveAccessibleDescription(
-        /second copy of the agent starts first.*counts as usage while it runs.*can stay on for some time after the switch/,
-      );
-      expect(q.choice()).toHaveAccessibleDescription(
-        /conversations that are already open, and calls to the agent's store, can fail/,
-      );
       expect(q.note()).toHaveTextContent(sentence);
 
       await q.confirm();
@@ -124,10 +190,11 @@ describe("Keep answering calls during a switch", () => {
     ["rollback", 1, { expectedRevision: 2 }],
     ["redeploy", 2, { revisionId: 2, expectedRevision: 2 }],
   ])(
-    "%s without it says that nobody gets an answer, and does not ask for it",
+    "%s with it switched on and off again asks for no second copy",
     async (kind, revision, plain) => {
       const q = await open(kind, offered());
-      await userEvent.click(q.choice());
+      await q.toggle();
+      await q.toggle();
       expect(q.choice()).not.toBeChecked();
       expect(q.note()).toHaveTextContent(`${GAP} ${revision} starts`);
 
@@ -221,54 +288,89 @@ describe("Keep answering calls during a switch", () => {
     );
   });
 
-  it("a second copy that cannot start: says that nothing changed, and goes on without it", async () => {
-    const deployment = offered();
-    const q = await open("rollback", deployment, [
-      eeError(409, "limit_reached", "A second replica could not be started."),
-      [202, { deployment }],
-    ]);
-    await q.confirm();
-    const error = await q.box.findByTestId("action-error");
-    expect(error).toHaveTextContent(
-      "A second copy of the agent could not be started, so nothing was changed.",
-    );
-    expect(error).not.toHaveTextContent(CONFLICT_COPY);
-    expect(within(error).queryByRole("button")).toBeNull();
+  it.each([
+    ["limit_reached", 409, "A second replica could not be started."],
+    ["internal", 500, "Replica 1 failed to start."],
+  ])(
+    "a second copy that cannot start (%s): says that nothing changed, and goes on without it",
+    async (code, status, message) => {
+      const deployment = offered();
+      const q = await open("rollback", deployment, [
+        eeError(status, code, message),
+        [202, { deployment }],
+      ]);
+      await q.toggle();
+      await q.confirm();
+      const error = await q.box.findByTestId("action-error");
+      expect(error).toHaveTextContent(
+        "A second copy of the agent could not be started, so nothing was changed. Try again later, or switch the choice above off to go on without a second copy.",
+      );
+      expect(error).not.toHaveTextContent(CONFLICT_COPY);
+      expect(within(error).queryByRole("button")).toBeNull();
+      expect(q.sent).toHaveLength(1);
 
-    await userEvent.click(q.choice());
-    expect(q.box.queryByTestId("action-error")).toBeNull();
-    await q.confirm();
-    await waitFor(() => expect(q.sent).toHaveLength(2));
-    expect(q.sent[1].body).toEqual({ expectedRevision: 2 });
-    expect(q.sent[1].key).not.toBe(q.sent[0].key);
-  });
+      await q.toggle();
+      expect(q.box.queryByTestId("action-error")).toBeNull();
+      await q.confirm();
+      await waitFor(() => expect(q.sent).toHaveLength(2));
+      expect(q.sent[1].body).toEqual({ expectedRevision: 2 });
+      expect(q.sent[1].key).not.toBe(q.sent[0].key);
+    },
+  );
 
-  it("someone else changed the deployment: says so, as without a second copy", async () => {
-    const q = await open("rollback", offered(), [
-      eeError(409, "revision_conflict", "Revision 3 is live."),
-    ]);
-    await q.confirm();
-    const error = await q.box.findByTestId("action-error");
-    expect(error).toHaveTextContent(CONFLICT_COPY);
-    // The server refuses a second copy with the same code.
-    expect(error).toHaveTextContent(
-      "If this comes back, switch the choice above off",
-    );
-  });
+  it.each(["rollback", "redeploy"])(
+    "%s: an offer that no longer holds is no failed start, and points at nothing that is gone",
+    async (kind) => {
+      const q = await open(kind, offered(), [
+        eeError(
+          400,
+          "validation",
+          "Traffic cannot be kept flowing: this deployment runs at most one replica. Nothing was changed; send the request without keepTraffic.",
+        ),
+      ]);
+      await q.toggle();
+      await q.confirm();
+      const error = await q.box.findByTestId("action-error");
+      q.change(
+        offered({
+          name: "greeter-with-one-copy",
+          scale: { min: 0, max: 1, generation: 2 },
+          keepTrafficOffer: false,
+        }),
+      );
+      await screen.findAllByText("greeter-with-one-copy");
+      expect(q.choice()).toBeNull();
+      expect(error).toHaveTextContent(
+        "This agent cannot run a second copy for the switch any more, so nothing was changed. Refresh to see what it can do now.",
+      );
+      expect(error).not.toHaveTextContent(/keepTraffic|replica|choice above/);
+      await userEvent.click(
+        within(error).getByRole("button", { name: "Refresh" }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(q.sent).toHaveLength(1);
+    },
+  );
 
-  it("without a second copy the same refusal does not speak of the choice", async () => {
-    const q = await open("rollback", offered(), [
-      eeError(409, "revision_conflict", "Revision 3 is live."),
-    ]);
-    await userEvent.click(q.choice());
-    await q.confirm();
-    expect((await q.box.findByTestId("action-error")).textContent).toContain(
-      CONFLICT_COPY,
-    );
-    expect(q.box.getByTestId("action-error")).not.toHaveTextContent(
-      "If this comes back",
-    );
-  });
+  // The choice changes nothing about it: the same refusal comes without one.
+  it.each([true, false])(
+    "someone else changed the deployment (second copy: %s): says only that",
+    async (withSecondCopy) => {
+      const q = await open("rollback", offered(), [
+        eeError(409, "revision_conflict", "Revision 3 is live."),
+      ]);
+      if (withSecondCopy) await q.toggle();
+      await q.confirm();
+      const error = await q.box.findByTestId("action-error");
+      expect(q.sent[0].body.keepTraffic).toBe(
+        withSecondCopy ? true : undefined,
+      );
+      expect(
+        within(error).getByRole("button", { name: "Refresh" }),
+      ).toBeVisible();
+      expect(error.textContent).toBe(`${CONFLICT_COPY}Refresh`);
+    },
+  );
 
   it.each(["rollback", "redeploy"])(
     "%s: a second copy that starts slowly is no failure, and nothing is sent again",
@@ -276,6 +378,7 @@ describe("Keep answering calls during a switch", () => {
       const q = await open(kind, offered(), [
         eeError(504, "omega_remote_timeout", "Upstream timed out."),
       ]);
+      await q.toggle();
       await q.confirm();
       const answer = await q.box.findByTestId("action-error");
       expect(answer).toHaveTextContent(
@@ -296,8 +399,44 @@ describe("Keep answering calls during a switch", () => {
     },
   );
 
+  it("pressed again while the first switch is still starting: says that a change is running, with and without the choice", async () => {
+    const busy = eeError(
+      409,
+      "deployment_busy",
+      "A deployment operation is still running.",
+    );
+    const q = await open("rollback", offered(), [
+      eeError(504, "omega_remote_timeout", "Upstream timed out."),
+      busy,
+      busy,
+    ]);
+    await q.toggle();
+    await q.confirm();
+    await q.box.findByText(/needs more time to start/);
+
+    await q.confirm();
+    const second = await q.box.findByText(
+      /A change to this deployment is still running, so this one was not started/,
+    );
+    expect(second).not.toHaveTextContent("choice above");
+    expect(q.box.getByRole("button", { name: "Refresh" })).toBeVisible();
+
+    await q.toggle();
+    await q.confirm();
+    await waitFor(() => expect(q.sent).toHaveLength(3));
+    const third = await q.box.findByTestId("action-error");
+    expect(third).toHaveTextContent("A deployment operation is still running.");
+    expect(third).not.toHaveTextContent(CONFLICT_COPY);
+    await userEvent.click(
+      within(third).getByRole("button", { name: "Refresh" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(q.sent).toHaveLength(3);
+  });
+
   it("a lost answer is not sent again by itself, because the switch may be under way", async () => {
     const q = await open("rollback", offered(), ["lost"]);
+    await q.toggle();
     await q.confirm();
     const error = await q.box.findByTestId("action-error");
     expect(error).toHaveTextContent("the switch may be under way");
@@ -307,21 +446,55 @@ describe("Keep answering calls during a switch", () => {
     expect(q.sent).toHaveLength(1);
   });
 
+  // The sign-in step before the request fails: the server never heard of it.
+  it.each([
+    ["rollback", "answers 504", { statusCode: 504 }],
+    ["rollback", "is cut off", new Error("Network Error")],
+    ["redeploy", "answers 504", { statusCode: 504 }],
+    ["redeploy", "is cut off", new Error("Network Error")],
+  ])(
+    "%s when the sign-in step %s: says that nothing was sent, and sends it on Try again",
+    async (kind, _, failure) => {
+      const q = await open(kind, offered());
+      await q.toggle();
+      q.exchange.fails = failure;
+      await q.confirm();
+      const error = await q.box.findByTestId("action-error");
+      expect(error).toHaveTextContent(
+        "This request was not sent, so it changed nothing.",
+      );
+      expect(error).toHaveClass("MuiAlert-outlinedError");
+      expect(error).not.toHaveTextContent(/goes on by itself|under way/);
+      expect(q.sent).toHaveLength(0);
+
+      q.exchange.fails = null;
+      await userEvent.click(
+        within(error).getByRole("button", { name: "Try again" }),
+      );
+      await waitFor(() => expect(q.sent).toHaveLength(1));
+      expect(q.sent[0].body.keepTraffic).toBe(true);
+    },
+  );
+
   it("while the second copy starts, the button says so and the question stays as it was sent", async () => {
     const q = await open("rollback", offered());
     q.api.rollback = vi.fn(() => new Promise(() => {}));
+    await q.toggle();
     await q.confirm();
     expect(q.box.getByTestId("confirm-rollback")).toHaveTextContent(
       "Starting a second copy…",
     );
 
-    // The page keeps reading: the server now counts two copies.
-    act(() =>
-      q.queryClient.setQueryData(
-        deploymentKeys.one(workspace.currentWorkspaceId ?? "none", ID),
-        offered({ rollbackContinuity: "continuous", keepTrafficOffer: false }),
-      ),
+    // The server now counts two copies. The name shows that the page has drawn
+    // that answer; before, the question is the old one in any case.
+    q.change(
+      offered({
+        name: "greeter-with-two-copies",
+        rollbackContinuity: "continuous",
+        keepTrafficOffer: false,
+      }),
     );
+    await screen.findAllByText("greeter-with-two-copies");
     expect(q.choice()).toBeChecked();
     expect(q.choice()).toBeDisabled();
     expect(q.note()).toHaveTextContent(
@@ -331,21 +504,13 @@ describe("Keep answering calls during a switch", () => {
 });
 
 describe("What a refused or unknown second copy means", () => {
-  it.each([
-    ["limit_reached", 409],
-    ["validation", 400],
-    ["internal", 500],
-  ])("%s: nothing was changed", (code, status) => {
-    expect(secondCopyProblem({ code, status })).toEqual({
-      refresh: false,
-      message: expect.stringContaining("nothing was changed"),
+  it("points at the choice only while it is on screen", () => {
+    const refused = { code: "limit_reached", status: 409 };
+    expect(secondCopyProblem(refused, true).message).toContain("choice above");
+    expect(secondCopyProblem(refused, false)).toEqual({
+      message:
+        "A second copy of the agent could not be started, so nothing was changed. Try again later.",
     });
-  });
-
-  it("another change running: look first", () => {
-    expect(
-      secondCopyProblem({ code: "deployment_busy", status: 409 }),
-    ).toMatchObject({ refresh: true });
   });
 
   it.each([
@@ -354,6 +519,8 @@ describe("What a refused or unknown second copy means", () => {
       "a gateway that lost the server",
       { code: "omega_remote_unreachable", status: 502 },
     ],
+    ["a 502 from something in between", { code: null, status: 502 }],
+    ["a 504 from something in between", { code: null, status: 504 }],
   ])("%s: the switch may be under way", (_, error) => {
     expect(secondCopyProblem(error)).toEqual({
       refresh: true,
@@ -361,12 +528,32 @@ describe("What a refused or unknown second copy means", () => {
     });
   });
 
+  it.each([
+    ["session_exchange_unavailable", 504],
+    ["session_exchange_unavailable", 502],
+    ["session_exchange_unavailable", null],
+    ["session_exchange_throttled", 429],
+    ["invalid_session_exchange_response", null],
+  ])("sign-in failed (%s, %s): nothing was sent", (code, status) => {
+    expect(
+      secondCopyProblem({ code, status, message: "In its own words." }),
+    ).toEqual({
+      retry: true,
+      message:
+        "This request was not sent, so it changed nothing. In its own words.",
+    });
+  });
+
   it("other refusals keep their own words", () => {
     expect(secondCopyProblem(null)).toBeNull();
-    expect(
-      secondCopyProblem({ code: "revision_conflict", status: 409 }),
-    ).toBeNull();
-    expect(secondCopyProblem({ code: "forbidden", status: 403 })).toBeNull();
+    for (const [code, status] of [
+      ["revision_conflict", 409],
+      ["forbidden", 403],
+      ["session_ended", 401],
+      ["omega_gateway_draining", 503],
+      ["omega_issuer_unavailable", 502],
+    ])
+      expect(secondCopyProblem({ code, status })).toBeNull();
   });
 
   it("no deployment yet promises nothing", () => {
