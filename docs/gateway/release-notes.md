@@ -345,6 +345,24 @@ that backed off and retried on 429 `rate_limit_error` for a budget block must
 stop retrying on `budget_exceeded` and `org_budget_exceeded`. The request log
 and the console say "Budget exceeded" for these refusals.
 
+### Guardrail checks fail closed by default
+
+`guardrails.fail_open` now defaults to `false`: a guardrail check that errors
+or times out blocks the request instead of letting it through. An
+organization that saved no `fail_open` of its own follows the gateway's
+setting, so its failed checks now block too. To keep the old behaviour, set
+`guardrails.fail_open: true` in the gateway config; an organization's own saved
+`fail_open`, true or false, still wins over the gateway's. A reload does not
+rebuild the guardrail engine: restart the gateway after changing
+`guardrails.fail_open`. The console shows Fail Open off for an organization
+that has not set it.
+
+Proof: `TestFailClosedByDefaultWhenAGuardrailCheckErrorsOrTimesOut`,
+`TestFailClosedDefaultNodeConfigDoesNotFailOpen`,
+`TestGuardrailsFailOpenDefaultsToFalse`,
+`TestGuardrailsFailOpenExplicitTrueIsKept`; frontend
+`GuardrailConfigTab.R7i.test.jsx`.
+
 ### Revoking a key holds when the gateway breaks the connection
 
 When the gateway closed or reset the connection in the middle of its answer,
@@ -369,24 +387,6 @@ decision models, who gets 503 instead of 500. **What to do:** delete again when
 the gateway is back. The platform still shows the key or the workspace until
 then, and the gateway may already refuse the key, or some keys of the
 workspace.
-
-### Guardrail checks fail closed by default
-
-`guardrails.fail_open` now defaults to `false`: a guardrail check that errors
-or times out blocks the request instead of letting it through. An
-organization that saved no `fail_open` of its own follows the gateway's
-setting, so its failed checks now block too. To keep the old behaviour, set
-`guardrails.fail_open: true` in the gateway config; an organization's own saved
-`fail_open`, true or false, still wins over the gateway's. A reload does not
-rebuild the guardrail engine: restart the gateway after changing
-`guardrails.fail_open`. The console shows Fail Open off for an organization
-that has not set it.
-
-Proof: `TestFailClosedByDefaultWhenAGuardrailCheckErrorsOrTimesOut`,
-`TestFailClosedDefaultNodeConfigDoesNotFailOpen`,
-`TestGuardrailsFailOpenDefaultsToFalse`,
-`TestGuardrailsFailOpenExplicitTrueIsKept`; frontend
-`GuardrailConfigTab.R7i.test.jsx`.
 
 ### Tool capabilities are on by default
 
