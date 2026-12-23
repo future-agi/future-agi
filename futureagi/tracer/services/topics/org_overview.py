@@ -501,10 +501,11 @@ def _page(key: str, projects, *, window, compare, filters, keep_for: int) -> tup
     analytics = getattr(_modules(), "analytics", None)
     last_key = getattr(analytics, "last_key", None)
     last = last_key("org", "all", {"key": key}) if last_key is not None else None
+    short_of_last = getattr(analytics, "short_of_last", None)
 
     def build() -> tuple[dict, bool]:
         built = _compute(projects, window=window, compare=compare, filters=filters)
-        if last is None or not analytics.short_of_last(last):
+        if short_of_last is None or not short_of_last(last):
             _cache_set(key, built, freshness.life(keep_for))
         return built, True
 
