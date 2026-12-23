@@ -78,6 +78,13 @@ export function replacementPayload(key) {
   payload.allowed_models = key.allowedModels ?? key.allowed_models ?? [];
   payload.allowed_providers =
     key.allowedProviders ?? key.allowed_providers ?? [];
+  // The list the gateway applies. The copy in metadata is from the key's
+  // creation and is not kept up to date, so it is read only when the reply
+  // carried no list.
+  if (Array.isArray(key.allowedIps)) {
+    delete metadata.allowed_ips;
+    if (key.allowedIps.length) payload.allowed_ips = key.allowedIps;
+  }
   SETTINGS.forEach((field) => {
     if (!(field in metadata)) return;
     const value = metadata[field];

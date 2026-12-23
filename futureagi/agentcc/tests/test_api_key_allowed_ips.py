@@ -7,8 +7,9 @@ import pytest
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.models.workspace import WorkspaceMembership
 from agentcc.models import AgentccAPIKey
-from agentcc.services.auth_bridge import gateway_key_payload
+from agentcc.services.auth_bridge import gateway_key_payload, sync_keys
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -191,3 +192,122 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
             member_client.delete(f"/agentcc/api-keys/{other_key.id}/").status_code
             == 403
         )
+
+    @pytest.mark.parametrize("as_admin", [True, False])
+    def test_a_replacement_key_keeps_the_limit_of_the_key_it_replaces(
+        self, organization, workspace, as_admin
+    ):
+        role, level = (
+            (OrganizationRoles.ADMIN, Level.ADMIN)
+            if as_admin
+            else (OrganizationRoles.MEMBER, Level.MEMBER)
+        )
+        client, key_user = _make_role_client(organization, workspace, role, level)
+        if not as_admin:
+            WorkspaceMembership.no_workspace_objects.create(
+                user=key_user,
+                workspace=workspace,
+                role=OrganizationRoles.WORKSPACE_MEMBER,
+                level=Level.WORKSPACE_MEMBER,
+                organization_membership=OrganizationMembership.no_workspace_objects.get(
+                    user=key_user, organization=organization
+                ),
+                is_active=True,
+            )
+        old_key = AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="gw-replace-old",
+            name="limited",
+            organization=organization,
+            user=key_user,
+            # The limit was changed after the key was made: the plain copy in
+            # the metadata is the one from its creation.
+            metadata={
+                "auth_allowed_ips": ["203.0.113.0/24"],
+                "allowed_ips": "10.0.0.0/8",
+            },
+        )
+        gateway = MagicMock()
+        gateway.create_key.return_value = {
+            "id": "gw-replace-new",
+            "key": "sk-agentcc-replacement-secret",
+            "key_prefix": "sk-agentcc-re",
+        }
+
+        with patch(
+            "agentcc.services.auth_bridge.get_gateway_client", return_value=gateway
+        ):
+            response = client.post(
+                "/agentcc/api-keys/",
+                {
+                    "name": "limited",
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+
+        assert response.status_code == 201, response.json()
+        assert response.json()["result"]["allowed_ips"] == ["203.0.113.0/24"]
+        assert gateway.create_key.call_args.kwargs["allowed_ips"] == ["203.0.113.0/24"]
+
+    def test_an_admin_can_replace_a_key_without_its_limit(
+        self, organization, workspace
+    ):
+        client, admin = _make_role_client(
+            organization, workspace, OrganizationRoles.ADMIN, Level.ADMIN
+        )
+        old_key = AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="gw-unlimit-old",
+            name="limited",
+            organization=organization,
+            user=admin,
+            metadata={"auth_allowed_ips": ["203.0.113.0/24"]},
+        )
+        gateway = MagicMock()
+        gateway.create_key.return_value = {
+            "id": "gw-unlimit-new",
+            "key": "sk-agentcc-replacement-secret",
+            "key_prefix": "sk-agentcc-re",
+        }
+
+        with patch(
+            "agentcc.services.auth_bridge.get_gateway_client", return_value=gateway
+        ):
+            response = client.post(
+                "/agentcc/api-keys/",
+                {
+                    "name": "limited",
+                    "allowed_ips": [],
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+
+        assert response.status_code == 201, response.json()
+        assert response.json()["result"]["allowed_ips"] == []
+
+    def test_sync_stores_the_limit_of_a_key_only_the_gateway_holds(self, organization):
+        gateway = MagicMock()
+        gateway.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "gw-adopted",
+                    "key_prefix": "sk-agentcc-ad",
+                    "name": "adopted",
+                    "status": "active",
+                    "source": "sync",
+                    "allowed_ips": ["203.0.113.0/24"],
+                    "metadata": {"org_id": str(organization.id), "env": "prod"},
+                }
+            ]
+        }
+
+        with patch(
+            "agentcc.services.auth_bridge.get_gateway_client", return_value=gateway
+        ):
+            sync_keys(organization)
+
+        adopted = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gw-adopted")
+        assert gateway_key_payload(adopted)["allowed_ips"] == ["203.0.113.0/24"]
+        assert adopted.metadata["env"] == "prod"

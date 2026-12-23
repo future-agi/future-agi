@@ -31,6 +31,8 @@ export function normalizeApiKey(key) {
     keyPrefix: key.keyPrefix ?? key.key_prefix ?? "",
     allowedModels: key.allowedModels ?? key.allowed_models ?? [],
     allowedProviders: key.allowedProviders ?? key.allowed_providers ?? [],
+    // null when the reply does not carry it: unknown, not "any address".
+    allowedIps: key.allowedIps ?? key.allowed_ips ?? null,
     createdAt: key.createdAt ?? key.created_at ?? null,
     updatedAt: key.updatedAt ?? key.updated_at ?? null,
     lastUsedAt: key.lastUsedAt ?? key.last_used_at ?? null,

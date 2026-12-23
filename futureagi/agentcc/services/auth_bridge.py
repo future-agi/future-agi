@@ -1380,7 +1380,7 @@ def sync_keys(org=None):
                             ),
                             "allowed_models": gk.get("models") or [],
                             "allowed_providers": gk.get("providers") or [],
-                            "metadata": gk.get("metadata") or {},
+                            "metadata": _adopted_key_metadata(gk),
                             "metadata_enforcement": gk.get("metadata_enforcement")
                             or "off",
                             # The row records the key's expiry as the gateway holds it.
@@ -1397,6 +1397,17 @@ def sync_keys(org=None):
                 continue
 
     return org_key_count + _restore_missing_keys(client, org, gateway_key_ids)
+
+
+def _adopted_key_metadata(gateway_key):
+    """The metadata to store for a key only the gateway holds, with the IP
+    addresses it is limited to: the row is what the gateway is sent later."""
+    metadata = dict(gateway_key.get("metadata") or {})
+    metadata.pop(PLATFORM_ALLOWED_IPS, None)
+    allowed_ips = gateway_key.get("allowed_ips")
+    if allowed_ips:
+        metadata[PLATFORM_ALLOWED_IPS] = list(allowed_ips)
+    return metadata
 
 
 def _gateway_expires_at(gateway_key):

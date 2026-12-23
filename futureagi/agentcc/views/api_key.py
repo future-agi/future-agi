@@ -186,6 +186,7 @@ class AgentccAPIKeyViewSet(
             revoke_rotated_key = bool(data.get("revoke_rotated_key"))
             effective_metadata_enforcement = data["metadata_enforcement"]
             effective_expires_at = data.get("expires_at")
+            effective_allowed_ips = data.get("allowed_ips")
             expiry_copied = False
 
             if rotates_key_id is not None:
@@ -205,6 +206,8 @@ class AgentccAPIKeyViewSet(
                     effective_metadata_enforcement = (
                         source_key.metadata_enforcement or "off"
                     )
+                if "allowed_ips" not in raw_input:
+                    effective_allowed_ips = key_allowed_ips(source_key.metadata)
 
                 if not is_gateway_admin(request):
                     changed_admin_fields = set()
@@ -216,7 +219,7 @@ class AgentccAPIKeyViewSet(
                         source_key.allowed_providers or []
                     ):
                         changed_admin_fields.add("allowed_providers")
-                    if list(data.get("allowed_ips") or []) != list(
+                    if list(effective_allowed_ips or []) != list(
                         key_allowed_ips(source_key.metadata)
                     ):
                         changed_admin_fields.add("allowed_ips")
@@ -258,8 +261,10 @@ class AgentccAPIKeyViewSet(
                 "project": project,
                 "models": data.get("allowed_models"),
                 "providers": data.get("allowed_providers"),
-                "allowed_ips": data.get("allowed_ips"),
-                "metadata": self._fold_create_settings_into_metadata(data),
+                "allowed_ips": effective_allowed_ips,
+                "metadata": self._fold_create_settings_into_metadata(
+                    {**data, "allowed_ips": effective_allowed_ips}
+                ),
                 "metadata_enforcement": effective_metadata_enforcement,
                 "organization": org,
             }

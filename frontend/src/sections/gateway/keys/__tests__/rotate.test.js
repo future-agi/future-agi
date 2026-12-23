@@ -33,6 +33,14 @@ describe("replacementPayload", () => {
       log_content: "metadata_only", metadata: { env: "fixture" },
     });
   });
+  it("copies the IP addresses the gateway applies, not the metadata's old copy", () => {
+    const ips = (allowedIps) => replacementPayload({ ...OLD, allowedIps });
+    expect(ips(["198.51.100.42"]).allowed_ips).toEqual(["198.51.100.42"]);
+    expect(replacementPayload({ name: "n", allowedIps: ["198.51.100.42"] }).allowed_ips)
+      .toEqual(["198.51.100.42"]);
+    expect(ips([])).not.toHaveProperty("allowed_ips");
+    expect(ips([]).metadata).toEqual({ env: "fixture" });
+  });
   it("leaves out settings the old key did not have", () => {
     expect(replacementPayload({ name: "n", metadata: { org_id: "o" } })).toEqual({
       name: "n", owner: "", allowed_models: [], allowed_providers: [], metadata: {},
