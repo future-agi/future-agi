@@ -41,6 +41,9 @@ func MaxInFlightBodyBytes(totalLimit, perOrgLimit int64, exempt ...func(*http.Re
 			var orgID string
 			if id, ok := KeyIdentity(r.Context()); ok {
 				orgID = id.OrgID
+				if orgID == "" && id.KeyID != "" {
+					orgID = "key:" + id.KeyID
+				}
 			}
 			if r.ContentLength > 0 {
 				if !tracker.tryAdd(orgID, r.ContentLength) {
@@ -91,10 +94,10 @@ func (b *bodyBudgetTracker) tryAdd(orgID string, n int64) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.totalLimit > 0 && b.total+n > b.totalLimit {
+	if b.totalLimit > 0 && (n > b.totalLimit || n > b.totalLimit-b.total) {
 		return false
 	}
-	if orgID != "" && b.perOrgLimit > 0 && b.byOrg[orgID]+n > b.perOrgLimit {
+	if orgID != "" && b.perOrgLimit > 0 && (n > b.perOrgLimit || n > b.perOrgLimit-b.byOrg[orgID]) {
 		return false
 	}
 	b.total += n

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -171,5 +172,56 @@ func TestMaxInFlightBodyBytesExemptsControlPlaneAndHealth(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s: status = %d, want 200", path, rec.Code)
 		}
+	}
+}
+
+func TestMaxInFlightBodyBytesOverflowSafeAndKeyFallback(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Hold") == "1" {
+			close(started)
+			<-release
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	h := MaxInFlightBodyBytes(200, 100)(next)
+
+	// Hold an 80-byte request for an org-less key (falls back to key:<KeyID>).
+	done := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(make([]byte, 80)))
+		req = req.WithContext(context.WithValue(req.Context(), keyIdentityContextKey{}, auth.Identity{KeyID: "key-1"}))
+		req.Header.Set("X-Hold", "1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		done <- rec.Code
+	}()
+	<-started
+
+	// A request with ContentLength = math.MaxInt64 must be refused without int64 overflow.
+	reqMax := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", http.NoBody)
+	reqMax = reqMax.WithContext(context.WithValue(reqMax.Context(), keyIdentityContextKey{}, auth.Identity{KeyID: "key-1"}))
+	reqMax.ContentLength = math.MaxInt64
+	recMax := httptest.NewRecorder()
+	h.ServeHTTP(recMax, reqMax)
+	if recMax.Code != http.StatusServiceUnavailable {
+		t.Fatalf("math.MaxInt64 ContentLength status = %d, want 503", recMax.Code)
+	}
+
+	// Live accounting for key-1 must remain intact (80 + 50 > 100 -> 503).
+	reqKey2 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(make([]byte, 50)))
+	reqKey2 = reqKey2.WithContext(context.WithValue(reqKey2.Context(), keyIdentityContextKey{}, auth.Identity{KeyID: "key-1"}))
+	recKey2 := httptest.NewRecorder()
+	h.ServeHTTP(recKey2, reqKey2)
+	if recKey2.Code != http.StatusServiceUnavailable {
+		t.Fatalf("second org-less key request status = %d, want 503", recKey2.Code)
+	}
+
+	close(release)
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("held request status = %d, want 200", code)
 	}
 }
