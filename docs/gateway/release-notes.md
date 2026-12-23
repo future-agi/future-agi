@@ -572,6 +572,26 @@ Proof: `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`.
 rate goes up and the guardrail blocks go down. Errors go up by the calls refused
 for those other reasons. **What to do:** nothing.
 
+### Alert rules count the requests that the gateway refuses before routing
+
+- A request that the gateway refused while it chose the provider was in the
+  request log but in no alert rule. Examples are an unknown model, a provider
+  that the provider lock excludes, and the cost limit of a single request. These
+  requests now count in Error Count and Request Count, and the `4xx` status
+  filter matches them. The refusals of a budget and of a rate limit counted
+  before.
+- Most of these refusals end in a few milliseconds. They count in Average Latency
+  too, as budget refusals do. A key that is not valid still counts for no
+  organization.
+- The operator's own rules in the gateway config count these requests as well.
+
+Proof: `TestRouteRefusalCountsInAlertRules`,
+`TestRouteRefusalOfAnUnknownKeyCountsInNoAlertRule`.
+
+**Who notices:** an organization with an alert rule and a client that asks for
+models it cannot get. The rule can fire where it was silent. **What to do:** to
+count provider errors only, set the status filter of the rule to Provider.
+
 ### Threshold alert emails are sent, and Try again sends old webhook events
 
 - Email alerts on a threshold (error rate, p95 latency, spend) are now
