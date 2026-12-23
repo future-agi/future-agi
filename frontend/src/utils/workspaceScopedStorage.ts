@@ -36,6 +36,8 @@ const scopedKey = (name: string, scope: string) =>
 
 /**
  * Browser storage for a persisted store whose data belongs to one workspace.
+ * A switch leaves each workspace's entry in place, for the way back; only
+ * logout removes them.
  * Pass the store to `keepInWorkspace` too, so it is read again when the tab
  * moves to another workspace.
  */
@@ -75,12 +77,4 @@ export function loadWorkspaceStores() {
     const { name } = store.persist.getOptions();
     if (name && loaded.get(name)?.scope !== scope) store.persist.rehydrate();
   });
-}
-
-/** Drop what the scoped stores saved for the workspace this tab is leaving. */
-export function clearWorkspaceStores() {
-  const scope = currentWorkspaceScope();
-  loaded.forEach(({ storage }, name) =>
-    storage.removeItem(scopedKey(name, scope)),
-  );
 }

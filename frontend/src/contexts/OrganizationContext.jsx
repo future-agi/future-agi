@@ -26,7 +26,6 @@ import {
   SS_KEY_WORKSPACE_ROLE,
   SS_KEY_WS_LEVEL,
 } from "src/utils/sessionKeys";
-import { clearWorkspaceStores } from "src/utils/workspaceScopedStorage";
 
 // --- sessionStorage helpers ---------------------------------------------------
 
@@ -250,7 +249,6 @@ export function OrganizationProvider({ children }) {
       };
 
       // 1. Update organization sessionStorage
-      clearWorkspaceStores();
       writeSessionOrganization(newOrg);
 
       // 2. Update organization axios header

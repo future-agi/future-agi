@@ -22,6 +22,8 @@ vi.mock("src/auth/hooks", () => ({ useAuthContext: () => h.auth }));
 
 import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
 import { useEnvironmentsStore } from "src/sections/simulate/environments/store/useEnvironmentsStore";
+import { loadWorkspaceStores } from "src/utils/workspaceScopedStorage";
+import { resetAllStores } from "src/utils/zustand";
 import { OrganizationProvider, useOrganization } from "../OrganizationContext";
 import {
   useWorkspace,
@@ -99,7 +101,7 @@ describe("unsaved environment work stays in its workspace", () => {
     expect(useEnvironmentsStore.getState().draft).toBeNull();
   });
 
-  it("clears it when the user switches workspace", async () => {
+  it("keeps it for the way back when the user switches workspace", async () => {
     const app = await openApp();
     act(() => saveWork("Refund desk"));
     h.axios.post.mockResolvedValue({
@@ -110,8 +112,34 @@ describe("unsaved environment work stays in its workspace", () => {
     // A write between the switch and the reload.
     act(() => saveWork("Written while leaving"));
 
-    expect(savedText()).not.toContain("Refund desk");
+    // The reload that ends the switch.
+    act(() => loadWorkspaceStores());
+    expect(draftNames()).toEqual([]);
+    expect(useEnvironmentsStore.getState().draft).toBeNull();
     expect(savedText()).not.toContain("Written while leaving");
+
+    writeSessionWorkspace({ id: "ws-1", name: "One", orgId: "org-a" });
+    act(() => loadWorkspaceStores());
+    expect(draftNames()).toEqual(["Refund desk"]);
+    expect(useEnvironmentsStore.getState().draft.name).toBe("Refund desk");
+  });
+
+  it("removes it from every workspace on logout", async () => {
+    const app = await openApp();
+    act(() => saveWork("Refund desk"));
+    h.axios.post.mockResolvedValue({
+      data: { workspace: { id: "ws-2", name: "Two" } },
+    });
+    await act(() => app.result.current.switchWorkspace("ws-2", "ws-1"));
+    act(() => loadWorkspaceStores());
+    act(() => saveWork("Billing desk"));
+    expect(savedText()).toContain("Refund desk");
+    expect(savedText()).toContain("Billing desk");
+
+    act(() => resetAllStores());
+
+    expect(savedText()).not.toContain("Refund desk");
+    expect(savedText()).not.toContain("Billing desk");
   });
 
   it("keeps it when the switch is refused", async () => {
@@ -129,7 +157,7 @@ describe("unsaved environment work stays in its workspace", () => {
     expect(savedText()).toContain("Refund desk");
   });
 
-  it("clears it when the user switches organization", async () => {
+  it("doesn't show it in another organization, and keeps it for the way back", async () => {
     const app = await openApp();
     act(() => saveWork("Refund desk"));
     h.axios.post.mockResolvedValue({
@@ -143,6 +171,8 @@ describe("unsaved environment work stays in its workspace", () => {
 
     await act(() => app.result.current.switchOrganization("org-b"));
 
-    expect(savedText()).not.toContain("Refund desk");
+    act(() => loadWorkspaceStores());
+    expect(draftNames()).toEqual([]);
+    expect(savedText()).toContain("Refund desk");
   });
 });

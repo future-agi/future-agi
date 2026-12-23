@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { create, resetAllStores } from "src/utils/zustand";
 import {
-  clearWorkspaceStores,
   currentWorkspaceScope,
   keepInWorkspace,
   loadWorkspaceStores,
@@ -104,18 +103,6 @@ describe("workspaceScopedStorage", () => {
 
     expect(makeStore().getState().notes).toEqual([]);
     expect(saved()).toBeNull();
-  });
-
-  it("clears only the workspace being left", () => {
-    goTo("org-a", "ws-1");
-    const store = makeStore();
-    store.setState({ notes: ["from ws-1"] });
-    localStorage.setItem(`${NAME}:org-a:ws-2`, "another tab's");
-
-    clearWorkspaceStores();
-
-    expect(saved("org-a:ws-1")).toBeNull();
-    expect(localStorage.getItem(`${NAME}:org-a:ws-2`)).toBe("another tab's");
   });
 
   it("leaves nothing behind in any workspace on logout", () => {

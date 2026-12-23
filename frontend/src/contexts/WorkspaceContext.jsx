@@ -21,10 +21,7 @@ import {
   SS_KEY_WORKSPACE_ROLE,
   SS_KEY_WS_LEVEL,
 } from "src/utils/sessionKeys";
-import {
-  clearWorkspaceStores,
-  loadWorkspaceStores,
-} from "src/utils/workspaceScopedStorage";
+import { loadWorkspaceStores } from "src/utils/workspaceScopedStorage";
 
 import { useWorkspaceUnavailableRecovery } from "./useWorkspaceUnavailableRecovery";
 import { isAppPath, workspaceSwitchTarget } from "./workspaceSwitchTarget";
@@ -285,7 +282,6 @@ export function WorkspaceProvider({ children }) {
         };
 
         // 1. Update sessionStorage
-        clearWorkspaceStores();
         writeSessionWorkspace(newWs);
 
         // 2. Update axios header
