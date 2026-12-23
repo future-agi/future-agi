@@ -1042,6 +1042,9 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			ttft.record(rc)
 		}
 		if startErr != nil {
+			if isServerShutdown(ctx) {
+				return startErr
+			}
 			if errors.Is(ctx.Err(), context.Canceled) {
 				clientCanceled = true
 				return nil

@@ -368,6 +368,9 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	if err := providerCall(models.WithDispatchTrace(ctx), rc); err != nil {
 		providerElapsed := time.Since(start)
 		rc.RecordTiming("provider", providerElapsed)
+		if cut := models.ShutdownError(ctx, err); cut != nil {
+			err = cut
+		}
 		rc.AddError(err)
 		slog.Warn("provider call failed",
 			"request_id", rc.RequestID,

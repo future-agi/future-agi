@@ -171,6 +171,35 @@ stays not ready while the control plane cannot answer
 `/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
 backend can be updated in either order; the pages need both.
 
+### A gateway that stops answers and logs the requests that it cuts
+
+When the gateway stops, open requests get `server.shutdown_timeout` (30 s by
+default) to finish. Before, a request still open at that deadline lost its
+connection, and it had no log, cost or credit settlement. Now:
+
+- A stream that already sent output ends with an error event with the code
+  `server_shutdown`. It is logged with status 503, and its holds are settled.
+- A request with no answer yet gets 503 with the code `server_shutdown`, on
+  chat, completions, Messages, Responses and generateContent. The log says the
+  same.
+- A stream whose client stopped reading is logged too.
+- On FutureAGI credits, a stream that the shutdown cuts before its first chunk
+  costs what a client's cancel at that point costs: nothing while the provider
+  has not answered. A call that is not a stream is still charged, as when
+  its client cancels it.
+- After the deadline the gateway waits up to 7 s for these requests, and then
+  sends its logs. Give its container more time to stop than
+  `server.shutdown_timeout` plus those 7 s.
+
+Proof: `TestStreamLongerThanShutdownTimeoutLogsCostAndEmitsErrorEvent`,
+`TestUnansweredCallCutByShutdownIsTheGatewaysOwn503`,
+`TestShutdownLogsStreamsWhoseClientsStoppedReading`,
+`TestManagedStreamCutByShutdownBeforeItsFirstChunkCostsNothing`.
+
+**Who notices:** a client with a request open while the gateway restarts, and
+whoever runs the gateway. **What to do:** retry a request that got the 503, and
+check the stop time of the container.
+
 ### Settings that cannot work are refused when you save them
 
 - A cache lifetime must be a number of seconds or one number with a unit

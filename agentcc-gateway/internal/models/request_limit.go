@@ -106,3 +106,24 @@ func ProviderFailureAnswer(err error) bool {
 	}
 	return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 }
+
+// ErrServerShutdown is the cause of a request context that the gateway's own
+// shutdown deadline ended.
+var ErrServerShutdown = errors.New("server shutdown")
+
+// ShutdownError is the error of a provider call that returned err when the
+// gateway's shutdown cut it: the gateway's own 503, neither the client's
+// cancel nor the provider's failure. nil when the shutdown did not end ctx, or
+// when the provider had already answered with a failure of its own (a wait
+// before a retry).
+func ShutdownError(ctx context.Context, err error) *APIError {
+	if !errors.Is(context.Cause(ctx), ErrServerShutdown) || ProviderFailureAnswer(err) {
+		return nil
+	}
+	return &APIError{
+		Status:  http.StatusServiceUnavailable,
+		Type:    ErrTypeServer,
+		Code:    "server_shutdown",
+		Message: "gateway is shutting down before the request finished",
+	}
+}

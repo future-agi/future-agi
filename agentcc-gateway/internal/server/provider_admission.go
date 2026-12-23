@@ -81,7 +81,7 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 	if err != nil {
 		hold.Rollback()
 		if errors.Is(ctx.Err(), context.Canceled) {
-			rc.SetMetadata("call_end", "client_cancelled")
+			markCallEnd(rc, callEndAfter(err, ctx))
 			err = context.Canceled
 		}
 		lease.Complete(ctx, err)
