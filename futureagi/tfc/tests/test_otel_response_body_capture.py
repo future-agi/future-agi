@@ -832,9 +832,7 @@ def test_trace_and_span_tag_routes_omit_request_and_response_bodies(
         "/model-hub/skills/search",
     ],
 )
-def test_skills_search_route_omits_bodies_and_scrubs_query(
-    settings, monkeypatch, path
-):
+def test_skills_search_route_omits_bodies_and_scrubs_query(settings, monkeypatch, path):
     """Skills POST search never records request/response bodies or query text."""
     from tfc.logging.middleware import CallbackRequestMiddleware
     from tfc.telemetry.naming import _scrub_library_url
@@ -854,6 +852,8 @@ def test_skills_search_route_omits_bodies_and_scrubs_query(
 
     span = MagicMock()
     _scrub_library_url(span, request)
-    set_attrs = {call.args[0]: call.args[1] for call in span.set_attribute.call_args_list}
+    set_attrs = {
+        call.args[0]: call.args[1] for call in span.set_attribute.call_args_list
+    }
     assert set_attrs["url.query"] == "[REDACTED]"
     assert marker not in str(set_attrs)

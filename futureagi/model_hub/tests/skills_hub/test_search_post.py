@@ -165,7 +165,9 @@ def test_post_search_allows_read_only_viewer_and_blocks_cross_tenant_leak(
     token = AuthToken.objects.create(
         user=viewer, auth_type="access", last_used_at=timezone.now()
     )
-    bearer = generate_encrypted_message({"user_id": str(viewer.pk), "id": str(token.pk)})
+    bearer = generate_encrypted_message(
+        {"user_id": str(viewer.pk), "id": str(token.pk)}
+    )
     viewer_client = APIClient()
     viewer_client.credentials(
         HTTP_AUTHORIZATION=f"Bearer {bearer}",
@@ -173,16 +175,12 @@ def test_post_search_allows_read_only_viewer_and_blocks_cross_tenant_leak(
     )
 
     own = _result(
-        viewer_client.post(
-            SEARCH, {"content_search": "alpha-one"}, format="json"
-        )
+        viewer_client.post(SEARCH, {"content_search": "alpha-one"}, format="json")
     )
     assert [row["name"] for row in own["results"]] == ["own-workspace-skill"]
 
     foreign = _result(
-        viewer_client.post(
-            SEARCH, {"content_search": "beta-two"}, format="json"
-        )
+        viewer_client.post(SEARCH, {"content_search": "beta-two"}, format="json")
     )
     assert foreign["count"] == 0
     assert foreign["results"] == []

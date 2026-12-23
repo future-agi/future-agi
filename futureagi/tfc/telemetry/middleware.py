@@ -248,9 +248,9 @@ def is_skill_library_query(request: HttpRequest) -> bool:
     """A query on the skills collection or search route, whatever its parameter
     names: any of them may carry a private search phrase, so none is recorded."""
     path = request.path_info
-    return (
-        is_skill_library_path(path) or is_skill_library_search_path(path)
-    ) and bool(request.META.get("QUERY_STRING"))
+    return (is_skill_library_path(path) or is_skill_library_search_path(path)) and bool(
+        request.META.get("QUERY_STRING")
+    )
 
 
 def _is_private_search_key(key: object) -> bool:
