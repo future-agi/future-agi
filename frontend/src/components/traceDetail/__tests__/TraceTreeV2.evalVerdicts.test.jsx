@@ -178,7 +178,7 @@ describe("TraceTreeV2 eval verdicts", () => {
       .find(
         (el) =>
           el.getAttribute("data-icon") === "solar:shield-check-linear" &&
-          !el.closest("span")?.textContent?.includes("1/1"),
+          !el.parentElement?.textContent?.includes("1/1"),
       );
     expect(childShield).toBeTruthy();
     fireEvent.mouseOver(childShield.parentElement);
