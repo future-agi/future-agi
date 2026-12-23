@@ -283,6 +283,21 @@ self-hosted install: emails can start within a minute of the deploy.
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
 
+### Webhook deliveries: the error is a sentence, not a code
+
+- The delivery log in the console and `GET /agentcc/webhook-events/` showed
+  codes such as `webhook_connection_error`. They now say what happened: the
+  URL did not answer in time, the connection or the TLS setup failed, the URL
+  redirects, or the request failed.
+- Errors that an older release saved with other text show as `HTTP <status>`
+  or as "The request to the webhook URL failed."
+
+Proof: `agentcc/tests/test_webhook_outbound_api.py`.
+
+**Who notices:** a script that compares `last_error` with one of the codes.
+**What to do:** use `status` and `last_response_code` instead. The stored
+values do not change.
+
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 
 - `usage-timeseries`, `latency-stats`, `error-breakdown` and

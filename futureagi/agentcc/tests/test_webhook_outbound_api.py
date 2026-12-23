@@ -6,6 +6,13 @@ import pytest
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services.url_safety import WEBHOOK_PRIVATE_URL_ERROR
+from agentcc.services.webhook_delivery import (
+    WEBHOOK_FAILED,
+    WEBHOOK_REDIRECTED,
+    WEBHOOK_TIMEOUT,
+    WEBHOOK_TLS_FAILED,
+    WEBHOOK_UNREACHABLE,
+)
 
 
 def _make_webhook(user, name="hook", **overrides):
@@ -196,6 +203,38 @@ class TestAgentccWebhookEvent:
         response = auth_client.get(f"/agentcc/webhook-events/{event.id}/")
         assert response.status_code == 200
         assert response.json()["result"]["id"] == str(event.id)
+
+    @pytest.mark.parametrize(
+        ("saved", "shown"),
+        [
+            ("webhook_request_timeout", WEBHOOK_TIMEOUT),
+            ("webhook_connection_error", WEBHOOK_UNREACHABLE),
+            ("webhook_tls_error", WEBHOOK_TLS_FAILED),
+            ("webhook_too_many_redirects", WEBHOOK_REDIRECTED),
+            ("webhook_request_error", WEBHOOK_FAILED),
+            ("webhook_url_rejected", WEBHOOK_FAILED),
+            ("webhook_delivery_error", WEBHOOK_FAILED),
+            (WEBHOOK_REDIRECTED, WEBHOOK_REDIRECTED),
+            ("HTTP 500: text of the receiver", "HTTP 500"),
+            ("Invalid header value: synthetic-secret", WEBHOOK_FAILED),
+            ("", ""),
+        ],
+    )
+    def test_reads_show_the_error_in_words(self, auth_client, user, saved, shown):
+        event = _make_event(
+            _make_webhook(user),
+            user,
+            status=AgentccWebhookEvent.FAILED,
+            last_error=saved,
+        )
+
+        listed = auth_client.get("/agentcc/webhook-events/").json()["result"]
+        one = auth_client.get(f"/agentcc/webhook-events/{event.id}/").json()["result"]
+
+        assert [row["last_error"] for row in listed] == [shown]
+        assert one["last_error"] == shown
+        event.refresh_from_db()
+        assert event.last_error == saved
 
     def test_retry_resets_failed_event_to_pending(self, auth_client, user):
         webhook = _make_webhook(user)
