@@ -3812,9 +3812,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                             return self._gm.bad_request(
                                 f"Eval config {item_id} not found for task project."
                             )
-                        update_payload = {
-                            k: v for k, v in item.items() if k != "id"
-                        }
+                        update_payload = {k: v for k, v in item.items() if k != "id"}
                         cfg_serializer, cfg_error = validated_config_update(
                             request, cfg, update_payload
                         )
@@ -3872,9 +3870,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                                 )
                             batch_names.add(new_name)
 
-                        if resolved_config_hash(candidate) != resolved_config_hash(
-                            cfg
-                        ):
+                        if resolved_config_hash(candidate) != resolved_config_hash(cfg):
                             any_eval_config_changed = True
                         pending_config_saves.append(cfg_serializer)
 

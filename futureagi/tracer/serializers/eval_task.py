@@ -779,9 +779,7 @@ class EditEvalTaskSerializer(serializers.Serializer):
         choices=[(tag.value, tag.name) for tag in EvalTaskStatus], required=False
     )
     evals = serializers.ListField(child=serializers.UUIDField(), required=False)
-    eval_config_updates = EvalConfigUpdateItemSerializer(
-        many=True, required=False
-    )
+    eval_config_updates = EvalConfigUpdateItemSerializer(many=True, required=False)
     edit_type = serializers.ChoiceField(
         choices=[("edit_rerun", "edit_rerun"), ("fresh_run", "fresh_run")],
         required=True,

@@ -125,7 +125,6 @@ def _missing_required_mapping_error(eval_template, mapping, config):
     return None
 
 
-
 LINKED_EVAL_CONFIG_EDIT_ERROR = (
     "This evaluator is used by an evaluation task. "
     "Change it from the task and save the task."
@@ -184,9 +183,7 @@ def validated_config_update(
     if not serializer.is_valid():
         return None, serializer.errors
 
-    resolved_template = (
-        eval_template if eval_template_id else config.eval_template
-    )
+    resolved_template = eval_template if eval_template_id else config.eval_template
     if "mapping" in serializer.validated_data:
         mapping = dict(serializer.validated_data["mapping"])
         optional_keys = resolved_template.config.get("optional_keys", [])
