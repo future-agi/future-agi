@@ -515,7 +515,7 @@ func TestRemoveOwnerLeavesNothingOfItAndEverythingOfTheOthers(t *testing.T) {
 	if removed, _, err := d.RemoveOwner("alpha"); removed != 0 || err != nil {
 		t.Fatalf("the second time: %d, %v", removed, err)
 	}
-	d.removed["alpha"] = time.Now().Add(-refuseRemovedFor - time.Second)
+	d.removed["alpha"] = time.Now().Add(-RefuseFor - time.Second)
 	if err := d.PutFor("alpha", "a3", nil, nil); err != nil {
 		t.Fatalf("after the hour: %v", err)
 	}

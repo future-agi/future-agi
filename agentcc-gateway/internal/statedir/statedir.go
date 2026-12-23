@@ -29,9 +29,9 @@ const (
 	BlockBytes = 4 << 10
 	// maxHeaderBytes bounds the header line that Load reads into memory.
 	maxHeaderBytes = 1 << 20
-	// refuseRemovedFor is how long RefuseOwner lasts: longer than the gateway
+	// RefuseFor is how long a refusal lasts: longer than the gateway
 	// goes on accepting a key that was deleted.
-	refuseRemovedFor = time.Hour
+	RefuseFor = time.Hour
 	// loadReaders is how many records Load reads at a time. Most of that time is
 	// waiting for the disk.
 	loadReaders = 8
@@ -118,7 +118,7 @@ func (r *Root) Dir(name string, percent int64) (*Dir, error) {
 		maxBytes: r.maxBytes * percent / 100,
 		records:  make(map[string]record),
 		owners:   make(map[string]usage),
-		removed:  make(map[string]time.Time),
+		removed:  make(Refused),
 	}
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
 		return nil, fmt.Errorf("create the state folder %s: %w", name, err)
@@ -164,7 +164,7 @@ type Dir struct {
 	owners          map[string]usage
 	maxOwnerBytes   int64
 	maxOwnerRecords int
-	removed         map[string]time.Time // owners that RefuseOwner names, and since when
+	removed         Refused // owners that RefuseOwner names
 }
 
 // record is what a Dir knows of one of its files.
@@ -240,7 +240,7 @@ func (d *Dir) PutFor(owner, name string, header, body []byte) error {
 	temp, err := d.writeTemp(line, body)
 
 	d.mu.Lock()
-	if err == nil && d.isRemoved(owner) {
+	if err == nil && d.removed.Has(owner) {
 		err = ErrOwnerRemoved
 	}
 	if err == nil {
@@ -277,7 +277,7 @@ func (d *Dir) reserve(name string, added record) error {
 		owner.records--
 	}
 	switch {
-	case d.isRemoved(added.owner):
+	case d.removed.Has(added.owner):
 		return ErrOwnerRemoved
 	case d.maxOwnerRecords > 0 && owner.records >= d.maxOwnerRecords:
 		return ErrOwnerRecords
@@ -433,11 +433,7 @@ func (d *Dir) forget(name string) {
 func (d *Dir) RefuseOwner(owner string, refuse bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if refuse {
-		d.removed[owner] = time.Now()
-	} else {
-		delete(d.removed, owner)
-	}
+	d.removed.Set(owner, refuse)
 }
 
 // RemoveOwner removes every record of owner, also those that Load set aside.
@@ -482,11 +478,24 @@ func (d *Dir) RemoveOwner(owner string) (removed, others int, err error) {
 	return removed + aside, others + asideOthers, errors.Join(err, asideErr, d.Sync())
 }
 
-// isRemoved reports whether RefuseOwner names owner. The caller holds mu.
-func (d *Dir) isRemoved(owner string) bool {
-	at, ok := d.removed[owner]
-	if ok && time.Since(at) > refuseRemovedFor {
-		delete(d.removed, owner)
+// Refused names owners that a store takes no new records of, each for
+// RefuseFor. The store's lock guards it.
+type Refused map[string]time.Time
+
+// Set starts or ends the refusal of owner.
+func (r Refused) Set(owner string, refuse bool) {
+	if refuse {
+		r[owner] = time.Now()
+	} else {
+		delete(r, owner)
+	}
+}
+
+// Has reports whether owner is refused now.
+func (r Refused) Has(owner string) bool {
+	at, ok := r[owner]
+	if ok && time.Since(at) > RefuseFor {
+		delete(r, owner)
 		return false
 	}
 	return ok

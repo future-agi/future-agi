@@ -79,6 +79,8 @@ match the new ones.
   the gateway does not confirm, the organization stays, and the command says why.
   Files and responses that the gateway had removed by then are gone: run the
   command again to finish. `--skip-gateway` is for an install that has no gateway.
+- For an hour after that the gateway takes no new file of the organization, with
+  Redis on every replica.
 - The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
   without that value in its `.env` makes a new one at every start, which the
   command cannot know: set it and restart first.
@@ -116,6 +118,7 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestStoredContentInAFolderTheGatewayCouldNotUse`,
 `TestStoredContentWithAFileTheStartCouldNotRead`,
 `TestStoredContentIsTakenAgainAfterAResume`,
+`TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization`,
 `test_hard_erase_organization_needs_the_gateway`,
 `test_hard_erase_organization_asks_the_database_before_the_gateway`.
 
