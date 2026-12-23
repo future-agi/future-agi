@@ -187,8 +187,8 @@ $envLinkTarget = $null
 if ($null -ne [System.IO.FileInfo].GetProperty('LinkTarget')) {
   $envLinkTarget = ([System.IO.FileInfo]::new($envPath)).LinkTarget
 }
-if ($null -ne $envLinkTarget -and -not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
-  if (Test-Path -LiteralPath $envPath -PathType Container) {
+if ($null -ne $envLinkTarget -and -not [System.IO.File]::Exists($envPath)) {
+  if ([System.IO.Directory]::Exists($envPath)) {
     Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
   }
   Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
@@ -198,10 +198,10 @@ if ($null -ne $envItem) {
     Die ".env is a directory, not a file; remove or rename it and re-run .\bin\install.ps1"
   }
   if ($null -ne $envItem.LinkType) {
-    if (Test-Path -LiteralPath $envPath -PathType Container) {
+    if ([System.IO.Directory]::Exists($envPath)) {
       Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
     }
-    if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
+    if (-not [System.IO.File]::Exists($envPath)) {
       Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
     }
   }
