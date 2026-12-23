@@ -68,7 +68,10 @@ function CompetitorPicker({ skillId, value, onChange, limit, disabled }) {
       description="Adds the chosen skills' production versions to the comparison. No other workspace skills are included."
     >
       <Stack spacing={1}>
+        {/* A typed skill name is private text: ph-no-capture keeps it out of
+            PostHog autocapture and replay. */}
         <TextField
+          className="ph-no-capture"
           size="small"
           label="Find a competing skill"
           value={search}
@@ -88,6 +91,8 @@ function CompetitorPicker({ skillId, value, onChange, limit, disabled }) {
             select
             size="small"
             label="Add published competitor"
+            // The menu lists the skills matched by the typed name, in a portal.
+            SelectProps={{ MenuProps: { className: "ph-no-capture" } }}
             value=""
             disabled={disabled || value.length >= limit || query.isLoading}
             onChange={(event) => {
