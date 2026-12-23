@@ -1041,6 +1041,13 @@ type ServerConfig struct {
 	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
 	// AGENTCC_MAX_IN_FLIGHT overrides it.
 	MaxInFlight int `yaml:"max_in_flight" json:"max_in_flight"`
+	// MaxInFlightPerOrg caps concurrent data-plane requests for a single
+	// authenticated organization (or orgless key) so one tenant's slow or
+	// retrying provider cannot consume all MaxInFlight slots. When 0 (the
+	// default), it derives from MaxInFlight via DefaultMaxInFlightPerOrg.
+	// A negative value disables the per-org cap. AGENTCC_MAX_IN_FLIGHT_PER_ORG
+	// overrides it.
+	MaxInFlightPerOrg int `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
 	// MaxInFlightBodyBytes caps total request body bytes currently in progress
 	// across all data-plane requests; past it the gateway answers 503 with
 	// Retry-After: 1. Defaults to DefaultMaxInFlightBodyBytes; 0 or less turns
@@ -2004,6 +2011,37 @@ func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
 
+// DefaultMaxInFlightPerOrg derives the per-organization concurrent request
+// ceiling from the global MaxInFlight limit so no single organization can
+// consume all slots. When globalLimit <= 1, no separate per-org cap applies.
+func DefaultMaxInFlightPerOrg(globalLimit int) int {
+	if globalLimit <= 1 {
+		return 0
+	}
+	perOrg := globalLimit / 2
+	if perOrg < 1 {
+		return 1
+	}
+	return perOrg
+}
+
+// EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
+// request cap: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
+// when MaxInFlight > 0), 0 when disabled by a negative value, or the default
+// fraction of MaxInFlight when unset (0).
+func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
+	if s.MaxInFlightPerOrg < 0 {
+		return 0
+	}
+	if s.MaxInFlightPerOrg > 0 {
+		if s.MaxInFlight > 0 && s.MaxInFlightPerOrg > s.MaxInFlight {
+			return s.MaxInFlight
+		}
+		return s.MaxInFlightPerOrg
+	}
+	return DefaultMaxInFlightPerOrg(s.MaxInFlight)
+}
+
 const (
 	// DefaultMaxInFlightBodyBytes caps total request body bytes in progress
 	// across all data-plane requests (256 MiB).
@@ -2575,6 +2613,7 @@ func loadFromEnv(cfg *Config) {
 	}
 	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
 	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
+	envInt("AGENTCC_MAX_IN_FLIGHT_PER_ORG", &cfg.Server.MaxInFlightPerOrg)
 	envInt64("AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxInFlightBodyBytes)
 	envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
