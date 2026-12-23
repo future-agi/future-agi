@@ -192,9 +192,7 @@ def _rollup_locked_request_log_rows(locked_rows: list[tuple[Any, ...]]) -> None:
             metadata.get("auth_key_name") if isinstance(metadata, Mapping) else None
         )
         key_name = (
-            raw_key_name[:255]
-            if isinstance(raw_key_name, str) and raw_key_name
-            else ""
+            raw_key_name[:255] if isinstance(raw_key_name, str) and raw_key_name else ""
         )
         user_id = str(raw_user_id or "")[:255]
         model = str(raw_model or "")[:255]

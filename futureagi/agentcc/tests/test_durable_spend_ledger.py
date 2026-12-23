@@ -181,12 +181,18 @@ class TestDurableSpendLedger:
             purged = retention.purge_expired_request_logs(now=fixed_now)
 
         assert purged[str(organization.id)]["request_logs"] == 3
-        assert AgentccRequestLog.no_workspace_objects.filter(
-            organization=organization
-        ).count() == 1
-        assert AgentccSpendLedger.no_workspace_objects.filter(
-            organization=organization
-        ).count() == 2
+        assert (
+            AgentccRequestLog.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 1
+        )
+        assert (
+            AgentccSpendLedger.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 2
+        )
 
         with patch(
             "agentcc.views.spend_summary.datetime",
@@ -267,7 +273,9 @@ class TestDurableSpendLedger:
             organization=organization
         ).exists()
         # Other organization's logs remain untouched (tenant isolation).
-        assert AgentccRequestLog._base_manager.filter(organization=other_org).count() == 1
+        assert (
+            AgentccRequestLog._base_manager.filter(organization=other_org).count() == 1
+        )
 
         with patch(
             "agentcc.views.spend_summary.datetime",
@@ -280,7 +288,9 @@ class TestDurableSpendLedger:
                 {"period": "weekly", "org_id": str(other_org.id)},
             )
             assert other_only.status_code == status.HTTP_200_OK
-            assert list(other_only.json()["result"]["orgs"].keys()) == [str(other_org.id)]
+            assert list(other_only.json()["result"]["orgs"].keys()) == [
+                str(other_org.id)
+            ]
             # Paging with page_size=1 must still discover the org whose live logs are gone.
             seen_orgs: set[str] = set()
             cursor = None
@@ -335,16 +345,22 @@ class TestDurableSpendLedger:
                 raise RuntimeError("simulated delete failure")
 
         pks = list(
-            AgentccRequestLog._base_manager.filter(organization=organization).values_list(
-                "pk", flat=True
-            )
+            AgentccRequestLog._base_manager.filter(
+                organization=organization
+            ).values_list("pk", flat=True)
         )
         with pytest.raises(RuntimeError, match="simulated delete failure"):
             retention._rollup_and_delete_request_log_batch(
                 pks, manager=_ExplodingManager()
             )
 
-        assert AgentccRequestLog._base_manager.filter(organization=organization).count() == 1
-        assert AgentccSpendLedger.no_workspace_objects.filter(
-            organization=organization
-        ).count() == 0
+        assert (
+            AgentccRequestLog._base_manager.filter(organization=organization).count()
+            == 1
+        )
+        assert (
+            AgentccSpendLedger.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 0
+        )
