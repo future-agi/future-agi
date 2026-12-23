@@ -29,6 +29,7 @@ from rest_framework import status
 
 from accounts.models.audit_log import AuditLog
 from tfc.temporal.topics import resort
+from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.topics import (
@@ -764,6 +765,70 @@ def test_a_refused_public_delete_changes_nothing(
     failed = [entry.metadata["trace_ids"] for entry in recorded]
     unavailable = refusal is trace_delete.DeleteUnavailable
     assert failed == ([trace_ids] if unavailable else [])
+
+
+def _spans(trace, count):
+    for _ in range(count):
+        ObservationSpan.objects.create(
+            id=uuid.uuid4().hex[:16],
+            project=trace.project,
+            trace=trace,
+            name="reply",
+            observation_type="llm",
+            start_time=timezone.now(),
+        )
+
+
+def test_a_public_delete_of_too_many_spans_never_waits_for_the_project(
+    observe_project, settings
+):
+    """Counting them can be slow, and it is refused: nobody waits for it."""
+    trace = Trace.objects.create(project=observe_project)
+    _spans(trace, 3)
+    settings.PUBLIC_TRACE_DELETE_MAX_SPANS = 2
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            refused, _ = second(
+                pool, lambda: _public_delete(observe_project, [str(trace.pk)])
+            )
+            with pytest.raises(trace_delete.DeleteTooLarge):
+                refused.result(timeout=5)
+
+    trace.refresh_from_db()
+    assert not trace.deleted
+
+
+def test_spans_that_arrive_while_a_public_delete_waits_are_counted_too(
+    observe_project, settings
+):
+    """The count made while the project is held is the one that decides. Like
+    the first, it stops one span over the most a request may delete."""
+    trace = Trace.objects.create(project=observe_project)
+    _spans(trace, 2)
+    settings.PUBLIC_TRACE_DELETE_MAX_SPANS = 2
+    counts = []
+
+    def looking(execute, sql, params, many, context):
+        if "COUNT(" in sql and _table(ObservationSpan) in sql:
+            stops = "LIMIT 3" in sql and "ORDER BY" not in sql
+            counts.append((connection.in_atomic_block, stops))
+        return execute(sql, params, many, context)
+
+    def deleting():
+        with connection.execute_wrapper(looking):
+            return _public_delete(observe_project, [str(trace.pk)])
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            refused, pid = second(pool, deleting)
+            assert _table(Project) in blocked_query(pid)
+            _spans(trace, 4)
+        with pytest.raises(trace_delete.DeleteTooLarge):
+            refused.result(timeout=10)
+
+    trace.refresh_from_db()
+    assert not trace.deleted
+    assert counts == [(False, True), (True, True)]
 
 
 @pytest.mark.parametrize("stored", ["none", "live", "off"])

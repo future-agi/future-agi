@@ -544,6 +544,17 @@ def _ch_only_counts(project, trace_ids: list[str]) -> dict[str, int]:
         raise DeleteUnavailable from exc
 
 
+def _over_cap(found, missing, ch_counts: dict[str, int], cap: int) -> bool:
+    """Whether the live spans of the traces ``found`` in Postgres and of those
+    ``missing`` there, as ClickHouse counted them, are more than ``cap``.
+    Postgres counts one span over it at most, however many there are."""
+    spans = ObservationSpan.no_workspace_objects.using("default").filter(
+        trace_id__in=found, deleted=False
+    )
+    in_postgres = spans.order_by().values("pk")[: cap + 1].count()
+    return in_postgres + sum(ch_counts.get(t, 0) for t in missing) > cap
+
+
 def _delete_traces(
     project, trace_ids: list[str], *, actor, source: str, api_key=None
 ) -> tuple[list[str], list[str]]:
@@ -575,6 +586,11 @@ def _delete_traces(
             _ch_only_counts(project, [t for t in missing if t not in asked])
         )
         asked.update(missing)
+        # So are the Postgres spans counted: a request over the cap is refused
+        # here, and nobody waits for the project meanwhile. What arrives after
+        # this is counted under the lock.
+        if _over_cap(found, missing, ch_counts, cap):
+            raise DeleteTooLarge
         with transaction.atomic():
             # The project before its traces, as every other removal takes them.
             list(
@@ -591,10 +607,7 @@ def _delete_traces(
             found = {str(trace.id) for trace in traces}
             missing = [t for t in trace_ids if t not in found]
             if asked.issuperset(missing):
-                total = ObservationSpan.no_workspace_objects.filter(
-                    trace_id__in=[trace.id for trace in traces], deleted=False
-                ).count() + sum(ch_counts.get(t, 0) for t in missing)
-                if total > cap:
+                if _over_cap(found, missing, ch_counts, cap):
                     raise DeleteTooLarge
                 tree = _soft_delete_trace_tree(traces, session_aliases=session_aliases)
                 deleted = [str(t) for t in tree]
