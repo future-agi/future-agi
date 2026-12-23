@@ -70,6 +70,7 @@ from agentcc.services.attribution_enrichment import (
 )
 from agentcc.services.percentile import OrderedPercentile
 from agentcc.services.read_time_limit import limit_read_time
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
 
 _RECENT_CALLS_LIMIT = 50
@@ -690,8 +691,11 @@ class MCPAnalyticsView(APIView):
                 ts_ms__lt=window_end_ms,
             )
         )
-        # Non-admin members may only see their own tool-call attribution.
-        if not may_change_gateway(request.user, org):
+        # Non-admin members, and a workspace-bound key whoever owns it, may only
+        # see their own tool-call attribution (as in views/mcp_tool_calls.py).
+        if _is_workspace_bound_key(request) or not may_change_gateway(
+            request.user, org
+        ):
             qs = qs.filter(user_id=str(request.user.pk))
         if filter_connector_id:
             qs = qs.filter(server_id=filter_connector_id)

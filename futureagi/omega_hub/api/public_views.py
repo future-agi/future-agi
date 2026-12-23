@@ -27,13 +27,6 @@ from omega_hub.services import (
 )
 from omega_hub.services.community import MAX_PICKS, monday
 
-IMAGE_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-}
 TEXT_LIMIT = 64 * 1024
 
 
@@ -86,13 +79,14 @@ class VersionFileView(PublicView):
         if data is None:
             raise HubError("OMEGA_HUB_NOT_FOUND", 404)
         ext = posixpath.splitext(path)[1].lower()
+        content_type = bundles.content_type_of(path)
         csp = {
             "Content-Security-Policy": "default-src 'none'",
             "Cache-Control": "no-store",
         }
-        if ext in IMAGE_TYPES:
-            return bytes_response(data, IMAGE_TYPES[ext], csp)
-        return bytes_response(data[:TEXT_LIMIT], "text/plain; charset=utf-8", csp)
+        if ext not in bundles.IMAGE_TYPES:
+            data = data[:TEXT_LIMIT]
+        return bytes_response(data, content_type, csp)
 
 
 class VersionBundleView(PublicView):

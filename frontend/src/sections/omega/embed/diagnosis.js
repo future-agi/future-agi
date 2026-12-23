@@ -19,7 +19,16 @@ export const DIAGNOSIS = Object.freeze({
   framingBlocked: "framing-blocked",
   notRunning: "not-running",
   noResponse: "no-response",
+  // The page is there, and still did not finish loading (only a surface's own
+  // `explainNoHello` can tell; see use-embed-session.js).
+  tooSlow: "too-slow",
 });
+
+// What `explainNoHello` answers while the page is still loading: keep waiting.
+export const STILL_LOADING = "still-loading";
+// And when the frame holds a page that can never say hello although the right
+// one is there now: load the frame once more.
+export const LOAD_AGAIN = "load-again";
 
 const LOCAL_NETWORK_PERMISSIONS = ["loopback-network", "local-network-access"];
 
