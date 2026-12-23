@@ -142,6 +142,11 @@ def report_resolved(report, action_taken: bool) -> None:
     )
 
 
+def report_asked(report) -> None:
+    """The reporter learns that the publisher was asked; the outcome is a later email."""
+    _send("report_asked", [report.reporter.email], {"ref": report.entry.ref})
+
+
 def rules_changed(publisher, summary: str, version: int) -> None:
     _send(
         "rules_changed",
@@ -153,6 +158,13 @@ def rules_changed(publisher, summary: str, version: int) -> None:
 def ops_recipients() -> list[str]:
     """Active maintainers plus the on-call route OMEGA_HUB_OPS_ALERT_EMAILS (conf.ops_alert_emails)."""
     return sorted({*maintainer_emails(), *conf.ops_alert_emails()})
+
+
+def waiting(lines: list[str]) -> bool:
+    """What waits for a maintainer (services/waiting.py). False when nobody can be told."""
+    recipients = ops_recipients()
+    _send("waiting", recipients, {"lines": lines})
+    return bool(recipients)
 
 
 UNROUTED_LOG_COOLDOWN_SECONDS = 3600
