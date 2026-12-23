@@ -7646,7 +7646,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     # Score.save() writes value_history and bulk_update bypasses
                     # it. The row just read IS the previous version, so the entry
                     # is built here rather than re-reading it as save() must.
-                    if score.value != value:
+                    value_changed = score.value != value
+                    notes_changed = (score.notes or "") != (per_label_notes or "")
+                    source_changed = score.score_source != "human"
+                    if not (value_changed or notes_changed or source_changed):
+                        continue
+                    if value_changed:
                         score.value_history = Score.appended_value_history(
                             score.value,
                             score.value_history,
