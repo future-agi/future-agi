@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeApi, renderSandboxes, sandboxView } from "./helpers";
@@ -31,7 +32,7 @@ const ID = sandboxView().id;
 beforeEach(() => Object.assign(session, { state: "ready", code: null }));
 
 /** A sandbox whose commands go on until the test says how each one ends. */
-function shell(overrides = {}) {
+function shell(overrides = {}, { slow = false } = {}) {
   const runs = [];
   const exec = vi.fn((_id, input, { onEvent }) => {
     const run = { input, close: vi.fn() };
@@ -45,7 +46,10 @@ function shell(overrides = {}) {
       run.cut = () => act(async () => resolve({ ok: true }));
     });
     runs.push(run);
-    onEvent({ event: "started", json: { execId: `exec_${runs.length}` } });
+    const execId = `exec_${runs.length}`;
+    run.start = () =>
+      act(async () => onEvent({ event: "started", json: { execId } }));
+    if (!slow) onEvent({ event: "started", json: { execId } });
     return { close: run.close, done };
   });
   const api = fakeApi({ exec, ...overrides });
@@ -53,12 +57,13 @@ function shell(overrides = {}) {
 }
 
 async function openTerminal(api) {
-  renderSandboxes(<SandboxDetailPage />, {
+  const page = renderSandboxes(<SandboxDetailPage />, {
     api,
     route: `/dashboard/sandboxes/${ID}/run`,
   });
   await screen.findByTestId("terminal-input");
   await screen.findByTestId("run-command-limit");
+  return page;
 }
 const input = () => screen.getByTestId("terminal-input");
 const type = (line) => {
@@ -66,6 +71,8 @@ const type = (line) => {
   fireEvent.keyDown(input(), { key: "Enter" });
 };
 const output = () => screen.getByTestId("terminal-output");
+/** What the server says of a command that was ended: no exit code. */
+const ENDED = { exitCode: null, signal: "SIGKILL" };
 const prompt = () => input().closest("form");
 
 describe("the sandbox terminal", () => {
@@ -73,7 +80,7 @@ describe("the sandbox terminal", () => {
     const { api, last } = shell();
     await openTerminal(api);
     type("sleep 90; echo job finished");
-    await last().end({ exitCode: 137, timedOut: true });
+    await last().end({ ...ENDED, timedOut: true });
     expect(output()).toHaveTextContent("[stopped at the time limit");
     // The Code runner below it may have a limit of the same name.
     const terminal = within(screen.getByTestId("interactive-terminal"));
@@ -93,6 +100,16 @@ describe("the sandbox terminal", () => {
     type("make");
     await last().cut();
     expect(output()).toHaveTextContent(/before the sandbox reported an exit/);
+  });
+
+  it("says that a command was killed", async () => {
+    const { api, last } = shell();
+    await openTerminal(api);
+    type("python train.py");
+    await last().end({ ...ENDED, durationMs: 1800 });
+    expect(output()).toHaveTextContent(
+      "[ended without an exit code (SIGKILL) · 1.8 s]",
+    );
   });
 
   it("follows cd only when it worked", async () => {
@@ -116,6 +133,24 @@ describe("the sandbox terminal", () => {
     expect(output()).toHaveTextContent("The folder stays /workspace/b");
   });
 
+  it("says once that cd among other commands is not remembered", async () => {
+    const { api, last } = shell();
+    await openTerminal(api);
+    const note = () =>
+      output().textContent.split("on a line of its own is remembered").length -
+      1;
+    type("cd nope && ls");
+    await last().end({ exitCode: 1 });
+    expect(note()).toBe(0);
+    type("cd src && ls");
+    await last().end();
+    expect(prompt()).toHaveTextContent("/workspace $");
+    expect(note()).toBe(1);
+    type("cd src && make");
+    await last().end();
+    expect(note()).toBe(1);
+  });
+
   it("goes back to /workspace when its folder was deleted", async () => {
     const { api, last } = shell({
       listFiles: vi.fn(async () => ({ path: "", entries: [] })),
@@ -129,21 +164,108 @@ describe("the sandbox terminal", () => {
     expect(output()).toHaveTextContent("/workspace/a is not there any more.");
   });
 
+  it("stays in its folder when the list of folders was cut", async () => {
+    const { api, last } = shell({
+      listFiles: vi.fn(async () => ({
+        path: "",
+        entries: [],
+        truncated: true,
+      })),
+    });
+    await openTerminal(api);
+    type("cd a");
+    await last().end();
+    type("./no-permission.sh");
+    await last().end({ exitCode: 126 });
+    await waitFor(() => expect(api.listFiles).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByTestId("terminal-interrupt")).toBeDisabled(),
+    );
+    expect(prompt()).toHaveTextContent("/workspace/a $");
+  });
+
   it("stops a command with Ctrl+C from the keyboard and keeps what is typed next", async () => {
+    const user = userEvent.setup();
     const { api, last, runs } = shell({ cancelExec: vi.fn(async () => ({})) });
     await openTerminal(api);
-    type("npm start");
-    fireEvent.change(input(), { target: { value: "ls" } });
-    fireEvent.keyDown(input(), { key: "Enter" });
+    await user.type(input(), "npm start{Enter}");
+    await user.type(input(), "ls{Enter}");
     expect(runs).toHaveLength(1);
     expect(input()).toHaveValue("ls");
-    expect(input()).toBeEnabled();
-    fireEvent.keyDown(input(), { key: "c", ctrlKey: true });
+    await user.keyboard("{Control>}c{/Control}");
     await waitFor(() =>
       expect(api.cancelExec).toHaveBeenCalledWith(ID, "exec_1"),
     );
-    await last().end({ exitCode: 130, cancelled: true, durationMs: 5100 });
+    await last().end({ ...ENDED, cancelled: true, durationMs: 5100 });
     expect(output()).toHaveTextContent(/\^C\s*\[stopped · 5\.1 s\]/);
+    expect(input()).toHaveValue("ls");
+    await user.keyboard("{Enter}");
+    expect(last().input.command).toBe("ls");
+  });
+
+  it("keeps a Ctrl+C pressed before the sandbox has named the command", async () => {
+    const { api, last } = shell(
+      { cancelExec: vi.fn(async () => ({})) },
+      { slow: true },
+    );
+    await openTerminal(api);
+    type("make deploy");
+    fireEvent.keyDown(input(), { key: "c", ctrlKey: true });
+    fireEvent.keyDown(input(), { key: "c", ctrlKey: true });
+    expect(api.cancelExec).not.toHaveBeenCalled();
+    await last().start();
+    await waitFor(() =>
+      expect(api.cancelExec).toHaveBeenCalledWith(ID, "exec_1"),
+    );
+    expect(output().textContent.split("^C")).toHaveLength(2);
+    await last().end({ ...ENDED, cancelled: true });
+    // It belongs to that one command only.
+    type("ls");
+    await last().start();
+    expect(api.cancelExec).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps its output on the page when the sandbox goes to sleep", async () => {
+    let view = sandboxView();
+    const { api, last } = shell({ get: vi.fn(async () => view) });
+    const { queryClient: client } = await openTerminal(api);
+    type("make test");
+    await last().print("12 passed\n");
+    view = { ...view, state: "hibernated", autoResume: false };
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText("This sandbox is hibernated")).toBeVisible();
+    expect(output()).toHaveTextContent("12 passed");
+    expect(last().close).not.toHaveBeenCalled();
+    await last().end({ ...ENDED, cancelled: true });
+    expect(output()).toHaveTextContent("[stopped · 8 ms]");
+    expect(input()).toBeDisabled();
+    view = sandboxView();
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(input()).toBeEnabled());
+    expect(output()).toHaveTextContent("12 passed");
+  });
+
+  it("runs a command once while Enter is held down", async () => {
+    const { api, runs } = shell();
+    await openTerminal(api);
+    const field = screen.getByTestId("run-command");
+    const press = (el, repeat) =>
+      fireEvent.keyDown(el, { key: "Enter", repeat });
+    fireEvent.change(field, { target: { value: "echo row >> f.csv" } });
+    press(field, false);
+    await waitFor(() => expect(runs).toHaveLength(1));
+    await runs[0].end();
+    await screen.findByTestId("run-submit");
+    press(field, true);
+    // Typed while it ran: a key held since then doesn't send it.
+    type("sleep 1");
+    fireEvent.change(input(), { target: { value: "make deploy" } });
+    await runs[1].end();
+    press(input(), true);
+    await act(async () => {});
+    expect(runs).toHaveLength(2);
+    press(input(), false);
+    expect(runs).toHaveLength(3);
   });
 
   it("says that each line is a shell of its own", async () => {

@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useCallback, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -102,6 +102,8 @@ export default function RunTab({ sandbox }) {
   // never disables Run: the next Run looks again (the user may have made it).
   const [missing, setMissing] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [terminalUsed, setTerminalUsed] = useState(false);
+  const noteTerminalUse = useCallback(() => setTerminalUsed(true), []);
   const optionErrors = validateRunOptions(current, caps);
   const cwd = normalizeCwd(current.cwd);
   const invalid = Object.keys(optionErrors).length > 0;
@@ -131,7 +133,7 @@ export default function RunTab({ sandbox }) {
   // page header's Resume is the one Resume either way.
   const waking = sandbox.state === "hibernated" && sandbox.autoResume === true;
   if (sandbox.state !== "active" && !waking && !live) {
-    return (
+    const asleep = (
       <StatePanel
         compact
         icon="pause"
@@ -146,6 +148,20 @@ export default function RunTab({ sandbox }) {
             : "Commands run in its container, which is not running."
         }
       />
+    );
+    const ran = exec.state.status !== "idle";
+    if (!terminalUsed && !ran) return asleep;
+    // What commands printed here stays to be read.
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, minWidth: 0 }}>
+        {asleep}
+        {terminalUsed && (
+          <InteractiveTerminal key="terminal" sandbox={sandbox} caps={caps} off />
+        )}
+        {ran && (
+          <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
+        )}
+      </Box>
     );
   }
 
@@ -200,7 +216,12 @@ export default function RunTab({ sandbox }) {
           files are kept.
         </Typography>
       )}
-      <InteractiveTerminal sandbox={sandbox} caps={caps} />
+      <InteractiveTerminal
+        key="terminal"
+        sandbox={sandbox}
+        caps={caps}
+        onUse={noteTerminalUse}
+      />
       <Box
         sx={{
           pt: 1.5,
@@ -240,7 +261,8 @@ export default function RunTab({ sandbox }) {
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                submit();
+                // A held key must not run a short command again and again.
+                if (!event.repeat) submit();
               }
             }}
             helperText="Enter runs, Shift+Enter adds a line."

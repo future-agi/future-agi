@@ -4,16 +4,40 @@
  * the folder, and output arrives in pieces that may end in the middle of a row.
  */
 import { formatMs } from "./format";
-import { formatByteCap, formatSeconds, WORKSPACE_ROOT } from "./runOptions";
+import {
+  formatByteCap,
+  formatSeconds,
+  timeLimits,
+  WORKSPACE_ROOT,
+} from "./runOptions";
 
-/** Blocks of output kept; more than all the output one command may give. */
-export const BLOCKS_KEPT = 400;
+/** How much stays on the page: a page of very many blocks gets slow. */
+const BLOCKS_KEPT = 2000;
+const CHARS_KEPT = 3_200_000;
 const BLOCK_CHARS = 8000;
 
 let made = 0;
 export function newBlock(kind, text, column = 0) {
   made += 1;
   return { id: `line-${made}`, kind, text, column };
+}
+
+const EARLIER = {
+  id: "line-earlier",
+  kind: "system",
+  text: "[earlier output is not shown]",
+  column: 0,
+};
+
+/** The newest blocks that fit, and a line that says when some are gone. */
+function kept(blocks) {
+  let from = blocks.length;
+  let chars = 0;
+  while (from > 0 && blocks.length - from < BLOCKS_KEPT && chars < CHARS_KEPT) {
+    from -= 1;
+    chars += blocks[from].text.length;
+  }
+  return from === 0 ? blocks : [EARLIER, ...blocks.slice(from)];
 }
 
 const ERASE_LINE = "\u0000";
@@ -24,9 +48,12 @@ const cleaned = (raw) =>
     .replace(/[\u0000\u0001]/g, "")
     .replace(/\u001b\[2K/g, ERASE_LINE)
     .replace(/\u001b\[0?K/g, ERASE_REST)
+    .replace(/\u001b\[[01]?G/g, "\r")
     .replace(/\u001b\[[0-9;?]*[a-zA-Z]|\u001b\][^\u0007]*\u0007/g, "")
     .replace(/\r+\n/g, "\n");
 const PARTS = /([\n\r\u0000\u0001])/;
+/** The start of a terminal code whose end comes with the next piece. */
+const UNFINISHED = /\u001b(?:\[[0-9;?]{0,40}|\][^\u0007]{0,400})?$/;
 /* eslint-enable no-control-regex */
 
 /**
@@ -48,7 +75,9 @@ function write(text, column, piece) {
     else if (part === ERASE_LINE) row = " ".repeat(at);
     else if (part === ERASE_REST) row = row.slice(0, at);
     else if (part) {
-      row = row.slice(0, at) + part + row.slice(at + part.length);
+      const rest = row.slice(at + part.length);
+      // An emoji is two units long: never leave its second half.
+      row = row.slice(0, at) + part + rest.replace(/^[\uDC00-\uDFFF]/, "");
       at += part.length;
     }
   }
@@ -57,26 +86,32 @@ function write(text, column, piece) {
 
 /** The blocks with one more piece of what a command printed. */
 export function addOutput(blocks, kind, raw) {
-  const piece = cleaned(raw);
-  if (!piece) return blocks;
   const last = blocks[blocks.length - 1];
-  const open = last?.kind === kind && !last.text.endsWith("\n");
-  const joins = last?.kind === kind && (open || last.text.length < BLOCK_CHARS);
-  const written = joins
-    ? write(last.text, last.column, piece)
-    : write("", 0, piece);
-  if (joins) return [...blocks.slice(0, -1), { ...last, ...written }];
-  return [...blocks, newBlock(kind, written.text, written.column)].slice(
-    -BLOCKS_KEPT,
-  );
+  const same = last?.kind === kind;
+  const held = (same && last.unfinished) || "";
+  const all = `${held}${raw ?? ""}`;
+  const unfinished = UNFINISHED.exec(all)?.[0] ?? "";
+  const piece = cleaned(all.slice(0, all.length - unfinished.length));
+  if (!piece && unfinished === held) return blocks;
+  const joins =
+    same && (!last.text.endsWith("\n") || last.text.length < BLOCK_CHARS);
+  if (joins) {
+    const written = write(last.text, last.column, piece);
+    return [...blocks.slice(0, -1), { ...last, ...written, unfinished }];
+  }
+  const written = write("", 0, piece);
+  return kept([
+    ...blocks,
+    { ...newBlock(kind, written.text, written.column), unfinished },
+  ]);
 }
 
 /** The blocks with a line of the page's own, or the typed command. */
 export const addLine = (blocks, kind, text) =>
-  [...blocks, newBlock(kind, text)].slice(-BLOCKS_KEPT);
+  kept([...blocks, newBlock(kind, text)]);
 
 const PLAIN_CD =
-  /^cd(?:\s+(?:--\s+)?("[^"$`\\]*"|'[^']*'|[^\s;&|<>()$`*?"'\\{}[\]]+))?\s*;?$/;
+  /^cd(\s+--)?(?:\s+("[^"$`\\]*"|'[^']*'|(?:\\.|[^\s;&|<>()$`*?"'\\{}[\]])+))?\s*;?$/;
 
 /**
  * Where a line that is only a `cd` leads: { folder }, or { outside: true } for
@@ -86,10 +121,13 @@ const PLAIN_CD =
 export function folderAfter(folder, line) {
   const match = PLAIN_CD.exec(line.trim());
   if (!match) return null;
-  const target = (match[1] ?? "~").replace(/^(["'])(.*)\1$/, "$2");
-  const home = !/^["']/.test(match[1] ?? "") && /^~/.test(target);
-  if (home) return { outside: true };
-  if (target === "-") return null;
+  const [, dashes, typed = "~"] = match;
+  if (typed.startsWith("~")) return { outside: true };
+  const target = /^["']/.test(typed)
+    ? typed.slice(1, -1)
+    : typed.replace(/\\(.)/g, "$1");
+  // An option of cd, or the folder before this one.
+  if (target === "-" || (target.startsWith("-") && !dashes)) return null;
   const steps = target.startsWith("/") ? [] : folder.split("/").filter(Boolean);
   for (const step of target.split("/")) {
     if (step === "..") steps.pop();
@@ -101,8 +139,20 @@ export function folderAfter(folder, line) {
     : { outside: true };
 }
 
+/** True for a line that starts with `cd`, however it goes on. */
+export const startsWithCd = (line) => /^cd(?:\s|;|$)/.test(line.trim());
+
+const OUT_OF_MEMORY =
+  " A program is killed like this when the sandbox runs out of memory.";
+
 /** What the end of a command says that its output does not, line by line. */
 export function endLines(exit, { limit, caps }) {
+  const longest = timeLimits(caps)?.max;
+  let longer = "";
+  if (limit && limit < longest)
+    longer =
+      ' To give it longer, pick another time under "Stop after" and run it again.';
+  else if (limit) longer = " This is the longest time here.";
   const took = Number.isFinite(exit.durationMs)
     ? ` · ${formatMs(exit.durationMs)}`
     : "";
@@ -110,12 +160,22 @@ export function endLines(exit, { limit, caps }) {
   if (exit.timedOut) {
     lines.push({
       kind: "stderr",
-      text: `[stopped at the time limit${limit ? ` of ${formatSeconds(limit)}` : ""}] To give it longer, pick another time under "Stop after" and run it again.`,
+      text: `[stopped at the time limit${limit ? ` of ${formatSeconds(limit)}` : ""}]${longer}`,
     });
   } else if (exit.cancelled) {
     lines.push({ kind: "system", text: `[stopped${took}]` });
-  } else if (typeof exit.exitCode === "number" && exit.exitCode !== 0) {
-    lines.push({ kind: "stderr", text: `[exit ${exit.exitCode}${took}]` });
+  } else if (typeof exit.exitCode !== "number") {
+    // Killed, or never started: without this it would look like a good end.
+    const why = exit.error || exit.signal;
+    lines.push({
+      kind: "stderr",
+      text: `[ended without an exit code${why ? ` (${why})` : ""}${took}]${exit.signal === "SIGKILL" ? OUT_OF_MEMORY : ""}`,
+    });
+  } else if (exit.exitCode !== 0) {
+    lines.push({
+      kind: "stderr",
+      text: `[exit ${exit.exitCode}${took}]${exit.exitCode === 137 ? OUT_OF_MEMORY : ""}`,
+    });
   }
   if (exit.truncated) {
     const cap = formatByteCap(caps?.exec?.maxOutputBytes);

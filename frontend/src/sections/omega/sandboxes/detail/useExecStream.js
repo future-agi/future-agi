@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { sandboxKeys } from "../api/queries";
@@ -12,7 +13,6 @@ import {
   isExecLive,
   startExec,
 } from "../lib/execOutput";
-import useLeaveWarning from "./useLeaveWarning";
 
 /**
  * One streamed command at a time for a sandbox. `run(command)` opens the exec
@@ -35,7 +35,7 @@ export default function useExecStream(sandboxId) {
   latest.current = state;
 
   useEffect(() => () => stream.current?.close(), []);
-  useLeaveWarning(isExecLive(state));
+  useBeforeUnload(isExecLive(state));
 
   const run = useCallback(
     (command, options = {}, wake = {}) => {
