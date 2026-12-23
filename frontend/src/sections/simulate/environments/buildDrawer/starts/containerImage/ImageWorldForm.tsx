@@ -268,16 +268,29 @@ export default function ImageWorldForm({
             </OptionalSection>
 
             <Stack direction="row" alignItems="center" spacing={1.5}>
-              <Button
-                size="small"
-                variant={world ? "outlined" : "contained"}
-                color="primary"
-                disabled={!canInspect}
-                onClick={inspectImage}
-                sx={world ? OUTLINED_BTN_SX : BTN_SX}
-              >
-                {world ? "Inspect again" : "Inspect image"}
-              </Button>
+              {world ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="primary"
+                  disabled={!canInspect}
+                  onClick={inspectImage}
+                  sx={OUTLINED_BTN_SX}
+                >
+                  Inspect again
+                </Button>
+              ) : (
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={!canInspect}
+                  onClick={inspectImage}
+                  sx={BTN_SX}
+                >
+                  Inspect image
+                </Button>
+              )}
               {inspect.isPending && (
                 <BusyLine>
                   Reading the image&apos;s files (the image is never started)…
