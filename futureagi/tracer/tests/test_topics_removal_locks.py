@@ -462,6 +462,44 @@ def test_a_refit_takes_the_next_version_after_a_change_that_holds_the_project(
     assert (centroid.taxonomy_version, centroid.topic_id) == (3, refunds.pk)
 
 
+@pytest.mark.parametrize("version", [1, 2], ids=["same-version", "next-version"])
+def test_a_refit_leaves_a_topic_sorted_since_it_was_planned_to_the_next_one(
+    observe_project, monkeypatch, version
+):
+    """A person's topic is added and sorted while the refit works its new
+    centroids out: the refit's version, without it, would take it away from
+    new units. So it writes none, and keeps the lens on the model it has."""
+    from tracer.views.topics._common import next_version
+
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    refunds = _sortable(observe_project, monkeypatch)
+    monkeypatch.setattr(
+        refit.embed, "embed_texts", lambda texts, **_: ([VECTOR for _ in texts], "m2")
+    )
+
+    def active():
+        latest, rows = store.active_centroids(observe_project, LENS)
+        config = TopicConfig.objects.get(project=observe_project)
+        return latest, {row.topic_id for row in rows}, config.embed_model
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            refitted, pid = second(pool, lambda: refit.refit(observe_project.pk, LENS))
+            assert _table(Project) in blocked_query(pid)
+            added = topic(observe_project, "Late refunds", origin="user")
+            if version == 2:
+                assert next_version(observe_project, LENS) == version
+            rows = [{"topic_id": t.pk, "vector": VECTOR} for t in (refunds, added)]
+            store.write_centroids(observe_project, LENS, version, rows, "m1")
+        done = refitted.result(timeout=10)
+
+    assert (done["version"], done["skipped"]) == (version, "changed")
+    assert active() == (version, {refunds.pk, added.pk}, "m1")
+    again = refit.refit(observe_project.pk, LENS)
+    assert again == {"version": version + 1, "drifted": True, "topics": 2}
+    assert active() == (version + 1, {refunds.pk, added.pk}, "m2")
+
+
 def _return_stranded(project, refunds):
     """A part taken out of a split gives its units back to the split topic."""
     split = topic(project, "All refunds")
