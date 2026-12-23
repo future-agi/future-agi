@@ -78,12 +78,10 @@ def store_credential_set(
                 encrypted_value=adc_compact,
             )
             refs[GOOGLE_ADC_ALIAS] = key
-        credential_set, _ = (
-            CertificationCredentialSet.no_workspace_objects.update_or_create(
-                organization=organization, name=name, defaults={"refs": refs}
-            )
+        stored, _ = CertificationCredentialSet.no_workspace_objects.update_or_create(
+            organization=organization, name=name, defaults={"refs": refs}
         )
-    return credential_set
+    return stored
 
 
 def credential_set_secret_refs(
@@ -92,17 +90,17 @@ def credential_set_secret_refs(
     """The set's references, keyed by runtime alias, in the hosted job's
     ``agent.secret_refs`` shape. Refused when the set or one of its values is
     missing, so a case fails before anything launches."""
-    credential_set = CertificationCredentialSet.no_workspace_objects.filter(
+    row = CertificationCredentialSet.no_workspace_objects.filter(
         organization=organization, name=name
     ).first()
-    if credential_set is None:
+    if row is None:
         raise HostedHarnessError(
             "credential_set_missing",
             f"certification credential set {name!r} does not exist in this organization",
             status_code=422,
         )
     refs = {}
-    for alias, key in sorted(credential_set.refs.items()):
+    for alias, key in sorted(row.refs.items()):
         secret = (
             HostedHarnessSecret.no_workspace_objects.filter(
                 organization=organization, name=key

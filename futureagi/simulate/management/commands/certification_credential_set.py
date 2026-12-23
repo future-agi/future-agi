@@ -57,9 +57,9 @@ class Command(BaseCommand):
             values[alias] = os.environ[alias]
 
         try:
-            credential_set = store_credential_set(organization, name, values)
+            stored = store_credential_set(organization, name, values)
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(
-            f"Stored credential set {name}: {', '.join(sorted(credential_set.refs))}"
+            f"Stored credential set {name}: {', '.join(sorted(stored.refs))}"
         )

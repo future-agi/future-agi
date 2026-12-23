@@ -40,6 +40,8 @@ class CertificationCampaignViewSet(viewsets.ViewSet):
     failed or canceled attempt admits ``attempt + 1``.
     """
 
+    # Internal allowlisted-org certification ops endpoint; excluded from public OpenAPI.
+    swagger_schema = None
     permission_classes = [IsAuthenticated]
 
     @viewer_denied("start a certification campaign")
