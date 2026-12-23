@@ -12,8 +12,39 @@ const CONTEXT_LINES = 2;
 
 const linesOf = (text) => text.split("\n");
 
+/**
+ * Only what lies between the lines both start with and both end with needs a
+ * comparison. So a log that has grown takes no time, however long it is.
+ */
 function compare(before, after) {
-  return diffArrays(linesOf(before), linesOf(after), { timeout: COMPARE_MS });
+  const old = linesOf(before);
+  const now = linesOf(after);
+  const most = Math.min(old.length, now.length);
+  let head = 0;
+  while (head < most && old[head] === now[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < most - head &&
+    old[old.length - 1 - tail] === now[now.length - 1 - tail]
+  )
+    tail += 1;
+  const removed = old.slice(head, old.length - tail);
+  const added = now.slice(head, now.length - tail);
+  const changes =
+    removed.length > 0 && added.length > 0
+      ? diffArrays(removed, added, { timeout: COMPARE_MS })
+      : [
+          { removed: true, value: removed },
+          { added: true, value: added },
+        ];
+  return (
+    changes &&
+    [
+      { value: old.slice(0, head) },
+      ...changes,
+      { value: old.slice(old.length - tail) },
+    ].filter((part) => part.value.length > 0)
+  );
 }
 
 /**
@@ -21,7 +52,7 @@ function compare(before, after) {
  * [start, end) of `before` with `lines`. Null when the two could not be
  * compared in time.
  */
-function edits(before, after) {
+export function edits(before, after) {
   const parts = compare(before, after);
   if (!parts) return null;
   const found = [];
@@ -41,7 +72,7 @@ function edits(before, after) {
       at += part.value.length;
       open.end = at;
     } else {
-      open.lines.push(...part.value);
+      open.lines = open.lines.concat(part.value);
     }
   });
   return found;
@@ -61,23 +92,28 @@ const collide = (a, b) =>
 /**
  * One text with both people's changes, or null when they changed the same
  * lines (or the texts are too different to compare). `base` is the text both
- * started from.
+ * started from; `others` is what the other one changed in it (`edits`).
  */
-export function mergeTexts(base, mine, theirs) {
-  const ours = edits(base, mine);
-  const others = edits(base, theirs);
+export function mergeTexts(base, mine, others) {
+  const ours = others && edits(base, mine);
   if (!ours || !others) return null;
   const extra = others.filter(
     (edit) => !ours.some((own) => sameEdit(own, edit)),
   );
   if (extra.some((edit) => ours.some((own) => collide(own, edit)))) return null;
   const lines = linesOf(base);
+  const pieces = [];
+  let at = 0;
   [...ours, ...extra]
-    .sort((a, b) => b.start - a.start || b.end - a.end)
-    .forEach((edit) =>
-      lines.splice(edit.start, edit.end - edit.start, ...edit.lines),
-    );
-  return lines.join("\n");
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+    .forEach((edit) => {
+      pieces.push(lines.slice(at, edit.start), edit.lines);
+      at = edit.end;
+    });
+  return pieces
+    .concat([lines.slice(at)])
+    .flat()
+    .join("\n");
 }
 
 /**
@@ -112,17 +148,18 @@ export function changedLines(before, after) {
 const CRLF = /\r\n/g;
 
 /**
- * A browser's text box turns every line end into \n. A file whose lines all
- * end in \r\n (made on Windows) is edited with \n and gets its own line ends
- * back when it is saved, so changing one word doesn't change every line.
+ * A browser's text box turns every line end into \n. A file whose lines end in
+ * \r\n (made on Windows) is edited with \n and gets its own line ends back when
+ * it is saved, so changing one word doesn't change every line. When a program
+ * has added some lines with \n, the line ends of most lines count.
  */
 export function usesCrlf(content) {
-  const ends = content.match(/\r?\n/g);
-  return Boolean(ends) && ends.every((end) => end === "\r\n");
+  const ends = content.match(/\r?\n/g) ?? [];
+  const windows = ends.filter((end) => end === "\r\n").length;
+  return windows * 2 > ends.length;
 }
 
-export const toEditorText = (content) =>
-  usesCrlf(content) ? content.replace(CRLF, "\n") : content;
+export const toEditorText = (content) => content.replace(CRLF, "\n");
 
 export const fromEditorText = (text, crlf) =>
   crlf ? text.replace(CRLF, "\n").replace(/\n/g, "\r\n") : text;

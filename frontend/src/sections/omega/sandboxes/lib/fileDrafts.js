@@ -11,9 +11,9 @@ import { useScope } from "../api/queries";
  * lose it, and signing out clears it with everything else. While any is left,
  * the browser asks before the window is closed or reloaded.
  *
- * One draft is { text, base, crlf }: what was typed, the content it was typed
- * over (null for a file that isn't there yet) and whether the file's lines end
- * in \r\n.
+ * One draft is { text, base, crlf, sent }: what was typed, the content it was
+ * typed over (null for a file that isn't there yet), whether the file's lines
+ * end in \r\n, and the text of a save that is on its way.
  */
 const ROOT = "omega-sandbox-drafts";
 const NONE = Object.freeze({});
@@ -69,7 +69,10 @@ export function useFileDrafts(sandboxId) {
     const set = (entries) =>
       queryClient.setQueryData(key, Object.fromEntries(entries));
     return {
-      read: (path) => all()[path] ?? null,
+      // A file may be named like something every object has ("constructor").
+      read: (path) => (Object.hasOwn(all(), path) ? all()[path] : null),
+      /** Whether a file of this name, or in this folder, has unsaved text. */
+      has: (path) => paths(all()).some((own) => isUnder(own, path)),
       keep(path, draft) {
         askBeforeClosing(queryClient);
         const others = Object.entries(all()).filter(([own]) => own !== path);

@@ -50,15 +50,15 @@ const sameFile = (a, b) =>
 /**
  * True when saving the draft over `now` (the file in the sandbox, or null when
  * there is none) loses nothing: it is still what the draft started from, it
- * already holds this very text, or the person saw this version and chose to
- * replace it.
+ * already holds this very text or the one this page sent last, or the person
+ * saw this version and chose to replace it.
  */
 function mayReplace(draft, now) {
   if ("replaces" in draft && sameFile(draft.replaces, now)) return true;
   if (now === null) return draft.base === null;
   if (!isText(now)) return false;
   const theirs = toEditorText(now.content);
-  return theirs === draft.base || theirs === draft.text;
+  return [draft.base, draft.text, draft.sent].includes(theirs);
 }
 
 /**
@@ -119,7 +119,9 @@ export default function FileViewer({
         setFound({ now, at: Date.now() });
         return { file: now, saved: false };
       }
-      const content = fromEditorText(sent.text, sent.crlf);
+      // The line ends are the file's own, also when they changed meanwhile.
+      const crlf = isText(now) ? usesCrlf(now.content) : sent.crlf;
+      const content = fromEditorText(sent.text, crlf);
       const written = await api.writeFile(sandboxId, path, content);
       return {
         file: { ...written, path, encoding: "utf8", content, truncated: false },
@@ -146,6 +148,8 @@ export default function FileViewer({
     if (save.isPending) return;
     setSaved(null);
     save.mutate(latest.current);
+    // Kept with the text: the file may be left and opened again meanwhile.
+    change({ ...latest.current, sent: latest.current.text });
   };
 
   // The newest thing known about the file in the sandbox: what Save found, or

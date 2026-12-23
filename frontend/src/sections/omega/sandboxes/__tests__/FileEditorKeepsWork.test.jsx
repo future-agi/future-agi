@@ -6,10 +6,16 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { diffArrays } from "diff";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import FilesTab from "../detail/FilesTab";
 import { fakeApi, renderSandboxes, sandboxView } from "./helpers";
+
+vi.mock("diff", async (original) => {
+  const actual = await original();
+  return { ...actual, diffArrays: vi.fn(actual.diffArrays) };
+});
 
 const notFound = () =>
   Object.assign(new Error("No such file."), {
@@ -120,6 +126,30 @@ async function edit(name, value) {
   type(value);
 }
 const save = () => fireEvent.click(screen.getByTestId("file-save"));
+/** The next write waits until the test lets it end. */
+function holdWrite({ api, files }) {
+  const held = {};
+  api.writeFile.mockImplementationOnce(
+    (_id, path, content) =>
+      new Promise((resolve) => {
+        held.finish = () =>
+          act(async () => {
+            files.set(path, content);
+            resolve({ path, bytes: content.length });
+          });
+      }),
+  );
+  return held;
+}
+async function rename(name, to) {
+  const actions = within((await row(name)).parentElement);
+  fireEvent.click(actions.getByTestId("file-actions"));
+  fireEvent.click(await screen.findByTestId("file-action-rename"));
+  fireEvent.change(await screen.findByTestId("file-name-input"), {
+    target: { value: to },
+  });
+  fireEvent.click(screen.getByTestId("file-name-submit"));
+}
 
 describe("text typed in the file editor", () => {
   it("is still there after another file was opened", async () => {
@@ -244,6 +274,78 @@ describe("text typed in the file editor", () => {
       expect(screen.getByTestId("file-viewer")).toHaveTextContent("final.md"),
     );
     expect(screen.getByTestId("file-editor")).toHaveValue("one\ntwo\n");
+  });
+
+  it("is not mixed up with another text when a file is renamed to its name", async () => {
+    const { api } = filesApi({ "a.txt": "a" });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await row("a.txt");
+    fireEvent.click(screen.getByTestId("new-file"));
+    fireEvent.change(screen.getByTestId("new-file-name"), {
+      target: { value: "final.txt" },
+    });
+    fireEvent.click(screen.getByTestId("new-file-create"));
+    await screen.findByTestId("file-editor");
+    type("typed in the new file");
+    await edit("a.txt", "typed in a");
+    await rename("a.txt", "final.txt");
+    expect(
+      await screen.findByText(
+        /There is text for final.txt here that is not saved yet/,
+      ),
+    ).toBeInTheDocument();
+    expect(api.movePath).not.toHaveBeenCalled();
+    expect(screen.getByTestId("file-editor")).toHaveValue("typed in a");
+  });
+
+  it("stays in the file that was opened while another one was being saved", async () => {
+    const made = filesApi({ "a.txt": "a", "b.txt": "b" });
+    show(<FilesTab sandbox={sandbox} />, { api: made.api });
+    const held = holdWrite(made);
+    await edit("a.txt", "typed in a");
+    save();
+    await waitFor(() => expect(made.api.writeFile).toHaveBeenCalled());
+    await edit("b.txt", "typed in b");
+    await held.finish();
+    expect(made.files.get("a.txt")).toBe("typed in a");
+    expect(screen.getByLabelText("Contents of b.txt")).toHaveValue(
+      "typed in b",
+    );
+    type("typed in b, and more");
+    save();
+    await waitFor(() =>
+      expect(made.files.get("b.txt")).toBe("typed in b, and more"),
+    );
+  });
+
+  it("doesn't take its own save for somebody else's change", async () => {
+    const made = filesApi({ "a.txt": "a", "b.txt": "b" });
+    show(<FilesTab sandbox={sandbox} />, { api: made.api });
+    const held = holdWrite(made);
+    await edit("a.txt", "typed in a");
+    save();
+    await waitFor(() => expect(made.api.writeFile).toHaveBeenCalled());
+    await openFile("b.txt");
+    await screen.findByTestId("file-content");
+    await openFile("a.txt");
+    await screen.findByTestId("file-editor");
+    type("typed in a, and more");
+    await held.finish();
+    await waitFor(() =>
+      expect(made.api.readFile.mock.calls.length).toBeGreaterThan(3),
+    );
+    expect(screen.queryByTestId("file-changed")).toBeNull();
+    save();
+    await waitFor(() =>
+      expect(made.files.get("a.txt")).toBe("typed in a, and more"),
+    );
+  });
+
+  it("opens a file with a name that every object has", async () => {
+    const { api } = filesApi({ constructor: "one\n" });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await openFile("constructor");
+    expect(await screen.findByTestId("file-content")).toHaveTextContent("one");
   });
 });
 
@@ -429,6 +531,39 @@ describe("saving a file that changed in the sandbox meanwhile", () => {
     await act(async () => answer());
     expect(screen.queryByTestId("file-editor")).toBeNull();
     expect(screen.getByTestId("file-content").textContent).toBe(MINE);
+  });
+
+  it("keeps the text in reach when the file has grown to very many lines", async () => {
+    const { api, change } = filesApi({ "ids.csv": "id" });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("ids.csv", "id, a note");
+    change("ids.csv", Array.from({ length: 200_000 }, (_, n) => n).join("\n"));
+    save();
+    expect(await screen.findByTestId("file-changed")).toBeInTheDocument();
+    expect(screen.getByTestId("file-editor")).toHaveValue("id, a note");
+  }, 30_000);
+
+  it("compares the two unchanged texts once, not at every letter", async () => {
+    await clash();
+    diffArrays.mockClear();
+    type(`${MINE}m`);
+    type(`${MINE}mo`);
+    expect(diffArrays).toHaveBeenCalledTimes(2);
+  });
+
+  it("can keep both changes in a Windows file that got a line from a program", async () => {
+    const { api, files, change } = filesApi({ "win.csv": "1,a\r\n2,b\r\n" });
+    show(<FilesTab sandbox={sandbox} />, { api });
+    await edit("win.csv", "1,A\n2,b\n");
+    change("win.csv", "1,a\r\n2,b\r\n3,c\n");
+    save();
+    const both = await screen.findByTestId("file-changed-both");
+    await waitFor(() => expect(both).toBeEnabled());
+    fireEvent.click(both);
+    save();
+    await waitFor(() =>
+      expect(files.get("win.csv")).toBe("1,A\r\n2,b\r\n3,c\r\n"),
+    );
   });
 
   it("keeps the line ends of a file made on Windows", async () => {

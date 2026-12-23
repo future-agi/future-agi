@@ -7,7 +7,12 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
 import { baseName } from "../lib/files";
-import { changedLines, mergeTexts, toEditorText } from "../lib/fileMerge";
+import {
+  changedLines,
+  edits,
+  mergeTexts,
+  toEditorText,
+} from "../lib/fileMerge";
 
 const monoFont =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
@@ -22,8 +27,20 @@ const COLORS = {
   gap: "text.disabled",
 };
 
+/** Comparing only helps to decide: when it fails, the typed text stays in reach. */
+function attempt(compare) {
+  try {
+    return compare();
+  } catch {
+    return null;
+  }
+}
+
 function ChangedLines({ before, after }) {
-  const rows = useMemo(() => changedLines(before, after), [before, after]);
+  const rows = useMemo(
+    () => attempt(() => changedLines(before, after)),
+    [before, after],
+  );
   if (!rows) return null;
   const shown = rows.slice(0, MAX_ROWS);
   return (
@@ -92,10 +109,17 @@ export default function FileChangedNotice({
     now && now.encoding === "utf8" && !now.truncated
       ? toEditorText(now.content)
       : null;
-  const merged = useMemo(
+  // These two stay the same while the person types on.
+  const others = useMemo(
     () =>
-      base === null || theirs === null ? null : mergeTexts(base, text, theirs),
-    [base, text, theirs],
+      base === null || theirs === null
+        ? null
+        : attempt(() => edits(base, theirs)),
+    [base, theirs],
+  );
+  const merged = useMemo(
+    () => attempt(() => mergeTexts(base, text, others)),
+    [base, text, others],
   );
   let title = `${name} changed in the sandbox while you were editing it`;
   let detail = "Your text is not saved yet, and nothing was overwritten.";

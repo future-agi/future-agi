@@ -1000,7 +1000,14 @@ export default function FilesTab({ sandbox }) {
             canDownload={canDownload}
             size={open.size}
             download={download}
-            onSaved={() => setOpen({ path: open.path, isNew: false })}
+            // Another file may have been opened while the save was on its way.
+            onSaved={() =>
+              setOpen((now) =>
+                now?.path === open.path
+                  ? { path: open.path, isNew: false }
+                  : now,
+              )
+            }
             onClose={() => setOpen(null)}
           />
         ) : (
