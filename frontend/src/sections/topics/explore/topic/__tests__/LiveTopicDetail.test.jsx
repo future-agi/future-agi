@@ -2729,6 +2729,34 @@ describe("live topic conversations", () => {
     ).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("says what of a long conversation it does not show, with the way to it", () => {
+    const shown = { role: "user", text: "Next", omitted_before: 0 };
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "resolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        turns: [
+          { ...shown, index: 0, turn: 1, text: "Hi" },
+          { ...shown, index: 1, turn: 2, steps_unlisted: true },
+          { ...shown, index: 2, turn: 2, role: "agent", steps_unlisted: true },
+          { ...shown, index: 3, turn: 9, omitted_before: 6 },
+        ],
+        links: { session_url: "/dashboard/observe/p1/s", trace_url: null },
+      },
+    });
+    mount({ example: "u1" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    expect(
+      within(drawer).getByText(/^Any tool calls in 1 turn of this/),
+    ).toBeVisible();
+    const gap = within(drawer).getByText(/^6 turns not shown\./);
+    expect(within(gap).getByRole("link")).toHaveAttribute(
+      "href",
+      "/dashboard/observe/p1/s",
+    );
+  });
+
   it("shows how many more ended badly under a transcript that broke", () => {
     h.detail.mockReturnValue({
       data: detail({

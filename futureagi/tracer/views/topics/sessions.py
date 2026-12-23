@@ -470,12 +470,15 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         unavailable = bool(text.get("content_unavailable"))
         turns: list[dict] = []
         if not missing:
+            broke_turn = fact.broke_turn if fact else None
             turns = transcript.parse_turns(
-                text["content"], unit=unit, broke_turn=fact.broke_turn if fact else None
+                text["content"], unit=unit, broke_turn=broke_turn
             )
-            # A person reads what was written, not the one-line, cut text the
-            # model reads.
-            turns = transcript.whole_messages(turns, text.get("said"))
+            # A person reads what was written, every turn of it, not the
+            # one-line, cut text the model reads.
+            turns = transcript.whole_messages(
+                turns, text.get("said"), broke_turn=broke_turn
+            )
         reading = _reading(fact) if fact and missing else None
         started_at = fact.started_at if fact else text.get("time")
         return self._gm.success_response(

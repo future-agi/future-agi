@@ -197,6 +197,73 @@ def test_a_long_conversation_is_sent_whole_as_far_as_the_drawer_takes(monkeypatc
     assert turns[2]["text"] == "c"
 
 
+def _long_session():
+    """Twelve turns of about 1,500 characters each, a tool call in every one:
+    ``(what the loaders give the model, what was written)``."""
+    from ee.agenthub.insights.units import _Turn, _turns_text
+
+    said = [
+        (f"Question {n}.\n" + "ask " * 150, f"Answer {n}.\n" + "say " * 150)
+        for n in range(1, 13)
+    ]
+    turns = [
+        _Turn(
+            f"[Turn {n}] User: {' '.join(user.split())}\n"
+            f'Tool search {{"q": {n}}} -> ok\n'
+            f"Assistant: {' '.join(agent.split())}"
+        )
+        for n, (user, agent) in enumerate(said, start=1)
+    ]
+    return _turns_text(turns, 9000), said
+
+
+def test_a_conversation_longer_than_a_reading_shows_every_turn():
+    content, said = _long_session()
+    read = transcript.parse_turns(content)
+    assert len({m["turn"] for m in read}) < 12
+    left_out = next(n for n in range(1, 13) if n not in {m["turn"] for m in read})
+
+    turns = transcript.whole_messages(read, said, broke_turn=left_out)
+
+    for role, side in (("user", 0), ("agent", 1)):
+        texts = [m["text"] for m in turns if m["role"] == role]
+        assert texts == [pair[side].strip() for pair in said]
+    assert [m["index"] for m in turns] == list(range(len(turns)))
+    assert not any(m["omitted_before"] for m in turns)
+    # The turns put back say their tool calls are not listed; the rest hold them.
+    listed = {m["turn"] for m in turns if m["role"] == "tool"}
+    unlisted = {m["turn"] for m in turns if m["steps_unlisted"]}
+    assert left_out in unlisted
+    assert listed | unlisted == set(range(1, 13)) and not listed & unlisted
+    assert [m["turn"] for m in turns if m["broke"]] == [left_out]
+
+
+def test_turns_past_what_the_drawer_takes_are_counted(monkeypatch):
+    content, said = _long_session()
+    read = {m["turn"] for m in transcript.parse_turns(content)}
+    monkeypatch.setattr(transcript, "WHOLE_TURNS", 1)
+
+    turns = transcript.whole_messages(transcript.parse_turns(content), said)
+
+    shown = {m["turn"] for m in turns}
+    assert shown > read and len(shown) == len(read) + 1
+    assert sum(m["omitted_before"] for m in turns) == 12 - len(shown)
+
+
+def test_steps_left_out_of_a_turn_are_not_turns():
+    text = "\n".join(
+        [
+            "[Turn 1] User: hi",
+            "Tool search {} -> ok",
+            "[… 7 steps omitted …]",
+            "Assistant: Done.",
+        ]
+    )
+    turns = transcript.parse_turns(text)
+    assert [m["omitted_before"] for m in turns] == [0, 0, 0]
+    assert [m["steps_unlisted"] for m in turns] == [False, False, True]
+
+
 def test_timeline_statuses():
     turns = transcript.parse_turns(SESSION_TEXT, unit="sessions", broke_turn=2)
 
