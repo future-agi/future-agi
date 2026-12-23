@@ -374,11 +374,12 @@ def tag_traces(project, trace_ids, *, add, remove, on_done=None) -> TagTracesRes
     """Add and remove tags on ``project``'s live traces among ``trace_ids``.
 
     ``trace_ids`` are distinct canonical UUID strings. A trace with a Postgres
-    row in the project is edited there, as the Observe UI's tag edit does; a
-    deleted one is not found and never looked up in ClickHouse. Any other id
-    is looked up in ClickHouse, scoped to this project only (see
-    ``_tag_collector_traces``). An id found in neither is in none of the
-    result's lists. Each list keeps the order of ``trace_ids``.
+    row in the project is edited there, and copied to ClickHouse ``traces`` once
+    committed, as the Observe UI's tag edit does; a deleted one is not found
+    and never looked up in ClickHouse. Any other id is looked up in ClickHouse,
+    scoped to this project only (see ``_tag_collector_traces``). An id found in
+    neither is in none of the result's lists. Each list keeps the order of
+    ``trace_ids``.
 
     ``on_done(result)`` runs once with what was done, also when a later step
     raises, so Postgres changes that committed are always reported (audited).
@@ -411,6 +412,9 @@ def tag_traces(project, trace_ids, *, add, remove, on_done=None) -> TagTracesRes
                 postgres[trace_id] = "updated"
         # Recorded only once committed.
         outcome.update(postgres)
+        trace_writer.mirror_traces_on_commit(
+            trace_id for trace_id, state in postgres.items() if state == "updated"
+        )
         _tag_collector_traces(
             str(project.id),
             [trace_id for trace_id in trace_ids if trace_id not in outcome],
