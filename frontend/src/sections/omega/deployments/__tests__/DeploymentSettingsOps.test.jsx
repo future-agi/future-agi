@@ -1,0 +1,312 @@
+import React from "react";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
+import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
+import { session, workspace } from "./session-mock";
+
+const auth = vi.hoisted(() => ({ role: "Admin" }));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => auth,
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => workspace,
+}));
+vi.mock("src/sections/omega/shared", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOmegaSession: () => session,
+}));
+
+function opsFakeApi(overrides = {}) {
+  const detail = detailView({ metadataVersion: 4, liveRevision: 2 });
+  return fakeApi({
+    listSizes: vi.fn(async () => [
+      { id: "small", cpus: "0.5", memoryMiB: 512, available: true },
+      { id: "medium", cpus: "1", memoryMiB: 2048, available: true },
+    ]),
+    changeSize: vi.fn(async () => detail),
+    listVolumes: vi.fn(async () => [
+      {
+        id: "vol-0123456789abcdef",
+        mountPath: "/data",
+        sizeBytes: 10 * 1024 ** 3,
+        usedBytes: 2 * 1024 ** 3,
+        state: "ready",
+        createdAt: "2026-12-20T00:00:00Z",
+      },
+    ]),
+    attachVolume: vi.fn(async () => ({ id: "vol-abcdef0123456789" })),
+    growVolume: vi.fn(async () => ({ id: "vol-0123456789abcdef" })),
+    updateRunLimits: vi.fn(async () => ({ runLimits: { perReplica: 10, queueDepth: 50 } })),
+    updateLogRetention: vi.fn(async () => ({ logRetentionDays: 30 })),
+    getModelSpendLimit: vi.fn(async () => ({
+      monthlyLimitMicros: 100_000_000,
+      spentThisMonthMicros: 25_000_000,
+      state: "ok",
+    })),
+    setModelSpendLimit: vi.fn(async (_id, { monthlyLimitMicros }) => ({
+      monthlyLimitMicros,
+      spentThisMonthMicros: 25_000_000,
+      state: monthlyLimitMicros ? "ok" : "none",
+    })),
+    updatePreDeploy: vi.fn(async () => detail),
+    clearBuildCache: vi.fn(async () => ({
+      cleared: true,
+      replayed: false,
+      dependencyImages: 2,
+      fetchCacheEntries: 5,
+    })),
+    updatePrivateRegistry: vi.fn(async () => detail),
+    runCommand: vi.fn(async () => ({ raw: "v20.11.0\n", status: 200 })),
+    listScalingEvents: vi.fn(async () => [
+      {
+        at: "2026-12-23T10:00:00Z",
+        kind: "start",
+        index: 1,
+        outcome: "applied",
+        reason: { trigger: "load_high", inFlightPerReplica: 8, target: 2, min: 1, max: 5, clamped: null },
+      },
+    ]),
+    updateHealthCheck: vi.fn(async () => ({ healthCheck: { path: "/ready", intervalSeconds: 10, timeoutSeconds: 5 } })),
+    updateAutoRollback: vi.fn(async () => detail),
+    updateVerifiedImages: vi.fn(async () => detail),
+    updateVulnerabilityPolicy: vi.fn(async () => detail),
+    createVulnerabilityWaiver: vi.fn(async () => detail),
+    deleteVulnerabilityWaiver: vi.fn(async () => detail),
+    listAlerts: vi.fn(async () => [
+      { id: "al-1", metric: "error_rate", threshold: 0.05, windowMinutes: 5, minCalls: 20, state: "ok" },
+    ]),
+    listAlertNotificationTargets: vi.fn(async () => [
+      { id: "sub-1", name: "PagerDuty", channel: "webhook" },
+    ]),
+    createAlert: vi.fn(async () => ({ id: "al-2" })),
+    deleteAlert: vi.fn(async () => ({ deleted: "al-1" })),
+    listCronJobs: vi.fn(async () => [
+      {
+        id: "cron-1",
+        schedule: "0 * * * *",
+        method: "POST",
+        path: "/tick",
+        timeoutMs: 30000,
+        enabled: true,
+        lastStatus: "ok",
+      },
+    ]),
+    createCronJob: vi.fn(async () => ({ id: "cron-2" })),
+    updateCronJob: vi.fn(async () => ({ id: "cron-1", enabled: false })),
+    deleteCronJob: vi.fn(async () => ({ deleted: "cron-1" })),
+    runCronJob: vi.fn(async () => ({ accepted: true })),
+    listCronRuns: vi.fn(async () => [
+      {
+        id: "run-1",
+        jobId: "cron-1",
+        trigger: "manual",
+        status: "ok",
+        startedAt: "2026-12-23T12:00:00Z",
+        durationMs: 142,
+        httpStatus: 200,
+      },
+    ]),
+    listDeployHooks: vi.fn(async () => [
+      { id: "abcdefghijklmnop", name: "release-hook", createdAt: "2026-12-20T00:00:00Z", lastTriggeredAt: null },
+    ]),
+    createDeployHook: vi.fn(async () => ({
+      id: "qrstuvwxyz234567",
+      name: "nightly",
+      createdAt: "2026-12-23T00:00:00Z",
+      url: "https://api.example.com/hooks/nightly",
+      token: "hook-tok-123",
+    })),
+    rotateDeployHook: vi.fn(async () => ({
+      id: "abcdefghijklmnop",
+      name: "release-hook",
+      url: "https://api.example.com/hooks/release",
+      token: "hook-tok-rotated",
+    })),
+    revokeDeployHook: vi.fn(async () => ({})),
+    updateRevisionEnv: vi.fn(async () => detail),
+    listRunNotices: vi.fn(async () => ({
+      notices: [{ at: "2026-12-23T11:00:00Z", event: "run.completed", outcome: "forwarded", status: 200 }],
+      nextCursor: null,
+    })),
+    listNotifications: vi.fn(async () => ({
+      rules: [{ id: "notif-1", kind: "slack", events: ["failed"] }],
+      targetKinds: { slack: { channels: [{ id: "C123", name: "deploys" }] } },
+    })),
+    createNotification: vi.fn(async () => ({ id: "notif-2" })),
+    deleteNotification: vi.fn(async () => ({ deleted: "notif-1" })),
+    getActivityEvents: vi.fn(async () => ({
+      events: [{ id: "ev-1", at: "2026-12-23T09:00:00Z", action: "deployment.updated", actorDisplayName: "Alice", revision: 2 }],
+      verified: true,
+    })),
+    getUsage: vi.fn(async () => ({
+      runs: { total: 42, succeeded: 40, failed: 2 },
+      reported: { totalTokens: 12000 },
+      modelSpend: { state: "ok", spentMicros: 3_500_000 },
+    })),
+    getMetrics: vi.fn(async () => ({ minutes: [{ at: 1, calls: 5 }] })),
+    rebuildRevision: vi.fn(async () => detail),
+    getRevisionSbom: vi.fn(async () => ({ bomFormat: "CycloneDX" })),
+    ...overrides,
+  });
+}
+
+beforeEach(() => {
+  auth.role = "Admin";
+  Object.assign(session, { state: "ready", code: null, message: null });
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("Deployment settings ops sections (Resources, Health & Alerts, Automation & Hooks, Activity & Usage)", () => {
+  it("configures resources: volumes, run limits, log retention, model spend limit, build cache, and exec", async () => {
+    const dep = detailView({ metadataVersion: 4, size: "small" });
+    const api = opsFakeApi();
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings?section=resources`,
+    });
+
+    expect(await screen.findByTestId("volume-row-vol-0123456789abcdef")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("run-limits-toggle"));
+    await userEvent.click(screen.getByTestId("run-limits-save"));
+    await waitFor(() => expect(api.updateRunLimits).toHaveBeenCalledTimes(1));
+
+    await userEvent.click(screen.getByTestId("log-retention-save"));
+    await waitFor(() => expect(api.updateLogRetention).toHaveBeenCalledTimes(1));
+
+    const capInput = screen.getByTestId("model-spend-limit-input");
+    await userEvent.clear(capInput);
+    await userEvent.type(capInput, "250");
+    await userEvent.click(screen.getByTestId("model-spend-limit-save"));
+    await waitFor(() =>
+      expect(api.setModelSpendLimit).toHaveBeenCalledWith(ID, {
+        monthlyLimitMicros: 250_000_000,
+      }),
+    );
+
+    await userEvent.click(screen.getByTestId("build-cache-clear-btn"));
+    await waitFor(() => expect(api.clearBuildCache).toHaveBeenCalledTimes(1));
+
+    await userEvent.type(screen.getByTestId("exec-cmd-input"), "node -v");
+    await userEvent.click(screen.getByTestId("exec-run-btn"));
+    expect(await screen.findByTestId("exec-output")).toHaveTextContent("v20.11.0");
+  });
+
+  it("configures health checks, auto-rollback, verified images, vulnerability gate, and alerts", async () => {
+    const dep = detailView({ metadataVersion: 4 });
+    const api = opsFakeApi();
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings?section=health`,
+    });
+
+    expect(await screen.findByTestId("alert-row-al-1")).toBeInTheDocument();
+
+    // Negative health path validation
+    const pathInput = screen.getByTestId("health-check-path");
+    await userEvent.clear(pathInput);
+    await userEvent.type(pathInput, "invalid-path");
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    expect(await screen.findByTestId("health-check-error")).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+
+    // Valid health path
+    await userEvent.clear(pathInput);
+    await userEvent.type(pathInput, "/ready");
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    await waitFor(() => expect(api.updateHealthCheck).toHaveBeenCalledTimes(1));
+
+    // Auto-rollback
+    await userEvent.click(screen.getByTestId("auto-rollback-toggle"));
+    await userEvent.click(screen.getByTestId("auto-rollback-save"));
+    await waitFor(() => expect(api.updateAutoRollback).toHaveBeenCalledTimes(1));
+
+    // Verified images rejects non-PEM key
+    await userEvent.type(screen.getByTestId("verified-images-pem"), "not-a-pem");
+    await userEvent.click(screen.getByTestId("verified-images-save"));
+    expect(await screen.findByTestId("supply-chain-error")).toBeInTheDocument();
+    expect(api.updateVerifiedImages).not.toHaveBeenCalled();
+
+    // Create and delete alert
+    await userEvent.click(screen.getByTestId("alert-create-btn"));
+    await waitFor(() => expect(api.createAlert).toHaveBeenCalledTimes(1));
+
+    await userEvent.click(screen.getByTestId("alert-delete-al-1"));
+    await waitFor(() => expect(api.deleteAlert).toHaveBeenCalledWith(ID, "al-1"));
+  });
+
+  it("manages cron jobs (create, run now, history), deploy hooks, run webhooks, and notifications", async () => {
+    const dep = detailView({ liveRevision: 2 });
+    const api = opsFakeApi();
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings?section=automation`,
+    });
+
+    expect(await screen.findByTestId("cron-row-cron-1")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("cron-run-now-cron-1"));
+    await waitFor(() => expect(api.runCronJob).toHaveBeenCalledWith(ID, "cron-1"));
+
+    await userEvent.click(screen.getByTestId("cron-runs-btn-cron-1"));
+    expect(
+      await screen.findByText(/manual · ok \(HTTP 200\) · 142ms/),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("cron-create-btn"));
+    await waitFor(() => expect(api.createCronJob).toHaveBeenCalledTimes(1));
+
+    // Deploy hooks
+    await userEvent.type(screen.getByTestId("deploy-hook-name-input"), "nightly");
+    await userEvent.click(screen.getByTestId("deploy-hook-create-btn"));
+    expect(await screen.findByTestId("deploy-hook-token-reveal")).toHaveTextContent(
+      "hook-tok-123",
+    );
+
+    // Run webhooks validation: requires signing secret when origins are set
+    await userEvent.type(
+      screen.getByTestId("run-webhooks-origins-input"),
+      "https://hooks.example.com",
+    );
+    await userEvent.click(screen.getByTestId("run-webhooks-save"));
+    expect(await screen.findByTestId("run-webhooks-error")).toBeInTheDocument();
+    expect(api.updateRevisionEnv).not.toHaveBeenCalled();
+
+    await userEvent.type(
+      screen.getByTestId("run-webhooks-secret-input"),
+      "WEBHOOK_SECRET",
+    );
+    await userEvent.click(screen.getByTestId("run-webhooks-save"));
+    await waitFor(() => expect(api.updateRevisionEnv).toHaveBeenCalledTimes(1));
+
+    // Notifications
+    expect(await screen.findByTestId("notification-row-notif-1")).toBeInTheDocument();
+    await userEvent.type(screen.getByTestId("notification-target-input"), "sub-99");
+    await userEvent.click(screen.getByTestId("notification-create-btn"));
+    await waitFor(() => expect(api.createNotification).toHaveBeenCalledTimes(1));
+  });
+
+  it("loads activity events, usage summary, and triggers revision rebuild", async () => {
+    const dep = detailView({ liveRevision: 2 });
+    const api = opsFakeApi();
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
+      api,
+      route: `/dashboard/deployments/${ID}/settings?section=activity`,
+    });
+
+    expect(await screen.findByText("deployment.updated")).toBeInTheDocument();
+    expect(screen.getByText("Runs: 42")).toBeInTheDocument();
+    expect(screen.getByText("Model spend: $3.50")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("revision-rebuild-btn"));
+    await waitFor(() => expect(api.rebuildRevision).toHaveBeenCalledTimes(1));
+  });
+});
