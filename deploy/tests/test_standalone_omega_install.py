@@ -117,6 +117,7 @@ class WithOmegaTests(unittest.TestCase):
         images: tuple[str, ...] = (),
         registry: str = "",
         old: str = "",
+        shell: dict[str, str] | None = None,
     ):
         self.calls_file.write_text("")
         env = {
@@ -131,6 +132,7 @@ class WithOmegaTests(unittest.TestCase):
             FAKE_REGISTRY=registry,
             FAKE_OLD_RELEASES=old,
             FAKE_DOCKER_CALLS=str(self.calls_file),
+            **(shell or {}),
         )
         result = subprocess.run(
             ["/bin/bash", *command],
@@ -214,6 +216,7 @@ class WithOmegaTests(unittest.TestCase):
             ("OMEGA_REMOTE_BASE_URL=http://192.0.2.10:8787", "add 192.0.2.10 to"),
             ("OMEGA_ALLOWED_ORIGINS=http://localhost:3100,https://ai.example.com", ""),
             ("OMEGA_REMOTE_BASE_URL=https://omega.example.com:8443", ""),
+            ("OMEGA_ALLOWED_ORIGINS=http://[::1]:3000", ""),
             (
                 f"OMEGA_ALLOWED_ORIGINS={lan}\nOMEGA_GATEWAY_LOCAL_HOSTS=a, 192.0.2.10",
                 "",
@@ -282,6 +285,33 @@ class WithOmegaTests(unittest.TestCase):
                 self.assertIn(["pull", "--quiet", image], self.docker_calls())
                 self.assertIn(f"{image} has no sign-in for Omega", self.output)
                 self.assertFalse(self.env_file.exists())
+
+    def test_a_key_file_may_be_named_as_compose_reads_it(self) -> None:
+        (self.checkout / "secrets.json").write_text("{}")
+        for value, said in (
+            ("./secrets.json", ""),
+            ("../future-agi/secrets.json", ""),
+            (str(self.checkout / "secrets.json"), ""),
+            # Quoted, with a note behind it.
+            ('"./secrets.json" # mine', ""),
+            ("./not-there.json", "names a file that is missing"),
+            # Compose takes this one for the name of a volume.
+            ("secrets.json", "has to be an absolute path"),
+        ):
+            with self.subTest(value=value):
+                self.env_file.write_text(f"OMEGA_HOST_EVENTS_SECRETS_FILE={value}\n")
+                result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+                self.assertEqual(result.returncode != 0, bool(said), self.output)
+                self.assertIn(said, self.output)
+
+    def test_force_goes_on_and_does_not_say_that_nothing_changed(self) -> None:
+        self.env_file.write_text("OMEGA_ASSERTION_ISSUER=http://localhost/omega\n")
+        result = self.install("--no-up", "--force", images=(EE_IMAGE, CONSOLE_IMAGE))
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertIn("OMEGA_ASSERTION_ISSUER has to start with https", self.output)
+        self.assertIn("because of --force", self.output)
+        self.assertNotIn("Nothing was changed", self.output)
+        self.assertIn(STANDALONE_OVERLAY, self.settings()["COMPOSE_FILE"])
 
     def test_half_a_key_pair_is_refused(self) -> None:
         key = self.checkout / "own.json"
@@ -415,6 +445,42 @@ class WithOmegaTests(unittest.TestCase):
             f"COMPOSE_FILE={recorded}:docker-compose.override.yml", self.output
         )
 
+    def test_an_override_file_left_out_before_stays_out(self) -> None:
+        # The other stack gets a new setting; the choice stays the customer's.
+        (self.checkout / "docker-compose.override.yml").write_text("services: {}\n")
+        self.env_file.write_text("COMPOSE_FILE=docker-compose.yml\n")
+        result = self.install(
+            "--no-up", "--distributed", images=(EE_IMAGE, CONSOLE_IMAGE)
+        )
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertEqual(
+            self.settings()["COMPOSE_FILE"],
+            f"docker-compose.distributed.yml:{DISTRIBUTED_OVERLAY}",
+        )
+        self.assertIn("docker-compose.override.yml is NOT used", self.output)
+
+    def test_an_override_file_that_is_used_is_not_called_unused(self) -> None:
+        (self.checkout / "docker-compose.override.yml").write_text("services: {}\n")
+        files = f"docker-compose.yml:{STANDALONE_OVERLAY}"
+        for name in (
+            "docker-compose.override.yml",
+            "./docker-compose.override.yml",
+            f"{self.checkout}/docker-compose.override.yml",
+        ):
+            for where in (".env", "shell"):
+                with self.subTest(name=name, where=where):
+                    setting = f"{files}:{name}"
+                    self.env_file.write_text(
+                        f"COMPOSE_FILE={setting if where == '.env' else files}\n"
+                    )
+                    result = self.install(
+                        "--no-up",
+                        images=(EE_IMAGE, CONSOLE_IMAGE),
+                        shell={"COMPOSE_FILE": setting} if where == "shell" else {},
+                    )
+                    self.assertEqual(result.returncode, 0, self.output)
+                    self.assertNotIn("is NOT used", self.output)
+
 
 HEALTHY = "id|running|0|0|healthy|now"
 DONE = "id|exited|0|0|none|now"
@@ -430,15 +496,22 @@ BOLD="" DIM="" YELLOW="" RESET="" WITH_OMEGA=1 NO_UP=0
 step() { echo "STEP $*"; }; ok() { echo "OK $*"; }; warn() { echo "WARN $*"; }; say() { echo "$*"; }
 install_retry_command() { printf './bin/install --with-omega'; }
 sleep() { :; }
-compose() { printf '%s\\n' "$READYZ"; }
+compose() {
+  if [[ "$1" == logs ]]; then printf '%s\\n' "$LOG"; else printf '%s\\n' "$READYZ"; fi
+}
 DC=compose
 compose_service_snapshot() {
   case "$1" in
     omega-keys-init) printf '%s' "$KEYS" ;;
     omega-ee) printf '%s' "$SERVER" ;;
     omega-gateway) printf '%s' "$GATEWAY" ;;
+    *) printf '%s' "$APP" ;;
   esac
 }
+if [[ -n "${AFTER_UP:-}" ]]; then
+  if omega_is_all_that_failed 1; then echo GOES-ON; else echo STOPS; fi
+  exit 0
+fi
 omega_wait_ready 1
 omega_summary http://localhost:3000
 echo "STATE $OMEGA_STATE"
@@ -459,6 +532,8 @@ class OmegaReadinessTests(unittest.TestCase):
                     "SERVER": HEALTHY,
                     "GATEWAY": HEALTHY,
                     "READYZ": '{"ready":true}',
+                    "APP": HEALTHY,
+                    "LOG": "",
                     **states,
                 },
                 capture_output=True,
@@ -487,6 +562,37 @@ class OmegaReadinessTests(unittest.TestCase):
         output = self.wait(KEYS="id|exited|1|0|none|now")
         self.assertIn("STATE down", output)
         self.assertIn("omega-keys-init did not finish", output)
+
+    def test_the_reason_a_service_gave_is_shown(self) -> None:
+        refusal = (
+            "The file in OMEGA_HOST_EVENTS_SECRETS_FILE has no key named omega-1."
+        )
+        output = self.wait(KEYS="id|exited|1|0|none|now", LOG=refusal)
+        self.assertIn(f"exit code 1). It says: {refusal}", output)
+        # The line that says what is wrong, not the end of a stack trace.
+        trace = (
+            "starting\n\x1b[31mError: OMEGA_X_FILE is required\x1b[0m\n"
+            "    at load (file:///app/main.js:1:2)\n  code: 'E_X'\n}\n\nNode.js v24.1.0"
+        )
+        output = self.wait(SERVER="id|restarting|78|4|unhealthy|now", LOG=trace)
+        self.assertIn("It says: Error: OMEGA_X_FILE is required\n", output)
+        # Nothing to say: no half sentence.
+        output = self.wait(SERVER="id|restarting|78|4|unhealthy|now")
+        self.assertNotIn("It says", output)
+
+    def test_a_failed_start_goes_on_only_when_future_agi_runs(self) -> None:
+        # Distributed waits for every service in one `up`, Omega's included.
+        refused = "id|exited|1|0|none|now"
+        for states, said in (
+            ({"KEYS": refused}, "GOES-ON"),
+            ({"SERVER": "id|restarting|78|4|unhealthy|now"}, "GOES-ON"),
+            ({"KEYS": refused, "APP": "id|created|0|0|none|never"}, "STOPS"),
+            ({"KEYS": refused, "APP": "id|running|0|0|unhealthy|now"}, "STOPS"),
+            # Omega runs, so something else failed.
+            ({}, "STOPS"),
+        ):
+            with self.subTest(states=states):
+                self.assertEqual(self.wait(AFTER_UP="1", **states).split()[-1], said)
 
     def test_what_the_gateway_cannot_reach_is_shown(self) -> None:
         answer = '{"ready":false,"checks":{"exchange":"fail"}}'

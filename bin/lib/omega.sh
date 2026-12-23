@@ -18,6 +18,8 @@ OMEGA_NEW_SETTINGS=()
 # After omega_wait_ready: ready, or down with the reason in OMEGA_PROBLEM.
 OMEGA_STATE=""
 OMEGA_PROBLEM=""
+# The service whose log says why, when one of them stops.
+OMEGA_SERVICE=""
 
 omega_lacks() { OMEGA_MISSING+=("$1"); }
 
@@ -136,11 +138,19 @@ omega_check_app() {
 # installer makes that file.
 omega_check_file() { # VAR
   local file
-  file=$(compose_env_value "$1" "")
-  if [[ -z "$file" ]]; then return 0; fi
-  if [[ "$file" != /* ]]; then
-    omega_lacks "$1 has to be an absolute path, and is $file"
-  elif [[ -d "$file" ]]; then
+  if ! compose_env_interpolated "$1"; then
+    warn "  $1 is made of another variable, so the installer cannot check the file it names"
+    return 0
+  fi
+  file=$_ENV_RESOLVED
+  case "$file" in
+    "") return 0 ;;
+    /*|./*|../*) ;;
+    "~/"*) file="$HOME/${file#"~/"}" ;;
+    # Compose reads such a name as one of its volumes.
+    *) omega_lacks "$1 has to be an absolute path, or one that starts with ./, and is $file"; return 0 ;;
+  esac
+  if [[ -d "$file" ]]; then
     omega_lacks "$1 names a folder: $file. Docker makes an empty one when a file it mounts is missing: remove it, then put the file there"
   elif [[ ! -s "$file" ]]; then
     omega_lacks "$1 names a file that is missing, empty or not visible to you: $file"
@@ -153,6 +163,7 @@ omega_check_address() { # VAR
   local address host listed
   listed=",localhost,127.0.0.1,host.docker.internal,omega-ee,$(compose_env_value OMEGA_GATEWAY_LOCAL_HOSTS ""),"
   for address in $(compose_env_value "$1" "" | tr ',' ' '); do
+    if [[ "$address" == http://\[::1\]* ]]; then continue; fi
     host=${address#*://}
     host=${host%%[/:]*}
     if [[ "$address" != http://?* && "$address" != https://?* ]]; then
@@ -227,6 +238,10 @@ omega_check() {
   warn "Omega cannot be added yet. What is missing:"
   for item in "${OMEGA_MISSING[@]}"; do say "    • $item"; done
   say "  Where each one comes from: $OMEGA_GUIDE."
+  if (( FORCE == 1 )); then
+    warn "Going on without the ${#OMEGA_MISSING[@]} item(s) above, because of --force. Omega may not start."
+    return 0
+  fi
   preflight_fail "Nothing was changed: .env is as it was, and Future AGI runs as before. Put the ${#OMEGA_MISSING[@]} item(s) above in place, then re-run $(install_retry_command)"
 }
 
@@ -261,11 +276,24 @@ omega_record_settings() {
   fi
 }
 
+# The reason SERVICE gave last: the last line of its log that says what is
+# wrong, else the last line that is not a part of a stack trace.
+omega_last_reason() { # SERVICE
+  $DC logs --no-color --no-log-prefix --tail 60 "$1" 2>/dev/null </dev/null \
+    | awk '
+        { gsub(/\033\[[0-9;]*[A-Za-z]/, ""); gsub(/[[:cntrl:]]/, " "); sub(/^ +/, "") }
+        /^$/ || /^at / || /^[{}^]+,?$/ || /^Node\.js v/ || /^(path|code|errno|syscall): / { next }
+        { last = $0 }
+        /rror: |[Rr]efus|[Rr]equired| has to | has no | does not / { reason = $0 }
+        END { print substr(reason != "" ? reason : last, 1, 400) }' || true
+}
+
 # One look at Omega's containers. Sets OMEGA_STATE to ready, waiting or down.
 omega_look() {
   local service status code restarts health answer
   local -a wanted=(omega-keys-init)
   OMEGA_STATE=waiting
+  OMEGA_SERVICE=""
   if omega_profile_is_on omega-ee; then wanted+=(omega-ee); fi
   wanted+=(omega-gateway)
   for service in "${wanted[@]}"; do
@@ -273,7 +301,10 @@ omega_look() {
     if [[ "$service" == omega-keys-init ]]; then
       if [[ "$status" == exited && "$code" == 0 ]]; then continue; fi
       OMEGA_PROBLEM="omega-keys-init did not finish (it is $status, exit code $code)"
-      if [[ "$status" == exited ]]; then OMEGA_STATE=down; fi
+      if [[ "$status" == exited ]]; then
+        OMEGA_STATE=down
+        OMEGA_SERVICE=$service
+      fi
       return 0
     fi
     if [[ "$status" == running && "$health" == healthy ]]; then continue; fi
@@ -284,6 +315,7 @@ omega_look() {
       # Docker says 0 while the container is up between two stops.
       if [[ "$code" != 0 ]]; then OMEGA_PROBLEM+=", exit code $code"; fi
       OMEGA_PROBLEM+=")"
+      OMEGA_SERVICE=$service
       if (( restarts >= 3 )); then OMEGA_STATE=down; fi
     fi
     return 0
@@ -303,10 +335,28 @@ omega_look() {
   fi
 }
 
+# Whether Future AGI itself runs after a Distributed `up` that failed: Compose
+# waits there for every service, Omega's included. Gives it SECONDS.
+omega_is_all_that_failed() { # SECONDS
+  local deadline service status health
+  if ! omega_is_selected; then return 1; fi
+  deadline=$(( $(date +%s) + $1 ))
+  for service in backend worker frontend; do
+    while :; do
+      IFS='|' read -r _ status _ _ health _ <<<"$(compose_service_snapshot "$service")"
+      if [[ "$status" == running && ( "$health" == healthy || "$health" == none ) ]]; then break; fi
+      if [[ "$status" != running || "$health" == unhealthy ]] || (( $(date +%s) >= deadline )); then return 1; fi
+      sleep 5
+    done
+  done
+  omega_look
+  [[ "$OMEGA_STATE" != ready ]]
+}
+
 # Future AGI is up; now the same for Omega. Never stops the install: the
 # summary says what is wrong and the installer then exits 1.
 omega_wait_ready() { # TIMEOUT_SECONDS
-  local deadline
+  local deadline reason=""
   step "Waiting for Omega to become ready"
   deadline=$(( $(date +%s) + $1 ))
   while :; do
@@ -319,6 +369,8 @@ omega_wait_ready() { # TIMEOUT_SECONDS
     sleep 5
   done
   OMEGA_STATE=down
+  if [[ -n "$OMEGA_SERVICE" ]]; then reason=$(omega_last_reason "$OMEGA_SERVICE"); fi
+  if [[ -n "$reason" ]]; then OMEGA_PROBLEM+=". It says: $reason"; fi
   warn "Omega is not running: $OMEGA_PROBLEM"
 }
 

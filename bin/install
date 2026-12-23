@@ -918,14 +918,23 @@ if (( WITH_OMEGA == 1 )); then
 fi
 if omega_is_selected; then omega_prepare_keys; fi
 
+# Whether a COMPOSE_FILE setting lists the override file, however it writes it.
+lists_override_file() { # SETTING
+  local entry IFS=':'
+  for entry in $1; do
+    if [[ "$entry" -ef docker-compose.override.yml ]]; then return 0; fi
+  done
+  return 1
+}
+
 # With COMPOSE_FILE set, Compose no longer loads docker-compose.override.yml by
-# itself. The setting this run writes takes an override file along, last, as
-# Compose would load it. A setting already in .env, or one with files of your
-# own, stays as it is, and the run says that the override file is not used.
+# itself. The first setting this installer writes takes an override file along,
+# last, as Compose loaded it until then. Where .env already had a setting
+# without that file, it stays out, and the run says that it is not used.
 final_compose_setting="${new_compose_setting:-$compose_file_setting}"
-if [[ -n "$final_compose_setting" && -f docker-compose.override.yml \
-      && ":$final_compose_setting:" != *:docker-compose.override.yml:* ]]; then
-  if [[ -n "$new_compose_setting" ]] && compose_setting_is_ours "$new_compose_setting"; then
+if [[ -n "$final_compose_setting" && -f docker-compose.override.yml ]] \
+   && ! lists_override_file "$final_compose_setting" && ! lists_override_file "${COMPOSE_FILE:-}"; then
+  if [[ -z "$compose_file_setting" ]] && compose_setting_is_ours "$new_compose_setting"; then
     new_compose_setting+=":docker-compose.override.yml"
     if (( DISTRIBUTED == 1 )); then distributed_setting="$new_compose_setting"; fi
     ok "docker-compose.override.yml goes into COMPOSE_FILE too"
@@ -1509,6 +1518,7 @@ fi
 
 # ---------------- bring up ----------------
 step "Starting the stack"
+start_failed=""
 
 if (( DISTRIBUTED == 1 )); then
   # How long the schema migrations (postgres-schema-bootstrap) may run: an
@@ -1538,7 +1548,10 @@ if (( DISTRIBUTED == 1 )); then
   # schema migrations' progress: they may run INSTALL_MIGRATION_TIMEOUT_SECONDS,
   # and the rest of the stack then has 1200 s to report running/healthy.
   if ! start_distributed_stack "$build_flag" "$migration_timeout" 1200; then
-    die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
+    start_failed="docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
+    # Compose waits for every service here, Omega's too. When only Omega
+    # failed, Future AGI runs and the install goes on: looked at below.
+    if ! omega_is_selected; then die "$start_failed"; fi
   fi
 else
   # `up` builds the Omega gateway only when its image is absent, so an update
@@ -1552,7 +1565,7 @@ else
     die "docker compose up failed; partial state retained. Inspect 'docker compose ps -a' and 'docker compose logs app'."
   fi
 fi
-ok "Containers started"
+if [[ -z "$start_failed" ]]; then ok "Containers started"; fi
 
 # Services an upgrade dropped keep running until removed (`up` runs without
 # --remove-orphans on purpose). RabbitMQ left the distributed stack when Redis took
@@ -1798,6 +1811,11 @@ save_readiness_diagnostics() {
     $DC logs --tail 200 app postgres clickhouse >&3 2>&1 || true
   fi
 }
+
+if [[ -n "$start_failed" ]]; then
+  if ! omega_is_all_that_failed 600; then die "$start_failed"; fi
+  warn "Future AGI runs; Omega does not. What is wrong with it follows at the end."
+fi
 
 bounded_env_int INSTALL_READY_TIMEOUT_SECONDS 600 60 1800
 ready_timeout="$BOUNDED_ENV_INT"
