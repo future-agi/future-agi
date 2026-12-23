@@ -6,6 +6,10 @@ machine. To run Omega EE next to Future AGI for the Console alone, use
 [Add Omega with the installer](README.md#add-omega-with-the-installer): it sets
 everything below by itself.
 
+Future AGI has to be of the same release as the checkout you use here, or built
+from it (`./bin/install --from-source`): older releases have no sign-in for
+Omega.
+
 Future AGI, its Omega gateway and Omega EE trust each other through two things:
 
 - **A key pair.** Future AGI signs a short session for each signed-in person
