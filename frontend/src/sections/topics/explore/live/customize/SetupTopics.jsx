@@ -508,7 +508,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             {notBilled && (
               <Stack direction="row" alignItems="center" gap={0.5}>
                 <Typography variant="s1" color="text.secondary">
-                  No credits on this deployment
+                  Not billed on this deployment
                 </Typography>
                 <InfoTip title={NOT_BILLED} />
               </Stack>

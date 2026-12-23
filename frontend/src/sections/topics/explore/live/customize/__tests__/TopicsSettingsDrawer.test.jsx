@@ -139,7 +139,7 @@ describe("Topics settings", () => {
     h.pricing = { data: { billed: false } };
     setup();
     expect(screen.getByTestId("week-credits")).toHaveTextContent(
-      "No credits on this deployment",
+      "Not billed on this deployment",
     );
     expect(screen.queryByText("credits a week")).toBeNull();
     expect(

@@ -203,7 +203,7 @@ export default function TopicWhyButton(props) {
         fullWidth
         maxWidth="xs"
       >
-        <DialogTitle id="explain-topic-title">Explain this topic</DialogTitle>
+        <DialogTitle id="explain-topic-title">Explain this change</DialogTitle>
         <DialogContent>
           <Stack spacing={1.25}>
             <Typography

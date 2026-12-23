@@ -56,7 +56,10 @@ describe("Topic explain button", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Explain this change" }),
     );
-    expect(screen.getByRole("dialog")).toHaveTextContent("Explain this topic");
+    // The window is named as the button that opens it.
+    expect(
+      screen.getByRole("dialog", { name: "Explain this change" }),
+    ).toBeVisible();
   });
 
   it("hands the explanation its filters in words, which the server never returns", async () => {
