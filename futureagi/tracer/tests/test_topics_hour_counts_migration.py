@@ -24,8 +24,12 @@ from types import SimpleNamespace
 
 import pytest
 from django.apps import apps
+from django.contrib.auth.management import create_permissions
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
 from django.core.management import CommandError, call_command
 from django.db import OperationalError, connection, connections, transaction
+from django.test.utils import CaptureQueriesContext
 
 from tracer import migrations
 from tracer.models.topics import (
@@ -305,6 +309,31 @@ def test_two_runs_at_once_take_turns(out, monkeypatch):
     assert hour_counts.roll_up(project.id)["left"] is None
     counts.assert_counts_whole(project)
     counts.assert_reads_exact(project)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_django_finds_nothing_to_add_after_it(out):
+    """Django adds the content types and permissions it finds missing after a
+    migrate, so of two runs that end together one would fail on the other's.
+    The new tables' are there once their step is done, as Django has them."""
+    tracer = apps.get_app_config("tracer")
+    ours = ContentType.objects.filter(
+        app_label="tracer", model__in=[name.lower() for name in migration.TABLES]
+    )
+
+    def called() -> set:
+        found = Permission.objects.filter(content_type__in=ours)
+        return set(found.values_list("content_type__model", "codename", "name"))
+
+    create_permissions(tracer, verbosity=0)
+    as_django = called()
+    assert len(as_django) == 12
+    ours.delete()
+    _install()
+    assert called() == as_django
+    with CaptureQueriesContext(connection) as asked:
+        create_permissions(tracer, verbosity=0)
+    assert [q["sql"] for q in asked if "INSERT" in q["sql"]] == []
 
 
 @pytest.mark.django_db(transaction=True)
