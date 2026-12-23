@@ -601,11 +601,23 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
           data: {
             result: {
               ...BUSINESS_RETENTION_REPLY.data.result,
+              // The server marks these two together, and counts every day of
+              // an unenforced window as included: none of it is billed.
               data_types: BUSINESS_RETENTION_REPLY.data.result.data_types.map(
-                (row) =>
-                  row.data_type === "eval_results"
-                    ? { ...row, enforced: false }
-                    : { ...row, enforced: true },
+                (row) => {
+                  const enforced = !["traces", "eval_results"].includes(
+                    row.data_type,
+                  );
+                  return {
+                    ...row,
+                    enforced,
+                    included_days: enforced ? row.included_days : row.days,
+                    contract: false,
+                    measured: true,
+                    extra_gb_month: 0,
+                    monthly_cost_usd: 0,
+                  };
+                },
               ),
             },
           },
@@ -615,11 +627,12 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     });
 
     renderWithQuery(<DataRetentionSection plan="business" />);
-    const evalRow = await screen.findByTestId("retention-row-eval_results");
-    expect(evalRow).toHaveTextContent("Not enforced");
-    expect(
-      within(evalRow).queryByTestId("retention-change-eval_results"),
-    ).toBeNull();
+    for (const dataType of ["traces", "eval_results"]) {
+      const row = await screen.findByTestId(`retention-row-${dataType}`);
+      expect(row).toHaveTextContent("Not enforced");
+      expect(row).not.toHaveTextContent("Extended");
+      expect(within(row).queryByRole("button")).toBeNull();
+    }
     // Enforced row still offers Change
     expect(
       screen.getByTestId("retention-change-gateway_logs"),
