@@ -976,8 +976,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// through this server's own chain under an in-process delegated person:
 	// its own request id, the batch trace, org config, providers, guardrails,
 	// budgets, credits and request log. No key is minted or forwarded. A
-	// cluster node with Redis keeps its batches there.
-	s.batchProcessor = s.newBatchProcessor(redisClient)
+	// cluster node with Redis keeps its batches there, on the state stores'
+	// own circuit breaker so large batch traffic cannot trip the main breaker.
+	s.batchProcessor = s.newBatchProcessor(stateRedis)
 	s.registerInternalInspection("internal.batch", "batch executor has no authenticated inspection context")
 	adminRouter.Handle("POST", "/-/delegated/v1/chat/completions", s.delegatedChatHandler)
 	adminRouter.Handle("POST", "/-/batches", s.submitBatchHandler)
@@ -1269,6 +1270,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// KeyAuth applies the pipeline's IP rules on every gated path, with its
 	// own ip_acl instance (keyGateIPACL). It also applies a scoped key's
 	// scope on every route (key_scope.go).
+	sessionStreams := newSessionStreamRoutes(cfg)
+	// Per-org in-flight cap runs right after KeyAuthScoped so one organization's
+	// slow or retrying upstream cannot fill the global MaxInFlight gate.
+	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), sessionStreams.match)(handler)
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
@@ -1277,7 +1282,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go).
-	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, newSessionStreamRoutes(cfg).match)(handler)
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, sessionStreams.match)(handler)
 	// Every IP rule (KeyAuth's and the pipeline's, through ClientIP) reads the
 	// client IP this resolves: the TCP peer, or with server.trusted_proxies
 	// the X-Forwarded-For entry its trusted proxies vouch for. With neither
