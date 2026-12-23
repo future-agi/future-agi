@@ -45,6 +45,7 @@ def test_post_search_matches_get_list_for_name_and_content_search(
             ),
             "tags": ["billing", "support"],
             "labels": ["production"],
+            "expected_release_revision": 0,
         },
         format="json",
     )

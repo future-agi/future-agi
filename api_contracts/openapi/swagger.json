@@ -133985,6 +133985,15 @@
                         "default": 30,
                         "maximum": 100,
                         "minimum": 1
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "dataset"
+                        ]
                     }
                 ],
                 "responses": {
