@@ -102,7 +102,7 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
   useUpdateAnnotationQueueStatus: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-vi.mock("../../queue-items-table", () => ({
+vi.mock("../../items/queue-items-table", () => ({
   default: ({ onSelectToggle, onRemove }) => {
     mocks.lastTableOnRemove = onRemove;
     return (
@@ -115,13 +115,13 @@ vi.mock("../../queue-items-table", () => ({
   },
 }));
 
-vi.mock("../../queue-settings-tab", () => ({ default: () => null }));
-vi.mock("../../queue-analytics-tab", () => ({ default: () => null }));
-vi.mock("../../queue-agreement-tab", () => ({ default: () => null }));
-vi.mock("../../queue-rules-tab", () => ({ default: () => null }));
-vi.mock("../../add-items-dialog", () => ({ default: () => null }));
-vi.mock("../../export-to-dataset-dialog", () => ({ default: () => null }));
-vi.mock("../../queue-items-empty", () => ({ default: () => null }));
+vi.mock("../queue-settings-tab", () => ({ default: () => null }));
+vi.mock("../queue-analytics-tab", () => ({ default: () => null }));
+vi.mock("../queue-agreement-tab", () => ({ default: () => null }));
+vi.mock("../automation-rules-tab", () => ({ default: () => null }));
+vi.mock("../../items/add-items-dialog", () => ({ default: () => null }));
+vi.mock("../export-to-dataset-dialog", () => ({ default: () => null }));
+vi.mock("../../items/queue-items-empty", () => ({ default: () => null }));
 
 describe("QueueDetailView workspace write gating for Viewer with queue Manager role", () => {
   beforeEach(() => {
