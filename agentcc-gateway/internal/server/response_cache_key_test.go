@@ -24,6 +24,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/validation"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -556,9 +557,22 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 	}
 }
 
-// A call whose max_tokens the gateway lowered to fit a cost cap is not stored:
-// the same request without the cap would get the short answer. A cap that the
-// call fits under changes nothing.
+// limitUpstream answers with the output limit it was sent, and ends each answer
+// with finish.
+func limitUpstream(finish string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var sent struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"max_tokens=%d"},"finish_reason":%q}]}`, sent.MaxTokens, finish)
+	}))
+}
+
+// An answer that a cost cap cut is not stored: the same request without the cap
+// would get it. A complete answer is stored, and a cap that the call fits under
+// changes nothing.
 func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 	noLimit := strings.Replace(r7BudgetBody, `"max_tokens":2000,`, "", 1)
 	for _, tc := range []struct{ name, body, finish, maxCost, clamped, second, answer string }{
@@ -569,14 +583,7 @@ func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 		{"set on a call without one, complete", noLimit, "stop", "8000", "", "hit_exact", "max_tokens=4096"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var sent struct {
-					MaxTokens int `json:"max_tokens"`
-				}
-				_ = json.NewDecoder(r.Body).Decode(&sent)
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"max_tokens=%d"},"finish_reason":%q}]}`, sent.MaxTokens, tc.finish)
-			}))
+			up := limitUpstream(tc.finish)
 			defer up.Close()
 			ht := r7BudgetGateway(t, up.URL, nil)
 			h := ht.srv.handlers
@@ -592,6 +599,36 @@ func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 			w = r7BudgetChat(t, ht, r7BudgetKey, tc.body)
 			if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != tc.second || !strings.Contains(w.Body.String(), tc.answer) {
 				t.Errorf("without the cap: %d %q %s, want %s and %s", w.Code, got, w.Body, tc.second, tc.answer)
+			}
+		})
+	}
+}
+
+// The org's own limit for a model is set on a call without one after the key was
+// made, as a cost cap is. Only a cut answer is left out: else such an org would
+// get no hits at all from calls without a limit.
+func TestResponseCacheKeepsCompleteAnswersUnderTheOrgModelLimit(t *testing.T) {
+	for finish, second := range map[string]string{"stop": "hit_exact", "length": "miss"} {
+		t.Run(finish, func(t *testing.T) {
+			up := limitUpstream(finish)
+			defer up.Close()
+			ht := r7BudgetGateway(t, up.URL, nil)
+			h, limit := ht.srv.handlers, 500
+			h.tenantStore.Set(r7BudgetOrg, &tenant.OrgConfig{
+				Cache: &tenant.CacheConfig{Enabled: true},
+				ModelDatabase: &tenant.ModelDatabaseOrgConfig{Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+					"gpt-4o": {MaxOutputTokens: &limit},
+				}},
+			})
+			validate := validation.New(true, testModelDBPtr().Load)
+			validate.SetTenantStore(h.tenantStore)
+			h.engine = pipeline.NewEngine(h.engine.Plugin("auth"), validate,
+				cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute))
+			for _, want := range []string{"miss", second} {
+				w := r7BudgetChat(t, ht, r7BudgetKey, `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
+				if got := w.Header().Get("x-agentcc-cache"); got != want || !strings.Contains(w.Body.String(), "max_tokens=500") {
+					t.Errorf("%d %q %s, want %s and max_tokens=500", w.Code, got, w.Body, want)
+				}
 			}
 		})
 	}
