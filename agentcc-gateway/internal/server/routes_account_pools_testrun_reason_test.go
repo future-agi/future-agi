@@ -156,6 +156,8 @@ func TestAccountPoolTestNamesTheProvidersReason(t *testing.T) {
 		{name: "no time", status: 429, errType: "rate_limit_error", wantType: "rate_limit_error", wantMin: 10, wantMax: 15,
 			wantPart: "(rate_limit_error). The next test of this account can run in 1"},
 		{name: "a time that is not one", status: 429, errType: "rate_limit_error", retryAfter: keyLike, wantType: "rate_limit_error", wantMin: 10, wantMax: 15},
+		{name: "31 days", status: 429, errType: "rate_limit_error", retryAfter: "2678400", wantType: "rate_limit_error",
+			wantMin: 2678400, wantMax: 2678400, wantText: "The provider answered 429 (rate_limit_error). Try again in 744 hours."},
 		{name: "the last date there is", status: 429, errType: "rate_limit_error", retryAfter: "Fri, 31 Dec 9999 23:59:59 GMT", wantType: "rate_limit_error", wantMin: 10, wantMax: 15},
 		{name: "the largest integer", status: 429, errType: "rate_limit_error", retryAfter: "9223372036854775807", wantType: "rate_limit_error", wantMin: 10, wantMax: 15},
 		{name: "a type that looks like a key", status: 429, errType: keyLike, retryAfter: "40",
@@ -165,6 +167,9 @@ func TestAccountPoolTestNamesTheProvidersReason(t *testing.T) {
 			wantText: "The provider answered 401 (authentication_error). It rejected this connected account's credentials. Reconnect the account and try again."},
 		{name: "an unknown model", status: 404, errType: "not_found_error", wantType: "not_found_error",
 			wantText: "The provider answered 404 (not_found_error). This model is not available on the connected account."},
+		// Google's name. The Anthropic adapter does not know it, so the tracker gets a 502 here.
+		{name: "an unknown model in Google's words", status: 404, errType: "NOT_FOUND", wantType: "NOT_FOUND", wantMin: 10, wantMax: 15,
+			wantText: "The provider answered 404 (NOT_FOUND). This model is not available on the connected account."},
 		// The tracker still gets a 502 for a type that the adapter does not know, and rests the account.
 		{name: "a 404 that names no model", status: 404, errType: keyLike, wantMin: 10, wantMax: 15,
 			wantPart: "The provider answered 404. The next test of this account can run in 1"},
@@ -255,6 +260,9 @@ func TestAccountPoolTestDoesNotCallAnUnreadableAnswerARefusal(t *testing.T) {
 	out := p.run(t, "claude-haiku-5-5")
 	if want := "The gateway could not read the provider's answer."; out.Error.Message != want {
 		t.Fatalf("message = %q, want %q", out.Error.Message, want)
+	}
+	if logged := p.logLine(t)["upstream_status"]; out.UpstreamStatus != http.StatusOK || logged != float64(http.StatusOK) {
+		t.Fatalf("upstream_status = %d in the answer and %v in the log, want 200", out.UpstreamStatus, logged)
 	}
 }
 

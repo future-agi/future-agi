@@ -318,6 +318,12 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 	if failed {
 		failure = readPoolTestFailure(lastError, time.Now())
 	}
+	// With no error status of the provider, the log and the answer both give
+	// the status that the tracker got.
+	upstreamStatus := failure.status
+	if upstreamStatus == 0 {
+		upstreamStatus = res.StatusCode
+	}
 	fields := []any{
 		"workspace_id", caller.WorkspaceID,
 		"user_id", caller.UserID,
@@ -329,7 +335,7 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 	}
 	if failed {
 		fields = append(fields,
-			"upstream_status", failure.status,
+			"upstream_status", upstreamStatus,
 			"provider_error_type", failure.errorType,
 			"retry_after_seconds", failure.retryAfter,
 		)
@@ -356,12 +362,11 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 			extra := map[string]any{
 				"routed_account":  routed,
 				"latency_ms":      latency,
-				"upstream_status": failure.status,
+				"upstream_status": upstreamStatus,
 				"attempts":        attempts,
 			}
 			if failure.status == 0 {
-				extra["upstream_status"] = res.StatusCode
-				writePoolTestError(w, http.StatusBadGateway, "upstream_error", poolTestNoAnswerMessage(res.StatusCode), extra)
+				writePoolTestError(w, http.StatusBadGateway, "upstream_error", poolTestNoAnswerMessage(upstreamStatus), extra)
 				return
 			}
 			// When the tracker rests the account after this failure, a test before
@@ -537,9 +542,10 @@ var poolTestErrorTypes = map[string]bool{
 	"UNAVAILABLE":         true,
 }
 
-// poolTestMaxRetryAfter is the longest retry time taken from a provider. A
-// longer one is no real answer, and near the integer limits it overflows.
-const poolTestMaxRetryAfter = 30 * 24 * time.Hour
+// poolTestMaxRetryAfter is the longest retry time taken from a provider: a
+// monthly quota can end after 31 days. A longer one is no real answer, and near
+// the integer limits it overflows.
+const poolTestMaxRetryAfter = 31 * 24 * time.Hour
 
 func readPoolTestFailure(err error, now time.Time) poolTestFailure {
 	var apiErr *models.APIError
@@ -595,7 +601,7 @@ func (f poolTestFailure) message(attempts int, providerGaveTime bool) string {
 	switch {
 	case f.status == http.StatusUnauthorized:
 		msg += " It rejected this connected account's credentials. Reconnect the account and try again."
-	case f.status == http.StatusNotFound && (f.errorType == "not_found_error" || f.errorType == "model_not_found"):
+	case f.status == http.StatusNotFound && (f.errorType == "not_found_error" || f.errorType == "model_not_found" || f.errorType == "NOT_FOUND"):
 		msg += " This model is not available on the connected account."
 	case f.retryAfter == 0:
 	case attempts > 1:
