@@ -234,6 +234,18 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
   ])("calls no revision live while it is %s", async (_, detail, words) => {
     await openPage(detail, { tab: "revisions" });
     expect(revisionWords()).toEqual(words);
+    // The server's reason ends with "Revision 1 is still live."
+    const page = screen.getByTestId("revisions-list").textContent;
+    expect(/Reason at that time: /.test(page)).toBe(
+      detail === stoppedAfterFailure,
+    );
+  });
+
+  it("names a start again that failed", async () => {
+    await openPage(startAgainFailed);
+    expect(notice()).toHaveTextContent(
+      /The last start again \(revision 1\) failed/,
+    );
   });
 
   it("does not say that a pause went live", async () => {
@@ -332,6 +344,42 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     });
     await waitFor(() => expect(header()).toHaveTextContent("Live · Healthy"));
     expect(health).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for the health again when a replica wakes", async () => {
+    const [slot] = updateFailed.replicas;
+    const sleeping = {
+      ...updateFailed,
+      health: undefined,
+      scale: { min: 0, max: 1 },
+      replicas: [{ ...slot, state: "stopped" }],
+    };
+    const get = vi.fn(async () => sleeping);
+    const health = vi.fn(async () => ({ health: { status: "unreachable" } }));
+    const { queryClient } = await openPage(sleeping, { get, health });
+    await waitFor(() => expect(health).toHaveBeenCalledTimes(1));
+
+    get.mockImplementation(async () => ({ ...sleeping, replicas: [slot] }));
+    health.mockImplementation(async () => answers.health);
+    await queryClient.refetchQueries({
+      predicate: ({ queryKey }) => queryKey.at(-1) === updateFailed.id,
+    });
+    await waitFor(() =>
+      expect(notice()).toHaveTextContent("Revision 1 keeps serving."),
+    );
+  });
+
+  it("says that the live version does not answer also while a new one builds", async () => {
+    const building = {
+      ...live,
+      health: undefined,
+      status: "building",
+      operation: { ...live.operation, action: "deploy", status: "building" },
+    };
+    await openPage(building, { health: { health: { status: "unreachable" } } });
+    await waitFor(() =>
+      expect(header()).toHaveTextContent("Live · Unreachable · Update building"),
+    );
   });
 
   it("says that a new version builds while the deployment is asleep", async () => {
@@ -708,7 +756,7 @@ describe("Status words", () => {
     ["restart", "deploying", "Live · Restarting"],
     ["rollback", "deploying", "Live · Rolling back"],
     ["restart", "failed", "Live, last restart failed"],
-    ["suspend", "failed", "Live, last change failed"],
+    ["suspend", "failed", "Live, last pause failed"],
   ])("%s while %s reads as %s", (action, status, label) => {
     const deployment = {
       ...live,

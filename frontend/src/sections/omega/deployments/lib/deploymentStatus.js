@@ -223,12 +223,14 @@ const OPERATION_WORDS = {
   redeploy: "deploy",
   rollback: "rollback",
   restart: "restart",
+  suspend: "pause",
+  unsuspend: "start again",
 };
 const RUNNING_OPERATIONS = { rollback: "Rolling back", restart: "Restarting" };
 
 /**
- * What the last operation was: "deploy", "rollback", "restart", or "change"
- * for any other. A list row does not name it: there, a revision newer than
+ * What the last operation was: "deploy", "rollback", "restart", "pause",
+ * "start again", or "change" for any other. A list row does not name it: there, a revision newer than
  * the live one is a deploy that never came up.
  */
 function operationWord({ operation, revision, liveRevision }) {
@@ -293,17 +295,18 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
         }
       : { label: "Live · 0/0 ready", role: "neutral", canServe: true };
   }
+  if (["degraded", "draining", "unreachable"].includes(health.state)) {
+    const also = doing ? ` · ${doing}` : failed && `, ${failed}`;
+    return {
+      label: `Live · ${health.label}${also || ""}`,
+      role: "warning",
+      canServe: true,
+    };
+  }
   // The older revision keeps serving while a new one comes up, and after a
   // new one failed.
   if (doing) {
     return { label: `Live · ${doing}`, role: "info", canServe: true };
-  }
-  if (["degraded", "draining", "unreachable"].includes(health.state)) {
-    return {
-      label: `Live · ${health.label}${failed ? `, ${failed}` : ""}`,
-      role: "warning",
-      canServe: true,
-    };
   }
   if (failed) {
     return { label: `Live, ${failed}`, role: "warning", canServe: true };

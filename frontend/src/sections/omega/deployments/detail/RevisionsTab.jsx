@@ -133,6 +133,9 @@ function RevisionRow({
               color="text.secondary"
               sx={{ overflowWrap: "anywhere" }}
             >
+              {/* Written when it failed: "Revision 1 is still live" in it is
+                  no longer so once the deployment is held. */}
+              {holdOf(deployment) ? "Reason at that time: " : ""}
               {revision.message}
             </Typography>
           )}
