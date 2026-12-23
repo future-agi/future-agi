@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -315,8 +315,9 @@ export default function SnapshotsTab({ sandbox }) {
   const [pruningTargets, setPruningTargets] = useState(null);
   const [ttlDays, setTtlDays] = useState("");
   const [keepLastN, setKeepLastN] = useState("");
+  const takeKey = useRef(null);
   const take = useSandboxMutation(
-    (api, idempotencyKey) => api.snapshot(sandbox.id, { idempotencyKey }),
+    (api) => api.snapshot(sandbox.id, { idempotencyKey: takeKey.current }),
     {
       retry: retryIdempotent,
       retryDelay: retryIdempotentDelay,
@@ -387,7 +388,10 @@ export default function SnapshotsTab({ sandbox }) {
               color="inherit"
               loading={take.isPending}
               disabled={sandbox.state !== "active"}
-              onClick={() => take.mutate(newIdempotencyKey())}
+              onClick={() => {
+                takeKey.current = newIdempotencyKey();
+                take.mutate();
+              }}
               startIcon={<SandboxIcon name="camera" size={14} />}
               data-testid="snapshot-take"
             >
