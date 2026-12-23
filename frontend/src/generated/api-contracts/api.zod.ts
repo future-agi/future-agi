@@ -84279,7 +84279,8 @@ export const OmegaHubV1ReviewSubmissionsDiffListParams = zod.object({
 });
 
 /**
- * A submission file as plain text; never rendered as HTML (SPEC §5.2).
+ * A submission file: a picture with its own type, anything else as plain text; never
+rendered as HTML (SPEC §5.2).
  */
 export const OmegaHubV1ReviewSubmissionsFilesReadParams = zod.object({
   submission_id: zod.string(),
@@ -174609,6 +174610,7 @@ export const TracerEvalTaskListEvalTasksQueryParams = zod.object({
     .min(1)
     .max(tracerEvalTaskListEvalTasksQueryPageSizeMax)
     .default(tracerEvalTaskListEvalTasksQueryPageSizeDefault),
+  source_type: zod.enum(["dataset"]).optional(),
 });
 
 export const tracerEvalTaskListEvalTasksResponseResultMetadataMinOne = 0;

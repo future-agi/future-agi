@@ -523,6 +523,17 @@ describe("OpenAPI runtime contract", () => {
     ).toBe(false);
   });
 
+  it("sends the eval task list its source filter, and no other source", () => {
+    const list = (source_type) =>
+      validateContractedRequestConfig({
+        url: "/tracer/eval-task/list_eval_tasks/",
+        method: "get",
+        params: { page_number: 0, page_size: 25, source_type },
+      });
+    expect(list("dataset")).toMatchObject({ ok: true });
+    expect(list("spans").ok).toBe(false);
+  });
+
   it("does not infer an empty query contract when backend has not declared one", () => {
     const result = validateContractedRequestConfig({
       url: "/v1/internal/licenses?legacy=true",
