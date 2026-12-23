@@ -61,7 +61,9 @@ def test_forward_and_rollback_preserve_seeded_versions(
         MigrationExecutor(connection).migrate([target])
 
     def preserved():
-        environment.refresh_from_db()
+        environment.refresh_from_db(
+            fields=["environment_version_id", "suite_version_id"]
+        )
         assert (
             environment.environment_version_id,
             environment.suite_version_id,
@@ -84,6 +86,8 @@ def test_forward_and_rollback_preserve_seeded_versions(
         move(NEW)
         assert tables.issubset(connection.introspection.table_names())
         preserved()
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         report = run_managed([environment.id], automatic=True)
         assert report.state == "complete"
         assert (

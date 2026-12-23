@@ -23,9 +23,11 @@ default `FI_UI_BIND` and `FI_GATEWAY_BIND` to `127.0.0.1`. When a container
 publishes one of those ports on every interface today, the variable is unset
 in the env file and the shell, and the release's compose files would narrow
 it, a manual `apply` or `apply --stage` (not the run that finishes a staged
-update, not an automatic update) appends `FI_UI_BIND=0.0.0.0` and/or
-`FI_GATEWAY_BIND=0.0.0.0` in its own env commit after the backup, says so, and
-keeps them on rollback (older releases ignore them). See `host_binds.py`.
+update, not an automatic update) appends `FI_UI_BIND=` and/or
+`FI_GATEWAY_BIND=` in its own env commit after the backup, says so, and
+keeps them on rollback (older releases ignore them). The empty value means
+every IPv4 and IPv6 interface; a port that was published on IPv4 only or IPv6
+only gets `0.0.0.0` or `::`. See `host_binds.py`.
 
 ## What an update does
 

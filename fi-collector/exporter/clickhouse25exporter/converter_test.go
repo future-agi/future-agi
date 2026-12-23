@@ -560,6 +560,28 @@ func TestConvertChecksJSONTextUnderOrdinaryKeys(t *testing.T) {
 	}
 }
 
+// An input written as a Python repr, or an output cut short, keeps its place in
+// the row when its files_read key is the sender's own.
+func TestConvertKeepsContentWithAFilesReadKeyOfItsOwn(t *testing.T) {
+	const input = `{'files_read': ['a.py'], 'query': 'x'}`
+	const output = `{"answer": "done", "files_read": ["a.py", "b.p`
+	traces := buildOTLPSpan()
+	attrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr("input.value", input)
+	attrs.PutStr("output.value", output)
+
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows[0]["input"]; got != input {
+		t.Errorf("input = %#v, want it as sent", got)
+	}
+	if got := rows[0]["output"]; got != output {
+		t.Errorf("output = %#v, want it as sent", got)
+	}
+}
+
 // Event attributes are checked the same way, list items included: a cleaned
 // item stays in its place as text, and an item that only looks like JSON
 // becomes null.
