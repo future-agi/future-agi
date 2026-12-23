@@ -418,6 +418,16 @@ func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
 			t.Errorf("job with lock %q: %s, want %s %s", tc.lock, answer, tc.cache, tc.answer)
 		}
 	}
+	// The request itself, with the same lock, makes the same key as its job.
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer sk-agentcc-cached")
+	req.Header.Set("x-agentcc-provider-lock", "b")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+	if got := w.Header().Get("x-agentcc-cache"); got != "hit_exact" || !strings.Contains(w.Body.String(), "from-b") {
+		t.Errorf("request with lock b: %q %s, want hit_exact from-b", got, w.Body)
+	}
 }
 
 // A call whose max_tokens the gateway lowered to fit a cost cap is not stored:
