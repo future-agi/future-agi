@@ -84,15 +84,22 @@ type Raw struct {
 	Lines     []SpendLine
 	Tombs     map[string]float64
 	TombStart time.Time
-	// waiting and evicted are the batches that waited at that moment, and those
-	// dropped before it with their spend kept in Tombs (Delivered).
-	waiting, evicted map[string]bool
+	// waiting are the batches that waited at that moment. undelivered are those,
+	// the ones dropped before it with their spend kept in Tombs, and the ones
+	// that are listed but whose content is lost (Delivered).
+	waiting, undelivered map[string]bool
 }
 
 // Snapshot reads the spool's spend. A batch that is delivered while the spend
 // summary is read may be in the summary or not: see Delivered.
 func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 	batches, err := s.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Listed after the batches were read: one that is listed still, but was not
+	// among them, has lost its content.
+	listed, err := s.Waiting(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -106,14 +113,14 @@ func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 		return nil, err
 	}
 	r := rawOf(batches, tombs, start, keys...)
-	r.waiting, r.evicted = map[string]bool{}, map[string]bool{}
+	r.waiting, r.undelivered = map[string]bool{}, map[string]bool{}
 	for _, st := range batches {
 		if !st.Delivered {
-			r.waiting[st.ID] = true
+			r.waiting[st.ID], r.undelivered[st.ID] = true, true
 		}
 	}
-	for _, id := range evicted {
-		r.evicted[id] = true
+	for _, id := range slices.Concat(listed, evicted) {
+		r.undelivered[id] = true
 	}
 	return r, nil
 }
@@ -121,7 +128,7 @@ func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 // Delivered reports whether a batch that waited before r was read (Waiting) has
 // been delivered since: it waits no more, and its spend is not kept in Tombs.
 func (r *Raw) Delivered(before []string) bool {
-	return slices.ContainsFunc(before, func(id string) bool { return !r.waiting[id] && !r.evicted[id] })
+	return slices.ContainsFunc(before, func(id string) bool { return !r.undelivered[id] })
 }
 
 // SameAs reports whether r still is the spool's spend when ids wait (Waiting)

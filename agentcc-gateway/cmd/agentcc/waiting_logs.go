@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -37,7 +38,7 @@ type waitingLogs struct {
 // and adds what waits after it. Logs that were delivered meanwhile may be in the
 // answer or not, so the answer is then dropped and read again, until none were or
 // ctx ends. Logs that start to wait meanwhile do not matter: they are not in the
-// answer.
+// answer. When the waiting logs cannot be read, the answer is used without them.
 func (w *waitingLogs) addTo(ctx context.Context, period string, read func() (*tenant.SpendSummary, error)) (*tenant.SpendSummary, error) {
 	if w == nil || w.spool == nil {
 		return read()
@@ -48,17 +49,18 @@ func (w *waitingLogs) addTo(ctx context.Context, period string, read func() (*te
 		if err != nil || summary == nil {
 			return summary, err
 		}
-		if spoolErr != nil {
-			w.unread(spoolErr)
+		now, err := w.now(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case spoolErr != nil || err != nil:
+			w.unread(cmp.Or(spoolErr, err))
 			return summary, nil
+		case !now.Delivered(before):
+			start := logspool.SummaryPeriodStart(summary, period, time.Now())
+			return logspool.Merge(summary, now.Spend(period, start), period, start), nil
 		}
-		if now, err := w.now(ctx); err == nil {
-			if !now.Delivered(before) {
-				start := logspool.SummaryPeriodStart(summary, period, time.Now())
-				return logspool.Merge(summary, now.Spend(period, start), period, start), nil
-			}
-			slog.Info("spend seed: waiting request logs were delivered during the read; reading again", "period", period, "wait", wait.String())
-		}
+		slog.Info("spend seed: waiting request logs were delivered during the read; reading again", "period", period, "wait", wait.String())
 		select {
 		case <-ctx.Done():
 			return nil, errLogsBeingDelivered
