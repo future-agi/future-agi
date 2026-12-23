@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import {
+  act,
   render as baseRender,
   fireEvent,
   screen,
@@ -103,7 +104,7 @@ const render = () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  baseRender(
+  return baseRender(
     <QueryClientProvider client={client}>
       <ReadyEnvironmentPanel item={{ world, initialTab: "customize" }} />
     </QueryClientProvider>,
@@ -169,6 +170,23 @@ describe("Customize a private copy", () => {
       change: "Refunds over $500 need a supervisor",
       idempotency_key: "idem-copy",
     });
+  });
+
+  it("does not pull someone who already left to the new copy", async () => {
+    let resolve;
+    createHarnessCustomization.mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const { unmount } = render();
+    fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
+    fireEvent.click(build());
+    await waitFor(() => expect(createHarnessCustomization).toHaveBeenCalled());
+    unmount();
+    await act(async () => resolve({ job: { job_id: "copy-job" } }));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("reuses a failed request key until the change is edited", async () => {

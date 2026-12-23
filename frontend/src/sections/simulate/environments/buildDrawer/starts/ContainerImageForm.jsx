@@ -1,6 +1,5 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -16,12 +15,11 @@ import {
 import Iconify from "src/components/iconify";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
-import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
+import { useBuildImageWorld } from "src/api/harness/startEnvironment";
 import {
   ACTIVE_IMAGE_WORLD_STORAGE_KEY,
   CONTAINER_IMAGE_RUNTIMES,
   PII_ACTION_OPTIONS,
-  buildImageWorld,
   inspectImageWorld,
 } from "src/api/simulate-environments/containerImageWorlds";
 import {
@@ -157,7 +155,6 @@ function ImageWorldForm({
   resuming,
   onBusyChange,
 }) {
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const publishedBannerRef = useRef(null);
   const [imageRef, setImageRef] = useState(initialImageRef);
@@ -175,8 +172,9 @@ function ImageWorldForm({
   const [inspectFailure, setInspectFailure] = useState(null);
   const review = useReviewImageWorld();
   const reviewingSection = review.isPending ? review.variables.section : null;
-  const [building, setBuilding] = useState(false);
-  const [buildError, setBuildError] = useState(null);
+  const build = useBuildImageWorld();
+  // Stays busy once accepted: this page is about to be replaced by the new environment.
+  const building = build.isPending || build.isSuccess;
 
   const busy = Boolean(resuming || inspecting || reviewingSection || building);
 
@@ -203,7 +201,7 @@ function ImageWorldForm({
     }
     setInspectFailure(null);
     if (review.error) review.reset();
-    setBuildError(null);
+    build.reset();
   };
 
   const trimmedImage = imageRef.trim();
@@ -258,7 +256,7 @@ function ImageWorldForm({
     setInspecting(true);
     setInspectFailure(null);
     review.reset();
-    setBuildError(null);
+    build.reset();
     try {
       const requestPayload = {
         image_ref: trimmedImage,
@@ -320,23 +318,17 @@ function ImageWorldForm({
     );
   };
 
-  const handleBuild = async () => {
+  const handleBuild = () => {
     if (!world?.id || !allReviewed || nameInvalid || busy || isLocked) return;
-    setBuilding(true);
-    setBuildError(null);
-    try {
-      const created = await buildImageWorld(
-        world.id,
-        trimmedName ? { name: trimmedName } : {},
-      );
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-      navigate(
-        paths.dashboard.simulate.environments.detail(created.job.job_id),
-      );
-    } catch (err) {
-      setBuildError(errorMessage(err));
-      setBuilding(false);
-    }
+    build.mutate(
+      { id: world.id, name: trimmedName },
+      {
+        onSuccess: (created) =>
+          navigate(
+            paths.dashboard.simulate.environments.detail(created.job.job_id),
+          ),
+      },
+    );
   };
 
   const handleOpenEnvironment = () => {
@@ -354,7 +346,7 @@ function ImageWorldForm({
     clearActiveWorldId();
     setInspectFailure(null);
     review.reset();
-    setBuildError(null);
+    build.reset();
     setRegistryUsername("");
     setRegistryToken("");
     setShowCredentials(false);
@@ -422,7 +414,8 @@ function ImageWorldForm({
           <Alert
             severity="info"
             action={
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={handleOpenEnvironment}
@@ -924,7 +917,9 @@ function ImageWorldForm({
                     checked={Boolean(world.reviews.tools)}
                     disabled={busy || isLocked}
                     loading={reviewingSection === "tools"}
-                    onChange={(approved) => handleReviewToggle("tools", approved)}
+                    onChange={(approved) =>
+                      handleReviewToggle("tools", approved)
+                    }
                   />
                 </Stack>
               }
@@ -1144,7 +1139,9 @@ function ImageWorldForm({
           </>
         )}
 
-        {buildError && <Alert severity="error">{buildError}</Alert>}
+        {build.error && (
+          <Alert severity="error">{errorMessage(build.error)}</Alert>
+        )}
       </Stack>
 
       <StartFooter

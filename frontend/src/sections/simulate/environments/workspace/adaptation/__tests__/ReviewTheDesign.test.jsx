@@ -113,7 +113,7 @@ const render = (props = {}) => {
     mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { queries: { retry: false } },
   });
-  baseRender(
+  return baseRender(
     <QueryClientProvider client={client}>
       <ReviewTheDesign jobId="adapt-job" chat={CHAT} {...props} />
     </QueryClientProvider>,
@@ -612,6 +612,56 @@ it("shows a failed adaptation's reason and retries it with the same agent and pa
     idempotency_key: "retry:adapt-job",
   });
 });
+
+it.each([
+  {
+    action: "cancel",
+    design: DESIGN,
+    request: cancelHarnessJob,
+    press: () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(screen.getByRole("button", { name: "Stop adaptation" }));
+    },
+  },
+  {
+    action: "change of mapping",
+    design: RECOVERY,
+    request: cancelHarnessJob,
+    press: () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Change mapping or agent" }),
+      ),
+  },
+  {
+    action: "retry",
+    design: STALLED,
+    request: createHarnessAdaptation,
+    press: () => fireEvent.click(screen.getByRole("button", { name: "Retry" })),
+  },
+])(
+  "doesn't move someone who left before the $action was answered",
+  async ({ design, request, press }) => {
+    useHarnessAdaptationDesign.mockReturnValue({ data: design });
+    let answer;
+    request.mockReset();
+    request.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { unmount } = render();
+    press();
+    await waitFor(() => expect(request).toHaveBeenCalled());
+
+    unmount();
+    answer({ job: { job_id: "adapt-job-2" } });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(navigate).not.toHaveBeenCalled();
+  },
+);
 
 it("offers no Retry to someone who can't edit", () => {
   vi.mocked(useSimulationAccess).mockReturnValue({

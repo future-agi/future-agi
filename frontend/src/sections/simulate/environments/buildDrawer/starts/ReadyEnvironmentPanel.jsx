@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
@@ -25,12 +24,11 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
-import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
-  createHarnessAdaptation,
-  createHarnessCustomization,
-} from "src/api/harness/releases";
+  useStartAdaptation,
+  useStartCustomization,
+} from "src/api/harness/startEnvironment";
 import {
   containerImageRuntimeLabel,
   formatInspectDate,
@@ -342,7 +340,6 @@ const suiteLabel = (suite) =>
 */
 function UseTab({ world, onBusyChange, onOtherWorld }) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { canEdit, canRun } = useSimulationAccess();
   const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const displayWorldName =
@@ -426,9 +423,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     ...fitQuery.fit,
     rows: pairedRows(fitQuery.fit, pairing),
   };
-  const [submitting, setSubmitting] = useState(false);
-  // A failed creation request stays in the drawer with a retry.
-  const [error, setError] = useState(null);
+  // A failed creation request stays in the drawer with a retry. A started one
+  // stays busy until its page opens.
+  const starting = useStartAdaptation();
+  const submitting = starting.isPending || starting.isSuccess;
   // One key per choice, so a retried click cannot start a second adaptation.
   // A conflicting key takes a new one; a lost response reuses the original.
   const [attempt, setAttempt] = useState(0);
@@ -447,10 +445,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const choose = (id) => {
     setAgentId(id);
     setEdited({ versionId: null, pairing: null });
-    setError(null);
+    starting.reset();
   };
   const pair = (worldTool, agentTool) => {
-    setError(null);
+    starting.reset();
     setEdited((was) => {
       const before =
         (was.versionId === versionId && was.pairing) || pairingOf(fit.rows);
@@ -460,53 +458,43 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       return { versionId, pairing: next };
     });
   };
-  const startInFlightRef = useRef(false);
-  const stopped = useCallback(
-    (failure) => {
-      startInFlightRef.current = false;
-      setSubmitting(false);
-      setError(failure);
-      onBusyChange?.(false);
-    },
-    [onBusyChange],
-  );
-  const start = async (mode) => {
-    if (startInFlightRef.current) return;
-    startInFlightRef.current = true;
-    setSubmitting(true);
+  const start = (mode) => {
+    if (submitting) return;
+    const versionSuffix =
+      world.versionNumber != null ? ` v${world.versionNumber}` : "";
     onBusyChange?.(true);
-    setError(null);
-    try {
-      const versionSuffix =
-        world.versionNumber != null ? ` v${world.versionNumber}` : "";
-      const created = await createHarnessAdaptation({
+    starting.mutate(
+      {
         suite_id: suite.id,
         agent_version_id: version.id,
         name: `${displayWorldName}${versionSuffix} · ${agent.name}`,
         idempotency_key: keys[mode],
         pairing: pairingOf(fit.rows),
         mode,
-      });
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-      // Both choices open a durable page as soon as the job exists. Run mode keeps
-      // its automatic preparation and execution; it never asks for design approval.
-      onBusyChange?.(false);
-      startTransition(() =>
-        navigate(
-          mode === "run"
-            ? paths.dashboard.simulate.environments.workspaceTab(
-                created.job.job_id,
-                "runs",
-              )
-            : paths.dashboard.simulate.environments.detail(created.job.job_id),
-        ),
-      );
-    } catch (requestError) {
-      if (requestError?.error === "idempotency_conflict")
-        setAttempt((n) => n + 1);
-      stopped({ message: errorMessage(requestError) });
-    }
+      },
+      {
+        // Both choices open a durable page as soon as the job exists. Run mode keeps
+        // its automatic preparation and execution; it never asks for design approval.
+        onSuccess: (created) =>
+          startTransition(() =>
+            navigate(
+              mode === "run"
+                ? paths.dashboard.simulate.environments.workspaceTab(
+                    created.job.job_id,
+                    "runs",
+                  )
+                : paths.dashboard.simulate.environments.detail(
+                    created.job.job_id,
+                  ),
+            ),
+          ),
+        onError: (failure) => {
+          if (failure?.error === "idempotency_conflict")
+            setAttempt((n) => n + 1);
+        },
+        onSettled: () => onBusyChange?.(false),
+      },
+    );
   };
 
   const { verdict, none, measurable, requiresMappingReview } =
@@ -775,31 +763,9 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 value="Private to this workspace. The release stays unchanged."
               />
             </Stack>
-            {error && (
-              <Alert
-                severity={error.compositionId ? "warning" : "error"}
-                sx={{ ...T12 }}
-                action={
-                  error.compositionId && (
-                    <Button variant="outlined"
-                      size="small"
-                      color="inherit"
-                      onClick={() =>
-                        startTransition(() =>
-                          navigate(
-                            paths.dashboard.simulate.environments.detail(
-                              error.compositionId,
-                            ),
-                          ),
-                        )
-                      }
-                    >
-                      Open environment
-                    </Button>
-                  )
-                }
-              >
-                {error.message}
+            {starting.error && (
+              <Alert severity="error" sx={{ ...T12 }}>
+                {errorMessage(starting.error)}
               </Alert>
             )}
           </Stack>
@@ -841,7 +807,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                   selected={one.id === suite.id}
                   onClick={() => {
                     setSuiteId(one.id);
-                    setError(null);
+                    starting.reset();
                     setSuiteAnchor(null);
                   }}
                   sx={{ ...T13, gap: 2 }}
@@ -951,15 +917,14 @@ Line.propTypes = { label: PropTypes.string, value: PropTypes.node };
 */
 function CustomizeTab({ world }) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
   const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const displayWorldName =
     (isLockedBenchmark && world.benchmarkRelease?.benchmarkName) || world.name;
   const [change, setChange] = useState("");
   const sources = useBuildSources();
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState(null);
+  const starting = useStartCustomization();
+  const submitting = starting.isPending || starting.isSuccess;
   // Retry an unchanged request; edits to the text or sources start a new request.
   const submission = useRef(null);
   const ready =
@@ -971,41 +936,33 @@ function CustomizeTab({ world }) {
     canEdit && !change.trim() && !sources.selection
       ? "Describe a change or attach your policies."
       : "";
-  const buildInFlightRef = useRef(false);
-  const build = async () => {
-    if (buildInFlightRef.current) return;
-    buildInFlightRef.current = true;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const payload = {
-        suite_id: world.suite.id,
-        name: `${displayWorldName} copy`,
-        change: change.trim(),
-        ...(sources.selection ? { source_selection: sources.selection } : {}),
-      };
-      const signature = JSON.stringify(payload);
-      if (submission.current?.signature !== signature) {
-        submission.current = { signature, key: harnessIdempotencyKey() };
-      }
-      const created = await createHarnessCustomization({
-        ...payload,
-        idempotency_key: submission.current.key,
-      });
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-      startTransition(() =>
-        navigate(
-          paths.dashboard.simulate.environments.detail(created.job.job_id),
-        ),
-      );
-    } catch (requestError) {
-      if (requestError?.error === "idempotency_conflict")
-        submission.current = null;
-      setError(errorMessage(requestError));
-      buildInFlightRef.current = false;
-      setSubmitting(false);
+  const build = () => {
+    if (submitting) return;
+    const payload = {
+      suite_id: world.suite.id,
+      name: `${displayWorldName} copy`,
+      change: change.trim(),
+      ...(sources.selection ? { source_selection: sources.selection } : {}),
+    };
+    const signature = JSON.stringify(payload);
+    if (submission.current?.signature !== signature) {
+      submission.current = { signature, key: harnessIdempotencyKey() };
     }
+    starting.mutate(
+      { ...payload, idempotency_key: submission.current.key },
+      {
+        onSuccess: (created) =>
+          startTransition(() =>
+            navigate(
+              paths.dashboard.simulate.environments.detail(created.job.job_id),
+            ),
+          ),
+        onError: (failure) => {
+          if (failure?.error === "idempotency_conflict")
+            submission.current = null;
+        },
+      },
+    );
   };
   return (
     <StartCard
@@ -1041,7 +998,9 @@ function CustomizeTab({ world }) {
           agent. Attached sources are reviewed first, including how personal
           data is handled.
         </Typography>
-        {error && <Alert severity="error">{error}</Alert>}
+        {starting.error && (
+          <Alert severity="error">{errorMessage(starting.error)}</Alert>
+        )}
       </Stack>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={footSx}>
         <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>

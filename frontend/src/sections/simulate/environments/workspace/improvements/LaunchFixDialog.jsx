@@ -401,25 +401,34 @@ export function LaunchFixSetup({
 
   const start = async () => {
     try {
-      const fix = await launch.mutateAsync({
-        source_run_id: sourceRunId,
-        target_scenario_keys: targets,
-        protected_scenario_keys: protectedKeys,
-        surfaces,
-        locked_paths: locked,
-        budget_credits: budget,
-        max_minutes: minutes,
-        // A form that saw no model leaves the default to the platform.
-        ...(lockable ? { allowed_models: models } : {}),
-        ...(proposerModel ? { proposer_model: proposerModel } : {}),
-        reply_latency_margin_pct: latencyMargin,
-        cost_margin_pct: costMargin,
-        cost_limit_usd: costLimitOf(costLimit),
-        // On by default; the epoch's own header turns it off.
-        notify_me: true,
-      });
-      onClose();
-      go(paths.dashboard.simulate.environments.improvement(envId, fix.id));
+      await launch.mutateAsync(
+        {
+          source_run_id: sourceRunId,
+          target_scenario_keys: targets,
+          protected_scenario_keys: protectedKeys,
+          surfaces,
+          locked_paths: locked,
+          budget_credits: budget,
+          max_minutes: minutes,
+          // A form that saw no model leaves the default to the platform.
+          ...(lockable ? { allowed_models: models } : {}),
+          ...(proposerModel ? { proposer_model: proposerModel } : {}),
+          reply_latency_margin_pct: latencyMargin,
+          cost_margin_pct: costMargin,
+          cost_limit_usd: costLimitOf(costLimit),
+          // On by default; the epoch's own header turns it off.
+          notify_me: true,
+        },
+        {
+          // Not run once the form is closed: the epoch starts, the person stays put.
+          onSuccess: (fix) => {
+            onClose();
+            go(
+              paths.dashboard.simulate.environments.improvement(envId, fix.id),
+            );
+          },
+        },
+      );
     } catch (e) {
       const failure = fixErrorOf(e);
       // Another epoch started here first: read the options again, so the form

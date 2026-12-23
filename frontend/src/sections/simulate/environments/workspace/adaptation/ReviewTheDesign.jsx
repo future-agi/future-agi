@@ -28,6 +28,7 @@ import {
   useHarnessAdaptationDesign,
 } from "src/api/harness/releases";
 import { cancelHarnessJob } from "src/api/harness/harness";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import {
   errorMessage,
   terminalStages,
@@ -465,7 +466,6 @@ export default function ReviewTheDesign({
     meta: { errorHandled: true },
     // The job's cancel takes a reason code, not free text; the default is the user's.
     mutationFn: () => cancelHarnessJob(jobId),
-    onSuccess: () => navigate(backPath),
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
@@ -475,10 +475,6 @@ export default function ReviewTheDesign({
       // The existing attempt retains its reviewed pairing and history. Never reuse its proof.
       if (design?.state !== "failed") await cancelHarnessJob(jobId);
     },
-    onSuccess: () =>
-      navigate(
-        `${paths.dashboard.simulate.environments.root}?build=${encodeURIComponent(`world:${design.ready_environment_id}:start`)}`,
-      ),
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
@@ -490,15 +486,31 @@ export default function ReviewTheDesign({
         ...design.retry,
         idempotency_key: `retry:${jobId}`,
       }),
-    onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      navigate(
-        paths.dashboard.simulate.environments.detail(created.job.job_id),
-      );
-    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() }),
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
+  // Navigation belongs to the click, not the mutation: an answer that arrives after the
+  // person left must not move them.
+  const cancelAndLeave = () =>
+    cancel.mutate(undefined, { onSuccess: () => navigate(backPath) });
+  const reviseInPicker = () =>
+    revise.mutate(undefined, {
+      onSuccess: () =>
+        navigate(
+          `${paths.dashboard.simulate.environments.root}?build=${encodeURIComponent(`world:${design.ready_environment_id}:start`)}`,
+        ),
+    });
+  const retryAndOpen = () => {
+    if (retry.isPending) return;
+    retry.mutate(undefined, {
+      onSuccess: (created) =>
+        navigate(
+          paths.dashboard.simulate.environments.detail(created.job.job_id),
+        ),
+    });
+  };
   const result = job?.job?.metadata?.adaptation_result;
   // A finished adaptation without an environment (an agent that reaches none of the world's
   // tools) is only recorded, with the reason on its job.
@@ -515,8 +527,8 @@ export default function ReviewTheDesign({
       automatic={automatic}
       design={design}
       notMade={notMade}
-      onRevise={() => revise.mutate()}
-      onRetry={() => !retry.isPending && retry.mutate()}
+      onRevise={reviseInPicker}
+      onRetry={retryAndOpen}
       revising={revise.isPending}
       onApprove={() => approve.mutate()}
       approving={approve.isPending}
@@ -613,7 +625,7 @@ export default function ReviewTheDesign({
             disabled={finished}
             onClick={() => {
               setConfirmingCancel(false);
-              cancel.mutate();
+              cancelAndLeave();
             }}
           >
             Stop adaptation

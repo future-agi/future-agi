@@ -166,28 +166,29 @@ function VerifyChangeContent({
     !optionsQuery.isLoading &&
     !submit.isPending;
 
-  const handleVerify = async () => {
+  const handleVerify = () => {
     if (!canVerify || !effectiveRunId) return;
-    try {
-      const created = await submit.mutateAsync({
+    submit.mutate(
+      {
         source_run_id: effectiveRunId,
         agent_version_id: selectedVersionId,
         // On by default; the epoch's own header turns it off.
         notify_me: true,
-      });
-      onClose();
-      if (created?.id) {
-        navigate(
-          paths.dashboard.simulate.environments.improvement(
-            created.environment_id || activeEnvId,
-            created.id,
-          ),
-          backTo ? { state: { backTo } } : undefined,
-        );
-      }
-    } catch {
-      // Rendered inline via submitError.
-    }
+      },
+      {
+        onSuccess: (created) => {
+          onClose();
+          if (!created?.id) return;
+          navigate(
+            paths.dashboard.simulate.environments.improvement(
+              created.environment_id || activeEnvId,
+              created.id,
+            ),
+            backTo ? { state: { backTo } } : undefined,
+          );
+        },
+      },
+    );
   };
 
   const versions = options?.agent_versions ?? [];

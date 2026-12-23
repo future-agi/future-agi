@@ -797,6 +797,44 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(screen.getByLabelText("Read-only token")).toHaveValue("");
   });
 
+  it("doesn't move someone who left before the build was accepted", async () => {
+    sessionStorage.setItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY, "img-world-1");
+    getImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      reviews: {
+        tables: true,
+        tools: true,
+        personal_data: true,
+        relationships: true,
+      },
+    });
+    let answer;
+    buildImageWorld.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { unmount } = renderDrawer();
+    openContainerImageForm();
+    // Build stays disabled until the saved inspection has been read back.
+    await screen.findByText("2. Tables (2)");
+    const build = screen.getByRole("button", { name: "Build environment" });
+    await waitFor(() => expect(build).toBeEnabled());
+    fireEvent.click(build);
+    await waitFor(() => expect(buildImageWorld).toHaveBeenCalled());
+    expect(
+      screen.getByRole("button", { name: "Starting build…" }),
+    ).toBeDisabled();
+
+    unmount();
+    answer({ job: { job_id: "design-job-1" } });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
   it("shows server errors cleanly for review and publish failures", async () => {
     inspectImageWorld.mockResolvedValueOnce(SAMPLE_WORLD);
     reviewImageWorld.mockRejectedValueOnce({
@@ -944,7 +982,9 @@ describe("ContainerImageForm (World from your image)", () => {
     openContainerImageForm();
 
     await waitFor(() =>
-      expect(getImageWorld).toHaveBeenCalledWith("img-world-1"),
+      expect(getImageWorld).toHaveBeenCalledWith("img-world-1", {
+        signal: expect.any(AbortSignal),
+      }),
     );
     expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Image" })).toHaveValue(

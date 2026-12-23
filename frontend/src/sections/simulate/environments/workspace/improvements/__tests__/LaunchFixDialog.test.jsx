@@ -1006,6 +1006,31 @@ describe("LaunchFixDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("starts the epoch but doesn't move someone who closed the form meanwhile", async () => {
+    const user = userEvent.setup();
+    const { update } = renderDialog();
+    let answer;
+    axios.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+
+    update({ open: false });
+    // By text: a closing drawer is hidden from role queries before it is gone.
+    await waitFor(() => expect(screen.queryByText("Choose cases")).toBeNull());
+    answer({ data: { id: "fix-late" } });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("says plainly when the agent is not traced", async () => {
     renderDialog();
 
