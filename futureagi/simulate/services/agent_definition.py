@@ -149,10 +149,13 @@ class WebsocketFields(TypedDict, total=False):
     websocket_headers: dict[str, str] | None
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
+
+
 def _destination(url: str) -> tuple[str, str | None, int | str | None]:
     parts = urlsplit(url)
     try:
-        port: int | str | None = parts.port
+        port: int | str | None = parts.port or _DEFAULT_PORTS.get(parts.scheme)
     except ValueError:
         port = parts.netloc.rsplit(":", 1)[-1]
     return parts.scheme, parts.hostname, port

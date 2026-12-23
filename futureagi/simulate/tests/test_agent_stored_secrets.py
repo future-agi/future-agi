@@ -412,9 +412,15 @@ def test_a_chat_endpoint_moves_with_a_key_typed_in_the_same_save(
     assert _chat_state(chat_agent) == (MOVED_CHAT_URL, "new-chat-key")
 
 
-def test_a_new_path_or_query_keeps_the_chat_key(organization, workspace, chat_agent):
-    url = "https://agent.example.com/v2/chat?team=support"
-
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://agent.example.com/v2/chat?team=support",
+        "https://agent.example.com:443/v1/chat",
+    ],
+    ids=["path_and_query", "default_port_written_out"],
+)
+def test_the_same_host_keeps_the_chat_key(organization, workspace, chat_agent, url):
     response = _edit(
         _member_client(organization, workspace), chat_agent, websocket_url=url
     )
