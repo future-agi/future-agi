@@ -15,7 +15,9 @@ import random
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -202,6 +204,93 @@ def validate_target_url(url: str) -> str:
     return url.strip().rstrip("/")
 
 
+DEFAULT_BACKEND_URL = "http://backend"
+SCALE_MARKER_PATH = "/e2e/scale-marker/"
+GATEWAY_MARKER_MODEL = "scale-stack-marker"
+
+
+def verify_scale_stack_marker(
+    target_url: str,
+    *,
+    timeout: float = 5.0,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+) -> None:
+    """Confirm ``target_url`` is the isolated scale stack before sending traffic."""
+    safe_base = validate_target_url(target_url)
+    marker_url = f"{safe_base}{SCALE_MARKER_PATH}"
+    req = urllib.request.Request(marker_url, method="GET")
+    try:
+        with opener(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", None)
+            if status is None:
+                status = resp.getcode()
+            raw = resp.read()
+    except (OSError, urllib.error.URLError) as exc:
+        raise UnsafeTargetError(
+            f"refusing unverified target {safe_base!r}: scale marker check failed ({type(exc).__name__})"
+        ) from exc
+    if status != 200:
+        raise UnsafeTargetError(
+            f"refusing unverified target {safe_base!r}: {SCALE_MARKER_PATH} returned HTTP {status}"
+        )
+    try:
+        payload = json.loads(
+            raw.decode("utf-8", errors="replace")
+            if isinstance(raw, (bytes, bytearray))
+            else str(raw)
+        )
+    except ValueError as exc:
+        raise UnsafeTargetError(
+            f"refusing unverified target {safe_base!r}: {SCALE_MARKER_PATH} did not return JSON"
+        ) from exc
+    if not isinstance(payload, Mapping) or payload.get("scale_stack") is not True:
+        raise UnsafeTargetError(
+            f"refusing unverified target {safe_base!r}: {SCALE_MARKER_PATH} did not confirm scale_stack=true"
+        )
+
+
+def verify_scale_gateway_marker(
+    gateway_url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = 5.0,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+) -> None:
+    """Confirm ``gateway_url`` serves the isolated scale gateway marker model."""
+    safe_base = validate_target_url(gateway_url)
+    marker_url = f"{safe_base}/v1/models/{GATEWAY_MARKER_MODEL}"
+    req_headers = {str(k): str(v) for k, v in (headers or {}).items()}
+    req = urllib.request.Request(marker_url, headers=req_headers, method="GET")
+    try:
+        with opener(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", None)
+            if status is None:
+                status = resp.getcode()
+            raw = resp.read()
+    except (OSError, urllib.error.URLError) as exc:
+        raise UnsafeTargetError(
+            f"refusing unverified gateway {safe_base!r}: scale gateway marker check failed ({type(exc).__name__})"
+        ) from exc
+    if status != 200:
+        raise UnsafeTargetError(
+            f"refusing unverified gateway {safe_base!r}: /v1/models/{GATEWAY_MARKER_MODEL} returned HTTP {status}"
+        )
+    try:
+        payload = json.loads(
+            raw.decode("utf-8", errors="replace")
+            if isinstance(raw, (bytes, bytearray))
+            else str(raw)
+        )
+    except ValueError as exc:
+        raise UnsafeTargetError(
+            f"refusing unverified gateway {safe_base!r}: /v1/models/{GATEWAY_MARKER_MODEL} did not return JSON"
+        ) from exc
+    if not isinstance(payload, Mapping) or payload.get("id") != GATEWAY_MARKER_MODEL:
+        raise UnsafeTargetError(
+            f"refusing unverified gateway {safe_base!r}: /v1/models/{GATEWAY_MARKER_MODEL} did not confirm marker model"
+        )
+
+
 TERMINAL_JOB_STATES = frozenset({"completed", "failed", "canceled"})
 
 
@@ -237,8 +326,13 @@ def extract_job_id(body: bytes) -> str | None:
         return None
     if isinstance(data, dict):
         job = data.get("job")
-        if isinstance(job, dict) and job.get("id"):
-            return str(job["id"])
+        if isinstance(job, dict):
+            if job.get("job_id"):
+                return str(job["job_id"])
+            if job.get("id"):
+                return str(job["id"])
+        if data.get("job_id"):
+            return str(data["job_id"])
         if data.get("id"):
             return str(data["id"])
     return None
@@ -590,7 +684,7 @@ def classify_failure(
     exception: BaseException | None = None,
 ) -> str | None:
     """Classify an HTTP outcome into one of the five scale-load/1 failure kinds or None."""
-    if exception is None and status_code is not None and 200 <= status_code < 400:
+    if exception is None and status_code is not None and 200 <= status_code < 300:
         return None
     error_code = _extract_error_code(body)
     if error_code in INJECTED_ERROR_CODES:
@@ -981,6 +1075,47 @@ class JourneyRuntime:
         self.target_url: str = ""
         self._lock = threading.Lock()
         self._hooks_installed = False
+        self.require_marker = False
+        self._marker_verified_for: str | None = None
+        self._gateway_marker_verified_for: set[str] = set()
+        self.marker_opener: Callable[..., Any] = urllib.request.urlopen
+        self._stop_checks: list[Callable[[], None]] = []
+
+    def register_stop_check(self, fn: Callable[[], None]) -> None:
+        with self._lock:
+            self._stop_checks.append(fn)
+
+    def run_stop_checks(self) -> None:
+        with self._lock:
+            checks = list(self._stop_checks)
+        for fn in checks:
+            fn()
+
+    def ensure_target_verified(self, target_url: str) -> None:
+        safe_base = validate_target_url(target_url)
+        if not self.require_marker:
+            return
+        with self._lock:
+            if self._marker_verified_for == safe_base:
+                return
+        verify_scale_stack_marker(safe_base, opener=self.marker_opener)
+        with self._lock:
+            self._marker_verified_for = safe_base
+
+    def ensure_gateway_verified(
+        self, gateway_url: str, *, headers: Mapping[str, str] | None = None
+    ) -> None:
+        safe_base = validate_target_url(gateway_url)
+        if not self.require_marker:
+            return
+        with self._lock:
+            if safe_base in self._gateway_marker_verified_for:
+                return
+        verify_scale_gateway_marker(
+            safe_base, headers=headers, opener=self.marker_opener
+        )
+        with self._lock:
+            self._gateway_marker_verified_for.add(safe_base)
 
     def configure(
         self,
@@ -988,8 +1123,12 @@ class JourneyRuntime:
         target_url: str,
         manifest_path: str | pathlib.Path | None = None,
         orgs: Sequence[Mapping[str, Any]] | None = None,
+        verify_marker: bool = False,
     ) -> None:
         validated = validate_target_url(target_url)
+        if verify_marker:
+            self.require_marker = True
+            self.ensure_target_verified(validated)
         self.target_url = validated
         if orgs is not None:
             self.org_pool = OrgPool(orgs, self.journey)
@@ -1005,12 +1144,17 @@ class JourneyRuntime:
 
         def _on_test_start(environment: Any, **_kwargs: Any) -> None:
             host = getattr(environment, "host", None) or os.getenv(
-                "SCALE_TARGET_URL", "http://backend:8000"
+                "SCALE_TARGET_URL", DEFAULT_BACKEND_URL
             )
             manifest = os.getenv("SCALE_SEED_MANIFEST", "")
-            self.configure(target_url=host, manifest_path=manifest or None)
+            self.configure(
+                target_url=host,
+                manifest_path=manifest or None,
+                verify_marker=True,
+            )
 
         def _on_test_stop(environment: Any, **_kwargs: Any) -> None:
+            self.run_stop_checks()
             load_out = os.getenv("SCALE_LOAD_OUT")
             handoff_out = os.getenv("SCALE_HANDOFF_OUT")
             if load_out:
@@ -1026,6 +1170,7 @@ class ScaleUserBase(FastHttpUser):
     abstract = True
     connection_timeout = 10.0
     network_timeout = 60.0
+    max_redirects = 0
     runtime: JourneyRuntime
 
     def on_start(self) -> None:
@@ -1057,14 +1202,22 @@ class ScaleUserBase(FastHttpUser):
     ) -> tuple[int | None, bytes, dict[str, str], float]:
         if base_url is not None:
             safe_base = validate_target_url(base_url)
+            if self.runtime.require_marker:
+                marker_host = (
+                    self.runtime.target_url
+                    or getattr(self, "host", "")
+                    or os.getenv("SCALE_TARGET_URL", DEFAULT_BACKEND_URL)
+                )
+                self.runtime.ensure_target_verified(marker_host)
             url = f"{safe_base}/{path.lstrip('/')}"
         else:
             effective_host = (
                 getattr(self, "host", "")
                 or self.runtime.target_url
-                or os.getenv("SCALE_TARGET_URL", "http://backend:8000")
+                or os.getenv("SCALE_TARGET_URL", DEFAULT_BACKEND_URL)
             )
             validate_target_url(effective_host)
+            self.runtime.ensure_target_verified(effective_host)
             url = path if path.startswith("/") else f"/{path}"
 
         req_kwargs: dict[str, Any] = {

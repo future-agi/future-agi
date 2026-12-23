@@ -238,6 +238,11 @@ jobs:
           python3 -I -m unittest discover -s load/locustfiles -p 'test_*.py' -v
           python3 -I -m unittest discover -s load/scale_runner -p 'test_*.py' -v
           node --test load/scale_probes/probe.test.mjs
+      - name: Scale real Locust FastHttpUser client test against pinned requirements
+        run: |
+          python3 -m venv /tmp/scale-locust-venv
+          /tmp/scale-locust-venv/bin/pip install --no-cache-dir -r load/scale_runner/requirements.txt
+          /tmp/scale-locust-venv/bin/python -m unittest load/locustfiles/real_locust_client_test.py -v
 
   changes:
     needs: queue-pool

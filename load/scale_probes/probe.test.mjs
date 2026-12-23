@@ -7,20 +7,24 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  DEFAULT_FRONTEND_URL,
   PROBES_SCHEMA,
   buildProbesResult,
   buildStorageState,
+  isAllowedBrowserUrl,
   loadRoutes,
+  parseArgs,
   percentile,
   resolveRoute,
   runProbeLoop,
   validateTargetUrl,
+  verifyScaleStackTarget,
   writeJsonAtomic,
 } from "./probe.mjs";
 
 test("target safety guard allows internal/local hosts and blocks public/dev/prod hosts", () => {
   for (const ok of [
-    "http://frontend:3000",
+    "http://frontend:8080",
     "http://localhost:3100",
     "http://127.0.0.1:3100",
     "http://[::1]:3100",
@@ -87,11 +91,11 @@ test("percentile computes deterministic linear-interpolated p95", () => {
 });
 
 test("buildStorageState produces Playwright localStorage payload", () => {
-  const state = buildStorageState("http://frontend:3000/", {
+  const state = buildStorageState("http://frontend:8080/", {
     access_token: "acc-demo",
     refresh_token: "ref-demo",
   });
-  assert.equal(state.origins[0].origin, "http://frontend:3000");
+  assert.equal(state.origins[0].origin, "http://frontend:8080");
   const entries = Object.fromEntries(
     state.origins[0].localStorage.map((item) => [item.name, item.value]),
   );
@@ -252,4 +256,113 @@ test("runProbeLoop counts warmup inside deadline, survives probe errors, and rej
     });
     assert.equal(res.status, 3, `expected exit 3 for ${badArgs.join(" ")}`);
   }
+});
+
+test("default frontend URL matches frontend/docker-entrypoint.sh internal port", () => {
+  const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+  const entrypoint = readFileSync(
+    join(repoRoot, "frontend", "docker-entrypoint.sh"),
+    "utf8",
+  );
+  const match = entrypoint.match(/FRONTEND_HTTP_PORT:-(\d+)/);
+  assert.ok(match, "expected FRONTEND_HTTP_PORT default in frontend/docker-entrypoint.sh");
+  const expectedUrl = `http://frontend:${match[1]}`;
+  assert.equal(DEFAULT_FRONTEND_URL, expectedUrl);
+  assert.equal(parseArgs([]).baseUrl, expectedUrl);
+});
+
+test("verifyScaleStackTarget validates frontend /config.js VITE_HOST_API and backend /e2e/scale-marker/", async () => {
+  const okFetch = async (url) => {
+    if (url === "http://frontend:8080/config.js") {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return 'window.__ENV__ = { VITE_HOST_API: "http://backend" };';
+        },
+      };
+    }
+    if (url === "http://backend/e2e/scale-marker/") {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { scale_stack: true };
+        },
+      };
+    }
+    return { ok: false, status: 404, async text() { return ""; } };
+  };
+  const verified = await verifyScaleStackTarget("http://frontend:8080", {
+    fetchImpl: okFetch,
+  });
+  assert.deepEqual(verified, {
+    frontendUrl: "http://frontend:8080",
+    backendUrl: "http://backend",
+  });
+
+  // Missing scale marker (404) must fail closed.
+  await assert.rejects(
+    () =>
+      verifyScaleStackTarget("http://frontend:8080", {
+        fetchImpl: async (url) =>
+          url.endsWith("/config.js")
+            ? {
+                ok: true,
+                status: 200,
+                async text() {
+                  return 'window.__ENV__ = { VITE_HOST_API: "http://backend" };';
+                },
+              }
+            : { ok: false, status: 404, async json() { return {}; } },
+      }),
+    /scale marker check failed/,
+  );
+
+  // Public VITE_HOST_API must be refused before fetching marker.
+  await assert.rejects(
+    () =>
+      verifyScaleStackTarget("http://frontend:8080", {
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          async text() {
+            return 'window.__ENV__ = { VITE_HOST_API: "https://app.futureagi.com" };';
+          },
+        }),
+      }),
+    /refusing unsafe target host/,
+  );
+});
+
+test("browser guard covers http, https, ws, wss, redirects, and blocks service workers", () => {
+  for (const ok of [
+    "http://frontend:8080/dashboard",
+    "http://backend/accounts/workspace/list/",
+    "ws://frontend:8080/ws",
+    "wss://backend/ws",
+    "about:blank",
+    "data:text/plain,ok",
+    "blob:http://frontend:8080/abc",
+  ]) {
+    assert.equal(isAllowedBrowserUrl(ok), true, ok);
+  }
+  for (const bad of [
+    "https://app.futureagi.com/api",
+    "wss://app.futureagi.com/ws",
+    "ws://169.254.169.254/latest",
+    "http://1.1.1.1/",
+    "file:///etc/passwd",
+    "",
+  ]) {
+    assert.equal(isAllowedBrowserUrl(bad), false, bad);
+  }
+
+  const probeSrc = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "probe.mjs"),
+    "utf8",
+  );
+  assert.match(probeSrc, /serviceWorkers:\s*"block"/);
+  assert.match(probeSrc, /redirectedFrom\(\)/);
+  assert.match(probeSrc, /page\.on\("websocket"/);
 });

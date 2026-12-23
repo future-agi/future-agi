@@ -552,6 +552,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 head=SAMPLE_HEAD,
                 out_dir=tmp_dir / "out",
                 put_lock_file=lock_file,
+                lock_file=tmp_dir / "runner.lock",
                 repo_root=self._make_fake_repo(tmp_dir / "repo"),
             )
             runner = run_scale.ScaleRunner(
@@ -574,6 +575,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 head=SAMPLE_HEAD,
                 out_dir=tmp_dir / "out",
                 put_lock_file=tmp_dir / "missing-lock",
+                lock_file=tmp_dir / "runner.lock",
                 target_url="https://app.futureagi.com",
                 repo_root=self._make_fake_repo(tmp_dir / "repo"),
             )
@@ -636,21 +638,36 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             out_dir=out_dir,
             run_id="j1-test-run",
             put_lock_file=tmp_dir / "missing-lock",
+            lock_file=tmp_dir / "runner.lock",
             skip_probes=True,
             repo_root=repo,
         )
 
         runner_box: list[run_scale.ScaleRunner] = []
+        up_called = [False]
 
         def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
             calls.append(list(argv))
             cmd = list(argv)
-            if "ps" in cmd and "-q" in cmd:
+            if "up" in cmd and "--wait" in cmd:
+                up_called[0] = True
+                return run_scale.CmdResult(0)
+            if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                return run_scale.CmdResult(
+                    0, "cid-backend\ncid-clickhouse\n" if up_called[0] else ""
+                )
+            if "compose" in cmd and "ps" in cmd and "-q" in cmd:
                 service = cmd[-1]
                 return run_scale.CmdResult(0, f"cid-{service}\n")
+            if cmd[:3] == ["docker", "image", "inspect"]:
+                return run_scale.CmdResult(0, f"sha256:img-{cmd[-1]}\n")
             if cmd[:2] == ["docker", "inspect"]:
+                if "--format" in cmd and "{{json .Config.Env}}" in cmd:
+                    return run_scale.CmdResult(
+                        0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                    )
                 return run_scale.CmdResult(
-                    0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                    0, "backend=sha256:backend1\nclickhouse=sha256:ch1\n"
                 )
             if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith("seed-manifest.json"):
                 manifest = {
@@ -894,6 +911,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 head=SAMPLE_HEAD,
                 out_dir=tmp_dir / "out",
                 compose_project="-bad-project",
+                lock_file=tmp_dir / "runner.lock",
                 repo_root=self._make_fake_repo(tmp_dir / "repo"),
             )
             runner = run_scale.ScaleRunner(
@@ -929,9 +947,11 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                     head=SAMPLE_HEAD,
                     out_dir=out_dir,
                     run_id=f"smoke-root-{mode}",
+                    lock_file=tmp_dir / "runner.lock",
                     skip_probes=False,
                     repo_root=repo,
                 )
+                up_called = [False]
 
                 def fake_exec(
                     argv: list[str],
@@ -940,15 +960,27 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                     _out_dir: pathlib.Path = out_dir,
                     _probe_done: threading.Event = probe_done,
                     _observed_modes: dict[str, int] = observed_modes,
+                    _up_called: list[bool] = up_called,
                     **_kw: Any,
                 ) -> run_scale.CmdResult:
                     cmd = list(argv)
-                    if "ps" in cmd and "-q" in cmd:
-                        return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
-                    if cmd[:2] == ["docker", "inspect"]:
+                    if "up" in cmd and "--wait" in cmd:
+                        _up_called[0] = True
+                        return run_scale.CmdResult(0)
+                    if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
                         return run_scale.CmdResult(
-                            0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                            0, "cid-backend\n" if _up_called[0] else ""
                         )
+                    if "compose" in cmd and "ps" in cmd and "-q" in cmd:
+                        return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                    if cmd[:3] == ["docker", "image", "inspect"]:
+                        return run_scale.CmdResult(0, "sha256:runner1\n")
+                    if cmd[:2] == ["docker", "inspect"]:
+                        if "--format" in cmd and "{{json .Config.Env}}" in cmd:
+                            return run_scale.CmdResult(
+                                0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                            )
+                        return run_scale.CmdResult(0, "backend=sha256:backend1\n")
                     if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
                         "seed-manifest.json"
                     ):
@@ -969,7 +1001,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                         return run_scale.CmdResult(0)
                     if (
                         cmd[:2] == ["docker", "run"]
-                        and "futureagi-scale-probe:latest" in cmd
+                        and "futureagi-scale-probe:e2e-local" in cmd
                     ):
                         out_mount = next(
                             cmd[i + 1]
@@ -1087,6 +1119,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 out_dir=out_dir,
                 run_id="j1-sigterm-test",
                 put_lock_file=tmp_dir / "missing-lock",
+                lock_file=tmp_dir / "runner.lock",
                 skip_probes=True,
                 repo_root=repo,
             )
@@ -1094,6 +1127,8 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
                 calls.append(list(argv))
                 cmd = list(argv)
+                if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                    return run_scale.CmdResult(0, "")
                 if "up" in cmd and "--wait" in cmd:
                     os.kill(os.getpid(), signal.SIGTERM)
                 elif cmd[:3] == ["docker", "rm", "-f"]:
@@ -1127,19 +1162,30 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 head=SAMPLE_HEAD,
                 out_dir=out_dir,
                 put_lock_file=tmp_dir / "missing-lock",
+                lock_file=tmp_dir / "runner.lock",
                 skip_probes=True,
                 repo_root=repo,
             )
+            up_called = [False]
 
             def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
                 calls.append(list(argv))
                 cmd = list(argv)
-                if "ps" in cmd and "-q" in cmd:
+                if "up" in cmd and "--wait" in cmd:
+                    up_called[0] = True
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                    return run_scale.CmdResult(
+                        0, "cid-backend\n" if up_called[0] else ""
+                    )
+                if "compose" in cmd and "ps" in cmd and "-q" in cmd:
                     return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
                 if cmd[:2] == ["docker", "inspect"]:
-                    return run_scale.CmdResult(
-                        0, json.dumps(["AWS_SECRET_ACCESS_KEY=leaked"])
-                    )
+                    if "--format" in cmd and "{{json .Config.Env}}" in cmd:
+                        return run_scale.CmdResult(
+                            0, json.dumps(["AWS_SECRET_ACCESS_KEY=leaked"])
+                        )
+                    return run_scale.CmdResult(0, "backend=sha256:backend1\n")
                 return run_scale.CmdResult(0)
 
             runner = run_scale.ScaleRunner(
@@ -1171,8 +1217,498 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         self.assertEqual(run_doc["outcome"], "completed")
+        self.assertIn("images", run_doc)
+        self.assertEqual(run_doc["images"].get("backend"), "sha256:backend1")
         self.assertTrue((out_dir / "diagnostics" / "compose-ps.txt").is_file())
         self.assertTrue(any("down" in c and "-v" in c for c in calls))
+
+    def test_default_urls_and_collector_auth_match_real_service_rules(self) -> None:
+        import re
+
+        be_ep = (REPO_ROOT / "futureagi" / "entrypoint.sh").read_text(encoding="utf-8")
+        be_port = int(re.search(r"--port\s+(\d+)", be_ep).group(1))
+        fe_ep = (REPO_ROOT / "frontend" / "docker-entrypoint.sh").read_text(
+            encoding="utf-8"
+        )
+        fe_port = int(re.search(r"FRONTEND_HTTP_PORT:-(\d+)", fe_ep).group(1))
+        expected_be = "http://backend" if be_port == 80 else f"http://backend:{be_port}"
+        expected_fe = f"http://frontend:{fe_port}"
+
+        cfg = run_scale.RunnerConfig(
+            journey="j1", head=SAMPLE_HEAD, out_dir=pathlib.Path("/tmp/x")
+        )
+        self.assertEqual(cfg.target_url, expected_be)
+        self.assertEqual(cfg.frontend_url, expected_fe)
+        self.assertEqual(cfg.locust_image, "futureagi-scale-locust:e2e-local")
+        self.assertEqual(cfg.probe_image, "futureagi-scale-probe:e2e-local")
+        parsed = run_scale.parse_args(
+            ["--journey", "j1", "--head", SAMPLE_HEAD, "--out", "/tmp/x"]
+        )
+        self.assertEqual(parsed.target_url, expected_be)
+        self.assertEqual(parsed.frontend_url, expected_fe)
+
+        admin_auth_go = (
+            REPO_ROOT / "fi-collector" / "cmd" / "fi-collector" / "admin_auth.go"
+        ).read_text(encoding="utf-8")
+        self.assertIn("FI_COLLECTOR_ADMIN_TOKEN", admin_auth_go)
+        lag_script = drain_config._fi_collector_lag_script("http://fi-collector:9464")
+        self.assertIn("FI_COLLECTOR_ADMIN_TOKEN", lag_script)
+        self.assertIn("Authorization", lag_script)
+        gw_script = drain_config._gateway_webhook_unflushed_script(
+            "http://agentcc-gateway:8080"
+        )
+        self.assertIn("AGENTCC_ADMIN_TOKEN", gw_script)
+        self.assertIn("Authorization", gw_script)
+
+    def test_drain_metrics_scripts_require_bearer_token_against_real_http_server(
+        self,
+    ) -> None:
+        import http.server
+        import threading
+
+        collector_tok = "scale-collector-token-test-1234567890"
+        gw_tok = "scale-gateway-token-test-1234567890"
+
+        class _MetricsHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                auth = self.headers.get("Authorization", "")
+                if self.path == "/metrics":
+                    if auth != f"Bearer {collector_tok}":
+                        self.send_response(401)
+                        self.end_headers()
+                        return
+                    body = (
+                        b"fi_collector_writer_rows_accepted_total 10\n"
+                        b"fi_collector_writer_rows_inserted_total 3\n"
+                    )
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path == "/-/metrics":
+                    if auth != f"Bearer {gw_tok}":
+                        self.send_response(401)
+                        self.end_headers()
+                        return
+                    body = b"agentcc_log_flusher_buffer_records 4\n"
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, _fmt: str, *_args: Any) -> None:
+                return
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MetricsHandler)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            lag_script = drain_config._fi_collector_lag_script(base)
+            gw_script = drain_config._gateway_webhook_unflushed_script(base)
+
+            no_auth_lag = subprocess.run(
+                [sys.executable, "-c", lag_script],
+                env={"PATH": os.environ.get("PATH", "")},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(no_auth_lag.returncode, 0)
+
+            ok_lag = subprocess.run(
+                [sys.executable, "-c", lag_script],
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "FI_COLLECTOR_ADMIN_TOKEN": collector_tok,
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(ok_lag.returncode, 0, ok_lag.stderr)
+            self.assertEqual(ok_lag.stdout.strip(), "7")
+
+            no_auth_gw = subprocess.run(
+                [sys.executable, "-c", gw_script],
+                env={"PATH": os.environ.get("PATH", "")},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(no_auth_gw.returncode, 0)
+
+            ok_gw = subprocess.run(
+                [sys.executable, "-c", gw_script],
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "AGENTCC_ADMIN_TOKEN": gw_tok,
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(ok_gw.returncode, 0, ok_gw.stderr)
+            self.assertEqual(ok_gw.stdout.strip(), "4")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_refuses_dangerous_project_names_existing_containers_docker_host_non_empty_out_and_lock(
+        self,
+    ) -> None:
+        import fcntl
+
+        for bad_proj in ("futureagi", "futureagi-e2e", "prod", "default"):
+            with self.assertRaises(run_scale.RunnerRefusedError, msg=bad_proj):
+                run_scale.build_compose_base_argv(
+                    repo_root=REPO_ROOT, compose_project=bad_proj
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+
+            # Existing containers in target project must be refused before compose up.
+            calls: list[list[str]] = []
+            cfg = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=tmp_dir / "out-existing",
+                lock_file=tmp_dir / "runner1.lock",
+                repo_root=repo,
+            )
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=lambda argv, **_kw: (
+                    calls.append(list(argv)) or run_scale.CmdResult(0, "existing-cid\n")
+                ),
+                sampler_factory=_StubSampler,
+                install_signals=False,
+            )
+            self.assertEqual(runner.run(), 3)
+            self.assertFalse(any("up" in c for c in calls))
+            self.assertFalse(any("down" in c for c in calls))
+
+            # DOCKER_HOST set must be refused before touching docker.
+            calls.clear()
+            cfg_dh = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=tmp_dir / "out-dh",
+                lock_file=tmp_dir / "runner2.lock",
+                repo_root=repo,
+            )
+            with mock.patch.dict(
+                os.environ, {"DOCKER_HOST": "tcp://remote-host:2376"}, clear=False
+            ):
+                runner_dh = run_scale.ScaleRunner(
+                    cfg_dh,
+                    exec_fn=lambda argv, **_kw: (
+                        calls.append(list(argv)) or run_scale.CmdResult(0)
+                    ),
+                    sampler_factory=_StubSampler,
+                    install_signals=False,
+                )
+                self.assertEqual(runner_dh.run(), 3)
+            self.assertEqual(calls, [])
+
+            # Safe subprocess env strips secrets, COMPOSE_PROFILES, and DOCKER_HOST.
+            synth_openai = "sk-" + "live-" + "secret000000000000"
+            synth_jwt = "eyJ" + "0.real.jwt"
+            filtered = run_scale.build_safe_subprocess_env(
+                {
+                    "PATH": "/usr/bin",
+                    "HOME": "/tmp",
+                    "SCALE_HOLD_SECONDS": "120",
+                    "OPENAI_API_KEY": synth_openai,
+                    "DAYTONA_API_KEY": "dtn-live",
+                    "EE_LICENSE_KEY": synth_jwt,
+                    "COMPOSE_PROFILES": "workers",
+                    "DOCKER_HOST": "tcp://remote:2376",
+                }
+            )
+            self.assertEqual(
+                filtered,
+                {"PATH": "/usr/bin", "HOME": "/tmp", "SCALE_HOLD_SECONDS": "120"},
+            )
+
+            # Non-empty --out must be refused before touching docker.
+            non_empty = tmp_dir / "out-stale"
+            non_empty.mkdir()
+            (non_empty / "run.json").write_text("{}", encoding="utf-8")
+            cfg_out = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=non_empty,
+                lock_file=tmp_dir / "runner3.lock",
+                repo_root=repo,
+            )
+            runner_out = run_scale.ScaleRunner(
+                cfg_out,
+                exec_fn=lambda argv, **_kw: (
+                    calls.append(list(argv)) or run_scale.CmdResult(0)
+                ),
+                sampler_factory=_StubSampler,
+                install_signals=False,
+            )
+            self.assertEqual(runner_out.run(), 3)
+            self.assertEqual(calls, [])
+
+            # Exclusive lock held by another process/fd must refuse concurrent run.
+            lock_path = tmp_dir / "shared.lock"
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                cfg_lock = run_scale.RunnerConfig(
+                    journey="j1",
+                    head=SAMPLE_HEAD,
+                    out_dir=tmp_dir / "out-lock",
+                    lock_file=lock_path,
+                    repo_root=repo,
+                )
+                runner_lock = run_scale.ScaleRunner(
+                    cfg_lock,
+                    exec_fn=lambda argv, **_kw: (
+                        calls.append(list(argv)) or run_scale.CmdResult(0)
+                    ),
+                    sampler_factory=_StubSampler,
+                    install_signals=False,
+                )
+                self.assertEqual(runner_lock.run(), 3)
+                self.assertEqual(calls, [])
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+
+    def test_failed_down_exits_3_with_no_completed_run_json_and_teardown_survives_signal(
+        self,
+    ) -> None:
+        import signal
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            out_dir = tmp_dir / "out"
+            calls: list[list[str]] = []
+            up_called = [False]
+            cfg = run_scale.RunnerConfig(
+                journey="j1",
+                head=SAMPLE_HEAD,
+                out_dir=out_dir,
+                run_id="j1-down-fail",
+                lock_file=tmp_dir / "runner.lock",
+                skip_probes=True,
+                repo_root=repo,
+            )
+
+            def fake_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                calls.append(list(argv))
+                cmd = list(argv)
+                if "up" in cmd and "--wait" in cmd:
+                    up_called[0] = True
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                    return run_scale.CmdResult(
+                        0, "cid-backend\n" if up_called[0] else ""
+                    )
+                if "compose" in cmd and "ps" in cmd and "-q" in cmd:
+                    return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                if cmd[:3] == ["docker", "image", "inspect"]:
+                    return run_scale.CmdResult(0, "sha256:runner1\n")
+                if cmd[:2] == ["docker", "inspect"]:
+                    if "--format" in cmd and "{{json .Config.Env}}" in cmd:
+                        return run_scale.CmdResult(
+                            0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                        )
+                    return run_scale.CmdResult(0, "backend=sha256:backend1\n")
+                if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                    "seed-manifest.json"
+                ):
+                    pathlib.Path(cmd[-1]).write_text(
+                        json.dumps(
+                            {
+                                "org_ids": [SAMPLE_ORG_ID],
+                                "orgs": [{"organization_id": SAMPLE_ORG_ID}],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                    "storage-state.json"
+                ):
+                    pathlib.Path(cmd[-1]).write_text("{}", encoding="utf-8")
+                    return run_scale.CmdResult(0)
+                if cmd[:2] == ["docker", "run"] and any(
+                    "j1_sandbox_queuing.py" in a for a in cmd
+                ):
+                    (out_dir / "load.json").write_text(
+                        json.dumps({"schema": "scale-load/1"}), encoding="utf-8"
+                    )
+                    return run_scale.CmdResult(0)
+                if len(cmd) >= 3 and cmd[2] == "drain":
+                    out_idx = cmd.index("--out") + 1
+                    pathlib.Path(cmd[out_idx]).write_text(
+                        json.dumps(
+                            {
+                                "schema": "scale-drain/1",
+                                "journey": "j1",
+                                "in_flight": 0,
+                                "failed_count": 0,
+                                "reaped_count": 0,
+                                "total_terminal": 5,
+                                "drain_seconds": 1.0,
+                                "details": {
+                                    "checks": [],
+                                    "infra": [],
+                                    "timed_out": False,
+                                },
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    return run_scale.CmdResult(0)
+                if cmd[:3] == ["docker", "rm", "-f"]:
+                    # A first SIGTERM during normal teardown must NOT abort compose down.
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return run_scale.CmdResult(0)
+                if "down" in cmd and "-v" in cmd:
+                    return run_scale.CmdResult(1, "", "network still in use")
+                return run_scale.CmdResult(0)
+
+            runner = run_scale.ScaleRunner(
+                cfg,
+                exec_fn=fake_exec,
+                sampler_factory=_StubSampler,
+                install_signals=True,
+            )
+            rc = runner.run()
+            self.assertEqual(rc, 3)
+            self.assertTrue(any("down" in c and "-v" in c for c in calls))
+            self.assertFalse((out_dir / "run.json").exists())
+            self.assertTrue((out_dir / "diagnostics" / "teardown-error.txt").is_file())
+
+        if hasattr(signal, "SIGHUP"):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_dir = pathlib.Path(tmp)
+                repo = self._make_fake_repo(tmp_dir / "repo")
+                out_dir = tmp_dir / "out-hup"
+                hup_calls: list[list[str]] = []
+                cfg_hup = run_scale.RunnerConfig(
+                    journey="j1",
+                    head=SAMPLE_HEAD,
+                    out_dir=out_dir,
+                    lock_file=tmp_dir / "runner-hup.lock",
+                    skip_probes=True,
+                    repo_root=repo,
+                )
+
+                def hup_exec(argv: list[str], **_kw: Any) -> run_scale.CmdResult:
+                    hup_calls.append(list(argv))
+                    cmd = list(argv)
+                    if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                        return run_scale.CmdResult(0, "")
+                    if "up" in cmd and "--wait" in cmd:
+                        os.kill(os.getpid(), signal.SIGHUP)
+                    return run_scale.CmdResult(0)
+
+                runner_hup = run_scale.ScaleRunner(
+                    cfg_hup,
+                    exec_fn=hup_exec,
+                    sampler_factory=_StubSampler,
+                    install_signals=True,
+                )
+                self.assertEqual(runner_hup.run(), 75)
+                self.assertTrue(any("down" in c and "-v" in c for c in hup_calls))
+
+    def test_unmeasured_resources_redacted_diagnostics_and_build_assets(self) -> None:
+        # Sampler must fail closed when docker returns no containers, psql fails, or /proc is missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            sampler = resources.ResourceSampler(
+                compose_project="futureagi-scale-j1",
+                pg_container="pg-1",
+                runner=lambda argv, _t: (
+                    (0, "") if argv[:2] == ["docker", "ps"] else (1, "")
+                ),
+                proc_root=pathlib.Path(tmp) / "missing-proc",
+                clock=lambda: 1.0,
+            )
+            with self.assertRaises(RuntimeError) as caught:
+                sampler.stop(final_sample=True)
+            msg = str(caught.exception)
+            self.assertIn("docker container inspect", msg)
+            self.assertIn("postgres pg_stat_activity", msg)
+            self.assertIn("host /proc metrics", msg)
+
+            # Runner must redact secrets from captured diagnostics.
+            diag_out = pathlib.Path(tmp) / "diag-out"
+            synth_sk = "sk-" + "proj-" + "abcdefghijklmnopqrstuvwxyz"
+            synth_jwt_hdr = "eyJ" + "hbGciOiJSUzI1NiJ9"
+            synth_jwt_full = (
+                synth_jwt_hdr
+                + "."
+                + "eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+                + "."
+                + "sig_1234567890123"
+            )
+            fake_secret_logs = (
+                "Authorization: Bearer top-secret-token-value\n"
+                "X-Api-Key: fi_scale_secret123\n"
+                f"OPENAI_API_KEY={synth_sk}\n"
+                f"jwt={synth_jwt_full}\n"
+            )
+            run_scale.capture_diagnostics(
+                exec_fn=lambda argv, **_kw: run_scale.CmdResult(
+                    0, fake_secret_logs if "logs" in argv else "backend Up\n"
+                ),
+                compose_base=["docker", "compose"],
+                out_dir=diag_out,
+                reason="failed with Bearer secret-reason-token-value",
+            )
+            saved_logs = (diag_out / "diagnostics" / "compose-logs-tail.txt").read_text(
+                encoding="utf-8"
+            )
+            saved_reason = (diag_out / "diagnostics" / "reason.txt").read_text(
+                encoding="utf-8"
+            )
+            for leaked in (
+                "top-secret-token-value",
+                "fi_scale_secret123",
+                synth_sk,
+                synth_jwt_hdr,
+                "secret-reason-token-value",
+            ):
+                self.assertNotIn(leaked, saved_logs)
+                self.assertNotIn(leaked, saved_reason)
+
+        # Runner image build script, digest pins, and geventhttpclient <2.4.0 pin.
+        build_sh = REPO_ROOT / "load" / "scale_runner" / "build-images.sh"
+        self.assertTrue(build_sh.is_file())
+        self.assertTrue(os.access(build_sh, os.X_OK))
+        build_text = build_sh.read_text(encoding="utf-8")
+        self.assertIn("e2e-local", build_text)
+        self.assertIn("futureagi-scale-locust:", build_text)
+        self.assertIn("futureagi-scale-probe:", build_text)
+
+        locust_df = (
+            REPO_ROOT / "load" / "scale_runner" / "Dockerfile.locust"
+        ).read_text(encoding="utf-8")
+        probe_df = (REPO_ROOT / "load" / "scale_probes" / "Dockerfile.probe").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(locust_df, r"FROM python:3\.12-slim@sha256:[0-9a-f]{64}")
+        self.assertRegex(
+            probe_df,
+            r"FROM mcr\.microsoft\.com/playwright:v1\.52\.0-noble@sha256:[0-9a-f]{64}",
+        )
+        reqs = (REPO_ROOT / "load" / "scale_runner" / "requirements.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(reqs, r"geventhttpclient==2\.3\.\d+")
 
 
 class TestEndToEndContractWithScaleCheck(unittest.TestCase):

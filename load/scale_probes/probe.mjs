@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const PROBES_SCHEMA = "scale-probes/1";
+export const DEFAULT_FRONTEND_URL = "http://frontend:8080";
 export const KNOWN_JOURNEYS = new Set([
   "j1",
   "j2",
@@ -149,6 +150,56 @@ export function validateTargetUrl(rawUrl) {
   }
   const pathPart = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
   return `${parsed.origin}${pathPart}`;
+}
+
+export function isAllowedBrowserUrl(reqUrl) {
+  if (typeof reqUrl !== "string" || !reqUrl) return false;
+  if (reqUrl === "about:blank" || reqUrl.startsWith("data:") || reqUrl.startsWith("blob:")) {
+    return true;
+  }
+  try {
+    const parsed = new URL(reqUrl);
+    if (
+      (parsed.protocol === "http:" ||
+        parsed.protocol === "https:" ||
+        parsed.protocol === "ws:" ||
+        parsed.protocol === "wss:") &&
+      isSafeTargetHost(parsed.hostname)
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+export async function verifyScaleStackTarget(baseUrl, { fetchImpl = globalThis.fetch } = {}) {
+  const safeFrontend = validateTargetUrl(baseUrl);
+  const cfgResp = await fetchImpl(`${safeFrontend}/config.js`, { redirect: "manual" });
+  if (!cfgResp.ok) {
+    throw new Error(`scale marker check failed: ${safeFrontend}/config.js returned HTTP ${cfgResp.status}`);
+  }
+  const cfgText = await cfgResp.text();
+  const hostMatch = cfgText.match(/VITE_HOST_API["']?\s*[:=]\s*["']([^"']+)["']/);
+  if (!hostMatch) {
+    throw new Error("scale marker check failed: VITE_HOST_API not found in frontend /config.js");
+  }
+  const safeBackend = validateTargetUrl(hostMatch[1]);
+  const markerResp = await fetchImpl(`${safeBackend}/e2e/scale-marker/`, { redirect: "manual" });
+  if (!markerResp.ok) {
+    throw new Error(`scale marker check failed: ${safeBackend}/e2e/scale-marker/ returned HTTP ${markerResp.status}`);
+  }
+  let payload;
+  try {
+    payload = await markerResp.json();
+  } catch {
+    throw new Error("scale marker check failed: /e2e/scale-marker/ did not return JSON");
+  }
+  if (!payload || payload.scale_stack !== true) {
+    throw new Error("scale marker check failed: /e2e/scale-marker/ did not confirm scale_stack=true");
+  }
+  return { frontendUrl: safeFrontend, backendUrl: safeBackend };
 }
 
 export function percentile(values, pct) {
@@ -370,31 +421,30 @@ async function createPlaywrightDriver({
   const contextOptions = {
     viewport: { width: 1440, height: 900 },
     recordVideo: undefined,
+    serviceWorkers: "block",
   };
   if (storageStatePath) {
     contextOptions.storageState = storageStatePath;
   }
   const context = await browser.newContext(contextOptions);
-  await context.route("**/*", (route) => {
-    const reqUrl = route.request().url();
-    if (reqUrl === "about:blank" || reqUrl.startsWith("data:") || reqUrl.startsWith("blob:")) {
-      return route.continue();
+  await context.route("**/*", async (route) => {
+    const req = route.request();
+    if (!isAllowedBrowserUrl(req.url())) {
+      return route.abort("blockedbyclient");
     }
-    try {
-      const parsed = new URL(reqUrl);
-      if (
-        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-        isSafeTargetHost(parsed.hostname)
-      ) {
-        return route.continue();
-      }
-    } catch {
-      // Unparseable request URL is aborted below.
+    const prior = req.redirectedFrom();
+    if (prior && !isAllowedBrowserUrl(prior.url())) {
+      return route.abort("blockedbyclient");
     }
-    return route.abort("blockedbyclient");
+    return route.continue();
   });
   await context.addInitScript(buildInitObserverScript(sessionSeed), sessionSeed);
   const page = await context.newPage();
+  page.on("websocket", (ws) => {
+    if (!isAllowedBrowserUrl(ws.url())) {
+      page.close().catch(() => {});
+    }
+  });
 
   const fullUrl = `${validateTargetUrl(baseUrl)}${routeSpec.route}`;
   const readySelectors = routeSpec.ready_selectors || ["main"];
@@ -491,7 +541,7 @@ async function createPlaywrightDriver({
 export function parseArgs(argv) {
   const out = {
     journey: "",
-    baseUrl: "http://frontend:3000",
+    baseUrl: DEFAULT_FRONTEND_URL,
     storageState: "",
     manifest: "",
     routes: "",
@@ -549,6 +599,7 @@ async function main() {
     process.exit(3);
   }
   validateTargetUrl(args.baseUrl);
+  await verifyScaleStackTarget(args.baseUrl);
   const manifest = args.manifest ? JSON.parse(readFileSync(args.manifest, "utf8")) : null;
   const routesConfig = loadRoutes(args.routes || undefined);
   const routeSpec = resolveRoute(args.journey, routesConfig, manifest);

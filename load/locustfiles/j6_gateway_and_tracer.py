@@ -39,13 +39,16 @@ class GatewayAndTracerUser(common.ScaleUserBase):
     def chat_completion(self) -> None:
         # Raw end-to-end latency includes mock-llm delay, so this row uses class "other"
         # while per-request gateway overhead is recorded in series.gateway_overhead_ms.
+        gw_url = gateway_base_url()
+        hdrs = common.gateway_headers(self.org)
+        self.runtime.ensure_gateway_verified(gw_url, headers=hdrs)
         self.request_and_record(
             "POST",
             "/v1/chat/completions",
-            base_url=gateway_base_url(),
+            base_url=gw_url,
             name="j6_gateway_chat_completions",
             request_class="other",
-            headers=common.gateway_headers(self.org),
+            headers=hdrs,
             json_body={
                 "model": "gpt-4o-mini",
                 "messages": [

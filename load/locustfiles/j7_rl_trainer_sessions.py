@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 
 try:
@@ -14,7 +15,46 @@ except ImportError:  # pragma: no cover - when invoked directly via locust -f
 JOURNEY = "j7"
 RL_PREFIX = "/simulate/api/rl/v1"
 
+# Default boot poll window (45 * 1.0s = 45s) exceeds MOCK_DAYTONA_BOOT_MAX_MS (30s)
+# so ORS sessions reach prompt/call instead of silently returning on starting.
+DEFAULT_J7_BOOT_RETRIES = 45
+DEFAULT_J7_BOOT_POLL_SECONDS = 1.0
+
 runtime = common.JourneyRuntime(JOURNEY)
+
+_j7_lock = threading.Lock()
+_j7_ready_episodes = 0
+
+
+def reset_j7_state() -> None:
+    global _j7_ready_episodes
+    with _j7_lock:
+        _j7_ready_episodes = 0
+
+
+def ready_j7_episodes() -> int:
+    with _j7_lock:
+        return _j7_ready_episodes
+
+
+def _note_j7_ready_episode() -> None:
+    global _j7_ready_episodes
+    with _j7_lock:
+        _j7_ready_episodes += 1
+
+
+def _require_j7_ready_episode() -> None:
+    if ready_j7_episodes() == 0:
+        runtime.collector.record_request(
+            name="j7_ready_episode_required",
+            request_class="write",
+            elapsed_ms=0.0,
+            failure_kind="other",
+            phase="hold",
+        )
+
+
+runtime.register_stop_check(_require_j7_ready_episode)
 runtime.install_locust_hooks()
 
 
@@ -109,8 +149,14 @@ class RlTrainerSessionUser(common.ScaleUserBase):
                 else fallback_task
             )
 
-            max_boot_polls = int(os.getenv("SCALE_J7_BOOT_RETRIES", "12"))
-            boot_sleep = float(os.getenv("SCALE_J7_BOOT_POLL_SECONDS", "0.5"))
+            max_boot_polls = int(
+                os.getenv("SCALE_J7_BOOT_RETRIES", str(DEFAULT_J7_BOOT_RETRIES))
+            )
+            boot_sleep = float(
+                os.getenv(
+                    "SCALE_J7_BOOT_POLL_SECONDS", str(DEFAULT_J7_BOOT_POLL_SECONDS)
+                )
+            )
             episode_ready = False
             for _ in range(max_boot_polls):
                 c_status, _, c_headers, _ = self.request_and_record(
@@ -132,7 +178,16 @@ class RlTrainerSessionUser(common.ScaleUserBase):
                 break
 
             if not episode_ready:
+                self.runtime.collector.record_request(
+                    name="j7_rl_create_boot_timeout",
+                    request_class="write",
+                    elapsed_ms=0.0,
+                    failure_kind="other",
+                    phase=self.runtime.collector.current_phase(),
+                )
                 return
+
+            _note_j7_ready_episode()
 
             steps = int(os.getenv("SCALE_J7_EPISODE_STEPS", "5"))
             for step in range(steps):

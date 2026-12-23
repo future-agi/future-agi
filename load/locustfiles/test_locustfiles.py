@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Self
 from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -321,6 +321,8 @@ class TestClassificationAndMetrics(unittest.TestCase):
             "intentional_backpressure",
         )
         self.assertEqual(common.classify_failure(400, b"{}"), "other")
+        self.assertEqual(common.classify_failure(302, b""), "other")
+        self.assertEqual(common.classify_failure(301, b""), "other")
         self.assertEqual(
             common.classify_failure(None, b"", exception=TimeoutError("boom")),
             "other",
@@ -428,9 +430,10 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
             include_burst=sched.burst_seconds > 0,
             schedule=sched,
         )
-        runtime.configure(target_url="http://backend:8000", orgs=orgs)
+        runtime.configure(target_url="http://backend", orgs=orgs)
 
     def test_j1_create_poll_and_cancel(self) -> None:
+        j1_sandbox_queuing.reset_j1_state()
         self._configure_hold(j1_sandbox_queuing.runtime, [_sample_org(0)])
 
         def handler(method: str, url: str, kwargs: dict[str, Any]) -> _FakeResponse:
@@ -438,22 +441,25 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
                 self.assertIn("Idempotency-Key", kwargs["headers"])
                 self.assertEqual(kwargs["json"]["source"]["kind"], "archive")
                 return _FakeResponse(
-                    202, {"job": {"id": "job-1"}, "status": {"state": "queued"}}
+                    202,
+                    {"job": {"job_id": "job-1"}, "status": {"state": "queued"}},
                 )
             if method == "GET" and url == "/simulate/api/harness-jobs/job-1/":
                 return _FakeResponse(
-                    200, {"job": {"id": "job-1"}, "status": {"state": "running"}}
+                    200,
+                    {"job": {"job_id": "job-1"}, "status": {"state": "running"}},
                 )
             if method == "POST" and url == "/simulate/api/harness-jobs/job-1/cancel/":
                 self.assertEqual(kwargs["json"], {"reason": "user_canceled"})
                 return _FakeResponse(
-                    200, {"job": {"id": "job-1"}, "status": {"state": "canceled"}}
+                    200,
+                    {"job": {"job_id": "job-1"}, "status": {"state": "canceled"}},
                 )
             raise AssertionError(f"unexpected call {method} {url}")
 
         user = j1_sandbox_queuing.SandboxQueuingUser()
         user.client = _FakeClient(handler)
-        user.host = "http://backend:8000"
+        user.host = "http://backend"
         user.on_start()
         with mock.patch.dict(
             os.environ,
@@ -471,7 +477,13 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
                 ("POST", "/simulate/api/harness-jobs/job-1/cancel/"),
             ],
         )
-        scale_inputs.validate_load(j1_sandbox_queuing.runtime.collector.to_load_dict())
+        # Non-canceled job timed out without completing -> failure recorded + stop check fails.
+        j1_sandbox_queuing.runtime.run_stop_checks()
+        doc = j1_sandbox_queuing.runtime.collector.to_load_dict()
+        scale_inputs.validate_load(doc)
+        rows = {r["name"]: r for r in doc["phases"]["hold"]["requests"]}
+        self.assertEqual(rows["j1_sandbox_completion_timeout"]["failures"]["other"], 1)
+        self.assertEqual(rows["j1_completed_job_required"]["failures"]["other"], 1)
 
     def test_j2_epoch_fanout(self) -> None:
         self._configure_hold(j2_epoch_fanout.runtime, [_sample_org(0)])
@@ -813,11 +825,13 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
             if method == "POST" and url == "/simulate/api/harness-jobs/":
                 launches[0] += 1
                 return _FakeResponse(
-                    202, {"job": {"id": "smoke-job"}, "status": {"state": "completed"}}
+                    202,
+                    {"job": {"job_id": "smoke-job"}, "status": {"state": "completed"}},
                 )
             if method == "GET" and url == "/simulate/api/harness-jobs/smoke-job/":
                 return _FakeResponse(
-                    200, {"job": {"id": "smoke-job"}, "status": {"state": "completed"}}
+                    200,
+                    {"job": {"job_id": "smoke-job"}, "status": {"state": "completed"}},
                 )
             return _FakeResponse(200, {"results": []})
 
@@ -825,14 +839,198 @@ class TestJourneyUsersAgainstFakeHttp(unittest.TestCase):
         for _ in range(3):
             u = smoke.SmokeUser()
             u.client = client
-            u.host = "http://backend:8000"
+            u.host = "http://backend"
             u.on_start()
             with mock.patch.dict(
                 os.environ, {"SCALE_SMOKE_POLL_INTERVAL_SECONDS": "0"}
             ):
                 u.poll_harness_environments()
         self.assertEqual(launches[0], 1)
-        scale_inputs.validate_load(smoke.runtime.collector.to_load_dict())
+        self.assertTrue(smoke.smoke_sandbox_completed())
+        smoke.runtime.run_stop_checks()
+        doc = smoke.runtime.collector.to_load_dict()
+        scale_inputs.validate_load(doc)
+        names = {r["name"] for r in doc["phases"]["hold"]["requests"]}
+        self.assertNotIn("smoke_completed_job_required", names)
+
+    def test_rule_reading_ports_and_boot_poll_windows(self) -> None:
+        import re
+
+        entrypoint = (REPO_ROOT / "futureagi" / "entrypoint.sh").read_text(
+            encoding="utf-8"
+        )
+        port_match = re.search(r"--port\s+(\d+)", entrypoint)
+        self.assertIsNotNone(port_match)
+        backend_port = int(port_match.group(1))
+        expected_backend = (
+            "http://backend" if backend_port == 80 else f"http://backend:{backend_port}"
+        )
+        self.assertEqual(common.DEFAULT_BACKEND_URL, expected_backend)
+
+        boot_max_seconds = 30.0
+        scale_env_path = REPO_ROOT / "e2e" / "stack" / "scale.env"
+        if scale_env_path.is_file():
+            for line in scale_env_path.read_text(encoding="utf-8").splitlines():
+                if line.startswith("MOCK_DAYTONA_BOOT_MAX_MS="):
+                    boot_max_seconds = float(line.split("=", 1)[1].strip()) / 1000.0
+        self.assertGreater(
+            j1_sandbox_queuing.DEFAULT_J1_MAX_POLLS
+            * j1_sandbox_queuing.DEFAULT_J1_POLL_INTERVAL_SECONDS,
+            boot_max_seconds,
+        )
+        self.assertGreater(
+            smoke.DEFAULT_SMOKE_SANDBOX_POLLS
+            * smoke.DEFAULT_SMOKE_POLL_INTERVAL_SECONDS,
+            boot_max_seconds,
+        )
+        self.assertGreater(
+            j7_rl_trainer_sessions.DEFAULT_J7_BOOT_RETRIES
+            * j7_rl_trainer_sessions.DEFAULT_J7_BOOT_POLL_SECONDS,
+            boot_max_seconds,
+        )
+
+    def test_missing_job_id_and_j7_boot_timeout_record_failures(self) -> None:
+        j1_sandbox_queuing.reset_j1_state()
+        self._configure_hold(j1_sandbox_queuing.runtime, [_sample_org(0)])
+        user = j1_sandbox_queuing.SandboxQueuingUser()
+        user.client = _FakeClient(
+            lambda *_a: _FakeResponse(202, {"job": {}, "status": {"state": "queued"}})
+        )
+        user.host = "http://backend"
+        user.on_start()
+        user.launch_poll_and_cleanup()
+        rows = {
+            r["name"]: r
+            for r in j1_sandbox_queuing.runtime.collector.to_load_dict()["phases"][
+                "hold"
+            ]["requests"]
+        }
+        self.assertEqual(rows["j1_harness_job_id_missing"]["failures"]["other"], 1)
+
+        j7_rl_trainer_sessions.reset_j7_state()
+        self._configure_hold(j7_rl_trainer_sessions.runtime, [_sample_org(0)])
+
+        def starting_handler(
+            method: str, url: str, _kwargs: dict[str, Any]
+        ) -> _FakeResponse:
+            if url.endswith("/create_session"):
+                return _FakeResponse(200, "event: task_id\ndata: sess-boot\n\n")
+            if url.endswith("/tasks"):
+                return _FakeResponse(200, {"tasks": ["scale-task-01"]})
+            if url.endswith("/create"):
+                return _FakeResponse(
+                    503, {"status": "starting"}, {"X-Backend-State": "starting"}
+                )
+            return _FakeResponse(200, {"ok": True})
+
+        j7_user = j7_rl_trainer_sessions.RlTrainerSessionUser()
+        j7_user.client = _FakeClient(starting_handler)
+        j7_user.host = "http://backend"
+        j7_user.on_start()
+        with mock.patch.dict(
+            os.environ,
+            {"SCALE_J7_BOOT_RETRIES": "2", "SCALE_J7_BOOT_POLL_SECONDS": "0"},
+        ):
+            j7_user.run_ors_episode()
+        j7_rl_trainer_sessions.runtime.run_stop_checks()
+        j7_rows = {
+            r["name"]: r
+            for r in j7_rl_trainer_sessions.runtime.collector.to_load_dict()["phases"][
+                "hold"
+            ]["requests"]
+        }
+        self.assertEqual(j7_rows["j7_rl_create_boot_timeout"]["failures"]["other"], 1)
+        self.assertEqual(j7_rows["j7_ready_episode_required"]["failures"]["other"], 1)
+
+    def test_per_request_guard_and_scale_marker_checks_block_unverified_targets(
+        self,
+    ) -> None:
+        rt = common.JourneyRuntime("j5")
+        self._configure_hold(rt, [_sample_org(0)])
+
+        class _User(common.ScaleUserBase):
+            runtime = rt
+
+        # Per-request host and base_url guard refuses public targets before client call.
+        client = _FakeClient(lambda *_a: _FakeResponse(200, {"ok": True}))
+        user = _User()
+        user.client = client
+        user.host = "https://app.futureagi.com"
+        with self.assertRaises(common.UnsafeTargetError):
+            user.request_and_record("GET", "/x", name="bad_host", request_class="read")
+        user.host = "http://backend"
+        with self.assertRaises(common.UnsafeTargetError):
+            user.request_and_record(
+                "GET",
+                "/x",
+                base_url="https://api.openai.com",
+                name="bad_base",
+                request_class="read",
+            )
+        self.assertEqual(client.calls, [])
+
+        # Marker check blocks private/localhost server that does not answer scale_stack=true.
+        class _FakeUrlResp:
+            def __init__(self, status: int, body: bytes) -> None:
+                self.status = status
+                self._body = body
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self) -> Self:
+                return self
+
+            def __exit__(self, *_a: object) -> None:
+                return None
+
+        rt.require_marker = True
+        rt.marker_opener = lambda _req, timeout=5.0: _FakeUrlResp(404, b"{}")
+        with self.assertRaises(common.UnsafeTargetError):
+            user.request_and_record(
+                "GET", "/ok", name="no_marker", request_class="read"
+            )
+        self.assertEqual(client.calls, [])
+
+        # Valid backend marker lets backend request through.
+        rt.marker_opener = lambda _req, timeout=5.0: _FakeUrlResp(
+            200, b'{"scale_stack": true}'
+        )
+        status, _, _, _ = user.request_and_record(
+            "GET", "/ok", name="with_marker", request_class="read"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(client.calls), 1)
+
+        # J6 gateway marker check blocks unverified gateway tunnel before sending completion.
+        j6_rt = j6_gateway_and_tracer.runtime
+        self._configure_hold(j6_rt, [_sample_org(0)])
+        j6_rt.require_marker = True
+        j6_rt._marker_verified_for = None
+        j6_rt._gateway_marker_verified_for.clear()
+        j6_rt.marker_opener = lambda req, timeout=5.0: (
+            _FakeUrlResp(200, b'{"scale_stack": true}')
+            if req.full_url.endswith(common.SCALE_MARKER_PATH)
+            else _FakeUrlResp(404, b'{"error": "not found"}')
+        )
+        j6_client = _FakeClient(lambda *_a: _FakeResponse(200, {"id": "cmpl"}))
+        j6_user = j6_gateway_and_tracer.GatewayAndTracerUser()
+        j6_user.client = j6_client
+        j6_user.host = "http://backend"
+        j6_user.on_start()
+        try:
+            with (
+                mock.patch.dict(
+                    os.environ, {"SCALE_GATEWAY_URL": "http://localhost:9999"}
+                ),
+                self.assertRaises(common.UnsafeTargetError),
+            ):
+                j6_user.chat_completion()
+            self.assertEqual(j6_client.calls, [])
+        finally:
+            j6_rt.require_marker = False
+            j6_rt._marker_verified_for = None
+            j6_rt._gateway_marker_verified_for.clear()
 
 
 if __name__ == "__main__":

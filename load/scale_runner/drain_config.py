@@ -131,8 +131,12 @@ def _mock_daytona_sandboxes_script(daytona_url: str) -> str:
 def _fi_collector_lag_script(collector_admin_url: str) -> str:
     endpoint = f"{collector_admin_url.rstrip('/')}/metrics"
     return (
-        "import urllib.request\n"
-        f"with urllib.request.urlopen({endpoint!r}, timeout=10) as resp:\n"
+        "import os, urllib.request\n"
+        "token = os.environ.get('FI_COLLECTOR_ADMIN_TOKEN', '').strip()\n"
+        "if not token:\n"
+        "    raise SystemExit('missing FI_COLLECTOR_ADMIN_TOKEN')\n"
+        f"req = urllib.request.Request({endpoint!r}, headers={{'Authorization': f'Bearer {{token}}'}})\n"
+        "with urllib.request.urlopen(req, timeout=10) as resp:\n"
         "    text = resp.read().decode('utf-8', errors='replace')\n"
         "vals = {}\n"
         "for line in text.splitlines():\n"
@@ -158,8 +162,12 @@ def _fi_collector_lag_script(collector_admin_url: str) -> str:
 def _gateway_webhook_unflushed_script(gateway_url: str) -> str:
     endpoint = f"{gateway_url.rstrip('/')}/-/metrics"
     return (
-        "import urllib.request\n"
-        f"with urllib.request.urlopen({endpoint!r}, timeout=10) as resp:\n"
+        "import os, urllib.request\n"
+        "token = os.environ.get('AGENTCC_ADMIN_TOKEN', '').strip()\n"
+        "if not token:\n"
+        "    raise SystemExit('missing AGENTCC_ADMIN_TOKEN')\n"
+        f"req = urllib.request.Request({endpoint!r}, headers={{'Authorization': f'Bearer {{token}}'}})\n"
+        "with urllib.request.urlopen(req, timeout=10) as resp:\n"
         "    text = resp.read().decode('utf-8', errors='replace')\n"
         "total = 0.0\n"
         "targets = {\n"

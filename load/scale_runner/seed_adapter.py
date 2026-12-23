@@ -24,14 +24,10 @@ SCALE_EMAIL_DOMAIN = "scale.futureagi.invalid"
 SCALE_RL_ENV_NAME = "scale_rl_env"
 SCALE_RL_SUITE_NAME = "scale_v1"
 SCALE_RL_DEPLOYMENT = f"{SCALE_RL_ENV_NAME}@{SCALE_RL_SUITE_NAME}"
-SCALE_RL_TRAIN_TASKS = ("scale-train-1", "scale-train-2", "scale-train-3")
-SCALE_RL_TEST_TASKS = (
-    "scale-test-1",
-    "scale-test-2",
-    "scale-test-3",
-    "scale-test-4",
-    "scale-test-5",
-)
+SCALE_RL_TASKS = tuple(f"scale-task-{i:02d}" for i in range(1, 17))
+SCALE_DATASET_ROWS = 12
+SCALE_J4_CONNECTED_CALLS = 16
+SCALE_J4_FAILED_CALLS = 2
 
 JOURNEY_DEFAULT_ORGS: dict[str, int] = {
     "j1": 25,
@@ -152,7 +148,9 @@ def reset_synthetic_orgs() -> int:
     """Remove synthetic scale organizations from prior runs and clear Django caches."""
     from accounts.models import Organization, User
     from django.core.cache import cache
+    from tfc.middleware.workspace_context import set_workspace_context
 
+    set_workspace_context(workspace=None, organization=None)
     org_ids = list(
         User.objects.filter(email__endswith=f"@{SCALE_EMAIL_DOMAIN}")
         .exclude(organization_id__isnull=True)
@@ -194,9 +192,17 @@ def _upload_harness_source(
     return key
 
 
-def _ensure_ready_rl_release() -> str:
+def _ensure_ready_rl_release() -> tuple[str, str]:
     """Seed a shared ready RL release so every synthetic org can run J7 ORS sessions."""
     from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
+    from simulate.services.harness_versioning.locked_versions import (
+        MIN_TEST_TASKS,
+        TaskSplit,
+    )
+    from simulate.services.rl_sessions import release_roster
+    from tfc.middleware.workspace_context import set_workspace_context
+
+    set_workspace_context(workspace=None, organization=None)
 
     env_digest = "sha256:" + hashlib.sha256(b"scale-rl-env-v1").hexdigest()
     suite_digest = "sha256:" + hashlib.sha256(b"scale-rl-suite-v1").hexdigest()
@@ -213,10 +219,8 @@ def _ensure_ready_rl_release() -> str:
             "deleted": False,
         },
     )
-    splits: dict[str, str] = {task: "train" for task in SCALE_RL_TRAIN_TASKS}
-    splits.update({task: "test" for task in SCALE_RL_TEST_TASKS})
-    scenarios = [{"key": key, "split": split} for key, split in splits.items()]
-    HarnessSuiteRelease.no_workspace_objects.update_or_create(
+    scenarios = [{"key": key} for key in SCALE_RL_TASKS]
+    suite_rel, _ = HarnessSuiteRelease.no_workspace_objects.update_or_create(
         organization=None,
         environment=env_rel,
         name=SCALE_RL_SUITE_NAME,
@@ -228,11 +232,26 @@ def _ensure_ready_rl_release() -> str:
                 "schema_version": "futureagi.suite-release.v1",
                 "scenarios": scenarios,
             },
-            "splits": splits,
+            "splits": {},
             "deleted": False,
         },
     )
-    return SCALE_RL_DEPLOYMENT
+    roster = release_roster(suite_rel)
+    train_tasks = [k for k, split in roster.items() if split == TaskSplit.TRAIN]
+    test_tasks = [k for k, split in roster.items() if split == TaskSplit.TEST]
+    if len(test_tasks) < MIN_TEST_TASKS or not train_tasks:
+        raise RuntimeError(
+            f"seeded RL release split invalid: train={len(train_tasks)}, "
+            f"test={len(test_tasks)} (need >=1 train and >={MIN_TEST_TASKS} test)"
+        )
+    suite_rel.splits = dict(roster)
+    suite_rel.manifest = {
+        "name": SCALE_RL_SUITE_NAME,
+        "schema_version": "futureagi.suite-release.v1",
+        "scenarios": [{"key": k, "split": split} for k, split in roster.items()],
+    }
+    suite_rel.save(update_fields=["splits", "manifest"])
+    return SCALE_RL_DEPLOYMENT, train_tasks[0]
 
 
 def _seed_one_org(
@@ -241,32 +260,11 @@ def _seed_one_org(
     org_index: int,
     seed: int,
     rl_deployment: str | None,
+    rl_task_handle: str | None = None,
 ) -> dict[str, Any]:
-    from accounts.models import OrgApiKey, User, Workspace
-    from accounts.services.token_service import issue_tokens
+    from accounts.models import User, Workspace
     from accounts.utils import first_signup
-    from django.utils import timezone
-    from model_hub.models.ai_model import AIModel
-    from model_hub.models.choices import (
-        CellStatus,
-        DatasetSourceChoices,
-        DataTypeChoices,
-        ModelTypes,
-        SourceChoices,
-        StatusType,
-    )
-    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-    from simulate.models import (
-        AgentDefinition,
-        CallExecution,
-        RunTest,
-        Scenarios,
-        SimulatorAgent,
-        TestExecution,
-    )
     from tfc.middleware.workspace_context import set_workspace_context
-    from tracer.models.project import Project
-    from tracer.models.trace_scan import TraceScanConfig
 
     email = synthetic_org_email(org_index, seed)
     # Deterministic per-org local password used only inside ephemeral scale containers.
@@ -287,6 +285,57 @@ def _seed_one_org(
     if workspace is None:
         workspace = Workspace.objects.create(name="Default", organization=org)
     set_workspace_context(workspace=workspace, organization=org)
+    try:
+        return _seed_one_org_in_workspace(
+            journey=journey,
+            org_index=org_index,
+            seed=seed,
+            rl_deployment=rl_deployment,
+            rl_task_handle=rl_task_handle,
+            user=user,
+            org=org,
+            workspace=workspace,
+            email=email,
+        )
+    finally:
+        set_workspace_context(workspace=None, organization=None)
+
+
+def _seed_one_org_in_workspace(
+    *,
+    journey: str,
+    org_index: int,
+    seed: int,
+    rl_deployment: str | None,
+    rl_task_handle: str | None,
+    user: Any,
+    org: Any,
+    workspace: Any,
+    email: str,
+) -> dict[str, Any]:
+    from accounts.models import OrgApiKey
+    from accounts.services.token_service import issue_tokens
+    from django.utils import timezone
+    from model_hub.models.ai_model import AIModel
+    from model_hub.models.choices import (
+        CellStatus,
+        DatasetSourceChoices,
+        DataTypeChoices,
+        ModelTypes,
+        SourceChoices,
+        StatusType,
+    )
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from simulate.models import (
+        AgentDefinition,
+        CallExecution,
+        RunTest,
+        Scenarios,
+        SimulatorAgent,
+        TestExecution,
+    )
+    from tracer.models.project import Project
+    from tracer.models.trace_scan import TraceScanConfig
 
     tokens = issue_tokens(user, accept_invites=False)
     access_token = tokens["access"] if isinstance(tokens, dict) else tokens[0]
@@ -338,6 +387,7 @@ def _seed_one_org(
     agent_def = AgentDefinition.objects.create(
         agent_name=f"scale-agent-{org_index}",
         agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
         description="Synthetic scale test chat agent",
         organization=org,
         workspace=workspace,
@@ -366,7 +416,7 @@ def _seed_one_org(
         dataset=dataset,
         status=StatusType.COMPLETED.value,
     )
-    for row_order in range(3):
+    for row_order in range(SCALE_DATASET_ROWS):
         row = Row.objects.create(dataset=dataset, order=row_order)
         Cell.objects.create(
             dataset=dataset,
@@ -409,17 +459,26 @@ def _seed_one_org(
             status=TestExecution.ExecutionStatus.COMPLETED,
             started_at=timezone.now(),
             completed_at=timezone.now(),
-            total_scenarios=1,
+            total_scenarios=SCALE_J4_CONNECTED_CALLS,
             scenario_ids=[str(scenarios[0].id)],
             simulator_agent=sim_agent,
             agent_definition=agent_def,
             execution_metadata={"project_id": str(project.id)},
         )
-        CallExecution.objects.create(
-            test_execution=debug_exec,
-            scenario=scenarios[0],
-            status=CallExecution.CallStatus.COMPLETED,
-        )
+        completed_calls = SCALE_J4_CONNECTED_CALLS - SCALE_J4_FAILED_CALLS
+        for idx in range(SCALE_J4_CONNECTED_CALLS):
+            call_status = (
+                CallExecution.CallStatus.COMPLETED
+                if idx < completed_calls
+                else CallExecution.CallStatus.FAILED
+            )
+            CallExecution.objects.create(
+                test_execution=debug_exec,
+                scenario=scenarios[0],
+                simulation_call_type=CallExecution.SimulationCallType.VOICE,
+                status=call_status,
+                duration_seconds=30,
+            )
         debug_exec_id = str(debug_exec.id)
 
     role = "standard"
@@ -444,7 +503,7 @@ def _seed_one_org(
         "run_test_id": str(run_test.id),
         "debug_test_execution_id": debug_exec_id,
         "rl_env_name": rl_deployment or "",
-        "rl_task_handle": SCALE_RL_TRAIN_TASKS[0],
+        "rl_task_handle": rl_task_handle or SCALE_RL_TASKS[0],
         "role": role,
     }
 
@@ -462,13 +521,17 @@ def seed_all(
     _bootstrap_django()
     if reset_first:
         reset_synthetic_orgs()
-    rl_deployment = _ensure_ready_rl_release() if journey == "j7" else None
+    rl_deployment: str | None = None
+    rl_task_handle: str | None = None
+    if journey == "j7":
+        rl_deployment, rl_task_handle = _ensure_ready_rl_release()
     orgs = [
         _seed_one_org(
             journey=journey,
             org_index=idx,
             seed=seed,
             rl_deployment=rl_deployment,
+            rl_task_handle=rl_task_handle,
         )
         for idx in range(num_orgs)
     ]

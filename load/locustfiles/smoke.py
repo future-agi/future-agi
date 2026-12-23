@@ -19,17 +19,34 @@ extract_job_state = common.extract_job_state
 
 JOURNEY = "smoke"
 
+# Default poll window (25 * 2s = 50s) exceeds MOCK_DAYTONA_BOOT_MAX_MS (30s)
+# so the smoke sandbox completes its full callback lifecycle.
+DEFAULT_SMOKE_SANDBOX_POLLS = 25
+DEFAULT_SMOKE_POLL_INTERVAL_SECONDS = 2.0
+
 runtime = common.JourneyRuntime(JOURNEY)
-runtime.install_locust_hooks()
 
 _sandbox_lock = threading.Lock()
 _sandbox_launched = False
+_sandbox_completed = False
 
 
 def reset_smoke_state() -> None:
-    global _sandbox_launched
+    global _sandbox_launched, _sandbox_completed
     with _sandbox_lock:
         _sandbox_launched = False
+        _sandbox_completed = False
+
+
+def smoke_sandbox_completed() -> bool:
+    with _sandbox_lock:
+        return _sandbox_completed
+
+
+def _note_smoke_completed() -> None:
+    global _sandbox_completed
+    with _sandbox_lock:
+        _sandbox_completed = True
 
 
 def _claim_single_sandbox_launch() -> bool:
@@ -39,6 +56,21 @@ def _claim_single_sandbox_launch() -> bool:
             return False
         _sandbox_launched = True
         return True
+
+
+def _require_smoke_completed_job() -> None:
+    if not smoke_sandbox_completed():
+        runtime.collector.record_request(
+            name="smoke_completed_job_required",
+            request_class="write",
+            elapsed_ms=0.0,
+            failure_kind="other",
+            phase="hold",
+        )
+
+
+runtime.register_stop_check(_require_smoke_completed_job)
+runtime.install_locust_hooks()
 
 
 class SmokeShape(common.ScaleLoadTestShape):
@@ -70,10 +102,24 @@ class SmokeUser(common.ScaleUserBase):
             return
         job_id = extract_job_id(body)
         if not job_id:
+            self.runtime.collector.record_request(
+                name="smoke_sandbox_job_id_missing",
+                request_class="write",
+                elapsed_ms=0.0,
+                failure_kind="other",
+                phase=self.runtime.collector.current_phase(),
+            )
             return
         poll_headers = common.api_key_headers(self.org)
-        max_polls = int(os.getenv("SCALE_SMOKE_SANDBOX_POLLS", "6"))
-        poll_interval = float(os.getenv("SCALE_SMOKE_POLL_INTERVAL_SECONDS", "2.0"))
+        max_polls = int(
+            os.getenv("SCALE_SMOKE_SANDBOX_POLLS", str(DEFAULT_SMOKE_SANDBOX_POLLS))
+        )
+        poll_interval = float(
+            os.getenv(
+                "SCALE_SMOKE_POLL_INTERVAL_SECONDS",
+                str(DEFAULT_SMOKE_POLL_INTERVAL_SECONDS),
+            )
+        )
         state: str | None = None
         for _ in range(max_polls):
             p_status, p_body, _, _ = self.request_and_record(
@@ -85,11 +131,28 @@ class SmokeUser(common.ScaleUserBase):
             )
             if p_status == 200:
                 state = extract_job_state(p_body)
+                if state == "completed":
+                    _note_smoke_completed()
+                    return
                 if state in TERMINAL_JOB_STATES:
+                    self.runtime.collector.record_request(
+                        name="smoke_sandbox_completion_failed",
+                        request_class="write",
+                        elapsed_ms=0.0,
+                        failure_kind="other",
+                        phase=self.runtime.collector.current_phase(),
+                    )
                     return
             if poll_interval > 0:
                 time.sleep(poll_interval)
         if state not in TERMINAL_JOB_STATES:
+            self.runtime.collector.record_request(
+                name="smoke_sandbox_completion_timeout",
+                request_class="write",
+                elapsed_ms=0.0,
+                failure_kind="other",
+                phase=self.runtime.collector.current_phase(),
+            )
             self.request_and_record(
                 "POST",
                 f"/simulate/api/harness-jobs/{job_id}/cancel/",

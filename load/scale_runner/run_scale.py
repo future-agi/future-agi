@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+import fcntl
 import json
 import os
 import pathlib
@@ -52,8 +53,12 @@ EXIT_DRAIN_ERROR = 5
 EXIT_INTERRUPTED = 75
 
 DEFAULT_PUT_LOCK_FILE: pathlib.Path | None = None
+DEFAULT_SCALE_LOCK_FILE = (
+    pathlib.Path(tempfile.gettempdir()) / "futureagi-scale-runner.lock"
+)
 DEFAULT_ENV_FILE = "e2e/stack/scale.env"
-_SAFE_PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+SCALE_PROJECT_PREFIX = "futureagi-scale-"
+_SAFE_PROJECT_RE = re.compile(r"^futureagi-scale-[A-Za-z0-9][A-Za-z0-9_.-]*$")
 COMPOSE_FILES = (
     "docker-compose.distributed.yml",
     "e2e/stack/docker-compose.e2e.yml",
@@ -66,14 +71,104 @@ PYTHON_PREFLIGHT_SERVICES = (
     "worker-tasks-s",
     "worker-tasks-l",
     "worker-tasks-xl",
+    "worker-trace-ingestion",
+    "worker-agent-compass",
+    "worker-sql-workbench",
     "worker-simulation-runner",
     "scale-omega-investigator",
 )
 SCRATCH_PREFLIGHT_SERVICES = ("agentcc-gateway",)
 PREFLIGHT_SERVICES = (*PYTHON_PREFLIGHT_SERVICES, *SCRATCH_PREFLIGHT_SERVICES)
 
+_SAFE_SUBPROCESS_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "XDG_RUNTIME_DIR",
+        "DOCKER_CONFIG",
+    }
+)
+_SAFE_SUBPROCESS_SCALE_PREFIXES = (
+    "SCALE_WARMUP_",
+    "SCALE_RAMP_",
+    "SCALE_HOLD_",
+    "SCALE_BURST_",
+    "SCALE_J1_",
+    "SCALE_SMOKE_",
+)
+_DIAG_REDACT_PATTERNS = (
+    (re.compile(r"(?i)(Authorization\s*:\s*Bearer\s+)[^\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
+    (
+        re.compile(r"(?i)(X-(?:Api|Secret)-Key\s*:\s*)[^\s\"']+"),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"(\b[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PEPPER)\s*=\s*)(?:'[^']*'|\"[^\"]*\"|\S+)"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"\b(?:sk-(?:proj-|ant-|live-)?[A-Za-z0-9_-]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|fagi_ep_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b"
+        ),
+        "[REDACTED]",
+    ),
+)
+
+
+def build_safe_subprocess_env(
+    source_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a minimal allowlisted environment for docker and compose subprocesses."""
+    src = os.environ if source_env is None else source_env
+    safe: dict[str, str] = {}
+    for key, value in src.items():
+        if key in _SAFE_SUBPROCESS_ENV_KEYS or any(
+            key.startswith(prefix) for prefix in _SAFE_SUBPROCESS_SCALE_PREFIXES
+        ):
+            safe[key] = value
+    return safe
+
+
+def redact_diagnostics_text(text: str) -> str:
+    """Scrub bearer tokens, API keys, passwords, and JWTs from saved diagnostics."""
+    out = text
+    for pattern, repl in _DIAG_REDACT_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
+
+
 _SENSITIVE_ENV_PREFIXES = ("AWS_", "GOOGLE_")
-_SENSITIVE_ENV_SUFFIXES = ("_API_KEY", "_TOKEN", "_SECRET")
+_SENSITIVE_ENV_SUFFIXES = (
+    "_API_KEY",
+    "_TOKEN",
+    "_SECRET",
+    "_PASSWORD",
+    "_PASS",
+    "_DSN",
+    "_PEPPER",
+    "_ENCRYPTION_KEY",
+    "_ENCRYPTION_KEYS",
+    "_LICENSE_KEY",
+)
+_SENSITIVE_ENV_EXACT = frozenset(
+    {
+        "SECRET_KEY",
+        "DATABASE_URL",
+        "SENTRY_DSN",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+    }
+)
 _ALLOWED_GATEWAY_SENSITIVE_ENV = frozenset(
     {
         "AGENTCC_INTERNAL_API_KEY",
@@ -105,8 +200,10 @@ def audit_env_keys(
         if not name or name in allowed:
             continue
         upper = name.upper()
-        if upper.startswith(_SENSITIVE_ENV_PREFIXES) or upper.endswith(
-            _SENSITIVE_ENV_SUFFIXES
+        if (
+            upper in _SENSITIVE_ENV_EXACT
+            or upper.startswith(_SENSITIVE_ENV_PREFIXES)
+            or upper.endswith(_SENSITIVE_ENV_SUFFIXES)
         ):
             bad.append(name)
     return sorted(set(bad))
@@ -156,7 +253,9 @@ def build_compose_base_argv(
 ) -> list[str]:
     """Build ``docker compose`` base argv pinned strictly to ``scale.env``."""
     if not _SAFE_PROJECT_RE.fullmatch(compose_project):
-        raise RunnerRefusedError(f"invalid compose project name: {compose_project!r}")
+        raise RunnerRefusedError(
+            f"compose_project must start with {SCALE_PROJECT_PREFIX!r}: {compose_project!r}"
+        )
     env_path = pathlib.Path(env_file)
     if env_path.is_absolute() or ".." in env_path.parts:
         raise RunnerRefusedError(
@@ -192,9 +291,10 @@ def build_run_json(
     exit_code: int,
     intentional_failures: int,
     phases: Mapping[str, Any],
+    images: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     mode = "smoke" if journey == "smoke" else "full"
-    return {
+    payload: dict[str, Any] = {
         "schema": RUN_SCHEMA,
         "journey": journey,
         "mode": mode,
@@ -207,6 +307,9 @@ def build_run_json(
         "intentional_failures": max(0, int(intentional_failures)),
         "phases": dict(phases),
     }
+    if images is not None:
+        payload["images"] = dict(images)
+    return payload
 
 
 def _host_user_flags(*, allow_root: bool = True) -> list[str]:
@@ -342,6 +445,7 @@ def _default_exec(
         proc = subprocess.run(
             list(argv),
             cwd=str(cwd) if cwd else None,
+            env=build_safe_subprocess_env(),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -376,14 +480,15 @@ class RunnerConfig:
     compose_project: str = ""
     env_file: str = DEFAULT_ENV_FILE
     put_lock_file: pathlib.Path | None = DEFAULT_PUT_LOCK_FILE
-    target_url: str = "http://backend:8000"
-    frontend_url: str = "http://frontend:3000"
+    lock_file: pathlib.Path = DEFAULT_SCALE_LOCK_FILE
+    target_url: str = "http://backend"
+    frontend_url: str = "http://frontend:8080"
     gateway_url: str = "http://agentcc-gateway:8080"
     collector_url: str = "http://fi-collector:4318"
     collector_admin_url: str = "http://fi-collector:9464"
     daytona_url: str = "http://mock-daytona:8080"
-    locust_image: str = "futureagi-scale-locust:latest"
-    probe_image: str = "futureagi-scale-probe:latest"
+    locust_image: str = "futureagi-scale-locust:e2e-local"
+    probe_image: str = "futureagi-scale-probe:e2e-local"
     pg_user: str = "futureagi"
     pg_db: str = "futureagi"
     skip_probes: bool = False
@@ -412,11 +517,16 @@ def capture_diagnostics(
     """Capture bounded compose status and container log tails before stack teardown."""
     diag_dir = out_dir / "diagnostics"
     diag_dir.mkdir(parents=True, exist_ok=True)
-    (diag_dir / "reason.txt").write_text(f"{reason}\n", encoding="utf-8")
+    (diag_dir / "reason.txt").write_text(
+        f"{redact_diagnostics_text(reason)}\n", encoding="utf-8"
+    )
 
     ps_res = exec_fn([*compose_base, "ps", "-a"], timeout=20.0)
     (diag_dir / "compose-ps.txt").write_text(
-        ps_res.stdout + (f"\n--- stderr ---\n{ps_res.stderr}" if ps_res.stderr else ""),
+        redact_diagnostics_text(
+            ps_res.stdout
+            + (f"\n--- stderr ---\n{ps_res.stderr}" if ps_res.stderr else "")
+        ),
         encoding="utf-8",
     )
 
@@ -424,8 +534,14 @@ def capture_diagnostics(
         [*compose_base, "logs", "--no-color", "--tail=200"], timeout=30.0
     )
     (diag_dir / "compose-logs-tail.txt").write_text(
-        logs_res.stdout[-512_000:]
-        + (f"\n--- stderr ---\n{logs_res.stderr[-64_000:]}" if logs_res.stderr else ""),
+        redact_diagnostics_text(
+            logs_res.stdout[-512_000:]
+            + (
+                f"\n--- stderr ---\n{logs_res.stderr[-64_000:]}"
+                if logs_res.stderr
+                else ""
+            )
+        ),
         encoding="utf-8",
     )
     return diag_dir
@@ -478,6 +594,8 @@ class ScaleRunner:
         self.sleep_fn = sleep_fn or time.sleep
         self.install_signals = install_signals
         self.preempted = threading.Event()
+        self._in_teardown = False
+        self._lock_fd: int | None = None
         self.run_id = (
             config.run_id
             or f"{config.journey}-{datetime.datetime.now(datetime.UTC).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
@@ -494,14 +612,120 @@ class ScaleRunner:
         if self.preempted.is_set():
             raise PreemptedError("scale run interrupted by signal")
 
+    def _acquire_exclusive_lock(self) -> None:
+        lock_path = self.config.lock_file
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            raise RunnerRefusedError(
+                f"another scale run already holds lock {lock_path}"
+            ) from exc
+        self._lock_fd = fd
+
+    def _release_exclusive_lock(self) -> None:
+        if self._lock_fd is not None:
+            try:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(self._lock_fd)
+            except OSError:
+                pass
+            self._lock_fd = None
+
+    def _check_existing_project_containers(self) -> None:
+        res = self.exec_fn(
+            [
+                "docker",
+                "ps",
+                "-a",
+                "--filter",
+                f"label=com.docker.compose.project={self.compose_project}",
+                "-q",
+            ],
+            timeout=15.0,
+        )
+        if res.returncode != 0:
+            raise RunnerRefusedError(
+                f"could not check existing containers for {self.compose_project}: {res.stderr.strip()}"
+            )
+        existing = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+        if existing:
+            raise RunnerRefusedError(
+                f"refusing scale run: compose project {self.compose_project!r} already has {len(existing)} container(s)"
+            )
+
+    def _capture_image_ids(self) -> dict[str, str]:
+        images: dict[str, str] = {}
+        ps_res = self.exec_fn(
+            [
+                "docker",
+                "ps",
+                "-a",
+                "--filter",
+                f"label=com.docker.compose.project={self.compose_project}",
+                "-q",
+            ],
+            timeout=15.0,
+        )
+        if ps_res.returncode == 0 and ps_res.stdout.strip():
+            ids = [line.strip() for line in ps_res.stdout.splitlines() if line.strip()]
+            insp = self.exec_fn(
+                [
+                    "docker",
+                    "inspect",
+                    "--format",
+                    '{{index .Config.Labels "com.docker.compose.service"}}={{.Image}}',
+                    "--",
+                    *ids,
+                ],
+                timeout=15.0,
+            )
+            if insp.returncode == 0:
+                for line in insp.stdout.splitlines():
+                    if "=" in line:
+                        svc, img_id = line.split("=", 1)
+                        svc = svc.strip()
+                        img_id = img_id.strip()
+                        if svc and img_id:
+                            images[svc] = img_id
+        for role, ref in (
+            ("locust", self.config.locust_image),
+            ("probe", self.config.probe_image),
+        ):
+            img_res = self.exec_fn(
+                ["docker", "image", "inspect", "--format", "{{.Id}}", ref],
+                timeout=15.0,
+            )
+            if img_res.returncode == 0 and img_res.stdout.strip():
+                images[role] = img_res.stdout.strip().splitlines()[0].strip()
+        return images
+
     def _validate_preconditions(self) -> None:
         if self.config.journey not in JOURNEYS:
             raise RunnerRefusedError(f"unknown journey: {self.config.journey!r}")
+        if os.environ.get("DOCKER_HOST", "").strip():
+            raise RunnerRefusedError(
+                "refusing scale run while DOCKER_HOST is set in the environment"
+            )
         self.compose_base = build_compose_base_argv(
             repo_root=self.config.repo_root,
             compose_project=self.compose_project,
             env_file=self.config.env_file,
         )
+        if self.config.out_dir.exists():
+            if not self.config.out_dir.is_dir():
+                raise RunnerRefusedError(
+                    f"--out path exists and is not a directory: {self.config.out_dir}"
+                )
+            if any(self.config.out_dir.iterdir()):
+                raise RunnerRefusedError(
+                    f"refusing non-empty --out directory: {self.config.out_dir}"
+                )
         if self.config.put_lock_file is not None and self.config.put_lock_file.exists():
             raise RunnerRefusedError(
                 f"refusing scale run while {self.config.put_lock_file} exists"
@@ -525,12 +749,18 @@ class ScaleRunner:
             return previous
 
         def _handle(signum: int, _frame: Any) -> None:
+            if self._in_teardown:
+                self.preempted.set()
+                return
             if self.preempted.is_set():
                 return
             self.preempted.set()
             raise PreemptedError(f"interrupted by signal {signum}")
 
-        for sig in (signal.SIGTERM, signal.SIGINT):
+        handled_signals: list[int] = [signal.SIGTERM, signal.SIGINT]
+        if hasattr(signal, "SIGHUP"):
+            handled_signals.append(signal.SIGHUP)
+        for sig in handled_signals:
             previous[sig] = signal.getsignal(sig)
             signal.signal(sig, _handle)
         return previous
@@ -539,7 +769,9 @@ class ScaleRunner:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
 
-    def _write_interrupted_run(self, schedule: PhaseSchedule) -> None:
+    def _write_interrupted_run(
+        self, schedule: PhaseSchedule, images: Mapping[str, str] | None = None
+    ) -> None:
         _write_json_atomic(
             self.config.out_dir / "run.json",
             build_run_json(
@@ -552,20 +784,29 @@ class ScaleRunner:
                 exit_code=EXIT_INTERRUPTED,
                 intentional_failures=0,
                 phases=schedule.phases_metadata(),
+                images=images,
             ),
         )
 
-    def _teardown_stack(self) -> None:
+    def _teardown_stack(self) -> bool:
         for name in (
             self.locust_container,
             self.probe_container,
             self.preflight_container,
         ):
             self.exec_fn(["docker", "rm", "-f", name], timeout=15.0)
-        self.exec_fn(
+        down_res = self.exec_fn(
             [*self.compose_base, "down", "-v", "--remove-orphans"],
             timeout=180.0,
         )
+        if down_res.returncode != 0:
+            print(
+                f"scale_runner error: docker compose down failed (rc={down_res.returncode}): "
+                f"{redact_diagnostics_text(down_res.stderr.strip())}",
+                file=sys.stderr,
+            )
+            return False
+        return True
 
     def _run_preflights(self) -> None:
         preflight_script = (
@@ -721,7 +962,10 @@ class ScaleRunner:
     def run(self) -> int:
         try:
             self._validate_preconditions()
+            self._acquire_exclusive_lock()
+            self._check_existing_project_containers()
         except RunnerRefusedError as exc:
+            self._release_exclusive_lock()
             print(f"scale_runner refused: {exc}", file=sys.stderr)
             return EXIT_RUNNER_ERROR
 
@@ -750,6 +994,9 @@ class ScaleRunner:
         probe_thread: threading.Thread | None = None
         exit_code = EXIT_OK
         diag_reason: str | None = None
+        captured_images: dict[str, str] = {}
+        pending_completed_run: dict[str, Any] | None = None
+        teardown_ok = True
 
         try:
             self._check_preempted()
@@ -762,8 +1009,10 @@ class ScaleRunner:
             if up_res.returncode != 0:
                 diag_reason = f"docker compose up failed (rc={up_res.returncode})"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
-                return EXIT_RUNNER_ERROR
+                exit_code = EXIT_RUNNER_ERROR
+                return exit_code
 
+            captured_images = self._capture_image_ids()
             self._run_preflights()
 
             backend_container = _resolve_container_name(
@@ -911,12 +1160,14 @@ class ScaleRunner:
             if locust_res.returncode != 0:
                 diag_reason = f"locust exited {locust_res.returncode}"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
-                return EXIT_RUNNER_ERROR
+                exit_code = EXIT_RUNNER_ERROR
+                return exit_code
 
             if not (out_dir / "load.json").is_file():
                 diag_reason = "locust exited 0 without writing load.json"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
-                return EXIT_RUNNER_ERROR
+                exit_code = EXIT_RUNNER_ERROR
+                return exit_code
 
             self._check_preempted()
             drain_cfg = build_drain_config(
@@ -959,6 +1210,10 @@ class ScaleRunner:
 
             resources_payload = sampler.stop()
             sampler = None
+            if not resources_payload.get("containers"):
+                raise RunnerRefusedError(
+                    "resource sampler captured zero containers; refusing unmeasured run"
+                )
             _write_json_atomic(out_dir / "resources.json", resources_payload)
 
             if drain_res.returncode == EXIT_DRAIN_ERROR:
@@ -966,11 +1221,13 @@ class ScaleRunner:
                 print(
                     drain_res.stderr.strip() or "drain adapter failed", file=sys.stderr
                 )
-                return EXIT_DRAIN_ERROR
+                exit_code = EXIT_DRAIN_ERROR
+                return exit_code
             if drain_res.returncode != 0:
                 diag_reason = f"drain exited {drain_res.returncode}"
                 print(drain_res.stderr.strip() or diag_reason, file=sys.stderr)
-                return EXIT_RUNNER_ERROR
+                exit_code = EXIT_RUNNER_ERROR
+                return exit_code
 
             needs_diag, drain_diag_reason = _needs_diagnostics_from_drain(
                 drain_out_path
@@ -981,38 +1238,32 @@ class ScaleRunner:
             intentional_failures = _read_intentional_failures(
                 work_dir / "load-handoff.json"
             )
-            _write_json_atomic(
-                out_dir / "run.json",
-                build_run_json(
-                    journey=self.config.journey,
-                    run_id=self.run_id,
-                    head=self.config.head,
-                    implementation=self.config.implementation,
-                    version=self.config.version or self.config.head,
-                    outcome="completed",
-                    exit_code=EXIT_OK,
-                    intentional_failures=intentional_failures,
-                    phases=schedule.phases_metadata(),
-                ),
+            pending_completed_run = build_run_json(
+                journey=self.config.journey,
+                run_id=self.run_id,
+                head=self.config.head,
+                implementation=self.config.implementation,
+                version=self.config.version or self.config.head,
+                outcome="completed",
+                exit_code=EXIT_OK,
+                intentional_failures=intentional_failures,
+                phases=schedule.phases_metadata(),
+                images=captured_images,
             )
             exit_code = EXIT_OK
-            return exit_code
-
         except PreemptedError:
-            self._write_interrupted_run(schedule)
+            self._write_interrupted_run(schedule, images=captured_images)
             exit_code = EXIT_INTERRUPTED
-            return EXIT_INTERRUPTED
         except RunnerRefusedError as exc:
             diag_reason = str(exc)
             print(f"scale_runner refused: {exc}", file=sys.stderr)
             exit_code = EXIT_RUNNER_ERROR
-            return EXIT_RUNNER_ERROR
         except Exception as exc:  # noqa: BLE001
             diag_reason = f"unhandled error: {type(exc).__name__}: {exc}"
             print(f"scale_runner error: {diag_reason}", file=sys.stderr)
             exit_code = EXIT_RUNNER_ERROR
-            return EXIT_RUNNER_ERROR
         finally:
+            self._in_teardown = True
             hold_timer_stop.set()
             if hold_end_timer is not None:
                 hold_end_timer.cancel()
@@ -1040,11 +1291,24 @@ class ScaleRunner:
                             f"scale_runner warning: diagnostics capture failed: {exc}",
                             file=sys.stderr,
                         )
-                self._teardown_stack()
+                teardown_ok = self._teardown_stack()
             if probe_thread is not None:
                 probe_thread.join(timeout=5.0)
             work_tmp.cleanup()
+            self._release_exclusive_lock()
             self._restore_signal_handlers(prev_signals)
+            self._in_teardown = False
+        if not teardown_ok and exit_code == EXIT_OK:
+            diag_dir = out_dir / "diagnostics"
+            diag_dir.mkdir(parents=True, exist_ok=True)
+            (diag_dir / "teardown-error.txt").write_text(
+                "docker compose down failed; stack may still be running\n",
+                encoding="utf-8",
+            )
+            return EXIT_RUNNER_ERROR
+        if pending_completed_run is not None and exit_code == EXIT_OK:
+            _write_json_atomic(out_dir / "run.json", pending_completed_run)
+        return exit_code
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -1064,14 +1328,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--put-lock-file",
         default=os.getenv("SCALE_E2E_PUT_LOCK_FILE", ""),
     )
-    ap.add_argument("--target-url", default="http://backend:8000")
-    ap.add_argument("--frontend-url", default="http://frontend:3000")
+    ap.add_argument(
+        "--lock-file",
+        default=str(DEFAULT_SCALE_LOCK_FILE),
+    )
+    ap.add_argument("--target-url", default="http://backend")
+    ap.add_argument("--frontend-url", default="http://frontend:8080")
     ap.add_argument("--gateway-url", default="http://agentcc-gateway:8080")
     ap.add_argument("--collector-url", default="http://fi-collector:4318")
     ap.add_argument("--collector-admin-url", default="http://fi-collector:9464")
     ap.add_argument("--daytona-url", default="http://mock-daytona:8080")
-    ap.add_argument("--locust-image", default="futureagi-scale-locust:latest")
-    ap.add_argument("--probe-image", default="futureagi-scale-probe:latest")
+    ap.add_argument("--locust-image", default="futureagi-scale-locust:e2e-local")
+    ap.add_argument("--probe-image", default="futureagi-scale-probe:e2e-local")
     ap.add_argument("--skip-probes", action="store_true")
     return ap.parse_args(argv)
 
@@ -1093,6 +1361,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if str(args.put_lock_file).strip()
             else None
         ),
+        lock_file=pathlib.Path(args.lock_file).expanduser(),
         target_url=args.target_url,
         frontend_url=args.frontend_url,
         gateway_url=args.gateway_url,

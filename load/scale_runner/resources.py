@@ -441,11 +441,18 @@ class ResourceSampler:
         self._run_start_utc = datetime.datetime.now(datetime.UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
+        self._reads_lock = threading.Lock()
+        self.container_reads_ok = 0
+        self.container_reads_failed = 0
+        self.pg_reads_ok = 0
+        self.pg_reads_failed = 0
+        self.host_reads_ok = 0
+        self.host_reads_failed = 0
 
     def set_in_hold(self, active: bool) -> None:
         self.tracker.set_in_hold(active)
 
-    def _sample_containers(self) -> list[ContainerSample]:
+    def _sample_containers(self) -> list[ContainerSample] | None:
         rc, ids_out = self._run(
             [
                 "docker",
@@ -458,17 +465,17 @@ class ResourceSampler:
             10.0,
         )
         if rc != 0:
-            return []
+            return None
         ids = [line.strip() for line in ids_out.splitlines() if line.strip()]
         if not ids:
-            return []
+            return None
         rc, inspect_out = self._run(["docker", "inspect", "--", *ids], 15.0)
         if rc != 0 or not inspect_out.strip():
-            return []
+            return None
         try:
             inspected = parse_docker_inspect_containers(inspect_out)
         except ValueError:
-            return []
+            return None
         samples: list[ContainerSample] = []
         for item in inspected:
             cg_dir = cgroup_dir_for_pid(item["pid"], proc_root=self._proc_root)
@@ -509,6 +516,7 @@ class ResourceSampler:
 
         pg_total: int | None = None
         pg_active: int | None = None
+        pg_ok = False
         if self.pg_container:
             rc, pg_out = self._run(
                 [
@@ -528,8 +536,24 @@ class ResourceSampler:
                 ],
                 10.0,
             )
-            if rc == 0:
+            if rc == 0 and pg_out.strip():
                 pg_total, pg_active = parse_pg_stat_activity(pg_out)
+                pg_ok = True
+
+        with self._reads_lock:
+            if containers is None:
+                self.container_reads_failed += 1
+            else:
+                self.container_reads_ok += 1
+            if self.pg_container:
+                if pg_ok:
+                    self.pg_reads_ok += 1
+                else:
+                    self.pg_reads_failed += 1
+            if meminfo_text or vmstat_text or stat_text:
+                self.host_reads_ok += 1
+            else:
+                self.host_reads_failed += 1
 
         pool_waits: int | None = None
         log_targets = [
@@ -551,7 +575,7 @@ class ResourceSampler:
 
         self.tracker.record_sample(
             timestamp=self._clock(),
-            containers=containers,
+            containers=containers or (),
             host_oom_kill=host_oom,
             host_ram_total_bytes=ram_total,
             host_ram_used_bytes=ram_used,
@@ -585,11 +609,29 @@ class ResourceSampler:
         )
         self._thread.start()
 
-    def stop(self, *, final_sample: bool = True) -> dict[str, Any]:
+    def stop(
+        self, *, final_sample: bool = True, require_reads: bool = True
+    ) -> dict[str, Any]:
         self._stop_event.set()
         if self._thread is not None:
             self._thread.join(timeout=15.0 if final_sample else 2.0)
             self._thread = None
         if final_sample:
             self.sample_once()
+            doc = self.tracker.to_resources_dict()
+            if require_reads:
+                with self._reads_lock:
+                    missing: list[str] = []
+                    if self.container_reads_ok == 0 or not doc.get("containers"):
+                        missing.append("docker container inspect")
+                    if self.pg_container and self.pg_reads_ok == 0:
+                        missing.append("postgres pg_stat_activity")
+                    if self.host_reads_ok == 0:
+                        missing.append("host /proc metrics")
+                if missing:
+                    raise RuntimeError(
+                        "resource sampler failed to read required sources: "
+                        + ", ".join(missing)
+                    )
+            return doc
         return self.tracker.to_resources_dict()
