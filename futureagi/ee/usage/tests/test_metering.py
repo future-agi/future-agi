@@ -14,6 +14,7 @@ import pytest
 from django.conf import settings as _settings
 from ee.usage.schemas.events import CheckResult
 from ee.usage.services.config import BillingConfig
+from ee.usage.services.metering import _get_current_period
 
 # billing.yaml ships only with the private cloud overlay; these tests
 # resolve real call types/plans from it. Missing-file behavior is covered
@@ -228,7 +229,7 @@ class TestCheckUsageUnit:
         """On a Pricing V2 plan the event is counted, and so paused, under
         another name than its legacy dimension."""
         pytest.importorskip("ee.cloud.billing.pricing_v2")
-        paused = {f"pause:org-1:{counted_under}": "2026-12"}
+        paused = {f"pause:org-1:{counted_under}": _get_current_period()}
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
             patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
@@ -242,6 +243,34 @@ class TestCheckUsageUnit:
             assert result.error_code == "BUDGET_PAUSED"
             assert result.dimension == counted_under
             assert check_usage("org-1", "gateway_request").allowed is True
+
+    @pytest.mark.parametrize("scope", ["ai_credits", "eval_judge_runs", "total_spend"])
+    @pytest.mark.parametrize("flag", ["2020-01", b"2020-01"])
+    def test_a_pause_of_an_earlier_month_refuses_nothing(self, scope, flag):
+        with (
+            patch("ee.usage.services.metering.get_redis") as mock_redis,
+            patch("ee.usage.services.metering.get_cached_plan", return_value="payg"),
+        ):
+            mock_redis.return_value.get.side_effect = {f"pause:org-1:{scope}": flag}.get
+
+            from ee.usage.services.metering import check_usage
+
+            assert check_usage("org-1", "turing_large_evaluator").allowed is True
+
+    def test_the_check_keeps_the_catalog_that_the_admission_reads(self, settings):
+        """Cloud V2 names the file by the setting. The check took the default
+        path, so each of the two dropped the other's cached catalog."""
+        pv2 = pytest.importorskip("ee.cloud.billing.pricing_v2")
+        from ee.usage.services import metering
+
+        folder, name = os.path.split(settings.BILLING_CONFIG_PATH)
+        settings.BILLING_CONFIG_PATH = os.path.join(folder, ".", name)
+        catalog = pv2.load_catalog(settings.BILLING_CONFIG_PATH)
+
+        metering._resolve_v2_call_type_fallback("turing_large_evaluator")
+        metering._is_v2_voice_per_minute_retired()
+
+        assert pv2.load_catalog(settings.BILLING_CONFIG_PATH) is catalog
 
     @pytest.mark.parametrize(
         "event_type", ["turing_large_evaluator", "gateway_request"]
