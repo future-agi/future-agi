@@ -55,6 +55,21 @@ MAX_QUERIES = 50
 MAX_SERIES = 6
 LOOKUP_CACHE_S = 600
 SUMMARY_CACHE_S = 300
+# Changes whenever the project's saved explanations change what a lookup
+# would answer; a kept answer written under another value is not served.
+SAVED_GEN = "why-lookup:gen:{}"
+
+
+def saved_changed(project_id) -> None:
+    """A saved explanation of the project completed or was read again."""
+    try:
+        cache.set(SAVED_GEN.format(project_id), uuid.uuid4().hex, None)
+    except Exception:
+        logger.warning(
+            "why_lookup_saved_changed_failed",
+            project_id=str(project_id),
+            exc_info=True,
+        )
 # Saved explanations a lookup reads: the newest of the last 30 days.
 SAVED_SINCE = timedelta(days=30)
 SAVED_LIMIT = 200
@@ -262,9 +277,13 @@ def _direction_of(result: dict) -> str | None:
 def _saved(project, now: datetime) -> list:
     """The project's completed explanations of the last 30 days, newest
     first (one read per call)."""
-    rows = WhyExplanation.no_workspace_objects.filter(
-        project=project, status=COMPLETED, created_at__gte=now - SAVED_SINCE
-    ).order_by("-created_at")[:SAVED_LIMIT]
+    rows = (
+        WhyExplanation.no_workspace_objects.filter(
+            project=project, status=COMPLETED, created_at__gte=now - SAVED_SINCE
+        )
+        .defer("progress", "recovery_evidence", "error")
+        .order_by("-created_at")[:SAVED_LIMIT]
+    )
     return list(rows)
 
 
@@ -743,7 +762,7 @@ def _cache_key(project, query: dict) -> str:
     digest = hashlib.sha256(
         json.dumps(asked, sort_keys=True).encode("utf-8")
     ).hexdigest()
-    return f"why-lookup:v1:{project.pk}:{digest}"
+    return f"why-lookup:v2:{project.pk}:{digest}"
 
 
 def _answer(
@@ -809,12 +828,22 @@ def lookup(
         asked.append((query, _cache_key(project, query)))
     # One cache read for every number asked and one write for the answers:
     # the Topics list asks for up to MAX_QUERIES rows at once.
-    kept = cache.get_many([cache_key for _, cache_key in asked]) if asked else {}
+    gen_key = SAVED_GEN.format(project.pk)
+    kept = (
+        cache.get_many([*(cache_key for _, cache_key in asked), gen_key])
+        if asked
+        else {}
+    )
+    gen = kept.get(gen_key)
     pending: list[tuple[dict, str]] = []
     for query, cache_key in asked:
         cached = kept.get(cache_key)
-        if isinstance(cached, dict):
-            out[query["key"]] = dict(cached)
+        if (
+            isinstance(cached, dict)
+            and cached.get("gen") == gen
+            and isinstance(cached.get("ref"), dict)
+        ):
+            out[query["key"]] = dict(cached["ref"])
         else:
             pending.append((query, cache_key))
     if not pending:
@@ -822,7 +851,7 @@ def lookup(
     answers = _answer(project, [query for query, _ in pending], now)
     fresh: dict[str, dict] = {}
     for (query, cache_key), (ref, _fit_ids) in zip(pending, answers, strict=True):
-        fresh[cache_key] = ref
+        fresh[cache_key] = {"gen": gen, "ref": ref}
         out[query["key"]] = dict(ref)
     cache.set_many(fresh, LOOKUP_CACHE_S)
     return out
