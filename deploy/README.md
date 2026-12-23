@@ -1129,27 +1129,49 @@ answers 502 and the rest of the UI keeps working. Both upstreams take
 
 ### Required settings (`.env`)
 
-Compose refuses to start the overlay until each of these is set:
+Make the key files first. The script needs `openssl`, keeps every file that is
+already there, and prints the four `.env` lines that name them:
+
+```bash
+./services/omega-gateway/scripts/init-keys.sh
+```
+
+They are in `.futureagi-omega` in the checkout (mode `0700`, ignored by git and
+by image builds). Keep the folder private and in your backups. The files can
+stay mode `0600` whoever owns them: on each `docker compose up` the one-shot
+`omega-keys-init` service copies each file into a volume of the one service
+that reads it, owned by that service's user, and only Future AGI gets the
+private key. After you change a file, run `docker compose up -d`, then
+`docker compose restart` for `omega-gateway`, `omega-ee` and `app` (Standalone)
+or `backend worker` (Distributed).
+
+Compose refuses to start the overlay until the first three are set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file shared by `omega-gateway`, `omega-ee`, and Django (`app` in Standalone, staged to uid `10001` mode `0600` by `bin/start`, and `backend` in Distributed); `OMEGA_HOST_EVENTS_KEY_ID` / `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
-| `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it (default `selfhost-1`). |
+| `OMEGA_ASSERTION_JWKS_FILE` | Host path of the public keys (JWKS) people's Omega sessions are checked with. |
+| `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file; `services/omega-gateway/config/selfhost-route-policy.json` is the default one. |
+| `OMEGA_ISSUER_PRIVATE_KEY_PATH` | Host path of the private key Future AGI signs those sessions with. Without it nobody can open Omega. |
+| `OMEGA_OS_API_KEY` | The operator key of the `omega-ee` service: a long random value, for example from `openssl rand -hex 32`. Without it the service does not start. |
+
+These have a default that fits an install you open on `http://localhost:3000`:
+
+| Setting | What it is |
+| --- | --- |
+| `OMEGA_ALLOWED_ORIGINS` | The address people open Future AGI on, for example `https://futureagi.example.com` (default `http://localhost:${FRONTEND_PORT:-3000}`). |
+| `OMEGA_ASSERTION_ISSUER` | The name Future AGI signs sessions as (default `https://localhost/omega`). It has to start with `https://`; nothing is fetched from it. An Omega EE you run elsewhere has to trust the same name. |
+| `OMEGA_OS_ALLOWED_HOSTS` | The `host:port` names the `omega-ee` service answers to (default `omega-ee:8787,127.0.0.1:8787`). |
+| `OMEGA_EE_ARGS` | The model Console chats answer with: start options of the `omega-ee` service, such as `--backend openai --model <model>`. The service reads that provider's key (`OPENAI_API_KEY`) and address (`OPENAI_BASE_URL`) from `.env`; a server on this machine is `http://host.docker.internal:<port>/v1`. |
 | `OMEGA_CONSOLE_STATIC_DIR` | Host path of a locally built Omega Console (overrides the `omega_console_static` volume; use this until `omega-console-static` is published). |
 | `OMEGA_CONSOLE_STATIC_IMAGE` | Opt-in `omega-console-static` bundle image used by `--profile omega-console-bundle` (no image is published yet; defaults to local tag `futureagi/omega-console-static:local`; once published by Omega EE's `publish-ee-registry` workflow, set to `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` and pin by `@sha256:...` digest). |
 | `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL` | Optional dedicated Django auth-revocation Redis URL for `omega-gateway` API-key assertion pooling (defaults to `redis://:${REDIS_PASSWORD:-local-dev-only-redis-password}@app:6379/0` in the Standalone Omega overlay alongside `REDIS_BIND=0.0.0.0` and the staged `app` host-events keyring, and `redis://redis:6379/0` in the Distributed Omega overlay alongside the shared `backend` host-events keyring; set `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL=""` to disable pooling explicitly or set `rediss://...` to override with TLS/external Redis). |
-| `OMEGA_EE_IMAGE` | Opt-in `omega-ee` runtime image used by `--profile omega-ee` (and `./bin/install --with-omega`); defaults to local tag `futureagi/omega-ee:local` and starts with self-host sandbox env (`OMEGA_RELEASE_PROFILE=selfhost`, `OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`, `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). |
+| `OMEGA_EE_IMAGE` | Opt-in `omega-ee` runtime image used by `--profile omega-ee` (and `./bin/install --with-omega`); defaults to local tag `futureagi/omega-ee:local`. It serves the Console. Sandboxes and Deployments are off in it, because it has no Docker engine: they need an Omega EE on a machine of its own ([Sandboxes on Omega EE](../INSTALLATION.md#sandboxes-on-omega-ee-optional)). |
 
-`./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
-secrets file (`mode 0600`), and
-`services/omega-gateway/config/selfhost-route-policy.json` is a default route
-policy. Because `omega-gateway` runs as `node` (uid `1000`) and rejects broader
-file modes, ensure `OMEGA_HOST_EVENTS_SECRETS_FILE` is readable by uid `1000`
-with mode `0600` or `0400` (`chown 1000` if created by another host user).
-
-The gateway runs with a read-only root filesystem, so the four files are
-bind-mounted read-only into `/etc/omega-gateway/` and `/srv/omega-console`.
+The gateway runs with a read-only root filesystem: the key files are in
+`/etc/omega-gateway/keys`, and the route policy and the Console files are
+mounted read-only at `/etc/omega-gateway/route-policy.json` and
+`/srv/omega-console`.
 The service defines a Docker `healthcheck` against
 `http://127.0.0.1:8088/healthz`. Set `OMEGA_REMOTE_BASE_URL` to your Omega EE
 endpoint (default `http://host.docker.internal:8787`).

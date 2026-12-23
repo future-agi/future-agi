@@ -1323,13 +1323,15 @@ organization can create a sandbox only when both of these are on:
 2. **Omega EE has its sandbox runtime on.** Admitting `sandboxes` in Future AGI
    does not turn it on. EE decides by its own rule, and until it is on EE
    refuses every sandbox call with `sandboxes_unavailable`:
-   - **Single node:** enable the opt-in Compose `--profile omega-ee` service
-     (included by `./bin/install --with-omega`, using `OMEGA_EE_IMAGE` defaulting
-     to `futureagi/omega-ee:local`), or run Omega EE directly with the `selfhost`
-     profile (`OMEGA_RELEASE_PROFILE=selfhost`) and local container sandbox env
-     (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
-     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). No
-     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed on a single node.
+   - **One machine for Omega EE:** run Omega EE on a machine of its own, with
+     the `selfhost` profile (`OMEGA_RELEASE_PROFILE=selfhost`) and local container
+     sandbox env (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
+     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`), and set `OMEGA_REMOTE_BASE_URL` in
+     Future AGI's `.env` to its address. No
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed there. The
+     Compose `--profile omega-ee` service next to Future AGI serves the Console
+     and leaves these three settings at `0`: sandboxes need a Docker engine, and
+     whoever controls that engine controls the machine it runs on.
    - **Two machines (a dedicated sandbox host):** declare
      `OMEGA_RELEASED_PARTS=hosted_sandboxes` on **both** the Console daemon and
      the sandbox-host daemon (the sandbox host runs under EE's hosted profile),
