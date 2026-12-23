@@ -84,8 +84,8 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 
 			// First call is allowed before spend exceeds the per-model limit.
 			first := makeRC("gpt-4o", "openai", copyMeta(tc.metadata))
-			if err := p.ProcessRequest(context.Background(), first); err != nil {
-				t.Fatalf("first request unexpectedly refused: %v", err)
+			if res := p.ProcessRequest(context.Background(), first); res.Error != nil {
+				t.Fatalf("first request unexpectedly refused: %v", res.Error)
 			}
 			first.Metadata["cost"] = "0.00005"
 			first.Response = &models.ChatCompletionResponse{}
@@ -94,18 +94,18 @@ func TestPerModelBudgetEnforcedWhenOverallLimitIsZero(t *testing.T) {
 
 			// Second call to the limited model must be refused with per-model budget exceeded.
 			second := makeRC("gpt-4o", "openai", copyMeta(tc.metadata))
-			err := p.ProcessRequest(context.Background(), second)
-			if err == nil {
+			res := p.ProcessRequest(context.Background(), second)
+			if res.Error == nil {
 				t.Fatalf("second request to gpt-4o should be refused when per-model limit is exceeded")
 			}
-			if err.Status != 429 || !strings.Contains(err.Message, "per-model budget exceeded") {
-				t.Fatalf("got status=%d msg=%q, want 429 per-model budget exceeded", err.Status, err.Message)
+			if res.Error.Status != 429 || !strings.Contains(res.Error.Message, "per-model budget exceeded") {
+				t.Fatalf("got status=%d msg=%q, want 429 per-model budget exceeded", res.Error.Status, res.Error.Message)
 			}
 
 			// A different model without a per-model limit must still be allowed when overall limit is 0.
 			other := makeRC("gpt-4o-mini", "openai", copyMeta(tc.metadata))
-			if err := p.ProcessRequest(context.Background(), other); err != nil {
-				t.Fatalf("unlimited model gpt-4o-mini unexpectedly refused when overall limit is 0: %v", err)
+			if res := p.ProcessRequest(context.Background(), other); res.Error != nil {
+				t.Fatalf("unlimited model gpt-4o-mini unexpectedly refused when overall limit is 0: %v", res.Error)
 			}
 			other.RunFinalizers()
 
