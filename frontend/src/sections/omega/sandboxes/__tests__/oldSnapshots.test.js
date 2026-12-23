@@ -97,7 +97,9 @@ describe("old snapshots", () => {
     expect(result).toEqual({
       deleted: 2,
       gone: 1,
+      vanished: 0,
       failed: [{ snapshot: snapshots[0], error: broken }],
+      unknown: [],
       left: 0,
     });
     expect(deletedLine(result)).toBe(
@@ -113,7 +115,7 @@ describe("old snapshots", () => {
 
   it("reads the list only when one has failed", async () => {
     const { result, list } = await run({});
-    expect(result).toEqual({ deleted: 4, gone: 0, failed: [], left: 0 });
+    expect(result).toMatchObject({ deleted: 4, gone: 0, failed: [], left: 0 });
     expect(list).not.toHaveBeenCalled();
   });
 
@@ -133,7 +135,31 @@ describe("old snapshots", () => {
 
   it("counts one as deleted when only its answer was lost", async () => {
     const { result } = await run({ b: new Error("No connection") });
-    expect(result).toEqual({ deleted: 4, gone: 0, failed: [], left: 0 });
+    expect(result).toMatchObject({ deleted: 4, gone: 0, failed: [], left: 0 });
+  });
+
+  it("doesn't say who deleted one that is gone after a server error", async () => {
+    const { result } = await run({ a: refusal(502), b: refusal(500) });
+    expect(result).toMatchObject({ deleted: 2, gone: 0, vanished: 2 });
+    expect(deletedLine(result)).toBe(
+      "Deleted 2 snapshots. 2 snapshots are gone.",
+    );
+  });
+
+  it("doesn't know about lost answers when the list can't be read", async () => {
+    const lost = new Error("No connection");
+    const answers = { a: refusal(404), b: refusal(502), c: lost };
+    const { result, snapshots } = await run(answers, async () => {
+      throw lost;
+    });
+    expect(result).toMatchObject({ deleted: 1, gone: 0, vanished: 0, left: 0 });
+    expect(result.failed).toEqual([
+      { snapshot: snapshots[0], error: answers.a },
+    ]);
+    expect(result.unknown.map(({ snapshot }) => snapshot.id)).toEqual([
+      "b",
+      "c",
+    ]);
   });
 
   it.each([401, 403])("stops at %i, which all would get", async (status) => {
@@ -148,7 +174,7 @@ describe("old snapshots", () => {
   });
 
   it("doesn't count one as its own that was refused and is gone", async () => {
-    const { result } = await run({ a: refusal(403), b: refusal(500) });
+    const { result } = await run({ a: refusal(403) });
     expect(result).toMatchObject({ deleted: 0, gone: 1, failed: [], left: 3 });
   });
 

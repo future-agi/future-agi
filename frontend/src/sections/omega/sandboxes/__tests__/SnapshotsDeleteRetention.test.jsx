@@ -276,6 +276,41 @@ describe("deleting snapshots", () => {
     );
   });
 
+  it("says when nobody knows whether some were deleted", async () => {
+    const { api, forget } = three();
+    await askToKeep("1");
+    let away = false;
+    const lost = new Error("No connection.");
+    api.deleteSnapshot.mockImplementation(async (_sandboxId, id) => {
+      forget(id);
+      away = true;
+      throw lost;
+    });
+    const read = api.snapshots.getMockImplementation();
+    api.snapshots.mockImplementation(async () => {
+      if (away) throw lost;
+      return read();
+    });
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    const error = await screen.findByTestId("snapshot-prune-error");
+    expect(error).toHaveTextContent(
+      "It is not known whether 2 snapshots were deleted: No connection.",
+    );
+    expect(error).not.toHaveTextContent("could not be deleted");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("snapshot-prune-error")).toHaveTextContent(
+        "The list of snapshots could not be read. No connection.",
+      ),
+    );
+    away = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("snapshot-prune-dialog")).toBeNull(),
+    );
+    expect(api.deleteSnapshot).toHaveBeenCalledTimes(2);
+  });
+
   it("gives each different reason once", async () => {
     const { api } = three();
     const reasons = ["Reason one.", "Reason two."];

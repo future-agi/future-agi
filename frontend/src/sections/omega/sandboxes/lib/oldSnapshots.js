@@ -63,13 +63,15 @@ export function stillOld(chosen, snapshots, numbers) {
 const count = (n) => `${n} snapshot${n === 1 ? "" : "s"}`;
 
 /** "Deleted 9 snapshots. 1 was already gone." */
-export function deletedLine({ deleted, gone, kept = 0 }) {
+export function deletedLine({ deleted, gone, vanished = 0, kept = 0 }) {
   const lines = [];
   if (deleted > 0) lines.push(`Deleted ${count(deleted)}.`);
   if (gone > 0)
     lines.push(
       `${deleted > 0 ? gone : count(gone)} ${gone === 1 ? "was" : "were"} already gone.`,
     );
+  if (vanished > 0)
+    lines.push(`${count(vanished)} ${vanished === 1 ? "is" : "are"} gone.`);
   if (kept > 0)
     lines.push(
       `${count(kept)} ${kept === 1 ? "is" : "are"} among the newest now and stayed.`,
@@ -84,8 +86,11 @@ const REFUSED = new Set([401, 403]);
  * Deletes each snapshot, going on after one that fails, unless the next one
  * would fail in the same way (`stopped` says why, `left` how many were not
  * tried). Afterwards the list says what became of those that failed: an answer
- * can be lost, and "not found" can be about the sandbox.
- * -> { deleted, gone, failed: [{ snapshot, error }], left, stopped }
+ * can be lost, and "not found" can be about the sandbox. `gone`: somebody else
+ * was quicker. `vanished`: gone after an error in the server, so nobody knows by
+ * whom. `unknown`: the list could not be read, and they may be deleted.
+ * -> { deleted, gone, vanished, failed: [{ snapshot, error }], unknown: [same],
+ *      left, stopped }
  */
 export async function deleteEach(snapshots, { remove, list, onProgress }) {
   const failures = [];
@@ -112,15 +117,21 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
   }
   const now = failures.length > 0 ? await list().catch(() => null) : null;
   const failed = [];
+  const unknown = [];
   let gone = 0;
+  let vanished = 0;
   for (const { snapshot, error } of failures) {
-    if (!now || has(now, snapshot)) failed.push({ snapshot, error });
-    // Only an answer that never came can hide a deletion of ours. After any
-    // other one, somebody else was quicker.
-    else if (error?.status) gone += 1;
+    // A refusal says that this request deleted nothing. Any other failure
+    // doesn't, and without an answer it was most likely this one.
+    const refused = error?.status >= 400 && error.status < 500;
+    if (now ? has(now, snapshot) : refused) failed.push({ snapshot, error });
+    else if (!now) unknown.push({ snapshot, error });
+    else if (refused) gone += 1;
+    else if (error?.status) vanished += 1;
     else deleted += 1;
   }
-  return { deleted, gone, failed, left: snapshots.length - tried, stopped };
+  const left = snapshots.length - tried;
+  return { deleted, gone, vanished, failed, unknown, left, stopped };
 }
 
 export { count as countSnapshots };
