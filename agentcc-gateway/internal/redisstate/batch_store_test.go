@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch"
 )
@@ -380,5 +383,103 @@ func TestBatchStoreFinalWriteTakesThousandsOfResults(t *testing.T) {
 	}
 	if n, err := client.Redis().HLen(ctx, prefix+"batch-large:results").Result(); err != nil || n != 10000 {
 		t.Fatalf("stored %d results, %v; want 10000", n, err)
+	}
+}
+
+// Oversized batch records and item results are refused before any Redis call,
+// and transport failures on the state stores' own breaker leave the main
+// circuit breaker closed.
+func TestBatchStoreRefusesOversizedPayloadWithoutTouchingMainBreaker(t *testing.T) {
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	mainClient := &Client{rdb: rdb, breaker: newCircuitBreaker(3, time.Minute)}
+	t.Cleanup(func() { _ = mainClient.Close() })
+
+	stateClient := mainClient.WithOwnBreaker()
+	store := NewBatchStoreWithMaxCallBytes(stateClient, "test:batch:", 512)
+	ctx := context.Background()
+
+	oversized := bytes.Repeat([]byte("a"), 600)
+	if err := store.Create(ctx, "batch-big", testBatchOrg, testBatchOwner, oversized, testBatchLease, testBatchTTL); !errors.Is(err, ErrBatchPayloadTooLarge) {
+		t.Fatalf("Create with oversized record = %v, want ErrBatchPayloadTooLarge", err)
+	}
+
+	bigRecordWrite := testBatchWrite("batch-big", "completed", 1, true, nil)
+	bigRecordWrite.Record = oversized
+	if kept, err := store.Save(ctx, bigRecordWrite); kept || !errors.Is(err, ErrBatchPayloadTooLarge) {
+		t.Fatalf("Save with oversized record = %v, %v; want false, ErrBatchPayloadTooLarge", kept, err)
+	}
+
+	bigResultWrite := testBatchWrite("batch-big", "completed", 1, true, map[int][]byte{0: oversized})
+	if kept, err := store.Save(ctx, bigResultWrite); kept || !errors.Is(err, ErrBatchPayloadTooLarge) {
+		t.Fatalf("Save with oversized item result = %v, %v; want false, ErrBatchPayloadTooLarge", kept, err)
+	}
+
+	if !stateClient.Available() {
+		t.Fatal("payload-size refusals opened the state breaker")
+	}
+	if !mainClient.Available() {
+		t.Fatal("payload-size refusals opened the main breaker")
+	}
+
+	for i := 0; i < 3; i++ {
+		_ = stateClient.Do(func(redis.UniversalClient) error { return context.DeadlineExceeded })
+	}
+	if stateClient.Available() {
+		t.Fatal("state breaker stayed closed after 3 transport failures")
+	}
+	if err := store.Create(ctx, "batch-ok", testBatchOrg, testBatchOwner, []byte(`{"id":"ok"}`), testBatchLease, testBatchTTL); !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("Create with open state breaker = %v, want ErrCircuitOpen", err)
+	}
+	if !mainClient.Available() {
+		t.Fatal("batch store breaker failures opened the main breaker")
+	}
+}
+
+// Large result maps are split into bounded Redis calls without losing any
+// item or touching the main breaker, and expired batches stay untouched.
+func TestBatchStoreSaveSplitsLargeResultsAcrossBoundedCalls(t *testing.T) {
+	connect, prefix := batchStoreTestRedis(t)
+	mainClient := connect()
+	stateClient := mainClient.WithOwnBreaker()
+	store := NewBatchStoreWithMaxCallBytes(stateClient, prefix, 512)
+	ctx := context.Background()
+
+	createTestBatch(t, store, "batch-chunked", testBatchOrg)
+	results := make(map[int][]byte, 20)
+	payload := string(bytes.Repeat([]byte("x"), 100))
+	for i := 0; i < 20; i++ {
+		results[i] = []byte(fmt.Sprintf(`{"i":%d,"body":%q}`, i, payload))
+	}
+
+	write := testBatchWrite("batch-chunked", "completed", 20, true, results)
+	if kept, err := store.Save(ctx, write); err != nil || !kept {
+		t.Fatalf("chunked Save = %v, %v; want kept", kept, err)
+	}
+
+	stored, found, err := store.Load(ctx, "batch-chunked")
+	if err != nil || !found {
+		t.Fatalf("Load after chunked Save = found %v, %v", found, err)
+	}
+	if len(stored.Results) != 20 {
+		t.Fatalf("stored %d results, want 20", len(stored.Results))
+	}
+	for i, want := range results {
+		if !bytes.Equal(stored.Results[i], want) {
+			t.Fatalf("result %d mismatch: got %q, want %q", i, stored.Results[i], want)
+		}
+	}
+	if stored.LeaseHeld {
+		t.Fatal("final chunked Save kept the lease")
+	}
+
+	expiredWrite := testBatchWrite("batch-chunked-expired", "completed", 20, true, results)
+	if kept, err := store.Save(ctx, expiredWrite); err != nil || kept {
+		t.Fatalf("chunked Save on expired batch = %v, %v; want not kept", kept, err)
+	}
+	if n := keyCount(t, mainClient, prefix+"batch-chunked-expired", prefix+"batch-chunked-expired:results"); n != 0 {
+		t.Fatalf("chunked Save on expired batch stored %d keys, want none", n)
+	}
+	if !mainClient.Available() {
+		t.Fatal("chunked batch writes opened the main breaker")
 	}
 }

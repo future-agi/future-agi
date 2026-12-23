@@ -210,13 +210,28 @@ class TestMcpToolCallIngestion:
         )
         assert inserted == 1
         row = AgentccToolCall.objects.get(organization=organization, event_id=long_evt)
-        assert len(row.error_message) == 512
+        assert row.error_message == "x" * 511 + "…"
         assert row.latency_ms is None
         assert row.api_key_id == long_id
         assert str(row) == f"{long_evt} slack/post_message denied"
         assert AgentccRequestLog.no_workspace_objects.filter(
             organization=organization, request_id=f"mcp_{long_evt}"
         ).exists()
+
+    def test_an_error_message_of_exactly_the_limit_is_not_cut(self, organization):
+        record = _tool_call_event(
+            event_id="evt_exact",
+            org_id=str(organization.id),
+            started_at=timezone.now(),
+            outcome="error",
+            error_message="x" * 512,
+            content_mode="full",
+        )
+        assert ingest_request_logs([record]) == 1
+        row = AgentccToolCall.objects.get(
+            organization=organization, event_id="evt_exact"
+        )
+        assert row.error_message == "x" * 512
 
     @pytest.mark.parametrize(
         ("content_mode", "keeps_message"),

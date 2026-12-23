@@ -61,10 +61,11 @@ class TestNamedModelListPrices:
             ("gemini/gemini-3.6-flash", 0.75, 3.75),
             ("command-r-plus", 2.50, 10.00),
             ("command-r-plus-08-2024", 2.50, 10.00),
-            ("gpt-6.2-astra", 4.00, 20.00),
+            ("gpt-6.2-astra", 8.00, 40.00),
             ("claude-mythos-5-2", 8.00, 40.00),
             ("gemini/gemini-4-carbon", 1.25, 10.00),
             ("gemini/gemini-4-hydrogen", 0.50, 3.00),
+            ("mistral/mistral-large-latest", 0.70, 2.10),
         ],
     )
     def test_list_price(self, model_name, input_rate, output_rate):
