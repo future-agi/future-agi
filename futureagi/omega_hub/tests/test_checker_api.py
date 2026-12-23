@@ -1,11 +1,13 @@
 """The checker's pull endpoints (SPEC §4.1, §9.4): secret, leases, retries and result integrity."""
 
+import json
 from datetime import timedelta
 
 import pytest
 from django.utils import timezone
 
 from omega_hub.models import CheckJob, Submission
+from omega_hub.services import checks
 from omega_hub.tests.helpers import (
     build_report,
     checker_client,
@@ -147,6 +149,67 @@ def test_a_manifest_with_characters_the_database_refuses_is_kept(world):
     submission = Submission.objects.get(pk=sub_id)
     assert submission.status == "in_review"
     assert submission.manifest["notes_for_tests"] == "a\ufffdb \ufffd"
+
+
+def _failed_checks(world, **manifest) -> Submission:
+    """Upload an entry with these manifest fields and report that its checks failed."""
+    files = entry_files("first-agent", manifest=manifest)
+    sub_id = submit(token_client(world.token_a), "future-agi", files).json()["id"]
+    checker = checker_client()
+    job = checker.post("/omega-hub/internal/checker/claim").json()
+    asked = {
+        "name": "first-agent",
+        "version": manifest.get("version", "1.0.0"),
+        "remixOf": manifest.get("remix_of"),
+    }
+    context = checker.post(
+        job["contextUrl"], json.dumps(asked), content_type="application/json"
+    )
+    assert context.status_code == 200, context.content
+    assert context.json()["versionTaken"] is False
+    assert context.json()["remixTargetOk"] is not True
+    report, bundle = build_report(job, files, blocks=[("U1-1", "U1")])
+    response = post_result(checker, job, report, bundle)
+    assert response.status_code == 200, response.content
+    submission = Submission.objects.get(pk=sub_id)
+    assert submission.status == "checks_failed"
+    return submission
+
+
+def test_a_deeply_nested_manifest_is_stored(world):
+    nested: dict = {"text": "a\x00b"}
+    for level in range(600):
+        nested = {"in": [nested]} if level % 2 else {"in": nested}
+    submission = _failed_checks(world, notes_for_tests=nested)
+    kept = submission.manifest["notes_for_tests"]
+    while "in" in kept:
+        kept = kept["in"][0] if isinstance(kept["in"], list) else kept["in"]
+    assert kept == {"text": "a\ufffdb"}
+
+    text: str | list = "a\x00b"
+    for _ in range(5000):
+        text = [text]
+    stored = checks._storable(text)
+    while isinstance(stored, list):
+        (stored,) = stored
+    assert stored == "a\ufffdb"
+
+
+@pytest.mark.parametrize(
+    ("manifest", "version"),
+    [
+        ({"version": "1.0.0-preview.of.the.twenty.third"}, None),
+        ({"version": "1.0.0\x00"}, "1.0.0\ufffd"),
+        ({"version": "1.0.0\ud83d"}, "1.0.0\ufffd"),
+        ({"remix_of": 7}, "1.0.0"),
+    ],
+    ids=["too long", "a NUL", "half a pair", "a number"],
+)
+def test_a_version_or_reference_that_can_be_none_ends_as_failed_checks(
+    world, manifest, version
+):
+    submission = _failed_checks(world, **manifest)
+    assert (submission.name, submission.version) == ("first-agent", version)
 
 
 def test_an_error_text_with_characters_the_database_refuses_requeues(world):

@@ -284,7 +284,9 @@ def claim(checker_id: str) -> dict | None:
 def context(job_id, checker_id: str, *, name, version, remix_of) -> dict:
     job = _leased(job_id, checker_id)
     submission = job.submission
-    ctx, previous = _context_for(submission, job.pk, name, version, remix_of)
+    ctx, previous = _context_for(
+        submission, job.pk, _word(name, 40), _word(version, 32), _word(remix_of, 200)
+    )
     submission.previous_version = previous
     submission.save(update_fields=["previous_version", "updated_at"])
     return dict(ctx)
@@ -304,12 +306,35 @@ def _storable(value):
     The report and the manifest repeat what an upload says. Refusing to store one such character
     would answer the checker with a 500, run the same checks three times and end in `check_error`.
     """
-    if isinstance(value, str):
-        return _UNSTORABLE.sub("\ufffd", value)
-    if isinstance(value, list):
-        return [_storable(item) for item in value]
-    if isinstance(value, dict):
-        return {_storable(key): _storable(item) for key, item in value.items()}
+
+    def plain(item):
+        return _UNSTORABLE.sub("\ufffd", item) if isinstance(item, str) else item
+
+    whole = [value]
+    # The parts still to look at. A list and not a call for each level: how deep an upload nests
+    # its values is up to the upload.
+    parts: list = [whole]
+    while parts:
+        part = parts.pop()
+        for key, item in list(
+            part.items() if isinstance(part, dict) else enumerate(part)
+        ):
+            if isinstance(item, dict):
+                part[key] = {plain(name): inner for name, inner in item.items()}
+                parts.append(part[key])
+            elif isinstance(item, list):
+                part[key] = list(item)
+                parts.append(part[key])
+            else:
+                part[key] = plain(item)
+    return whole[0]
+
+
+def _word(value, longest: int) -> str | None:
+    """A name, version or reference from an upload, or None when it can be none: another type, too
+    long, or with a character the database refuses."""
+    if not isinstance(value, str) or len(value) > longest or _UNSTORABLE.search(value):
+        return None
     return value
 
 
@@ -384,6 +409,8 @@ def result(
             )
         files = bundles.read_canonical(bundle)
         manifest = bundles.manifest_of(files)
+        digest = bundles.catalog_digest(files, manifest)
+        manifest = _storable(manifest)  # as the report is by now
         declared = report.get("manifest") or {}
         if manifest.get("id") != declared.get("id") or manifest.get(
             "version"
@@ -393,7 +420,7 @@ def result(
                 400,
                 "the bundle's manifest is not the report's",
             )
-        if bundles.catalog_digest(files, manifest) != report.get("digest"):
+        if digest != report.get("digest"):
             raise HubError(
                 "OMEGA_HUB_BUNDLE_MISMATCH",
                 400,
@@ -403,15 +430,9 @@ def result(
         if not storage.get_store().exists(key):
             storage.put_bytes(key, bundle, sha)
         job.canonical_bundle_key = key
-        submission.manifest = _storable(manifest)
-        submission.name = (
-            manifest.get("id") if isinstance(manifest.get("id"), str) else None
-        )
-        submission.version = (
-            manifest.get("version")
-            if isinstance(manifest.get("version"), str)
-            else None
-        )
+        submission.manifest = manifest
+        submission.name = _word(manifest.get("id"), 40)
+        submission.version = _word(manifest.get("version"), 32)
         submission.save(update_fields=["manifest", "name", "version", "updated_at"])
     elif not failed:
         raise HubError(
