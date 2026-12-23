@@ -3326,7 +3326,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "count_is_lower_bound": logs_count_is_lower_bound,
                 "page_limit_reached": page_limit_reached,
             }
-            response = {
+            response: dict[str, Any] = {
                 "eval_task_id": str(eval_task_id),
                 "logs": logs_result,
                 # The selected window is never silently widened to all task

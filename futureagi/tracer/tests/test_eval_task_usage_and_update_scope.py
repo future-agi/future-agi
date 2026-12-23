@@ -595,8 +595,8 @@ def test_usage_log_only_count_matches_summary_exact_and_sampled(
         name="Usage Count Consistency Task",
         filters={},
         sampling_rate=100.0,
-        run_type=RunType.ONLINE,
-        status=EvalTaskStatus.ACTIVE,
+        run_type=RunType.CONTINUOUS,
+        status=EvalTaskStatus.RUNNING,
         row_type=RowType.SPANS,
     )
     task.evals.add(config)
