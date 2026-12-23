@@ -187,9 +187,12 @@ describe("ConsoleFramePage on a slow line", () => {
 
   // The Console says hello, breaks as a whole page, and only then does the
   // frame's load event come.
-  const sayHelloAndBreak = async (state) => {
-    await say(HELLO);
-    if (state) await say({ type: "embed.gate", state, doc: DOC });
+  const sayHelloAndBreak = async (round, state) => {
+    // Every load is a new document.
+    const doc = `${DOC.slice(0, -2)}${round}w`;
+    await say({ ...HELLO, doc });
+    await pass(100);
+    if (state) await say({ type: "embed.gate", state, doc });
     load(
       `${CONSOLE_PAGE.replace("</div>", '<main role="alert">Something went wrong</main></div>')}`,
     );
@@ -203,7 +206,7 @@ describe("ConsoleFramePage on a slow line", () => {
       open();
       const frames = new Set([frame()]);
       for (let round = 0; round < 6; round += 1) {
-        await sayHelloAndBreak(state);
+        await sayHelloAndBreak(round, state);
         frames.add(frame());
       }
       expect(frames.size).toBe(2);
