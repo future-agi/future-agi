@@ -135,12 +135,13 @@ func TestAKeptAnswerThatRunsOutIsAskedAgain(t *testing.T) {
 	}
 
 	// While the check runs: a good key must not get a 503.
-	kept.freshUntil = time.Now().Add(200 * time.Millisecond)
+	soon := time.Now().Add(200 * time.Millisecond)
+	kept.freshUntil = soon
 	waited := false
 	ks.SetRevocationChecker(func(context.Context, *APIKey) (bool, error) {
 		if !waited {
 			waited = true
-			time.Sleep(time.Until(kept.freshUntil) + time.Millisecond)
+			time.Sleep(time.Until(soon) + time.Millisecond)
 		}
 		return false, nil
 	})
