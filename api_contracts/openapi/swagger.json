@@ -189729,6 +189729,16 @@
                 "client_oauth": {
                     "title": "Client oauth",
                     "type": "boolean"
+                },
+                "tool_call_explorer": {
+                    "title": "Tool call explorer",
+                    "description": "Whether this deployment lists MCP tool calls in the Call log.",
+                    "type": "boolean"
+                },
+                "tool_call_download": {
+                    "title": "Tool call download",
+                    "description": "Whether the Call log can be exported as a file. Off when the Call log is off.",
+                    "type": "boolean"
                 }
             }
         },
