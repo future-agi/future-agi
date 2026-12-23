@@ -21,6 +21,10 @@ import {
   SS_KEY_WORKSPACE_ROLE,
   SS_KEY_WS_LEVEL,
 } from "src/utils/sessionKeys";
+import {
+  clearWorkspaceStores,
+  loadWorkspaceStores,
+} from "src/utils/workspaceScopedStorage";
 
 import { useWorkspaceUnavailableRecovery } from "./useWorkspaceUnavailableRecovery";
 import { isAppPath, workspaceSwitchTarget } from "./workspaceSwitchTarget";
@@ -178,6 +182,7 @@ export function WorkspaceProvider({ children }) {
       : { ...EMPTY_WORKSPACE };
     setWorkspace(next);
     writeSessionWorkspace(next);
+    loadWorkspaceStores();
     setWorkspaceHeader(next.id);
     setIsReady(true);
   }, []);
@@ -280,6 +285,7 @@ export function WorkspaceProvider({ children }) {
         };
 
         // 1. Update sessionStorage
+        clearWorkspaceStores();
         writeSessionWorkspace(newWs);
 
         // 2. Update axios header
@@ -320,6 +326,7 @@ export function WorkspaceProvider({ children }) {
   // Clear workspace (logout, deleted workspace, etc.)
   const clearWorkspace = useCallback(() => {
     clearSessionWorkspace();
+    loadWorkspaceStores();
     setWorkspaceHeader(null);
     setWorkspace({ ...EMPTY_WORKSPACE });
     setIsReady(false);
