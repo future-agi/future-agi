@@ -739,6 +739,24 @@ export default function ReportPage({
     document.getElementById("insights-pane")?.scrollTo?.({ top: 0 });
   }, [effectiveRunId, categoryId]);
 
+  const latestRunId = config?.latest_run?.id;
+  const configIdForRuns = config?.id;
+  const prevLatestRunIdRef = useRef(latestRunId);
+  useEffect(() => {
+    if (
+      prevLatestRunIdRef.current &&
+      latestRunId &&
+      prevLatestRunIdRef.current !== latestRunId &&
+      configIdForRuns
+    ) {
+      queryClient.invalidateQueries({
+        queryKey: ["insights", "run"],
+        predicate: (q) => q.state.data?.config_id === configIdForRuns,
+      });
+    }
+    prevLatestRunIdRef.current = latestRunId;
+  }, [latestRunId, configIdForRuns, queryClient]);
+
   // A report not found while the project's reports are still being read may
   // be a deleted project's: the page says that once it knows.
   if (
@@ -789,6 +807,10 @@ export default function ReportPage({
     deleting.run(async () => {
       await deleteConfig(config.id);
       forgetConfig(queryClient, config.id);
+      queryClient.invalidateQueries({
+        queryKey: ["insights", "run"],
+        predicate: (q) => q.state.data?.config_id === config.id,
+      });
       setConfirmDelete(false);
       onDeleted();
       return true;
@@ -929,6 +951,7 @@ export default function ReportPage({
                 <TrendCard
                   runs={runs}
                   runId={effectiveRunId}
+                  run={run}
                   order={model.order}
                   taxonomy={config.taxonomy}
                   currentSegments={currentSegments}
@@ -993,7 +1016,8 @@ export default function ReportPage({
         content={
           <Stack spacing={1}>
             <Typography variant="body2">
-              “{config.name}” and all {formatCount(runs.length)} of its runs
+              “{config.name}” and all{" "}
+              {formatCount(config.run_count ?? runs.length)} of its runs
               will be deleted. This can&apos;t be undone.
             </Typography>
             {deleting.state.status === "error" && (

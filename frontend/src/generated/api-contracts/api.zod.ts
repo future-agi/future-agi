@@ -154475,6 +154475,7 @@ export const SimulateV3TestExecutionsInsightsConfigsListResponse = zod.object({
             }),
           )
           .optional(),
+        run_count: zod.number().optional(),
       }),
     ),
   }),
@@ -154610,6 +154611,7 @@ export const SimulateV3TestExecutionsInsightsConfigsCreateResponse = zod.object(
           }),
         )
         .optional(),
+      run_count: zod.number().optional(),
     }),
   },
 );
@@ -154680,6 +154682,7 @@ export const SimulateV3TestExecutionsInsightsConfigsReadResponse = zod.object({
         }),
       )
       .optional(),
+    run_count: zod.number().optional(),
   }),
 });
 
@@ -154755,6 +154758,7 @@ export const SimulateV3TestExecutionsInsightsConfigsDeleteResponse = zod.object(
           }),
         )
         .optional(),
+      run_count: zod.number().optional(),
     }),
   },
 );
@@ -155030,6 +155034,8 @@ export const SimulateV3TestExecutionsInsightsRunsReadResponse = zod.object({
     finished_at: zod.iso.datetime({ offset: true }),
     previous_run_id: zod.guid(),
     next_run_id: zod.guid(),
+    run_number: zod.number(),
+    run_count: zod.number(),
     unread_count: zod.number(),
   }),
 });
@@ -180387,6 +180393,7 @@ export const TracerInsightsConfigsListResponse = zod.object({
             }),
           )
           .optional(),
+        run_count: zod.number().optional(),
       }),
     ),
   }),
@@ -180457,6 +180464,7 @@ export const TracerInsightsConfigsReadResponse = zod.object({
         }),
       )
       .optional(),
+    run_count: zod.number().optional(),
   }),
 });
 
@@ -180725,6 +180733,7 @@ export const TracerInsightsConfigsPartialUpdateResponse = zod.object({
         }),
       )
       .optional(),
+    run_count: zod.number().optional(),
   }),
 });
 
@@ -180795,6 +180804,7 @@ export const TracerInsightsConfigsDeleteResponse = zod.object({
         }),
       )
       .optional(),
+    run_count: zod.number().optional(),
   }),
 });
 
@@ -181367,6 +181377,8 @@ export const TracerInsightsRunsReadResponse = zod.object({
     finished_at: zod.iso.datetime({ offset: true }),
     previous_run_id: zod.guid(),
     next_run_id: zod.guid(),
+    run_number: zod.number(),
+    run_count: zod.number(),
   }),
 });
 

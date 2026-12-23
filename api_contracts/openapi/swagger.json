@@ -356801,6 +356801,10 @@
                     "items": {
                         "$ref": "#/definitions/InsightRunSummary"
                     }
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 }
             }
         },
@@ -357122,6 +357126,8 @@
                 "finished_at",
                 "previous_run_id",
                 "next_run_id",
+                "run_number",
+                "run_count",
                 "unread_count"
             ],
             "type": "object",
@@ -357245,6 +357251,14 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer"
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 },
                 "unread_count": {
                     "title": "Unread count",
@@ -373974,7 +373988,9 @@
                 "started_at",
                 "finished_at",
                 "previous_run_id",
-                "next_run_id"
+                "next_run_id",
+                "run_number",
+                "run_count"
             ],
             "type": "object",
             "properties": {
@@ -374097,6 +374113,14 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer"
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 }
             }
         },

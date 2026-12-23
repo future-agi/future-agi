@@ -69332,6 +69332,7 @@ export interface InsightConfigItemApi {
   created_at: string;
   latest_run: InsightRunSummaryApi;
   runs?: InsightRunSummaryApi[];
+  run_count?: number;
 }
 
 export interface InsightConfigListResultApi {
@@ -69491,6 +69492,8 @@ export interface RunInsightRunDetailApi {
   finished_at: string;
   previous_run_id: string;
   next_run_id: string;
+  run_number: number;
+  run_count: number;
   unread_count: number;
 }
 
@@ -77189,6 +77192,8 @@ export interface InsightRunDetailApi {
   finished_at: string;
   previous_run_id: string;
   next_run_id: string;
+  run_number: number;
+  run_count: number;
 }
 
 export interface InsightRunResponseApi {
