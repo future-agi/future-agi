@@ -134,3 +134,36 @@ func TestRedisStore_SameIDAcrossOrgsIndependent(t *testing.T) {
 		t.Fatalf("GetErr alpha after beta delete = (%+v, %v), want %s", stillA, err, bodyA)
 	}
 }
+
+func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
+	if DefaultMaxPayloadBytes <= 0 || DefaultMaxPayloadBytes >= 50<<20 {
+		t.Fatalf("DefaultMaxPayloadBytes = %d, want positive and well below 50 MiB", DefaultMaxPayloadBytes)
+	}
+
+	store := NewRedisStore(nil, "test:responses:limit:", time.Minute)
+	store.SetMaxPayloadBytes(64)
+
+	redisCalls := 0
+	store.redis.exec = func(func(rdb redis.UniversalClient) error) error {
+		redisCalls++
+		return nil
+	}
+
+	oversized := make([]byte, 65)
+	if err := store.PutErr("resp-big", "org-1", oversized); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("PutErr oversized = %v, want ErrPayloadTooLarge", err)
+	}
+	if ok, err := store.PutWithRefreshErr("resp-big-2", "org-1", "bind", oversized, nil); ok || !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("PutWithRefreshErr oversized = (%v, %v), want (false, ErrPayloadTooLarge)", ok, err)
+	}
+	if redisCalls != 0 {
+		t.Fatalf("oversized payloads made %d Redis calls, want 0", redisCalls)
+	}
+
+	if err := store.PutErr("resp-ok", "org-1", make([]byte, 64)); err != nil {
+		t.Fatalf("PutErr at exact limit = %v, want nil", err)
+	}
+	if redisCalls != 1 {
+		t.Fatalf("in-limit payload made %d Redis calls, want 1", redisCalls)
+	}
+}

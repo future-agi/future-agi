@@ -85,6 +85,9 @@ func streamAttemptContext(ctx context.Context, rc *models.RequestContext) (conte
 // nil when the stream ended otherwise: it completed, or the client
 // left.
 func streamCutError(callCtx context.Context, rc *models.RequestContext) *models.APIError {
+	if isServerShutdown(callCtx) {
+		return errServerShutdownAPI()
+	}
 	if callCtx == nil || !errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		return nil
 	}
@@ -190,6 +193,7 @@ func (h *Handlers) attemptLimitError(w http.ResponseWriter, rc *models.RequestCo
 		w.Header().Set(headerDeadlineExceeded, "true")
 	}
 
+	err = budgetHopError(rc, err)
 	reason, prev, skipped := routing.SkippedHop(err)
 	switch {
 	case !skipped:
