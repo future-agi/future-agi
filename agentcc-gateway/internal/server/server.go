@@ -274,17 +274,30 @@ func (s *Server) PriceTableName(orgID, providerID string) string {
 // instance when it served (an internal key never uses it), else the
 // config.yaml provider.
 func (s *Server) ReportedCostVendor(rc *models.RequestContext) string {
-	if p, ok := rc.ServedBy.(providers.Provider); ok && p != nil {
-		return providers.ReportedCostVendor(p, rc.Provider)
-	}
-	if s.handlers == nil {
-		return ""
-	}
-	p, ok := s.handlers.servingProvider(rc)
+	p, ok := s.servedBy(rc)
 	if !ok {
 		return ""
 	}
 	return providers.ReportedCostVendor(p, rc.Provider)
+}
+
+// AcceptsStatedCost reports whether the cost plugin may record the usage.cost
+// in rc's response when nothing else prices rc, judged on the same instance
+// as ReportedCostVendor. See providers.AcceptsStatedCost for the rule.
+func (s *Server) AcceptsStatedCost(rc *models.RequestContext) bool {
+	p, ok := s.servedBy(rc)
+	return ok && providers.AcceptsStatedCost(p, rc.Provider)
+}
+
+// servedBy is the provider instance that served rc (ReportedCostVendor).
+func (s *Server) servedBy(rc *models.RequestContext) (providers.Provider, bool) {
+	if p, ok := rc.ServedBy.(providers.Provider); ok && p != nil {
+		return p, true
+	}
+	if s.handlers == nil {
+		return nil, false
+	}
+	return s.handlers.servingProvider(rc)
 }
 
 // SetKeyRevocationPublisher attaches a pub/sub broadcaster for multi-replica

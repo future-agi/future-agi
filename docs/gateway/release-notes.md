@@ -36,6 +36,80 @@ stays not ready while the control plane cannot answer
 `/agentcc/org-configs/bulk/`. **What to do:** nothing. The gateway and the
 backend can be updated in either order; the pages need both.
 
+### Provider lock and data policy: they hold on every endpoint with the shared provider lookup
+
+An organization's `routing.provider_lock` and `routing.data_policy` applied
+to chat completions and Messages only. They now also apply to:
+
+- Responses, completions, embeddings (MCP tool search included), image
+  generation, speech, transcription, translation, rerank, OCR, search, and
+  the Gemini routes under `/v1beta`.
+- Every provider that a failover tries, on chat and on Responses, and the
+  provider of a model fallback on completions and the Gemini routes.
+- The failover of a scheduled chat job. Such a job can now fail when the
+  rules allow none of the providers left to try.
+
+A call that the rules refuse gets chat's answer: 403 `model_not_permitted`,
+with the rule in `metadata.reason`. The Gemini routes give it in Google's
+format, with the rule in `error.details[0].metadata.reason`. The refused
+provider is not called, and no credits are held or charged.
+
+In a failover, a refused provider no longer uses one of `max_attempts`:
+
+- When a later provider is allowed, it serves the call. Chat could answer
+  503 `all_providers_unavailable` before.
+- A provider that the key's own provider list leaves out uses no attempt
+  either, in chat over the organization's own providers.
+- This also fixes chat over the organization's own providers. A lock that
+  refused some of them made calls fail although an allowed one was healthy.
+  In a test with round robin over three providers, two of them denied, 4 of
+  6 calls got a 503 with `max_attempts` 1, and 1 of 6 with `max_attempts` 2.
+  Now all 6 succeed in both cases. Such a request can make one more real
+  provider call than before.
+- When the rules refuse every provider of the model, the answer is the 403.
+  Chat answered 503 before. If an allowed provider is only down for now, the
+  answer stays a 503.
+
+An error of the Gemini routes from a key, model or rule check now gives its
+reason in `error.details[0].metadata.reason`, for every organization. An
+organization with neither rule sees two other changes, both for a key with
+its own lists. In chat over the organization's own providers, a provider
+outside the key's provider list uses no attempt. In a failover where the key
+may use no target, the answer is the key's 403 in any order of the targets.
+
+**Limits**
+
+- The rules are checked on the provider that routing picks first. When they
+  refuse it, the call gets the 403, also when another provider of the
+  organization lists the model. For an organization key, routing picks the
+  first provider by name.
+- Not covered yet: assistants, threads, vector stores, videos, the speech
+  WebSocket routes, `/v1/decisions`, `/v1/systemone`, and the copy of a chat
+  request that a request mirror sends. An asynchronous chat job is checked
+  when it is submitted, and not again when it runs.
+
+Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
+`TestOrgRulesHoldOnToolSearchEmbeddings`,
+`TestFailoverTargetsAreHeldToTheOrgRules`,
+`TestResolutionFallbackIsHeldToTheOrgRules`,
+`TestScheduledFailoverIsHeldToTheOrgRules`,
+`TestOrgFailoverPassesOverTargetsTheOrgRulesRefuse`,
+`TestOrgFailoverPassesOverProvidersTheKeyMayNotUse`,
+`TestFailoverAnswersMixedRefusalsInAnyOrder`,
+`TestOrgFailoverKeepsUnavailableWhileTheAllowedTargetIsDown`,
+`TestOrgWithoutARuleCostsNoLookup`,
+`TestOrgRulesNeverMoveACallToCredits`.
+
+**Who notices:** an organization with a provider lock or a data policy that
+calls these endpoints, or runs scheduled jobs with failover. A key with its
+own provider list, in chat over the organization's own providers with a
+strategy or failover, gets fewer 503 answers. **What to do:** before the
+upgrade, check that the lock allows each provider these calls use.
+Remove a model from the providers that the lock denies, so that routing picks
+an allowed one.
+For `zdr` and `data_collection: deny` on your own keys, mark the provider as
+`zdr_attested`. For `allowed_regions`, set its `data_region`.
+
 ### Alerts are sent in the background
 
 - A request no longer waits for the alert channels of the rules it fires. A

@@ -134,3 +134,27 @@ func TestFreeDeclarationWithOverride(t *testing.T) {
 		})
 	}
 }
+
+// Merging managed models in keeps what the bundled list states is free, and a
+// managed entry with a price of its own wins over a free statement of its ID.
+func TestNewWithExtraKeepsStatedFree(t *testing.T) {
+	const id = "ollama/llama3"
+	rate := 1e-6
+	other := map[string]*ModelInfo{"managed/x": {Provider: "managed", Mode: ModeChat, Pricing: PricingInfo{InputPerToken: rate}}}
+	overrides := map[string]ModelOverride{"operator/x": {Pricing: &PricingOverride{InputPerToken: &rate}}}
+	for _, tc := range []struct {
+		name      string
+		extra     map[string]*ModelInfo
+		overrides map[string]ModelOverride
+		want      bool
+	}{
+		{"another model", other, nil, true},
+		{"another model, with overrides", other, overrides, true},
+		{"the same model, free", map[string]*ModelInfo{id: {Provider: "ollama", Mode: ModeChat}}, nil, true},
+		{"the same model, priced", map[string]*ModelInfo{id: {Provider: "ollama", Mode: ModeChat, Pricing: PricingInfo{OutputPerToken: rate}}}, nil, false},
+	} {
+		if got := NewWithExtra(BundledModels, tc.extra, tc.overrides).StatedFree(id, "ollama", ""); got != tc.want {
+			t.Errorf("%s: stated free = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
