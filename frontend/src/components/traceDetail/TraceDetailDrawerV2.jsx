@@ -671,14 +671,21 @@ const TraceDetailDrawerV2 = ({
 
   // Display panel state — load defaults from localStorage
   const storageKey = `trace-view-default-${projectId}`;
-  const savedDefault = useMemo(() => {
+  const readSavedTraceDefault = useCallback((key) => {
     try {
-      const raw = localStorage.getItem(storageKey);
+      const raw = localStorage?.getItem(key);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
     }
-  }, [storageKey]);
+  }, []);
+  const savedDefault = useMemo(
+    () => readSavedTraceDefault(storageKey),
+    [readSavedTraceDefault, storageKey],
+  );
+  const traceViewStateRef = React.useRef(
+    savedDefault ? { key: storageKey, config: savedDefault } : null,
+  );
 
   const [displayAnchorEl, setDisplayAnchorEl] = useState(null);
   const [spanTypeFilter, setSpanTypeFilter] = useState(
@@ -769,8 +776,14 @@ const TraceDetailDrawerV2 = ({
     (tabId) => {
       setActiveDrawerTab(tabId);
       if (tabId === "trace") {
-        // Reset to user's default or hardcoded default
-        const def = savedDefault || DEFAULT_VIEW_CONFIG;
+        // Restore the latest saved Trace settings rather than the stale
+        // mount-time snapshot, falling back to in-memory state if storage fails.
+        const fallback =
+          traceViewStateRef.current?.key === storageKey
+            ? traceViewStateRef.current.config
+            : null;
+        const def =
+          readSavedTraceDefault(storageKey) || fallback || DEFAULT_VIEW_CONFIG;
         setViewMode(def.viewMode || "tree");
         setSpanTypeFilter(def.spanTypeFilter ?? null);
         setVisibleMetrics(
@@ -792,7 +805,7 @@ const TraceDetailDrawerV2 = ({
         setSpanFilters(tab.config.filters || []);
       }
     },
-    [drawerTabs, savedDefault],
+    [drawerTabs, readSavedTraceDefault, storageKey],
   );
 
   // Auto-save display settings when they change (debounced)
@@ -807,6 +820,7 @@ const TraceDetailDrawerV2 = ({
         showAgentGraph,
         filters: spanFilters,
       };
+      traceViewStateRef.current = { key: storageKey, config };
       try {
         localStorage?.setItem(storageKey, JSON.stringify(config));
       } catch {
