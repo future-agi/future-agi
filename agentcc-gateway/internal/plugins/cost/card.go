@@ -41,7 +41,7 @@ func (p *Plugin) cardFor(rc *models.RequestContext, a *models.Attempt, serving, 
 			if usage != nil {
 				usage.Cost = nil // usage is the attempt's own copy
 			}
-			return withoutUnusedImageLine(rc, card), models.CostSourceOrgCustom
+			return withoutUnusedImageLine(rc, card, usage, serving), models.CostSourceOrgCustom
 		}
 	}
 	if managed {
@@ -65,7 +65,7 @@ func (p *Plugin) cardFor(rc *models.RequestContext, a *models.Attempt, serving, 
 	for _, model := range candidates {
 		if card, source, ok := p.pricer().CardAt(a.Provider, model, endpointID(rc, a), managed, billingTime(rc)); ok {
 			if !managed {
-				card = withoutUnusedImageLine(rc, scaleCard(card, p.aliasFactor(rc)))
+				card = withoutUnusedImageLine(rc, scaleCard(card, p.aliasFactor(rc)), usage, serving)
 			}
 			return card, source
 		}
@@ -76,7 +76,7 @@ func (p *Plugin) cardFor(rc *models.RequestContext, a *models.Attempt, serving, 
 		// provider named "vertex_ai_global".
 		for _, model := range candidates {
 			if card, ok := p.tableCard(rc, a, model); ok {
-				return withoutUnusedImageLine(rc, scaleCard(card, p.aliasFactor(rc))), models.CostSourceModelDB
+				return withoutUnusedImageLine(rc, scaleCard(card, p.aliasFactor(rc)), usage, serving), models.CostSourceModelDB
 			}
 		}
 	}
@@ -94,21 +94,78 @@ func billingTime(rc *models.RequestContext) time.Time {
 }
 
 // withoutUnusedImageLine is a BYOK attempt's card without its per-image
-// price when that price is one per input image (PriceCard.InputImage) and the
-// request carried no image (carriesNoImage): the bundled table lists an input
-// image price for some chat models (OpenRouter's Claude), and with no image
-// that line charges nothing, so the tokens price the call. Any other card is
-// returned as it is, so a request that carried an image, or one whose images
-// cannot be counted, stays unpriced rather than have its image price dropped
-// (tokenCharges), as does a card whose image price is one per output image
-// (an answer can hold images a text request did not), or is not a positive
+// price when the call is known to have no image that price charges, so the
+// tokens price the call: the bundled table lists such a price for some chat
+// models (an input one for OpenRouter's Claude, an output one for Vertex AI's
+// gemini-3.1-pro-preview). A price per input image (PriceCard.InputImage)
+// goes when the request carried no image (carriesNoImage), a price per output
+// image when the attempt served the request and its answer holds none (answersNoImage).
+// Any other card is returned as it is, so a call with an image, or one whose
+// images are not known, stays unpriced rather than have its image price
+// dropped (tokenCharges), as does a card whose image price is not a positive
 // number.
-func withoutUnusedImageLine(rc *models.RequestContext, card models.PriceCard) models.PriceCard {
-	if !card.InputImage || !(card.Image > 0) || math.IsInf(card.Image, 1) || card.Inclusive != nil || !carriesNoImage(rc) {
+func withoutUnusedImageLine(rc *models.RequestContext, card models.PriceCard, usage *models.Usage, serving bool) models.PriceCard {
+	if !(card.Image > 0) || math.IsInf(card.Image, 1) || card.Inclusive != nil {
+		return card
+	}
+	if !card.InputImage && !(serving && answersNoImage(rc, usage)) {
+		return card
+	}
+	if (card.InputImage || card.AlsoInputImage) && !carriesNoImage(rc) {
 		return card
 	}
 	card.Image = 0
 	return card
+}
+
+// answersNoImage reports whether the answer to rc, which reported usage, is
+// known to hold no image. The Gemini adapter and the native Gemini routes
+// record what they saw of the answer (Usage.Media); a stream that was cut is
+// judged on what arrived, as its tokens are. Else a non-streamed chat answer
+// is read. Any other answer is not known: what rc.Response holds of a stream,
+// or of a route that passes the provider's bytes through (rc.PassThrough), is
+// its usage and at most its text, assembled for the checks.
+func answersNoImage(rc *models.RequestContext, usage *models.Usage) bool {
+	if usage != nil && usage.Media != nil {
+		return usage.Media.ObservedImageParts == 0 && !usage.Media.InvalidImage
+	}
+	if rc.IsStream || rc.PassThrough != nil || rc.Response == nil || len(rc.Response.Choices) == 0 {
+		return false
+	}
+	for _, choice := range rc.Response.Choices {
+		if len(choice.Message.Images) != 0 || !holdsOnlyText(choice.Message.Content) {
+			return false
+		}
+	}
+	return true
+}
+
+// holdsOnlyText reports whether a message's content is absent, a text, or
+// parts that are all text, with no image written into the text.
+func holdsOnlyText(content json.RawMessage) bool {
+	var text *string // nil for null
+	if len(content) == 0 || json.Unmarshal(content, &text) == nil {
+		return text == nil || !holdsImageURL(*text)
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(content, &parts) != nil {
+		return false
+	}
+	for _, part := range parts {
+		if part.Type != "text" || holdsImageURL(part.Text) {
+			return false
+		}
+	}
+	return true
+}
+
+// holdsImageURL reports whether text holds an image as a data URL: some
+// OpenAI-compatible hosts answer with an image that way.
+func holdsImageURL(text string) bool {
+	return strings.Contains(strings.ToLower(text), "data:image/")
 }
 
 // carriesNoImage reports whether rc's request is known to carry no image: a

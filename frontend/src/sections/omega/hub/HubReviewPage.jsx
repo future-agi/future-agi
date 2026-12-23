@@ -636,6 +636,7 @@ export default function HubReviewPage() {
               <DiffView
                 diff={diff.data?.diff}
                 previous={row.previousVersion?.version}
+                onOpenFile={openFile}
               />
             )}
           </Box>

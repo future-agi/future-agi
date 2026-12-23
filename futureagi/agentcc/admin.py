@@ -41,7 +41,7 @@ from agentcc.serializers.org_config import (
     prepare_global_policy_eval_ids,
     prepare_key_policy_eval_ids,
 )
-from agentcc.services import auth_bridge
+from agentcc.services import auth_bridge, deployment_grants
 from agentcc.services.credential_manager import ENCRYPTED_PREFIX, encrypt_token
 from agentcc.services.webhook_credential_updates import update_webhook
 from agentcc.services.webhook_delivery import shown_delivery_error
@@ -84,7 +84,14 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
                 .values_list("gateway_key_id", flat=True)
                 .first()
             )
-        super().save_model(request, obj, form, change)
+        with transaction.atomic():
+            # A grant's row before its key's row: the lock order of deployment_grants.
+            deployment_grants.lock_grant_of(obj)
+            super().save_model(request, obj, form, change)
+            if obj.deleted or obj.status != AgentccAPIKey.ACTIVE:
+                deployment_grants.key_revoked(obj)
+            else:
+                deployment_grants.key_expiry_changed(obj)
         if previous_gateway_key_id and previous_gateway_key_id != obj.gateway_key_id:
             transaction.on_commit(
                 partial(
@@ -103,7 +110,8 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
             )
 
     def _soft_delete_key(self, obj: AgentccAPIKey) -> None:
-        """Revoke and soft-delete ``obj`` locally; the gateway hears after commit.
+        """Revoke and soft-delete ``obj`` locally, and end the deployment grants
+        made from it; the gateway hears after commit.
 
         The row is kept (REVOKED, deleted) so the key stays out of gateway
         bulk sync even when the gateway cannot be reached right now.
@@ -112,7 +120,12 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
         obj.deleted = True
         if obj.deleted_at is None:
             obj.deleted_at = timezone.now()
-        obj.save(update_fields=["status", "deleted", "deleted_at", "updated_at"])
+        # One transaction per key: a bulk delete never holds one key's locks while
+        # it takes the next key's, which could break the grants' lock order.
+        with transaction.atomic():
+            deployment_grants.lock_grant_of(obj)
+            obj.save(update_fields=["status", "deleted", "deleted_at", "updated_at"])
+            deployment_grants.key_revoked(obj)
         if obj.gateway_key_id:
             transaction.on_commit(
                 partial(

@@ -35,6 +35,9 @@ type PriceCard struct {
 	// InputImage says Image is the catalogue's price per input image: the
 	// model lists no output image price, which Image would otherwise hold.
 	InputImage bool `json:"-"`
+	// AlsoInputImage says the model lists a price per input image too, which
+	// Image, its output image price, does not show.
+	AlsoInputImage bool `json:"-"`
 }
 
 // Billable reports whether this card represents a chat charge without a
