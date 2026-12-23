@@ -317,6 +317,12 @@ export default function SettingsStep({
         }
         onChange={(tracing) => set({ tracing })}
       />
+      {value.name && value.tracingLeftOut && (
+        <Alert severity="info" data-testid="tracing-left-out">
+          You changed tracing before this name was chosen. That change does not
+          apply to {value.name}; make it here if you want it.
+        </Alert>
+      )}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
         <FormControlLabel
           control={
@@ -371,6 +377,8 @@ SettingsStep.propTypes = {
     studio: PropTypes.bool.isRequired,
     scaling: PropTypes.object,
     tracing: PropTypes.object,
+    /** A tracing change made for another deployment, not applied here. */
+    tracingLeftOut: PropTypes.bool,
   }).isRequired,
   checks: PropTypes.object.isRequired,
   /** The workspace's plan, or null when there is none to read. */

@@ -49,7 +49,13 @@ export const noEdits = (name = "") => ({
   rows: [],
   secrets: {},
   variables: { of: null, choices: {} },
+  // Only the fields the person changed, and the deployment (its id, null for a
+  // new one) they were changed for.
+  tracing: { of: null, fields: {} },
 });
+
+/** What a person can change about tracing on this page, each by itself. */
+const TRACING_FIELDS = ["enabled", "captureContent"];
 
 /**
  * The tracing a new revision starts from. EE's observe view reports the
@@ -129,11 +135,28 @@ function variablesOf(base, edits) {
 }
 
 /**
+ * The person's tracing choices over what the deployment has. Choices made for
+ * another deployment do not count here; `tracingLeftOut` says that they would
+ * have changed something, so the page can tell.
+ */
+function tracingOf(edits, start, id) {
+  const { of, fields } = edits.tracing;
+  const chosen = { ...start.tracing, ...fields };
+  if (of === id) return { tracing: chosen, tracingLeftOut: false };
+  const leftOut = !same(
+    observeSettingOf(chosen),
+    observeSettingOf(start.tracing),
+  );
+  return { tracing: start.tracing, tracingLeftOut: leftOut };
+}
+
+/**
  * The form's values: the person's edits over the deployment `base` (or over an
  * empty form when the name is new). A field nobody touched always shows, and
- * sends, what the deployment has.
+ * sends, what the deployment has. `id` is the deployment the name belongs to,
+ * known before its settings are read.
  */
-export function formSettings(edits, base, replicaCap) {
+export function formSettings(edits, base, replicaCap, id = base?.id ?? null) {
   const start = startOf(base, replicaCap);
   const picked = new Set(base?.secretRefs);
   for (const [name, on] of Object.entries(edits.secrets)) {
@@ -141,6 +164,7 @@ export function formSettings(edits, base, replicaCap) {
     else picked.delete(name);
   }
   return {
+    id,
     base,
     start,
     name: edits.name,
@@ -148,17 +172,33 @@ export function formSettings(edits, base, replicaCap) {
     variables: variablesOf(base, edits),
     secretRefs: [...picked].sort(),
     studio: edits.studio ?? start.studio,
-    scaling: edits.scaling ?? start.scaling,
-    tracing: edits.tracing ?? start.tracing,
+    // Limits typed before the server said that it has no scaling do not count.
+    scaling: replicaCap.off ? null : edits.scaling ?? start.scaling,
+    ...tracingOf(edits, start, id),
   };
+}
+
+/** The tracing fields that differ, over those already changed for `of`. */
+function tracingEdits(previous, of, before, after) {
+  const fields = previous.of === of ? { ...previous.fields } : {};
+  for (const field of TRACING_FIELDS)
+    if (after[field] !== before[field]) fields[field] = after[field];
+  return { of, fields };
 }
 
 /** `next` is `settings` with the fields one control changed; -> new edits. */
 export function recordEdits(edits, settings, next) {
   const out = { ...edits, name: next.name, rows: next.rows };
-  for (const field of ["studio", "scaling", "tracing"]) {
+  for (const field of ["studio", "scaling"]) {
     if (next[field] !== settings[field]) out[field] = next[field];
   }
+  if (next.tracing !== settings.tracing)
+    out.tracing = tracingEdits(
+      edits.tracing,
+      settings.id,
+      settings.tracing,
+      next.tracing,
+    );
   if (next.secretRefs !== settings.secretRefs) {
     out.secrets = { ...edits.secrets };
     for (const name of settings.secretRefs)
@@ -185,8 +225,9 @@ export function recordEdits(edits, settings, next) {
 const limits = ({ minReplicas, maxReplicas }) => [minReplicas, maxReplicas];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+/** Never true where scaling is not set up: there both sides are null. */
 const scalingChanged = ({ scaling, start }) =>
-  Boolean(scaling) &&
+  Boolean(scaling && start.savedScaling) &&
   !same(limits(normalizeScaling(scaling)), limits(start.savedScaling));
 const tracingChanged = ({ tracing, start }) =>
   !same(observeSettingOf(tracing), observeSettingOf(start.tracing));
@@ -253,6 +294,7 @@ export function redeployChanges(settings, checks) {
       known:
         typeof (base.tracing?.enabled ?? base.observe?.enabled) === "boolean",
       changed: tracingChanged(settings),
+      before: observeSettingOf(start.tracing),
     },
     studio: { changed: settings.studio !== start.studio },
   };

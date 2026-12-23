@@ -61,12 +61,16 @@ const unreported = (change) =>
 const replicaRange = ({ minReplicas: min, maxReplicas: max }) =>
   min === max ? `${min}` : `${min}–${max}`;
 
+const contentWords = ({ captureContent }) =>
+  captureContent ? "with inputs and outputs" : "without inputs and outputs";
+
 /** What will be sent, before it is sent. */
 export function DeployReview({ bundle, settings, checks }) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
   const tracing = observeSettingOf(settings.tracing);
+  const tracedBefore = changes?.tracing.known ? changes.tracing.before : null;
   const project =
     settings.base?.observe?.projectName || tracesProjectOf(settings.name);
   return (
@@ -108,10 +112,10 @@ export function DeployReview({ bundle, settings, checks }) {
         <ReviewNames names={settings.secretRefs} changes={changes?.secrets} />
       </Row>
       <Row label="Scaling">
-        {unreported(changes?.scaling) ? (
-          "Stays as it is"
-        ) : !settings.scaling ? (
+        {!settings.scaling ? (
           "One replica that stays on"
+        ) : unreported(changes?.scaling) ? (
+          "Stays as it is"
         ) : (
           <>
             <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
@@ -135,15 +139,21 @@ export function DeployReview({ bundle, settings, checks }) {
             <Box component="span" sx={mono}>
               {project}
             </Box>
-            {tracing.captureContent
-              ? " · with inputs and outputs"
-              : " · without inputs and outputs"}
+            {` · ${contentWords(tracing)}`}
           </>
         ) : (
           "Off"
         )}
         {!unreported(changes?.tracing) && (
-          <ReviewChange change={changes?.tracing} />
+          <ReviewChange
+            change={changes?.tracing}
+            before={
+              tracedBefore &&
+              (tracedBefore.enabled
+                ? `on ${contentWords(tracedBefore)}`
+                : "off")
+            }
+          />
         )}
       </Row>
       <Row label="Studio page">

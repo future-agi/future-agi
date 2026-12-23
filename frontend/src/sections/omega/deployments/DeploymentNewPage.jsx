@@ -108,8 +108,9 @@ function useRedeployTarget(linked, name) {
 function Wizard({ linked = null, initialBundle = null }) {
   const navigate = useNavigate();
   const workspacePlan = useDeploymentPlan();
-  const { maxReplicas: replicaLimit, envTotalBytes } = useDeploymentLimits();
-  const replicaCap = useMemo(
+  const serverLimits = useDeploymentLimits();
+  const replicaLimit = serverLimits.maxReplicas;
+  const currentCap = useMemo(
     () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
     [replicaLimit, workspacePlan],
   );
@@ -126,14 +127,21 @@ function Wizard({ linked = null, initialBundle = null }) {
     base: current,
     lookup,
   } = useRedeployTarget(linked, edits.name);
-  // The review shows, and Deploy sends, the settings as they were read when the
-  // review opened; a version that appears meanwhile is said, not mixed in.
+  // The review shows, and Deploy sends, the settings and the server's limits as
+  // they were read when the review opened; a version that appears meanwhile is
+  // said, not mixed in, and the server still decides over its limits.
   const [reviewed, setReviewed] = useHubDraftState("wizard.reviewed", null);
   const reviewing = step === 2 && reviewed !== null;
-  const base = reviewing ? reviewed.base : current;
+  const now = {
+    id: existing?.id ?? null,
+    base: current,
+    replicaCap: currentCap,
+    envTotalBytes: serverLimits.envTotalBytes,
+  };
+  const { id, base, replicaCap, envTotalBytes } = reviewing ? reviewed : now;
   const settings = useMemo(
-    () => formSettings(edits, base, replicaCap),
-    [edits, base, replicaCap],
+    () => formSettings(edits, base, replicaCap, id),
+    [edits, base, replicaCap, id],
   );
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
@@ -188,15 +196,16 @@ function Wizard({ linked = null, initialBundle = null }) {
       }));
   };
 
-  // What the review was read from is no longer what runs: another deploy or a
-  // roll back. Not after a send whose answer was lost: that request may be the
-  // new version itself, and sending it again under its key is safe.
+  // What the review was read from is no longer what runs: another deploy, a
+  // roll back, or a deployment that took this name meanwhile. Not after a send
+  // whose answer was lost: that request may be the new version itself, and
+  // sending it again under its key is safe.
   const outdated =
     reviewing &&
     !create.isPending &&
     !isTransient(create.error) &&
-    lookup.state === "ready" &&
-    (current?.id !== base?.id || current?.revision !== base?.revision);
+    ((existing?.id ?? null) !== id ||
+      (lookup.state === "ready" && current?.revision !== base?.revision));
   const ready = checks.ok && (reviewing ? !outdated : lookup.state === "ready");
   const canContinue = step === 0 ? Boolean(bundle) : step === 1 ? ready : false;
   // What Deploy would send, built only while "Show as code" is open; nothing
@@ -298,7 +307,7 @@ function Wizard({ linked = null, initialBundle = null }) {
               size="small"
               disabled={!canContinue}
               onClick={() => {
-                if (step === 1) setReviewed({ base: current });
+                if (step === 1) setReviewed(now);
                 setStep(step + 1);
               }}
               data-testid="wizard-continue"

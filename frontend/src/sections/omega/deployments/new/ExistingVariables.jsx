@@ -65,7 +65,7 @@ function VariableRow({ variable, state, keepsEnv, problem, onChange }) {
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography typography="s2" color="text.secondary">
             {state === "removed" && leftover
-              ? "was added by this form and is not used; it will be removed"
+              ? "was added by this form and will be removed; undo this if your project reads it"
               : NOTE[state]}
           </Typography>
           {problem && (
