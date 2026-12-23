@@ -160,8 +160,17 @@ def test_poll_once_publishes_trace_and_sim_claims_and_drains_grouping() -> None:
         groupings_published=1,
     )
     assert len(published) == 2
-    assert published[0]["result"]["trace_id"] == "trace-123"
-    assert published[0]["wire_result_digest"] == published[0]["result"]["result_digest"]
+    trace_res = published[0]["result"]
+    assert trace_res["trace_id"] == "trace-123"
+    assert trace_res["outcome"] == "failure"
+    assert len(trace_res["findings"]) == 1
+    assert trace_res["findings"][0]["recovery"] == "not_observed"
+    assert trace_res["findings"][0]["evidence_ids"] == ["scale-evidence-1"]
+    assert len(trace_res["requirement_checks"]) == 1
+    assert trace_res["requirement_checks"][0]["status"] == "violated"
+    assert len(trace_res["evidence_receipts"]) == 1
+    assert len(trace_res["evidence_receipts"][0]["span_id"]) == 16
+    assert published[0]["wire_result_digest"] == trace_res["result_digest"]
     assert published[1]["result"]["workload_type"] == "simulation_test_execution"
     assert published[1]["result"]["test_execution_id"] == sim_claim["test_execution_id"]
     assert completed_features[0]["feature_job_id"] == uuid.UUID(feature_job_id)
@@ -169,19 +178,30 @@ def test_poll_once_publishes_trace_and_sim_claims_and_drains_grouping() -> None:
     assert len(drained_groupings) == 1
 
 
-def test_poll_once_isolates_per_claim_llm_failures() -> None:
-    failing_claim = _make_claim(attempt_id="attempt-fail")
+def test_poll_once_publishes_failed_report_to_release_claim_on_llm_error() -> None:
+    import urllib.error
+
+    rate_limited_claim = _make_claim(attempt_id="attempt-429")
+    server_err_claim = _make_claim(attempt_id="attempt-500")
     passing_claim = _make_claim(attempt_id="attempt-pass")
     published: list[dict[str, Any]] = []
 
     def flaky_llm(claim: Mapping[str, Any]) -> tuple[str, int, int]:
-        if claim["attempt_id"] == "attempt-fail":
+        if claim["attempt_id"] == "attempt-429":
+            raise urllib.error.HTTPError(
+                "http://agentcc-gateway:8080/v1/chat/completions",
+                429,
+                "Too Many Requests",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=None,
+            )
+        if claim["attempt_id"] == "attempt-500":
             raise RuntimeError("mock_injected_500")
         return ("recovered summary", 5, 3)
 
     deps = omega_investigator.InvestigatorDeps(
         claim_due_investigations=lambda **_kw: {
-            "claims": [failing_claim, passing_claim]
+            "claims": [rate_limited_claim, server_err_claim, passing_claim]
         },
         publish_investigation=lambda **kw: published.append(kw) or {"status": "ok"},
         canonical_wire_result_digest=_fake_digest,
@@ -191,11 +211,27 @@ def test_poll_once_isolates_per_claim_llm_failures() -> None:
     summary = omega_investigator.poll_once(
         omega_investigator.InvestigatorConfig(), deps
     )
-    assert summary.investigations_claimed == 2
+    assert summary.investigations_claimed == 3
     assert summary.investigations_published == 1
-    assert summary.investigations_failed == 1
-    assert len(published) == 1
-    assert published[0]["result"]["attempt_id"] == "attempt-pass"
+    assert summary.investigations_failed == 2
+    assert len(published) == 3
+
+    by_attempt = {p["result"]["attempt_id"]: p for p in published}
+    for aid, expected_prefix in (
+        ("attempt-429", "gateway_rate_limited:"),
+        ("attempt-500", "gateway_upstream_error:"),
+    ):
+        failed_pub = by_attempt[aid]
+        assert failed_pub["result"]["execution_status"] == "failed"
+        assert failed_pub["result"]["outcome"] == "unknown"
+        assert failed_pub["result"]["error_message"].startswith(expected_prefix)
+        assert failed_pub["result"]["findings"] == []
+        assert failed_pub["wire_result_digest"] == failed_pub["result"]["result_digest"]
+
+    ok_pub = by_attempt["attempt-pass"]
+    assert ok_pub["result"]["execution_status"] == "completed"
+    assert ok_pub["result"]["outcome"] == "failure"
+    assert len(ok_pub["result"]["findings"]) == 1
 
 
 def test_config_and_poll_clamp_grouping_limit_and_build_defer_commands() -> None:

@@ -61,6 +61,7 @@ export function readScaleConfig(env = process.env) {
   const rawMax = parseNonNegativeInt(env.MOCK_LLM_LATENCY_MAX_MS);
   const latencyMaxMs = rawMax > 0 ? Math.max(latencyMinMs, rawMax) : latencyMinMs;
   return {
+    scaleMode: env.MOCK_LLM_SCALE_MODE === "1",
     latencyMinMs,
     latencyMaxMs,
     errorRate429: parseRate(env.MOCK_LLM_ERROR_RATE_429),
@@ -81,6 +82,7 @@ export function configureScale(overrides = {}) {
     overrides.latencyMaxMs ?? base.latencyMaxMs,
   );
   scaleConfig = {
+    scaleMode: Boolean(overrides.scaleMode ?? base.scaleMode),
     latencyMinMs,
     latencyMaxMs: rawMax > 0 ? Math.max(latencyMinMs, rawMax) : latencyMinMs,
     errorRate429: parseRate(overrides.errorRate429 ?? base.errorRate429),
@@ -528,7 +530,11 @@ function decisionReply(req, res, path, body, extraHeaders) {
           ? "openai"
           : "perplexity";
   const auth = req.headers?.authorization;
-  if (auth !== "Bearer e2e-mock" && auth !== `Bearer e2e-decision-${connection}-key`) {
+  const allowedAuth =
+    auth === "Bearer e2e-mock" ||
+    auth === `Bearer e2e-decision-${connection}-key` ||
+    (scaleConfig.scaleMode && auth === "Bearer scale-mock");
+  if (!allowedAuth) {
     json(
       res,
       401,

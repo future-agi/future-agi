@@ -130,6 +130,11 @@ func (w *latencyWriter) stamp(code int) {
 	if _, ok := h[HeaderLatencyMs]; !ok {
 		h[HeaderLatencyMs] = []string{strconv.FormatInt(time.Since(w.start).Milliseconds(), 10)}
 	}
+	if _, ok := h[models.HeaderProviderLatencyMs]; !ok && w.dispatch != nil {
+		if d, recorded := w.dispatch.ProviderLatency(); recorded {
+			h[models.HeaderProviderLatencyMs] = []string{strconv.FormatInt(d.Milliseconds(), 10)}
+		}
+	}
 	if code >= http.StatusBadRequest && w.dispatch != nil && !w.dispatch.Dispatched() {
 		h[models.HeaderDispatched] = []string{"false"}
 	}

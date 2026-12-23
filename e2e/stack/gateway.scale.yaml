@@ -41,6 +41,7 @@ providers:
       - gpt-6-luna
       - groq/llama-3.3-70b-versatile
       - text-embedding-3-small
+      - scale-stack-marker
 
   # Vertex/Gemini aliases used by scenario generation and evals route through
   # mock-llm's OpenAI-compatible endpoint so error.code survives parseProviderError.
@@ -99,7 +100,7 @@ providers:
 
   typesafe:
     base_url: "http://mock-llm:8080"
-    api_key: "e2e-mock"
+    api_key: "scale-mock"
     api_format: "systemone"
     default_timeout: 60s
     max_concurrent: 250
@@ -108,7 +109,7 @@ providers:
 
   perplexity:
     base_url: "http://mock-llm:8080"
-    api_key: "e2e-mock"
+    api_key: "scale-mock"
     api_format: "systemone"
     default_timeout: 60s
     max_concurrent: 250
@@ -117,7 +118,7 @@ providers:
 
   openrouter:
     base_url: "http://mock-llm:8080"
-    api_key: "e2e-mock"
+    api_key: "scale-mock"
     api_format: "systemone"
     default_timeout: 60s
     max_concurrent: 250

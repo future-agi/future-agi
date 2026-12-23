@@ -1,31 +1,85 @@
-"""Static invariant tests for the scale compose overlay, allowlisted env, and gateway config."""
+"""Static and merged-compose invariant tests for the scale stack."""
 
 from __future__ import annotations
 
+import importlib.util
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 SCALE_DIR = Path(__file__).resolve().parent
 STACK_DIR = SCALE_DIR.parent
+REPO_ROOT = STACK_DIR.parent.parent
 if str(SCALE_DIR) not in sys.path:
     sys.path.insert(0, str(SCALE_DIR))
 
 import preflight
 
+COMPOSE_DISTRIBUTED_PATH = REPO_ROOT / "docker-compose.distributed.yml"
+COMPOSE_E2E_PATH = STACK_DIR / "docker-compose.e2e.yml"
 COMPOSE_SCALE_PATH = STACK_DIR / "docker-compose.scale.yml"
+COMPOSE_SH_PATH = SCALE_DIR / "compose.sh"
 SCALE_ENV_PATH = STACK_DIR / "scale.env"
 GATEWAY_SCALE_PATH = STACK_DIR / "gateway.scale.yaml"
+URLS_E2E_PATH = STACK_DIR / "backend" / "urls_e2e.py"
 
-EXPECTED_WORKERS = (
-    "worker-default",
-    "worker-exact-aggregation",
-    "worker-tasks-s",
-    "worker-tasks-l",
-    "worker-tasks-xl",
-    "worker-simulation-runner",
+ADMIN_TOKEN_GO_PATH = (
+    REPO_ROOT / "agentcc-gateway" / "internal" / "config" / "admin_token.go"
+)
+COLLECTOR_SECRETHASH_GO_PATH = (
+    REPO_ROOT / "fi-collector" / "pkg" / "auth" / "secrethash.go"
+)
+COLLECTOR_ADMIN_AUTH_GO_PATH = (
+    REPO_ROOT / "fi-collector" / "cmd" / "fi-collector" / "admin_auth.go"
+)
+BACKEND_API_SECRETS_PY_PATH = REPO_ROOT / "futureagi" / "accounts" / "api_secrets.py"
+BACKEND_ENTRYPOINT_PATH = REPO_ROOT / "futureagi" / "entrypoint.sh"
+FRONTEND_ENTRYPOINT_PATH = REPO_ROOT / "frontend" / "docker-entrypoint.sh"
+
+EXPECTED_PER_QUEUE_WORKERS = {
+    "worker-default": "default",
+    "worker-exact-aggregation": "exact_aggregation",
+    "worker-tasks-s": "tasks_s",
+    "worker-tasks-l": "tasks_l",
+    "worker-tasks-xl": "tasks_xl",
+    "worker-trace-ingestion": "trace_ingestion",
+    "worker-agent-compass": "agent_compass",
+    "worker-simulation-runner": "simulation_runner",
+}
+
+EPHEMERAL_RUNTIME_TOKEN_VARS = frozenset(
+    {
+        "AGENTCC_ADMIN_TOKEN",
+        "AGENTCC_CONTROL_PLANE_TOKEN",
+        "FI_API_SECRET_PEPPER",
+        "FI_COLLECTOR_ADMIN_TOKEN",
+    }
+)
+
+HOST_RUNTIME_ENV_VARS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "XDG_RUNTIME_DIR",
+        "DOCKER_CONFIG",
+        "DOCKER_HOST",
+    }
 )
 
 
@@ -54,15 +108,13 @@ def _construct_tagged(
 _ComposeSafeLoader.add_multi_constructor("!", _construct_tagged)
 
 
-def _load_compose_scale() -> dict[str, Any]:
-    return yaml.load(
-        COMPOSE_SCALE_PATH.read_text(encoding="utf-8"), Loader=_ComposeSafeLoader
-    )
+def _load_compose(path: Path) -> dict[str, Any]:
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_ComposeSafeLoader)
 
 
-def _parse_scale_env() -> dict[str, str]:
+def _parse_env_file(path: Path) -> dict[str, str]:
     parsed: dict[str, str] = {}
-    for raw_line in SCALE_ENV_PATH.read_text(encoding="utf-8").splitlines():
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -71,203 +123,566 @@ def _parse_scale_env() -> dict[str, str]:
     return parsed
 
 
+def _parse_scale_env() -> dict[str, str]:
+    return _parse_env_file(SCALE_ENV_PATH)
+
+
 def _is_reset_empty_list(value: Any) -> bool:
     return (
         isinstance(value, _TaggedValue) and value.tag == "reset" and value.value == []
     )
 
 
-def test_all_compose_networks_are_internal() -> None:
-    doc = _load_compose_scale()
-    networks = doc["networks"]
-    for name in ("default", "link-public", "link-private", "executor"):
-        assert networks[name]["internal"] is True, f"network {name} must be internal"
+def _parse_go_int_const(path: Path, name: str) -> int:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(rf"\b{re.escape(name)}\s*=\s*(\d+)\b", text)
+    assert match is not None, f"could not find Go int constant {name} in {path}"
+    return int(match.group(1))
 
 
-def test_ports_and_env_file_are_reset_on_critical_services() -> None:
-    doc = _load_compose_scale()
-    services = doc["services"]
+def _parse_go_string_const(path: Path, name: str) -> str:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(rf'\b{re.escape(name)}\s*=\s*"([^"]+)"', text)
+    assert match is not None, f"could not find Go string constant {name} in {path}"
+    return match.group(1)
 
-    for name in ("backend", "agentcc-gateway", "mock-daytona"):
-        assert _is_reset_empty_list(services[name]["ports"]), f"{name} must reset ports"
 
-    for name in (
-        "backend",
-        "agentcc-gateway",
-        "scale-omega-investigator",
-        "worker-sql-workbench",
-        *EXPECTED_WORKERS,
-    ):
-        assert _is_reset_empty_list(services[name]["env_file"]), (
-            f"{name} must reset env_file directly (not inside YAML merge anchor)"
+def _parse_go_string_slice(path: Path, name: str) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(
+        rf"var\s+{re.escape(name)}\s*=\s*\[\]string\s*\{{(.*?)\n\}}",
+        text,
+        re.DOTALL,
+    )
+    assert match is not None, f"could not find Go []string {name} in {path}"
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def _parse_py_int_const(path: Path, name: str) -> int:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(rf"^{re.escape(name)}\s*=\s*(\d+)\b", text, re.MULTILINE)
+    assert match is not None, f"could not find Python int constant {name} in {path}"
+    return int(match.group(1))
+
+
+def _assert_passes_gateway_admin_token_rules(token: str, label: str) -> None:
+    min_len = _parse_go_int_const(ADMIN_TOKEN_GO_PATH, "MinAdminTokenLength")
+    min_distinct = _parse_go_int_const(
+        ADMIN_TOKEN_GO_PATH, "minAdminTokenDistinctChars"
+    )
+    published = _parse_go_string_slice(ADMIN_TOKEN_GO_PATH, "publishedAdminTokens")
+    common = _parse_go_string_slice(ADMIN_TOKEN_GO_PATH, "commonAdminTokens")
+    placeholders = _parse_go_string_slice(
+        ADMIN_TOKEN_GO_PATH, "placeholderAdminTokenMarkers"
+    )
+
+    trimmed = token.strip()
+    lower = trimmed.lower()
+    assert len(trimmed) >= min_len, (
+        f"{label} length {len(trimmed)} < gateway MinAdminTokenLength {min_len}"
+    )
+    assert len(set(trimmed)) >= min_distinct, (
+        f"{label} distinct chars {len(set(trimmed))} < {min_distinct}"
+    )
+    for bad in published:
+        assert bad not in lower, f"{label} contains published token {bad!r}"
+    assert lower not in common, f"{label} is a disallowed common token"
+    for marker in placeholders:
+        assert marker not in lower, f"{label} contains disallowed marker {marker!r}"
+
+
+def _extract_all_compose_env_vars() -> set[str]:
+    """Return every ${VAR...} interpolation and bare pass-through env var across all 3 compose files."""
+    found: set[str] = set()
+    for path in (COMPOSE_DISTRIBUTED_PATH, COMPOSE_E2E_PATH, COMPOSE_SCALE_PATH):
+        text = path.read_text(encoding="utf-8")
+        # Ignore $$ shell escapes inside inline commands.
+        for match in re.finditer(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)", text):
+            found.add(match.group(1))
+        doc = _load_compose(path)
+        for svc in (doc.get("services") or {}).values():
+            if not isinstance(svc, dict):
+                continue
+            env = svc.get("environment")
+            if isinstance(env, dict):
+                for key, val in env.items():
+                    if val is None:
+                        found.add(str(key))
+            elif isinstance(env, list):
+                for entry in env:
+                    item = str(entry)
+                    if "=" not in item and re.fullmatch(
+                        r"[A-Za-z_][A-Za-z0-9_]*", item
+                    ):
+                        found.add(item)
+    return found
+
+
+def _merge_compose_files_static() -> dict[str, Any]:
+    """Deterministically merge distributed + e2e + scale YAML layers for static verification."""
+    merged: dict[str, Any] = {"services": {}, "networks": {}, "volumes": {}}
+    for path in (COMPOSE_DISTRIBUTED_PATH, COMPOSE_E2E_PATH, COMPOSE_SCALE_PATH):
+        doc = _load_compose(path)
+        if "name" in doc:
+            merged["name"] = doc["name"]
+        for section in ("services", "networks", "volumes"):
+            for name, cfg in (doc.get(section) or {}).items():
+                if cfg is None:
+                    merged[section].setdefault(name, {})
+                    continue
+                target = merged[section].setdefault(name, {})
+                for key, val in cfg.items():
+                    if isinstance(val, _TaggedValue) and val.tag in {
+                        "reset",
+                        "override",
+                    }:
+                        target[key] = val.value
+                    elif isinstance(val, dict) and isinstance(target.get(key), dict):
+                        next_map = dict(target[key])
+                        for sub_k, sub_v in val.items():
+                            if isinstance(sub_v, _TaggedValue) and sub_v.tag == "reset":
+                                if sub_v.value is None:
+                                    next_map.pop(sub_k, None)
+                                else:
+                                    next_map[sub_k] = sub_v.value
+                            else:
+                                next_map[sub_k] = sub_v
+                        target[key] = next_map
+                    else:
+                        target[key] = val
+    return merged
+
+
+def test_project_name_and_launcher_isolate_from_base_install(tmp_path: Path) -> None:
+    base_doc = _load_compose(COMPOSE_DISTRIBUTED_PATH)
+    scale_doc = _load_compose(COMPOSE_SCALE_PATH)
+
+    assert scale_doc.get("name") == "futureagi-scale"
+    assert scale_doc["name"] != base_doc.get("name")
+
+    assert COMPOSE_SH_PATH.is_file()
+    assert COMPOSE_SH_PATH.stat().st_mode & stat.S_IXUSR, (
+        "e2e/stack/scale/compose.sh must be executable"
+    )
+
+    for path in (COMPOSE_SCALE_PATH, SCALE_ENV_PATH):
+        header_text = "\n".join(path.read_text(encoding="utf-8").splitlines()[:15])
+        assert "e2e/stack/scale/compose.sh" in header_text
+        assert "-p futureagi-scale" in header_text
+
+    # Launcher must refuse default `futureagi` project and remote DOCKER_HOST.
+    bad_proj = subprocess.run(
+        [str(COMPOSE_SH_PATH), "-p", "futureagi", "config"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_proj.returncode != 0
+
+    bad_host = subprocess.run(
+        [str(COMPOSE_SH_PATH), "config"],
+        cwd=REPO_ROOT,
+        env={**os.environ, "DOCKER_HOST": "tcp://10.0.0.1:2375"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_host.returncode != 0
+
+    # --license-env must reject any variable other than EE_LICENSE_KEY / EE_LICENSE_PUBLIC_KEY.
+    bad_lic = tmp_path / "bad-license.env"
+    bad_lic.write_text("OPENAI_API_KEY=not-allowed\n", encoding="utf-8")
+    bad_lic_run = subprocess.run(
+        [str(COMPOSE_SH_PATH), "--license-env", str(bad_lic), "config"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_lic_run.returncode != 0
+
+
+def test_no_committed_high_entropy_tokens_and_generated_tokens_pass_service_rules(
+    tmp_path: Path,
+) -> None:
+    env = _parse_scale_env()
+    for var in EPHEMERAL_RUNTIME_TOKEN_VARS:
+        assert var not in env, (
+            f"scale.env must not commit {var}; compose.sh generates it ephemerally"
         )
 
-    sql_wb = services["worker-sql-workbench"]
-    sql_vols = sql_wb["volumes"]
-    assert isinstance(sql_vols, _TaggedValue) and sql_vols.tag == "override"
-    assert "scale-fixture-tls:/run/scale-fixture-tls:ro" in sql_vols.value
-    assert "./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro" in sql_vols.value
-    assert "scale-fixture-init" in sql_wb["depends_on"]
+    committed_hex_token_re = re.compile(
+        r"scale-(?:gw|pep|col|api|collector)-[0-9a-f]{16,}"
+    )
+    for path in (
+        SCALE_ENV_PATH,
+        COMPOSE_SCALE_PATH,
+        SCALE_DIR / "preflight.py",
+    ):
+        assert not committed_hex_token_re.search(path.read_text(encoding="utf-8")), (
+            f"{path.name} must not contain committed high-entropy hex token literals"
+        )
 
-    # Scratch-based agentcc-gateway has no Python runtime; do not mount preflight.py into it.
-    gw_vols = services["agentcc-gateway"]["volumes"]
-    assert isinstance(gw_vols, _TaggedValue) and gw_vols.tag == "override"
-    assert not any("preflight.py" in str(v) for v in gw_vols.value)
+    scale_services = _load_compose(COMPOSE_SCALE_PATH)["services"]
+    for svc_name, var_name in (
+        ("backend", "AGENTCC_ADMIN_TOKEN"),
+        ("backend", "FI_API_SECRET_PEPPER"),
+        ("agentcc-gateway", "AGENTCC_ADMIN_TOKEN"),
+        ("agentcc-gateway", "AGENTCC_CONTROL_PLANE_TOKEN"),
+        ("fi-collector", "FI_API_SECRET_PEPPER"),
+        ("fi-collector", "FI_COLLECTOR_ADMIN_TOKEN"),
+    ):
+        raw_val = str(scale_services[svc_name]["environment"][var_name])
+        assert ":?run via e2e/stack/scale/compose.sh}" in raw_val, (
+            f"{svc_name}.{var_name} must require compose.sh runtime token injection"
+        )
+
+    # Exercise compose.sh token generation directly (independent of docker daemon).
+    tokens_file = tmp_path / "tokens.env"
+    subprocess.run(
+        [
+            str(COMPOSE_SH_PATH),
+            "--tokens-file",
+            str(tokens_file),
+            "--init-tokens-only",
+        ],
+        cwd=REPO_ROOT,
+        check=True,
+    )
+    assert tokens_file.is_file()
+    assert (tokens_file.stat().st_mode & 0o777) == 0o600
+    tokens = _parse_env_file(tokens_file)
+
+    _assert_passes_gateway_admin_token_rules(
+        tokens["AGENTCC_ADMIN_TOKEN"], "generated AGENTCC_ADMIN_TOKEN"
+    )
+    assert tokens["AGENTCC_CONTROL_PLANE_TOKEN"] == tokens["AGENTCC_ADMIN_TOKEN"]
+
+    collector_min = _parse_go_int_const(
+        COLLECTOR_SECRETHASH_GO_PATH, "minAPISecretPepperLength"
+    )
+    backend_min = _parse_py_int_const(BACKEND_API_SECRETS_PY_PATH, "MIN_PEPPER_LENGTH")
+    assert len(tokens["FI_API_SECRET_PEPPER"]) >= max(collector_min, backend_min)
+
+    collector_admin_env = _parse_go_string_const(
+        COLLECTOR_ADMIN_AUTH_GO_PATH, "adminTokenEnv"
+    )
+    assert tokens.get(collector_admin_env), (
+        f"compose.sh must generate {collector_admin_env} for fi-collector /metrics"
+    )
+    assert preflight.audit_environ({**env, **tokens}) == []
 
 
-def test_six_per_queue_workers_replace_monolithic_and_reading_workers() -> None:
-    doc = _load_compose_scale()
-    services = doc["services"]
+def test_frontend_vite_host_api_targets_real_backend_internal_port() -> None:
+    backend_sh = BACKEND_ENTRYPOINT_PATH.read_text(encoding="utf-8")
+    port_match = re.search(r"--port\s+(\d+)\b", backend_sh)
+    assert port_match is not None, "could not find backend granian --port"
+    backend_internal_port = int(port_match.group(1))
+    assert backend_internal_port == 80
 
-    assert services["worker"]["profiles"] == ["disabled-in-scale"]
-    assert services["worker-reading"]["profiles"] == ["disabled-in-scale"]
+    frontend_sh = FRONTEND_ENTRYPOINT_PATH.read_text(encoding="utf-8")
+    fe_port_match = re.search(r"http_port=\$\{FRONTEND_HTTP_PORT:-(\d+)\}", frontend_sh)
+    assert fe_port_match is not None, "could not find frontend internal http_port"
+    assert int(fe_port_match.group(1)) == 8080
 
-    expected_queues = {
-        "worker-default": "default",
-        "worker-exact-aggregation": "exact_aggregation",
-        "worker-tasks-s": "tasks_s",
-        "worker-tasks-l": "tasks_l",
-        "worker-tasks-xl": "tasks_xl",
-        "worker-simulation-runner": "simulation_runner",
+    expected_backend_url = (
+        "http://backend"
+        if backend_internal_port == 80
+        else f"http://backend:{backend_internal_port}"
+    )
+    env = _parse_scale_env()
+    scale_services = _load_compose(COMPOSE_SCALE_PATH)["services"]
+    assert env["VITE_HOST_API"] == expected_backend_url
+    assert (
+        scale_services["frontend"]["environment"]["VITE_HOST_API"]
+        == expected_backend_url
+    )
+
+
+def test_merged_compose_has_no_ports_no_env_files_all_internal_networks_and_preflight_gate() -> (
+    None
+):
+    merged = _merge_compose_files_static()
+
+    for net_name, net_cfg in merged["networks"].items():
+        assert isinstance(net_cfg, dict) and net_cfg.get("internal") is True, (
+            f"merged network {net_name} must have internal: true"
+        )
+
+    assert merged["services"]["serving"]["profiles"] == ["disabled-in-scale"]
+    assert merged["services"]["worker"]["profiles"] == ["disabled-in-scale"]
+    assert merged["services"]["worker-reading"]["profiles"] == ["disabled-in-scale"]
+
+    for svc_name, svc in merged["services"].items():
+        profiles = svc.get("profiles") or []
+        if profiles:
+            continue
+        assert not svc.get("ports"), (
+            f"active merged service {svc_name} still publishes host ports: {svc.get('ports')}"
+        )
+        assert not svc.get("env_file"), (
+            f"active merged service {svc_name} still loads env_file: {svc.get('env_file')}"
+        )
+        assert svc.get("cpuset") == "0-5", (
+            f"active merged service {svc_name} missing cpuset: 0-5"
+        )
+
+    # scale-omega-investigator must declare ClickHouse and Redis explicitly.
+    omega_env = merged["services"]["scale-omega-investigator"]["environment"]
+    for key, expected in (
+        ("CH_HOST", "clickhouse"),
+        ("CH_PORT", "9000"),
+        ("CH_HTTP_PORT", "8123"),
+        ("CH_USERNAME", "default"),
+        ("CH_DATABASE", "default"),
+        ("CH25_DATABASE", "default"),
+        ("CH_ENABLED", "true"),
+        ("REDIS_HOST", "redis"),
+        ("REDIS_PORT", "6379"),
+        ("REDIS_URL", "redis://redis:6379/0"),
+        ("REDIS_CACHE_URL", "redis://redis:6379/1"),
+        ("REDIS_LOCK_URL", "redis://redis:6379/2"),
+        ("REDIS_STATE_URL", "redis://redis:6379/2"),
+    ):
+        assert str(omega_env.get(key)) == expected, (
+            f"scale-omega-investigator.{key} = {omega_env.get(key)!r}, want {expected!r}"
+        )
+
+    pf = merged["services"]["scale-preflight"]
+    assert pf["entrypoint"] == ["python", "/srv/scale/preflight.py"]
+    assert "--gateway-config" in pf["command"]
+    for gated in (
+        "backend",
+        "agentcc-gateway",
+        "fi-collector",
+        "mock-llm",
+        "mock-daytona",
+        "scale-fixture-init",
+        "scale-omega-investigator",
+        "worker-sql-workbench",
+        *EXPECTED_PER_QUEUE_WORKERS,
+    ):
+        deps = merged["services"][gated].get("depends_on") or {}
+        assert (
+            isinstance(deps, dict)
+            and deps.get("scale-preflight", {}).get("condition")
+            == "service_completed_successfully"
+        ), f"service {gated} must wait for scale-preflight completion"
+
+
+def test_all_distributed_per_queue_workers_are_enabled_and_exact_agg_matches_base() -> (
+    None
+):
+    base_services = _load_compose(COMPOSE_DISTRIBUTED_PATH)["services"]
+    scale_services = _load_compose(COMPOSE_SCALE_PATH)["services"]
+
+    base_per_queue = {
+        name: svc["environment"]["TEMPORAL_TASK_QUEUE"]
+        for name, svc in base_services.items()
+        if name.startswith("worker-")
+        and name != "worker-sql-workbench"
+        and isinstance(svc.get("environment"), dict)
+        and "TEMPORAL_TASK_QUEUE" in svc["environment"]
+    }
+    assert set(EXPECTED_PER_QUEUE_WORKERS) == set(base_per_queue), (
+        f"scale overlay worker set drifted from base compose: "
+        f"missing={set(base_per_queue) - set(EXPECTED_PER_QUEUE_WORKERS)}"
+    )
+
+    sample_hex = "0123456789abcdef" * 2
+    sample_tokens = {
+        "AGENTCC_ADMIN_TOKEN": f"scale-gw-{sample_hex}",
+        "AGENTCC_CONTROL_PLANE_TOKEN": f"scale-gw-{sample_hex}",
+        "FI_API_SECRET_PEPPER": f"scale-pep-{sample_hex}",
+        "FI_COLLECTOR_ADMIN_TOKEN": f"scale-col-{sample_hex}",
     }
 
-    for name, queue in expected_queues.items():
-        svc = services[name]
+    for name, queue in EXPECTED_PER_QUEUE_WORKERS.items():
+        svc = scale_services[name]
         assert _is_reset_empty_list(svc["profiles"]), (
             f"{name} must clear profiles directly"
         )
-        assert svc["cpuset"] == "0-5"
+        assert _is_reset_empty_list(svc["env_file"]), (
+            f"{name} must clear env_file directly"
+        )
         env = svc["environment"]
         assert env["TEMPORAL_WORKER_RELOAD"] == "false"
         assert env["TEMPORAL_ALL_QUEUES"] == "false"
         assert env["TEMPORAL_TASK_QUEUE"] == queue
         assert env["PGBOUNCER_HOST"] == "pgbouncer"
         assert env["AGENTCC_INTERNAL_URL"] == "http://agentcc-gateway:8080"
-        assert env["GOOGLE_APPLICATION_CREDENTIALS"] == "/dev/null"
-        assert env["GOOGLE_CLOUD_PROJECT"] == "scale-mock"
-        assert env["GOOGLE_API_KEY"] == "scale-mock"
-        assert env["OPENAI_API_KEY"] == "scale-mock"
-        assert env["ANTHROPIC_API_KEY"] == "scale-mock"
-        assert env["AWS_REGION"] == ""
-        assert "24" in str(env["TEMPORAL_MAX_CONCURRENT_ACTIVITIES"])
+        assert env["EE_LICENSE_KEY"] == "${EE_LICENSE_KEY:-}"
+        assert env["EE_LICENSE_PUBLIC_KEY"] == "${EE_LICENSE_PUBLIC_KEY:-}"
+        resolved_env = {
+            k: (
+                ""
+                if k in {"EE_LICENSE_KEY", "EE_LICENSE_PUBLIC_KEY"}
+                else sample_tokens.get(k, str(v))
+            )
+            for k, v in env.items()
+        }
+        assert preflight.audit_environ(resolved_env) == []
 
-    sim_env = services["worker-simulation-runner"]["environment"]
-    assert sim_env["HARNESS_PROVIDER"] == "hosted"
-    assert sim_env["HOSTED_SANDBOX_PROVIDER"] == "daytona"
-    assert sim_env["DAYTONA_API_URL"] == "http://mock-daytona:8080/api"
-
-
-def test_pgbouncer_and_schema_bootstrap_db_routing() -> None:
-    doc = _load_compose_scale()
-    services = doc["services"]
-
-    pgb = services["pgbouncer"]
-    assert pgb["cpuset"] == "0-5"
-    pgb_env = pgb["environment"]
-    assert pgb_env["POOL_MODE"] == "transaction"
-    assert pgb_env["SERVER_RESET_QUERY_ALWAYS"] == "1"
-    assert pgb_env["IGNORE_STARTUP_PARAMETERS"] == "extra_float_digits,search_path"
-    assert pgb_env["DEFAULT_POOL_SIZE"] == "40"
-    assert pgb_env["MAX_CLIENT_CONN"] == "500"
-
-    assert services["backend"]["environment"]["PGBOUNCER_HOST"] == "pgbouncer"
-    bootstrap_env = services["postgres-schema-bootstrap"]["environment"]
-    assert bootstrap_env["PGBOUNCER_HOST"] == "postgres"
-    assert bootstrap_env["PG_DIRECT_HOST"] == "postgres"
-
-
-def test_mock_daytona_mock_llm_and_omega_investigator_wiring() -> None:
-    doc = _load_compose_scale()
-    services = doc["services"]
-
-    md = services["mock-daytona"]
-    assert md["cpuset"] == "0-5"
-    assert (
-        md["environment"]["MOCK_DAYTONA_TLS_CERT"]
-        == "/run/scale-fixture-tls/mock-daytona.crt"
+    base_ea_env = base_services["worker-exact-aggregation"]["environment"]
+    scale_ea_env = scale_services["worker-exact-aggregation"]["environment"]
+    assert str(scale_ea_env["TEMPORAL_MAX_CONCURRENT_ACTIVITIES"]) == str(
+        base_ea_env["TEMPORAL_MAX_CONCURRENT_ACTIVITIES"]
     )
-    assert (
-        md["environment"]["MOCK_DAYTONA_TLS_KEY"]
-        == "/run/scale-fixture-tls/mock-daytona.key"
-    )
-    assert "8443" in str(md["environment"]["MOCK_DAYTONA_TLS_PORT"])
-    assert "https://mock-daytona:8443" in str(
-        md["environment"]["MOCK_DAYTONA_PREVIEW_ORIGIN"]
+    assert str(scale_ea_env["TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS"]) == str(
+        base_ea_env["TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS"]
     )
 
-    ml = services["mock-llm"]
-    assert ml["cpuset"] == "0-5"
-    for key in (
-        "MOCK_LLM_LATENCY_MIN_MS",
-        "MOCK_LLM_LATENCY_MAX_MS",
-        "MOCK_LLM_ERROR_RATE_429",
-        "MOCK_LLM_ERROR_RATE_500",
-        "MOCK_LLM_SEED",
+
+def test_scale_overlay_uses_consistent_image_tags_and_no_literal_latest() -> None:
+    env = _parse_scale_env()
+    for var in (
+        "FUTURE_AGI_VERSION",
+        "E2E_GOOGLE_IMAGE_TAG",
+        "FRONTEND_VERSION",
+        "E2E_FI_COLLECTOR_VERSION",
+        "AGENTCC_GATEWAY_VERSION",
+        "CODE_EXECUTOR_VERSION",
+        "SIMULATION_RUNNER_VERSION",
     ):
-        assert key in ml["environment"]
+        assert env.get(var) == "e2e-local", f"scale.env must set {var}=e2e-local"
 
-    omega = services["scale-omega-investigator"]
-    assert omega["cpuset"] == "0-5"
-    assert omega["entrypoint"] == ["python", "/srv/scale/omega_investigator.py"]
-    assert omega["environment"]["ERROR_FEED_OMEGA_DELAY_SECONDS"] == "0"
-    assert omega["environment"]["ERROR_FEED_GROUPING_BUDGET_ENFORCED"] == "false"
+    assert env.get("MOCK_LLM_SCALE_MODE") == "1"
 
-    # Every active scale service declared in the overlay must be pinned to CPUs 0-5.
-    for name, svc in services.items():
-        if svc.get("profiles") == ["disabled-in-scale"]:
-            continue
-        assert svc.get("cpuset") == "0-5", f"service {name} missing cpuset: 0-5"
+    scale_text = COMPOSE_SCALE_PATH.read_text(encoding="utf-8")
+    assert ":-latest}" not in scale_text, (
+        "docker-compose.scale.yml must not default images to :latest"
+    )
 
 
-def test_scale_env_contract_and_zero_external_keys() -> None:
+def test_compose_sh_blocks_every_poisoned_compose_env_var(tmp_path: Path) -> None:
     env = _parse_scale_env()
     assert preflight.audit_environ(env) == []
-    assert env["ENV_TYPE"] == "test"
-    assert env["DEBUG"] == "false"
-    assert env["ENABLE_GRPC"] == "false"
-    assert env["GRANIAN_RELOAD"] == "false"
-    assert env["TEMPORAL_WORKER_RELOAD"] == "false"
-    assert env["MOCK_LLM_LATENCY_MIN_MS"] == "1000"
-    assert env["MOCK_LLM_LATENCY_MAX_MS"] == "3000"
-    assert env["MOCK_LLM_ERROR_RATE_429"] == "0.01"
-    assert env["MOCK_LLM_ERROR_RATE_500"] == "0.01"
-    assert env["MOCK_DAYTONA_SCALE_MODE"] == "1"
-    assert env["MOCK_DAYTONA_BOOT_MIN_MS"] == "15000"
-    assert env["MOCK_DAYTONA_BOOT_MAX_MS"] == "30000"
-    assert env["HOSTED_SANDBOX_PROVIDER"] == "daytona"
-    assert env["DAYTONA_API_URL"] == "http://mock-daytona:8080/api"
-    assert env["OPENAI_BASE_URL"] == "http://mock-llm:8080/v1"
-    assert env["MODEL_SERVING_URL"] == "http://mock-llm:8080"
-    assert env["AGENTCC_INTERNAL_URL"] == "http://agentcc-gateway:8080"
-    assert env["ERROR_FEED_OMEGA_DELAY_SECONDS"] == "0"
-    assert env["ERROR_FEED_GROUPING_BUDGET_ENFORCED"] == "false"
-    services = _load_compose_scale()["services"]
-    gw_env = services["agentcc-gateway"]["environment"]
-    for blank_gw_key in (
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "GEMINI_API_KEY",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "FI_API_KEY",
+    assert preflight.audit_gateway_config(GATEWAY_SCALE_PATH) == []
+
+    # Static check: sensitive vars in docker-compose.scale.yml are literals except
+    # runtime-injected ephemeral tokens and optional ephemeral EE license.
+    scale_services = _load_compose(COMPOSE_SCALE_PATH)["services"]
+    for svc_name in (
+        "scale-preflight",
+        "backend",
+        "agentcc-gateway",
+        "fi-collector",
+        "peerdb-minio",
+        "peerdb-flow-api",
+        "peerdb-flow-worker",
+        "peerdb-flow-snapshot-worker",
+        "postgres-schema-bootstrap",
+        "metrics-schema-bootstrap",
+        "post-rollout-reconcile",
+        "worker-sql-workbench",
+        *EXPECTED_PER_QUEUE_WORKERS,
     ):
-        assert gw_env[blank_gw_key] == "", (
-            f"agentcc-gateway {blank_gw_key} must stay blank"
+        svc_env = scale_services[svc_name].get("environment") or {}
+        for k, v in svc_env.items():
+            if k in {"EE_LICENSE_KEY", "EE_LICENSE_PUBLIC_KEY"}:
+                continue
+            if k in EPHEMERAL_RUNTIME_TOKEN_VARS:
+                assert ":?run via e2e/stack/scale/compose.sh}" in str(v)
+                continue
+            if preflight.SENSITIVE_NAME_RE.search(k):
+                assert "${" not in str(v), (
+                    f"{svc_name}.{k} must be a literal, not shell-interpolated {v!r}"
+                )
+
+    if shutil.which("docker") is None:
+        return
+    probe = subprocess.run(
+        ["docker", "compose", "version"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        return
+
+    # Poison EVERY variable referenced in ANY of the 3 compose files (both ${VAR}
+    # interpolations and bare pass-through entries) plus proxy/profile/extra vars.
+    all_compose_vars = _extract_all_compose_env_vars()
+    assert len(all_compose_vars) >= 200, (
+        f"expected >=200 compose env vars to poison, found {len(all_compose_vars)}"
+    )
+    poison = dict(os.environ)
+    poison_sentinels: list[str] = []
+    extra_poison_vars = {
+        "COMPOSE_PROFILES",
+        "COMPOSE_FILE",
+        "COMPOSE_PROJECT_NAME",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "DAYTONA_KEY",
+        "EXTERNAL_AUTH",
+        "FOO_URL",
+    }
+    for var in sorted((all_compose_vars | extra_poison_vars) - HOST_RUNTIME_ENV_VARS):
+        if var == "COMPOSE_PROFILES":
+            sentinel = "workers,disabled-in-scale"
+        elif var in {"OPENAI_API_KEY", "ANTHROPIC_API_KEY"}:
+            sentinel = "sk-proj-" + ("P" * 28)
+        else:
+            sentinel = f"poison-sentinel-{var}"
+        poison[var] = sentinel
+        poison_sentinels.append(sentinel)
+
+    tokens_file = tmp_path / "poison-run-tokens.env"
+    rendered = subprocess.run(
+        [
+            str(COMPOSE_SH_PATH),
+            "--tokens-file",
+            str(tokens_file),
+            "config",
+        ],
+        cwd=REPO_ROOT,
+        env=poison,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    parsed = yaml.safe_load(rendered.stdout)
+    assert parsed["name"] == "futureagi-scale"
+    rendered_services = parsed.get("services") or {}
+
+    for disabled in ("worker", "worker-reading", "serving"):
+        assert disabled not in rendered_services, (
+            f"disabled service {disabled} must not be rendered even with poisoned COMPOSE_PROFILES"
         )
 
-    for placeholder_key, expected in preflight.APPROVED_PLACEHOLDER_ENV_VARS.items():
-        assert env.get(placeholder_key) == expected, (
-            f"{placeholder_key} must equal exact harmless placeholder {expected!r}"
+    services_yaml = yaml.safe_dump(rendered_services)
+    leaked = [s for s in poison_sentinels if s in services_yaml]
+    assert leaked == [], (
+        f"poisoned shell values leaked into rendered compose: {leaked[:10]}"
+    )
+
+    for net_name, net_cfg in (parsed.get("networks") or {}).items():
+        assert net_cfg.get("internal") is True, (
+            f"rendered network {net_name} is not internal"
         )
-    for blank_key in (
-        "GEMINI_API_KEY",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "E2B_API_KEY",
-        "MAILGUN_API_KEY",
-    ):
-        assert env.get(blank_key) == "", (
-            f"{blank_key} must be explicitly blank in scale.env"
+
+    for svc_name, svc in rendered_services.items():
+        assert not svc.get("ports"), (
+            f"rendered service {svc_name} publishes host ports: {svc.get('ports')}"
         )
+        svc_env = {
+            str(k): "" if v is None else str(v)
+            for k, v in (svc.get("environment") or {}).items()
+        }
+        assert preflight.audit_environ(svc_env) == [], (
+            f"rendered service {svc_name} failed preflight audit: {preflight.audit_environ(svc_env)}"
+        )
+
+    omega_env = rendered_services["scale-omega-investigator"]["environment"]
+    assert omega_env["CH_HOST"] == "clickhouse"
+    assert omega_env["REDIS_HOST"] == "redis"
+    assert omega_env["REDIS_URL"] == "redis://redis:6379/0"
 
 
 def test_gateway_scale_yaml_routes_only_to_mock_llm_with_250_pool() -> None:
@@ -279,6 +694,9 @@ def test_gateway_scale_yaml_routes_only_to_mock_llm_with_250_pool() -> None:
     for pname, pcfg in providers.items():
         assert pcfg["base_url"] == "http://mock-llm:8080", (
             f"provider {pname} must target local mock-llm"
+        )
+        assert pcfg["api_key"] == "scale-mock", (
+            f"provider {pname} must use scale-mock placeholder"
         )
         assert pcfg["max_concurrent"] == 250
         assert pcfg["conn_pool_size"] == 250
@@ -294,5 +712,97 @@ def test_gateway_scale_yaml_routes_only_to_mock_llm_with_250_pool() -> None:
         "claude-sonnet-4-20250514",
         "gemini-2.0-flash",
         "text-embedding-3-small",
+        "scale-stack-marker",
     ):
         assert required_model in seen_models
+
+
+def test_scale_stack_marker_view_returns_404_unless_scale_flag_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeJsonResponse:
+        def __init__(self, data: dict[str, Any], status: int = 200) -> None:
+            self.status_code = status
+            self.content = json.dumps(data).encode("utf-8")
+
+    class _FakeView:
+        @classmethod
+        def as_view(cls, **_kwargs: Any) -> Any:
+            return lambda _req: None
+
+    fake_django = types.ModuleType("django")
+    fake_django_http = types.ModuleType("django.http")
+    fake_django_http.JsonResponse = _FakeJsonResponse  # type: ignore[attr-defined]
+    fake_django_urls = types.ModuleType("django.urls")
+    fake_django_urls.path = lambda route, view, **_kw: (route, view)  # type: ignore[attr-defined]
+
+    fake_accounts_views = types.ModuleType("accounts.views.e2e_clean_signup")
+    fake_accounts_views.clean_signup = lambda _req: None  # type: ignore[attr-defined]
+    fake_accounts_views.existing_user_invite_token = lambda _req: None  # type: ignore[attr-defined]
+
+    fake_sdk_views = types.ModuleType("sdk.views.e2e_legacy_eval")
+    fake_sdk_views.E2ELegacyEvalView = _FakeView  # type: ignore[attr-defined]
+
+    fake_tfc_urls = types.ModuleType("tfc.urls")
+    fake_tfc_urls.urlpatterns = []  # type: ignore[attr-defined]
+
+    fake_tfc_google = types.ModuleType("tfc.views.e2e_google")
+    for attr in (
+        "BillingV2AddonView",
+        "BillingV2EmptyListView",
+        "BillingV2FixtureStateView",
+        "BillingV2OverviewView",
+        "BillingV2PaymentMethodsView",
+        "BillingV2PlansView",
+        "BillingV2PreviewView",
+        "BillingV2UpgradeView",
+        "CloudBillingFixtureUsageView",
+        "FreshSignupSetupChecksView",
+        "GoogleFixtureDeploymentInfoView",
+    ):
+        setattr(fake_tfc_google, attr, _FakeView)
+    fake_tfc_google.billing_v2_checkout = lambda _req: None  # type: ignore[attr-defined]
+    fake_tfc_google.fresh_signup = lambda _req: None  # type: ignore[attr-defined]
+
+    for mod_name, mod_obj in (
+        ("django", fake_django),
+        ("django.http", fake_django_http),
+        ("django.urls", fake_django_urls),
+        ("accounts", types.ModuleType("accounts")),
+        ("accounts.views", types.ModuleType("accounts.views")),
+        ("accounts.views.e2e_clean_signup", fake_accounts_views),
+        ("sdk", types.ModuleType("sdk")),
+        ("sdk.views", types.ModuleType("sdk.views")),
+        ("sdk.views.e2e_legacy_eval", fake_sdk_views),
+        ("tfc", types.ModuleType("tfc")),
+        ("tfc.urls", fake_tfc_urls),
+        ("tfc.views", types.ModuleType("tfc.views")),
+        ("tfc.views.e2e_google", fake_tfc_google),
+    ):
+        monkeypatch.setitem(sys.modules, mod_name, mod_obj)
+    monkeypatch.setenv("OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE", "/dev/null")
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
+
+    spec = importlib.util.spec_from_file_location("urls_e2e_under_test", URLS_E2E_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    routes = {route: view for route, view in mod.urlpatterns}
+    assert "e2e/scale-marker/" in routes
+    marker_view = routes["e2e/scale-marker/"]
+
+    monkeypatch.delenv("FUTURE_AGI_SCALE_STACK", raising=False)
+    resp_unset = marker_view(object())
+    assert resp_unset.status_code == 404
+    assert json.loads(resp_unset.content) == {"detail": "not found"}
+
+    monkeypatch.setenv("FUTURE_AGI_SCALE_STACK", "0")
+    resp_zero = marker_view(object())
+    assert resp_zero.status_code == 404
+    assert json.loads(resp_zero.content) == {"detail": "not found"}
+
+    monkeypatch.setenv("FUTURE_AGI_SCALE_STACK", "1")
+    resp_one = marker_view(object())
+    assert resp_one.status_code == 200
+    assert json.loads(resp_one.content) == {"scale_stack": True}

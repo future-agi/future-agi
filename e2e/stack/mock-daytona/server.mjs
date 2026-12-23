@@ -17,6 +17,7 @@ const TLS_PORT = Number(process.env.MOCK_DAYTONA_TLS_PORT || 8443);
 const TLS_CERT = process.env.MOCK_DAYTONA_TLS_CERT || '';
 const TLS_KEY = process.env.MOCK_DAYTONA_TLS_KEY || '';
 const PREVIEW_ORIGIN = (process.env.MOCK_DAYTONA_PREVIEW_ORIGIN || `https://mock-daytona:${TLS_PORT}`).replace(/\/$/, '');
+const MAX_SCALE_LOG_ENTRIES = Math.max(1, Math.floor(Number(process.env.MOCK_DAYTONA_MAX_LOG_ENTRIES) || 10000));
 const READING_DIR = '/work/reading';
 // Only the agent-reading session (plus pinned benchmark / uploaded-bundle sessions below)
 // is served here; other harness launch sessions intentionally 404 for SIM-E2E-067 parity.
@@ -99,7 +100,15 @@ const FILES = {
 const sandboxes = new Map();
 const calls = [];
 const journal = [];
+let journalSeq = 0;
 const sessions = new Map();
+
+function appendBounded(list, item) {
+  list.push(item);
+  if (SCALE_MODE && list.length > MAX_SCALE_LOG_ENTRIES) {
+    list.splice(0, list.length - MAX_SCALE_LOG_ENTRIES);
+  }
+}
 // The gateway reads back the entrypoint's command id to poll it (hosted_harness_gateway.py);
 // keep only that small file, never uploaded bundles.
 const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
@@ -160,7 +169,7 @@ const scaleTimers = new Map();
 
 const SHELL_VALUE_RE = `(?:'(?:[^']|'"'"')*'|"(?:[^"\\\\]|\\\\.)*"|\\S+)`;
 const REDACT_ENV_RE = new RegExp(
-  `(ALK_SANDBOX_TOKEN|AGENTCC_API_KEY|ALK_AUTHORING_GATEWAY_API_KEY)=(${SHELL_VALUE_RE})`,
+  `(ALK_SANDBOX_TOKEN|AGENTCC_API_KEY|ALK_AUTHORING_GATEWAY_API_KEY|ALK_CLAUDE_GATEWAY_API_KEY)=(${SHELL_VALUE_RE})`,
   'g',
 );
 const RL_TOKEN_RE = new RegExp(`ALK_SANDBOX_TOKEN=(${SHELL_VALUE_RE})`);
@@ -603,7 +612,10 @@ function cappedFileHeadResponse(sandboxId, command) {
   const match = command.match(/head -c (\d+) ('(?:[^']|'"'"')*'|[^\s>]+) >"\$t"/);
   if (!match) return null;
   const cutLimit = Number(match[1]);
-  const path = unquoteShellWord(match[2]);
+  const rawPath = match[2];
+  const path = SCALE_MODE
+    ? unquoteShellWord(rawPath)
+    : (rawPath.startsWith("'") && rawPath.endsWith("'") ? rawPath.slice(1, -1).replace(/'"'"'/g, "'") : rawPath);
   const content = lookupFile(sandboxId, path);
   if (content === undefined) return { exitCode: 1, result: 'futureagi-path-absent\n' };
   const cut = content.subarray(0, cutLimit);
@@ -631,9 +643,9 @@ function multipart(sandboxId, paths) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const path = url.pathname;
-  calls.push(`${req.method} ${path}`);
-  if (path === '/health') return reply(res, 200, { ok: true });
-  if (path === '/_debug/sandboxes' && req.method === 'GET') {
+  appendBounded(calls, `${req.method} ${path}`);
+  if (path === '/health') return reply(res, 200, SCALE_MODE ? { ok: true, scale_mode: true } : { ok: true });
+  if (SCALE_MODE && path === '/_debug/sandboxes' && req.method === 'GET') {
     const ids = [...sandboxes.keys()];
     return reply(res, 200, { count: ids.length, sandboxes: ids });
   }
@@ -689,22 +701,24 @@ const server = http.createServer(async (req, res) => {
     const [, id, proxy] = control;
     if (proxy) return reply(res, 200, { url: TOOLBOX });
     if (req.method === 'DELETE') {
-      const timers = scaleTimers.get(id);
-      if (timers) {
-        for (const cancel of [...timers]) cancel();
-        scaleTimers.delete(id);
-      }
       sandboxes.delete(id);
-      scaleJobs.delete(id);
-      scaleCapabilities.delete(id);
-      bundleSandboxes.delete(id);
-      if (SCALE_MODE) modelGrants.delete(id);
-      const prefix = `${id}:`;
-      for (const k of [...sessions.keys()]) {
-        if (k.startsWith(prefix)) sessions.delete(k);
-      }
-      for (const k of [...uploads.keys()]) {
-        if (k.startsWith(prefix)) uploads.delete(k);
+      if (SCALE_MODE) {
+        const timers = scaleTimers.get(id);
+        if (timers) {
+          for (const cancel of [...timers]) cancel();
+          scaleTimers.delete(id);
+        }
+        scaleJobs.delete(id);
+        scaleCapabilities.delete(id);
+        bundleSandboxes.delete(id);
+        modelGrants.delete(id);
+        const prefix = `${id}:`;
+        for (const k of [...sessions.keys()]) {
+          if (k.startsWith(prefix)) sessions.delete(k);
+        }
+        for (const k of [...uploads.keys()]) {
+          if (k.startsWith(prefix)) uploads.delete(k);
+        }
       }
       return reply(res, 200, sandbox(id, {}, 'destroyed'));
     }
@@ -716,9 +730,9 @@ const server = http.createServer(async (req, res) => {
   if (toolbox) {
     const [, sandboxId, route] = toolbox;
     const box = sandboxes.get(sandboxId);
-    const record = (body) => journal.push({
+    const record = (body) => appendBounded(journal, {
       sandboxId, jobId: box?.labels['futureagi.job'] ?? null,
-      command: redactCommandForJournal(body.command), sequence: journal.length,
+      command: redactCommandForJournal(body.command), sequence: journalSeq++,
     });
     if (route === '/process/session' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)).toString() || '{}');
@@ -749,7 +763,7 @@ const server = http.createServer(async (req, res) => {
         const grant = isReading && PLATFORM_URL ? modelGrants.get(sandboxId) : undefined;
         if (grant && !grant.called) {
           grant.called = true;
-          modelCalls.push({
+          appendBounded(modelCalls, {
             sandboxId, labels: box?.labels ?? {},
             keyKind: grant.token.startsWith('fagi_ep_rd_') ? 'run-token' : 'other',
             ...(await callModel(grant)),
@@ -759,7 +773,9 @@ const server = http.createServer(async (req, res) => {
         const cmdEntry = isReading && !held
           ? { id: cmdId, command: redactCommandForJournal(body.command), exitCode: 0 }
           : { id: cmdId, command: redactCommandForJournal(body.command) };
-        sessions.get(key).push(cmdEntry);
+        const sessionCmds = sessions.get(key);
+        if (!sessionCmds) return reply(res, 404, { message: 'session not found' });
+        sessionCmds.push(cmdEntry);
         if (SCALE_MODE && box && sessionId === RL_SERVE_SESSION && typeof body.command === 'string') {
           const tokenMatch = body.command.match(RL_TOKEN_RE);
           if (tokenMatch) box.ors.token = unquoteShellWord(tokenMatch[1]);
@@ -804,7 +820,10 @@ const server = http.createServer(async (req, res) => {
     if (route === '/files/upload' && req.method === 'POST') {
       const body = await readBody(req);
       const uploadPath = url.searchParams.get('path');
-      if (box && [SOURCE_REQUEST_FILE, '/work/job.json', CAPABILITIES_FILE].includes(uploadPath)) {
+      const allowedPaths = SCALE_MODE
+        ? [SOURCE_REQUEST_FILE, '/work/job.json', CAPABILITIES_FILE]
+        : [SOURCE_REQUEST_FILE];
+      if (box && allowedPaths.includes(uploadPath)) {
         let payloadBuf = body;
         const contentType = req.headers['content-type'] || '';
         if (contentType.startsWith('multipart/form-data')) {
@@ -819,11 +838,11 @@ const server = http.createServer(async (req, res) => {
           } catch { /* keep raw body */ }
         }
         if (uploadPath === SOURCE_REQUEST_FILE) box.files.set(SOURCE_REQUEST_FILE, payloadBuf);
-        else if (uploadPath === '/work/job.json') {
+        else if (SCALE_MODE && uploadPath === '/work/job.json') {
           try {
             const parsedJob = JSON.parse(payloadBuf.toString('utf8'));
             if (parsedJob?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
-            if (SCALE_MODE) scaleJobs.set(sandboxId, parsedJob);
+            scaleJobs.set(sandboxId, parsedJob);
           } catch { /* not a job document */ }
         } else if (SCALE_MODE && uploadPath === CAPABILITIES_FILE) {
           try { scaleCapabilities.set(sandboxId, JSON.parse(payloadBuf.toString('utf8'))); } catch { /* ignore */ }

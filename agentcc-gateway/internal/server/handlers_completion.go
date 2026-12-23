@@ -446,8 +446,6 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		return
 	}
 
-	h.setAgentccHeaders(w, rc)
-
 	ctx, cancel := context.WithCancel(ctx)
 	var chunks <-chan models.StreamChunk
 	var errCh <-chan error
@@ -510,6 +508,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
 		h.recordAccountPoolOutcome(rc, err)
+		h.setAgentccErrorHeaders(w, rc)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -517,6 +516,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		presentUsageCost(rc)
 		completionResp := models.CompletionResponseFromChat(rc.Response)
+		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(completionResp)
@@ -531,11 +531,14 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream), as on a chat stream.
 	var held *heldStream
+	headerTarget := w
 	if holdsTheStream(rc) {
 		if held = newHeldStream(w); held != nil {
 			sseWriter = streaming.NewSSEWriter(held)
+			headerTarget = held
 		}
 	}
+	h.setAgentccHeaders(headerTarget, rc)
 	sseWriter.WriteHeaders()
 
 	// Track last usage from stream chunks for post-plugin cost/credits tracking.

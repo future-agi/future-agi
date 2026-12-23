@@ -84,6 +84,19 @@ func (h *Handlers) setAgentccHeaders(w http.ResponseWriter, rc *models.RequestCo
 	h.setAgentccHeadersForProvider(w, rc, provider)
 }
 
+// setProviderLatencyHeader writes x-agentcc-provider-latency-ms when the
+// pipeline recorded provider-stage timing on rc. Called from both success
+// headers and provider-error paths so failed upstream attempts report how long
+// the provider stage spent before failing.
+func setProviderLatencyHeader(header http.Header, rc *models.RequestContext) {
+	if rc == nil {
+		return
+	}
+	if providerLatency, ok := rc.Timings["provider"]; ok {
+		header.Set(models.HeaderProviderLatencyMs, latencyString(providerLatency))
+	}
+}
+
 // setAgentccErrorHeaders is setAgentccHeaders for an error response: it
 // never writes the edge cache headers (Cache-Control, Vary, ETag), so an
 // error is never stored or revalidated at the edge.
@@ -118,9 +131,7 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 
 	latency := rc.Elapsed()
 	w.Header().Set("x-agentcc-latency-ms", latencyString(latency))
-	if providerLatency, ok := rc.Timings["provider"]; ok {
-		w.Header().Set("x-agentcc-provider-latency-ms", latencyString(providerLatency))
-	}
+	setProviderLatencyHeader(w.Header(), rc)
 
 	if !rc.Flags.CacheHit {
 		if cost, ok := rc.Metadata["cost"]; ok {

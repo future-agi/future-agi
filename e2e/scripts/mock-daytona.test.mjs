@@ -421,8 +421,8 @@ async function startMockDaytona(t, extraEnv = {}) {
   return { base, port };
 }
 
-test('Daytona exposes /_debug/sandboxes tracking active sandboxes across create and delete', async (t) => {
-  const { base } = await startMockDaytona(t);
+test('Daytona scale mode exposes /_debug/sandboxes tracking active sandboxes across create and delete', async (t) => {
+  const { base } = await startMockDaytona(t, { MOCK_DAYTONA_SCALE_MODE: '1' });
   const initial = await (await fetch(`${base}/_debug/sandboxes`)).json();
   assert.deepEqual(initial, { count: 0, sandboxes: [] });
 
@@ -900,4 +900,182 @@ test('Daytona scale mode serves signed preview URL and HTTPS ORS endpoints with 
   await fetch(`${base}/api/sandbox/${box.id}`, { method: 'DELETE' });
   const gone = await httpsRequest('GET', `${preview.url}/health`);
   assert.equal(gone.status, 404);
+});
+
+test('Daytona does not crash if sandbox or session is deleted while a reading model call is in flight', async (t) => {
+  for (const modeEnv of [{}, { MOCK_DAYTONA_SCALE_MODE: '1' }]) {
+    let releaseModelCall;
+    let modelCallStarted;
+    const startedPromise = new Promise((resolve) => { modelCallStarted = resolve; });
+    const platform = (await import('node:http')).createServer(async (req, res) => {
+      for await (const _chunk of req) { /* drain */ }
+      modelCallStarted();
+      await new Promise((resolve) => { releaseModelCall = resolve; });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }));
+    });
+    platform.listen(0, '127.0.0.1');
+    await once(platform, 'listening');
+    t.after(() => platform.close());
+
+    const { base } = await startMockDaytona(t, {
+      PLATFORM_URL: `http://127.0.0.1:${platform.address().port}`,
+      ...modeEnv,
+    });
+    const post = async (path, data) => (await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    }));
+
+    const box = await (await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-race' } })).json();
+    const form = new FormData();
+    form.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+    form.append('files[0].file', new Blob([JSON.stringify({
+      AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+      AGENTCC_API_KEY: 'fagi_ep_rd_race-token',
+      ALK_HARNESS_MODEL: 'claude-fixture',
+    })]), 'simulator-secrets.json');
+    assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
+    assert.equal((await post(`/toolbox/${box.id}/process/session`, { sessionId: 'agent-reading' })).status, 200);
+
+    const execPromise = post(`/toolbox/${box.id}/process/session/agent-reading/exec`, { command: 'read' });
+    await startedPromise;
+
+    if (modeEnv.MOCK_DAYTONA_SCALE_MODE === '1') {
+      assert.equal((await fetch(`${base}/api/sandbox/${box.id}`, { method: 'DELETE' })).status, 200);
+    } else {
+      assert.equal((await fetch(`${base}/toolbox/${box.id}/process/session/agent-reading`, { method: 'DELETE' })).status, 200);
+    }
+    releaseModelCall();
+
+    const execResp = await execPromise;
+    assert.equal(execResp.status, 404, 'exec whose session vanished mid-flight must answer 404');
+    const healthResp = await fetch(`${base}/health`);
+    assert.equal(healthResp.status, 200, 'mock-daytona must remain alive after mid-flight delete');
+  }
+});
+
+test('Daytona redacts ALK_CLAUDE_GATEWAY_API_KEY and bounds calls and journal in scale mode', async (t) => {
+  const { base } = await startMockDaytona(t, {
+    MOCK_DAYTONA_SCALE_MODE: '1',
+    MOCK_DAYTONA_MAX_LOG_ENTRIES: '5',
+  });
+  const post = async (path, data) => {
+    const resp = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(resp.status, 200, await resp.clone().text());
+    return resp.json();
+  };
+
+  const box = await post('/api/sandbox', { labels: { 'futureagi.job': 'job-redact' } });
+  const secretVal = 'sk-claude-gw-secret-value';
+  for (let i = 0; i < 8; i++) {
+    await post(`/toolbox/${box.id}/process/execute`, {
+      command: `ALK_CLAUDE_GATEWAY_API_KEY='${secretVal}' echo step-${i}`,
+    });
+  }
+
+  const { journal } = await (await fetch(`${base}/journal`)).json();
+  assert.equal(journal.length, 5, 'scale mode must bound journal length');
+  assert.deepEqual(journal.map((e) => e.sequence), [3, 4, 5, 6, 7]);
+  assert.ok(!JSON.stringify(journal).includes(secretVal), 'ALK_CLAUDE_GATEWAY_API_KEY must be redacted');
+  assert.ok(journal.every((e) => e.command.includes('ALK_CLAUDE_GATEWAY_API_KEY=[REDACTED]')));
+
+  const { calls } = await (await fetch(`${base}/calls`)).json();
+  assert.equal(calls.length, 5, 'scale mode must bound calls length');
+});
+
+test('Daytona bounds modelCalls in scale mode', async (t) => {
+  const http = await import('node:http');
+  const fakeModelServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ id: 'chatcmpl-1', choices: [{ message: { content: 'ok' } }] }));
+  });
+  fakeModelServer.listen(0, '127.0.0.1');
+  await once(fakeModelServer, 'listening');
+  t.after(() => new Promise((resolve) => fakeModelServer.close(resolve)));
+  const platformUrl = `http://127.0.0.1:${fakeModelServer.address().port}`;
+
+  const { base } = await startMockDaytona(t, {
+    MOCK_DAYTONA_SCALE_MODE: '1',
+    MOCK_DAYTONA_MAX_LOG_ENTRIES: '3',
+    PLATFORM_URL: platformUrl,
+  });
+  const post = async (path, data) => {
+    const resp = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(resp.status, 200, await resp.clone().text());
+    return resp.json();
+  };
+
+  for (let i = 0; i < 5; i++) {
+    const box = await post('/api/sandbox', {
+      labels: { 'futureagi.job': `job-model-${i}` },
+    });
+    const form = new FormData();
+    form.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+    form.append('files[0].file', new Blob([JSON.stringify({
+      AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+      AGENTCC_API_KEY: `fagi_ep_rd_test_${i}`,
+      ALK_HARNESS_MODEL: 'claude-fixture',
+    })]), 'simulator-secrets.json');
+    assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
+    await post(`/toolbox/${box.id}/process/session`, { sessionId: 'agent-reading' });
+    await post(`/toolbox/${box.id}/process/session/agent-reading/exec`, { command: 'read' });
+  }
+
+  const { modelCalls } = await (await fetch(`${base}/model-calls`)).json();
+  assert.equal(modelCalls.length, 3, 'scale mode must bound modelCalls to MOCK_DAYTONA_MAX_LOG_ENTRIES');
+  assert.deepEqual(
+    modelCalls.map((entry) => entry.labels['futureagi.job']),
+    ['job-model-2', 'job-model-3', 'job-model-4'],
+  );
+});
+
+test('Daytona default and SCALE_MODE=0 keep dev delete, single-file upload, and debug route semantics', async (t) => {
+  for (const modeEnv of [{}, { MOCK_DAYTONA_SCALE_MODE: '0' }]) {
+    const { base } = await startMockDaytona(t, modeEnv);
+    const post = async (path, data) => {
+      const resp = await fetch(base + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+      });
+      assert.equal(resp.status, 200, await resp.clone().text());
+      return resp.json();
+    };
+
+    const health = await (await fetch(`${base}/health`)).json();
+    assert.deepEqual(health, { ok: true });
+    assert.equal((await fetch(`${base}/_debug/sandboxes`)).status, 404);
+
+    // Single-file upload of /work/job.json does not enable sessions outside scale mode.
+    const singleBox = await post('/api/sandbox', { labels: { 'futureagi.job': 'job-single' } });
+    const singleUpload = await fetch(`${base}/toolbox/${singleBox.id}/files/upload?path=/work/job.json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ metadata: { provided_bundle: true } }),
+    });
+    assert.equal(singleUpload.status, 200);
+    const singleSess = await fetch(`${base}/toolbox/${singleBox.id}/process/session`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'alk-harness' }),
+    });
+    assert.equal(singleSess.status, 404);
+    assert.equal((await fetch(`${base}/api/sandbox/${singleBox.id}/ports/8788/signed-preview-url`)).status, 404);
+
+    // DELETE outside scale mode preserves existing sessions and uploads (matching dev).
+    const box = await post('/api/sandbox', { labels: { 'futureagi.job': 'job-keep' } });
+    const form = new FormData();
+    form.append('files[0].path', '/work/job.json');
+    form.append('files[0].file', new Blob([JSON.stringify({ metadata: { provided_bundle: true } })]), 'job.json');
+    form.append('files[1].path', '/run/futureagi/entrypoint-command-id');
+    form.append('files[1].file', new Blob(['cmd-keep']), 'entrypoint-command-id');
+    assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
+    await post(`/toolbox/${box.id}/process/session`, { sessionId: 'run' });
+    assert.equal((await fetch(`${base}/api/sandbox/${box.id}`, { method: 'DELETE' })).status, 200);
+
+    assert.equal((await fetch(`${base}/toolbox/${box.id}/process/session/run`)).status, 200);
+    const headCmd = `test -f '/run/futureagi/entrypoint-command-id' || { echo futureagi-path-absent; exit 1;; }; head -c 1024 '/run/futureagi/entrypoint-command-id' >"$t"`;
+    const headResp = await post(`/toolbox/${box.id}/process/execute`, { command: headCmd });
+    assert.equal(headResp.exitCode, 0);
+  }
 });

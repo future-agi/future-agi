@@ -264,14 +264,15 @@ test('scale error injection returns mock_injected_429 and mock_injected_500 erro
       MOCK_LLM_ERROR_RATE_429: '9',
       MOCK_LLM_ERROR_RATE_500: 'NaN',
     }),
-    { latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 1, errorRate500: 0, seed: '0' },
+    { scaleMode: false, latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 1, errorRate500: 0, seed: '0' },
   );
   assert.deepEqual(
     mod.readScaleConfig({
+      MOCK_LLM_SCALE_MODE: '1',
       MOCK_LLM_LATENCY_MIN_MS: '50',
       MOCK_LLM_LATENCY_MAX_MS: '10',
     }),
-    { latencyMinMs: 50, latencyMaxMs: 50, errorRate429: 0, errorRate500: 0, seed: '0' },
+    { scaleMode: true, latencyMinMs: 50, latencyMaxMs: 50, errorRate429: 0, errorRate500: 0, seed: '0' },
   );
 });
 
@@ -305,4 +306,35 @@ test('scale delayed response timer is cancelled immediately on premature client 
   t.mock.timers.tick(5000);
   assert.equal(wroteHead, false);
   assert.equal(ended, false);
+});
+
+test('decision routes accept Bearer scale-mock only in scale mode while preserving 401 by default', async (t) => {
+  const mod = await import(serverURL.href);
+  t.after(() => mod.configureScale({ scaleMode: false, latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 0, errorRate500: 0, seed: '0' }));
+
+  const decisionCalls = [
+    ['/v1/systemone', { model: 'jev-1.14.0', state: 'e2e-decision:pass', questions: { q: { type: 'noul', instructions: 'synthetic only' } } }],
+    ['/v1/decisions', { model: 'pplx-decider-v1.2', state: 'e2e-decision:pass', questions: { q: { type: 'noul', instructions: 'synthetic only' } } }],
+    ['/api/alpha/decisions', {
+      model: 'openai/gpt-6-luna-decisions',
+      state: 'e2e-decision:pass',
+      questions: { q: { type: 'noul', instructions: 'synthetic only' } },
+      provider: { allow_fallbacks: true, require_parameters: true },
+    }],
+  ];
+  const scaleAuth = { authorization: 'Bearer scale-mock' };
+
+  // Default mode (scaleMode: false) rejects Bearer scale-mock with 401.
+  mod.configureScale({ scaleMode: false });
+  for (const [url, body] of decisionCalls) {
+    assert.equal(call('POST', url, body, undefined, scaleAuth).status, 401, `${url} must reject scale-mock outside scale mode`);
+  }
+
+  // Scale mode accepts Bearer scale-mock on all decision routes and still rejects other keys.
+  mod.configureScale({ scaleMode: true });
+  for (const [url, body] of decisionCalls) {
+    const ok = call('POST', url, body, undefined, scaleAuth);
+    assert.equal(ok.status, 200, `${url} must accept Bearer scale-mock in scale mode`);
+    assert.equal(call('POST', url, body, undefined, { authorization: 'Bearer wrong-key' }).status, 401);
+  }
 });

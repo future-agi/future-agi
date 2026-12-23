@@ -151,3 +151,16 @@ def test_generate_ca_and_server_cert_rejects_empty_sans(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="DNS SAN"):
         generate_scale_certs.generate_ca_and_server_cert(tmp_path, san_dns=("", "  "))
+
+
+def test_write_license_env_file_refuses_path_inside_git_checkout(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    fake_repo = tmp_path / "repo"
+    (fake_repo / ".git").mkdir(parents=True)
+    ephemeral = generate_scale_certs.generate_ephemeral_ee_license()
+
+    with pytest.raises(ValueError, match="git checkout"):
+        generate_scale_certs.write_license_env_file(fake_repo / "x.env", ephemeral)

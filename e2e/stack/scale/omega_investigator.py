@@ -133,15 +133,29 @@ def call_local_gateway(
     )
 
 
-def build_investigation_result(
+def _classify_llm_error(exc: Exception) -> tuple[str, str]:
+    """Map an upstream LLM exception to a retryable trace-investigation failure code."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 429:
+            return "gateway_rate_limited", f"http_{exc.code}"
+        return "gateway_upstream_error", f"http_{exc.code}"
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, OSError)):
+        return "gateway_transport_failed", type(exc).__name__
+    return "gateway_upstream_error", type(exc).__name__
+
+
+def _synthetic_span_id(trace_id: str) -> str:
+    return hashlib.sha256(f"scale-span:{trace_id}".encode()).hexdigest()[:16]
+
+
+def build_failed_investigation_result(
     claim: Mapping[str, Any],
     *,
-    summary_text: str,
-    input_tokens: int,
-    output_tokens: int,
+    error_code: str,
+    error_detail: str,
     digest_fn: Callable[[Mapping[str, Any]], str],
 ) -> dict[str, Any]:
-    """Build a canonical investigation report matching tracer.services.trace_investigation."""
+    """Build a failed investigation report so a failed LLM call releases its claim immediately."""
     workload_type = str(claim.get("workload_type") or "trace")
     memory = claim.get("memory") or {}
     is_sim = workload_type == "simulation_test_execution"
@@ -158,12 +172,125 @@ def build_investigation_result(
         "memory_snapshot_id": memory.get("snapshot_id", ""),
         "memory_digest": memory.get("digest", ""),
         "evidence_digest": "sha256:"
-        + hashlib.sha256(f"{claim['attempt_id']}:{summary_text}".encode()).hexdigest(),
-        "execution_status": "completed",
-        "outcome": "success",
+        + hashlib.sha256(
+            f"failed:{claim['attempt_id']}:{error_code}".encode()
+        ).hexdigest(),
+        "execution_status": "failed",
+        "outcome": "unknown",
+        "error_message": f"{error_code}:{error_detail}",
         "findings": [],
         "requirement_checks": [],
         "evidence_receipts": [],
+        "verification_receipts": [],
+        "coverage": (
+            {
+                "scope": "simulation run at read cutoff",
+                "observed_call_count": 0,
+                "read_complete": False,
+                "future_arrivals_known": False,
+            }
+            if is_sim
+            else {
+                "scope": "collector trace at read cutoff",
+                "observed_span_count": 0,
+                "read_complete": False,
+                "future_arrivals_known": False,
+            }
+        ),
+        "usage": {
+            "model_calls": 1,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost_usd": "0",
+            "cost_status": "priced",
+        },
+        "gateway_accounting": [],
+    }
+    if is_sim:
+        result["workload_type"] = workload_type
+        result["test_execution_id"] = claim["test_execution_id"]
+    else:
+        result["trace_id"] = claim["trace_id"]
+    result["result_digest"] = digest_fn(result)
+    return result
+
+
+def build_investigation_result(
+    claim: Mapping[str, Any],
+    *,
+    summary_text: str,
+    input_tokens: int,
+    output_tokens: int,
+    digest_fn: Callable[[Mapping[str, Any]], str],
+) -> dict[str, Any]:
+    """Build a canonical investigation report matching tracer.services.trace_investigation."""
+    workload_type = str(claim.get("workload_type") or "trace")
+    memory = claim.get("memory") or {}
+    is_sim = workload_type == "simulation_test_execution"
+    if is_sim:
+        outcome = "success"
+        findings: list[dict[str, Any]] = []
+        requirement_checks: list[dict[str, Any]] = []
+        evidence_receipts: list[dict[str, Any]] = []
+    else:
+        span_id = _synthetic_span_id(str(claim["trace_id"]))
+        statement = (summary_text or "Synthetic scale trace finding").strip()[:240]
+        outcome = "failure"
+        evidence_receipts = [
+            {
+                "evidence_id": "scale-evidence-1",
+                "span_id": span_id,
+                "parent_span_id": None,
+                "excerpt": statement,
+            }
+        ]
+        requirement_checks = [
+            {
+                "requirement_id": "scale-req-1",
+                "requirement": "Scale trace check",
+                "status": "violated",
+                "evidence_ids": ["scale-evidence-1"],
+            }
+        ]
+        findings = [
+            {
+                "finding_id": "scale-finding-1",
+                "kind": "outcome",
+                "statement": statement,
+                "requirement_id": "scale-req-1",
+                "evidence_ids": ["scale-evidence-1"],
+                "recovery": "not_observed",
+                "attribution": {
+                    role: {
+                        "status": "supported" if role != "origin" else "unknown",
+                        "span_id": None if role == "origin" else span_id,
+                        "evidence_ids": (
+                            [] if role == "origin" else ["scale-evidence-1"]
+                        ),
+                    }
+                    for role in ("origin", "decisive", "symptom")
+                },
+            }
+        ]
+    result: dict[str, Any] = {
+        "contract_version": claim["contract_version"],
+        "organization_id": claim["organization_id"],
+        "workspace_id": claim["workspace_id"],
+        "project_id": claim["project_id"],
+        "job_id": claim["job_id"],
+        "generation": claim["generation"],
+        "attempt_id": claim["attempt_id"],
+        "engine_version": claim["engine_version"],
+        "read_cutoff": claim["read_cutoff"],
+        "memory_snapshot_id": memory.get("snapshot_id", ""),
+        "memory_digest": memory.get("digest", ""),
+        "evidence_digest": "sha256:"
+        + hashlib.sha256(f"{claim['attempt_id']}:{summary_text}".encode()).hexdigest(),
+        "execution_status": "completed",
+        "outcome": outcome,
+        "findings": findings,
+        "requirement_checks": requirement_checks,
+        "evidence_receipts": evidence_receipts,
         "verification_receipts": [],
         "coverage": (
             {
@@ -237,6 +364,33 @@ def poll_once(config: InvestigatorConfig, deps: InvestigatorDeps) -> PollSummary
     for claim in claims:
         try:
             summary_text, in_tok, out_tok = deps.call_local_llm(claim)
+        except Exception as exc:
+            failed += 1
+            logger.exception(
+                "scale_investigation_llm_failed attempt_id=%s",
+                claim.get("attempt_id"),
+            )
+            error_code, error_detail = _classify_llm_error(exc)
+            try:
+                failed_result = build_failed_investigation_result(
+                    claim,
+                    error_code=error_code,
+                    error_detail=error_detail,
+                    digest_fn=deps.canonical_wire_result_digest,
+                )
+                deps.publish_investigation(
+                    idempotency_key=f"scale:{claim['attempt_id']}:failed",
+                    lease_token=claim["lease_token"],
+                    result=failed_result,
+                    wire_result_digest=deps.canonical_wire_result_digest(failed_result),
+                )
+            except Exception:
+                logger.exception(
+                    "scale_investigation_failure_publish_failed attempt_id=%s",
+                    claim.get("attempt_id"),
+                )
+            continue
+        try:
             result = build_investigation_result(
                 claim,
                 summary_text=summary_text,
@@ -254,7 +408,7 @@ def poll_once(config: InvestigatorConfig, deps: InvestigatorDeps) -> PollSummary
         except Exception:
             failed += 1
             logger.exception(
-                "scale_investigation_attempt_failed attempt_id=%s",
+                "scale_investigation_publish_failed attempt_id=%s",
                 claim.get("attempt_id"),
             )
 

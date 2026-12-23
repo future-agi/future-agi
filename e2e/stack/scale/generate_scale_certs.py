@@ -215,9 +215,21 @@ def generate_ephemeral_ee_license(
     return EphemeralLicense(license_key=token, public_key_pem=public_key_pem)
 
 
+def _inside_git_checkout(path: Path) -> bool:
+    resolved = path.resolve()
+    for parent in (resolved, *resolved.parents):
+        if (parent / ".git").exists():
+            return True
+    return False
+
+
 def write_license_env_file(path: str | Path, license_bundle: EphemeralLicense) -> Path:
     """Write single-line EE_LICENSE_KEY / EE_LICENSE_PUBLIC_KEY entries for compose."""
     out = Path(path)
+    if _inside_git_checkout(out):
+        raise ValueError(
+            "refusing to write ephemeral license env file inside a git checkout"
+        )
     out.parent.mkdir(parents=True, exist_ok=True)
     escaped_pub = license_bundle.public_key_pem.strip().replace("\n", "\\n")
     content = (
