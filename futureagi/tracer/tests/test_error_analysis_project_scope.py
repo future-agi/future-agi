@@ -859,6 +859,76 @@ def test_ch_only_trace_errors_join_error_clusters(ch_only, monkeypatch):
     assert ch_only.detail.error_id in existing.error_ids
 
 
+@pytest.fixture
+def centroid_store(monkeypatch):
+    """A real ``cluster_centroids`` table whose old versions are never merged."""
+    from conftest import _ch_test_native_client, _ch_test_owned_database
+    from tracer.queries import error_clustering
+    from tracer.services.clickhouse.clustering_tables import ensure_centroid_table
+
+    with (
+        _ch_test_owned_database("test_error_centroids_") as database,
+        _ch_test_native_client(database=database) as driver,
+    ):
+
+        def execute_read(sql, params=None, *, max_result_rows=1_000):
+            return driver.execute(
+                sql,
+                params,
+                settings={
+                    "max_result_rows": max_result_rows,
+                    "result_overflow_mode": "throw",
+                },
+            )
+
+        store = SimpleNamespace(
+            client=driver,
+            _is_clustered=lambda: False,
+            execute_read=execute_read,
+            close=lambda: None,
+        )
+        ensure_centroid_table(store)
+        driver.execute("SYSTEM STOP MERGES cluster_centroids")
+        monkeypatch.setattr(error_clustering, "ClickHouseVectorDB", lambda: store)
+        yield store
+
+
+@pytest.mark.integration
+def test_error_clusters_use_the_current_centroid(ch_only, centroid_store):
+    """Each member adds a row, so the running mean needs the newest one (its
+    ``member_count`` is the weight), and only the newest may match a new
+    error."""
+    from tracer.queries.error_clustering import ErrorClusteringDB
+
+    def running_mean(centroid, vector, count):
+        return [
+            (old * count + new) / (count + 1)
+            for old, new in zip(centroid, vector, strict=True)
+        ]
+
+    clusterer = MagicMock()
+    clusterer._normalize_category_family.return_value = "synthetic-family"
+    clusterer._update_centroid_incremental.side_effect = running_mean
+    clustering_db = ErrorClusteringDB()
+    _make_cluster(ch_only.project, "KCENTROID", ch_only.trace_id)
+
+    for vector in ([1.0, 0.0], [0.0, 1.0], [0.0, 1.0]):
+        clustering_db.add_to_existing_cluster(
+            "KCENTROID", str(ch_only.detail.id), vector, clusterer
+        )
+
+    versions = centroid_store.client.execute(
+        "SELECT member_count, centroid FROM cluster_centroids ORDER BY member_count"
+    )
+    assert [count for count, _ in versions] == [1, 2, 3]
+    assert versions[-1][1] == pytest.approx([1 / 3, 2 / 3])
+
+    clusters = clustering_db.get_existing_cluster_centroids(str(ch_only.project.id))
+    (current,) = clusters["synthetic-family"]
+    assert (current["cluster_id"], current["count"]) == ("KCENTROID", 3)
+    assert current["centroid"] == pytest.approx([1 / 3, 2 / 3])
+
+
 def test_analyze_error_cluster_reads_ch_only_trace_errors(ch_only):
     from ai_tools.tools.tracing.analyze_error_cluster import AnalyzeErrorClusterTool
 

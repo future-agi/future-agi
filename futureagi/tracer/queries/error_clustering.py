@@ -220,6 +220,8 @@ class ErrorClusteringDB:
 
         db = ClickHouseVectorDB()
         try:
+            # Every new member inserts a row for its cluster, and the older rows
+            # stay until a background merge: keep each cluster's current one.
             query = """
                 SELECT
                     cluster_id,
@@ -228,7 +230,8 @@ class ErrorClusteringDB:
                     family
                 FROM cluster_centroids
                 WHERE project_id = %(project_id)s
-                ORDER BY last_updated DESC
+                ORDER BY last_updated DESC, member_count DESC
+                LIMIT 1 BY cluster_id
             """
 
             rows = db.execute_read(query, {"project_id": project_id})
@@ -312,16 +315,23 @@ class ErrorClusteringDB:
             # Update centroid in ClickHouse
             db = ClickHouseVectorDB()
             try:
-                # Fetch existing centroid
+                # Fetch the current centroid. GROUP BY keeps "none stored" at
+                # zero rows; without it the aggregate returns one empty row.
                 query = """
-                    SELECT centroid, member_count
+                    SELECT
+                        argMax(centroid, (last_updated, member_count)),
+                        argMax(member_count, (last_updated, member_count))
                     FROM cluster_centroids
-                    WHERE cluster_id = %(cluster_id)s
-                    LIMIT 1
+                    WHERE project_id = %(project_id)s
+                    AND cluster_id = %(cluster_id)s
+                    GROUP BY cluster_id
                 """
                 rows = db.execute_read(
                     query,
-                    {"cluster_id": cluster_id},
+                    {
+                        "project_id": str(cluster.project_id),
+                        "cluster_id": cluster_id,
+                    },
                     max_result_rows=1,
                 )
 
