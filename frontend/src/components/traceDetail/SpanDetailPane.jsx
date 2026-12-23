@@ -40,7 +40,10 @@ import {
   defaultStyles,
 } from "react-json-view-lite";
 import "react-json-view-lite/dist/index.css";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import CodeBlock, {
+  MAX_HIGHLIGHT,
+} from "src/sections/common/Values/CodeBlock";
+import { useDebounce } from "src/hooks/use-debounce";
 import { enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
@@ -176,6 +179,8 @@ Highlight.propTypes = { text: PropTypes.string, query: PropTypes.string };
 
 /* ── ContentCard (collapsible I/O card) ───────────────── */
 
+const collapseLargeNodes = (level) => level < 1;
+
 const ContentCard = ({ title, content, viewMode = "markdown" }) => {
   const [expanded, setExpanded] = useState(true);
   const [localViewMode, setLocalViewMode] = useState(null); // null = use parent viewMode
@@ -188,15 +193,27 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
 
     // Already an object/array
     if (typeof content === "object") {
+      const serialized = JSON.stringify(content, null, 2);
       return {
         isJson: true,
-        jsonPretty: JSON.stringify(content, null, 2),
-        textContent: JSON.stringify(content, null, 2),
+        jsonPretty: serialized,
+        textContent: serialized,
       };
     }
 
-    // String — try to parse as JSON
+    // String — skip full parse/re-stringify above the highlight cap so huge
+    // JSON payloads (e.g. batched embeddings) do not double memory or stall
+    // the main thread before CodeBlock clamps the preview.
     if (typeof content === "string") {
+      if (content.length > MAX_HIGHLIGHT) {
+        const trimmed = content.trimStart();
+        const looksJson = trimmed.startsWith("{") || trimmed.startsWith("[");
+        return {
+          isJson: looksJson,
+          jsonPretty: content,
+          textContent: content,
+        };
+      }
       try {
         const parsed = JSON.parse(content);
         if (typeof parsed === "object" && parsed !== null) {
@@ -318,21 +335,8 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
         >
           {effectiveViewMode === "json" ||
           (isJson && effectiveViewMode !== "markdown") ? (
-            /* JSON/Raw — syntax highlighted like a code editor */
-            <SyntaxHighlighter
-              language="json"
-              customStyle={{
-                margin: 0,
-                padding: 0,
-                background: "transparent",
-                fontSize: "11px",
-                lineHeight: "16px",
-                fontFamily: "'IBM Plex Mono', 'Fira Code', monospace",
-              }}
-              wrapLongLines
-            >
-              {jsonPretty}
-            </SyntaxHighlighter>
+            /* JSON/Raw — clamped preview + plain-text fallback above MAX_HIGHLIGHT */
+            <CodeBlock text={jsonPretty} language="json" bare maxHeight={0} />
           ) : (
             /* Plain text / Markdown (GFM table support) */
             <Box
@@ -439,13 +443,29 @@ const JsonPreviewBlock = ({
     () => JSON.stringify(jsonData, null, 2),
     [jsonData],
   );
+  const isLargePayload = jsonString.length > MAX_HIGHLIGHT;
 
-  // Search: find matching line numbers
-  const activeSearch = (jsonSearch || searchQuery || "").trim().toLowerCase();
+  // Debounced search: scan matching lines without splitting huge payloads on every keystroke.
+  const debouncedJsonSearch = useDebounce(jsonSearch, 200);
+  const activeSearch = (debouncedJsonSearch || searchQuery || "")
+    .trim()
+    .toLowerCase();
   const matchCount = useMemo(() => {
     if (!activeSearch) return 0;
-    const lines = jsonString.split("\n");
-    return lines.filter((l) => l.toLowerCase().includes(activeSearch)).length;
+    const lower = jsonString.toLowerCase();
+    let count = 0;
+    let start = 0;
+    while (start <= lower.length) {
+      const nl = lower.indexOf("\n", start);
+      const end = nl === -1 ? lower.length : nl;
+      const found = lower.indexOf(activeSearch, start);
+      if (found !== -1 && found < end) {
+        count += 1;
+      }
+      if (nl === -1) break;
+      start = nl + 1;
+    }
+    return count;
   }, [jsonString, activeSearch]);
 
   return (
@@ -551,7 +571,7 @@ const JsonPreviewBlock = ({
       >
         <JsonView
           data={jsonData}
-          shouldExpandNode={allExpanded}
+          shouldExpandNode={isLargePayload ? collapseLargeNodes : allExpanded}
           clickToExpandNode
           // Class names, not style objects — the objects previously here
           // became `class="[object Object]"` and applied nothing. Blank
@@ -3325,4 +3345,5 @@ SpanDetailPane.propTypes = {
   }),
 };
 
+export { ContentCard, JsonPreviewBlock, collapseLargeNodes };
 export default React.memo(SpanDetailPane);
