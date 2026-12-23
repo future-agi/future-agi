@@ -36,12 +36,13 @@ def _locked_by_other(submission: Submission, user) -> bool:
 def _refuse_if_held(submission: Submission, user) -> None:
     """A review somebody else is in the middle of is theirs until the lock ends or
     Take over, which is recorded."""
-    if _locked_by_other(submission, user):
+    holder = submission.reviewer if _locked_by_other(submission, user) else None
+    if holder is not None:
         raise HubError(
             "OMEGA_HUB_REVIEW_LOCKED",
             409,
-            f"{submission.reviewer.email} is reviewing this submission.",
-            extra={"reviewer": str(submission.reviewer_id)},
+            f"{holder.email} is reviewing this submission.",
+            extra={"reviewer": str(holder.pk)},
         )
 
 
