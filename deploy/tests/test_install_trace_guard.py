@@ -33,7 +33,7 @@ class TestInstallerTraceGuard(unittest.TestCase):
             "set +xv",
             "bin/install must disable xtrace/verbose as its very first command",
         )
-        self.assertIn("SHELLOPTS", text)
+        self.assertIn("export -n SHELLOPTS", text)
 
     def test_bash_xtrace_does_not_echo_env_values(self) -> None:
         sentinel = "fagi-trace-guard-sentinel-9b4c2e1a"

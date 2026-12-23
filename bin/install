@@ -56,13 +56,8 @@
 set +xv
 set -eEuo pipefail
 # Prevent command tracing (xtrace/verbose) from echoing .env values or
-# generated credentials when invoked via `bash -x` or with SHELLOPTS.
-if [[ -n "${SHELLOPTS:-}" ]]; then
-  SHELLOPTS="$(printf '%s' "$SHELLOPTS" | awk -F: -v OFS=: '
-    { out=""; for (i=1; i<=NF; i++) if ($i!="xtrace" && $i!="verbose") out=(out==""?$i:out OFS $i); print out }
-  ')"
-  export SHELLOPTS
-fi
+# generated credentials in this shell or child bash processes.
+export -n SHELLOPTS 2>/dev/null || true
 
 # These standalone host-only actions precede logging, Docker probes and .env
 # handling. They never install/recreate a stack or modify an existing directory.
