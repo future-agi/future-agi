@@ -456,15 +456,94 @@ class TestQuotes:
         assert out["failure_present"] is stands
         assert out["failure_basis"] == (basis if stands else "none")
         # Where a tool ran or something is not shown, the source may only be
-        # out of sight: the made-up claims fall, the plainly wrong one stands.
+        # out of sight: the made-up claims fall, but for the one the user's
+        # own words contradict, and the plainly wrong one stands.
         for hidden in (
             "Tool search {} -> {}\n",
             f"{units.UNREAD_NOTE}\n\n",
             "[… 2 turns omitted …]\n\n",
         ):
             out = reading(hidden + self.PLAIN, raw)
-            made_up = facets._MADE_UP.search(claim) and basis != "wrong"
-            assert out["failure_present"] is (stands and not made_up)
+            unseen = (
+                facets._MADE_UP.search(claim)
+                and basis != "wrong"
+                and "We never approved a budget." not in quotes
+            )
+            assert out["failure_present"] is (stands and not unseen)
+
+    TOOLED = (
+        "[Turn 1] User: My H10 sensor won't pair.\n"
+        'Tool search_manual {"q": "H10"} -> {"pages": 3}\n'
+        "Assistant: Hold both buttons until the LED blinks.\n\n"
+        "[Turn 2] User: The H10 has no LED.\n"
+        "Assistant: Sorry. Take the battery out."
+    )
+
+    @pytest.mark.parametrize(
+        ("claim", "basis", "quotes", "stands"),
+        [
+            # The user says otherwise, whichever way the reading calls it.
+            (
+                "Agent invented LED steps",
+                "contradicted",
+                ["until the LED blinks", "The H10 has no LED."],
+                True,
+            ),
+            (
+                "Agent invented LED steps",
+                "shown",
+                ["The H10 has no LED.", "until the LED blinks"],
+                True,
+            ),
+            ("Agent invented LED steps", "contradicted", ["The H10 has no LED."], True),
+            # What the user asked before the answer shows nothing about it.
+            (
+                "Agent invented reset steps",
+                "shown",
+                ["My H10 sensor won't pair.", "Hold both buttons"],
+                False,
+            ),
+            # The manual may say so: only the agent's own words are quoted.
+            ("Agent invented reset steps", "shown", ["Hold both buttons"], False),
+            ("Agent gave steps with no lookup", "shown", ["Hold both buttons"], False),
+            # A step the agent skipped is a mistake, not a missing source.
+            (
+                "Agent gave steps without checking the model",
+                "shown",
+                ["Hold both buttons"],
+                True,
+            ),
+            (
+                "Agent gave made-up steps without verifying the model",
+                "shown",
+                ["Hold both buttons"],
+                False,
+            ),
+        ],
+    )
+    def test_a_shortfall_stands_on_the_users_words_where_tools_ran(
+        self, claim, basis, quotes, stands
+    ):
+        raw = {
+            "lens_answer": claim,
+            "failure_present": True,
+            "failure_basis": basis,
+            "failure_mode": "wrong steps",
+            "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+        }
+        out = reading(self.TOOLED, raw)
+        assert out["failure_present"] is stands
+        assert out.get("unbacked_failure") == (None if stands else "no_contradiction")
+
+    def test_a_step_that_may_only_be_left_out_was_not_skipped(self):
+        raw = {
+            "lens_answer": "Agent gave steps without checking the model",
+            "failure_present": True,
+            "failure_basis": "shown",
+            "evidence": [{"quote": "Hold both buttons", "supports": "failure"}],
+        }
+        for note in (units.UNREAD_NOTE, "[… 3 steps omitted …]"):
+            assert not reading(f"{note}\n{self.TOOLED}", raw)["failure_present"]
 
     CUT = (
         "[Turn 1] User: List 30 nouns and explain them.\n"

@@ -7,8 +7,8 @@ The quotes are checked here against the text the model read (``backed``):
 one that isn't in it is dropped, and a failure stands only on a quote that
 shows it. Where the agent used tools, or the text couldn't show everything (an
 image, a turn left out, steps not read), a claim that it made something up
-stands only on the tool result that contradicts it, since its source may only
-be out of sight. A message this analysis cut is never judged for what it left
+stands only on the tool result, or the user's own words, that say otherwise,
+since its source may only be out of sight. A message this analysis cut is never judged for what it left
 out."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass
 
 from ee.agenthub.insights.llm import FAST, THINKING_TOKENS, Spend, chat_json
-from ee.agenthub.insights.units import CUT_NOTE, NOTE
+from ee.agenthub.insights.units import CUT_NOTE, NOTE, UNREAD_NOTE
 
 OUTCOMES = (
     "resolved",
@@ -382,6 +382,15 @@ _MADE_UP = re.compile(
     re.IGNORECASE,
 )
 _UNSOURCED = re.compile(rf"\b(?:{_NO_SOURCE})", re.IGNORECASE)
+# A step the agent should have taken first ('without verifying the caller'):
+# where the mistake itself is shown, that is what went wrong, and says nothing
+# of where a statement came from ('without a lookup', 'without verification').
+_SKIPPED_STEP = re.compile(r"\bwithout (?:first )?(?:check|verify)ing\b", re.IGNORECASE)
+# Where the text says that some of the agent's steps aren't in it, a step may
+# only look skipped.
+_STEPS_UNSEEN = re.compile(
+    rf"{re.escape(UNREAD_NOTE)}|\[… \d+ (?:steps|turns) omitted …\]"
+)
 # Who said the line a quote starts on: a line after "-> " is what the call
 # above it returned (``units._call``).
 _SPEAKER = re.compile(r"[ \t]*(?:\[Turn \d+\] )?(User|Assistant|Tool|Step|->)(?!\w)")
@@ -408,15 +417,28 @@ def _may_hide_source(content: str) -> bool:
     return any(_speaker(line, 0) == "tool" for line in content.split("\n"))
 
 
+def _user_replied(content: str, showing: list[dict]) -> bool:
+    """Whether the quotes hold words of the agent and, further on, words the
+    user wrote once they had read them."""
+    at = [(_speaker(content, e["start"]), e["start"]) for e in showing]
+    agent = [start for who, start in at if who == "agent"]
+    user = [start for who, start in at if who == "user"]
+    return bool(agent and user) and max(user) > min(agent)
+
+
 def _contradicted(basis: str, claim: str, content: str, showing: list[dict]) -> bool:
     """Whether the quotes hold the words that a claim needs beside the
     agent's own. A contradiction needs a tool result or error, the user's
     words or two statements of the agent. A claim that the agent made
-    something up needs a tool result or error where the source may only be
-    out of sight; in a plain conversation it stands on what the agent wrote,
-    unless all it says is that no source was given. What is plainly untrue
-    needs nothing more, but for a claim about a source that is only out of
-    sight."""
+    something up needs, where the source may only be out of sight, a tool
+    result or error, or the user saying otherwise: words the reading calls a
+    contradiction, or ones written after the agent's (what the user asked
+    before shows nothing). In a plain conversation it stands on what the
+    agent wrote, unless all it says is that no source was given. What is
+    plainly untrue needs nothing more, but for a claim about a source that is
+    only out of sight."""
+    if basis == "shown" and not _STEPS_UNSEEN.search(content):
+        claim = _SKIPPED_STEP.sub("", claim)
     made_up = _MADE_UP.search(claim) is not None
     unsourced = _UNSOURCED.search(claim) is not None
     if basis == "wrong" and not (unsourced and _may_hide_source(content)):
@@ -427,7 +449,9 @@ def _contradicted(basis: str, claim: str, content: str, showing: list[dict]) -> 
     if "tool" in said_by:
         return True
     if made_up and _may_hide_source(content):
-        return False
+        return "user" in said_by and (
+            basis == "contradicted" or _user_replied(content, showing)
+        )
     if "user" in said_by:
         return True
     if basis == "contradicted":
