@@ -1953,6 +1953,7 @@ class TestReviewItem:
                 },
             )
         _create_score_for_item(item, label, second_user, organization)
+        _create_score_for_item(item, label, third_user, organization)
 
         resp = auth_client.post(
             review_url(queue_id, item_ids[0]),
