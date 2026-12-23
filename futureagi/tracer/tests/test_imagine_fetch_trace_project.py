@@ -104,12 +104,12 @@ def make_spans(count):
 @pytest.mark.parametrize(
     ("count", "said", "totals"),
     [
-        (3, "Spans: 3\n", "Total: 30ms latency, 9 tokens"),
-        (20, "Spans: 20\n", "Total: 200ms latency, 60 tokens"),
+        (3, "Spans: 3\n", "Total: 10ms latency, 9 tokens"),
+        (20, "Spans: 20\n", "Total: 10ms latency, 60 tokens"),
         (
             45,
             "Spans: 45 (the first 20 are listed)\n",
-            "Total: 450ms latency, 135 tokens",
+            "Total: 10ms latency, 135 tokens",
         ),
     ],
 )
@@ -168,3 +168,74 @@ def test_fetch_without_project_reads_nothing(
 
     assert refused.value.non_retryable
     assert readers == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_fetch_nested_trace_does_not_double_count_latency(
+    observe_project,
+    organization,
+    spans,
+    readers,
+):
+    trace = create_trace(observe_project)
+    spans.extend(
+        [
+            make_span(
+                id="root",
+                parent_span_id="",
+                name="agent-run",
+                observation_type="agent",
+                latency_ms=2000,
+                total_tokens=0,
+            ),
+            make_span(
+                id="llm-1",
+                parent_span_id="root",
+                name="chat-completion",
+                observation_type="llm",
+                latency_ms=1800,
+                total_tokens=100,
+            ),
+            *[
+                make_span(
+                    id=f"tool-{i}",
+                    parent_span_id="root",
+                    name=f"tool-{i}",
+                    observation_type="tool",
+                    latency_ms=50,
+                    total_tokens=10,
+                )
+                for i in range(28)
+            ],
+        ]
+    )
+
+    context = run_fetch(str(trace.id), str(organization.id), str(observe_project.id))
+
+    assert "Spans: 30 (the first 20 are listed)\n" in context
+    assert "Total: 2000ms latency, 380 tokens" in context
+    listed = [line for line in context.splitlines() if "status=OK" in line]
+    assert len(listed) == MAX_LISTED_SPANS
+    assert readers[0].closed
+
+
+@pytest.mark.django_db(transaction=True)
+def test_fetch_omits_total_on_duplicate_span_ids(
+    observe_project,
+    organization,
+    spans,
+    readers,
+):
+    trace = create_trace(observe_project)
+    spans.extend(
+        [
+            make_span(id="dup-1", name="first", latency_ms=100, total_tokens=10),
+            make_span(id="dup-1", name="second", latency_ms=200, total_tokens=20),
+        ]
+    )
+
+    context = run_fetch(str(trace.id), str(organization.id), str(observe_project.id))
+
+    assert "Spans: 2\n" in context
+    assert "Total:" not in context
+    assert readers[0].closed

@@ -666,7 +666,7 @@ describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforce
     statuses.forEach((s) => expect(s).toHaveTextContent("no exit status"));
   });
 
-  it("AuthProxyPanel displays honest in-memory warning and never falsely claims server-enforced unless enforced: true", async () => {
+  it("AuthProxyPanel says that saved rules are not applied and never falsely claims server-enforced unless enforced: true", async () => {
     const sandbox = sandboxView({ id: "sbx_proxy_1" });
     const api = {
       getAuthProxy: vi.fn().mockResolvedValue([
@@ -689,7 +689,7 @@ describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforce
 
     const notice = await screen.findByTestId("auth-proxy-enforcement-status");
     expect(notice).toHaveTextContent(/not enforced on live container egress/i);
-    expect(notice).toHaveTextContent(/held in server memory only/i);
+    expect(notice).toHaveTextContent(/stay after a restart/i);
     expect(screen.getByTestId("sandbox-auth-proxy").textContent).not.toMatch(
       /server-enforced/i,
     );

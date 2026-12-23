@@ -73,9 +73,14 @@ func canonicalSchema(value any) (map[string]any, error) {
 	var nullable bool
 	for key, v := range schema {
 		switch key {
-		case "any_of", "additional_properties", "min_items", "max_items", "min_length", "max_length", "min_properties", "max_properties":
+		case "any_of", "additional_properties", "min_items", "max_items", "min_length", "max_length", "min_properties", "max_properties", "property_ordering":
 			a, b, _ := strings.Cut(key, "_")
 			key = a + strings.ToUpper(b[:1]) + b[1:]
+		}
+		// ProtoJSON encodes unset optional fields as explicit null. Skip them
+		// (except inside default/example where null can be a literal value).
+		if v == nil && key != "default" && key != "example" {
+			continue
 		}
 		if _, exists := out[key]; exists {
 			return nil, fmt.Errorf("duplicate native schema field")
@@ -101,13 +106,18 @@ func canonicalSchema(value any) (map[string]any, error) {
 			if !ok {
 				return nil, fmt.Errorf("properties must be an object")
 			}
+			converted := make(map[string]any, len(props))
 			for name, prop := range props {
+				if prop == nil {
+					continue
+				}
 				sub, err := canonicalSchema(prop)
 				if err != nil {
 					return nil, err
 				}
-				props[name] = sub
+				converted[name] = sub
 			}
+			v = converted
 		case "additionalProperties", "items":
 			if _, boolean := v.(bool); key == "additionalProperties" && boolean {
 				break
@@ -122,13 +132,15 @@ func canonicalSchema(value any) (map[string]any, error) {
 			if !ok || len(branches) == 0 {
 				return nil, fmt.Errorf("anyOf must be a nonempty schema array")
 			}
+			converted := make([]any, len(branches))
 			for i, branch := range branches {
 				sub, err := canonicalSchema(branch)
 				if err != nil {
 					return nil, err
 				}
-				branches[i] = sub
+				converted[i] = sub
 			}
+			v = converted
 		case "minItems", "maxItems", "minLength", "maxLength", "minProperties", "maxProperties":
 			// ProtoJSON encodes int64 limits as decimal strings.
 			if text, ok := v.(string); ok {
@@ -160,10 +172,89 @@ func canonicalSchema(value any) (map[string]any, error) {
 		}
 		out[key] = v
 	}
+	if err := canonicalizeTypedEnum(out); err != nil {
+		return nil, err
+	}
 	if nullable {
 		// Put all constraints (including enum or anyOf) in the non-null
 		// branch. Adding null to type alone could still exclude it.
 		return map[string]any{"anyOf": []any{out, map[string]any{"type": "null"}}}, nil
 	}
 	return out, nil
+}
+
+// canonicalizeTypedEnum converts Gemini's string-encoded native enum values
+// to the JSON Schema type declared by out["type"]. Gemini's Schema.enum is
+// always []string in protobuf, so an INTEGER enum like ["7"] must become [7]
+// (or be refused if it cannot parse as the declared type) rather than being
+// forwarded as strings to a strict JSON Schema validator.
+func canonicalizeTypedEnum(out map[string]any) error {
+	rawEnum, exists := out["enum"]
+	if !exists {
+		return nil
+	}
+	values, ok := rawEnum.([]any)
+	if !ok {
+		return fmt.Errorf("enum must be an array")
+	}
+	schemaType, _ := out["type"].(string)
+	if schemaType == "" || schemaType == "string" {
+		return nil
+	}
+	converted := make([]any, len(values))
+	for i, item := range values {
+		switch schemaType {
+		case "integer":
+			switch val := item.(type) {
+			case string:
+				n, err := strconv.ParseInt(val, 10, 64)
+				if err != nil {
+					return fmt.Errorf("invalid integer enum value")
+				}
+				converted[i] = n
+			case json.Number:
+				n, err := strconv.ParseInt(val.String(), 10, 64)
+				if err != nil {
+					return fmt.Errorf("invalid integer enum value")
+				}
+				converted[i] = n
+			default:
+				return fmt.Errorf("invalid integer enum value")
+			}
+		case "number":
+			switch val := item.(type) {
+			case string:
+				f, err := strconv.ParseFloat(val, 64)
+				if err != nil {
+					return fmt.Errorf("invalid number enum value")
+				}
+				converted[i] = f
+			case json.Number:
+				f, err := strconv.ParseFloat(val.String(), 64)
+				if err != nil {
+					return fmt.Errorf("invalid number enum value")
+				}
+				converted[i] = f
+			default:
+				return fmt.Errorf("invalid number enum value")
+			}
+		case "boolean":
+			switch val := item.(type) {
+			case string:
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return fmt.Errorf("invalid boolean enum value")
+				}
+				converted[i] = b
+			case bool:
+				converted[i] = val
+			default:
+				return fmt.Errorf("invalid boolean enum value")
+			}
+		default:
+			converted[i] = item
+		}
+	}
+	out["enum"] = converted
+	return nil
 }

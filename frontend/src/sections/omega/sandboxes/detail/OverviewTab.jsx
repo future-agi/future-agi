@@ -34,7 +34,6 @@ import AuthProxyPanel from "./AuthProxyPanel";
 import CommandLimit from "./CommandLimit";
 import DeletedOverview from "./DeletedOverview";
 import IsolationBillingPanel from "./IsolationBillingPanel";
-import LivePreviewPanel from "./LivePreviewPanel";
 import LiveResizePanel from "./LiveResizePanel";
 import PortsPanel from "./PortsPanel";
 
@@ -244,9 +243,8 @@ export default function OverviewTab({ sandbox, caps }) {
           </Typography>
         </Section>
         <IsolationBillingPanel sandbox={sandbox} provider={provider} caps={caps} />
-        <LivePreviewPanel sandbox={sandbox} />
         <AuthProxyPanel sandbox={sandbox} caps={caps} />
-        <PortsPanel sandbox={sandbox} caps={caps} />
+        <PortsPanel sandbox={sandbox} />
         {/* Only agent-run sandboxes carry runs today, and those leave the list
             when their run ends: an always-empty panel is hidden. */}
         {sandbox.usedBy?.length > 0 && (

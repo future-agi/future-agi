@@ -413,17 +413,67 @@ const mustSend = (chosen, choiceIds, kept, stored, operatorList) =>
   narrowed(stored, operatorList) ||
   kept.some((id) => !chosen.includes(id));
 
+/** The settings this form shows. */
+const SHOWN = new Set([
+  "sizes",
+  "defaultSize",
+  "templates",
+  "defaultTemplate",
+  "images",
+  "allowNetwork",
+  "maxActive",
+  "idleTtlSeconds",
+]);
+
 /**
- * The PUT body: only what narrows the operator's layer. Every list holds what
- * the form shows checked, in the order Settings lists it: a size or template
- * that cannot run here is sent only while it is a kept item still checked
- * (EE stored it; dropping it is the admin's call). An empty list is never
- * sent when nothing here can run: the workspace then follows the operator.
- * Defaults are only ever sizes and templates that can run.
+ * How long this workspace lets a command run, or null when it set no limit. One
+ * above what the operator now allows has no effect, and a save with it would be
+ * refused, so it counts as none.
+ */
+export function commandLimitSeconds({ operator, settings }) {
+  const limit = settings?.execMaxTimeoutSeconds;
+  if (!Number.isFinite(limit) || limit > operator.execMaxTimeoutSeconds)
+    return null;
+  return limit;
+}
+
+/**
+ * The switch for pages that run in a preview has a request of its own. A save
+ * without it keeps it, and a save with nothing else in it changes only the
+ * switch, so this form never sends it.
+ */
+const SAVED_ELSEWHERE = "previewRunInteractive";
+
+/**
+ * The stored settings this form does not show, for example a limit on how long
+ * commands may run. A save replaces the whole record, so they go back as they
+ * are: left out, they would be gone without a word.
+ */
+function notShown(view) {
+  const { execMaxTimeoutSeconds: _limit, ...rest } = view.settings ?? {};
+  const limit = commandLimitSeconds(view);
+  return {
+    ...Object.fromEntries(
+      Object.entries(rest).filter(
+        ([key]) => !SHOWN.has(key) && key !== SAVED_ELSEWHERE,
+      ),
+    ),
+    ...(limit === null ? {} : { execMaxTimeoutSeconds: limit }),
+  };
+}
+
+/**
+ * The PUT body: what this form does not show, and only what narrows the
+ * operator's layer. Every list holds what the form shows checked, in the order
+ * Settings lists it: a size or template that cannot run here is sent only while
+ * it is a kept item still checked (EE stored it; dropping it is the admin's
+ * call). An empty list is never sent when nothing here can run: the workspace
+ * then follows the operator. Defaults are only ever sizes and templates that
+ * can run.
  */
 export function buildSettingsPayload(form, view) {
   const { operator, settings = {} } = view;
-  const body = {};
+  const body = notShown(view);
   const sizeIds = ids(sizeChoices(view));
   const keptS = keptSizes(view);
   if (
