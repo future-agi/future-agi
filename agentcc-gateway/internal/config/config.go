@@ -3148,7 +3148,7 @@ func (c *Config) validateMCPKeys() error {
 	if m.RateLimit.Replicas < 1 {
 		return fmt.Errorf("mcp.ratelimit.replicas must be at least 1; got %d", m.RateLimit.Replicas)
 	}
-	if m.RateLimit.Local && m.RateLimit.Replicas > 1 {
+	if m.RateLimit.Local && m.RateLimit.Replicas > 1 && !c.redisConfigured() {
 		return fmt.Errorf("mcp.ratelimit.local (AGENTCC_MCP_LOCAL_LIMITS) is for the only gateway of an install, but mcp.ratelimit.replicas is %d; set redis.address to share limits between gateways", m.RateLimit.Replicas)
 	}
 	for _, p := range [][2]string{{"managed", m.ResponsesPassthrough.Managed}, {"byok", m.ResponsesPassthrough.BYOK}} {

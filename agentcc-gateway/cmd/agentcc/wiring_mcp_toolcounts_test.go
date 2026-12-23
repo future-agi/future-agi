@@ -22,4 +22,8 @@ func TestToolCallCountsWired(t *testing.T) {
 	if _, ok := toolCallCounts(&wiringDeps{cfg: cfg, redis: &redisstate.Client{}}, shared).(*redisstate.ToolCallBudgetStore); !ok {
 		t.Fatal("a gateway with Redis does not count on it")
 	}
+	cfg.MCP.RateLimit.Replicas = 2
+	if _, ok := toolCallCounts(&wiringDeps{cfg: cfg}, shared).(*redisstate.ToolCallBudgetStore); !ok {
+		t.Fatal("one of two gateways whose Redis cannot be used counts for itself")
+	}
 }

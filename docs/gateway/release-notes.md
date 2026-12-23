@@ -151,16 +151,25 @@ do:** nothing.
   Redis, so each of these limits stopped all agents there.
 - `mcp.ratelimit.local: true`, or `AGENTCC_MCP_LOCAL_LIMITS=true`, says that this
   is the only gateway of the install. It then counts these calls in its own
-  memory. The Standalone image sets it. The counts start again when the gateway
-  restarts.
-- It is off by default, and refused at start together with
+  memory, and says so in its log at start. The Standalone image sets it unless
+  you set `AGENTCC_MCP_LOCAL_LIMITS=false`.
+- A run's count starts again when the gateway restarts and, as with Redis, when
+  the run was idle for 24 hours (`routing.agents.budget_scope_ttl_seconds`). The
+  gateway keeps 100,000 runs at most. Past that, the longest idle run of the
+  organization with the most runs starts again, with a warning in the log.
+- It is off by default. Without Redis it is refused at start together with
   `mcp.ratelimit.replicas` above 1: gateways that each count for themselves
   would let through more than the limit. With Redis it changes nothing.
 - A refusal for this reason now says that these limits need Redis, or this
-  setting.
+  setting. Resume and stop of a run still need Redis, so without it the refusal
+  of a paused run no longer offers a resume.
 
 Proof: `TestToolCallCountsAgree`, `TestToolCallCountsWired`,
-`TestMCPRunGuardCountsLocallyOnTheOnlyGateway`, `TestMCPLocalLimits`
+`TestMemoryToolCallCountsKeepEachOrganizationsShare`,
+`TestMemoryToolCallCountsAdmitTheLimitAtOnce`,
+`TestMCPRunGuardCountsLocallyOnTheOnlyGateway`,
+`TestVirtualServerLimitsWithoutRedis`, `TestMCPLocalLimits`,
+`TestRunPausedMessageWithoutARunStoreOffersNoResume`
 
 **Who notices:** a self-hosted install without Redis that limits the tool calls
 of a run or of a virtual server. **What to do:** nothing on the Standalone image.

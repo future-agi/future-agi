@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"hash/maphash"
+	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,10 +21,11 @@ type ToolCallCounts interface {
 }
 
 const (
-	// maxMemoryRuns bounds the runs kept: past it, the run idle for longest is
-	// forgotten and would start afresh.
+	// maxMemoryRuns bounds the runs kept, not the calls of one run. Past it
+	// makeRoom forgets a run, which then starts afresh.
 	maxMemoryRuns = 100_000
-	// memorySweepInterval is how often what has expired is removed.
+	// memorySweepInterval is how often what has expired is removed, and the
+	// least time between two warnings that a run was forgotten.
 	memorySweepInterval = time.Minute
 	toolRateWindow      = time.Minute
 )
@@ -31,18 +34,21 @@ const (
 // ToolCallBudgetStore. The counts end with the process, and no other gateway
 // sees them.
 type MemoryToolCallCounts struct {
-	mu    sync.Mutex
-	now   func() time.Time
-	seed  maphash.Seed
-	runs  map[string]*list.Element // *memoryRun by its counter key
-	order *list.List               // the run used last is in front
-	rates map[string]*memoryRate
-	swept time.Time
-	max   int
+	mu     sync.Mutex
+	now    func() time.Time
+	seed   maphash.Seed
+	runs   map[string]*list.Element // *memoryRun by its counter key
+	orgs   map[string]*list.List    // the runs of each organization, the one used last in front
+	rates  map[string]*memoryRate
+	swept  time.Time
+	warned time.Time
+	max    int
+	lost   int // unexpired runs forgotten since the last warning
 }
 
 type memoryRun struct {
 	key     string
+	org     string
 	ends    time.Time
 	calls   int64
 	perTool map[string]int64
@@ -59,7 +65,7 @@ type memoryRate struct {
 func NewMemoryToolCallCounts() *MemoryToolCallCounts {
 	return &MemoryToolCallCounts{
 		now: time.Now, seed: maphash.MakeSeed(), max: maxMemoryRuns,
-		runs: map[string]*list.Element{}, order: list.New(), rates: map[string]*memoryRate{},
+		runs: map[string]*list.Element{}, orgs: map[string]*list.List{}, rates: map[string]*memoryRate{},
 	}
 }
 
@@ -90,7 +96,8 @@ func (m *MemoryToolCallCounts) Rate(_ context.Context, limits []ToolCallLimit) (
 	return -1, 0, nil
 }
 
-// Reserve is ToolCallBudgetStore.Reserve.
+// Reserve is ToolCallBudgetStore.Reserve. A run is kept from its first admitted
+// call on: refusals alone take no place from the runs that are counted.
 func (m *MemoryToolCallCounts) Reserve(_ context.Context, hold string, limits []ToolCallLimit, ttl time.Duration) (index int, remaining int64, err error) {
 	if len(limits) == 0 {
 		return -1, 0, errors.New("tool limits require a run counter")
@@ -99,6 +106,10 @@ func (m *MemoryToolCallCounts) Reserve(_ context.Context, hold string, limits []
 	defer m.mu.Unlock()
 	now := m.sweep()
 	run := m.run(limits[0].Key, now)
+	fresh := run == nil
+	if fresh {
+		run = &memoryRun{key: limits[0].Key, org: orgOfKey(limits[0].Key), perTool: map[string]int64{}, holds: map[uint64]bool{}}
+	}
 	run.ends = now.Add(time.Duration(ttlSeconds(ttl)) * time.Second)
 	id := maphash.String(m.seed, hold)
 	if _, used := run.holds[id]; used {
@@ -119,6 +130,9 @@ func (m *MemoryToolCallCounts) Reserve(_ context.Context, hold string, limits []
 		if left := limit.Limit - used - 1; remaining < 0 || left < remaining {
 			remaining = left
 		}
+	}
+	if fresh {
+		m.keep(run, now)
 	}
 	run.calls++
 	for _, limit := range limits[1:] {
@@ -153,30 +167,78 @@ func (m *MemoryToolCallCounts) Finish(_ context.Context, hold string, limits []T
 	}
 	run.holds[id] = false
 	run.ends = now.Add(time.Duration(ttlSeconds(ttl)) * time.Second)
-	m.order.MoveToFront(entry)
+	m.orgs[run.org].MoveToFront(entry)
 	return nil
 }
 
-// run is the live run counted under key, a fresh one when it has none.
+// run is the live run counted under key, nil when there is none.
 func (m *MemoryToolCallCounts) run(key string, now time.Time) *memoryRun {
-	if entry := m.runs[key]; entry != nil {
-		if run := entry.Value.(*memoryRun); now.Before(run.ends) {
-			m.order.MoveToFront(entry)
-			return run
-		}
+	entry := m.runs[key]
+	if entry == nil {
+		return nil
+	}
+	run := entry.Value.(*memoryRun)
+	if !now.Before(run.ends) {
 		m.forget(entry)
+		return nil
 	}
-	for m.order.Len() >= m.max {
-		m.forget(m.order.Back())
-	}
-	run := &memoryRun{key: key, perTool: map[string]int64{}, holds: map[uint64]bool{}}
-	m.runs[key] = m.order.PushFront(run)
+	m.orgs[run.org].MoveToFront(entry)
 	return run
 }
 
+// keep stores a new run, in the place of another when all are taken.
+func (m *MemoryToolCallCounts) keep(run *memoryRun, now time.Time) {
+	for len(m.runs) >= m.max {
+		m.makeRoom(run.org, now)
+	}
+	if m.orgs[run.org] == nil {
+		m.orgs[run.org] = list.New()
+	}
+	m.runs[run.key] = m.orgs[run.org].PushFront(run)
+}
+
+// makeRoom forgets the longest idle run of the organization that keeps the most,
+// and of org itself when none keeps more. So an organization within its share
+// of the places loses none to the runs of another.
+func (m *MemoryToolCallCounts) makeRoom(org string, now time.Time) {
+	most := m.orgs[org]
+	for _, runs := range m.orgs {
+		if most == nil || runs.Len() > most.Len() {
+			most = runs
+		}
+	}
+	entry := most.Back()
+	run := entry.Value.(*memoryRun)
+	m.forget(entry)
+	if !now.Before(run.ends) {
+		return
+	}
+	m.lost++
+	if now.Sub(m.warned) >= memorySweepInterval {
+		slog.Warn("mcp tool limits: too many runs to count in memory; the longest idle run of the organization with the most runs starts its count again",
+			"org_id", run.org, "kept_runs", m.max, "forgotten_since_last_warning", m.lost)
+		m.warned, m.lost = now, 0
+	}
+}
+
 func (m *MemoryToolCallCounts) forget(entry *list.Element) {
-	delete(m.runs, entry.Value.(*memoryRun).key)
-	m.order.Remove(entry)
+	run := entry.Value.(*memoryRun)
+	delete(m.runs, run.key)
+	m.orgs[run.org].Remove(entry)
+	if m.orgs[run.org].Len() == 0 {
+		delete(m.orgs, run.org)
+	}
+}
+
+// orgOfKey is the organization in a counter key, its Redis Cluster hash tag:
+// mtb:{<org>}:<scope>:calls. Keys without one share the places of "".
+func orgOfKey(key string) string {
+	_, rest, _ := strings.Cut(key, "{")
+	org, _, found := strings.Cut(rest, "}")
+	if !found {
+		return ""
+	}
+	return org
 }
 
 // sweep removes what has expired, at most once a memorySweepInterval, and

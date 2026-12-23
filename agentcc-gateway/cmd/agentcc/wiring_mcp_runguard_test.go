@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -113,6 +114,40 @@ func TestMCPRunGuardCountsLocallyOnTheOnlyGateway(t *testing.T) {
 	}
 	if d := check("run-2", "tc_4"); d != nil {
 		t.Fatalf("first call of another run: %+v", d)
+	}
+}
+
+// Another organization's runs, however many, do not make the only gateway forget
+// that a run is paused at its limit.
+func TestMCPRunGuardKeepsAPausedRunOfAnotherOrganization(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.MCP.Enabled = true
+	cfg.MCP.RateLimit.Local = true
+	cfg.Redis.Prefix = "gw:"
+	deps := &mcp.Deps{}
+	if err := initMCPRunGuard(&wiringDeps{cfg: cfg}, deps); err != nil {
+		t.Fatal(err)
+	}
+	proto := runGuardCall(t, `{"routing":{"agents":{"envelopes":{"defaults":{"max_calls":1},"on_breach":"pause"}}}}`)
+	check := func(org, run, call string) *mcp.Denial {
+		cc := &mcp.CallContext{ToolCallID: call, Principal: proto.Principal, Agent: models.AgentContext{RunID: run},
+			OrgConfig: proto.OrgConfig, VirtualServer: proto.VirtualServer, Upstream: proto.Upstream, Tool: proto.Tool, Args: proto.Args}
+		cc.Principal.OrgID = org
+		return deps.RunGuard.Check(cc)
+	}
+	if d := check("org-small", "run", "tc_1"); d != nil {
+		t.Fatalf("first call: %+v", d)
+	}
+	if d := check("org-small", "run", "tc_2"); d == nil || d.Code != mcp.CodeRunPaused {
+		t.Fatalf("second call = %+v, want %s", d, mcp.CodeRunPaused)
+	}
+	for n := range 100_001 { // one more than the gateway keeps
+		if d := check("org-large", "run-"+strconv.Itoa(n), "tc_1"); d != nil {
+			t.Fatalf("first call of run %d of the other organization: %+v", n, d)
+		}
+	}
+	if d := check("org-small", "run", "tc_3"); d == nil || d.Code != mcp.CodeRunPaused {
+		t.Fatalf("the paused run's next call = %+v, want %s", d, mcp.CodeRunPaused)
 	}
 }
 

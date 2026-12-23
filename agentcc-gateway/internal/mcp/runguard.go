@@ -203,7 +203,7 @@ func (g *EnvelopeRunGuard) count(cc *CallContext, org, scope string, max int64, 
 	}
 	if index >= 0 {
 		if onBreach != "warn" {
-			return envelopeBreach(scope, max, onBreach)
+			return envelopeBreach(scope, max, onBreach, g.cfg.States != nil)
 		}
 		slog.Warn("mcp run guard: tool call past the run's envelope served (on_breach=warn)",
 			"request_id", cc.RequestID, "org_id", cc.Principal.OrgID, "scope", scope, "max_calls", max)
@@ -257,14 +257,19 @@ func envelopeRecovery(max int64) string {
 // own code, and nothing is held for a person to approve, so agent_run_paused
 // carries no approval link (no approve_url). All run guard refusals share the
 // type payment_required (error-402-v1). The limit is read on every call,
-// so the message names the limit, not a count of calls made.
-func envelopeBreach(scope string, max int64, onBreach string) *Denial {
+// so the message names the limit, not a count of calls made. resumable is
+// whether the gateway has the run store that a resume needs.
+func envelopeBreach(scope string, max int64, onBreach string, resumable bool) *Denial {
 	limit := "(routing.agents.envelopes.defaults.max_calls = " + strconv.FormatInt(max, 10) + "). No tool call was sent. "
 	if onBreach == "pause" {
+		recovery := envelopeRecovery(max)
+		if resumable {
+			recovery = runResumeRecovery(scope) + " " + recovery
+		}
 		return &Denial{Type: models.ErrTypePaymentRequired, Code: CodeRunPaused,
 			Message: "This run is paused: it has reached its tool-call limit " + limit +
 				"This refusal did not create an approval, and the Approvals page cannot release the run. " +
-				runResumeRecovery(scope) + " " + envelopeRecovery(max),
+				recovery,
 			Metadata: map[string]any{"limit_source": limitSourceRunEnvelope, "dimension": envelopeDimensionCalls, "limit": max}}
 	}
 	meta := map[string]any{"limit_source": limitSourceRunEnvelope, "scope": "run:" + scope,

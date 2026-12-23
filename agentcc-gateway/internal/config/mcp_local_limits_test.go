@@ -26,4 +26,8 @@ func TestMCPLocalLimits(t *testing.T) {
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "mcp.ratelimit.local") {
 		t.Fatalf("local limits on one of two gateways: %v, want an error that names mcp.ratelimit.local", err)
 	}
+	cfg.Redis.Enabled, cfg.Redis.Address = true, "redis:6379"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("two gateways that share limits over Redis: %v", err)
+	}
 }

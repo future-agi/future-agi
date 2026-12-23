@@ -1,7 +1,13 @@
 package redisstate
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -120,8 +126,8 @@ func TestMemoryToolCallCountsExpire(t *testing.T) {
 	// What has expired does not stay in memory.
 	now = now.Add(time.Hour)
 	reserve("d")
-	if len(store.runs) != 1 || store.order.Len() != 1 || len(store.rates) != 0 {
-		t.Fatalf("kept %d runs, %d in order, %d windows, want 1, 1, 0", len(store.runs), store.order.Len(), len(store.rates))
+	if len(store.runs) != 1 || len(store.orgs) != 1 || store.orgs[""].Len() != 1 || len(store.rates) != 0 {
+		t.Fatalf("kept %d runs, %d in order, %d windows, want 1, 1, 0", len(store.runs), store.orgs[""].Len(), len(store.rates))
 	}
 }
 
@@ -145,5 +151,126 @@ func TestMemoryToolCallCountsForgetTheLongestIdleRun(t *testing.T) {
 	}
 	if got := reserve("two", "b"); got != -1 {
 		t.Fatalf("the run idle for longest = %d, want a fresh one", got)
+	}
+}
+
+// The places for runs are shared fairly: the runs of one organization never make
+// the gateway forget those of another that keeps fewer.
+func TestMemoryToolCallCountsKeepEachOrganizationsShare(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	now := time.Now()
+	store := NewMemoryToolCallCounts()
+	store.now, store.max = func() time.Time { return now }, 10
+	reserve := func(org, run, hold string, limit int64) int {
+		t.Helper()
+		index, _, err := store.Reserve(context.Background(), hold, []ToolCallLimit{{Key: "mtb:{" + org + "}:" + run + ":calls", Limit: limit}}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return index
+	}
+	kept := func(org string) int {
+		if runs := store.orgs[org]; runs != nil {
+			return runs.Len()
+		}
+		return 0
+	}
+	for n := range 3 {
+		reserve("small", fmt.Sprint("run-", n), "a", 1)
+	}
+	for n := range 50 {
+		now = now.Add(time.Second)
+		if got := reserve("large", fmt.Sprint("run-", n), "a", 1); got != -1 {
+			t.Fatalf("first call of the run %d = %d", n, got)
+		}
+	}
+	for n := range 3 {
+		if got := reserve("small", fmt.Sprint("run-", n), "b", 1); got != 0 {
+			t.Fatalf("run %d of the organization with fewer runs = %d: it lost its count", n, got)
+		}
+	}
+	if kept("small") != 3 || kept("large") != 7 || len(store.runs) != 10 {
+		t.Fatalf("kept %d and %d of %d runs, want 3 and 7 of 10", kept("small"), kept("large"), len(store.runs))
+	}
+	if got := reserve("large", "run-49", "b", 1); got != 0 {
+		t.Fatalf("the run used last lost its count: %d", got)
+	}
+
+	// An organization that comes later gets its share too.
+	for n := range 50 {
+		reserve("late", fmt.Sprint("run-", n), "a", 1)
+	}
+	if kept("small") != 3 || kept("late") < 3 || kept("late") > 4 || len(store.runs) != 10 {
+		t.Fatalf("kept %d, %d and %d of %d runs, want 3 and the rest shared", kept("small"), kept("large"), kept("late"), len(store.runs))
+	}
+	if n := strings.Count(logs.String(), "too many runs"); n != 1 {
+		t.Fatalf("%d warnings in one minute, want 1:\n%s", n, logs.String())
+	}
+}
+
+// A run is kept from its first admitted call on.
+func TestMemoryToolCallCountsKeepNoRunOfRefusals(t *testing.T) {
+	store := NewMemoryToolCallCounts()
+	reserve := func(run, hold string, limit int64) int {
+		t.Helper()
+		index, _, err := store.Reserve(context.Background(), hold, []ToolCallLimit{{Key: "mtb:{org}:" + run + ":calls", Limit: limit}}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return index
+	}
+	for n := range 5 {
+		if got := reserve(fmt.Sprint("run-", n), "a", 0); got != 0 {
+			t.Fatalf("call at limit 0 = %d, want refused", got)
+		}
+	}
+	if len(store.runs) != 0 || len(store.orgs) != 0 {
+		t.Fatalf("kept %d runs of %d organizations, want none", len(store.runs), len(store.orgs))
+	}
+	// The limit raised, the refused calls were not counted.
+	if got := reserve("run-0", "b", 1); got != -1 {
+		t.Fatalf("first call under the raised limit = %d", got)
+	}
+	if got := reserve("run-0", "c", 1); got != 0 {
+		t.Fatalf("second call under limit 1 = %d, want refused", got)
+	}
+}
+
+// Many calls at once never pass the limit, in either of two organizations.
+func TestMemoryToolCallCountsAdmitTheLimitAtOnce(t *testing.T) {
+	const workers, calls, limit = 32, 50, 300
+	store := NewMemoryToolCallCounts()
+	var admitted [2]atomic.Int64
+	var wait sync.WaitGroup
+	for worker := range workers {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			org := worker % 2
+			limits := []ToolCallLimit{{Key: fmt.Sprintf("mtb:{org-%d}:run:calls", org), Limit: limit}}
+			for call := range calls {
+				hold := fmt.Sprint(worker, "-", call)
+				index, _, err := store.Reserve(context.Background(), hold, limits, time.Hour)
+				if err != nil {
+					t.Error(err)
+				}
+				if index == -1 {
+					admitted[org].Add(1)
+					if err := store.Finish(context.Background(), hold, limits, true, time.Hour); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+		}()
+	}
+	wait.Wait()
+	for org := range admitted {
+		if got := admitted[org].Load(); got != limit {
+			t.Errorf("organization %d: %d calls admitted, want %d", org, got, limit)
+		}
 	}
 }
