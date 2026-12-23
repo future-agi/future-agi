@@ -9,10 +9,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// OME-1479: Sequential unpriced BYOK calls under a tiny hard budget are all
-// admitted and count for $0, never for a guess, and each one carries
-// budget_unpriced_warning so that they do not pass in silence. New frontier
-// models must exist in modeldb.
+// OME-1479: Sequential BYOK calls to a model with no price at all, under a tiny
+// hard budget, are all admitted and count for $0, never for a guess, and each
+// one carries budget_unpriced_warning so that they do not pass in silence. New
+// frontier models must exist in modeldb.
 func TestOME1479_UnpricedBYOKCallsUnderHardBudgetAreAdmittedAtZeroAndMarked(t *testing.T) {
 	store := testTenantStore("org-unpriced", &tenant.BudgetsConfig{
 		Enabled:       true,

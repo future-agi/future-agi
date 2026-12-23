@@ -411,3 +411,34 @@ func TestAStatedCostIsBookedAndNotHeld(t *testing.T) {
 		t.Errorf("recorded $%s and then admitted %d calls, want $0.600000 and 0", stated.Metadata["cost"], got)
 	}
 }
+
+// The price list has a price for an image this model makes, so a call for text
+// has a token price before it is sent and none after it. A budget counts it at
+// the estimate, and closes.
+func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	getDB := func() *modeldb.ModelDB { return db }
+	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
+	p := burstPlugin(0.02, false) // less than two calls of 1,000 output tokens at $12 a million
+	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096))
+	call := func() *models.RequestContext {
+		return estimateRC("gemini-3.1-pro-preview", "vertex_ai", models.BillingModeBYOK, "chat")
+	}
+	served := 0
+	for range 10 {
+		rc := call()
+		if burst(t, p, 1, func() *models.RequestContext { return rc }) == 0 {
+			break
+		}
+		served++
+		rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 100, CompletionTokens: 50}}
+		cost.ProcessResponse(context.Background(), rc)
+		p.ProcessResponse(context.Background(), rc)
+		if rc.Metadata["cost"] != "" || rc.Metadata["cost_source"] != string(models.CostSourceUnpriced) {
+			t.Fatalf("recorded with cost %q, source %q; this test needs a call recorded with none", rc.Metadata["cost"], rc.Metadata["cost_source"])
+		}
+	}
+	if served != 2 {
+		t.Errorf("served %d of 10 calls one after another, want 2", served)
+	}
+}

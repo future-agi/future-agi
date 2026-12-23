@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -91,6 +92,14 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 	if source == models.CostSourceUnpriced && !p.isStatedFree(ahead, a, nil) {
 		return Admission{}, false
 	}
+	// A model for chat can be listed with a price for an image it makes. No
+	// estimate is made from such a card, so a call for text is held at the rest
+	// of it. An image model is not: its tokens are a small part of its cost.
+	if text := card; perToken && card.Image > 0 && p.listedForChat(ahead, a) {
+		if text.Image = 0; text.Billable() {
+			card = text
+		}
+	}
 	if free := card; !card.Billable() {
 		free.ExplicitFree = true
 		if free.Billable() {
@@ -106,6 +115,20 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 		}
 	}
 	return priced, false
+}
+
+// listedForChat reports whether the price list has a's model as one for chat.
+func (p *Plugin) listedForChat(rc *models.RequestContext, a *models.Attempt) bool {
+	db := p.modelDB()
+	if db == nil {
+		return false
+	}
+	for _, model := range catalogueNames(rc, a) {
+		if info, ok := db.Get(model); ok {
+			return info.Mode == modeldb.ModeChat
+		}
+	}
+	return false
 }
 
 // admissionUnits is AdmissionPrice for an endpoint charged by its own unit

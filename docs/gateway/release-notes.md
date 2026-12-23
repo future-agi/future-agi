@@ -376,6 +376,13 @@ a start or at a new budget period.
   OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
   with none, the call adds $0 and is marked `unpriced`. Before, it was charged
   up to the whole limit. A price of 0 is a price.
+- When a call had a price before it was sent and its answer is recorded with no
+  cost, the budget counts the estimate of the attempt that answered, and the
+  call is marked `unpriced`. An example is a text call to
+  `gemini-3.1-pro-preview` on Vertex. Before, it was charged what it held. The
+  default hold is never charged.
+- A chat model that is listed with a price for an image it makes, such as that
+  one, holds the price of its tokens.
 - Before a fallback or failover target is called, the hold is raised to what
   that call can cost. With no room for it the target is skipped, with the
   reason `skipped_budget` in the request log, and the caller gets the error of
@@ -406,14 +413,19 @@ one. Other replicas count a live speech session for its first 40 seconds only.
 A Responses call with `background: true` on the organization's own provider
 key is recorded without a cost, so a budget does not count it.
 
+An estimate that is counted because the answer has no cost includes the
+request's output limit up to 4,096 tokens, so a short answer is counted too
+high, and a longer one too low. In strict mode it includes the full limit.
+
 When a provider other than OpenRouter, Perplexity or xAI states the cost of a
 model that has no price here, the call holds nothing, so calls at the same time
 can pass the limit by their cost. An organization that wants a hold sets its
 own price for the model.
 
 Proof: `internal/plugins/budget` `TestHoldAttempt*`, `TestThreeReplicas*`,
-`TestUnpricedCallHoldsAndBooksNothing`; `internal/plugins/cost`
-`TestAdmissionPrice*`; `cmd/agentcc` `TestABurstStopsAtTheLimit`,
+`TestUnpricedCallHoldsAndBooksNothing`, `TestUnpricedAnswer*`;
+`internal/plugins/cost` `TestAdmissionPrice*`; `cmd/agentcc`
+`TestABurstStopsAtTheLimit`, `TestAListedModelRecordedWithNoCostClosesTheBudget`,
 `TestParallelCallsWithAHighOutputLimitAreAdmitted`,
 `TestStrictAdmissionCountsTheWholeOutputLimit`,
 `TestCallsWithNoPriceLeaveRoomForPaidOnes`; `internal/server`

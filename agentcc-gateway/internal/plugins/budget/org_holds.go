@@ -112,6 +112,7 @@ type orgBudgetReservation struct {
 	amount   int64  // the most any attempt of the call was held for
 	provider string // the attempt it was last held for
 	model    string
+	estimate CallEstimate // of that attempt alone
 }
 
 func (r *orgBudgetReservation) Release() {
@@ -139,6 +140,23 @@ func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 			res.Release()
 		}
 	}
+}
+
+// unpricedSpend is what a call whose answer has no price is booked at: the
+// estimate of the attempt that answered, which is the last one held, as
+// attempts run one after another. It is unpricedCost for a call with no
+// estimate (a default hold is a guess), with no blocking level, or whose answer
+// has no token usage, as after a failure.
+func (p *Plugin) unpricedSpend(rc *models.RequestContext) float64 {
+	if v, ok := p.orgHolds.Load(rc); ok && chatAccountingUsage(rc) != nil {
+		res := v.(*orgBudgetReservation)
+		res.mu.Lock()
+		defer res.mu.Unlock()
+		if res.estimate.State == Estimated {
+			return res.estimate.USD
+		}
+	}
+	return unpricedCost(rc.Provider)
 }
 
 // roll starts the counter's current period when a new one has begun. What is
@@ -254,7 +272,7 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 	}
 	amount := p.holdAmount(rc.Provider, e)
 	res := &orgBudgetReservation{admit: admit, expires: time.Now().Add(p.orgHoldTTL(ctx)),
-		holds: holds, amount: amount, provider: rc.Provider, model: e.Model}
+		holds: holds, amount: amount, provider: rc.Provider, model: e.Model, estimate: e}
 	res.durable, _ = p.redisBudget.(budgetpkg.GlobalBudgetHoldBackend)
 	for _, h := range holds {
 		if amount <= 0 || (h.limit <= 0 && h.modelLimit() <= 0) {
@@ -366,7 +384,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		moved = append(moved, held{h, h.amount, h.model})
 		h.place(amount, booked)
 	}
-	res.amount, res.provider, res.model = amount, provider, model
+	res.amount, res.provider, res.model, res.estimate = amount, provider, model, e
 	return nil
 }
 

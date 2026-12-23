@@ -104,10 +104,10 @@ func requireEstimate(rc *models.RequestContext, e CallEstimate) *models.APIError
 }
 
 // unpricedCost is what a call with no price counts for against a budget, held
-// before it is sent and booked after it: nothing, so it always passes a level
-// that is not spent yet. It is never a guess: the model may be free to the
-// org. provider served the call (a fallback may have changed it); no provider
-// is treated differently.
+// before it is sent and booked after it (unpricedSpend): nothing, so it always
+// passes a level that is not spent yet. It is never a guess: the model may be
+// free to the org. provider served the call (a fallback may have changed it);
+// no provider is treated differently.
 func unpricedCost(_ string) float64 { return 0 }
 
 // worstCaseMessage is the detail of a refusal on the estimate: the call's

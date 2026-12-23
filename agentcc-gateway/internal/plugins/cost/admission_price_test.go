@@ -377,6 +377,9 @@ func eachListedCall(t *testing.T, p *Plugin, in, out int) {
 					held = max(held, usd)
 				}
 			}
+			if price.Basis == PerToken && !price.Card.Billable() {
+				t.Errorf("%s at %s: no estimate can be made from the card %+v", sent[1], sent[0], price.Card)
+			}
 			p.ProcessResponse(context.Background(), rc)
 
 			recorded, _ := strconv.ParseFloat(rc.Metadata["cost"], 64) // none for a free call
@@ -422,5 +425,19 @@ func TestAnOrgsOwnPriceComesBeforeAStatedCost(t *testing.T) {
 		if rc.Metadata["cost"] != "0.012000" || held != rc.Metadata["cost"] {
 			t.Errorf("%s: held $%s, recorded $%s, want $0.012000 for both", provider, held, rc.Metadata["cost"])
 		}
+	}
+}
+
+// The token price of an image model says little of what a call costs, so no
+// estimate is made from it.
+func TestAnImageModelOverChatHasNoEstimate(t *testing.T) {
+	const model = "gemini-2.5-flash-image"
+	db := modeldb.New(modeldb.BundledModels, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	rc := newRC(model, 100, 50)
+	rc.Provider, rc.EndpointType = "vertex_ai", "chat"
+	price := p.AdmissionPrice(rc, models.AttemptPrimary, "vertex_ai", model)
+	if price.Basis != PerToken || price.Card.Image <= 0 || price.Card.Billable() {
+		t.Errorf("admission price = %+v, want a card with its image price", price)
 	}
 }

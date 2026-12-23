@@ -863,7 +863,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 	cost, priced := p.calculateCost(rc)
 	if !priced {
-		cost = unpricedCost(rc.Provider)
+		cost = p.unpricedSpend(rc)
 		p.warnUnpriced(rc)
 	}
 
@@ -1229,12 +1229,12 @@ func (p *Plugin) UnpricedAlertCount() int64 {
 	return p.unpricedAlertCount.Load()
 }
 
-// warnUnpriced marks a call that no budget counts because it has no price, and
-// logs once per model how to price it, when a budget applies: the gateway's
-// own or the org's. Budgets price from their own table, not the model
-// database the cost plugin reads, so the hint names both keys: setting only
-// one leaves the other gap open. A call that is not chat is marked only: the
-// cost plugin logs its missing price.
+// warnUnpriced marks a call that has no price, which a budget counts at
+// unpricedSpend, and logs once per model how to price it, when a budget
+// applies: the gateway's own or the org's. Budgets price from their own table,
+// not the model database the cost plugin reads, so the hint names both keys:
+// setting only one leaves the other gap open. A call that is not chat is marked
+// only: the cost plugin logs its missing price.
 func (p *Plugin) warnUnpriced(rc *models.RequestContext) {
 	if !p.enabled && !p.orgBudgetsOn(rc) {
 		return
@@ -1254,7 +1254,7 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext) {
 	if !p.unpricedWarned.first(model) {
 		return
 	}
-	slog.Warn("budget: no pricing for model; its requests are not counted against any budget",
+	slog.Warn("budget: no pricing for model; a budget counts its requests at the estimate made before each, or at $0 without one",
 		"alert", "budget_cost_source_unpriced",
 		"cost_source", string(models.CostSourceUnpriced),
 		"model", model,
