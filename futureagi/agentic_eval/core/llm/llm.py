@@ -486,63 +486,8 @@ class LLM:
             platform_key_conflicts[0] if platform_key_conflicts else None
         )
 
-        # Initialize gateway clients before provider SDKs so gateway-routed
-        # calls do not require direct provider credentials (e.g. Vertex ADC).
-        self._gateway_client = None
-        try:
-            from ee.usage.services.gateway_llm_client import get_gateway_client
-
-            self._gateway_client = get_gateway_client()
-        except ImportError:
-            if self._requires_managed_transport():
-                raise
-        except Exception:
-            if self._requires_managed_transport():
-                raise
-
-        self._async_gateway_client = None
-        try:
-            from ee.usage.services.gateway_llm_client import get_async_gateway_client
-
-            self._async_gateway_client = get_async_gateway_client()
-        except ImportError:
-            if self._requires_managed_transport():
-                raise
-        except Exception:
-            if self._requires_managed_transport():
-                raise
-
-        skip_direct_sdk_init = (
-            self._gateway_client is not None or self._async_gateway_client is not None
-        ) and not self.api_key
-
         # Initialize provider-specific client
-        if self.provider == "vllm":
-            vllm_config = self.provider_api_keys.get("vllm", {})
-            if isinstance(vllm_config, dict):
-                self.server_url = vllm_config.get("server_url", "")
-                self.vllm_model = vllm_config.get("model_name", "")
-        elif self.provider == "protect":
-            protect_config = self.provider_api_keys.get("protect", {})
-            if isinstance(protect_config, dict):
-                self.protect_api_key = str(protect_config.get("api_key") or "")
-                self.protect_urls = {
-                    k: v for k, v in protect_config.items() if k != "api_key"
-                }
-            else:
-                self.protect_api_key = ""
-                self.protect_urls = {}
-        elif self.provider == "protect_flash":
-            protect_flash_config = self.provider_api_keys.get("protect_flash", {})
-            if isinstance(protect_flash_config, dict):
-                self.server_url = protect_flash_config.get("server_url", "")
-                self.vllm_model = protect_flash_config.get("model_name", "")
-        elif skip_direct_sdk_init:
-            self.llm_client = None  # type: ignore[assignment]
-            self.llm_client_async = None  # type: ignore[assignment]
-            if self.provider == "aws_bedrock":
-                self.client = None  # type: ignore[assignment]
-        elif self.provider == "openai":
+        if self.provider == "openai":
             if isinstance(api_key, dict):
                 # Custom OpenAI-compatible credentials (saved as {"key", "api_base"}
                 # or {"api_key", "api_base"/"base_url"}) must always use the
@@ -629,6 +574,26 @@ class LLM:
                     base_url="https://api.x.ai/v1",
                     api_key=xai_key,
                 )
+        elif self.provider == "vllm":
+            vllm_config = self.provider_api_keys.get("vllm", {})
+            if isinstance(vllm_config, dict):
+                self.server_url = vllm_config.get("server_url", "")
+                self.vllm_model = vllm_config.get("model_name", "")
+        elif self.provider == "protect":
+            protect_config = self.provider_api_keys.get("protect", {})
+            if isinstance(protect_config, dict):
+                self.protect_api_key = str(protect_config.get("api_key") or "")
+                self.protect_urls = {
+                    k: v for k, v in protect_config.items() if k != "api_key"
+                }
+            else:
+                self.protect_api_key = ""
+                self.protect_urls = {}
+        elif self.provider == "protect_flash":
+            protect_flash_config = self.provider_api_keys.get("protect_flash", {})
+            if isinstance(protect_flash_config, dict):
+                self.server_url = protect_flash_config.get("server_url", "")
+                self.vllm_model = protect_flash_config.get("model_name", "")
         elif self.provider == "aws_bedrock_anthropic":
             aws_creds = self.provider_api_keys.get("aws_bedrock_anthropic", {})
             if isinstance(aws_creds, dict):
@@ -664,6 +629,32 @@ class LLM:
             self.llm_client_async = genai.Client(
                 http_options=HttpOptions(api_version="v1")
             )  # type: ignore
+
+        # Initialize gateway client for internal LLM routing (all providers)
+        self._gateway_client = None
+        try:
+            from ee.usage.services.gateway_llm_client import get_gateway_client
+
+            self._gateway_client = get_gateway_client()
+        except ImportError:
+            if self._requires_managed_transport():
+                raise
+        except Exception:
+            if self._requires_managed_transport():
+                raise
+
+        # Initialize async gateway client for non-blocking LLM routing
+        self._async_gateway_client = None
+        try:
+            from ee.usage.services.gateway_llm_client import get_async_gateway_client
+
+            self._async_gateway_client = get_async_gateway_client()
+        except ImportError:
+            if self._requires_managed_transport():
+                raise
+        except Exception:
+            if self._requires_managed_transport():
+                raise
 
     def _given_key_arguments(self) -> dict[str, Any]:
         """Return LiteLLM credential kwargs when an explicit BYOK ``api_key`` was passed."""

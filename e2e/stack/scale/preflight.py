@@ -65,6 +65,16 @@ APPROVED_NONEMPTY_ENV_VARS: frozenset[str] = frozenset(
     }
 )
 
+# Exact harmless placeholders needed so third-party SDK constructors do not fail
+# before gateway-routed calls run. Any other non-empty value is rejected.
+APPROVED_PLACEHOLDER_ENV_VARS: Mapping[str, str] = {
+    "OPENAI_API_KEY": "scale-mock",
+    "ANTHROPIC_API_KEY": "scale-mock",
+    "GOOGLE_API_KEY": "scale-mock",
+    "GOOGLE_CLOUD_PROJECT": "scale-mock",
+    "GOOGLE_APPLICATION_CREDENTIALS": "/dev/null",
+}
+
 
 @dataclass(frozen=True)
 class PreflightResult:
@@ -84,6 +94,7 @@ def audit_environ(
     env: Mapping[str, str],
     *,
     allowlist: frozenset[str] = APPROVED_NONEMPTY_ENV_VARS,
+    placeholder_values: Mapping[str, str] = APPROVED_PLACEHOLDER_ENV_VARS,
 ) -> list[str]:
     """Return sorted violation tags (variable names only; never values)."""
     violations: list[str] = []
@@ -92,6 +103,15 @@ def audit_environ(
         if not value:
             continue
         if not SENSITIVE_NAME_RE.search(name):
+            continue
+        expected_placeholder = placeholder_values.get(name)
+        if expected_placeholder is not None:
+            if value == expected_placeholder:
+                continue
+            if REAL_CREDENTIAL_VALUE_RE.search(value):
+                violations.append(f"real_credential_shape:{name}")
+            else:
+                violations.append(f"unapproved_env:{name}")
             continue
         if name not in allowlist:
             violations.append(f"unapproved_env:{name}")

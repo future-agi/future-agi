@@ -71,6 +71,18 @@ def test_nonempty_unapproved_env_fails_without_leaking_value(var_name: str) -> N
     assert sentinel_value not in " ".join(violations)
 
 
+def test_exact_scale_mock_placeholders_are_allowed() -> None:
+    env = dict(preflight.APPROVED_PLACEHOLDER_ENV_VARS)
+    assert preflight.audit_environ(env) == []
+
+
+def test_real_credential_shape_inside_placeholder_var_fails() -> None:
+    synthetic_openai_shape = "sk-proj-" + ("A" * 28)
+    violations = preflight.audit_environ({"OPENAI_API_KEY": synthetic_openai_shape})
+    assert violations == ["real_credential_shape:OPENAI_API_KEY"]
+    assert synthetic_openai_shape not in " ".join(violations)
+
+
 def test_real_credential_shape_inside_allowlisted_var_fails() -> None:
     synthetic_openai_shape = "sk-proj-" + ("A" * 28)
     violations = preflight.audit_environ(

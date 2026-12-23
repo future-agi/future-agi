@@ -130,7 +130,11 @@ def test_six_per_queue_workers_replace_monolithic_and_reading_workers() -> None:
         assert env["TEMPORAL_TASK_QUEUE"] == queue
         assert env["PGBOUNCER_HOST"] == "pgbouncer"
         assert env["AGENTCC_INTERNAL_URL"] == "http://agentcc-gateway:8080"
-        assert env["GOOGLE_APPLICATION_CREDENTIALS"] == ""
+        assert env["GOOGLE_APPLICATION_CREDENTIALS"] == "/dev/null"
+        assert env["GOOGLE_CLOUD_PROJECT"] == "scale-mock"
+        assert env["GOOGLE_API_KEY"] == "scale-mock"
+        assert env["OPENAI_API_KEY"] == "scale-mock"
+        assert env["ANTHROPIC_API_KEY"] == "scale-mock"
         assert env["AWS_REGION"] == ""
         assert "24" in str(env["TEMPORAL_MAX_CONCURRENT_ACTIVITIES"])
 
@@ -224,12 +228,25 @@ def test_scale_env_contract_and_zero_external_keys() -> None:
     assert env["AGENTCC_INTERNAL_URL"] == "http://agentcc-gateway:8080"
     assert env["ERROR_FEED_OMEGA_DELAY_SECONDS"] == "0"
     assert env["ERROR_FEED_GROUPING_BUDGET_ENFORCED"] == "false"
-    for blank_key in (
+    services = _load_compose_scale()["services"]
+    gw_env = services["agentcc-gateway"]["environment"]
+    for blank_gw_key in (
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
-        "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
         "GOOGLE_APPLICATION_CREDENTIALS",
+        "FI_API_KEY",
+    ):
+        assert gw_env[blank_gw_key] == "", (
+            f"agentcc-gateway {blank_gw_key} must stay blank"
+        )
+
+    for placeholder_key, expected in preflight.APPROVED_PLACEHOLDER_ENV_VARS.items():
+        assert env.get(placeholder_key) == expected, (
+            f"{placeholder_key} must equal exact harmless placeholder {expected!r}"
+        )
+    for blank_key in (
+        "GEMINI_API_KEY",
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",
         "E2B_API_KEY",
