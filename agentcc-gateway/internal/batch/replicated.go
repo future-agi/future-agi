@@ -162,9 +162,10 @@ func newSharedProcessor(handler BatchHandler, store ReplicatedStore, leaseTTL, h
 
 // Drain stops shared execution and waits for in-flight items to store their
 // results and for their leases to be handed back, up to the context deadline.
-// It does not affect a replica-local processor.
+// With a DiskStore it waits for the running batches to be stored as ended. It
+// does not affect a processor that has only memory.
 func (p *Processor) Drain(ctx context.Context) error {
-	if p.replicated == nil {
+	if p.drained == nil {
 		return nil
 	}
 	p.Stop()
@@ -1200,10 +1201,20 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		b.Results[i] = &Result{Index: i, Status: "pending"}
 	}
 
+	if p.disk != nil {
+		p.keyedMu.Lock()
+		defer p.keyedMu.Unlock()
+	}
 	if key != "" {
 		if _, expired := p.expiredKeys.Load(id); expired {
 			cancel()
 			return nil, ErrIdempotencyKeyExpired
+		}
+	}
+	if p.disk != nil {
+		if prev, err := p.storedOrAdmitted(b); prev != nil || err != nil {
+			cancel()
+			return prev, err
 		}
 	}
 
@@ -1233,8 +1244,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		}
 	}
 
-	go p.processBatch(ctx, b, requests)
-
+	p.launch(ctx, b, requests, p.clock.Now())
 	return b, nil
 }
 

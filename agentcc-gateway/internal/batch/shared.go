@@ -113,7 +113,10 @@ func WithOwnerLease(lease, renew time.Duration) Option {
 }
 
 // Shared reports whether the processor keeps its batches in a shared store.
-func (p *Processor) Shared() bool { return p != nil && (p.shared != nil || p.replicated != nil) }
+// A DiskStore is not one: only this gateway reads it.
+func (p *Processor) Shared() bool {
+	return p != nil && (p.replicated != nil || (p.shared != nil && p.disk == nil))
+}
 
 func randomOwner() string {
 	b := make([]byte, 6)
@@ -153,6 +156,7 @@ type sharedRecord struct {
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Counts      Counts     `json:"counts"`
 	Owner       string     `json:"owner"`
+	RequestHash string     `json:"request_hash,omitempty"`
 }
 
 // decodeRecord reads a stored record; one without an id or with a negative
@@ -182,7 +186,7 @@ func (rec *sharedRecord) observed(leaseHeld bool) (status, code string) {
 // write is b's record for the shared store, as Status and as Lost.
 func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
 	b.mu.Lock()
-	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner}
+	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner, RequestHash: b.requestHash}
 	b.mu.Unlock()
 	ends := time.Now().Add(ttl).UTC()
 	if rec.Status != "processing" && rec.ExpiresAt == nil {
@@ -219,9 +223,10 @@ func (b *Batch) encodeResults() (map[int][]byte, error) {
 }
 
 // settled reports that every replica reads b's status as this replica holds
-// it: b is processing, or its status is the one last stored. b.mu is held.
+// it: b is processing, or its status is the one last stored, or no store has
+// it. b.mu is held.
 func (b *Batch) settled() bool {
-	return b.Status == "processing" || b.Status == b.storedStatus
+	return b.unstored || b.Status == "processing" || b.Status == b.storedStatus
 }
 
 // settledView is a copy of b, taken in the same locked read that finds b
@@ -275,7 +280,7 @@ func sharedView(stored StoredBatch, orgID string) (*Batch, error) {
 	if rec.OrgID != orgID {
 		return nil, ErrNotFound
 	}
-	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), cancel: func() {}}
+	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), requestHash: rec.RequestHash, cancel: func() {}}
 	b.Status, b.ErrorCode = rec.observed(stored.LeaseHeld)
 	for i := range b.Results {
 		b.Results[i] = &Result{Index: i, Status: "pending"}
@@ -660,7 +665,7 @@ func (p *Processor) publish(b *Batch, results map[int][]byte, final bool) error 
 
 // publishProgress writes b's record after a change, with result when an
 // item ran. A write that fails is logged: the final write carries
-// everything.
+// everything. For a DiskStore without room, settle logs it once.
 func (p *Processor) publishProgress(b *Batch, result *Result) {
 	if b.finished == nil {
 		return
@@ -674,19 +679,9 @@ func (p *Processor) publishProgress(b *Batch, result *Result) {
 		}
 		results = map[int][]byte{result.Index: raw}
 	}
-	if err := p.publish(b, results, false); err != nil {
+	if err := p.publish(b, results, false); err != nil && p.disk == nil {
 		slog.Warn("batch progress not stored", "batch_id", b.ID, "error", err)
 	}
-}
-
-// storeFinal writes b's final record and ends this replica's lease on it;
-// false when the store did not take it.
-func (p *Processor) storeFinal(b *Batch) bool {
-	if err := p.publish(b, nil, true); err != nil {
-		slog.Warn("batch final state not stored", "batch_id", b.ID, "error", err)
-		return false
-	}
-	return true
 }
 
 // ownBatch holds this replica's lease on b while b runs, from leased (when
@@ -705,15 +700,20 @@ func (p *Processor) ownBatch(b *Batch, leased time.Time) {
 		select {
 		case <-p.stopCh:
 			p.stop(b, "failed", OwnerLost)
-			p.storeFinal(b)
+			if p.disk != nil {
+				// Nobody else runs b or waits for it: it takes the results of
+				// the items that were running with it.
+				<-b.finished
+			}
+			p.settle(b)
 			return
 		case <-finished:
 			finished = nil
-			if p.storeFinal(b) {
+			if p.settle(b) {
 				return
 			}
 		case <-ticks:
-			if finished == nil && p.storeFinal(b) {
+			if finished == nil && p.settle(b) {
 				return
 			}
 			if p.clock.Now().Sub(renewed) >= p.lease-2*p.renewEvery {

@@ -219,8 +219,9 @@ func (s *Server) SetEnvelopeNonceStore(store auth.NonceStore) {
 // checked against the key store's delegations. A cluster node with Redis
 // keeps its batches there, under the gateway's key prefix, so the replica
 // that took a batch runs it and any replica gets, lists and cancels it; the
-// batch's owner is this node's cluster id.
-func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Processor {
+// batch's owner is this node's cluster id. extra comes after the options of
+// this function.
+func (s *Server) newBatchProcessor(redisClient *redisstate.Client, extra ...batch.Option) *batch.Processor {
 	opts := []batch.Option{
 		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
 		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
@@ -252,7 +253,7 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
 		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v2:"), opts...)
 	}
-	return batch.NewProcessor(handler, opts...)
+	return batch.NewProcessor(handler, append(opts, extra...)...)
 }
 
 // PriceTableName is the name the price table keys a provider's models under,
@@ -1904,8 +1905,9 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"include_bodies":  cfg.Logging.RequestLogging.IncludeBodies,
 			"content_mode":    contentMode,
 		},
-		// Batches live in this node's memory, or, on a cluster node with
-		// Redis, in Redis, where every replica reads them. A submission's own
+		// Batches live in this node's memory, or in its state folder, or, on
+		// a cluster node with Redis, in Redis, where every replica reads
+		// them. A submission's own
 		// max_concurrency wins; 10 is what an unset one gets
 		// (batch.Processor), and 10 MiB is the submit body cap
 		// (submitBatchHandler).
@@ -1913,7 +1915,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"storage":                 s.batchStorage(),
 			"default_max_concurrency": 10,
 			"max_body_bytes":          10485760,
-			"result_retention_s":      int(cfg.Batches.Retention(s.batchProcessor.Shared()).Seconds()),
+			"result_retention_s":      int(cfg.Batches.Retention(s.batchStorage() != "memory").Seconds()),
 		},
 		// The node's defaults for an organization's guardrail checks: without
 		// guardrails.enabled no org check runs; fail_open is the node's
@@ -1981,12 +1983,16 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // batchStorage is where this node keeps its batches: "redis" with a shared
-// batch store, else "memory".
+// batch store, "disk" with a state folder, else "memory".
 func (s *Server) batchStorage() string {
-	if s.batchProcessor.Shared() {
+	switch {
+	case s.batchProcessor.Shared():
 		return "redis"
+	case s.batchProcessor.OnDisk():
+		return "disk"
+	default:
+		return "memory"
 	}
-	return "memory"
 }
 
 func (s *Server) catalogueSourceHandler(w http.ResponseWriter, r *http.Request) {

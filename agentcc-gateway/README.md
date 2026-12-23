@@ -360,7 +360,7 @@ Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.requi
 
 ### State without Redis
 
-A gateway without Redis keeps uploaded files, stored responses and the request logs it could not deliver yet in a folder on disk, so that a restart, also after a crash or a kill, does not lose them:
+A gateway without Redis keeps uploaded files, stored responses, batches and the request logs it could not deliver yet in a folder on disk, so that a restart, also after a crash or a kill, does not lose them:
 
 ```yaml
 state_dir:
@@ -372,6 +372,7 @@ state_dir:
 - Files may take half of `max_mb`, and one organization's files a quarter. An upload past that answers `file_storage_full` (413 for the organization, 507 for the gateway) until files are deleted. Files do not expire.
 - Responses may take a fifth. They expire 24 hours after they were made. A response that does not fit is kept in memory only, and the log says so.
 - A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
+- Batches may take a tenth. A finished one stays until its `expires_at`, 24 hours by default (`batches.result_retention`), and a retry with its idempotency key still gets it. A batch that ran when the gateway stopped is `failed` with the code `owner_lost` afterwards and has the results of the items that had finished; the gateway does not run the others, so submit those again, under a new idempotency key. A batch that does not fit is kept in memory only, for an hour, and the log says so.
 - Request logs may take a fifth. The gateway sends them to the control plane every few seconds; until then, and while the control plane does not answer, a copy without the request and answer text waits in the folder. After a restart the gateway counts them against budgets and sends them. A log that was sent just before a kill can be sent once more: the control plane keeps one for each request. When there is no more room, the oldest go; their spend still counts against budgets until the period ends.
 - One gateway uses a folder: a second one that names it runs without it. Several replicas need Redis, and with Redis the folder is not used.
 - Only the gateway's user can read the folder. It holds uploads and answers as they are, so protect its backups.
@@ -535,7 +536,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Batches</b></td>
 <td><code>POST /-/batches</code> (Future AGI app) · <code>GET</code> · cancel · list (Future AGI app or admin token)</td>
-<td>Async chat-completion batches, each item run as the organization the Future AGI app submitted it for; held in memory, or in Redis on a cluster; not the OpenAI Batch API. A finished batch can be read until its <code>expires_at</code>: 24 hours in Redis, 1 hour in memory, or what <code>batches.result_retention</code> says (<code>AGENTCC_BATCH_RESULT_RETENTION</code>, 1m to 720h)</td>
+<td>Async chat-completion batches, each item run as the organization the Future AGI app submitted it for; held in the state folder, or in Redis on a cluster, or else in memory; not the OpenAI Batch API. A finished batch can be read until its <code>expires_at</code>: 24 hours in Redis or the state folder, 1 hour in memory, or what <code>batches.result_retention</code> says (<code>AGENTCC_BATCH_RESULT_RETENTION</code>, 1m to 720h)</td>
 </tr>
 <tr>
 <td><b>Files</b></td>

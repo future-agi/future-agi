@@ -95,8 +95,8 @@ func (r *Root) Dir(name string, percent int64) (*Dir, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read the state folder %s: %w", name, err)
 		}
-		d.sizes[record] = onDisk(info.Size())
-		d.used += onDisk(info.Size())
+		d.sizes[record] = SizeOnDisk(info.Size())
+		d.used += SizeOnDisk(info.Size())
 	}
 	return d, nil
 }
@@ -138,7 +138,7 @@ func (d *Dir) Size(name string) int64 {
 // be one line, as json.Marshal writes it. When Put returns nil, the record is
 // on the disk and survives a kill and a power cut.
 func (d *Dir) Put(name string, header, body []byte) error {
-	size := onDisk(int64(len(header) + 1 + len(body)))
+	size := SizeOnDisk(int64(len(header) + 1 + len(body)))
 	d.mu.Lock()
 	if d.used-d.sizes[name]+size > d.maxBytes {
 		d.mu.Unlock()
@@ -263,6 +263,7 @@ func (d *Dir) file(name string) string {
 	return filepath.Join(d.path, name+recordSuffix)
 }
 
-func onDisk(size int64) int64 {
+// SizeOnDisk is the space that a file of size bytes takes.
+func SizeOnDisk(size int64) int64 {
 	return (size + blockBytes - 1) / blockBytes * blockBytes
 }

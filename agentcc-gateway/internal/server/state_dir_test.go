@@ -73,6 +73,52 @@ func TestStateDirKeepsFilesAndResponsesOverARestart(t *testing.T) {
 	}
 }
 
+func TestStateDirKeepsBatchesOverARestart(t *testing.T) {
+	up := startHookUpstream(t, 0)
+	path := t.TempDir()
+	batches := func(srv *Server, want string) string {
+		t.Helper()
+		w := doReplicaHTTP(srv, http.MethodGet, want, replicaOwnerToken, nil, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", want, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+
+	before, stop := newStateDirServer(t, up.URL, path, 1<<20)
+	code, id := callerIdemSubmit(t, before, replicaOwnerToken, callerIdemBody, "retry-1")
+	if code != http.StatusAccepted {
+		t.Fatalf("submit = %d", code)
+	}
+	callerIdemAwait(t, before, replicaOwnerToken, id, func(s string) bool { return s == "completed" })
+	want := batches(before, "/v1/batches/"+id)
+	stop()
+	calls := up.calls.Load()
+
+	after, _ := newStateDirServer(t, up.URL, path, 1<<20)
+	if got := batches(after, "/v1/batches/"+id); got != want {
+		t.Errorf("after the restart:\n%s\nbefore:\n%s", got, want)
+	}
+	if got := batches(after, "/v1/batches"); !strings.Contains(got, id) {
+		t.Errorf("the listing after the restart: %s", got)
+	}
+	if w := doReplicaHTTP(after, http.MethodGet, "/v1/batches/"+id, replicaForeignToken, nil, nil); w.Code != http.StatusNotFound {
+		t.Errorf("another organization: %d %s", w.Code, w.Body)
+	}
+	if code, again := callerIdemSubmit(t, after, replicaOwnerToken, callerIdemBody, "retry-1"); code != http.StatusAccepted || again != id {
+		t.Errorf("a retry under the same key: %d %s, want the batch %s", code, again, id)
+	}
+	config := doReplicaHTTP(after, http.MethodGet, "/-/config", replicaAdminToken, nil, nil).Body.String()
+	for _, want := range []string{`"storage":"disk"`, `"result_retention_s":86400`} {
+		if !strings.Contains(config, want) {
+			t.Errorf("/-/config does not say %s", want)
+		}
+	}
+	if got := up.calls.Load(); got != calls {
+		t.Errorf("the model was called %d more times after the restart", got-calls)
+	}
+}
+
 func TestStateDirFullAnswers(t *testing.T) {
 	const block = 4 << 10
 	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", t.TempDir(), 16*block)

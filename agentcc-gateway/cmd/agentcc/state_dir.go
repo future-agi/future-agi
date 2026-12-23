@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	stateInMemoryWarning = "Uploaded files and stored responses are kept in memory: they are lost when the gateway restarts. " +
+	stateInMemoryWarning = "Uploaded files, stored responses and batches are kept in memory: they are lost when the gateway restarts. " +
 		"Set " + config.EnvStateDir + " to a folder that outlives the gateway, or AGENTCC_REDIS_ADDRESS, to keep them."
 	stateDirUnusable = "the state folder cannot be used"
 )
@@ -32,6 +32,6 @@ func openStateDir(cfg *config.Config, redisClient *redisstate.Client) *statedir.
 		slog.Warn(stateInMemoryWarning)
 		return nil
 	}
-	slog.Info("uploaded files, stored responses and undelivered request logs are kept in the state folder", "path", cfg.StateDir.Path, "max_bytes", cfg.StateDir.MaxBytes())
+	slog.Info("uploaded files, stored responses, batches and undelivered request logs are kept in the state folder", "path", cfg.StateDir.Path, "max_bytes", cfg.StateDir.MaxBytes())
 	return root
 }

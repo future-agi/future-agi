@@ -46,6 +46,10 @@ type Processor struct {
 	lease      time.Duration
 	renewEvery time.Duration
 	clock      ownerClock
+	// disk is shared when that is a DiskStore (WithDiskStore). keyedMu orders
+	// what is done under an idempotency key with one.
+	disk    *DiskStore
+	keyedMu sync.Mutex
 
 	// Replicated batch store mode (NewSharedProcessor).
 	replicated    ReplicatedStore
@@ -103,6 +107,9 @@ type Batch struct {
 	publishMu    sync.Mutex
 	finalStored  bool
 	storedStatus string
+	// unstored (under mu) says that the DiskStore has no room for the batch:
+	// this copy of it is the only one.
+	unstored bool
 }
 
 // Result is the outcome of a single sub-request.
@@ -178,7 +185,7 @@ func (p *Processor) Stop() {
 		p.admissionMu.Lock()
 		close(p.stopCh)
 		p.admissionMu.Unlock()
-		if p.replicated != nil {
+		if p.drained != nil {
 			go func() {
 				p.work.Wait()
 				close(p.drained)
@@ -223,16 +230,25 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 	if p.shared != nil {
 		keep = min(keep, maxLocalCopyAge)
 	}
+	if p.disk != nil {
+		p.keyedMu.Lock()
+		defer p.keyedMu.Unlock()
+	}
 	p.batches.Range(func(key, val any) bool {
 		b := val.(*Batch)
 		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > keep {
-			if b.requestHash != "" {
+			if stored := p.onDisk(b); !stored && b.requestHash != "" {
 				p.expiredKeys.Store(b.ID, now)
 			}
 			p.batches.Delete(key)
 		}
 		return true
 	})
+	if p.disk != nil {
+		for _, id := range p.disk.Expire(now) {
+			p.expiredKeys.Store(id, now)
+		}
+	}
 
 	ttl := p.expiredKeyTTL()
 	kept := 0
@@ -310,22 +326,44 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 	}
 
 	leased := p.clock.Now()
-	if p.shared != nil {
-		if err := p.createShared(b); err != nil {
-			cancel()
-			return nil, err
-		}
-		b.finished = make(chan struct{})
+	if err := p.admit(b); err != nil {
+		cancel()
+		return nil, err
 	}
 
 	p.batches.Store(b.ID, b)
-
-	go p.processBatch(ctx, b, requests)
-	if b.finished != nil {
-		go p.ownBatch(b, leased)
-	}
-
+	p.launch(ctx, b, requests, leased)
 	return b, nil
+}
+
+// admit writes b to the shared store, if there is one, before any of its items
+// runs.
+func (p *Processor) admit(b *Batch) error {
+	switch {
+	case p.shared == nil:
+		return nil
+	case p.disk != nil:
+		return p.admitToDisk(b)
+	}
+	if err := p.createShared(b); err != nil {
+		return err
+	}
+	b.finished = make(chan struct{})
+	return nil
+}
+
+// launch runs b, which admit has accepted.
+func (p *Processor) launch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest, leased time.Time) {
+	go p.processBatch(ctx, b, requests)
+	if b.finished == nil {
+		return
+	}
+	go func() {
+		if p.disk != nil {
+			defer p.work.Done()
+		}
+		p.ownBatch(b, leased)
+	}()
 }
 
 // Get returns a batch this replica runs, by ID.
@@ -475,12 +513,20 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		}
 	}
 	now := time.Now()
-	expires := now.Add(p.retention).UTC()
-	b.CompletedAt, b.ExpiresAt = &now, &expires
+	b.endsAt(now, p.retention)
 	b.mu.Unlock()
 	if b.finished != nil {
 		close(b.finished)
 	}
+}
+
+// endsAt records when b finished and until when it is kept. b.mu is held.
+func (b *Batch) endsAt(now time.Time, retention time.Duration) {
+	if b.unstored {
+		retention = min(retention, maxLocalCopyAge)
+	}
+	expires := now.Add(retention).UTC()
+	b.CompletedAt, b.ExpiresAt = &now, &expires
 }
 
 // Summary returns aggregated metrics for the batch.

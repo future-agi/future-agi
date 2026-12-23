@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/futureagi/agentcc-gateway/internal/batch"
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
@@ -11,11 +12,12 @@ import (
 const (
 	filesStatePercent     = 50
 	responsesStatePercent = 20
+	batchesStatePercent   = 10
 )
 
-// UseStateDir keeps uploaded files and stored responses in root, so that they
-// survive a restart. Call it after New and before Start, on a gateway without
-// Redis.
+// UseStateDir keeps uploaded files, stored responses and batches in root, so
+// that they survive a restart. Call it after New and before Start, on a gateway
+// without Redis.
 func (s *Server) UseStateDir(root *statedir.Root) error {
 	filesDir, err := root.Dir("files", filesStatePercent)
 	if err != nil {
@@ -25,7 +27,15 @@ func (s *Server) UseStateDir(root *statedir.Root) error {
 	if err != nil {
 		return err
 	}
+	retention := s.cfg.Batches.Retention(true)
+	batchesPath, batchesBytes := root.Share("batches", batchesStatePercent)
+	batches, err := batch.OpenDiskStore(batchesPath, batchesBytes, retention)
+	if err != nil {
+		return err
+	}
 	s.handlers.fileStore = files.NewDirStore(filesDir)
 	s.handlers.responsesStore = responses.NewDirStore(responsesDir, responses.DefaultResponseTTL)
+	s.batchProcessor.Stop()
+	s.batchProcessor = s.newBatchProcessor(nil, batch.WithDiskStore(batches), batch.WithRetention(retention))
 	return nil
 }

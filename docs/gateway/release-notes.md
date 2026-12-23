@@ -89,6 +89,35 @@ grows by at most 4 GB. The folder holds uploads and answers as they are.
 the volume's backups. On Distributed without Redis, mount a volume into the
 gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
 
+### Batches survive a restart without Redis
+
+- A gateway with a state folder (`AGENTCC_STATE_DIR`, set on the Standalone
+  install) now keeps its batches there. Before, they were in memory, and a
+  restart or an update lost them, finished or not.
+- A finished batch is kept for 24 hours there, not for one. A retry with its
+  idempotency key gets it also after a restart, and nothing runs twice.
+- A batch that is running when the gateway stops is `failed` with the code
+  `owner_lost` after the restart, and has the results of the items that had
+  finished. The gateway does not run the others. Before, such a batch answered
+  404.
+- While the gateway is stopping, a new batch answers 503. Before, it was
+  accepted and lost.
+- Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`. One that does not fit
+  is kept in memory only, for an hour, and the gateway's log says so.
+- `GET /-/config` shows `batch.storage` as `disk`.
+
+Proof: `TestAFinishedBatchReadsTheSameAfterAKill`,
+`TestABatchThatAKillCutKeepsTheResultsItHad`,
+`TestANormalStopStoresTheItemsThatWereRunning`,
+`TestARetryUnderAKeyAfterARestartRunsNothing`, `TestExpiredBatchesLeaveTheDisk`,
+`TestABatchThatDoesNotFitIsInMemoryOnly`,
+`TestStateDirKeepsBatchesOverARestart`.
+
+**Who notices:** a client that read a batch of before the restart: it now gets
+an answer, not 404. **What to do:** when a batch has the
+code `owner_lost`, submit the items without a result again, under a new
+idempotency key.
+
 ### Finished batches say until when they are kept, and there is a setting
 
 - A finished batch has `expires_at`: until then it and its results can be read.
@@ -96,7 +125,7 @@ gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
   both listings. Before, a finished batch was gone after an hour, and nothing
   said so.
 - With Redis, finished batches are now kept for 24 hours. In the memory of a
-  gateway without Redis it is still 1 hour.
+  gateway without Redis and without a state folder it is still 1 hour.
 - `batches.result_retention`, or `AGENTCC_BATCH_RESULT_RETENTION`, sets another
   time, from `1m` to `720h`. `GET /-/config` shows it as
   `batch.result_retention_s`.
