@@ -261,7 +261,9 @@ def _history_tally(page: list[tuple]) -> dict[str, tuple]:
             keys[str(task.id)] = f"ie-history:v2:{task.id}:{version}:{stamp}"
     cached = cache.get_many(list(keys.values())) if keys else {}
     for tid, key in keys.items():
-        if key in cached:
+        # A copy the cache holds but won't give back (written before its
+        # signing key changed) comes as None: counted again.
+        if cached.get(key) is not None:
             out[tid] = list(cached[key])
     todo = [entry for entry in page if str(entry[0].id) not in out]
     synced = [str(t.id) for t, run, _ in todo if run is not None and run.answers_synced]
