@@ -26,6 +26,13 @@ function parseSuggestedHardCap() {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+// 100% is the limit itself, so only the percents below it are warnings.
+const warningPercents = (thresholds) =>
+  Array.isArray(thresholds) ? thresholds.filter((pct) => pct < 100) : [];
+
+const percentList = (percents) =>
+  new Intl.ListFormat("en").format(percents.map((pct) => `${pct}%`));
+
 export default function SpendLimitCard() {
   const queryClient = useQueryClient();
   const suggestedHardCap = parseSuggestedHardCap();
@@ -88,6 +95,10 @@ export default function SpendLimitCard() {
   }
 
   const currentHardCap = data?.hard_cap_usd ?? null;
+  // A contract's cap is not a limit that somebody saved on this card.
+  const hasOwnLimit = currentHardCap != null && data?.source !== "contract";
+  const warnings = warningPercents(data?.alert_thresholds);
+  const usualWarnings = warningPercents(data?.default?.alert_thresholds);
   const trimmedInput = hardCapInput.trim();
   const canClearViaSave = trimmedInput === "" && currentHardCap != null;
 
@@ -138,6 +149,33 @@ export default function SpendLimitCard() {
         )}
 
         {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
+
+        {hasOwnLimit && warnings.length > 0 && (
+          <Typography variant="body2" color="text.secondary">
+            {`Early warnings are set at ${percentList(warnings)} of this limit.`}
+          </Typography>
+        )}
+        {hasOwnLimit && !warnings.length && usualWarnings.length > 0 && (
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Typography variant="body2" color="text.secondary">
+              No early warning is set for this limit.
+            </Typography>
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              disabled={saveMutation.isPending}
+              onClick={() =>
+                saveMutation.mutate({
+                  hard_cap_usd: currentHardCap,
+                  alert_thresholds: data.default.alert_thresholds,
+                })
+              }
+            >
+              {`Warn at ${percentList(usualWarnings)}`}
+            </Button>
+          </Stack>
+        )}
 
         <Stack
           direction={{ xs: "column", sm: "row" }}

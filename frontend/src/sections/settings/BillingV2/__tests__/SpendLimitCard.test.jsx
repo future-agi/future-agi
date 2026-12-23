@@ -153,4 +153,76 @@ describe("SpendLimitCard", () => {
       { variant: "success" },
     );
   });
+
+  const usual = { hard_cap_usd: null, alert_thresholds: [50, 80, 100] };
+
+  it("names the early warnings of the saved limit", async () => {
+    mocks.get.mockResolvedValue({
+      data: {
+        result: {
+          hard_cap_usd: 40,
+          alert_thresholds: [50, 80, 100],
+          default: usual,
+        },
+      },
+    });
+
+    renderCard();
+
+    expect(
+      await screen.findByText(
+        "Early warnings are set at 50% and 80% of this limit.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Warn at/ })).toBeNull();
+  });
+
+  it("says that a limit has no early warning and adds the usual ones", async () => {
+    mocks.get.mockResolvedValue({
+      data: {
+        result: { hard_cap_usd: 40, alert_thresholds: [100], default: usual },
+      },
+    });
+    mocks.put.mockResolvedValue({
+      data: { result: { hard_cap_usd: 40, alert_thresholds: [50, 80, 100] } },
+    });
+
+    renderCard();
+
+    expect(
+      await screen.findByText("No early warning is set for this limit."),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Warn at 50% and 80%" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.put).toHaveBeenCalledWith(expect.any(String), {
+        hard_cap_usd: 40,
+        alert_thresholds: [50, 80, 100],
+      }),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Monthly spend limit updated",
+      expect.anything(),
+    );
+    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("40");
+  });
+
+  it.each([
+    ["no limit", { hard_cap_usd: null, alert_thresholds: [] }],
+    [
+      "a contract's cap",
+      { hard_cap_usd: 40, alert_thresholds: [], source: "contract" },
+    ],
+  ])("says nothing about warnings for %s", async (_, limit) => {
+    mocks.get.mockResolvedValue({
+      data: { result: { ...limit, default: usual } },
+    });
+
+    renderCard();
+
+    await screen.findByLabelText("Monthly hard cap (USD)");
+    expect(screen.queryByText(/early warning/i)).toBeNull();
+  });
 });
