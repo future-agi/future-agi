@@ -1,7 +1,7 @@
 import hashlib
 import re
 import secrets
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -1325,8 +1325,7 @@ def sync_keys(org=None):
                 local_key.status == AgentccAPIKey.ACTIVE
                 and gw_expires_at is not None
                 and (
-                    local_key.expires_at is None
-                    or gw_expires_at < local_key.expires_at
+                    local_key.expires_at is None or gw_expires_at < local_key.expires_at
                 )
             ):
                 local_key.expires_at = gw_expires_at
@@ -1411,6 +1410,9 @@ def _gateway_expires_at(gateway_key):
             "sync_keys_unreadable_expiry",
             gateway_key_id=gateway_key.get("id", ""),
         )
+        return None
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, UTC)
     return parsed
 
 
