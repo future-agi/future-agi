@@ -384,6 +384,43 @@ class TestResults:
         assert call["template_name"] == "alert_user.html"
         assert "75%" in call["template_data"]["alert_message"]
 
+    def test_regression_email_links_to_the_environment(self, user, environment, suite):
+        from django.conf import settings
+        from django.template.loader import render_to_string
+
+        schedule = _schedule(environment, suite, user, regression_threshold_pts=10)
+        SuiteScheduleRun.no_workspace_objects.create(
+            schedule=schedule,
+            slot_at=datetime(2026, 3, 3, 6, tzinfo=UTC),
+            status="completed",
+            pass_rate=90,
+        )
+        self._entry(
+            schedule,
+            environment,
+            datetime(2026, 3, 4, 6, tzinfo=UTC),
+            TestExecution.ExecutionStatus.COMPLETED,
+        )
+        with (
+            mock.patch.object(services, "run_pass_rate", return_value=75),
+            mock.patch("simulate.services.suite_schedule_alerts.email_helper") as email,
+        ):
+            assert services.sync_outstanding_runs() == 1
+        email.assert_called_once()
+        template_data = email.call_args.kwargs["template_data"]
+        html_body = render_to_string(
+            "alert_user.html", {"base_url": settings.APP_BASE_URL, **template_data}
+        )
+        assert (
+            f'href="{settings.APP_BASE_URL}/dashboard/simulate/environments/'
+            f'{environment.id}"'
+            in html_body
+        )
+        assert "Open environment" in html_body
+        assert "Open the environment to see the scheduled run" in html_body
+        assert "Open monitor" not in html_body
+        assert "adjust thresholds" not in html_body
+
     def test_a_drop_under_the_threshold_is_not_a_regression(
         self, user, environment, suite
     ):

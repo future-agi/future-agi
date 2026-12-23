@@ -617,6 +617,7 @@ def test_alert_email_button_links_to_this_deployment(user_alert_monitor) -> None
         alternative.content if hasattr(alternative, "content") else alternative[0]
     )
     assert 'href="https://app.eu.futureagi.com/dashboard/alerts"' in html_body
+    assert "Open monitor" in html_body
     assert 'href="/dashboard/alerts"' not in html_body
     assert "app.futureagi.com" not in html_body.replace("app.eu.futureagi.com", "")
 
