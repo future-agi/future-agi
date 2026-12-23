@@ -204,7 +204,7 @@ export default function SpendLimitCard() {
         {currentHardCap != null && (
           <Typography variant="body2" color="text.secondary">
             {warnings
-              ? `Warnings are sent at ${warnings} of the limit.`
+              ? `Warnings are set at ${warnings} of the limit.`
               : "No warnings are set before the limit. You can add them under Usage budgets."}
           </Typography>
         )}

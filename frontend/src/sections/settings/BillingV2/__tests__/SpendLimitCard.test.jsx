@@ -148,7 +148,7 @@ describe("SpendLimitCard", () => {
   });
 
   it.each([
-    [[50, 80, 100], "Warnings are sent at 50% and 80% of the limit."],
+    [[50, 80, 100], "Warnings are set at 50% and 80% of the limit."],
     [
       [100],
       "No warnings are set before the limit. You can add them under Usage budgets.",
