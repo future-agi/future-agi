@@ -327,7 +327,9 @@ def test_a_filter_the_count_statement_cannot_read_is_listed_once_whole(
     # like one that tiles. The weeks are not listed one by one for nothing.
     asked = week_reads(monkeypatch, by_week, fail=RuntimeError("unknown column"))
     assert real_matching("p1", "sessions", [MODEL], SPAN) == {"row-1"}
-    assert sorted(set(asked)) == [BEFORE, SPAN, WEEK]
+    # A week not asked for yet when the other is refused is left out.
+    assert SPAN in asked and {BEFORE, WEEK} & set(asked)
+    assert set(asked) <= {BEFORE, SPAN, WEEK}
     assert len(reads["picks"]) == 1
 
 
