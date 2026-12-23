@@ -265,6 +265,17 @@ def short_name(name: str) -> str:
     return f"{cut or name[:SHORT_NAME_CHARS]}…"
 
 
+def short_summary(text: str | None) -> str:
+    """A dot's sentence, a long one ended at a word with "…". Text with no
+    space near the end (Chinese, a link) is ended where the room is."""
+    text = (text or "").strip()
+    if len(text) <= SUMMARY_CHARS:
+        return text
+    room = text[:SUMMARY_CHARS]
+    at_word = room.rsplit(None, 1)[0].rstrip(" ,·:;-")
+    return f"{at_word if 2 * len(at_word) > SUMMARY_CHARS else room}…"
+
+
 def _day(at: datetime) -> str:
     return f"{at:%b} {at.day}"
 
@@ -2500,7 +2511,7 @@ def _build(
             "placed": _recent(position, row.get("fact__read_at"), layout),
             # Without skill file-read evidence (nonspan_attributes).
             "attrs": dict(nonspan_attributes(row.get("fact__attrs") or {})),
-            "summary": (row.get("fact__summary") or "")[:SUMMARY_CHARS],
+            "summary": short_summary(row.get("fact__summary")),
             "sessions": round(size / dots, 1),
             "lobe_id": None,
             "sub_topic_id": sub,

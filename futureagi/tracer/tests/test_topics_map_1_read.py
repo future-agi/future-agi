@@ -118,6 +118,19 @@ def _c(
     }
 
 
+def test_a_long_summary_ends_at_a_word_and_says_it_was_cut():
+    short = "Asked for a refund on a late parcel."
+    assert map_read.short_summary(short) == short
+    assert map_read.short_summary(None) == ""
+    told = "The user asked the agent to finish a story, and the answer " * 4
+    cut = map_read.short_summary(told)
+    assert cut.endswith("…") and len(cut) <= map_read.SUMMARY_CHARS + 1
+    assert told.startswith(cut[:-1]) and told[len(cut) - 1] in " ,"
+    # No space to end at: the whole room is used.
+    written = "请帮我把这个故事写完" * 30
+    assert map_read.short_summary(written) == f"{written[: map_read.SUMMARY_CHARS]}…"
+
+
 def test_neighbours_get_different_colours():
     clusters = [
         _c("a", 100, neighbors=["b", "c", "d"]),
