@@ -18,6 +18,9 @@ import (
 // for concurrent use.
 type Store struct {
 	initialSyncComplete atomic.Bool
+	orgConfigsLoaded    atomic.Bool // see OrgConfigsLoaded
+	syncMu              sync.Mutex  // one control-plane load at a time (SyncFromControlPlane)
+	syncOversize        bool        // the last load was above orgSyncWarnBytes; guarded by syncMu
 	metadataWarnings    map[string]bool
 	mu                  sync.RWMutex
 	configs             map[string]*storedConfig
@@ -488,6 +491,13 @@ func (s *Store) GetProviderConfig(orgID, providerName string) *ProviderConfig {
 // InitialSyncComplete is true only after a complete control-plane bulk read.
 // Pushes and partially parsed lists cannot establish hosted readiness.
 func (s *Store) InitialSyncComplete() bool { return s.initialSyncComplete.Load() }
+
+// OrgConfigsLoaded reports whether a control-plane load has been applied: from
+// then on the store holds the control plane's orgs. Unlike InitialSyncComplete
+// it does not wait for an org whose config could not be built or parsed, so
+// one broken org does not keep a gateway from serving the others. It stays
+// true once set. A nil store has no org configs to load.
+func (s *Store) OrgConfigsLoaded() bool { return s == nil || s.orgConfigsLoaded.Load() }
 
 // MetadataSchema returns only the org's synced schema; it never borrows another org's.
 func (s *Store) MetadataSchema(orgID string) *MetadataSchema {

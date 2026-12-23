@@ -143,6 +143,7 @@ type RequestContext struct {
 	FallbackModel           string
 	FallbackCandidates      []string
 	FallbackRefusal         error
+	BudgetHopRefusal        *APIError // why the org budget had no room for a hop
 	FallbackUnbound         bool
 	RefusedFallbackProvider string
 
@@ -586,6 +587,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
+	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	clear(rc.logSecrets)
@@ -635,6 +637,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
+	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
