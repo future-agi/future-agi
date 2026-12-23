@@ -15867,6 +15867,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -49105,6 +49111,59 @@
             ]
         },
         "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": {
+            "get": {
+                "operationId": "model-hub_develops_edit_dataset_behavior_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetDetailsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
             "put": {
                 "operationId": "model-hub_develops_edit_dataset_behavior_update",
                 "description": "",
@@ -190603,6 +190662,11 @@
                         "description": "Any valid JSON value."
                     }
                 },
+                "expected_version": {
+                    "title": "Expected version",
+                    "type": "integer",
+                    "minimum": 1
+                },
                 "change_description": {
                     "title": "Change description",
                     "type": "string",
@@ -239373,12 +239437,74 @@
                 }
             }
         },
+        "DatasetDetailsResult": {
+            "required": [
+                "id",
+                "name",
+                "description",
+                "tags"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DatasetDetailsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetDetailsResult"
+                }
+            }
+        },
         "DatasetBehaviorRequest": {
             "type": "object",
             "properties": {
                 "dataset_name": {
                     "title": "Dataset name",
                     "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$",
+                        "minLength": 1
+                    },
+                    "maxItems": 20
                 },
                 "column_order": {
                     "type": "array",
@@ -340784,6 +340910,13 @@
                     "description": "The named runs only: ``count`` without the untagged bucket.",
                     "type": "integer"
                 },
+                "environment_name": {
+                    "title": "Environment name",
+                    "description": "Display name of the target environment or ready release.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "page": {
                     "title": "Page",
                     "type": "integer"
@@ -341451,7 +341584,14 @@
                 "environment_id": {
                     "title": "Environment id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_release_id": {
+                    "title": "Suite release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "environment_name": {
                     "title": "Environment name",

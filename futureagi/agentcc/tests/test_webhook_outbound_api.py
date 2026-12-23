@@ -207,7 +207,8 @@ class TestAgentccWebhookEvent:
             last_error="boom",
         )
 
-        response = auth_client.post(f"/agentcc/webhook-events/{event.id}/retry/")
+        with patch("tfc.temporal.drop_in.runner.start_activity"):
+            response = auth_client.post(f"/agentcc/webhook-events/{event.id}/retry/")
         assert response.status_code == 200
         event.refresh_from_db()
         assert event.status == AgentccWebhookEvent.PENDING

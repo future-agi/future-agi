@@ -69,6 +69,13 @@ export const serializeRunListFilters = (filters = []) =>
     })
     .filter(Boolean);
 
+const WINNER_CONFIG_KEY_BY_COLUMN_ID = {
+  avg_latency: "avg_latency_ms",
+};
+
+export const getWinnerConfigKey = (columnId) =>
+  WINNER_CONFIG_KEY_BY_COLUMN_ID[columnId] ?? columnId;
+
 export const normalizeRunListColumnConfig = (column, winnerConfig = {}) => {
   const normalized = {
     ...column,
@@ -84,11 +91,7 @@ export const normalizeRunListColumnConfig = (column, winnerConfig = {}) => {
     parentEvalId: column?.parentEvalId ?? column?.parent_eval_id,
   };
 
-  if (normalized.id === "avg_latency") {
-    normalized.value = winnerConfig.avg_latency_ms ?? null;
-  } else {
-    normalized.value = winnerConfig[normalized.id] ?? null;
-  }
+  normalized.value = winnerConfig[getWinnerConfigKey(normalized.id)] ?? null;
 
   return normalized;
 };
