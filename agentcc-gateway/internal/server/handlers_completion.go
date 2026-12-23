@@ -325,11 +325,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	// block, and nativeResp is never served.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
@@ -412,11 +412,11 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 	// block, not answered 500 for the response it dropped.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
@@ -509,7 +509,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// way.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -564,7 +564,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		capture.applyTo(rc.Response)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
-		h.recordAccountPoolOutcome(rc, nil)
+		h.recordAccountPoolOutcome(ctx, rc, nil)
 		return billedUsage(rc, lastUsage)
 	}
 
