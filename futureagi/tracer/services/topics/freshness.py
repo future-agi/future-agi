@@ -16,7 +16,9 @@ read would stay short of it long after the part can be read again. So:
   the copy notes both again (``note_kept``);
 - it is kept for the shorter of its two limits (``Build.life``): nothing is
   shown more than MAX_AGE_S after it was read, however many copies it went
-  through, and an answer short of a part is kept DEGRADED_CACHE_S at most.
+  through, and an answer short of a part is kept DEGRADED_CACHE_S at most, and
+  no page is while its last build, a whole one, can be shown
+  (``analytics.short_of_last``).
 
 ``fresh`` is for a read that is to leave the page as it is now in the cache
 (a read ahead, a card built for another page's rows), or that nobody makes
@@ -201,6 +203,12 @@ def mark_degraded(*reasons: str) -> None:
     build = _build.get()
     if build is not None:
         build.degraded.extend(reasons or ("degraded",))
+
+
+def short() -> bool:
+    """Whether the build under way is short of a part (``mark_degraded``)."""
+    build = _build.get()
+    return build is not None and bool(build.degraded)
 
 
 def left(at: float) -> int:
