@@ -3,6 +3,8 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
+import { isBusy } from "../lib/format";
+
 function readyReplicasOf(deployment) {
   const ready = Number(
     deployment?.replicas?.ready ??
@@ -40,13 +42,16 @@ export default function DeployInstrumentStrip({
   if (list.length === 0) return null;
 
   const liveCount = list.filter(
-    (d) => d.status === "live" && !d.stopped,
+    (d) => d.status === "live" && !d.stopped && !d.suspended,
   ).length;
   const buildingCount = list.filter((d) =>
     ["building", "deploying", "queued"].includes(d.status),
   ).length;
   const stoppedCount = list.filter(
     (d) => d.stopped || d.status === "stopped",
+  ).length;
+  const pausedCount = list.filter(
+    (d) => d.suspended && !d.stopped && !isBusy(d.status),
   ).length;
 
   const totalReadyReplicas = list.reduce(
@@ -125,6 +130,7 @@ export default function DeployInstrumentStrip({
           sx={{ fontVariantNumeric: "tabular-nums", mt: 0.5 }}
         >
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
+          {pausedCount > 0 && ` · ${pausedCount} paused`}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
           {replicaSummary}

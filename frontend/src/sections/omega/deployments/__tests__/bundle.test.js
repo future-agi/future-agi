@@ -10,6 +10,7 @@ import {
   gzip,
   LANGGRAPH_PROJECT_FILE,
   readBundleArchive,
+  readBytes,
   readLangGraphConfig,
   sha256Hex,
 } from "../lib/bundle";
@@ -198,7 +199,7 @@ describe("a LangGraph.js project (root langgraph.json, no omega.studio.json)", (
       bundleFolder(picked({ "src/index.ts": "export {};\n" }, "app")),
     ).rejects.toThrow(
       new BundleError(
-        "This folder has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its top level, so it is not an Omega project. Pick the folder that holds one.",
+        "This folder has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its top level, so it is not an Omega project. Pick the folder that holds one, or add an omega.studio.json that names your entry; the sample project shows one.",
       ),
     );
     await expect(
@@ -238,7 +239,7 @@ describe("a LangGraph.js project (root langgraph.json, no omega.studio.json)", (
       readBundleArchive(new File([none], "none.tar.gz")),
     ).rejects.toThrow(
       new BundleError(
-        "This archive has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its root, so it is not an Omega project bundle.",
+        "This archive has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its root, so it is not an Omega project bundle. Pack it from inside the project: tar -czf project.tar.gz -C project .",
       ),
     );
   });
@@ -317,6 +318,255 @@ describe("an `omega init` project (no omega.studio.json)", () => {
       name: null,
       entries: [{ id: "agent", label: null, kind: "agent" }],
     });
+  });
+});
+
+describe("archives of other tools", () => {
+  const enc = new TextEncoder();
+  const FILES = {
+    "omega.studio.json": JSON.stringify({
+      name: "packed",
+      entries: [{ id: "greet", module: "./greet.ts" }],
+    }),
+    "run.sh": "#!/bin/sh\n",
+  };
+  /** One member as tar writes it: header block, then the padded data. */
+  const member = (name, type, text = "", mode = 0o644, more = 0) => {
+    const data = enc.encode(text);
+    const block = new Uint8Array(512 + Math.ceil(data.length / 512) * 512);
+    const put = (value, at) => block.set(enc.encode(value), at);
+    put(name, 0);
+    put(mode.toString(8).padStart(7, "0"), 100);
+    put(data.length.toString(8).padStart(11, "0"), 124);
+    block[156] = type.charCodeAt(0);
+    put("ustar\0", 257);
+    put("00", 263);
+    block[482] = more;
+    block.fill(0x20, 148, 156);
+    const sum = block.subarray(0, 512).reduce((a, b) => a + b, 0);
+    put(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+    block.set(data, 512);
+    return block;
+  };
+  const pax = (key, value) => {
+    const rest = ` ${key}=${value}\n`;
+    let length = rest.length;
+    while (`${length}${rest}`.length !== length) {
+      length = `${length}${rest}`.length;
+    }
+    return `${length}${rest}`;
+  };
+  const pack = async (...members) => {
+    const parts = [...members, new Uint8Array(1024)];
+    const tar = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const part of parts) {
+      tar.set(part, at);
+      at += part.length;
+    }
+    return new File([await gzip(tar)], "project.tar.gz");
+  };
+  /** The archive the page must send: the same files, nothing else. */
+  const clean = async () =>
+    writeTar([
+      {
+        path: "omega.studio.json",
+        data: enc.encode(FILES["omega.studio.json"]),
+        executable: false,
+      },
+      { path: "run.sh", data: enc.encode(FILES["run.sh"]), executable: true },
+    ]);
+  const project = (prefix = "") => [
+    member(`${prefix}omega.studio.json`, "0", FILES["omega.studio.json"]),
+    member(`${prefix}run.sh`, "0", FILES["run.sh"], 0o755),
+  ];
+
+  it("packs the files of `tar -C project .` again without the ./ folder", async () => {
+    const bundle = await readBundleArchive(
+      await pack(member("./", "5", "", 0o755), ...project("./")),
+    );
+    expect(await gunzip(bundle.archive)).toEqual(await clean());
+    expect(bundle.files.map((file) => file.path)).toEqual([
+      "omega.studio.json",
+      "run.sh",
+    ]);
+    expect(bundle.excluded).toEqual([]);
+  });
+
+  it("reads the headers macOS tar and git archive add, and lists the ._ files it leaves out", async () => {
+    const bundle = await readBundleArchive(
+      await pack(
+        member("pax_global_header", "g", pax("comment", "0123abcd")),
+        member("./", "5", "", 0o755),
+        member("./._run.sh", "0", "attributes"),
+        member("PaxHeader/omega", "x", pax("mtime", "1700000000.5")),
+        ...project("./"),
+      ),
+    );
+    expect(await gunzip(bundle.archive)).toEqual(await clean());
+    expect(bundle.excluded).toEqual([
+      { path: "._run.sh", reason: "system file" },
+    ]);
+  });
+
+  it("leaves out of such an archive what it leaves out of a folder", async () => {
+    const bundle = await readBundleArchive(
+      await pack(
+        member("./", "5", "", 0o755),
+        member("./.env", "0", "API_KEY=value"),
+        member("./node_modules/.bin/tsc", "2"),
+        member("./node_modules/a/index.js", "0", "x"),
+        ...project("./"),
+      ),
+    );
+    expect(await gunzip(bundle.archive)).toEqual(await clean());
+    expect(bundle.excluded).toEqual([
+      { path: ".env", reason: "may hold secrets" },
+      { path: "node_modules/a/index.js", reason: "dependencies" },
+    ]);
+    await expect(
+      readBundleArchive(
+        await pack(member("./", "5"), ...project("./"), member("./src", "2")),
+      ),
+    ).rejects.toThrow(/link or special file/);
+  });
+
+  it("keeps a long name from a pax or GNU header", async () => {
+    const long = `${"deep/".repeat(30)}file.ts`;
+    for (const header of [
+      member("PaxHeader/file", "x", pax("path", long)),
+      member("././@LongLink", "L", `${long}\0`),
+    ]) {
+      const bundle = await readBundleArchive(
+        await pack(...project(), header, member("cut-off", "0", "x")),
+      );
+      expect(bundle.files.map((file) => file.path)).toContain(long);
+    }
+  });
+
+  it("reads the long link targets GNU tar writes for a linked node_modules", async () => {
+    const link = "node_modules/.pnpm/node_modules/a";
+    const target = `../${"deep/".repeat(30)}a\0`;
+    const long = `${"deep/".repeat(30)}file.ts`;
+    const bundle = await readBundleArchive(
+      await pack(
+        member("././@LongLink", "K", target),
+        member(link, "2"),
+        // Both long: the target comes before the name, and does not replace it.
+        member("././@LongLink", "K", target),
+        member("././@LongLink", "L", `node_modules/${long}\0`),
+        member("node_modules/cut-off", "2"),
+        member("././@LongLink", "L", `${long}\0`),
+        member("././@LongLink", "K", target),
+        member("cut-off", "0", "x"),
+        ...project(),
+      ),
+    );
+    expect(bundle.files.map((file) => file.path)).toEqual([
+      long,
+      "omega.studio.json",
+      "run.sh",
+    ]);
+  });
+
+  it("refuses a file stored with holes by its own name, unless it is left out", async () => {
+    const sparse = (name) => [
+      member(
+        "PaxHeader/index.bin",
+        "x",
+        pax("GNU.sparse.major", "1") +
+          pax("GNU.sparse.name", name) +
+          pax("GNU.sparse.realsize", "41943045"),
+      ),
+      member("./data/GNUSparseFile.0/index.bin", "0", "a map and the pieces"),
+    ];
+    await expect(
+      readBundleArchive(
+        await pack(...project("./"), ...sparse("./data/index.bin")),
+      ),
+    ).rejects.toThrow(
+      new BundleError(
+        '"data/index.bin" is stored in this archive as a file with holes (sparse), which can\'t be read here. Choose the project folder instead of an archive.',
+      ),
+    );
+
+    const bundle = await readBundleArchive(
+      await pack(
+        ...sparse("./node_modules/a/index.bin"),
+        ...project("./"),
+        member("./src.ts", "0", "x"),
+      ),
+    );
+    expect(bundle.files.map((file) => file.path)).toEqual([
+      "omega.studio.json",
+      "run.sh",
+      "src.ts",
+    ]);
+    expect(bundle.excluded).toEqual([
+      { path: "node_modules/a/index.bin", reason: "dependencies" },
+    ]);
+  });
+
+  it.each([1, 2])(
+    "keeps the files after one whose map of holes takes %i extra block(s)",
+    async (blocks) => {
+      // As GNU tar stores a file with many holes. Its last piece is empty, like
+      // the end of an archive.
+      const holes = member(
+        "./node_modules/.cache/data.mdb",
+        "S",
+        `${"x".repeat(512)}${"\0".repeat(1024)}`,
+        0o644,
+        1,
+      );
+      const maps = Array.from({ length: blocks }, (_, i) => {
+        const map = new Uint8Array(512).fill(0x30, 0, 504);
+        map[504] = i < blocks - 1 ? 1 : 0;
+        return map;
+      });
+      const bundle = await readBundleArchive(
+        await pack(
+          ...project("./"),
+          holes.subarray(0, 512),
+          ...maps,
+          holes.subarray(512),
+          member("./prompts/rules.md", "0", "Be kind."),
+        ),
+      );
+      expect(bundle.files.map((file) => file.path)).toEqual([
+        "omega.studio.json",
+        "prompts/rules.md",
+        "run.sh",
+      ]);
+    },
+  );
+
+  it("packs the files in the order of a picked folder, whatever the archive had", async () => {
+    const bundle = await readBundleArchive(
+      await pack(member("./", "5"), ...project("./").reverse()),
+    );
+    expect(await gunzip(bundle.archive)).toEqual(await clean());
+  });
+
+  it("still refuses a path that leaves the project, also from a long-name header", async () => {
+    await expect(
+      readBundleArchive(await pack(...project(), member("../x", "0", "x"))),
+    ).rejects.toThrow(BundleError);
+    await expect(
+      readBundleArchive(
+        await pack(
+          ...project(),
+          member("PaxHeader/x", "x", pax("path", "a/../../x")),
+          member("x", "0", "x"),
+        ),
+      ),
+    ).rejects.toThrow(BundleError);
+  });
+
+  it("sends an archive that needs nothing changed as it came", async () => {
+    const file = await pack(...project());
+    const bundle = await readBundleArchive(file);
+    expect(bundle.archive).toEqual(await readBytes(file));
   });
 });
 

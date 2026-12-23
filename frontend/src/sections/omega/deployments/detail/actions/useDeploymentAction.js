@@ -10,7 +10,7 @@ import {
 } from "../../api/queries";
 
 /**
- * One deployment verb (stop, resume, restart, redeploy). start() is a new
+ * One deployment verb (pause, start, resume, restart, redeploy). start() is a new
  * click with a new Idempotency-Key; retry() re-sends the same key and input.
  * Nothing is optimistic and nothing is retried automatically.
  */

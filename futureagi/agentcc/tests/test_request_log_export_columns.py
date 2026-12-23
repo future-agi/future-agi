@@ -53,7 +53,7 @@ def _csv_rows(client):
 
 
 def _json_rows(client):
-    return [json.loads(line) for line in _export(client, "json").splitlines()]
+    return json.loads(_export(client, "json"))
 
 
 @pytest.fixture
