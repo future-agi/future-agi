@@ -32,6 +32,9 @@ const DEFAULT_TRIALS_LABEL = 1;
 const optionSx = {
   display: "flex",
   justifyContent: "flex-start",
+  // A button starts from the browser's own font and centred text.
+  font: "inherit",
+  letterSpacing: "inherit",
   textAlign: "left",
   gap: 1,
   width: 1,
