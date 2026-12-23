@@ -1929,6 +1929,112 @@ class TestReviewItem:
         assert label_comment["thread_status"] == QueueItemReviewThread.STATUS_OPEN
         assert label_comment["blocking"] is True
 
+    def test_discussion_payload_includes_request_changes_and_respects_scoping(
+        self,
+        auth_client,
+        queue_with_items,
+        second_user,
+        third_user,
+        workspace,
+        organization,
+    ):
+        queue_id, item_ids, label = queue_with_items
+        item = QueueItem.objects.get(pk=item_ids[0])
+        item.review_status = "pending_review"
+        item.status = QueueItemStatus.IN_PROGRESS.value
+        item.save(update_fields=["review_status", "status", "updated_at"])
+        for member in (second_user, third_user):
+            AnnotationQueueAnnotator.objects.update_or_create(
+                queue_id=queue_id,
+                user=member,
+                defaults={
+                    "role": AnnotatorRole.ANNOTATOR.value,
+                    "roles": [AnnotatorRole.ANNOTATOR.value],
+                },
+            )
+        _create_score_for_item(item, label, second_user, organization)
+        _create_score_for_item(item, label, third_user, organization)
+
+        resp = auth_client.post(
+            review_url(queue_id, item_ids[0]),
+            {
+                "action": "request_changes",
+                "notes": "Please re-check the item.",
+                "label_comments": [
+                    {
+                        "label_id": str(label.id),
+                        "target_annotator_id": str(second_user.id),
+                        "comment": "Sentiment should be negative.",
+                    },
+                    {
+                        "label_id": str(label.id),
+                        "target_annotator_id": str(third_user.id),
+                        "comment": "Double-check your sentiment rationale.",
+                    },
+                ],
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+
+        comments = list(
+            QueueItemReviewComment.objects.filter(queue_item=item).order_by(
+                "created_at"
+            )
+        )
+        overall = next(
+            c for c in comments if c.label_id is None and c.target_annotator_id is None
+        )
+        targeted_second = next(
+            c
+            for c in comments
+            if c.label_id == label.id and c.target_annotator_id == second_user.id
+        )
+        targeted_third = next(
+            c
+            for c in comments
+            if c.label_id == label.id and c.target_annotator_id == third_user.id
+        )
+
+        detail_resp = auth_client.get(annotate_detail_url(queue_id, item_ids[0]))
+        assert detail_resp.status_code == status.HTTP_200_OK
+        detail_ids = [c["id"] for c in _result(detail_resp)["review_comments"]]
+
+        disc_resp = auth_client.get(discussion_url(queue_id, item_ids[0]))
+        assert disc_resp.status_code == status.HTTP_200_OK
+        disc_comments = _result(disc_resp)["review_comments"]
+        assert [c["id"] for c in disc_comments] == detail_ids
+        label_row = next(c for c in disc_comments if c["id"] == str(targeted_second.id))
+        assert label_row["action"] == QueueItemReviewComment.ACTION_REQUEST_CHANGES
+        assert label_row["thread_status"] == QueueItemReviewThread.STATUS_OPEN
+        assert label_row["blocking"] is True
+
+        from conftest import WorkspaceAwareAPIClient
+
+        second_client = WorkspaceAwareAPIClient()
+        second_client.force_authenticate(user=second_user)
+        second_client.set_workspace(workspace)
+        try:
+            second_resp = second_client.get(discussion_url(queue_id, item_ids[0]))
+        finally:
+            second_client.stop_workspace_injection()
+        assert second_resp.status_code == status.HTTP_200_OK
+        second_ids = [c["id"] for c in _result(second_resp)["review_comments"]]
+        assert set(second_ids) == {str(overall.id), str(targeted_second.id)}
+        assert str(targeted_third.id) not in second_ids
+
+        third_client = WorkspaceAwareAPIClient()
+        third_client.force_authenticate(user=third_user)
+        third_client.set_workspace(workspace)
+        try:
+            third_resp = third_client.get(discussion_url(queue_id, item_ids[0]))
+        finally:
+            third_client.stop_workspace_injection()
+        assert third_resp.status_code == status.HTTP_200_OK
+        third_ids = [c["id"] for c in _result(third_resp)["review_comments"]]
+        assert set(third_ids) == {str(overall.id), str(targeted_third.id)}
+        assert str(targeted_second.id) not in third_ids
+
     def test_review_rejects_legacy_label_comment_aliases(
         self,
         auth_client,
