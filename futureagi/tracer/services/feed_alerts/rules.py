@@ -6,7 +6,10 @@ import html
 import uuid
 
 from django.conf import settings
-from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.exceptions import (
+    ObjectDoesNotExist,
+    ValidationError as DjangoValidationError,
+)
 from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import OuterRef, Subquery
@@ -290,12 +293,22 @@ class FeedAlertRuleSerializer(serializers.Serializer):
         slack_enabled = getattr(rule, "slack_enabled", bool(slack_connection_id))
         email_enabled = getattr(rule, "email_enabled", False)
         email_recipients = list(getattr(rule, "email_recipients", None) or [])
+        project_name = None
+        if rule.project_id:
+            try:
+                project = getattr(rule, "project", None)
+            except ObjectDoesNotExist:
+                project = None
+            project_name = (
+                getattr(project, "name", None) if project is not None else None
+            )
         data = {
             "id": str(rule.id),
             "kind": "error_feed",
             "name": rule.name,
             "enabled": rule.enabled,
             "project_id": str(rule.project_id) if rule.project_id else None,
+            "project_name": project_name,
             "trigger_type": rule.trigger_type,
             "filters": rule.filters,
             "slack_enabled": slack_enabled,
@@ -487,7 +500,7 @@ def list_rules(*, organization, workspace) -> list[dict]:
         for rule in _with_delivery_health(
             ErrorFeedAlertRule.no_workspace_objects.filter(
                 organization=organization, workspace=workspace, deleted=False
-            )
+            ).select_related("project")
         ).order_by("-created_at")[:500]
     ]
 
@@ -497,7 +510,7 @@ def get_rule(*, rule_id, organization, workspace) -> dict:
     rule = _with_delivery_health(
         ErrorFeedAlertRule.no_workspace_objects.filter(
             pk=rule_id, organization=organization, workspace=workspace, deleted=False
-        )
+        ).select_related("project")
     ).first()
     if rule is None:
         raise FeedAlertError("Alert rule not found.", 404)
