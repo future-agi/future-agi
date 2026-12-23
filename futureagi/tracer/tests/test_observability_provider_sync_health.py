@@ -212,7 +212,7 @@ def test_fetch_logs_skips_scheduled_poll_in_backoff_but_allows_manual_run(monkey
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -272,7 +272,7 @@ def test_fetch_logs_records_sync_errors_for_vapi_auth_config_and_missing_key(
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -509,7 +509,7 @@ def test_fetch_logs_does_not_record_success_on_none_outcome_and_clears_on_manual
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -607,7 +607,7 @@ def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -654,7 +654,7 @@ def test_manual_sync_records_key_validation_error_instead_of_ok(monkeypatch) -> 
         provider_utils,
         "ObservabilityProvider",
         SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
+            objects=SimpleNamespace(get=lambda id, project__deleted: provider),
             DoesNotExist=ObservabilityProvider.DoesNotExist,
         ),
     )
@@ -783,7 +783,7 @@ def test_retell_window_restart_vs_stuck_branches_sync_health(
             provider_utils,
             "ObservabilityProvider",
             SimpleNamespace(
-                objects=SimpleNamespace(get=lambda id: provider),
+                objects=SimpleNamespace(get=lambda id, project__deleted: provider),
                 DoesNotExist=provider_utils.ObservabilityProvider.DoesNotExist,
             ),
         )

@@ -151,7 +151,7 @@ def fetch_observability_logs(
             # Primary, not a replica: a lagging copy can miss a committed reset
             # and raise a false stale alert below.
             enabled = ObservabilityProvider.objects.using("default").filter(
-                enabled=True
+                enabled=True, project__deleted=False
             )
             rows = enabled.values_list(
                 "id",
@@ -254,7 +254,9 @@ def fetch_logs_for_provider(
         )
         return None
     try:
-        provider = ObservabilityProvider.objects.get(id=provider_id)
+        provider = ObservabilityProvider.objects.get(
+            id=provider_id, project__deleted=False
+        )
     except ObservabilityProvider.DoesNotExist:
         if scheduled:
             logger.error(
