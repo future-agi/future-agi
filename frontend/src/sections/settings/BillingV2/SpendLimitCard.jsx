@@ -10,11 +10,12 @@ import {
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
+import LoadFailedState from "src/components/load-failed-state";
 import Section from "src/components/section";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
-import { getBillingV2Endpoint } from "./retentionConstants";
+import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
 
 const SPEND_LIMIT_ENDPOINT = () => getBillingV2Endpoint("spendLimit");
 
@@ -38,11 +39,12 @@ export default function SpendLimitCard() {
   const queryClient = useQueryClient();
   const suggestedHardCap = parseSuggestedHardCap();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch, isRefetching } = useQuery({
     queryKey: ["v2-spend-limit"],
     queryFn: () => axios.get(SPEND_LIMIT_ENDPOINT()),
     select: (res) => res?.data?.result ?? null,
     retry: false,
+    meta: { errorHandled: true },
   });
   const { canEdit } = useGatewayAdmin();
   const { data: billingPackage } = useQuery({
@@ -100,9 +102,17 @@ export default function SpendLimitCard() {
     return <Skeleton variant="rounded" height={120} />;
   }
 
-  // A later read that fails keeps what the card shows, and why a save failed.
   if (!data && suggestedHardCap == null) {
-    return null;
+    // Not served here, or not for this person: no card. Any other failure has
+    // to say so, or it reads as "nothing is set".
+    if (!error || [403, 404, 501].includes(getHttpStatus(error))) return null;
+    return (
+      <LoadFailedState
+        title="Monthly spend limit couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   const currentHardCap = data?.hard_cap_usd ?? null;

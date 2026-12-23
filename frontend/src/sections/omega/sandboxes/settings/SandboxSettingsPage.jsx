@@ -33,9 +33,11 @@ import { sizeSummary, ttlOptions } from "../lib/createForm";
 import { formatDuration } from "../lib/format";
 import { SANDBOX_SETTINGS_PATH } from "../lib/links";
 import { joinNames, sizeReason, templateReason } from "../lib/offerCopy";
+import { formatSeconds } from "../lib/runOptions";
 import { useMayEditSandboxSettings } from "../lib/settingsRole";
 import {
   buildSettingsPayload,
+  commandLimitSeconds,
   defaultTemplateChoices,
   effectiveMaxActiveCeiling,
   keptLocked,
@@ -519,6 +521,7 @@ function SettingsForm({ view, onCheckAgain }) {
   }, [hash]);
 
   const errors = validateSettings(form, view);
+  const commandLimit = commandLimitSeconds(view);
   const { maxActiveCeiling, clampedByDeployment } =
     effectiveMaxActiveCeiling(view);
   const maxActiveHelper = clampedByDeployment
@@ -831,6 +834,17 @@ function SettingsForm({ view, onCheckAgain }) {
               ))}
           </TextField>
         </Box>
+        {commandLimit !== null && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="settings-command-limit"
+            sx={{ pt: 1.5 }}
+          >
+            Commands may run up to {formatSeconds(commandLimit)}. This was set
+            through the API; saving this page keeps it.
+          </Typography>
+        )}
       </Section>
 
       {error && (

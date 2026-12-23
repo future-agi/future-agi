@@ -622,9 +622,12 @@ def _approval_reference(value):
 
 
 def _error_message(value):
-    """Upstream error text cut to the column; callers keep it only in full mode."""
+    """Upstream error text cut to the column; callers keep it only in full mode.
+
+    A cut text ends with "…", as the gateway's own cut does.
+    """
     text = _text(value, None)
-    return text[:512]
+    return text if len(text) <= 512 else text[:511] + "…"
 
 
 def _non_negative_int(value, default=None):
