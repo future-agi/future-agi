@@ -4396,6 +4396,12 @@
             "default": 30,
             "minimum": 1,
             "maximum": 100
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "dataset"
+            ]
           }
         },
         "additionalProperties": false
@@ -4417,7 +4423,8 @@
             "filters",
             "sort_params",
             "page_number",
-            "page_size"
+            "page_size",
+            "source_type"
           ],
           "body": []
         }
