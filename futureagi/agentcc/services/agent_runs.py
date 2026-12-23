@@ -97,13 +97,14 @@ def run_ids(
         logs = _search(logs, search)
     key = F("sort_key")
     order = key.desc if ordering.startswith("-") else key.asc
-    return (
+    ids: QuerySet = (
         logs.order_by()
         .values("agent_run_id")
         .annotate(sort_key=_SORT_KEYS[ordering.lstrip("-")])
         .order_by(order(nulls_last=True), "agent_run_id")
         .values_list("agent_run_id", flat=True)
     )
+    return ids
 
 
 def _totals(row: dict[str, Any]) -> dict[str, Any]:

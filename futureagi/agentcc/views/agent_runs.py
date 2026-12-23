@@ -57,7 +57,7 @@ class AgentccAgentRunViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 {"count": ids.count(), "next": None, "previous": None, "results": []}
             )
         return self.get_paginated_response(
-            AgentRunSerializer(runs(logs, page), many=True).data
+            AgentRunSerializer(runs(logs, list(page or [])), many=True).data
         )
 
     @validated_request(
