@@ -642,6 +642,7 @@ def test_interval_kind_mapping(
 def test_graph_static_formats_ch_series(user_alert_monitor) -> None:
     from tracer.utils import monitor_graphs as graphs_mod
 
+    user_alert_monitor.metric_type = "span_response_time"
     instance = mock.MagicMock()
     ts = timezone.now()
     instance.execute_ch_query.return_value = _ch_result(
