@@ -214,6 +214,28 @@ class TestUnitText:
         assert len(units.CUT_NOTE.findall(text)) == 2 + long
         assert len(looked) == 2 + 2 * long
 
+    def test_a_long_conversation_to_be_redacted_is_cut_clear_of_values(
+        self, monkeypatch
+    ):
+        # The message is cut after 2,000 characters and before its last 1,000,
+        # and the tool's result after 300: each inside a card number.
+        monkeypatch.setattr(pii_scrubber, "find_pii", lambda texts, **_: None)
+        monkeypatch.setattr(units, "_message_limit", lambda *_: 3000)
+        card = "4111 1111 1111 1111"
+        first, last = ("aa " * 700)[:1990], ("cc " * 330)[:989] + "."
+        ask = f"{first} {card} {'b ' * 12_000}{card} {last}"
+        result = {"rows": f"{('dd ' * 95)[:284]}. {card} {'ee ' * 70}"}
+        turn = (ask, [("lookup", {}, result, True)], "Done.", "")
+        roots, steps = seed.spans("s1", [turn])
+        activity = {roots[0].trace_id: steps}
+
+        plain = units._conversation(roots, activity)
+        assert len(units.CUT_NOTE.findall(plain)) == 2
+        assert plain.count("4111 1111 [") == 1 and "] 1111 1111 c" in plain
+        clear = units._conversation(roots, activity, clear=True)
+        assert len(units.CUT_NOTE.findall(clear)) == 2
+        assert "4111" not in clear and "1111" not in clear
+
     def test_a_long_call_shares_the_budget_the_same_way(self):
         said = [
             {"speaker": "customer", "text": "My order is late. " * 2000},
