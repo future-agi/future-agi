@@ -1228,8 +1228,9 @@ paths:
         default:
           $ref: "#/components/responses/Error"
       description:
-        409 OMEGA_HUB_RULES_CHANGED when rulesVersion or the checklist keys are not current. The approver can never
-        be the submitter.
+        409 OMEGA_HUB_RULES_CHANGED when rulesVersion or the checklist keys are not current. 409
+        OMEGA_HUB_REVIEW_LOCKED while another maintainer holds the review, until somebody takes it over. The approver
+        can never be the submitter.
       parameters:
         - $ref: "#/components/parameters/submissionId"
       requestBody:
@@ -1253,6 +1254,8 @@ paths:
                 type: object
         default:
           $ref: "#/components/responses/Error"
+      description:
+        409 OMEGA_HUB_REVIEW_LOCKED while another maintainer holds the review, until somebody takes it over.
       parameters:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/review/reports:

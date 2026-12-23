@@ -439,14 +439,20 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			continuation.retriever = retriever
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
+		stampProvider(err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
-				if statusCode >= 400 && statusCode <= 599 {
-					return models.UpstreamRejection(statusCode)
-				}
 				var apiErr *models.APIError
-				if errors.As(err, &apiErr) && apiErr.UpstreamStatus >= 400 && apiErr.UpstreamStatus <= 599 {
-					return models.UpstreamRejection(apiErr.UpstreamStatus)
+				isAPIErr := errors.As(err, &apiErr)
+				if (statusCode < 400 || statusCode > 599) && isAPIErr {
+					statusCode = apiErr.UpstreamStatus
+				}
+				if statusCode >= 400 && statusCode <= 599 {
+					rej := models.UpstreamRejection(statusCode)
+					// The rejection drops the provider's code and text, which
+					// failover needs to know a moderation refusal by.
+					rej.ContentModerated = isAPIErr && routing.IsContentModerationBlock(apiErr)
+					return rej
 				}
 			}
 			return err
@@ -682,6 +688,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
+		stampProvider(err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
