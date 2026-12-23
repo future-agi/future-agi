@@ -121,3 +121,69 @@ func TestGenAINativeStreamCleanEOFWithoutTerminalFails(t *testing.T) {
 		t.Errorf("recorded status = %d, want 502", rec.status.Load())
 	}
 }
+
+func TestResponsesNativeStreamCleanEOFWithoutTerminalFails(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(
+			"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n" +
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n",
+		))
+	}))
+	defer up.Close()
+
+	off := false
+	srv, rec := newIncompleteEOFTestServer(t, map[string]config.ProviderConfig{
+		"openai": {BaseURL: up.URL, APIKey: "sk-openai-test", APIFormat: "openai", Models: []string{"gpt-4o"}, AutoDiscover: &off},
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-4o","stream":true,"input":"hi"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 SSE; body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "event: error") || !strings.Contains(body, "ended before completing") {
+		t.Fatalf("expected error event on incomplete Responses clean EOF, got:\n%s", body)
+	}
+	if rec.status.Load() != http.StatusBadGateway {
+		t.Errorf("recorded status = %d, want 502", rec.status.Load())
+	}
+}
+
+func TestResponsesNativeStreamCleanEOFWithTerminalSucceeds(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"done\"}\n\n" +
+				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_2\",\"status\":\"completed\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n",
+		))
+	}))
+	defer up.Close()
+
+	off := false
+	srv, rec := newIncompleteEOFTestServer(t, map[string]config.ProviderConfig{
+		"openai": {BaseURL: up.URL, APIKey: "sk-openai-test", APIFormat: "openai", Models: []string{"gpt-4o"}, AutoDiscover: &off},
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-4o","stream":true,"input":"hi"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 SSE; body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if strings.Contains(body, "event: error") || strings.Contains(body, "ended before completing") {
+		t.Fatalf("unexpected error event on completed Responses stream, got:\n%s", body)
+	}
+	if rec.status.Load() == http.StatusBadGateway {
+		t.Errorf("recorded status = %d, must not be 502 on completed stream", rec.status.Load())
+	}
+}

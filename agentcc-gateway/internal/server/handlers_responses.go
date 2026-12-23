@@ -868,6 +868,10 @@ relay:
 			}
 		}
 		if readErr == io.EOF {
+			if !sawTerminal {
+				streamErr = responsesStreamEndError(ctx, streamCallCtx, rc, incompleteStreamError())
+				break relay
+			}
 			ended = true
 			break relay
 		}
