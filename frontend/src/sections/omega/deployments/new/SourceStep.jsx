@@ -18,6 +18,7 @@ import {
   bundleFolder,
   formatBytes,
   readBundleArchive,
+  PACK_COMMAND,
 } from "../lib/bundle";
 import { shortDigest } from "../lib/format";
 import SampleProject from "./SampleProject";
@@ -136,6 +137,7 @@ function Picker({ kind, onPicked, busy }) {
         color="inherit"
         size="small"
         disabled={busy}
+        sx={{ flexShrink: 0 }}
         onClick={() => input.current?.click()}
         startIcon={
           <DeployIcon name={folder ? "folder" : "archive"} size={16} />
@@ -146,7 +148,8 @@ function Picker({ kind, onPicked, busy }) {
       <Typography typography="s2" color="text.secondary">
         {folder
           ? "The folder that holds omega.studio.json (or the omega.agent.json that omega init writes). It is bundled here, in your browser."
-          : "A .tar.gz with omega.studio.json, omega.workflow.json or omega.agent.json at its top level, holding only files and folders, made with tar --exclude=node_modules --exclude=.git -czf project.tar.gz -C project ."}
+          : "A .tar.gz with omega.studio.json, omega.workflow.json or omega.agent.json at its top level, holding only files and folders. To make one, run this in the folder above the project, with your folder's name after -C: " +
+            PACK_COMMAND}
       </Typography>
     </Box>
   );

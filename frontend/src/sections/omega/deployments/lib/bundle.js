@@ -35,6 +35,10 @@ const PROJECT_FILES = [
 const PROJECT_FILES_WORDS = `${PROJECT_FILES.slice(0, -1).join(", ")} or ${PROJECT_FILES[PROJECT_FILES.length - 1]}`;
 // EE's DEFAULT_BUNDLE_MAX_BYTES: the largest bundle a control plane accepts.
 export const MAX_BUNDLE_BYTES = 24 * 1024 * 1024;
+/** Packs a project by hand, run in the folder that holds the project's folder. */
+export const PACK_COMMAND =
+  "tar --exclude=node_modules --exclude=.git -czf project.tar.gz -C project .";
+const PACK_ADVICE = `Choose the project folder instead, or run this in the folder above it, with your folder's name after -C: ${PACK_COMMAND}`;
 const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
 const MAX_FILES = 20_000;
 
@@ -304,7 +308,7 @@ export async function bundleFolder(picked) {
   );
   if (!projectFile) {
     throw new BundleError(
-      `This folder has no ${PROJECT_FILES_WORDS} at its top level, so it is not an Omega project. Pick the folder that holds one, or add an ${PROJECT_MANIFEST} that names your entry; the sample project shows one.`,
+      `This folder has no ${PROJECT_FILES_WORDS} at its top level, so it is not an Omega project. Pick the folder that holds one, or add an ${PROJECT_MANIFEST} that names a JavaScript or TypeScript entry; the sample project shows one.`,
     );
   }
   const entries = await Promise.all(
@@ -344,6 +348,15 @@ export async function bundleFolder(picked) {
 const archiveExclusion = (path) =>
   path.split("/").pop().startsWith("._") ? "system file" : exclusionFor(path);
 
+/** Why a file could not be unpacked, and what to do. */
+function unreadable(bytes) {
+  if (bytes.length === 0) return `This file is empty. ${PACK_ADVICE}`;
+  // The first two bytes of every gzip file.
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b)
+    return "This .tar.gz is cut off or damaged. Download or pack it again, or choose the project folder instead.";
+  return `This file is not a .tar.gz archive. ${PACK_ADVICE}`;
+}
+
 /**
  * Check a .tar.gz. One that `omega deploy bundle --out` wrote is sent as it is;
  * one with extra members of another tool is packed again, without the files a
@@ -361,7 +374,7 @@ export async function readBundleArchive(file) {
   try {
     tar = await gunzip(archive);
   } catch {
-    throw new BundleError("This file is not a gzip-compressed tar archive.");
+    throw new BundleError(unreadable(archive));
   }
   let members;
   let excluded = [];
@@ -388,7 +401,7 @@ export async function readBundleArchive(file) {
   );
   if (!manifest) {
     throw new BundleError(
-      `This archive has no ${PROJECT_FILES_WORDS} at its root, so it is not an Omega project bundle. Pack it from inside the project: tar -czf project.tar.gz -C project .`,
+      `This archive has no ${PROJECT_FILES_WORDS} at its root, so it is not an Omega project bundle. ${PACK_ADVICE}`,
     );
   }
   return finish({
