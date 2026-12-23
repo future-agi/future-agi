@@ -292,7 +292,7 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
             sampleRate: 0.1,
           },
         }}
-        env={{}}
+        checks={{ env: {}, keepEnv: [] }}
       />,
     );
     const review = screen.getByTestId("deploy-review");

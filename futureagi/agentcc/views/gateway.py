@@ -196,6 +196,7 @@ from agentcc.services.gateway_runtime import (
     probe_gateway_runtime_capabilities,
 )
 from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
     lock_active_org_config,
     lock_ui_guardrails_policy,
     mirror_quick_editor_checks,
@@ -243,6 +244,7 @@ from agentcc.services.settings_errors import (
     failure_response,
     log_failure,
 )
+from agentcc.services.siem_settings import export_enabled
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from model_hub.services.gateway_provider_keys import (
     DISCOVERY_EXTRA_CONFIG_KEYS,
@@ -280,6 +282,10 @@ BATCH_NOT_CONFIRMED = (
 
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+_CONFIG_CHANGED_MESSAGE = (
+    "These settings changed after you opened them, so your change was not saved. "
+    "Check the latest values, then make your change again."
+)
 SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 
 # What update-provider answers when the request keeps part of the saved
@@ -885,6 +891,29 @@ def _summarize_provider_stats(
     }
 
 
+def _refuse_changed_sections(versions, active, expected_version, sections):
+    """Refuse a patch made from a version whose patched sections have changed.
+
+    The versions are compared for equality, since a rollback activates a lower
+    number. A change to a section the patch leaves out is no conflict.
+    """
+    if active is not None and active.version == expected_version:
+        return
+    read = versions.filter(version=expected_version).first()
+
+    def _section(config, name):
+        value = getattr(config, name, None) or {}
+        # Each save normalizes this section, which is not a user's change.
+        return (
+            normalize_cost_tracking_config(value) if name == "cost_tracking" else value
+        )
+
+    if read is None or any(
+        _section(read, name) != _section(active, name) for name in sections
+    ):
+        raise ActiveVersionConflictError
+
+
 def _without_nulls(section):
     """A patch section without its nulls, which delete what is stored."""
     if not isinstance(section, dict):
@@ -1418,6 +1447,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMutationResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -1434,6 +1464,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             change_description = (
                 raw_change_desc.strip() if isinstance(raw_change_desc, str) else ""
             )
+            expected_version = config_patch.pop("expected_version", None)
             if not config_patch:
                 return self._gm.bad_request(
                     "Config patch must include at least one section"
@@ -1672,6 +1703,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 desc=change_description or "Config update",
                 lock_ui_guardrails=mirror_guardrails,
                 create_ui_guardrails=bool(edited_guardrail_names),
+                expected_version=expected_version,
+                expected_sections=tuple(config_patch),
             )
             data = {"version": new_config.version, "gateway_synced": synced}
             if not synced:
@@ -1682,6 +1715,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except (MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
             return self._gm.bad_request(str(e))
+        except ActiveVersionConflictError:
+            return self._gm.custom_error_response(409, _CONFIG_CHANGED_MESSAGE)
         except DatabaseError as e:
             # Its text quotes the saved JSON around the value it refused.
             logger.error("update_config_error", **error_log_fields(e))
@@ -3418,6 +3453,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
                 "client_oauth": client_oauth_enabled(),
+                "siem_export": export_enabled(),
             },
         }
         caps = probe_gateway_runtime_capabilities()
@@ -3861,6 +3897,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         *,
         lock_ui_guardrails=False,
         create_ui_guardrails=False,
+        expected_version=None,
+        expected_sections=(),
     ):
         with transaction.atomic():
             lock_org_payload(org.id)
@@ -3873,6 +3911,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
             versions = org_config_versions(org)
             active_config = lock_active_org_config(org)
+            if expected_version is not None:
+                _refuse_changed_sections(
+                    versions, active_config, expected_version, expected_sections
+                )
             max_version = versions.aggregate(Max("version"))["version__max"] or 0
             next_version = max_version + 1
             if not active_config:

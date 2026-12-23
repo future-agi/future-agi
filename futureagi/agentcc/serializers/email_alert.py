@@ -291,6 +291,10 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             setattr(instance, attr, value)
         if provider_changed:
             instance.encrypted_config = None
+        if provider_changed or provider_config is not None:
+            # Corrected mail settings are tried at once, not after the wait
+            # that the failed sends built up (services/alert_dispatcher.py).
+            instance.dispatch_state = {**(instance.dispatch_state or {}), "retry": {}}
         if provider_config is not None:
             current_config = {}
             if instance.encrypted_config:

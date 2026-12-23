@@ -19,6 +19,8 @@ import SessionGate, { LoadingRows } from "./components/SessionGate";
 import { QuietTag } from "./components/StatusChip";
 import { RedeployDialog, RollbackDialog } from "./detail/actions";
 import DeploymentOverview from "./detail/DeploymentOverview";
+import HoldNotice from "./detail/manage/HoldNotice";
+import ManageMenu from "./detail/manage/ManageMenu";
 import RevisionsTab, { canRollBackTo } from "./detail/RevisionsTab";
 import {
   DeploymentEnvSecretsPane,
@@ -27,13 +29,14 @@ import {
   TestEndpointDialog,
   TestEndpointPanel,
 } from "./detail/DeploymentLiveWorkspace";
+import SettingsTab from "./detail/SettingsTab";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
   formatReplicaSummary,
-  holdOf,
 } from "./lib/deploymentStatus";
 import { isBusy } from "./lib/format";
+import { holdOf } from "./lib/holdState";
 import {
   DEPLOYMENT_TABS,
   deploymentPath,
@@ -135,6 +138,8 @@ function DetailBody({ id, tab }) {
       (r) => r.revision === deployment.liveRevision,
     ) ?? null;
 
+  const leave = () => navigate(deploymentsPath());
+
   const panels = {
     overview: (
       <DeploymentOverview deployment={deployment} healthProbe={healthProbe}>
@@ -149,7 +154,12 @@ function DetailBody({ id, tab }) {
     logs: <DeploymentLiveLogs deployment={deployment} />,
     revisions: <RevisionsTab deployment={deployment} />,
     runs: <DeploymentTracesPane deployment={deployment} />,
-    settings: <DeploymentEnvSecretsPane deployment={deployment} />,
+    settings: (
+      <>
+        <DeploymentEnvSecretsPane deployment={deployment} />
+        <SettingsTab deployment={deployment} onDeleted={leave} />
+      </>
+    ),
   };
 
   return (
@@ -189,7 +199,7 @@ function DetailBody({ id, tab }) {
             }}
           />
           {deployment.region ? <QuietTag>{deployment.region}</QuietTag> : null}
-          {!statusInfo.isStopped && !statusInfo.isPaused && (
+          {!statusInfo.hold && (
             <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
           )}
           <QuietTag testId="live-revision">
@@ -277,9 +287,11 @@ function DetailBody({ id, tab }) {
               Rollback
             </Button>
           )}
+          <ManageMenu deployment={deployment} onDeleted={leave} />
         </Box>
       }
     >
+      <HoldNotice deployment={deployment} onDeleted={leave} />
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
           sx={{ boxShadow: "none" }}

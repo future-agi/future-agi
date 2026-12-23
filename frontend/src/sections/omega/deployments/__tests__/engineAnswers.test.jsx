@@ -238,6 +238,23 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     );
   });
 
+  it.each([
+    ["suspend", "Pausing"],
+    ["unsuspend", "Starting again"],
+  ])(
+    "names a running %s in the header and in Revisions",
+    async (action, word) => {
+      const changing = {
+        ...startAgainFailed,
+        status: "deploying",
+        operation: { ...startAgainFailed.operation, action, status: "running" },
+      };
+      await openPage(changing, { tab: "revisions" });
+      expect(header()).toHaveTextContent(word);
+      expect(revisionWords()).toEqual([word]);
+    },
+  );
+
   it("names a start again that failed", async () => {
     await openPage(startAgainFailed);
     expect(notice()).toHaveTextContent(
@@ -782,7 +799,8 @@ describe("Status words", () => {
   it("says Paused for a paused deployment, whatever its last status", () => {
     const paused = { ...live, suspended: { at: live.updatedAt } };
     expect(deriveDeploymentStatus(paused).label).toBe("Paused");
-    expect(listStatusOf(paused)).toEqual({ label: "Paused", role: "neutral" });
+    // The chip of the list says it from the same mark.
+    expect(listStatusOf(paused)).toBeNull();
   });
 
   it("never reads a live status with no live revision as Live", () => {

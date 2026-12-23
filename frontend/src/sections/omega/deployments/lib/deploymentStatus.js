@@ -1,3 +1,5 @@
+import { holdOf } from "./holdState";
+
 // Honest lifecycle, readiness, health-probe, and endpoint URL derivation for
 // Deployment detail views (DeploymentDetailPage + DeploymentLiveWorkspace).
 
@@ -35,6 +37,15 @@ const UNHEALTHY_PROBE_STATES = new Set([
   "failed",
 ]);
 
+// What keeps the agent from answering, in one word (holdState.js).
+export const HOLD_LABELS = {
+  paused: "Paused",
+  pausing: "Pausing",
+  starting: "Starting again",
+  stopped: "Stopped",
+  deleting: "Deleting",
+};
+
 const ROLE_TO_MUI_COLOR = {
   success: "success",
   danger: "error",
@@ -51,18 +62,10 @@ const lower = (value) =>
 const replicaState = (replica) => lower(replica?.state || replica?.status);
 
 /**
- * "stopped", "paused" or null. The server refuses every call to a deployment
- * that is held, and keeps `liveRevision` as the one to start again later.
- */
-export function holdOf(deployment) {
-  if (deployment?.stopped || lower(deployment?.status) === "stopped")
-    return "stopped";
-  return deployment?.suspended ? "paused" : null;
-}
-
-/**
- * Whether a revision serves. `liveRevision` is the server's own answer; only a
- * reply without that field is judged by its status word.
+ * Whether a revision serves. The server refuses calls to a deployment that is
+ * held (holdState.js) and keeps `liveRevision` as the one to start again.
+ * Otherwise that field is its own answer; only a reply without it is judged by
+ * its status word.
  */
 function hasServingRevision(deployment) {
   if (holdOf(deployment)) return false;
@@ -360,14 +363,15 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
   const rawStatus =
     typeof deployment?.status === "string" ? deployment.status.trim() : "";
   const normalizedStatus = rawStatus.toLowerCase();
-  const hold = holdOf(deployment);
-  const isStopped = hold === "stopped";
-  const isPaused = hold === "paused";
+  const hold = holdOf(deployment)?.kind ?? null;
   const isLive = hasServingRevision(deployment);
 
   let status;
-  if (isStopped) status = { label: "Stopped", role: "neutral" };
-  else if (isPaused) status = { label: "Paused", role: "neutral" };
+  if (hold)
+    status = {
+      label: HOLD_LABELS[hold],
+      role: hold === "pausing" || hold === "starting" ? "info" : "neutral",
+    };
   else if (isLive)
     status = servingStatus(deployment, normalizedStatus, health, replicas);
   else status = idleStatus(deployment, rawStatus, normalizedStatus);
@@ -379,8 +383,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
     muiColor: ROLE_TO_MUI_COLOR[role] || "default",
     isLive,
     hold,
-    isStopped,
-    isPaused,
+    isStopped: hold === "stopped",
     servingRevision: servingRevision(deployment),
     canServe,
     canTest: Boolean(endpointUrl) && canServe,
@@ -393,20 +396,18 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
 /**
  * What the list says about one deployment when its status word alone would be
  * wrong, or null when the word is right. A row has no health probe, so this
- * never claims "Healthy".
+ * never claims "Healthy". The chip itself has the words for a held one.
  */
 export function listStatusOf(deployment) {
-  const { label, role, isLive, isPaused, isStopped, replicas } =
+  const { label, role, isLive, hold, replicas } =
     deriveDeploymentStatus(deployment);
-  if (isStopped) return null;
+  if (hold) return null;
   const status = lower(deployment?.status);
   const failed = FAILED_STATUSES.has(status);
   const noneReady =
     replicas.known && replicas.ready === 0 && replicas.total > 0;
   const wordIsWrong = isLive
     ? replicas.asleep || failed || (noneReady && !BUSY_LABELS[status])
-    : isPaused ||
-      status === "live" ||
-      (failed && lastOutcome(deployment) === CANCELLED);
+    : status === "live" || (failed && lastOutcome(deployment) === CANCELLED);
   return wordIsWrong ? { label, role } : null;
 }

@@ -1666,7 +1666,10 @@ export default function WidgetChart({
               const cfg = seriesUnit
                 ? { ...leftAxisFormatConfig, ...getUnitRendering(seriesUnit) }
                 : leftAxisFormatConfig;
-              return makeFormatter(cfg)(val);
+              return escapeHtml(String(makeFormatter(cfg)(val) ?? ""));
+            },
+            title: {
+              formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
             },
           },
         }

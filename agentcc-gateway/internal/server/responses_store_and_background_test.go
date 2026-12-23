@@ -198,7 +198,7 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		})
 	}
 
-	t.Run("generic proxy that echoes background=false is refused", func(t *testing.T) {
+	t.Run("generic proxy that echoes background=false returns completed response with fallback header", func(t *testing.T) {
 		upstream := &stubResponsesProvider{
 			id:       "custom-proxy",
 			host:     "proxy.example.com",
@@ -210,11 +210,21 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.serve(h.h.CreateResponse, rec, req)
 
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
-		if !strings.Contains(rec.Body.String(), "background_not_supported") {
-			t.Errorf("body = %s, want code background_not_supported", rec.Body.String())
+		if upstream.calls != 1 {
+			t.Errorf("upstream calls = %d, want 1", upstream.calls)
+		}
+		if got := rec.Header().Get("X-AgentCC-Background-Fallback"); got != "synchronous" {
+			t.Errorf("X-AgentCC-Background-Fallback = %q, want %q", got, "synchronous")
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if out["id"] != "resp-2" || out["status"] != "completed" || out["background"] != false {
+			t.Fatalf("unexpected response body: %v", out)
 		}
 	})
 
@@ -232,6 +242,9 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("X-AgentCC-Background-Fallback"); got != "" {
+			t.Errorf("unexpected X-AgentCC-Background-Fallback = %q when background=true honored", got)
 		}
 		var out map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
