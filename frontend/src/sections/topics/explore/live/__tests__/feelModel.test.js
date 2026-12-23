@@ -5,6 +5,7 @@ import {
   feelRows,
   feelShareOf,
   feelHow,
+  feelPool,
   feelShareOptions,
   feelSortId,
   feelSorts,
@@ -162,5 +163,20 @@ describe("the feel picture's sort and heading", () => {
       "Most sessions first.",
     );
     expect(feelHow(FRUSTRATED, "name", 0.13)).toContain("A to Z.");
+  });
+
+  it("names the sessions an average is of when some have no feeling", () => {
+    expect(feelPool(506, 506, "calls")).toEqual({
+      label: "All 506 calls",
+      words: "all calls",
+    });
+    expect(feelPool(506, undefined).label).toBe("All 506 sessions");
+    const some = feelPool(506, 1024);
+    expect(some.label).toBe("506 of 1,024 sessions with a feeling");
+    expect(
+      feelHow(FRUSTRATED, "measure", 0.12, "sessions", some.words),
+    ).toContain(
+      "The dashed line is the average across the sessions with a feeling (12% frustrated).",
+    );
   });
 });

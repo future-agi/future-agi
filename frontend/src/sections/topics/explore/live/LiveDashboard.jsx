@@ -1892,6 +1892,7 @@ function ReadyDashboard({
             share={feelShare}
             sort={feelSortId(sort?.id)}
             units={counted}
+            matched={source?.totals?.matched_sessions}
             topicPath={topicPath}
           />
         ) : (

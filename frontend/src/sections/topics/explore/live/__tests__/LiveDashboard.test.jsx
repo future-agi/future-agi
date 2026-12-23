@@ -1765,6 +1765,56 @@ describe("How users feel, by request", () => {
     expect(last).not.toHaveAttribute("href");
   });
 
+  // 506 sessions at the top, 1k in the status and 150 beside a share of 72:
+  // three totals on one page, none of them explained.
+  it("says how many sessions the shares are of, where not all have a feeling", async () => {
+    const quiet = wantTopic("quiet", "Say hello", 0.07, {
+      satisfied: 20,
+      neutral: 40,
+      confused: 7,
+      frustrated: 5,
+    });
+    state.get.mockImplementation((url, config) => {
+      const kind = url.split("/").filter(Boolean).pop();
+      const whole = {
+        sessions: 1024,
+        matched_sessions: 1024,
+        measure: { value: 0.12 },
+      };
+      if (kind === "overview" && config?.params?.lens === "want")
+        return ok(overviewOf([{ ...quiet, sessions: 150 }], whole));
+      if (kind === "overview")
+        return ok({
+          ...overviewOf([feelTopic("neu", "Neutral", 506)], whole),
+          feelings: {
+            satisfied: 87,
+            neutral: 323,
+            confused: 37,
+            frustrated: 59,
+          },
+        });
+      return answers[kind] ? answers[kind]() : fail();
+    });
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    expect(
+      within(picture).getByText("506 of 1,024 sessions with a feeling"),
+    ).toHaveAttribute(
+      "title",
+      "In the other 518 the user gave no sign of how they felt, so no share counts them.",
+    );
+    const row = await within(picture).findByRole("link", {
+      name: "Say hello: 7% frustrated",
+    });
+    expect(within(row).getByTestId("feel-count")).toHaveTextContent(
+      /^72 of 150$/,
+    );
+  });
+
   it("reads the other built-in groupings ahead once this one has landed", async () => {
     answerFeel();
     setup({ entry: "/?lens=feel", config: feelConfig });
