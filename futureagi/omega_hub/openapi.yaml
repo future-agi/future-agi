@@ -1769,6 +1769,19 @@ paths:
           schema:
             enum:
               - requested
+        - name: q
+          in: query
+          required: false
+          description: Only publishers whose handle or name holds this text
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: At most this many publishers, by handle; all of them without it
+          schema:
+            type: integer
+            minimum: 1
   /omega-hub/v1/review/publishers/{handle}/verify:
     post:
       summary: Verify a publisher

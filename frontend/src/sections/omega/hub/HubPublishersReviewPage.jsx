@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -197,15 +197,41 @@ function Actions({ publisher }) {
 
 Actions.propTypes = { publisher: PropTypes.object.isRequired };
 
+// Every row has its own fields and buttons, so a Hub with thousands of
+// publishers draws them in parts.
+const ROWS_AT_ONCE = 20;
+// A search applies once typing pauses.
+const SEARCH_PAUSE_MS = 350;
+
 // Publisher verification and suspension (SPEC §6.5, §5.5).
 export default function HubPublishersReviewPage() {
   const me = useHubMe();
   const [filter, setFilter] = useState("requested");
+  const [typed, setTyped] = useState("");
+  const [words, setWords] = useState("");
+  const [shown, setShown] = useState(ROWS_AT_ONCE);
+  useEffect(() => {
+    const next = typed.trim();
+    if (next === words) return undefined;
+    const timer = setTimeout(() => {
+      setWords(next);
+      setShown(ROWS_AT_ONCE);
+    }, SEARCH_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [typed, words]);
+  const choose = (value) => {
+    setFilter(value);
+    setTyped("");
+    setWords("");
+    setShown(ROWS_AT_ONCE);
+  };
   const publishers = useReviewPublishers(
-    filter ? { verification: filter } : {},
+    // One more than the page draws tells whether there are more.
+    { verification: filter, q: words, limit: shown + 1 },
     Boolean(me.data?.isMaintainer),
   );
-  const rows = publishers.data || [];
+  const found = publishers.data || [];
+  const rows = found.slice(0, shown);
   return (
     <MaintainerGate
       title="Publishers"
@@ -215,12 +241,24 @@ export default function HubPublishersReviewPage() {
     >
       <SortTabsLite
         value={filter}
-        onChange={setFilter}
+        onChange={choose}
         options={[
           ["requested", "Verification requests"],
           ["", "All publishers"],
         ]}
       />
+      {!filter && (
+        <TextField
+          size="small"
+          type="search"
+          label="Find a publisher"
+          placeholder="Name or @handle"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          inputProps={{ "data-testid": "hub-find-publisher" }}
+          sx={{ maxWidth: 360 }}
+        />
+      )}
       {publishers.isLoading ? (
         <HubSkeletonCards count={2} />
       ) : publishers.isError ? (
@@ -230,7 +268,13 @@ export default function HubPublishersReviewPage() {
         />
       ) : rows.length === 0 ? (
         <HubEmpty
-          title={filter ? "No verification requests" : "No publishers"}
+          title={
+            words
+              ? `No publisher matches "${words}"`
+              : filter
+                ? "No verification requests"
+                : "No publishers"
+          }
         />
       ) : (
         rows.map((p) => (
@@ -254,6 +298,21 @@ export default function HubPublishersReviewPage() {
             <Actions publisher={p} />
           </HubSection>
         ))
+      )}
+      {found.length > shown && (
+        <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
+          <Typography typography="s2" color="text.secondary">
+            {`Showing the first ${shown} publishers.`}
+          </Typography>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => setShown(shown + ROWS_AT_ONCE)}
+          >
+            {`Show ${ROWS_AT_ONCE} more`}
+          </Button>
+        </Box>
       )}
     </MaintainerGate>
   );
