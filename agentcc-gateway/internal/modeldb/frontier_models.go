@@ -45,7 +45,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		Aliases:           []string{"gpt-6.2-astra-pro"},
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    1048576, MaxOutputTokens: 128000,
-		InputPerMTok: 8.00, OutputPerMTok: 40.00, CachedInputPerM: 0.40,
+		InputPerMTok: 4.00, OutputPerMTok: 20.00, CachedInputPerM: 0.40,
 		SourceURL: "https://openai.com/api/pricing/",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,

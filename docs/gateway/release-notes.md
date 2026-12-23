@@ -104,37 +104,30 @@ Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 **Who notices:** a caller that sends background requests to Groq. **What to
 do:** send them without `background`.
 
-### OpenAI prices: GPT-5.6 Sol, GPT-6.2 Astra and GPT-6.2 Sol
+### OpenAI prices: GPT-5.6 Sol and long prompts to GPT-6.2 Sol
 
-- `gpt-5.6-sol` and its alias `gpt-5.6` cost what OpenAI lists. In USD per
-  million tokens, for the gateway's own-key calls:
+- `gpt-5.6-sol`, its alias `gpt-5.6` and `gpt-6.2-sol` cost what OpenAI lists.
+  In USD per million tokens, for the gateway's own-key calls:
 
-  | Price                                   | Old     | New        |
-  | --------------------------------------- | ------- | ---------- |
-  | Input, output: `gpt-5.6`                | 4, 20   | 5, 30      |
-  | Input, output: `gpt-5.6-sol`            | 5, 30   | 5, 30      |
-  | Cached input, cache write: `gpt-5.6`    | 0.40, 5 | 0.50, 6.25 |
-  | Input, output over 272,000 tokens: both | 8, 30   | 10, 45     |
+  | Price                                                       | Old     | New        |
+  | ----------------------------------------------------------- | ------- | ---------- |
+  | `gpt-5.6`: input, output                                    | 4, 20   | 5, 30      |
+  | `gpt-5.6`: cached input, cache write                        | 0.40, 5 | 0.50, 6.25 |
+  | `gpt-5.6-sol`, `gpt-5.6`: input, output over 272,000 tokens | 8, 30   | 10, 45     |
+  | `gpt-6.2-sol`: input, output over 272,000 tokens            | 2, 10   | 4, 15      |
 
-- `gpt-6.2-astra` costs $8 per million input tokens and $40 for output, not $4
-  and $20. This holds on the platform too, where the price also decides the
-  credits of an evaluation that uses this model.
-- A prompt over 272,000 tokens has its own price: $16 and $60 for
-  `gpt-6.2-astra`, $4 and $15 for `gpt-6.2-sol`. It was charged at the normal
-  price.
 - The trace collector's bundled prices for `gpt-5.6-sol` and `gpt-5.6` change
   from $4 and $20 to $5 and $30.
-- Costs that the gateway already recorded and credits already charged do not
-  change. A dataset calculates the cost of a run prompt from its tokens each
-  time it shows it, so past runs on `gpt-6.2-astra` show the new price.
+- Costs that are already recorded do not change.
 
 Proof: `TestOpenAIModelsCostTheListedPrice`,
 `TestBundledOpenAIRatesKeepTheirRatios`,
 `TestBundledOpenAINamesHaveOnePrice`, `TestEmbeddedPriceOfGPT56Sol`.
 
 **Who notices:** an organization that calls these models with its own OpenAI
-key: its recorded cost goes up, and that cost counts toward its budgets. An
-organization that runs evaluations on `gpt-6.2-astra`: they use more credits.
+key. Its recorded cost goes up, and that cost counts toward its budgets.
+Platform features that bill from the cost the gateway reports, such as the
+agent evaluator and Falcon chat, follow the new price.
 **What to do:** check the limit of a budget that covers these models.
 
 ### A config rollback reaches the gateway
