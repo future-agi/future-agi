@@ -855,6 +855,8 @@ _STATUS_DEGRADED_ERROR_RATE = 10
 _STATUS_UNHEALTHY_ERROR_RATE = 50
 # The statuses the gateway answers a guardrail block with, the older one last.
 _GUARDRAIL_BLOCK_STATUS_CODES = (403, 446)
+# The error_category of a request that the organization's own limits refused.
+_OWN_LIMIT_ERROR_CATEGORIES = ("budget", "rate_limit")
 
 
 def _status_from_requests(stats: dict[str, Any]) -> str:
@@ -3338,9 +3340,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             except Exception as e:  # noqa: BLE001 - the request logs still give a status
                 logger.warning("providers_health_read_failed", **error_log_fields(e))
 
-            # Scoped provider stats from request logs (last 24h). A guardrail
-            # block and a request on Future AGI credits say nothing about the
-            # organization's own provider.
+            # Scoped provider stats from request logs (last 24h). These say
+            # nothing about the organization's own provider: a guardrail block,
+            # a refusal by a limit or budget, a request that the caller ended,
+            # and a request on Future AGI credits.
             stats_by_provider: dict[str, list[dict[str, Any]]] = {}
             default_workspace_ids: set[Any] = set()
             if org:
@@ -3357,6 +3360,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         guardrail_triggered=True,
                         status_code__in=_GUARDRAIL_BLOCK_STATUS_CODES,
                     )
+                    .exclude(error_category__in=_OWN_LIMIT_ERROR_CATEGORIES)
+                    .exclude(error_source="client")
                     .values("provider", "workspace_id")
                     .annotate(
                         request_count=Count("id"),
