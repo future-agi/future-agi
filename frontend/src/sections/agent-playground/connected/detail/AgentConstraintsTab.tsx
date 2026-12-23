@@ -902,7 +902,7 @@ export default function AgentConstraintsTab() {
                     {" marked"}
                   </>
                 ) : (
-                  row.state
+                  "None marked"
                 )}
               </Typography>
             )

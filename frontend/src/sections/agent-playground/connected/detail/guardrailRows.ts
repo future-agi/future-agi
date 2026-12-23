@@ -17,14 +17,7 @@ export interface GuardrailRow {
   hint?: string;
   /** What the rule applies to. */
   appliesTo: string;
-  /** The rule's state, as the user would say it. */
-  state: string;
 }
-
-const MODEL_STATE: Record<EpochModelMode, string> = {
-  locked: "Locked",
-  approved: "Approved list",
-};
 
 /**
  * Builds the Guardrails rows from what the agent already returns. The API has
@@ -59,7 +52,6 @@ export function guardrailRowsFor({
           ? "Held to the same cost and reply time limits as any change. Never to a model off this list."
           : "An epoch never switches the model.",
       appliesTo: "Model switches",
-      state: MODEL_STATE[modelMode],
     },
     {
       id: "must-pass",
@@ -73,7 +65,6 @@ export function guardrailRowsFor({
         environments.length > 0
           ? plural(envCount, "environment")
           : "No environments yet",
-      state: total > 0 ? `${total} marked` : "None marked",
     },
   ];
 }
