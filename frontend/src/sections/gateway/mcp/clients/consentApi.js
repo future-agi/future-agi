@@ -51,7 +51,11 @@ export async function revokeConsent(id, organizationId) {
 }
 
 export function consentError(error, fallback) {
-  const data = error?.response?.data;
+  // src/utils/axios rejects with the server's error body itself, not under
+  // `response`. Without a body its message is only transport text ("Network
+  // Error"), so read the reason only from the server's error (status: false).
+  const data =
+    error?.response?.data ?? (error?.status === false ? error : undefined);
   for (const value of [
     data?.result,
     data?.message,
@@ -60,7 +64,7 @@ export function consentError(error, fallback) {
   ]) {
     if (typeof value === "string") return value;
   }
-  if (error?.response?.status === 404) {
+  if (error?.statusCode === 404) {
     return "This sign-in request has expired or was already used. Start again from your MCP client.";
   }
   return fallback;

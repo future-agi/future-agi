@@ -1536,7 +1536,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = alerting_settings_error(value, lookups=lookups)
                         reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":
-                        reason = budget_keys_validation_error(org, value)
+                        reason = budget_keys_validation_error(
+                            org, value, stored_budgets=existing
+                        )
                     elif field == "privacy":
                         reason = privacy_patterns_error(value)
                     elif field == "ip_acl":
@@ -2828,7 +2830,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     level,
                     budget_config,
                 )
-                key_error = budget_keys_validation_error(org, updated_budgets)
+                key_error = budget_keys_validation_error(
+                    org, updated_budgets, stored_budgets=cfg.budgets
+                )
                 if key_error:
                     raise SettingsRefused(key_error)
                 cfg.budgets = updated_budgets

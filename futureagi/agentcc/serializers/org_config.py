@@ -920,6 +920,19 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         if org is not None:
             key_error = budget_keys_validation_error(org, value)
             if key_error:
+                # The guardrail, cache and routing pages send the stored budgets
+                # back with their own change: refuse only identifiers they add.
+                stored_budgets = (
+                    AgentccOrgConfig.no_workspace_objects.filter(
+                        organization=org, is_active=True, deleted=False
+                    )
+                    .values_list("budgets", flat=True)
+                    .first()
+                )
+                key_error = budget_keys_validation_error(
+                    org, value, stored_budgets=stored_budgets
+                )
+            if key_error:
                 raise serializers.ValidationError({"keys": key_error})
         return value
 

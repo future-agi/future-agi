@@ -74,10 +74,21 @@ def match_budget_keys(org, budgets: Any) -> dict[str, dict[str, Any]]:
     return result
 
 
-def budget_keys_validation_error(org, budgets: Any) -> str | None:
-    """Return an error string if ``budgets.keys`` references unknown gateway keys."""
+def budget_keys_validation_error(
+    org, budgets: Any, *, stored_budgets: Any = None
+) -> str | None:
+    """Return an error string if ``budgets.keys`` references unknown gateway keys.
+
+    An identifier already in ``stored_budgets`` is not refused: one saved earlier
+    (by key id or prefix, or for a key since deleted) must not block other saves.
+    """
     matches = match_budget_keys(org, budgets)
-    unmatched = [ident for ident, info in matches.items() if not info["matched"]]
+    stored = _budget_key_entries(stored_budgets)
+    unmatched = [
+        ident
+        for ident, info in matches.items()
+        if not info["matched"] and ident not in stored
+    ]
     if not unmatched:
         return None
     joined = ", ".join(sorted(unmatched))
