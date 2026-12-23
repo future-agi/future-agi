@@ -355,4 +355,58 @@ describe("Settings > API keys at desktop width", () => {
     });
     expect(button.textContent).toBe("Actions");
   });
+
+  it("sends single-column sort params to the API and disables sort on masked key columns", async () => {
+    setViewport(1440);
+    await renderKeys();
+
+    expect(state.grid.suppressMultiSort).toBe(true);
+
+    // Default fetch without sortModel omits sort_field and sort_order.
+    const initialParams = state.get.mock.calls[0][1].params;
+    expect(initialParams).not.toHaveProperty("sort_field");
+    expect(initialParams).not.toHaveProperty("sort_order");
+
+    // Masked hint columns are non-sortable; backend-sortable columns stay sortable.
+    for (const field of ["api_key", "secret_key"]) {
+      const column = state.grid.columnDefs.find((c) => c.field === field);
+      expect(column).toEqual(expect.objectContaining({ sortable: false }));
+    }
+    for (const field of ["key_name", "created_by", "created_at"]) {
+      const column = state.grid.columnDefs.find((c) => c.field === field);
+      expect(column.sortable).not.toBe(false);
+    }
+
+    // Active sortModel maps colId and sort to sort_field and sort_order.
+    state.get.mockClear();
+    await state.grid.serverSideDatasource.getRows({
+      request: {
+        startRow: 0,
+        endRow: 10,
+        sortModel: [{ colId: "key_name", sort: "asc" }],
+      },
+      success: () => {},
+      fail: () => {},
+    });
+    expect(state.get).toHaveBeenCalledWith(
+      "/accounts/key/get_secret_keys/",
+      expect.objectContaining({
+        params: expect.objectContaining({
+          sort_field: "key_name",
+          sort_order: "asc",
+        }),
+      }),
+    );
+
+    // Clearing the sortModel omits both keys again.
+    state.get.mockClear();
+    await state.grid.serverSideDatasource.getRows({
+      request: { startRow: 0, endRow: 10, sortModel: [] },
+      success: () => {},
+      fail: () => {},
+    });
+    const clearedParams = state.get.mock.calls[0][1].params;
+    expect(clearedParams).not.toHaveProperty("sort_field");
+    expect(clearedParams).not.toHaveProperty("sort_order");
+  });
 });
