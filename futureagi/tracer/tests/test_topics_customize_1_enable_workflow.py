@@ -565,6 +565,167 @@ def test_progress_and_finish_wait_out_a_busy_database(monkeypatch):
         assert kw["retry_policy"].maximum_attempts >= 5
 
 
+def _first_sort(monkeypatch, pages, *, sampled=0, stop_after=None):
+    """Runs a first sort over ``pages`` (the page step's answers, in order);
+    returns its result, the steps it took and the progress it recorded.
+    ``stop_after`` progress steps in, Topics reads as turned off."""
+    from asgiref.sync import async_to_sync
+
+    steps, seen, left = [], [], list(pages)
+
+    async def execute(name, arg, **kwargs):
+        steps.append(name.removeprefix("topics_").removeprefix("enable_"))
+        if name == "topics_enable_discover":
+            return {"sampled": sampled}
+        if name == "topics_enable_backfill_ids":
+            return left.pop(0)
+        if name == "topics_enable_progress":
+            seen.append((arg["done"], arg["total"]))
+            return {"stopped": len(seen) == stop_after}
+        return {}
+
+    monkeypatch.setattr(enable.workflow, "execute_activity", execute)
+    result = async_to_sync(enable._sort)({"project_id": "p"}, None)
+    return result, steps, seen
+
+
+def _ids(name, count, **page):
+    found = {"unit_ids": [f"{name}{i}" for i in range(count)], "next_after": None}
+    return {**found, "total": count, **page}
+
+
+def test_the_progress_is_recorded_from_the_first_topics_and_after_each_batch(
+    monkeypatch,
+):
+    """The page shows the first topics as soon as they are found and follows
+    the sort 50 units at a time, not a page of up to 1,000: this week's 120
+    units, then 60 older ones, 30 units of the sample among them."""
+    result, steps, seen = _first_sort(
+        monkeypatch,
+        [_ids("new", 120, whole=210, kept=20), _ids("old", 60, kept=10)],
+        sampled=30,
+    )
+
+    assert steps == (
+        ["discover", "progress", "backfill_ids"]
+        + ["drain_batch", "progress"] * 3
+        + ["backfill_ids"]
+        + ["drain_batch", "progress"] * 2
+        + ["finish"]
+    )
+    # Against the whole sort from the first page on, so it only ever rises
+    # and is full when the last unit is.
+    assert seen == [
+        (30, None),
+        (80, 210),
+        (130, 210),
+        (150, 210),
+        (200, 210),
+        (210, 210),
+    ]
+    assert result == {"status": "live", "done": 210}
+
+
+def test_a_project_turned_on_again_starts_from_what_it_kept(monkeypatch):
+    _, _, seen = _first_sort(
+        monkeypatch,
+        [_ids("new", 10, whole=3440, kept=1000), _ids("old", 30, kept=2400)],
+    )
+
+    assert seen == [(1010, 3440), (3440, 3440)]
+
+
+def test_a_sort_turned_off_stops_within_a_batch(monkeypatch):
+    result, steps, _ = _first_sort(
+        monkeypatch, [_ids("new", 1000, whole=1000)], stop_after=2
+    )
+
+    assert result == {"status": "stopped", "done": 100}
+    assert steps.count("drain_batch") == 2
+    assert "finish" not in steps
+
+
+def test_a_sort_running_from_before_keeps_its_steps(monkeypatch):
+    """A history recorded with one progress step a page replays on the same
+    steps: the marker is not in it."""
+    monkeypatch.setattr(enable.workflow, "in_workflow", lambda: True)
+    monkeypatch.setattr(enable.workflow, "patched", lambda name: False)
+
+    result, steps, seen = _first_sort(
+        monkeypatch, [_ids("new", 120), _ids("old", 60)], sampled=30
+    )
+
+    assert steps == (
+        ["discover", "backfill_ids"]
+        + ["drain_batch"] * 3
+        + ["progress", "backfill_ids"]
+        + ["drain_batch"] * 2
+        + ["progress", "finish"]
+    )
+    assert seen == [(150, 150), (210, 210)]
+    assert result["status"] == "live"
+
+
+def test_the_first_page_counts_the_whole_sort(
+    observe_project, config, store, monkeypatch
+):
+    config.coverage_rate = 0.5
+    config.save(update_fields=["coverage_rate"])
+    found = Rows(monkeypatch, [("u1", 1), ("u2", 2)], population=300)
+    store.upsert_fact(observe_project, "sessions", "u2")
+    ask = {"project_id": str(observe_project.id), "lens": None}
+
+    first = enable.run_backfill_ids({**ask, "window": "recent"})
+    later = enable.run_backfill_ids({**ask, "window": "recent", "after": 2})
+    older = enable.run_backfill_ids({**ask, "window": "older"})
+
+    assert (first["whole"], first["kept"]) == (150, 1)
+    assert later["whole"] is None
+    assert older["whole"] is None
+    # This week, the 30 days, then each later page its own window.
+    started = datetime.fromisoformat(config.backfill_progress["started_at"])
+    starts = [
+        filters[-1]["filter_config"]["filter_value"][0] for filters in found.counted
+    ]
+    assert starts == [
+        (started - timedelta(days=days)).isoformat() for days in (7, 30, 7, 30)
+    ]
+
+
+def test_a_sort_goes_on_when_the_whole_of_it_cannot_be_counted(
+    observe_project, config, store, monkeypatch
+):
+    found = Rows(monkeypatch, [("u1", 1)], population=1)
+    count = found.count_population
+
+    def once(*args, **kwargs):
+        if found.counted:
+            raise rows.PopulationUnavailable("too slow")
+        return count(*args, **kwargs)
+
+    monkeypatch.setattr(rows, "count_population", once)
+
+    page = enable.run_backfill_ids(
+        {"project_id": str(observe_project.id), "window": "recent", "lens": None}
+    )
+
+    assert page["unit_ids"] == ["u1"]
+    assert page["whole"] is None
+
+
+def test_the_counted_sort_replaces_what_the_preview_expected(observe_project, config):
+    step = {"project_id": str(observe_project.id), "lens": None}
+
+    enable.run_progress({**step, "done": 20, "total": None})
+    config.refresh_from_db()
+    assert config.backfill_progress["done"] == 20
+    assert config.backfill_progress["total"] == 100
+
+    enable.run_progress({**step, "done": 40, "total": 60, "whole": True})
+    config.refresh_from_db()
+    assert config.backfill_progress["total"] == 60
+
+
 def test_the_older_window_is_days_8_to_30(observe_project, config, store, monkeypatch):
     found = Rows(monkeypatch, [])
 

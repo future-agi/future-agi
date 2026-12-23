@@ -11,10 +11,12 @@ grouping's groups (CONTRACT §2.3).
    and a fact plus assignments for every sampled unit.
 2. The last 30 days are sorted: this week first, then days 8-30. Each page of
    up to 1,000 unit ids (``topics_enable_backfill_ids``) is read 50 at a time
-   through topics-2's ``topics_drain_batch``, one batch at a time to enforce the project credit cap, then the
-   progress is recorded (``topics_enable_progress``). The first sort reads at
-   most 20,000 units (CONTRACT C1); a project whose AI credits run out stops
-   there, paused.
+   through topics-2's ``topics_drain_batch``, one batch at a time to enforce
+   the project credit cap. The progress is recorded after the first topics
+   and after each batch (``topics_enable_progress``), so the page follows the
+   sort, and a sort turned off meanwhile stops within a batch. The first sort
+   reads at most 20,000 units (CONTRACT C1); a project whose AI credits run
+   out stops there, paused.
 3. ``topics_enable_finish`` turns the project live. A failure turns Topics
    back off (``topics_enable_fail``); the topics already written are kept,
    and a retry skips the lenses that have them.
@@ -76,6 +78,11 @@ WINDOW_NAMES = tuple(name for name, _, _ in WINDOWS)
 PAGE_LIMIT = 1000
 BATCH = 50
 PARALLEL_BATCHES = 1
+# Recording the progress after the first topics and after each batch, not once
+# a page, changed the steps a sort schedules. A sort running when this ships
+# replays without the marker and keeps its steps to its end (a sort takes hours
+# at most); keep the old path until none can be left.
+_STEPS_PATCH = "topics-sort-progress-per-batch-v1"
 # The most units the first sort reads (CONTRACT C1).
 BACKFILL_MAX_UNITS = 20000
 SAMPLE_SIZE = 500
@@ -832,8 +839,9 @@ def run_backfill_ids(input: dict) -> dict:
     Without a lens: the units of the scope in the window (``recent`` = the
     last 7 days, ``older`` = days 8-30, both ending when Topics was turned
     on), in the list's hash order, within the coverage share, minus the
-    units already read, up to ``cap - queued``. With a lens: the facts in
-    the window that lack that lens's reading, newest first."""
+    units already read (``kept`` counts those), up to ``cap - queued``; the
+    first page counts the whole sort too (``whole``). With a lens: the facts
+    in the window that lack that lens's reading, newest first."""
     from tracer.services import instant_eval_rows as rows
     from tracer.services.topics import session_source
     from tracer.services.topics.setup_preview import _is_date_item, _window_filter
@@ -884,9 +892,12 @@ def run_backfill_ids(input: dict) -> dict:
     filters.append(_window_filter(*window))
     population = rows.count_population(str(project.id), unit, filters)
     total = min(round(population.count * rate), cap)
-    if room <= 0 or population.count <= 0:
-        return {"unit_ids": [], "next_after": None, "total": total}
     after = input.get("after")
+    whole = None
+    if window_name == WINDOW_NAMES[0] and after is None:
+        whole = _whole_sort(rows, project, unit, filters[:-1], end, rate)
+    if room <= 0 or population.count <= 0:
+        return {"unit_ids": [], "next_after": None, "total": total, "whole": whole}
     picked = session_source.pick_rows(
         str(project.id), unit, population.filters, n=limit, after=after
     )
@@ -895,6 +906,7 @@ def run_backfill_ids(input: dict) -> dict:
         # Rows come in cityHash64 order, so no later page is in the share.
         next_after = None
     ids = [rid for rid, hashed in picked if _hash_kept(hashed, rate)]
+    held = len(ids)
     if store is not None and ids:
         read = set(
             store.facts(project, unit=unit, unit_ids=set(ids)).values_list(
@@ -902,7 +914,28 @@ def run_backfill_ids(input: dict) -> dict:
             )
         )
         ids = [rid for rid in ids if rid not in read]
-    return {"unit_ids": ids[:room], "next_after": next_after, "total": total}
+    return {
+        "unit_ids": ids[:room],
+        "next_after": next_after,
+        "total": total,
+        "kept": held - len(ids),
+        "whole": whole,
+    }
+
+
+def _whole_sort(rows, project, unit: str, scope: list, end, rate: float) -> int | None:
+    """How many units the whole first sort holds, both windows together and
+    within the coverage share: counted once, with the first page, so the
+    progress never reaches 100% on this week and then falls back. None when
+    they can't be counted now: the sort goes on and counts each window."""
+    from tracer.services.topics.setup_preview import _window_filter
+
+    window = _window_filter(*_window(0, WINDOW_DAYS, end=end))
+    try:
+        counted = rows.count_population(str(project.id), unit, [*scope, window])
+    except rows.PopulationUnavailable:
+        return None
+    return min(round(counted.count * rate), BACKFILL_MAX_UNITS)
 
 
 def _lens_page(
@@ -985,7 +1018,9 @@ def run_progress(input: dict) -> dict:
         else:
             progress["done"] = done
             if total is not None:
-                known = progress.get("total")
+                # What the setup preview expected stands until the sort has
+                # counted all it holds (``whole``).
+                known = 0 if input.get("whole") else progress.get("total")
                 progress["total"] = max(int(total), done, int(known or 0))
         config.backfill_progress = progress
         fields = ["backfill_progress", "updated_at"]
@@ -1289,8 +1324,28 @@ async def topics_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict
 
 
 # ─── Workflows ───────────────────────────────────────────────────────────────
-async def _drain(project_id: str, unit_ids: list[str], lens: str | None) -> int:
-    """Sorts a page's units, BATCH at a time, PARALLEL_BATCHES at once."""
+def _steps_recorded() -> bool:
+    """Whether this run records its progress after the first topics and after
+    each batch (``_STEPS_PATCH``). A run outside Temporal (a test) does."""
+    return not workflow.in_workflow() or workflow.patched(_STEPS_PATCH)
+
+
+def _ended(progress: dict | None, done: int) -> dict | None:
+    """How a sort ends when a progress step says it stops there, else None."""
+    if (progress or {}).get("paused"):
+        return {"status": "paused_credits", "done": done}
+    if (progress or {}).get("stopped"):
+        return {"status": "stopped", "done": done}
+    return None
+
+
+async def _drain(
+    project_id: str, unit_ids: list[str], lens: str | None, recorded=None
+) -> dict | None:
+    """Sorts a page's units, BATCH at a time, PARALLEL_BATCHES at once. With
+    ``recorded``, each group's progress is recorded by awaiting it with how
+    many of the page's units are through; when it says how the sort ends, the
+    rest of the page is left and that is returned."""
     chunks = [unit_ids[i : i + BATCH] for i in range(0, len(unit_ids), BATCH)]
     for start in range(0, len(chunks), PARALLEL_BATCHES):
         group = chunks[start : start + PARALLEL_BATCHES]
@@ -1311,7 +1366,12 @@ async def _drain(project_id: str, unit_ids: list[str], lens: str | None) -> int:
                 for chunk in group
             ]
         )
-    return len(unit_ids)
+        if recorded is not None:
+            through = sum(len(chunk) for chunk in chunks[: start + len(group)])
+            ended: dict | None = await recorded(through)
+            if ended is not None:
+                return ended
+    return None
 
 
 async def _sort(input: dict, lens: str | None) -> dict:
@@ -1337,9 +1397,40 @@ async def _sort(input: dict, lens: str | None) -> dict:
             return {"status": "stopped", "done": 0}
         sampled = int((found or {}).get("sampled") or 0) if lens is None else 0
         cap = 0 if (found or {}).get("empty") else max(0, BACKFILL_MAX_UNITS - sampled)
-        done = sampled
-        queued = 0
+        queued = through = 0
+        # The units the pages leave out as read before, the sample's among
+        # them: a project turned on again starts from what it kept.
+        kept = 0
         totals: dict[str, int] = {}
+        # What the whole sort holds, once the first page has counted it.
+        whole: int | None = None
+
+        def done_at(units: int) -> int:
+            return sampled + through + units + max(0, kept - sampled)
+
+        async def record(units: int = 0) -> dict | None:
+            """Records the progress with ``units`` more of the page through;
+            how the sort ends when the step says it does."""
+            done = done_at(units)
+            total = whole
+            if total is None and totals:
+                total = sampled + min(cap, sum(totals.values()))
+            progress = await workflow.execute_activity(
+                "topics_enable_progress",
+                {**step, "done": done, "total": total, "whole": whole is not None},
+                start_to_close_timeout=STEP_TIMEOUT,
+                heartbeat_timeout=HEARTBEAT_TIMEOUT,
+                retry_policy=STEP_RETRY,
+            )
+            return _ended(progress, done)
+
+        steps = _steps_recorded()
+        if steps and sampled:
+            # The first topics are stored with the sample's units: the page
+            # shows them from here, and what they hold grows by the batch.
+            ended = await record()
+            if ended is not None:
+                return ended
         for window in WINDOW_NAMES:
             after = None
             while queued < cap:
@@ -1360,20 +1451,18 @@ async def _sort(input: dict, lens: str | None) -> dict:
                 )
                 ids = list((page or {}).get("unit_ids") or [])
                 totals.setdefault(window, int((page or {}).get("total") or 0))
+                if whole is None and (page or {}).get("whole") is not None:
+                    whole = int(page["whole"])
+                kept += int((page or {}).get("kept") or 0)
                 queued += len(ids)
-                done += await _drain(project_id, ids, lens)
-                total = sampled + min(cap, sum(totals.values()))
-                progress = await workflow.execute_activity(
-                    "topics_enable_progress",
-                    {**step, "done": done, "total": total},
-                    start_to_close_timeout=STEP_TIMEOUT,
-                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
-                    retry_policy=STEP_RETRY,
-                )
-                if (progress or {}).get("paused"):
-                    return {"status": "paused_credits", "done": done}
-                if (progress or {}).get("stopped"):
-                    return {"status": "stopped", "done": done}
+                # Each batch records its own progress; a page with nothing to
+                # sort, or a run from before that, records it once.
+                ended = await _drain(project_id, ids, lens, record if steps else None)
+                through += len(ids)
+                if ended is None and not (steps and ids):
+                    ended = await record()
+                if ended is not None:
+                    return ended
                 after = (page or {}).get("next_after")
                 if after is None:
                     break
@@ -1384,7 +1473,7 @@ async def _sort(input: dict, lens: str | None) -> dict:
             heartbeat_timeout=HEARTBEAT_TIMEOUT,
             retry_policy=STEP_RETRY,
         )
-        return {"status": "live", "done": done}
+        return {"status": "live", "done": done_at(0)}
     except ActivityError as exc:
         await workflow.execute_activity(
             "topics_enable_fail",
