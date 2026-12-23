@@ -8,6 +8,11 @@ import SpendLimitCard from "../SpendLimitCard";
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   put: vi.fn(),
+  orgLevel: 15,
+}));
+
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: mocks.orgLevel }),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -15,7 +20,9 @@ vi.mock("src/utils/axios", () => ({
     get: (...args) => mocks.get(...args),
     put: (...args) => mocks.put(...args),
   },
-  endpoints: {},
+  endpoints: {
+    settings: { v2: { deploymentInfo: "/usage/v2/deployment-info/" } },
+  },
 }));
 
 vi.mock("notistack", async (importOriginal) => {
@@ -42,6 +49,7 @@ function renderCard() {
 describe("SpendLimitCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.orgLevel = 15;
   });
 
   it("allows clearing an existing monthly spend limit by emptying the field and saving", async () => {
@@ -177,37 +185,114 @@ describe("SpendLimitCard", () => {
     expect(screen.queryByRole("button", { name: /^Warn at/ })).toBeNull();
   });
 
-  it("says that a limit has no early warning and adds the usual ones", async () => {
+  const noWarning = {
+    hard_cap_usd: 40,
+    alert_thresholds: [100],
+    default: usual,
+  };
+
+  it("adds the usual warnings and keeps an amount that changed after the page was read", async () => {
+    mocks.get.mockResolvedValueOnce({ data: { result: noWarning } });
+    renderCard();
+    const button = await screen.findByRole("button", {
+      name: "Warn at 50% and 80%",
+    });
+    expect(
+      screen.getByText("No early warning is set for this limit."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("40");
+
+    // Somebody raised the limit meanwhile. The server keeps what is left out.
+    const raised = { ...noWarning, hard_cap_usd: 100 };
+    mocks.get.mockResolvedValue({
+      data: { result: { ...raised, alert_thresholds: [50, 80, 100] } },
+    });
+    mocks.put.mockImplementation(async (_, body) => ({
+      data: { result: { ...raised, ...body } },
+    }));
+    fireEvent.click(button);
+
+    expect(
+      await screen.findByText(
+        "Early warnings are set at 50% and 80% of this limit.",
+      ),
+    ).toBeInTheDocument();
+    expect(mocks.put.mock.calls).toEqual([
+      ["/usage/v2/spend-limit/", { alert_thresholds: [50, 80, 100] }],
+    ]);
+    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("100");
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Monthly spend limit updated",
+      { variant: "success" },
+    );
+  });
+
+  it("shows that the limit is gone when somebody removed it meanwhile", async () => {
+    mocks.get.mockResolvedValueOnce({ data: { result: noWarning } });
+    renderCard();
+    const button = await screen.findByRole("button", { name: /^Warn at/ });
+
     mocks.get.mockResolvedValue({
       data: {
-        result: { hard_cap_usd: 40, alert_thresholds: [100], default: usual },
+        result: { hard_cap_usd: null, alert_thresholds: [], default: usual },
       },
     });
-    mocks.put.mockResolvedValue({
-      data: { result: { hard_cap_usd: 40, alert_thresholds: [50, 80, 100] } },
+    mocks.put.mockRejectedValue({
+      response: { data: { result: "Set a hard cap first." } },
     });
+    fireEvent.click(button);
 
+    expect(await screen.findByText("Set a hard cap first.")).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue(""),
+    );
+    expect(screen.queryByText(/early warning/i)).toBeNull();
+  });
+
+  it("keeps the card and the reason when the limit cannot be read again", async () => {
+    mocks.get.mockResolvedValueOnce({ data: { result: noWarning } });
+    renderCard();
+    const button = await screen.findByRole("button", { name: /^Warn at/ });
+
+    mocks.get.mockRejectedValue(new Error("offline"));
+    mocks.put.mockRejectedValue(new Error("Service unavailable"));
+    fireEvent.click(button);
+
+    expect(await screen.findByText("Service unavailable")).toBeVisible();
+    await waitFor(() => expect(mocks.get.mock.calls.length).toBeGreaterThan(2));
+    expect(screen.getByText("Service unavailable")).toBeVisible();
+    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("40");
+  });
+
+  it("offers a member no button that the server refuses", async () => {
+    mocks.orgLevel = 3;
+    mocks.get.mockResolvedValue({ data: { result: noWarning } });
     renderCard();
 
     expect(
       await screen.findByText("No early warning is set for this limit."),
     ).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Warn at 50% and 80%" }),
-    );
-
-    await waitFor(() =>
-      expect(mocks.put).toHaveBeenCalledWith(expect.any(String), {
-        hard_cap_usd: 40,
-        alert_thresholds: [50, 80, 100],
-      }),
-    );
-    expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Monthly spend limit updated",
-      expect.anything(),
-    );
-    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("40");
+    expect(screen.queryByRole("button", { name: /^Warn at/ })).toBeNull();
   });
+
+  it.each([[[100]], [[50, 80, 100]]])(
+    "claims no warning where notices are not sent (%s)",
+    async (thresholds) => {
+      mocks.get.mockImplementation(async (url) => ({
+        data: {
+          result: url.includes("deployment-info")
+            ? { budget_notices_delivered: false }
+            : { ...noWarning, alert_thresholds: thresholds },
+        },
+      }));
+      renderCard();
+
+      await screen.findByLabelText("Monthly hard cap (USD)");
+      await waitFor(() =>
+        expect(screen.queryByText(/early warning/i)).toBeNull(),
+      );
+    },
+  );
 
   it.each([
     ["no limit", { hard_cap_usd: null, alert_thresholds: [] }],

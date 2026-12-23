@@ -11,7 +11,8 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Section from "src/components/section";
-import axios from "src/utils/axios";
+import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
+import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { getBillingV2Endpoint } from "./retentionConstants";
 
@@ -37,11 +38,18 @@ export default function SpendLimitCard() {
   const queryClient = useQueryClient();
   const suggestedHardCap = parseSuggestedHardCap();
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ["v2-spend-limit"],
     queryFn: () => axios.get(SPEND_LIMIT_ENDPOINT()),
     select: (res) => res?.data?.result ?? null,
     retry: false,
+  });
+  const { canEdit } = useGatewayAdmin();
+  const { data: billingPackage } = useQuery({
+    queryKey: ["deployment-info"],
+    queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
+    select: (res) => res?.data?.result,
+    staleTime: Infinity,
   });
 
   const [hardCapInput, setHardCapInput] = useState(() =>
@@ -63,14 +71,14 @@ export default function SpendLimitCard() {
     mutationFn: (payload) => axios.put(SPEND_LIMIT_ENDPOINT(), payload),
     onSuccess: (res, variables) => {
       setErrorMessage("");
-      if (variables?.hard_cap_usd == null) {
+      if (variables?.hard_cap_usd === null) {
         setHardCapInput("");
       }
       queryClient.setQueryData(["v2-spend-limit"], res);
       queryClient.invalidateQueries({ queryKey: ["v2-spend-limit"] });
       queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
       enqueueSnackbar(
-        variables?.hard_cap_usd == null
+        variables?.hard_cap_usd === null
           ? "Monthly spend limit removed"
           : "Monthly spend limit updated",
         { variant: "success" },
@@ -83,6 +91,8 @@ export default function SpendLimitCard() {
         err?.message ||
         "Could not update monthly spend limit.";
       setErrorMessage(typeof msg === "string" ? msg : "Validation failed.");
+      // The limit may have been changed or removed since this page read it.
+      queryClient.invalidateQueries({ queryKey: ["v2-spend-limit"] });
     },
   });
 
@@ -90,13 +100,17 @@ export default function SpendLimitCard() {
     return <Skeleton variant="rounded" height={120} />;
   }
 
-  if ((isError || !data) && suggestedHardCap == null) {
+  // A later read that fails keeps what the card shows, and why a save failed.
+  if (!data && suggestedHardCap == null) {
     return null;
   }
 
   const currentHardCap = data?.hard_cap_usd ?? null;
   // A contract's cap is not a limit that somebody saved on this card.
   const hasOwnLimit = currentHardCap != null && data?.source !== "contract";
+  // Where no notices are sent, the rows under Usage budgets say so.
+  const canWarn =
+    hasOwnLimit && billingPackage?.budget_notices_delivered !== false;
   const warnings = warningPercents(data?.alert_thresholds);
   const usualWarnings = warningPercents(data?.default?.alert_thresholds);
   const trimmedInput = hardCapInput.trim();
@@ -150,30 +164,33 @@ export default function SpendLimitCard() {
 
         {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
 
-        {hasOwnLimit && warnings.length > 0 && (
+        {canWarn && warnings.length > 0 && (
           <Typography variant="body2" color="text.secondary">
             {`Early warnings are set at ${percentList(warnings)} of this limit.`}
           </Typography>
         )}
-        {hasOwnLimit && !warnings.length && usualWarnings.length > 0 && (
+        {canWarn && !warnings.length && usualWarnings.length > 0 && (
           <Stack direction="row" spacing={1} alignItems="center">
             <Typography variant="body2" color="text.secondary">
               No early warning is set for this limit.
             </Typography>
-            <Button
-              variant="outlined"
-              color="inherit"
-              size="small"
-              disabled={saveMutation.isPending}
-              onClick={() =>
-                saveMutation.mutate({
-                  hard_cap_usd: currentHardCap,
-                  alert_thresholds: data.default.alert_thresholds,
-                })
-              }
-            >
-              {`Warn at ${percentList(usualWarnings)}`}
-            </Button>
+            {canEdit && (
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                disabled={saveMutation.isPending}
+                onClick={() =>
+                  // Without the amount: the saved one may have changed since
+                  // this page read it, and must stay as it is.
+                  saveMutation.mutate({
+                    alert_thresholds: data.default.alert_thresholds,
+                  })
+                }
+              >
+                {`Warn at ${percentList(usualWarnings)}`}
+              </Button>
+            )}
           </Stack>
         )}
 
