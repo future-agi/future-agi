@@ -856,12 +856,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="one-time operator sync: compares row counts after the backfill",
         ),
     },
-    "ee.cloud.tasks.retention": {
-        "hard_delete_expired_data": filed(
-            NOT_A_USER_READ,
-            why="weekly retention job: deletes rows soft-deleted long ago; no view",
-        ),
-    },
     "ee.usage.migration_preconditions": {
         "DEDUPE_DEFAULTS_SQL": filed(
             NO_SPAN_TABLE,
