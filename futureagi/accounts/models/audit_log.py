@@ -65,6 +65,10 @@ class AuditAction:
     DATASET_ACCESS_CHANGED = "dataset.access_changed"
     DATASET_ACCESS_REQUESTED = "dataset.access_requested"
     WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
+    # Public dataset links (model_hub/services/dataset_public_links.py).
+    # Not in CHOICES: `action` has no DB constraint, so no migration is needed.
+    DATASET_SHARE_LINK_CREATED = "dataset.share_link_created"
+    DATASET_SHARE_LINK_REVOKED = "dataset.share_link_revoked"
 
     # User eval template changes (model_hub/services/eval_template_audit.py).
     EVAL_TEMPLATE_CREATED = "eval_template.created"

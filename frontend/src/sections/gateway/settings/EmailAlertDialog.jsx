@@ -122,6 +122,15 @@ const hasText = (value) => Boolean(value?.trim());
 const storedConfigOf = (alert) =>
   alert?.providerConfig || alert?.provider_config || {};
 
+// The server sends a saved password only to the host and port it was saved for.
+const sameSmtpServer = (alert, host, port) => {
+  const cfg = storedConfigOf(alert);
+  return (
+    host.trim().toLowerCase() === (cfg.host || "").trim().toLowerCase() &&
+    Number(port) === Number(cfg.port || 587)
+  );
+};
+
 const formValuesFor = (alert) => {
   const cfg = storedConfigOf(alert);
   const smtp = alert?.provider === "smtp";
@@ -203,12 +212,17 @@ const alertSchema = (alert) => {
           fail(["smtpPort"], "Enter a port from 1 to 65535.");
         }
         const hasUsername = hasText(values.smtpUsername);
+        const savedPassword = keeps("smtp", "password");
         const hasPassword =
-          hasText(values.smtpPassword) || keeps("smtp", "password");
+          hasText(values.smtpPassword) ||
+          (savedPassword &&
+            sameSmtpServer(alert, values.smtpHost, values.smtpPort));
         if (hasUsername && !hasPassword) {
           fail(
             ["smtpPassword"],
-            "Enter the password too, or clear the username.",
+            savedPassword
+              ? "Enter the password again: the saved one is only sent to the host and port it was saved for."
+              : "Enter the password too, or clear the username.",
           );
         }
         if (!hasUsername && hasText(values.smtpPassword)) {
@@ -249,9 +263,12 @@ const buildProviderConfig = (values, alert) => {
     };
     if (values.smtpUsername) config.username = values.smtpUsername;
     if (values.smtpPassword) config.password = values.smtpPassword;
+    // An older alert can hold a password with no username: it sends without a
+    // login, and the server saves both or neither.
+    const saved = storedConfigOf(alert);
     const clearsSavedLogin =
       alert?.provider === "smtp" &&
-      hasText(storedConfigOf(alert).username) &&
+      (hasText(saved.username) || hasText(saved.password)) &&
       !hasText(values.smtpUsername);
     if (clearsSavedLogin) {
       config.username = "";
@@ -337,6 +354,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
   const events = watch("events");
   const provider = watch("provider");
   const cooldownMinutes = watch("cooldownMinutes");
+  const [smtpHost, smtpPort] = watch(["smtpHost", "smtpPort"]);
   const shownThresholds = shownThresholdFields(events);
   const keepsSecret = (secret) =>
     isEdit &&
@@ -607,6 +625,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
               <FormField
                 control={control}
                 name="smtpHost"
+                deps={["smtpPassword"]}
                 label="SMTP host"
                 required
                 placeholder="smtp.gmail.com"
@@ -614,6 +633,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
               <FormField
                 control={control}
                 name="smtpPort"
+                deps={["smtpPassword"]}
                 label="SMTP port"
                 required
                 type="number"
@@ -632,7 +652,10 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                 label="Password"
                 type="password"
                 placeholder={
-                  keepsSecret("password") ? "Leave empty to keep current" : ""
+                  keepsSecret("password") &&
+                  sameSmtpServer(alert, smtpHost, smtpPort)
+                    ? "Leave empty to keep current"
+                    : ""
                 }
                 helperText="Optional. Fill in both username and password, or neither."
               />

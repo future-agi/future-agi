@@ -84,6 +84,7 @@ from ee.agenthub.untrusted_content import json_data_block
 from ee.usage.services.gateway_llm_client import call_llm_raw, get_gateway_client
 from tracer.models.trace_error_analysis import ErrorClusterTraces
 from tracer.services.clickhouse.cluster_rca_spans import (
+    ClusterReadUnavailable,
     aggregate_span_field,
     aggregate_trace_field,
     distinct_sessions,
@@ -2679,7 +2680,12 @@ class ClusterAnalysisAgent:
                 "search(traces) requires ClickHouse, which is unavailable. "
                 "Retry once CH is back.",
             )
-        roots = trace_roots(self.project_id, matched) if matched else {}
+        try:
+            roots = trace_roots(self.project_id, matched) if matched else {}
+        except ClusterReadUnavailable:
+            # The matches and their count are the answer; only the snippets are
+            # missing.
+            roots = {}
         items = [
             {
                 "trace_id": self._mint_alias("trace", tid),
@@ -2940,10 +2946,12 @@ class ClusterAnalysisAgent:
                 {"cluster_id": group.cluster_id}, cluster_uuid=str(group.id)
             )
             if trace_uuids:
+                span_total: int | None
                 try:
                     _b, span_total = self._agg_span_count(trace_uuids, "span_status")
                 except Exception:
-                    span_total = 0
+                    # Unknown, not zero: a zero steers the run away from spans.
+                    span_total = None
 
                 telemetry: dict[str, Any] = {
                     "traces": len(trace_uuids),

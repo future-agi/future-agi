@@ -66,6 +66,15 @@ import {
   OBSERVE_GRID_MAX_CONCURRENT_REQUESTS,
 } from "src/config/runtime_limits";
 import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
+import {
+  setTopicFilterMeta,
+  topicParamOf,
+  useTopicFilterMeta,
+} from "src/sections/topics/explore/topicFilterStore";
+import {
+  loadPageTopics,
+  topicColumnDef,
+} from "src/sections/topics/explore/observe/topicColumnDef";
 
 const getSessionGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -93,22 +102,31 @@ const LoadingHeader = () => {
 // Shown instead of AG Grid's bare "No Rows To Show" when a read finds no
 // sessions. AG Grid's no-rows overlay ignores the pointer, so the docs link
 // turns pointer events back on to stay clickable.
-const SessionsNoRowsOverlay = () => (
-  <EmptyContent
-    title="No sessions in this time range"
-    description="Sessions group traces that share a session.id attribute. Add it to your spans to see sessions here, or try a wider time range."
-    action={
-      <Link
-        href={DOC_LINKS.sessions}
-        target="_blank"
-        rel="noopener noreferrer"
-        sx={{ pointerEvents: "auto" }}
-      >
-        How to add sessions
-      </Link>
-    }
-  />
-);
+// A topic filter still sorting its last 30 days shows "Sorting into
+// <topic>…" above the list instead; saying no sessions exist under it
+// would contradict that.
+const SessionsNoRowsOverlay = () => {
+  const topicSorting = useTopicFilterMeta((state) =>
+    Boolean(state.sessions?.sorting),
+  );
+  if (topicSorting) return null;
+  return (
+    <EmptyContent
+      title="No sessions in this time range"
+      description="Sessions group traces that share a session.id attribute. Add it to your spans to see sessions here, or try a wider time range."
+      action={
+        <Link
+          href={DOC_LINKS.sessions}
+          target="_blank"
+          rel="noopener noreferrer"
+          sx={{ pointerEvents: "auto" }}
+        >
+          How to add sessions
+        </Link>
+      }
+    />
+  );
+};
 
 const SessionGrid = React.forwardRef(
   (
@@ -128,6 +146,7 @@ const SessionGrid = React.forwardRef(
       onUserReorder,
       userIdForUserMode,
       turnFieldPreferences,
+      topicColumn,
     },
     gridApiRef,
   ) => {
@@ -269,6 +288,43 @@ const SessionGrid = React.forwardRef(
     // proper headers had loaded.
     const columnDefsRef = useRef([]);
 
+    // The Topic column (Insights › Topics), added after the server's
+    // columns where Topics is live. A page's rows are looked up together,
+    // through a ref so the datasource is not rebuilt when it turns on.
+    const topicProjectId = userIdForUserMode ? null : projectId;
+    const topicColumnRef = useRef(null);
+    useEffect(() => {
+      topicColumnRef.current = topicProjectId ? topicColumn : null;
+    }, [topicColumn, topicProjectId]);
+    const {
+      enabled: topicEnabled,
+      visible: topicVisible,
+      unit: topicUnit,
+      lenses: topicLenses,
+      filterLens: topicFilterLens,
+    } = topicColumn || {};
+    const topicDef = useMemo(
+      () =>
+        topicColumnDef(
+          {
+            enabled: topicEnabled,
+            visible: topicVisible,
+            unit: topicUnit,
+            lenses: topicLenses,
+            filterLens: topicFilterLens,
+          },
+          { projectId: topicProjectId, list: "sessions" },
+        ),
+      [
+        topicEnabled,
+        topicVisible,
+        topicUnit,
+        topicLenses,
+        topicFilterLens,
+        topicProjectId,
+      ],
+    );
+
     const [dateInterval] = useUrlState("dateInterval", "day");
 
     // Grid Options
@@ -345,14 +401,16 @@ const SessionGrid = React.forwardRef(
       );
 
       return {
-        columnDefs: columnDefsResult,
+        columnDefs: topicDef
+          ? [...columnDefsResult, topicDef]
+          : columnDefsResult,
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, updateObj]);
+    }, [columns, updateObj, topicDef]);
 
     useEffect(() => {
       columnDefsRef.current = columnDefs;
@@ -376,6 +434,13 @@ const SessionGrid = React.forwardRef(
         .map(({ colId, sort }) => ({ column_id: colId, direction: sort }));
       setSortSignature(JSON.stringify(nextSortModel));
     }, []);
+    // A list opened from a topic (`topic=<lens>:<id>`): the server narrows
+    // the rows to the topic's sessions and names it back. Read from the
+    // address on each render (the grid re-renders on every address change,
+    // through its URL state).
+    const topicParam = userIdForUserMode
+      ? null
+      : topicParamOf(globalThis.location?.search);
     const paginationRequestKey = useMemo(
       () =>
         JSON.stringify({
@@ -386,6 +451,7 @@ const SessionGrid = React.forwardRef(
           dateInterval: dateInterval || null,
           pageSize,
           sortSignature,
+          topic: topicParam,
         }),
       [
         dateInterval,
@@ -395,6 +461,7 @@ const SessionGrid = React.forwardRef(
         workspaceId,
         userIdForUserMode,
         sortSignature,
+        topicParam,
       ],
     );
     const previousPaginationRequestKeyRef = useRef(paginationRequestKey);
@@ -457,6 +524,7 @@ const SessionGrid = React.forwardRef(
                 dateInterval: dateInterval || null,
                 sort: sortParams,
                 pageSize: requestPageSize,
+                topic: topicParam,
               });
               if (cursorQueryKeyRef.current !== queryKey) {
                 inFlightPageLoads.current.clear();
@@ -475,6 +543,7 @@ const SessionGrid = React.forwardRef(
                   sort_params: JSON.stringify(sortParams),
                   filters: JSON.stringify(backendFilters),
                   ...(dateInterval && { interval: dateInterval }),
+                  ...(topicParam && { topic: topicParam }),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -664,6 +733,15 @@ const SessionGrid = React.forwardRef(
               params.api.totalRowCountIsLowerBound =
                 totalState.totalRowCountIsLowerBound;
               useSessionsGridStore.setState(totalState);
+              // The topic the server filtered to, for the bar above.
+              if (pageNumber === 0)
+                setTopicFilterMeta("sessions", topicParam ? metadata : null);
+              // The page's rows' topics, in one lookup.
+              loadPageTopics(
+                topicColumnRef.current,
+                { projectId: topicProjectId, list: "sessions" },
+                rows,
+              );
 
               const discoveredRowCount = publishPage({
                 request,
@@ -818,6 +896,8 @@ const SessionGrid = React.forwardRef(
       if (!event.data) {
         return;
       }
+      // A topic chip opens its topic, not the session.
+      if (event.event?.target?.closest?.("[data-topic-chip]")) return;
 
       setCurrentRowData(event.data);
       setNavigationContext(
@@ -960,6 +1040,8 @@ SessionGrid.propTypes = {
   isOnSavedView: PropTypes.bool,
   userIdForUserMode: PropTypes.string,
   turnFieldPreferences: PropTypes.object,
+  // useObserveTopicColumn's answer: whether and how to show the Topic column.
+  topicColumn: PropTypes.object,
 };
 
 export default SessionGrid;

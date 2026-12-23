@@ -50,6 +50,7 @@ def test_failed_run_lookup_on_last_attempt_marks_csat_failed_and_settles_run() -
 
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
         patch.object(CallExecution.objects, "select_related", return_value=qs),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(alk_sim, "_build_transcript_text", return_value=""),
@@ -82,6 +83,7 @@ def test_failed_run_lookup_on_retryable_attempt_keeps_running_without_settling()
 
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
         patch.object(CallExecution.objects, "select_related", return_value=qs),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(alk_sim, "_build_transcript_text", return_value=""),
@@ -112,6 +114,7 @@ def test_run_without_recordings_kept_skips_when_no_transcript() -> None:
 
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
         patch.object(CallExecution.objects, "select_related", return_value=qs),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(alk_sim, "_build_transcript_text", return_value=""),

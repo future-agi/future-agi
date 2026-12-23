@@ -779,14 +779,31 @@ def names_recording(key: Any) -> bool:
     return name in RECORDING_URL_FIELDS or "recording" in name.lower()
 
 
+_BASE64_AUDIO_IN_TEXT = re.compile(
+    r"data:audio/[A-Za-z0-9.+\-]+(?:;[A-Za-z0-9.+\-=]+)*;base64,[A-Za-z0-9+/=_-]+",
+    re.IGNORECASE,
+)
+
+
+def _holds_base64_audio(text: str) -> bool:
+    """Whether ``text`` holds a base64 audio data URI (plain or encoded)."""
+    lowered = text.casefold()
+    if "data:audio/" in lowered and "base64," in lowered:
+        return True
+    if "%" not in text and "\\" not in text:
+        return False
+    norm = normalised_text(text).casefold()
+    return "data:audio/" in norm and "base64," in norm
+
+
 def _is_url_text(text: str) -> bool:
-    """Whether ``text`` holds a URL, as ``normalised_text`` reads it.
+    """Whether ``text`` holds a URL or base64 audio data URI.
 
     So a URL with its slashes escaped (``https:\\/\\/``, ``\\u002f``) or
     percent-encoded once or more (``%3a%2f%2f``, ``%253a%252f%252f``), in any
     case, is one. Text with no ``%`` and no backslash is read as it is.
     """
-    if "://" in text:
+    if "://" in text or _holds_base64_audio(text):
         return True
     if "%" not in text and "\\" not in text:
         return False
@@ -816,7 +833,7 @@ def _blank_url_text(text: str) -> str:
     ``_URL_IN_TEXT`` does not match, is served empty instead, so no URL in
     it is served whatever its spelling.
     """
-    blanked = _URL_IN_TEXT.sub("", text)
+    blanked = _BASE64_AUDIO_IN_TEXT.sub("", _URL_IN_TEXT.sub("", text))
     return "" if _is_url_text(blanked) else blanked
 
 

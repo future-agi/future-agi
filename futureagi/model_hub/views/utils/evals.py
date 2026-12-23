@@ -19,7 +19,10 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalUserScriptError,
     MediaNotAccessibleError,
 )
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -427,6 +430,20 @@ def build_eval_instance(
         actor_user_id=actor_user_id,
     )
     return eval_instance
+
+
+def _reports_tokens(token_usage: Any) -> bool:
+    """Whether a usage dict counts at least one prompt or completion token (the
+    two keys the token pricing reads)."""
+    if not isinstance(token_usage, Mapping):
+        return False
+    return any(
+        isinstance(count, (int, float)) and not isinstance(count, bool) and count > 0
+        for count in (
+            token_usage.get("prompt_tokens"),
+            token_usage.get("completion_tokens"),
+        )
+    )
 
 
 def run_eval_func(
@@ -898,7 +915,6 @@ def run_eval_func(
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            raw_llm_cost = eval_cost.get("total_cost")
             llm_cost = known_total_cost(eval_cost, model=model, template=template.name)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost: float | Decimal = llm_cost + per_run_fee
@@ -908,7 +924,7 @@ def run_eval_func(
             # Composite children can return token usage with a zero `cost`;
             # in that case, charge model token pricing plus the per-run fee.
             _fallback_cost = 0
-            _pricing_source = eval_cost.get("pricing_source", "")
+            _fallback_priced: dict | None = None
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -926,12 +942,9 @@ def run_eval_func(
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
-                if not _pricing_source:
-                    _pricing_source = _fallback.get("pricing_source", "")
+                _fallback_priced = _fallback
             except Exception:
                 pass
-
-            cost_unknown = raw_llm_cost is None and _pricing_source == "unknown"
 
             is_composite_source = source in {
                 "composite_eval",
@@ -939,6 +952,20 @@ def run_eval_func(
                 "composite_eval_dataset",
                 "tracer_composite",
             }
+            # The unknown-price flag is read from the cost the amount came from.
+            # A composite child that reports no amount but used tokens is priced
+            # here from its tokens, so the lookup above is that cost (and "no
+            # price" from it is a real unknown price). Otherwise it is the
+            # evaluator's own cost: one it never collected is not unknown.
+            _amount_cost: dict = eval_cost
+            if (
+                is_composite_source
+                and not llm_cost
+                and _fallback_priced is not None
+                and _reports_tokens(_token_usage)
+            ):
+                _amount_cost = _fallback_priced
+            cost_unknown = cost_is_unknown(_amount_cost)
             cost_properties = {}
             if is_composite_source and not llm_cost and _fallback_cost:
                 actual_cost = Decimal(str(_fallback_cost)) + Decimal(str(per_run_fee))
@@ -946,7 +973,7 @@ def run_eval_func(
                     "llm_cost_usd": str(_fallback_cost),
                     "reported_llm_cost_usd": str(llm_cost),
                     "llm_cost_source": "token_pricing",
-                    "pricing_source": _pricing_source,
+                    "pricing_source": _amount_cost.get("pricing_source", ""),
                 }
 
             logger.info(

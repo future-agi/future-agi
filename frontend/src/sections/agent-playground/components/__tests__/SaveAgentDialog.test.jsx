@@ -171,6 +171,7 @@ describe("SaveAgentDialog changelog", () => {
           id: "old-prompt",
           name: "Prompt node",
           type: "atomic",
+          node_template_name: "llm_prompt",
           prompt_template: {
             model: "gpt-4",
             messages: [{ role: "system", content: "old instructions" }],
@@ -186,6 +187,7 @@ describe("SaveAgentDialog changelog", () => {
           id: "old-output",
           name: "Output node",
           type: "atomic",
+          node_template_name: "llm_prompt",
           prompt_template: { model: "gpt-4", messages: [] },
         },
       ],
@@ -202,6 +204,7 @@ describe("SaveAgentDialog changelog", () => {
           id: "n-prompt",
           name: "Prompt node",
           type: "atomic",
+          node_template_name: "llm_prompt",
           prompt_template: {
             model: "gpt-4",
             messages: [{ role: "system", content: "new instructions" }],

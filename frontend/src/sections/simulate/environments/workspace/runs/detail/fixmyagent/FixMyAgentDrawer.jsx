@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Stack, Typography, Button, Tab } from "@mui/material";
+import {
+  Box,
+  CircularProgress,
+  Stack,
+  Typography,
+  Button,
+  Tab,
+} from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
@@ -38,6 +45,24 @@ function refusalMessage(error) {
   return debugFailuresRefusalReason(error?.code);
 }
 
+function rerunErrorMessage(error) {
+  if (!error) return null;
+  const refusal = refusalMessage(error);
+  if (refusal) return refusal;
+  const statusCode = error?.statusCode ?? error?.response?.status;
+  if (statusCode === 402 || statusCode === 403) {
+    const detail =
+      error?.response?.data?.message ||
+      error?.response?.data?.detail ||
+      error?.message;
+    if (typeof detail === "string" && detail.trim()) {
+      return detail.trim();
+    }
+    return "Insufficient credits or usage limit reached to re-run analysis.";
+  }
+  return "Couldn't re-run analysis. Try again.";
+}
+
 export default function FixMyAgentDrawer({
   open,
   onClose,
@@ -47,6 +72,7 @@ export default function FixMyAgentDrawer({
   stats,
   blockedReason,
   diagnosisOnly = false,
+  evalsUpdatedAt = null,
   onLaunch,
   onViewCalls,
 }) {
@@ -57,6 +83,8 @@ export default function FixMyAgentDrawer({
     loadError,
     refetch,
     request,
+    rerun,
+    resetRequest,
     isRequesting,
     requestError,
   } = useDebugAnalysis(open ? executionId : null, { poll: open });
@@ -66,8 +94,13 @@ export default function FixMyAgentDrawer({
   // last refusal. The new request replaces the old error. Declared before the
   // request effect so both run in the same commit, in this order.
   const requested = useRef(null);
+  const resetRequestRef = useRef(resetRequest);
+  resetRequestRef.current = resetRequest;
   useEffect(() => {
-    if (open) requested.current = null;
+    if (open) {
+      requested.current = null;
+      resetRequestRef.current?.();
+    }
   }, [open, executionId]);
 
   // An open of an unanalyzed run queues its diagnosis; an analyzed one is read.
@@ -185,6 +218,21 @@ export default function FixMyAgentDrawer({
     Boolean(view.scoringWarning);
   const showDiagnosisOnlyNote =
     diagnosisOnly && tab === "diagnosis" && view.status === "completed";
+  const isRerunning = Boolean(
+    view.hasCompletedReport && (view.isWorking || isRequesting),
+  );
+  const rerunError =
+    view.status === "completed" && requestError
+      ? rerunErrorMessage(requestError)
+      : null;
+  const isStaleAfterEvalChanges = Boolean(
+    view.status === "completed" &&
+      evalsUpdatedAt &&
+      view.recordedAt &&
+      Date.parse(evalsUpdatedAt) > Date.parse(view.recordedAt),
+  );
+  const showRerunAction =
+    tab === "diagnosis" && (view.status === "completed" || view.isWorking);
 
   return (
     <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", sm: 570 }}>
@@ -251,6 +299,73 @@ export default function FixMyAgentDrawer({
             iconPosition="start"
           />
         </CustomTabs>
+
+        {showRerunAction && (
+          <Stack
+            spacing={0.75}
+            sx={{
+              px: 2.5,
+              py: 1.25,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+              bgcolor: isStaleAfterEvalChanges
+                ? "status.warning.bg"
+                : "background.paper",
+              flexShrink: 0,
+            }}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={1.25}
+            >
+              <Stack direction="row" alignItems="center" spacing={0.75}>
+                {isRerunning ? (
+                  <CircularProgress size={13} thickness={5} />
+                ) : isStaleAfterEvalChanges ? (
+                  <Iconify
+                    icon="solar:danger-triangle-linear"
+                    width={15}
+                    sx={{ color: "status.warning.fg", flexShrink: 0 }}
+                  />
+                ) : null}
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    color: isStaleAfterEvalChanges
+                      ? "status.warning.fg"
+                      : "text.secondary",
+                  }}
+                >
+                  {isRerunning
+                    ? "Re-running diagnosis…"
+                    : isStaleAfterEvalChanges
+                      ? "Evals changed since this diagnosis ran."
+                      : "Using current run eval verdicts."}
+                </Typography>
+              </Stack>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={
+                  view.isWorking || isRequesting || Boolean(blockedReason)
+                }
+                onClick={rerun}
+              >
+                Re-run analysis
+              </Button>
+            </Stack>
+            {rerunError && (
+              <Typography
+                role="alert"
+                sx={{ typography: "s3", color: "error.main" }}
+              >
+                {rerunError}
+              </Typography>
+            )}
+          </Stack>
+        )}
 
         {tab === "diagnosis" ? (
           <DiagnosisPane
@@ -337,6 +452,7 @@ FixMyAgentDrawer.propTypes = {
   blockedReason: PropTypes.string,
   // Hosted/non-code agents (Vapi, Retell, endpoint) show diagnosis only, never Run Epoch.
   diagnosisOnly: PropTypes.bool,
+  evalsUpdatedAt: PropTypes.string,
   onLaunch: PropTypes.func,
   onViewCalls: PropTypes.func,
 };

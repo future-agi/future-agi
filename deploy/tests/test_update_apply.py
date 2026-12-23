@@ -997,6 +997,24 @@ class ApplySuccessTests(UpdaterCase):
             ),
             ("receipt", "succeeded"),
             ("clear_journal",),
+            # After the receipt: the harness versions backfill.
+            (
+                "compose",
+                (
+                    "exec",
+                    "-T",
+                    "-e",
+                    "SERVICE_TYPE=bootstrap",
+                    "-e",
+                    "STARTUP_DB_MUTATION_MODE=operator",
+                    "app",
+                    "python",
+                    "manage.py",
+                    "harness_versions_backfill",
+                    "--auto",
+                ),
+                False,
+            ),
         ])
 
     def test_journal_is_on_disk_before_the_env_file_changes(self):
@@ -1152,6 +1170,19 @@ class ApplyModeTests(UpdaterCase):
                 ("pull", "backend", "frontend", "worker"),
                 ("up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"),
                 ("exec", "-T", "backend", "python", "manage.py", "seal_org_api_keys", "--status", "--check"),
+                (
+                    "exec",
+                    "-T",
+                    "-e",
+                    "SERVICE_TYPE=bootstrap",
+                    "-e",
+                    "STARTUP_DB_MUTATION_MODE=operator",
+                    "backend",
+                    "python",
+                    "manage.py",
+                    "harness_versions_backfill",
+                    "--auto",
+                ),
             ],
         )
         self.assertIn(("wait_api",), self.log)
@@ -1191,11 +1222,12 @@ class ApplyModeTests(UpdaterCase):
     def test_standalone_apply_runs_seal_org_api_keys_check_and_fails_closed(self):
         self.apply()
         exec_calls = [c for c in self.compose_calls() if c[0] == "exec"]
-        self.assertEqual(len(exec_calls), 1)
-        self.assertEqual(exec_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
-        self.assertIn("seal_org_api_keys --status --check", exec_calls[0][-1])
+        seal_calls = [c for c in exec_calls if "seal_org_api_keys" in " ".join(c)]
+        self.assertEqual(len(seal_calls), 1)
+        self.assertEqual(seal_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
+        self.assertIn("seal_org_api_keys --status --check", seal_calls[0][-1])
         self.assertGreater(
-            self.log.index(("compose", exec_calls[0], False)),
+            self.log.index(("compose", seal_calls[0], False)),
             self.log.index(("wait_standalone",)),
         )
 
@@ -1215,7 +1247,10 @@ class ApplyModeTests(UpdaterCase):
         self.build("production")
         staged_by(self)
         self.apply(finishing_plan(self))
-        self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
+        self.assertEqual(
+            [c for c in self.compose_calls() if "seal_org_api_keys" in " ".join(c)],
+            [],
+        )
         self.assertIn("reconcile_oss_upgrade_data --phase post-rollout", self.out.getvalue())
 
     def seal_check_answers(self, returncode, stderr):
@@ -1248,8 +1283,11 @@ class ApplyModeTests(UpdaterCase):
                         "has no `manage.py seal_org_api_keys --status --check`",
                     )
                     self.assertIn(receipt["note"], self.out.getvalue())
-                    execs = [c for c in self.compose_calls() if c[0] == "exec"]
-                    self.assertEqual(len(execs), 1)
+                    seal_execs = [
+                        c for c in self.compose_calls()
+                        if c[0] == "exec" and "seal_org_api_keys" in " ".join(c)
+                    ]
+                    self.assertEqual(len(seal_execs), 1)
 
     def test_apply_with_a_passing_seal_check_records_no_skip(self):
         for mode in ("standalone", "distributed"):
@@ -4264,7 +4302,7 @@ class StagedUpdateTests(UpdaterCase):
         self.assertEqual({c["component"]: c["current_tags"] for c in receipt["components"]},
                          {"standalone": ["v1.0.0"]})
         # The staged images are on the host with their signed digests: verified again, not pulled again.
-        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up", "exec"])
+        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up", "exec", "exec"])
         self.assertEqual([e[1] for e in self.log if e[0] == "env_write"], [{}])
         self.assertNotIn(("env_restore",), self.log)
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", "v1.1.0"))
@@ -6387,7 +6425,7 @@ class Round4PullOnlyWhatIsNeededTests(UpdaterCase):
         self.apply(finishing_plan(self))
         receipt = self.last_receipt()
         self.assertEqual((receipt["status"], receipt["resumes"]), ("succeeded", str(staged)))
-        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up", "exec"])
+        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up", "exec", "exec"])
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", TARGET))
         self.assertIn("Already on this host with the expected digest, not pulled: futureagi/standalone:v1.1.0",
                       self.out.getvalue())

@@ -49,6 +49,7 @@ func TestClassifyErrorTable(t *testing.T) {
 		{"context length by code", apiErr(400, "invalid_request_error", "context_length_exceeded", "too long"), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"context length by message", apiErr(400, "invalid_request_error", "", "This model's maximum context length is 8192 tokens"), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"anthropic prompt too long", apiErr(400, "invalid_request_error", "", "prompt is too long: 210000 tokens > 200000 maximum"), 0, models.ErrClassContextLength, models.OriginUpstream},
+		{"groq prompt too long", apiErr(400, "invalid_request_error", "", "Please reduce the length of the messages or completion."), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"content filter by code", apiErr(400, "invalid_request_error", "content_filter", "blocked"), 0, models.ErrClassContentFilter, models.OriginUpstream},
 		{"content policy by code", apiErr(400, "invalid_request_error", "content_policy_violation", "blocked"), 0, models.ErrClassContentFilter, models.OriginUpstream},
 		{"context canceled", context.Canceled, 0, models.ErrClassCancelled, models.OriginClient},
@@ -195,6 +196,45 @@ func TestAttemptStatusPrefersUpstreamStatus(t *testing.T) {
 		}
 		if class, _ := ClassifyError(c.err, 0); class != c.class {
 			t.Errorf("ClassifyError(%v) = %q, want %q", c.err, class, c.class)
+		}
+	}
+}
+
+func TestShouldAutoFallback(t *testing.T) {
+	modelParam := "model"
+	tempParam := "temperature"
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"openai 401 invalid_api_key", &models.APIError{Status: 401, ProviderStatus: 401, Code: "invalid_api_key", Message: "Incorrect API key provided"}, true},
+		{"mistral 402 billing", &models.APIError{Status: 402, ProviderStatus: 402, Code: "billing_no_api_budget_configured", Message: "No API budget configured"}, true},
+		{"provider 403 auth", &models.APIError{Status: 403, ProviderStatus: 403, Code: "permission_denied", Message: "API key lacks access"}, true},
+		{"provider 403 model banned", &models.APIError{Status: 403, ProviderStatus: 403, Code: "model_not_allowed", Message: "Model is banned"}, true},
+		{"cohere 404 not found", &models.APIError{Status: 404, ProviderStatus: 404, Code: "provider_404", Message: "model not found"}, true},
+		{"mistral 400 invalid model", &models.APIError{Status: 400, ProviderStatus: 400, Type: "invalid_model", Code: "1500", Message: "Invalid model: mistral-tiny"}, true},
+		{"google 400 invalid api key", &models.APIError{Status: 400, ProviderStatus: 400, Code: "INVALID_ARGUMENT", Message: "API key not valid. Please pass a valid API key."}, true},
+		{"google 400 api_key_invalid code", &models.APIError{Status: 400, ProviderStatus: 400, Code: "API_KEY_INVALID", Message: "Request failed"}, true},
+		{"google 400 expired api key", &models.APIError{Status: 400, ProviderStatus: 400, Code: "INVALID_ARGUMENT", Message: "API key is expired. Please renew the API key."}, true},
+		{"groq 400 decommissioned model", &models.APIError{Status: 400, ProviderStatus: 400, Code: "model_decommissioned", Message: "The model has been decommissioned"}, true},
+		{"openai 400 model param", &models.APIError{Status: 400, ProviderStatus: 400, Param: &modelParam, Message: "bad value"}, true},
+		{"rate limit 429", &models.APIError{Status: 429, ProviderStatus: 429, Code: "rate_limit_exceeded"}, true},
+		{"upstream 502", &models.APIError{Status: 502, ProviderStatus: 500, Code: "server_error"}, true},
+		{"circuit open", ErrCircuitOpen, true},
+		{"local circuit open", models.ErrProviderCircuitOpen(), true},
+		{"timeout", context.DeadlineExceeded, true},
+		{"client payload 400 temperature", &models.APIError{Status: 400, ProviderStatus: 400, Param: &tempParam, Message: "temperature must be between 0 and 2"}, false},
+		{"client payload 400 messages", &models.APIError{Status: 400, ProviderStatus: 400, Code: "invalid_request_error", Message: "messages: field required"}, false},
+		{"content filter 400", &models.APIError{Status: 400, ProviderStatus: 400, Code: "content_filter", Message: "Blocked by content filter"}, false},
+		{"moderation block 403", &models.APIError{Status: 403, ProviderStatus: 403, Code: "moderation_blocked", Message: "Flagged by moderation"}, false},
+		{"client canceled", context.Canceled, false},
+		{"gateway tool refusal", models.ErrToolRefusal("unsupported_tool_choice", "unsupported"), false},
+		{"gateway skipped credits", SkipHop(errors.New("prev"), models.ReasonSkippedInsufficientCredits), false},
+	}
+	for _, tc := range cases {
+		if got := ShouldAutoFallback(tc.err); got != tc.want {
+			t.Errorf("%s: ShouldAutoFallback = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

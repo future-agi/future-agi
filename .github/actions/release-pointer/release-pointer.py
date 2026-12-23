@@ -71,11 +71,18 @@ def is_release_head(head: str) -> bool:
     return bool(RELEASE_HEAD.fullmatch(head or ""))
 
 
-def _git(repo: Path, *args: str) -> str:
+def _git(repo: Path, *args: str, clear_github_auth: bool = False) -> str:
+    cmd = ["git", "-C", str(repo)]
+    if clear_github_auth:
+        cmd.extend(["-c", "http.https://github.com/.extraheader="])
+    cmd.extend(args)
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo), *args],
-            capture_output=True, text=True, timeout=120, check=False,
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         )
     except subprocess.TimeoutExpired as exc:
@@ -85,11 +92,13 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout
 
 
-def _git_with_retry(repo: Path, *args: str) -> str:
+def _git_with_retry(
+    repo: Path, *args: str, clear_github_auth: bool = False
+) -> str:
     last_exc: PointerError | None = None
     for delay in (*RETRY_DELAYS, None):
         try:
-            return _git(repo, *args)
+            return _git(repo, *args, clear_github_auth=clear_github_auth)
         except PointerError as exc:
             last_exc = exc
             if delay is None:
@@ -132,7 +141,12 @@ def release_line_heads(repo: Path, *, fetch: bool = True, probe=None) -> dict[st
     lines: dict[str, str] = {}
     if "origin" in remotes and fetch:
         listing = _git_with_retry(
-            repo, "ls-remote", "--heads", "origin", "refs/heads/release/v*"
+            repo,
+            "ls-remote",
+            "--heads",
+            "origin",
+            "refs/heads/release/v*",
+            clear_github_auth=True,
         )
         prefix = "refs/heads/"
     else:
@@ -168,7 +182,16 @@ def _candidate_head_commit(
             return head_sha
         if SHA.fullmatch(tested or ""):
             if fetch:
-                _git(repo, "fetch", "--quiet", "--no-tags", "--depth=2", "origin", tested)
+                _git(
+                    repo,
+                    "fetch",
+                    "--quiet",
+                    "--no-tags",
+                    "--depth=2",
+                    "origin",
+                    tested,
+                    clear_github_auth=True,
+                )
             merge = parents(repo, tested)
             return merge[1] if len(merge) == 2 else tested
         return ""
@@ -184,16 +207,31 @@ def is_release_gate_tag(event: str, ref: str) -> bool:
     return bool(RELEASE_GATE_TAG.fullmatch(ref.removeprefix("refs/tags/")))
 
 
-def _refuse_release_line_if_named(event: str, head: str, base: str, ref: str, ref_name: str) -> None:
+def _safe_ref(value: str, max_len: int = 128) -> str:
+    cleaned = value.replace("\r", " ").replace("\n", " ")
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len] + "..."
+    return repr(cleaned)
+
+
+def _escape_workflow_command(message: str) -> str:
+    return message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _refuse_release_line_if_named(
+    event: str, head: str, base: str, ref: str, ref_name: str
+) -> None:
     if event == "pull_request" and RELEASE_LINE.fullmatch(head or ""):
         if base == "main":
             raise PointerError(
-                f"{head} into main pairs its satellites only at the commits its release recorded, "
-                "which is not designed yet, so it is refused rather than paired by branch name."
+                f"{head} into main pairs its satellites only at the commits its release "
+                "recorded, which is not designed yet, so it is refused rather than "
+                "paired by branch name."
             )
+        target_base = _safe_ref(base) if base else "'unset'"
         raise PointerError(
-            f"{head} is a release line; pairing its satellites by branch name is refused "
-            f"(target base {base or 'unset'})."
+            f"{head} is a release line; pairing its satellites by branch name is "
+            f"refused (target base {target_base})."
         )
     tag = _tag_from_inputs(event, head, ref, ref_name)
     if tag and RELEASE_TAG.fullmatch(tag):
@@ -246,7 +284,16 @@ def derive(
         raise PointerError("The commit under test must be a full SHA")
     if fetch:
         # A depth-1 checkout records no parents; three levels reach main's tip's parents.
-        _git(repo, "fetch", "--quiet", "--no-tags", "--depth=3", "origin", tested)
+        _git(
+            repo,
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--depth=3",
+            "origin",
+            tested,
+            clear_github_auth=True,
+        )
     merge = parents(repo, tested)
     if len(merge) != 2:
         raise PointerError(
@@ -285,7 +332,7 @@ def main() -> int:
             release_gate=os.environ.get("RELEASE_GATE", "") == "true",
         )
     except PointerError as exc:
-        print(f"::error::{exc}")
+        print(f"::error::{_escape_workflow_command(str(exc))}")
         return 1
     output = os.environ.get("GITHUB_OUTPUT")
     if not output:

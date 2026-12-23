@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -163,9 +162,10 @@ func (h *Handlers) useProviderFailover(ctx context.Context, fo *routing.Failover
 }
 
 // shouldTryModelFallback reports whether err moves the request down its model
-// fallback chain. An auto-routed request falls back on a rate limit or an
-// upstream failure even when the org configured no failover: its runners-up
-// are part of the decision.
+// fallback chain. An auto-routed request falls back on provider-side failures
+// (including auth, billing, missing/invalid model, 429, 5xx, timeout, and open
+// circuit) even when the org configured no failover or a narrower status list:
+// its runners-up are part of the auto decision.
 func shouldTryModelFallback(fo *routing.Failover, rc *models.RequestContext, orgCfg *tenant.OrgConfig, err error) bool {
 	if isGatewayToolRequestError(err) {
 		return false
@@ -176,17 +176,13 @@ func shouldTryModelFallback(fo *routing.Failover, rc *models.RequestContext, org
 	if requestFallbackErr(rc, orgCfg, err) { // the request's own models[]
 		return true
 	}
+	if rc.Metadata["auto_model"] != "" && routing.ShouldAutoFallback(err) {
+		return true
+	}
 	if fo != nil {
 		return fo.ShouldFailover(err)
 	}
-	if routing.IsCircuitOpen(err) || errors.Is(err, routing.ErrCircuitOpen) {
-		return true
-	}
-	if rc.Metadata["auto_model"] == "" {
-		return false
-	}
-	var apiErr *models.APIError
-	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusTooManyRequests || apiErr.Status >= 500)
+	return routing.IsCircuitOpen(err) || errors.Is(err, routing.ErrCircuitOpen)
 }
 
 // admitFallbackHop reports whether the request may move on to model on

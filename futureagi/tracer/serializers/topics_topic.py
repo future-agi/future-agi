@@ -23,6 +23,8 @@ CARD_KINDS = ("measure", "incidence")
 UNITS_LIMIT = 5000
 PICK_AN_ATTRIBUTE = "Pick an attribute."
 STORIES = ("silent", "concentrated", "falls_short", "default")
+# The page's reads: the whole page, or its header and number strip first.
+DETAIL_PARTS = ("all", "head")
 
 
 # ─── Requests ────────────────────────────────────────────────────────────────
@@ -58,6 +60,14 @@ class TopicDetailQuerySerializer(_TopicWindowQuerySerializer):
     )
     # A measure id (§2.2.3); empty means the lens's default.
     measure = serializers.CharField(required=False, max_length=128, allow_blank=True)
+    # The lens the page's address names: a topic of another lens is not
+    # found, before anything is read.
+    lens = serializers.CharField(required=False, max_length=64, allow_blank=True)
+    # The page only: "head" reads the header and the number strip, marked
+    # partial, so the page shows them while the whole read ("all") runs.
+    part = serializers.ChoiceField(
+        choices=DETAIL_PARTS, required=False, default=DETAIL_PARTS[0]
+    )
 
     def validate_compare(self, value):
         return str(value).lower()
@@ -228,6 +238,8 @@ class TopicSeriesPointSerializer(serializers.Serializer):
     date = serializers.CharField()
     sessions = serializers.IntegerField()
     measure = serializers.FloatField(allow_null=True)
+    # The units that ended badly that day; null on a day with none read.
+    ended_badly = serializers.IntegerField(allow_null=True, required=False)
 
 
 class TopicMarkerSerializer(serializers.Serializer):
@@ -327,6 +339,27 @@ class TopicConcentrationCardSerializer(serializers.Serializer):
     note = serializers.CharField(allow_null=True)
 
 
+class TopicCountGoalSerializer(serializers.Serializer):
+    now = serializers.FloatField()
+    previous = serializers.FloatField(allow_null=True)
+    goal = serializers.IntegerField()
+    why = serializers.CharField()
+
+
+class TopicRouteSerializer(serializers.Serializer):
+    model = serializers.CharField()
+    # Cost a unit now and on the cheaper model, in USD.
+    cost = serializers.FloatField()
+    routed_cost = serializers.FloatField()
+    saving = serializers.FloatField()
+    resolution = serializers.FloatField()
+    # The units the cheaper model already served, and how many it resolved.
+    model_units = serializers.IntegerField()
+    model_resolution = serializers.FloatField()
+    # Resolution must stay at or above this after routing.
+    guard = serializers.FloatField()
+
+
 # ─── Responses ───────────────────────────────────────────────────────────────
 class TopicDetailResultSerializer(serializers.Serializer):
     topic = TopicDetailTopicSerializer()
@@ -343,6 +376,20 @@ class TopicDetailResultSerializer(serializers.Serializer):
     signals = serializers.DictField(child=TopicSignalSerializer())
     concentration = TopicConcentrationCardSerializer(many=True)
     story = serializers.ChoiceField(choices=STORIES)
+    # The suggested goal for a rate and why it is there ("the average
+    # across all sessions: 84%"); on the falls-short lens the goal is on the
+    # units a day instead: {now, previous, goal, why}.
+    goal = serializers.FloatField(allow_null=True, required=False)
+    goal_why = serializers.CharField(allow_null=True, required=False)
+    count_goal = TopicCountGoalSerializer(allow_null=True, required=False)
+    # How many of the topic's units logged an error. The API field is named
+    # errors, as Serializer's own.
+    errors = serializers.IntegerField(allow_null=True, required=False)  # type: ignore[assignment]
+    # A cheaper model already serving the topic as well, or null.
+    route = TopicRouteSerializer(allow_null=True, required=False)
+    # True on a head read (part=head): the sections below the number strip
+    # are empty until the whole page is read.
+    partial = serializers.BooleanField(required=False)  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
 
 
 class TopicDetailResponseSerializer(serializers.Serializer):

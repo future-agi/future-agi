@@ -60,20 +60,24 @@ type Options struct {
 	PrivateVendorHosts map[string]bool
 	// Budget is the late-bound per-run limit; nil: NoBudget.
 	Budget Budget
+	// SettlementStore optionally backs failed managed capability settlements so
+	// they survive transient ledger outages and gateway restarts.
+	SettlementStore billing.PendingSettlementStore
 	// Now is the clock; nil: time.Now.
 	Now func() time.Time
 }
 
 // Core is the capability core.
 type Core struct {
-	opts    Options
-	reg     *Registry
-	cards   CardSource
-	creds   Credentials
-	health  *healthBook
-	cache   *resultCache
-	accrued *accrual
-	egress  *http.Transport // the pinned, public-only transport behind every vendor client
+	opts               Options
+	reg                *Registry
+	cards              CardSource
+	creds              Credentials
+	health             *healthBook
+	cache              *resultCache
+	accrued            *accrual
+	pendingSettlements *billing.SettlementRetryQueue
+	egress             *http.Transport // the pinned, public-only transport behind every vendor client
 	// egressPrivate is the transport behind the vendors in PrivateVendorHosts only.
 	egressPrivate *http.Transport
 }
@@ -98,9 +102,64 @@ func NewCore(opts Options) *Core {
 	if opts.HoldTTL <= 0 {
 		opts.HoldTTL = 15 * time.Minute
 	}
+	var retryQueue *billing.SettlementRetryQueue
+	if opts.Ledger != nil {
+		retryQueue = billing.NewSettlementRetryQueue(opts.Ledger, billing.SettlementRetryOptions{
+			Component: "capability",
+			Store:     opts.SettlementStore,
+			Now:       opts.Now,
+		})
+	}
 	return &Core{opts: opts, reg: opts.Registry, cards: opts.Cards, creds: opts.Credentials,
 		health: newHealthBook(opts.Now), cache: newResultCache(opts.CacheTTL, opts.Now), accrued: newAccrual(opts.Now),
-		egress: newEgressTransport(opts.AllowPrivateVendorHosts), egressPrivate: newEgressTransport(true)}
+		pendingSettlements: retryQueue,
+		egress:             newEgressTransport(opts.AllowPrivateVendorHosts), egressPrivate: newEgressTransport(true)}
+}
+
+// StartSettlementReplay loads any persisted failed capability settlements and
+// starts background replay until ctx is cancelled or StopSettlementReplay runs.
+func (c *Core) StartSettlementReplay(ctx context.Context) {
+	if c != nil && c.pendingSettlements != nil {
+		c.pendingSettlements.Start(ctx)
+	}
+}
+
+// StopSettlementReplay stops the background capability settlement replay loop.
+func (c *Core) StopSettlementReplay() {
+	if c != nil && c.pendingSettlements != nil {
+		c.pendingSettlements.Stop()
+	}
+}
+
+// PendingSettlementCount reports how many failed capability settlements are
+// queued awaiting replay.
+func (c *Core) PendingSettlementCount() int {
+	if c != nil && c.pendingSettlements != nil {
+		return c.pendingSettlements.PendingCount()
+	}
+	return 0
+}
+
+// ReplayPendingSettlements immediately attempts to replay every queued failed
+// capability settlement and returns the number still pending.
+func (c *Core) ReplayPendingSettlements(ctx context.Context) int {
+	if c != nil && c.pendingSettlements != nil {
+		return c.pendingSettlements.Flush(ctx)
+	}
+	return 0
+}
+
+// DrainSettlements flushes queued capability settlements during graceful
+// shutdown, returning the count before and after the drain attempt.
+func (c *Core) DrainSettlements(ctx context.Context) (before, remaining int) {
+	if c == nil || c.pendingSettlements == nil {
+		return 0, 0
+	}
+	before = c.pendingSettlements.PendingCount()
+	if before == 0 {
+		return 0, 0
+	}
+	return before, c.pendingSettlements.Flush(ctx)
 }
 
 // Registry is the core's adapter registry.
@@ -257,7 +316,8 @@ func (c *Core) Do(ctx context.Context, rc *models.RequestContext, capability str
 			c.health.success(capability, cand.vendor, latency)
 			return c.served(rc, call, capability, cand, req, &a, resp, holdMicros, latency, org), nil
 		}
-		if transient(err) {
+		_, answered := vendorAnswered(err)
+		if transient(err) && (answered || !models.EndedByCallerWithin(ctx, c.Timeout(capability))) {
 			c.health.failure(capability, cand.vendor) // an input's 4xx says nothing of the vendor
 		}
 		c.failed(ctx, rc, call, cand, capability, req, &a, err, holdMicros, latency, org)

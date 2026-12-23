@@ -10,6 +10,7 @@ from rest_framework.fields import empty
 
 from accounts.models.user import User
 from model_hub.models.annotation_queues import (
+    PROJECT_SCOPED_QUEUE_FKS,
     SOURCE_TYPE_FK_MAP,
     AnnotationQueue,
     AnnotationQueueAnnotator,
@@ -810,16 +811,28 @@ class QueueItemSerializer(serializers.ModelSerializer):
                         source_obj, "id", None
                     )
                     validated_data[f"{fk_field}_id"] = source_pk
-                    if not validated_data.get("project") and not validated_data.get(
-                        "project_id"
-                    ):
-                        source_project_id = getattr(source_obj, "project_id", None)
-                        if source_project_id:
-                            validated_data["project_id"] = source_project_id
                 else:
                     raise serializers.ValidationError(
                         f"Source object not found: {source_type}={source_id}"
                     )
+
+                # Collector IDs are unique only within a project: stamp the
+                # verified source project and dedup on it, as add-items does.
+                identity = {f"{fk_field}_id": source_pk}
+                if fk_field in PROJECT_SCOPED_QUEUE_FKS:
+                    source_project_id = getattr(source_obj, "project_id", None)
+                    if not source_project_id:
+                        raise serializers.ValidationError(
+                            f"Source object not found: {source_type}={source_id}"
+                        )
+                    validated_data["project_id"] = source_project_id
+                    identity["project_id"] = source_project_id
+                elif not validated_data.get("project") and not validated_data.get(
+                    "project_id"
+                ):
+                    source_project_id = getattr(source_obj, "project_id", None)
+                    if source_project_id:
+                        validated_data["project_id"] = source_project_id
 
                 queue = validated_data.get("queue")
                 if (
@@ -827,7 +840,7 @@ class QueueItemSerializer(serializers.ModelSerializer):
                     and QueueItem.objects.filter(
                         queue=queue,
                         deleted=False,
-                        **{f"{fk_field}_id": source_pk},
+                        **identity,
                     ).exists()
                 ):
                     raise serializers.ValidationError(

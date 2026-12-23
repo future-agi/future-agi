@@ -634,7 +634,7 @@ class CallExecutionReferenceTests(unittest.TestCase):
         self.assertNotIn("surface_measurement_status", shapes["v1.66.0"])
         self.assertIn("surface_measurement_status", shapes["v1.68.0"])
         self.assertIn(
-            "inventory_shape(model,INVENTORY['CallExecution'])",
+            "inventory_shape(model,INVENTORY['CallExecution'],WRITTEN['CallExecution'])",
             reference.CALL_PREPARE,
         )
 
@@ -643,10 +643,10 @@ class ExecutionInventoryTests(unittest.TestCase):
     def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
         from deploy.tests.reference_inventory_sources import inventory_mismatches
 
-        for inventory in (
-            reference.TEST_EXECUTION_INVENTORY,
-            reference.CALL_EXECUTION_INVENTORY,
+        for name, inventory in (
+            ("TEST_EXECUTION_INVENTORY", reference.TEST_EXECUTION_INVENTORY),
+            ("CALL_EXECUTION_INVENTORY", reference.CALL_EXECUTION_INVENTORY),
         ):
-            models = {name: ("simulate", name) for name in inventory}
-            problems = inventory_mismatches(inventory, models)
+            models = {model: ("simulate", model) for model in inventory}
+            problems = inventory_mismatches(inventory, models, name=name)
             self.assertFalse(problems, "\n".join(problems))

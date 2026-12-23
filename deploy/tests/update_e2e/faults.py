@@ -574,23 +574,73 @@ def state_matrix(calls: Sequence[Call], actions: Iterable[str] = ("fail", "sigki
     return points_at(calls, state_positions(calls), actions)
 
 
+def _is_backfill_exec(call: Call) -> bool:
+    """Whether `call` is `_harness_versions_backfill`'s one-shot operator exec."""
+
+    if call.kind != "compose-exec":
+        return False
+    _, sub = compose_words(call.words)
+    return (
+        len(sub) >= 11
+        and sub[:6] == ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator"]
+        and sub[-4:] == ["python", "manage.py", "harness_versions_backfill", "--auto"]
+    )
+
+
+def _post_receipt_backfill_start(calls: Sequence[Call]) -> Optional[int]:
+    """Index where `_harness_versions_backfill` begins after rollout, if present."""
+
+    up_ran = False
+    for idx, call in enumerate(calls):
+        stage = call.transaction[0]
+        if call.kind == "up" and stage == "rollout" and call.ran:
+            up_ran = True
+            continue
+        if up_ran and stage == "absent":
+            return idx
+    return None
+
+
+def _is_valid_post_receipt_backfill(suffix: Sequence[Call]) -> bool:
+    """Whether `suffix` is a valid prefix of `_harness_versions_backfill`'s 5 calls."""
+
+    expected_kinds = ("config", "config-services", "ps", "inspect", "compose-exec")
+    if not suffix or len(suffix) > len(expected_kinds):
+        return False
+    for call, want_kind in zip(suffix, expected_kinds):
+        if call.transaction != ("absent", "absent", "absent"):
+            return False
+        if call.kind != want_kind:
+            return False
+        if want_kind == "compose-exec" and not _is_backfill_exec(call):
+            return False
+    return True
+
+
 def validate_transactions(calls: Sequence[Call], kind: str) -> None:
     """Check observed headers against independent Docker-command landmarks.
 
     Config-check follows the accepted env exchange; pulls/tags prepare images
     (they do NOT replace application containers). The up-help capability probe
     is the last preparation call. Its following ownership reads, and every up,
-    must already see the published rollout marker. A missing, late, premature,
-    regressing or foreign marker fails even if the updater's exit agrees with it.
+    must already see the published rollout marker. On `apply`, the optional
+    best-effort `_harness_versions_backfill` runs after the receipt was written
+    and the journal deleted (`absent`), as a single prefix of
+    `[config, config-services, ps, inspect, compose-exec]`. A missing, late,
+    premature, regressing or foreign marker fails even if the updater's exit
+    agrees with it.
     The wrapper observes publication, not physical power-loss durability.
     """
 
-    prepared = rollout = False
+    prepared = rollout = up_seen = False
     previous = "absent"
     ranks = {"absent": 0, "env_written": 1, "pulled": 2, "rollout": 3}
-    for call in calls:
+    for pos, call in enumerate(calls):
         if call.kind == "config-check":
             prepared = True
+        if rollout and kind == "apply" and up_seen and call.transaction == ("absent", "absent", "absent"):
+            if _is_valid_post_receipt_backfill(calls[pos:]):
+                return
         if rollout:
             allowed = ("rollout",)
         elif call.kind in ("config-check", "pull", "tag"):
@@ -621,6 +671,8 @@ def validate_transactions(calls: Sequence[Call], kind: str) -> None:
         if mutates_containers and stage != "rollout":
             raise AssertionError(f"call #{call.index}: container mutation without rollout publication")
         previous = stage
+        if call.kind == "up" and stage == "rollout" and call.ran:
+            up_seen = True
         if call.kind == "up-help":
             rollout = True
 
@@ -657,6 +709,13 @@ def phase_of(calls: Sequence[Call]) -> Tuple[str, Optional[Call]]:
     faulted = next((c for c in calls if c.action not in ("run", "pause")), None)
     if faulted is None:
         return "none", None
+    post_start = _post_receipt_backfill_start(calls)
+    if (
+        post_start is not None
+        and faulted.index >= calls[post_start].index
+        and _is_valid_post_receipt_backfill(calls[post_start:])
+    ):
+        return "post_receipt", faulted
     stage = faulted.transaction[0]
     phases = {"absent": "plan", "env_written": "prepare", "pulled": "prepare", "rollout": "rollout"}
     if stage not in phases:
@@ -735,6 +794,8 @@ def validate_survived_failures(calls: Sequence[Call], recorded: Sequence[Call] =
                    for required in recorded if required.kind == "image-inspect"
                    and required.transaction == ("pulled", *call.transaction[1:]))
 
+    post_start = _post_receipt_backfill_start(calls)
+    post_valid = post_start is not None and _is_valid_post_receipt_backfill(calls[post_start:])
     for position, call in enumerate(calls):
         if clean(call):
             continue
@@ -742,7 +803,11 @@ def validate_survived_failures(calls: Sequence[Call], recorded: Sequence[Call] =
         stage = call.transaction[0]
         allowed = False
         if call.action in ("fail", "fail-after"):
-            if call.kind == "compose-version" and stage == "absent":
+            if post_valid and post_start is not None and position >= post_start:
+                # Best-effort post-receipt harness versions backfill: a failed
+                # ownership check or exec warns and leaves the update applied.
+                allowed = True
+            elif call.kind == "compose-version" and stage == "absent":
                 # resolve_compose_command: plugin failure -> standalone v2 probe.
                 allowed = (call.program == "docker" and call.words == ["compose", "version", "--short"]
                            and bool(after) and after[0].program == "docker-compose"

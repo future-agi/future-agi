@@ -88,7 +88,7 @@ def test_mcp_server_makemigrations_check_and_single_leaf():
     assert len(leaves) == 1
     assert leaves[0] == (
         "mcp_server",
-        "0009_enable_observability_eval_writes_group",
+        "0011_oauth_refresh_token_families",
     )
 
 

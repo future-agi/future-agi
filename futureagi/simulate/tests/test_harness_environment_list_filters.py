@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from django.core.cache import cache
 from django.db import connection
@@ -31,6 +33,7 @@ from simulate.tests.test_agent_overview_api import (
     _job,
     _pinned_environment,
     _register,
+    _rows,
     _run_of,
     _run_test,
 )
@@ -702,6 +705,67 @@ def test_agent_filter_includes_failed_and_canceled_builds_linked_via_metadata(
         str(pinned.id),
     }
     assert {row["agent"]["id"] for row in filtered["results"]} == {str(target.id)}
+
+
+@pytest.mark.django_db
+def test_agent_filter_follows_the_metadata_agent_version_before_the_definition(
+    auth_client, organization, workspace
+):
+    target = _agent(organization, workspace, "Northwind")
+    other = _agent(organization, workspace, "Contoso")
+    target_version = target.create_version(
+        description="p", commit_message="v1", status="active"
+    )
+
+    def unlinked(minutes, metadata):
+        return _set(
+            _payload(_environment(target, minutes), metadata=metadata),
+            run_test=None,
+            agent_version=None,
+            state=State.FAILED,
+        )
+
+    version_only = unlinked(1, {"build_agent_version_id": str(target_version.id)})
+    version_wins = unlinked(
+        2,
+        {
+            "admitted_agent_version_id": str(target_version.id),
+            "agent_definition_id": str(other.id),
+        },
+    )
+    stale_version = unlinked(
+        3,
+        {
+            "build_agent_version_id": str(uuid.uuid4()),
+            "agent_definition_id": str(other.id),
+        },
+    )
+
+    shown = {
+        row["id"]: (row["agent"] or {}).get("id")
+        for row in _get(auth_client, workspace)["results"]
+    }
+    assert shown[str(version_only.id)] == str(target.id)
+    assert shown[str(version_wins.id)] == str(target.id)
+    assert shown[str(stale_version.id)] == str(other.id)
+
+    assert _ids(_get(auth_client, workspace, agent_definition_id=str(target.id))) == {
+        str(version_only.id),
+        str(version_wins.id),
+    }
+    assert _ids(_get(auth_client, workspace, agent_definition_id=str(other.id))) == {
+        str(stale_version.id),
+    }
+
+    rows = _rows(auth_client)
+    for agent, builds in (
+        (target, {version_only, version_wins}),
+        (other, {stale_version}),
+    ):
+        assert rows[agent.agent_name]["environment_count"] == len(builds)
+        assert {env["id"] for env in rows[agent.agent_name]["environments"]} == {
+            str(build.id) for build in builds
+        }
 
 
 @pytest.mark.django_db

@@ -28,7 +28,7 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -113,9 +113,6 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
-				// The org's own key: its attempt is byok and never feeds the
-				// node's shared model health.
-				rc.Metadata["billing_mode"] = billingBYOK
 				req.Model = upstream
 				err = nil
 			}
@@ -127,11 +124,7 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	} else {
 		req.Model = upstreamModel
 		if shouldApplyOrgProviderOverride(rc) {
-			resolved := provider
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
-			if provider != resolved {
-				rc.Metadata["billing_mode"] = billingBYOK
-			}
+			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 		}
 	}
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {

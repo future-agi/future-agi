@@ -310,6 +310,7 @@ class ToolsView(_OrsView):
                     b"",
                     accept=request.headers.get("Accept", "*/*"),
                     query=urlencode({"format": fmt}) if fmt else "",
+                    request=request,
                 )
             if playable.built_lock is not None:
                 try:
@@ -326,6 +327,7 @@ class ToolsView(_OrsView):
                 b"",
                 accept=request.headers.get("Accept", "*/*"),
                 query=urlencode({"format": fmt}) if fmt else "",
+                request=request,
             )
         playable = _playable(request, env_name)
         if playable.built_lock is not None:
@@ -470,6 +472,7 @@ class EpisodeRelayView(_OrsView):
             request_body(request) if request.method == "POST" else b"",
             accept=request.headers.get("Accept", "*/*"),
             query=urlencode({"format": fmt}) if fmt else "",
+            request=request,
         )
 
     def get(self, request, route, env_name=None):

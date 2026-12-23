@@ -48,9 +48,11 @@ from deploy.update.install import (  # noqa: E402
     CommandResult, InstallError, Installation, component_for, resolve_compose_command)
 from deploy.update.manifest import (  # noqa: E402
     COMPONENT_REPOSITORIES, COMPONENT_TAG_SUFFIX, ManifestError, parse_image_ref, read_deployment_file_list)
+from deploy.update.orchestrator import fingerprints  # noqa: E402
 from deploy.update.readiness import NotReady  # noqa: E402
 from deploy.update.receipt import STATE_DIR, StateDir, StateError  # noqa: E402
 from deploy.update.settings import DEFAULT_MANIFEST_URL, SettingsError  # noqa: E402
+from deploy.update.standalone_state import fingerprint_for_env  # noqa: E402
 from deploy.update.trust import Verification, VerificationError  # noqa: E402
 
 cli = importlib.import_module("deploy.update.__main__")
@@ -6556,6 +6558,40 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
             self.assertNotIn("extra", inst.config()["services"])
             self.assertEqual(services["app"]["variable"], "FUTURE_AGI_VERSION")
         self.each_release("override", self.checkout("override", override=override), check)
+
+    def test_an_automatic_env_commit_is_predicted_exactly(self):
+        # Released compose files give the app every .env key (env_file). An unattended update predicts, before it
+        # writes .env, the model its commit leads to, and refuses the rollout when the real one differs.
+        extras = {"FI_API_SECRET_PEPPER": envfile_module.Literal("a" * 64),
+                  "FI_API_SECRET_PEPPERS_RETIRED": envfile_module.Literal("retired-fixture"),
+                  "CODE_EXECUTOR_API_TOKEN": envfile_module.Literal("b" * 64),
+                  "AN_ENV_FILE_ONLY_KEY": envfile_module.Literal("c" * 64)}
+        root = self.checkout("env-commit", override=(
+            "services:\n  app:\n    env_file:\n      - path: .env\n        required: false\n"))
+        env = root / ".env"
+        # The gateway config is the one bind an operator may move, and only `../` puts it outside the checkout.
+        env.write_text("FUTURE_AGI_VERSION=v1.0.0\nOPERATOR_KEY=kept\nAGENTCC_CONFIG_PATH=../cfg/agentcc.yaml\n",
+                       encoding="utf-8")
+        before = env.read_bytes()
+        future = envfile_module.render_changes(
+            before.decode(), {"FUTURE_AGI_VERSION": "v1.1.0", **extras}).encode()
+
+        def check(inst, commands, version):
+            try:
+                self.assertEqual(fingerprint_for_env(inst, before), fingerprints(inst)[0])
+                predicted = fingerprint_for_env(inst, future, extra_env_changes=extras)
+                self.assertEqual(env.read_bytes(), before)
+                env.write_bytes(future)
+                committed = inst.fresh()
+                self.assertEqual(predicted, fingerprints(committed)[0])
+                self.assertIn(str(self.base / "cfg/agentcc.yaml"),
+                              [mount.get("source") for mount in committed.config()["services"]["app"]["volumes"]])
+                if version != (2, 24, 7):  # its `config --format json` leaves env_file unresolved
+                    self.assertEqual(committed.config()["services"]["app"]["environment"]["AN_ENV_FILE_ONLY_KEY"],
+                                     "c" * 64)
+            finally:
+                env.write_bytes(before)
+        self.each_release("env commit", root, check)
 
 
 

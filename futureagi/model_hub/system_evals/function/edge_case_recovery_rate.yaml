@@ -1,0 +1,109 @@
+eval_id: 292
+name: edge_case_recovery_rate
+display_name: "Edge Case Recovery Rate"
+description: Computes the percentage of edge-case simulation scenarios that were successfully resolved.
+criteria: Measures the fraction of edge-case scenarios recovered or passed during simulation.
+eval_tags:
+- Simulation
+- Agent
+- Voice
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Simulation results JSON list (or injected via _simulation_results).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import re
+
+        def _parse_bool(value, field_name):
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, (int, float)) and value in (0, 1):
+                return bool(value)
+            if isinstance(value, str):
+                norm = value.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {field_name!r}: {value!r}")
+
+        def _has_token(text, token):
+            return token in re.split(r"[^a-z0-9]+", text.lower())
+
+        raw = kwargs.get("_simulation_results")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = []
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot parse simulation results JSON: {exc}"
+                    ) from exc
+        if not isinstance(raw, list):
+            raw = []
+
+        rows = [row for row in raw if isinstance(row, dict)]
+        if not rows:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no simulation results provided",
+            }
+
+        def _is_edge_case(row):
+            for flag in ("is_edge_case", "edge_case"):
+                if row.get(flag) is not None and _parse_bool(row[flag], flag):
+                    return True
+            for field in ("category", "scenario_type", "scenario"):
+                val = row.get(field)
+                if isinstance(val, str) and _has_token(val, "edge"):
+                    return True
+            tags = row.get("tags")
+            if isinstance(tags, list):
+                for tag in tags:
+                    if isinstance(tag, str) and _has_token(tag, "edge"):
+                        return True
+            return False
+
+        edge_rows = []
+        for row in rows:
+            if not _is_edge_case(row):
+                continue
+            outcome_key = "recovered" if row.get("recovered") is not None else "passed"
+            if row.get(outcome_key) is None:
+                continue
+            edge_rows.append((row, outcome_key))
+
+        if not edge_rows:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no edge-case outcomes in simulation results",
+            }
+
+        resolved = sum(
+            1 for row, key in edge_rows if _parse_bool(row[key], key)
+        )
+        total = len(edge_rows)
+        rate = resolved / total
+        return {
+            "score": round(rate, 4),
+            "reason": f"Edge case recovery rate: {resolved}/{total} ({rate:.1%})",
+        }

@@ -157,14 +157,20 @@ def _delete_expired_request_logs_for_org(
     *,
     batch_size: int = _DEFAULT_BATCH_SIZE,
 ) -> int:
-    from agentcc.models import AgentccRequestLog
+    from agentcc.models import AgentccRequestLog, AgentccRequestOutcome
 
     manager = (
         getattr(AgentccRequestLog, "no_workspace_objects", None)
         or AgentccRequestLog.objects
     )
-    expired_qs = manager.filter(organization_id=org_id).filter(
-        Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
+    # Unordered, as in _purge: newest first would read every log that is kept
+    # before the first expired one, for each batch.
+    expired_qs = (
+        manager.filter(organization_id=org_id)
+        .filter(
+            Q(started_at__lt=cutoff) | Q(started_at__isnull=True, created_at__lt=cutoff)
+        )
+        .order_by()
     )
     deleted_total = 0
     while True:
@@ -175,6 +181,13 @@ def _delete_expired_request_logs_for_org(
         deleted_total += int(deleted_count)
         if len(batch_ids) < batch_size:
             break
+    # An outcome event ages out with the request log it describes. The count
+    # returned stays the request logs alone.
+    _purge(
+        AgentccRequestOutcome,
+        Q(organization_id=org_id, occurred_at__lt=cutoff),
+        batch_size,
+    )
     return deleted_total
 
 
