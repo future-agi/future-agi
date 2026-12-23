@@ -40487,6 +40487,7 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
   call_context: zod.looseObject({}).optional(),
   span_id: zod.string().optional(),
   trace_id: zod.guid().optional(),
+  project_id: zod.guid().optional(),
   session_id: zod.guid().optional(),
   call_id: zod.guid().optional(),
   run_test_id: zod.guid().optional(),

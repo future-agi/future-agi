@@ -8938,7 +8938,7 @@ def _clean_ch_id(value) -> str | None:
 
 
 def _playground_row_trace_and_session(
-    span_context, span_id, trace_id, org, *, need_session=True
+    span_context, span_id, trace_id, org, *, need_session=True, project_id=None
 ):
     """``(trace_id, session_id, project_id)`` of the evaluated span or trace.
 
@@ -8992,16 +8992,24 @@ def _playground_row_trace_and_session(
                 return (span_trace_id, span_session_id, str(span.project_id))
         if not trace_id:
             return unresolved
-        project_id = reader.newest_trace_project(str(trace_id), org_project_ids)
-        if not project_id:
+        if project_id is not None:
+            if str(project_id) not in org_project_ids:
+                return unresolved
+            trace_project_scope = [str(project_id)]
+        else:
+            trace_project_scope = org_project_ids
+        resolved_project_id = reader.newest_trace_project(
+            str(trace_id), trace_project_scope
+        )
+        if not resolved_project_id:
             return unresolved
         sessions = reader.trace_session_ids_by_trace_ids(
-            [str(trace_id)], project_ids=[str(project_id)]
+            [str(trace_id)], project_ids=[str(resolved_project_id)]
         )
     return (
         str(trace_id),
         _clean_ch_id(sessions.get(str(trace_id))),
-        str(project_id),
+        str(resolved_project_id),
     )
 
 
@@ -9723,6 +9731,12 @@ class EvalPlayGroundAPIView(APIView):
                                 organization=org
                             ).values_list("id", flat=True)
                         ]
+                        if _project_id is not None:
+                            if str(_project_id) not in active_project_ids:
+                                return self._gm.bad_request(
+                                    "The selected trace is unavailable."
+                                )
+                            active_project_ids = [str(_project_id)]
                         loop_project_id = ""
                         if active_project_ids:
                             pg_pid = (
@@ -9743,7 +9757,7 @@ class EvalPlayGroundAPIView(APIView):
                                         )
                                         or ""
                                     )
-                        if not loop_project_id:
+                        if not loop_project_id and _project_id is None:
                             deleted_project_ids = [
                                 str(p)
                                 for p in Project.all_objects.filter(
@@ -9820,6 +9834,7 @@ class EvalPlayGroundAPIView(APIView):
                             _trace_id,
                             org,
                             need_session=_need_session,
+                            project_id=_project_id,
                         )
                     )
                 except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):

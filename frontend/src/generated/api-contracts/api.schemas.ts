@@ -22761,6 +22761,7 @@ export interface EvalPlayGroundApi {
   call_context?: EvalPlayGroundApiCallContext;
   span_id?: string;
   trace_id?: string;
+  project_id?: string;
   session_id?: string;
   call_id?: string;
   run_test_id?: string;

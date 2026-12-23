@@ -652,3 +652,91 @@ def test_trace_request_with_unowned_project_id_returns_no_trace_context(preview)
 
     assert kwargs["trace_context"] is None
     _assert_no_trace_read(preview)
+
+
+def test_trace_request_with_project_id_pins_derived_session_context(preview):
+    """When two authorized projects share a trace_id, sending project_id pins
+    derived session_context lookup to that project."""
+    preview.org_projects.append(OTHER_PROJECT_ID)
+    preview.template.config = {"data_injection": {"session_context": True}}
+    preview.reader.newest_trace_project.side_effect = (
+        lambda _tid, pids: OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    )
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
+
+    assert kwargs["session_context"] is not None
+    preview.reader.newest_trace_project.assert_called_once_with(TRACE_ID, [PROJECT_ID])
+    preview.reader.trace_session_ids_by_trace_ids.assert_called_once_with(
+        [TRACE_ID], project_ids=[PROJECT_ID]
+    )
+
+
+def test_trace_request_with_unowned_project_id_skips_derived_session_context(preview):
+    """Sending an unowned project_id skips derived session_context lookup."""
+    preview.template.config = {"data_injection": {"session_context": True}}
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=OTHER_PROJECT_ID)
+
+    assert kwargs["session_context"] is None
+    preview.reader.newest_trace_project.assert_not_called()
+    preview.reader.trace_session_ids_by_trace_ids.assert_not_called()
+
+
+def test_tool_call_loop_preview_pins_project_id_and_rejects_unowned(
+    preview, monkeypatch
+):
+    """Tool-call-loop preview pins lookup to project_id and refuses unowned
+    projects with HTTP 400."""
+    from types import SimpleNamespace
+
+    from model_hub.views.separate_evals import EvalPlayGroundViewSet
+
+    preview.org_projects.append(OTHER_PROJECT_ID)
+    preview.reader.newest_trace_project.side_effect = (
+        lambda _tid, pids: OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    )
+    seen_get_trace: list[tuple[str, str]] = []
+
+    def fake_get_trace(tid, *, project_id=""):
+        seen_get_trace.append((tid, project_id))
+        return SimpleNamespace(id=tid, project_id=project_id)
+
+    monkeypatch.setattr(
+        "tracer.services.tool_call_loop_input.is_tool_call_loop_eval",
+        lambda _tpl: True,
+    )
+    monkeypatch.setattr(
+        "tracer.services.tool_call_loop_input.trace_tool_call_input",
+        lambda _trace, _tpl, _cfg: {"input": "loop"},
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.eval_loader.get_trace", fake_get_trace
+    )
+    monkeypatch.setattr(
+        "tracer.models.project.Project.objects.filter",
+        lambda **kw: SimpleNamespace(
+            values_list=lambda *_a, **_k: list(preview.org_projects),
+            exists=lambda: str(kw.get("id")) in preview.org_projects,
+        ),
+    )
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
+    assert kwargs["mapping"] == {"input": "loop"}
+    assert seen_get_trace == [(TRACE_ID, PROJECT_ID)]
+
+    preview.org_projects.remove(OTHER_PROJECT_ID)
+    seen_get_trace.clear()
+    view = EvalPlayGroundViewSet()
+    req = SimpleNamespace(
+        user=SimpleNamespace(organization=preview.org),
+        data={
+            "template_id": str(preview.template.id),
+            "trace_id": TRACE_ID,
+            "project_id": OTHER_PROJECT_ID,
+            "mapping": {},
+        },
+    )
+    resp = view.create(req)
+    assert resp.status_code == 400
+    assert seen_get_trace == []
