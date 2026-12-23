@@ -21,6 +21,35 @@ MAX_TERMS = 3
 MIN_TERMS = 2
 SMOOTHING = 1e-3
 NAME_CHARS = 120
+# What a group without a theme of its own is called: the namer is asked to
+# answer "Mixed" for one, and the others say the same.
+LEFTOVERS = frozenset(
+    {
+        "mixed",
+        "other",
+        "others",
+        "misc",
+        "miscellaneous",
+        "general",
+        "various",
+        "uncategorized",
+        "uncategorised",
+        "unnamed",
+        "none",
+    }
+)
+# The ones that say so whatever follows ("Other retail questions"); "General
+# knowledge" and "Mixed martial arts" are themes.
+LEFTOVER_FIRST = frozenset(
+    {"misc", "miscellaneous", "other", "uncategorized", "uncategorised"}
+)
+
+
+def is_leftover(name) -> bool:
+    """Whether a name says that its group is what was left over ("Mixed",
+    "Miscellaneous requests"): no topic to sort a session into."""
+    words = str(name or "").casefold().replace(".", " ").split()
+    return " ".join(words) in LEFTOVERS or bool(LEFTOVER_FIRST & set(words[:1]))
 
 
 def _clean(texts) -> list[str]:

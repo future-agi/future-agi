@@ -279,6 +279,23 @@ class TestNearest:
         assert assign.nearest([], CENTROIDS, 0.1) == []
 
 
+@pytest.mark.parametrize(
+    ("name", "leftover"),
+    [
+        ("Mixed", True),
+        ("other", True),
+        ("Miscellaneous One-Off Questions", True),
+        ("Other Retail Questions", True),
+        ("General", True),
+        ("General Knowledge Questions", False),
+        ("Mixed Martial Arts", False),
+        ("Refund status", False),
+    ],
+)
+def test_a_leftover_group_says_so_in_its_name(name, leftover):
+    assert naming.is_leftover(name) is leftover
+
+
 # ─── assign_fact ─────────────────────────────────────────────────────────────
 WANT = summarise.resolve_lenses(["want"])
 PLAN = summarise.resolve_lenses(

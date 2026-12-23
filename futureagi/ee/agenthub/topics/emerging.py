@@ -32,6 +32,7 @@ import structlog
 from django.utils import timezone
 
 from ee.agenthub.topics import embed
+from ee.agenthub.topics.naming import is_leftover
 from tracer.services.topics import store
 
 logger = structlog.get_logger(__name__)
@@ -51,7 +52,6 @@ QUOTES_KEPT = 2
 QUOTE_CHARS = 200
 KEYWORDS = 3
 LANGUAGE_CHARS = 40
-MIXED = "mixed"
 OPEN_STATUSES = ("active", "candidate")
 _WORD = re.compile(r"[a-z0-9][a-z0-9'-]*", re.I)
 _STOP = frozenset(
@@ -456,7 +456,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
         context = context_for(lens, config, ordered)
         name, description = _name(inside, outside, context, model_allowed)
         name = " ".join(str(name or "").split())[:255]
-        if not name or name.lower() == MIXED:
+        if not name or is_leftover(name):
             continue
         item = TopicReviewItem.objects.create(
             project=project,

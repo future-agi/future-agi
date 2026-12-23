@@ -49,6 +49,7 @@ from ee.agenthub.insights import clustering, facets, units
 from ee.agenthub.insights.facets import OUTCOMES
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError, Spend
 from ee.agenthub.topics import attribute_lens, summarise
+from ee.agenthub.topics.naming import is_leftover
 from tracer.services import instant_eval_rows as rows
 from tracer.services.analysis_retention import source_time
 from tracer.services.topics import session_source
@@ -469,6 +470,8 @@ def _cluster(items, context: str, spend: Spend, *, basic_only=False, pinned=None
     by_name: dict[str, clustering.Node] = {}
     named_by: dict[str, str] = {}
     for group, (name, description, namer) in zip(groups, names, strict=True):
+        if is_leftover(name):
+            continue
         members = [items[i].key for i in group]
         existing = by_name.get(name.lower())
         if existing:  # two clusters the model saw as one theme
@@ -493,6 +496,7 @@ def _cluster(items, context: str, spend: Spend, *, basic_only=False, pinned=None
     except InsightModelError:
         logger.warning("topics_organise_skipped", groups=len(subs))
         return flat, by_key, embed_model, named_by
+    tops = [top for top in tops if not is_leftover(top.name)]
     for top in tops:
         named_by.setdefault(top.id, MODEL)
     nodes = [(top, [s for s in subs if s.parent_id == top.id]) for top in tops]
