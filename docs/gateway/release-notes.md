@@ -54,8 +54,9 @@ Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
 
 **Who notices:** callers with a blocking daily, weekly or total budget, in the
 first moments after a gateway starts, and for as long as the control plane does
-not answer. This is so with Redis too: its counters survive the restart, and the
-budgets still wait for the read. A client that matches the reason
+not answer. A budget with room left waits too, as the gateway cannot know that it
+has. So does one on a gateway with Redis: its counters survive the restart, and
+the budgets still wait for the read. Also a client that matches the reason
 `redis_unavailable` for such a call. **What to do:** nothing in the usual case.
 Match `spend_not_read` where you matched the old reason. Alert on
 `agentcc_budget_held_seconds`, and see the "Budget spend seed runbook" in the

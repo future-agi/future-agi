@@ -12,9 +12,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 )
 
-// spendSeedStatus is the start-up spend seed hold as operators see it
-// (OME-1159): since when RequireSpendSeed has held blocking budgets, the
-// reason class of each period's last failure and the failures counted by reason.
+// spendSeedStatus is the start-up spend seed hold as operators see it: since
+// when RequireSpendSeed has held blocking budgets, the reason class of each
+// period's last failure and the failures counted by reason.
 // It reports the hold; it never lifts or places one (seedHold does).
 type spendSeedStatus struct {
 	mu       sync.Mutex
@@ -66,7 +66,7 @@ func (p *Plugin) NoteSpendSeedFailure(period, reason string) {
 func (p *Plugin) heldNow() []string {
 	h := p.seedHold.Load()
 	periods := p.heldSeedPeriods(h)
-	if def := budgetpkg.CanonicalPeriod(p.seedPeriod()); h.unread("", def) && !p.tenantStore.OrgConfigsLoaded() && !slices.Contains(periods, def) {
+	if def := budgetpkg.CanonicalPeriod(p.seedPeriod()); h.unread("", def) && p.tenantStore != nil && !p.tenantStore.OrgConfigsLoaded() && !slices.Contains(periods, def) {
 		periods = append(periods, def)
 	}
 	p.seedStatus.observe(len(periods) > 0, time.Now())

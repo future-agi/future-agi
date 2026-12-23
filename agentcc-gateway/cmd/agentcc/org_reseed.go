@@ -28,10 +28,10 @@ const orgReseedMaxBackoff = 5 * time.Minute
 // holds no call: until the spend is read, a budget is checked against what the
 // gateway itself has counted, and a failed read leaves those counters as they
 // are. While the start-up seed still holds the org, a read that succeeds ends
-// that hold (Plugin.ReseedOrg). It tries again, with growing waits, until every budget period of the org
-// is read, the org has no budget left or the gateway shuts down. Only a control
-// plane that cannot be asked for one org is not asked again
-// (tenant.ErrOrgSpendUnsupported).
+// that hold (Plugin.ReseedOrg). It tries again, with growing waits, until every
+// budget period of the org is read, the org has no budget left or the gateway
+// shuts down. Only a control plane that cannot be asked for one org is not asked
+// again (tenant.ErrOrgSpendUnsupported).
 type orgReseeder struct {
 	ctx    context.Context
 	url    string
