@@ -143,7 +143,7 @@ export function useCallLogs({
 }: CallLogsRequest & { enabled?: boolean }) {
   const queryKey = callLogsKey(request);
   const { data, isLoading, error } = useQuery({
-    queryKey,
+    queryKey: callLogsKey(request),
     queryFn: ({ signal }) => fetchCallLogsPage(request, signal),
     enabled: canReadCallLogs(request) && enabled,
     select: (response) => response?.data,

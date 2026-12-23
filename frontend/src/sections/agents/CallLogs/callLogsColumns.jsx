@@ -1,9 +1,8 @@
-import React from "react";
-import { Skeleton } from "@mui/material";
 import { getVoiceCallFilterField } from "src/sections/projects/LLMTracing/voiceCallFilterFields";
 import { AGENT_TYPES } from "../constants";
 import { generateAnnotationColumnsFromConfig } from "./annotationColumns";
 import CallLogsCellRenderer from "./CallLogsCellRenderer";
+import LoadingSkeleton from "./LoadingSkeleton";
 import TalkRatioCell from "./TalkRatioCell";
 import VoiceCostCell from "./VoiceCostCell";
 import { generateEvalColumnsFromConfig } from "./voiceEvalColumns";
@@ -14,20 +13,6 @@ import withVoiceQuickFilter from "./withVoiceQuickFilter";
 const voiceColumnLabel = (responseKey) => {
   const field = getVoiceCallFilterField(responseKey);
   return field?.columnLabel || field?.label || responseKey;
-};
-
-const LoadingSkeleton = () => {
-  return (
-    <Skeleton
-      variant="rectangular"
-      width="80%"
-      sx={{
-        mx: 1,
-        borderRadius: "4px",
-      }}
-      height={15}
-    />
-  );
 };
 
 // Quick-filterable voice columns, keyed by grid field; `id` is the backend
