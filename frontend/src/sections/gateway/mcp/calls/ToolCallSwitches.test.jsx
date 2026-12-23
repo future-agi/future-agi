@@ -136,7 +136,7 @@ describe.each(surfaces)("%s explorer switch", (name, element) => {
       await act(async () => {});
       expect(callRequests()).toEqual([]);
       expect(screen.queryByText("Recent tool calls")).toBeNull();
-      expect(screen.queryByText("Tool calls, last 24 h")).toBeNull();
+      expect(screen.queryByText(/tool calls, last 24 h/i)).toBeNull();
       expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
       expect(screen.queryByText(/stored-detail/)).toBeNull();
     },
@@ -167,7 +167,7 @@ describe.each(surfaces)("%s explorer switch", (name, element) => {
     await act(async () => {});
     expect(callRequests()).toHaveLength(count);
     expect(screen.queryByText("Recent tool calls")).toBeNull();
-    expect(screen.queryByText("Tool calls, last 24 h")).toBeNull();
+    expect(screen.queryByText(/tool calls, last 24 h/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
     expect(screen.queryByText(/stored-detail/)).toBeNull();
   });

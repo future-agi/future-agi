@@ -34,7 +34,7 @@ import CopyField from "../components/CopyField";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
 import StatTile from "../components/StatTile";
-import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { mcpEndpoint } from "../virtual/virtualServers";
 import {
   getMCPServerId,
@@ -263,7 +263,9 @@ export default function OverviewTab({ gatewayId }) {
           )}
           {explorer && (
             <StatTile
-              label="Tool calls, last 24 h"
+              label={
+                canEdit ? "Tool calls, last 24 h" : "Your tool calls, last 24 h"
+              }
               value={
                 callsError && !firstPage
                   ? "Unavailable"
@@ -452,7 +454,9 @@ export default function OverviewTab({ gatewayId }) {
               ) : calls.length === 0 ? (
                 !callsError && (
                   <Typography typography="s2" color="text.secondary">
-                    No tool call in the last 24 hours.
+                    {canEdit
+                      ? "No tool call in the last 24 hours."
+                      : `You made no tool call in the last 24 hours. ${OWN_CALLS_ONLY}`}
                   </Typography>
                 )
               ) : (

@@ -15,6 +15,7 @@ import { paths } from "src/routes/paths";
 import { GatewayDetailDrawer, GatewayStatusChip } from "../../components/frame";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import EventTime from "../../components/EventTime";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { formatLatency } from "../../utils/formatters";
 import {
   useMCPPrompts,
@@ -26,7 +27,7 @@ import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import KeyValueList from "../components/KeyValueList";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
-import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
@@ -199,6 +200,7 @@ export default function ServerDrawer({
   toolsError = false,
 }) {
   const navigate = useNavigate();
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const { explorer } = useMCPToolCallFeatures(gatewayId);
   const features = useMCPReleaseFeatures(gatewayId);
   // Shown unless the vault switch is off, which disables it with the line.
@@ -409,7 +411,9 @@ export default function ServerDrawer({
                 <Skeleton variant="rounded" height={80} />
               ) : calls.length === 0 ? (
                 <Typography typography="s2" color="text.secondary">
-                  No tool calls recorded for this server.
+                  {readsAllCalls
+                    ? "No tool calls recorded for this server."
+                    : `You made no tool call on this server. ${OWN_CALLS_ONLY}`}
                 </Typography>
               ) : (
                 <Rows>

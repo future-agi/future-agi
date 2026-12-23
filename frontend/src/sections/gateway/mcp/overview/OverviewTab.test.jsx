@@ -302,6 +302,24 @@ describe("OverviewTab", () => {
     expect(await within(calls).findByText("1+")).toBeInTheDocument();
   });
 
+  // The API answers a Member with their own calls only
+  // (futureagi/agentcc/views/mcp_tool_calls.py).
+  it("tells a member the call count is of their own calls", async () => {
+    api.admin = false;
+    api.state.calls = { next: null, previous: null, results: [] };
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    const calls = await screen.findByRole("group", {
+      name: "Your tool calls, last 24 h",
+    });
+    expect(await within(calls).findByText("0")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "You made no tool call in the last 24 hours. Only an organization Owner or Admin sees other people's calls.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No tool call in the last 24 hours.")).toBeNull();
+  });
+
   it("starts an org with no servers at adding one", async () => {
     api.state.mcp = { servers: {} };
     api.state.status = { enabled: false, servers: [] };
