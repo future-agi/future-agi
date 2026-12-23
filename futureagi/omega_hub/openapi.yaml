@@ -2019,6 +2019,13 @@ paths:
                   type: string
                 remixOf:
                   type: string
+                fileHashes:
+                  type: array
+                  items:
+                    type: string
+                  description:
+                    The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one
+                    of them. It is empty for a new version of an entry, which is not compared.
   /omega-hub/internal/checker/jobs/{jobId}/heartbeat:
     post:
       summary: Extend the 15-minute lease
@@ -2644,6 +2651,7 @@ components:
           type: boolean
         codeHashes:
           type: object
+          description: Empty here; the context call answers it.
         bundleUrl:
           type: string
         contextUrl:

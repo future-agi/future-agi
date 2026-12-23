@@ -13,7 +13,7 @@ logger = structlog.get_logger(__name__)
 EXPORT = "omega_hub:export_packed"
 BLOCKLIST = "omega_hub:blocklist"
 TRENDING = "omega_hub:trending"
-CODE_HASHES = "omega_hub:code_hashes"
+CODE_HASHES = "omega_hub:code_hashes_by_ref"
 KEPT_SECONDS = 300
 T = TypeVar("T")
 

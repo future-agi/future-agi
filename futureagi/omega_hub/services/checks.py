@@ -43,28 +43,30 @@ def _urls(job_id) -> dict:
     }
 
 
-def _code_hashes() -> dict[str, list]:
-    found = {}
-    for entry in Entry.objects.select_related("publisher", "latest_version").filter(
+def _code_hashes() -> dict[str, list[str]]:
+    """Every listed entry's reference and the hashes of its code files. Only these columns are
+    read: an entry's manifest, readme and search text are many times larger."""
+    rows = Entry.objects.filter(
         status=Entry.Status.LISTED, latest_version__isnull=False
-    ):
-        hashes = sorted(
-            {
-                row["sha256"]
-                for row in (entry.latest_version.files if entry.latest_version else [])
-                if row["path"].endswith((*bundles.CODE_EXTENSIONS, ".html"))
-            }
+    ).values_list("publisher__handle", "name", "latest_version__files")
+    code = (*bundles.CODE_EXTENSIONS, ".html")
+    return {
+        f"{handle}/{name}": sorted(
+            {row["sha256"] for row in files if row["path"].endswith(code)}
         )
-        found[str(entry.pk)] = [entry.ref, hashes]
-    return found
+        for handle, name, files in rows
+    }
 
 
-def code_hashes(exclude_entry_id=None) -> dict[str, list[str]]:
+def code_hashes(shared_with=None) -> dict[str, list[str]]:
+    """The code hashes of the listed entries; with shared_with only of those that hold one of
+    these hashes."""
     kept = cache_keys.kept(cache_keys.CODE_HASHES, _code_hashes)
+    mine = None if shared_with is None else set(shared_with)
     return {
         ref: hashes
-        for entry_id, (ref, hashes) in kept.items()
-        if entry_id != str(exclude_entry_id)
+        for ref, hashes in kept.items()
+        if mine is None or not mine.isdisjoint(hashes)
     }
 
 
@@ -129,7 +131,6 @@ def _context_for(
         "remixTargetBlocked": remix_blocked,
         "movedTo": refs.moved_to_for(handle, name) if name else None,
         "entryRemoved": bool(entry and entry.status == Entry.Status.REMOVED),
-        "codeHashes": code_hashes(exclude_entry_id=entry.pk if entry else None),
     }, previous
 
 
@@ -275,18 +276,31 @@ def claim(checker_id: str) -> dict | None:
         "channel": submission.channel,
         "hints": {"name": submission.hint_name, "version": submission.hint_version},
         **context,
+        # The checker asks for these with its upload's own hashes (contextUrl), once it has
+        # opened the upload. Every listed entry's would make each claim slow on a large Hub.
+        "codeHashes": {},
         **_urls(job.pk),
     }
 
 
 @transaction.atomic
-def context(job_id, checker_id: str, *, name, version, remix_of) -> dict:
+def context(
+    job_id, checker_id: str, *, name, version, remix_of, file_hashes=None
+) -> dict:
     job = _leased(job_id, checker_id)
     submission = job.submission
     ctx, previous = _context_for(submission, job.pk, name, version, remix_of)
     submission.previous_version = previous
     submission.save(update_fields=["previous_version", "updated_at"])
-    return dict(ctx)
+    # Only a first version is compared with the other entries. A checker from before fileHashes
+    # sends none, and gets every listed entry.
+    hashes = {}
+    if previous is None:
+        mine = None
+        if isinstance(file_hashes, list):
+            mine = [value for value in file_hashes if isinstance(value, str)]
+        hashes = code_hashes(shared_with=mine)
+    return {**ctx, "codeHashes": hashes}
 
 
 @transaction.atomic

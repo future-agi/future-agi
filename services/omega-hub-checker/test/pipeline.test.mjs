@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { packCanonical } from "../src/pack.mjs";
 import { STEPS, checkSubmission } from "../src/pipeline.mjs";
+import { codeFileHashes } from "../src/similarity.mjs";
 import { CHECKER, fixture, job, passingSandbox, registry, upload } from "./helpers.mjs";
 
 const run = (files, { context, previous, tier = "community" } = {}) => checkSubmission({
@@ -37,6 +38,17 @@ test("an unpack failure reports and carries no bundle", async () => {
   assert.equal(report.outcome, "checks_failed");
   assert.equal(bundle, null);
   assert.equal(report.steps[0].findings[0].rule, "archive");
+});
+
+test("the registry is asked about the upload's own code files, and answers with a copy of them", async () => {
+  const files = fixture("copy-of-good");
+  let asked;
+  const theirs = { "acme/another-agent": [...codeFileHashes(files).keys()] };
+  const { report } = await checkSubmission({ job: job(), raw: upload(files), sandbox: passingSandbox, checker: CHECKER,
+    registry: { ...registry(), context: async (body) => { asked = body; return registry({ codeHashes: theirs }).context(); } } });
+  assert.deepEqual(asked.fileHashes, theirs["acme/another-agent"]);
+  assert.ok(asked.fileHashes.length > 0);
+  assert.equal(report.steps.find((step) => step.id === "similarity").findings[0].rule, "undeclared-copy");
 });
 
 test("an update is diffed against the previous version, new flags first", async () => {
