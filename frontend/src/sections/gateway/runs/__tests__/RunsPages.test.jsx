@@ -527,7 +527,9 @@ describe("Runs grid widths", () => {
   });
 
   it("cuts off no header in the run's step and model grids", async () => {
-    mockGet.mockImplementation(runsApi(ROWS.filter((r) => r.agent_run_id === "run-1")));
+    mockGet.mockImplementation(
+      runsApi(ROWS.filter((r) => r.agent_run_id === "run-1")),
+    );
     renderAt("/dashboard/gateway/runs/run-1");
     await screen.findByRole("heading", { name: "Steps" });
     const grids = mountedGrids();
@@ -612,50 +614,50 @@ describe("Runs and run detail over unpriced calls", () => {
   });
 
   it("reads the run's Cost, breakdowns and each unpriced call honestly", async () => {
-      mockGet.mockImplementation(runsApi(MIXED));
-      renderAt("/dashboard/gateway/runs/run-m");
-      const summary = within(
-        await screen.findByRole("group", { name: "Summary" }),
-      );
-      expect(summary.getByText("Cost")).toBeInTheDocument();
-      const cost = summary.getByText(/^≥\s\$0\.0042$/);
-      expect(cost.closest("[title]")).toHaveAttribute(
-        "title",
-        expect.stringContaining("1 of 2 requests had no price found"),
-      );
-      const timeline = within(
-        await screen.findByRole("list", { name: "Run timeline" }),
-      );
-      const calls = timeline.getAllByRole("listitem");
-      expect(calls[1]).not.toHaveTextContent("$0.00");
-      expect(within(calls[1]).getByTitle("No price found")).toHaveTextContent(
-        "—",
-      );
-      // The Step and Model breakdowns: the unpriced step reads an em dash.
-      const grids = mountedGrids().filter((props) =>
-        props.columnDefs.some((c) => c.headerName === "Cost"),
-      );
-      const stepGrid = grids.find((props) =>
-        props.columnDefs.some((c) => c.headerName === "Step"),
-      );
-      const costCol = stepGrid.columnDefs.find((c) => c.headerName === "Cost");
-      const finalStep = stepGrid.rowData.find((r) => r.key === "final");
-      expect(
-        costCol.valueFormatter({ data: finalStep, value: finalStep.cost }),
-      ).toBe("—");
-      expect(costCol.valueGetter({ data: finalStep })).toBeNull();
-    });
+    mockGet.mockImplementation(runsApi(MIXED));
+    renderAt("/dashboard/gateway/runs/run-m");
+    const summary = within(
+      await screen.findByRole("group", { name: "Summary" }),
+    );
+    expect(summary.getByText("Cost")).toBeInTheDocument();
+    const cost = summary.getByText(/^≥\s\$0\.0042$/);
+    expect(cost.closest("[title]")).toHaveAttribute(
+      "title",
+      expect.stringContaining("1 of 2 requests had no price found"),
+    );
+    const timeline = within(
+      await screen.findByRole("list", { name: "Run timeline" }),
+    );
+    const calls = timeline.getAllByRole("listitem");
+    expect(calls[1]).not.toHaveTextContent("$0.00");
+    expect(within(calls[1]).getByTitle("No price found")).toHaveTextContent(
+      "—",
+    );
+    // The Step and Model breakdowns: the unpriced step reads an em dash.
+    const grids = mountedGrids().filter((props) =>
+      props.columnDefs.some((c) => c.headerName === "Cost"),
+    );
+    const stepGrid = grids.find((props) =>
+      props.columnDefs.some((c) => c.headerName === "Step"),
+    );
+    const costCol = stepGrid.columnDefs.find((c) => c.headerName === "Cost");
+    const finalStep = stepGrid.rowData.find((r) => r.key === "final");
+    expect(
+      costCol.valueFormatter({ data: finalStep, value: finalStep.cost }),
+    ).toBe("—");
+    expect(costCol.valueGetter({ data: finalStep })).toBeNull();
+  });
 
   it("reads an em dash for a run whose calls all had no price", async () => {
-      mockGet.mockImplementation(runsApi(ALL_UNPRICED));
-      renderAt("/dashboard/gateway/runs/run-u");
-      const summary = within(
-        await screen.findByRole("group", { name: "Summary" }),
-      );
-      expect(summary.getByText("Cost")).toBeInTheDocument();
-      expect(summary.getByTitle("No price found")).toHaveTextContent("—");
-      expect(summary.queryByText("$0.00")).toBeNull();
-    });
+    mockGet.mockImplementation(runsApi(ALL_UNPRICED));
+    renderAt("/dashboard/gateway/runs/run-u");
+    const summary = within(
+      await screen.findByRole("group", { name: "Summary" }),
+    );
+    expect(summary.getByText("Cost")).toBeInTheDocument();
+    expect(summary.getByTitle("No price found")).toHaveTextContent("—");
+    expect(summary.queryByText("$0.00")).toBeNull();
+  });
 
   it("opens a run by id with a labelled field and an Open button", async () => {
     const user = userEvent.setup();

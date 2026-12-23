@@ -31,9 +31,7 @@ DEFAULT_PERIOD = timedelta(days=7)
 _MILLISECOND = Value(timedelta(milliseconds=1), output_field=DurationField())
 _CALL_END = ExpressionWrapper(
     F("started_at")
-    + ExpressionWrapper(
-        F("latency_ms") * _MILLISECOND, output_field=DurationField()
-    ),
+    + ExpressionWrapper(F("latency_ms") * _MILLISECOND, output_field=DurationField()),
     output_field=DateTimeField(),
 )
 
@@ -164,7 +162,5 @@ def run_summary(logs: QuerySet, run_id: str) -> dict[str, Any] | None:
         **found[0],
         "by_step": _breakdown(logs, "agent_step"),
         # A denied tool call never reached a model.
-        "by_model": _breakdown(
-            logs.exclude(error_category="denied"), "model"
-        ),
+        "by_model": _breakdown(logs.exclude(error_category="denied"), "model"),
     }

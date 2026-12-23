@@ -344,11 +344,13 @@ export default function RunsSection() {
           </Box>
         }
       >
-        <RangeToggle
-          value={range}
-          options={RUN_RANGES}
-          onChange={(value) => updateQuery({ range: value, page: 1 })}
-        />
+        <Box sx={{ alignSelf: { sm: "flex-end" } }}>
+          <RangeToggle
+            value={range}
+            options={RUN_RANGES}
+            onChange={(value) => updateQuery({ range: value, page: 1 })}
+          />
+        </Box>
       </GatewayFilterBar>
 
       <RunsLoggingNotice />
