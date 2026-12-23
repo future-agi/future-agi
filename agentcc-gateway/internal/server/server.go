@@ -1243,9 +1243,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// own ip_acl instance (keyGateIPACL). It also applies a scoped key's
 	// scope on every route (key_scope.go).
 	sessionStreams := newSessionStreamRoutes(cfg)
-	// Per-org in-flight cap runs right after KeyAuthScoped so one organization's
-	// slow or retrying upstream cannot fill the global MaxInFlight gate.
-	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), sessionStreams.match)(handler)
+	// The per-org share runs right after KeyAuthScoped so one organization's
+	// slow or retrying upstream cannot shut the others out of a full gateway.
+	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), cfg.Server.MaxInFlight, cfg.Server.MaxInFlightPerOrg > 0, sessionStreams.match)(handler)
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
@@ -1253,8 +1253,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// plugin, when there is one, still exports a span for each.
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
-	// GETs (session_streams.go).
-	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, sessionStreams.match)(handler)
+	// GETs (session_streams.go). It admits up to the ceiling: only the per-org
+	// gate behind it knows which organizations may use the slots past
+	// MaxInFlight.
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlightCeiling(), sessionStreams.match)(handler)
 	// Every IP rule (KeyAuth's and the pipeline's, through ClientIP) reads the
 	// client IP this resolves: the TCP peer, or with server.trusted_proxies
 	// the X-Forwarded-For entry its trusted proxies vouch for. With neither

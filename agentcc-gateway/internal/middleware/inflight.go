@@ -86,20 +86,27 @@ func isHealthProbePath(path string) bool {
 	}
 }
 
-// MaxInFlightPerOrg returns middleware that caps concurrent data-plane
-// requests per authenticated organization (or per API key when the key has no
-// organization), so one tenant's slow or retrying upstream provider cannot
-// consume all global MaxInFlight slots and block other organizations.
+// MaxInFlightPerOrg returns middleware that, once maxInFlight data-plane
+// requests are in progress, refuses more from an authenticated organization
+// (or an API key without one) that already has share of them. One tenant's slow
+// or retrying upstream provider then cannot shut the others out, and a tenant
+// alone may still use every slot. The MaxInFlight gate in front must admit more
+// than maxInFlight, or no slot is left for the others.
+//
+// With hardCap, share also holds below maxInFlight. It does not hold there for
+// requests without an identity, nor for an internal key without an
+// organization: the platform's calls for all its customers share that key.
 //
 // It runs after KeyAuth so tenant identity comes only from the authenticated
-// key, never from caller-supplied headers. When limit <= 0, per-org shedding
-// is disabled.
-func MaxInFlightPerOrg(limit int, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
-	if limit <= 0 {
+// key, never from caller-supplied headers. When maxInFlight <= 0, the gateway
+// is never full. When share <= 0, per-org shedding is disabled.
+func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
+	if share <= 0 {
 		return func(next http.Handler) http.Handler { return next }
 	}
 	var (
 		mu     sync.Mutex
+		total  int
 		counts = make(map[string]int)
 	)
 	return func(next http.Handler) http.Handler {
@@ -108,13 +115,10 @@ func MaxInFlightPerOrg(limit int, exempt ...func(*http.Request) bool) func(http.
 				next.ServeHTTP(w, r)
 				return
 			}
-			tenantKey := inFlightTenantKey(r)
-			if tenantKey == "" {
-				next.ServeHTTP(w, r)
-				return
-			}
+			tenantKey, capped := inFlightTenant(r)
 			mu.Lock()
-			if counts[tenantKey] >= limit {
+			full := maxInFlight > 0 && total >= maxInFlight
+			if counts[tenantKey] >= share && (full || hardCap && capped) {
 				mu.Unlock()
 				models.WriteError(w, &models.APIError{
 					Status:     http.StatusServiceUnavailable,
@@ -125,10 +129,12 @@ func MaxInFlightPerOrg(limit int, exempt ...func(*http.Request) bool) func(http.
 				})
 				return
 			}
+			total++
 			counts[tenantKey]++
 			mu.Unlock()
 			defer func() {
 				mu.Lock()
+				total--
 				if counts[tenantKey] <= 1 {
 					delete(counts, tenantKey)
 				} else {
@@ -141,16 +147,18 @@ func MaxInFlightPerOrg(limit int, exempt ...func(*http.Request) bool) func(http.
 	}
 }
 
-func inFlightTenantKey(r *http.Request) string {
+// inFlightTenant is the tenant a request counts for, and whether a hard cap per
+// organization applies to it.
+func inFlightTenant(r *http.Request) (key string, capped bool) {
 	id, ok := KeyIdentity(r.Context())
-	if !ok {
-		return ""
+	switch {
+	case !ok:
+		return "", false
+	case id.OrgID != "":
+		return "org:" + id.OrgID, true
+	case id.KeyID != "":
+		return "key:" + id.KeyID, !id.Internal
+	default:
+		return "", false
 	}
-	if id.OrgID != "" {
-		return "org:" + id.OrgID
-	}
-	if id.KeyID != "" {
-		return "key:" + id.KeyID
-	}
-	return ""
 }

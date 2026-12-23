@@ -53,8 +53,8 @@ func TestMaxInFlightEnvOverride(t *testing.T) {
 }
 
 func TestMaxInFlightPerOrgDefaultsAndOverrides(t *testing.T) {
-	if got := DefaultMaxInFlightPerOrg(512); got != 256 {
-		t.Fatalf("DefaultMaxInFlightPerOrg(512) = %d, want 256", got)
+	if got := DefaultMaxInFlightPerOrg(512); got != 128 {
+		t.Fatalf("DefaultMaxInFlightPerOrg(512) = %d, want 128", got)
 	}
 	if got := DefaultMaxInFlightPerOrg(2); got != 1 {
 		t.Fatalf("DefaultMaxInFlightPerOrg(2) = %d, want 1", got)
@@ -67,6 +67,14 @@ func TestMaxInFlightPerOrgDefaultsAndOverrides(t *testing.T) {
 	}
 	if got := (ServerConfig{MaxInFlight: 100, MaxInFlightPerOrg: 250}).EffectiveMaxInFlightPerOrg(); got != 100 {
 		t.Fatalf("EffectiveMaxInFlightPerOrg(clamped) = %d, want 100", got)
+	}
+
+	for _, tc := range []struct{ limit, perOrg, want int }{
+		{512, 0, 768}, {512, 64, 768}, {512, -1, 512}, {1, 0, 1}, {0, 0, 0}, {0, 64, 0},
+	} {
+		if got := (ServerConfig{MaxInFlight: tc.limit, MaxInFlightPerOrg: tc.perOrg}).MaxInFlightCeiling(); got != tc.want {
+			t.Fatalf("MaxInFlightCeiling(%d, %d) = %d, want %d", tc.limit, tc.perOrg, got, tc.want)
+		}
 	}
 
 	t.Setenv("AGENTCC_ADMIN_TOKEN", strongToken)

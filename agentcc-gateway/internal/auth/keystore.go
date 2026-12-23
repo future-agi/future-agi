@@ -446,6 +446,9 @@ type Identity struct {
 	KeyID  string
 	OrgID  string // the key's metadata org_id; "" for a key with no org
 	UserID string // canonical person id from trusted issuance only; never an Owner label
+	// Internal marks a key of type "internal": the deployment's own, set by its
+	// config or control plane. No caller can set it.
+	Internal bool
 }
 
 // Identity returns key's identity, read under the store lock. It does not
@@ -456,7 +459,7 @@ type Identity struct {
 func (ks *KeyStore) Identity(key *APIKey) Identity {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
-	id := Identity{KeyID: key.ID, OrgID: key.Metadata["org_id"]}
+	id := Identity{KeyID: key.ID, OrgID: key.Metadata["org_id"], Internal: key.KeyType == "internal"}
 	// Only the control-plane transport and verified in-process delegation
 	// write authority metadata. Config seeds (including standalone ones) and
 	// keys of unknown provenance never identify a person. The same canonical

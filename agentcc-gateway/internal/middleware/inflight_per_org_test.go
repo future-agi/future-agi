@@ -28,7 +28,7 @@ func TestMaxInFlightPerOrgIsolatesOrganizations(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	h := MaxInFlightPerOrg(1)(next)
+	h := MaxInFlightPerOrg(1, 0, true)(next)
 
 	done := make(chan int, 1)
 	go func() {
@@ -91,7 +91,7 @@ func TestMaxInFlightPerOrgCapsOrglessKeysByKeyID(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	h := MaxInFlightPerOrg(1)(next)
+	h := MaxInFlightPerOrg(1, 0, true)(next)
 	done := make(chan int, 1)
 	go func() {
 		rr := httptest.NewRecorder()
@@ -114,4 +114,95 @@ func TestMaxInFlightPerOrgCapsOrglessKeysByKeyID(t *testing.T) {
 
 	close(release)
 	<-done
+}
+
+// A tenant alone has every slot. Once the gateway is full, it gets no more, and
+// each other tenant still gets its share.
+func TestMaxInFlightPerOrgAppliesOnlyWhenFull(t *testing.T) {
+	const maxInFlight, share = 8, 2
+	release := make(chan struct{})
+	entered := make(chan struct{}, 2*maxInFlight)
+	h := MaxInFlightPerOrg(share, maxInFlight, false)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		entered <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	codes := make(chan int, 2*maxInFlight)
+	hold := func(id auth.Identity) {
+		t.Helper()
+		go func() {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, reqWithIdentity(http.MethodPost, "/v1/chat/completions", id))
+			codes <- rr.Code
+		}()
+		select {
+		case <-entered:
+		case code := <-codes:
+			t.Fatalf("%+v refused with %d, want a slot", id, code)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%+v never reached the handler", id)
+		}
+	}
+	refused := func(id auth.Identity) {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, reqWithIdentity(http.MethodPost, "/v1/chat/completions", id))
+		if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "org_overloaded") {
+			t.Fatalf("%+v = %d %s, want 503 org_overloaded", id, rr.Code, rr.Body.String())
+		}
+	}
+
+	orgA := auth.Identity{KeyID: "k-a", OrgID: "org-a"}
+	for range maxInFlight {
+		hold(orgA)
+	}
+	refused(orgA)
+	// The last one has no identity, as when auth is off.
+	others := []auth.Identity{{KeyID: "k-b", OrgID: "org-b"}, {KeyID: "k-internal", Internal: true}, {}}
+	for _, id := range others {
+		for range share {
+			hold(id)
+		}
+		refused(id)
+	}
+	close(release)
+	for range maxInFlight + share*len(others) {
+		if code := <-codes; code != http.StatusOK {
+			t.Fatalf("held request = %d, want 200", code)
+		}
+	}
+}
+
+// A configured cap holds on a gateway with room, but not for the platform's own
+// key: the calls of all customers share it.
+func TestMaxInFlightPerOrgHardCapSkipsTheInternalKey(t *testing.T) {
+	const maxInFlight, share = 8, 2
+	for _, tc := range []struct {
+		name string
+		id   auth.Identity
+		want int
+	}{
+		{"organization", auth.Identity{KeyID: "k-a", OrgID: "org-a"}, share},
+		{"customer key without an organization", auth.Identity{KeyID: "k-orgless"}, share},
+		{"internal key of an organization", auth.Identity{KeyID: "k-i", OrgID: "org-a", Internal: true}, share},
+		{"internal key without an organization", auth.Identity{KeyID: "k-i", Internal: true}, maxInFlight},
+		{"no identity", auth.Identity{}, maxInFlight},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var served int
+			var h http.Handler
+			// Each admitted request sends the next one while it holds its slot.
+			h = MaxInFlightPerOrg(share, maxInFlight, true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				served++
+				if served < 2*maxInFlight {
+					h.ServeHTTP(httptest.NewRecorder(), r)
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			h.ServeHTTP(httptest.NewRecorder(), reqWithIdentity(http.MethodPost, "/v1/chat/completions", tc.id))
+			if served != tc.want {
+				t.Fatalf("%d parallel requests served, want %d", served, tc.want)
+			}
+		})
+	}
 }

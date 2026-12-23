@@ -1041,12 +1041,16 @@ type ServerConfig struct {
 	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
 	// AGENTCC_MAX_IN_FLIGHT overrides it.
 	MaxInFlight int `yaml:"max_in_flight" json:"max_in_flight"`
-	// MaxInFlightPerOrg caps concurrent data-plane requests for a single
-	// authenticated organization (or orgless key) so one tenant's slow or
-	// retrying provider cannot consume all MaxInFlight slots. When 0 (the
-	// default), it derives from MaxInFlight via DefaultMaxInFlightPerOrg.
-	// A negative value disables the per-org cap. AGENTCC_MAX_IN_FLIGHT_PER_ORG
-	// overrides it.
+	// MaxInFlightPerOrg is the number of slots a single authenticated
+	// organization (or orgless key) keeps when the gateway is full, so one
+	// tenant's slow or retrying provider cannot shut the others out: at
+	// MaxInFlight, organizations below it still get slots, up to
+	// MaxInFlightCeiling. When 0 (the default), it derives from MaxInFlight via
+	// DefaultMaxInFlightPerOrg and limits nobody below MaxInFlight, so an
+	// organization alone may use every slot. A positive value is also a cap
+	// that holds at any time, except for the deployment's own internal keys. A
+	// negative value turns it and the extra slots off.
+	// AGENTCC_MAX_IN_FLIGHT_PER_ORG overrides it.
 	MaxInFlightPerOrg     int           `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
@@ -1988,22 +1992,31 @@ func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
 
-// DefaultMaxInFlightPerOrg derives the per-organization concurrent request
-// ceiling from the global MaxInFlight limit so no single organization can
-// consume all slots. When globalLimit <= 1, no separate per-org cap applies.
+// DefaultMaxInFlightPerOrg derives the per-organization share from the global
+// MaxInFlight limit. When globalLimit <= 1, no per-org share applies.
 func DefaultMaxInFlightPerOrg(globalLimit int) int {
 	if globalLimit <= 1 {
 		return 0
 	}
-	perOrg := globalLimit / 2
+	perOrg := globalLimit / 4
 	if perOrg < 1 {
 		return 1
 	}
 	return perOrg
 }
 
+// MaxInFlightCeiling is the number of requests past which every caller is
+// refused: MaxInFlight and half as much again, which only organizations below
+// their share may use. Without a per-org share it is MaxInFlight.
+func (s ServerConfig) MaxInFlightCeiling() int {
+	if s.MaxInFlight <= 0 || s.EffectiveMaxInFlightPerOrg() <= 0 {
+		return s.MaxInFlight
+	}
+	return s.MaxInFlight + s.MaxInFlight/2
+}
+
 // EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
-// request cap: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
+// request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
 // when MaxInFlight > 0), 0 when disabled by a negative value, or the default
 // fraction of MaxInFlight when unset (0).
 func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {

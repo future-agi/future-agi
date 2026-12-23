@@ -34,6 +34,30 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### One organization can no longer fill the gateway
+
+An organization with a slow or failing provider could hold every place under
+`server.max_in_flight`. Every other organization then got 503
+`server_overloaded`.
+
+- Nothing changes below `max_in_flight`: one organization may use every place.
+- At `max_in_flight`, an organization that already holds its share gets 503
+  `org_overloaded` with `Retry-After: 1`. An organization below its share is
+  still served, up to 50% above `max_in_flight`. At the default of 512 places
+  the share is 128, and at most 768 calls run at once.
+- `server.max_in_flight_per_org` (`AGENTCC_MAX_IN_FLIGHT_PER_ORG`) sets the
+  share. Not set, it is a quarter of `max_in_flight`. A positive number is also
+  a cap that holds at any time. A negative number turns off the share and the
+  extra 50%.
+- A key without an organization counts as its own organization. The cap does not
+  hold for an `internal` key without an organization, such as the one from
+  `AGENTCC_INTERNAL_API_KEY`.
+
+**Who notices:** a client of an organization that holds its share while the
+gateway is full: the code is `org_overloaded`, not `server_overloaded`.
+**What to do:** wait for `Retry-After` and retry, as before. An operator who
+sizes memory for `max_in_flight` calls must allow for 50% more.
+
 ### Batches and the tool catalogue: answers that match what happened
 
 - An unknown batch on `/v1/batches` answers 404 with the `/v1` error object
