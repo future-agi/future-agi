@@ -102,6 +102,8 @@ type orgPolicyEndpoint struct {
 	removes bool
 	// headerKey sends the call with a provider key in the header.
 	headerKey bool
+	// metadata is the caller's x-agentcc-metadata header.
+	metadata string
 	// unserved is the status of an allowed call that calls no provider before
 	// it is answered.
 	unserved int
@@ -217,7 +219,7 @@ func orgPolicyStoredObjectEndpoints() []orgPolicyEndpoint {
 		endpoints = append(endpoints, orgPolicyEndpoint{
 			name: strings.NewReplacer(" /v1/", "_", "/", "_", "{", "", "}", "").Replace(o.route), route: o.route,
 			path: path, body: o.body, provider: openAIProviderID,
-			removes: strings.HasPrefix(o.route, "DELETE ") || strings.HasSuffix(o.route, "/cancel"),
+			removes: strings.Contains(orgPolicyRouteInventory, "\nonly-removes "+o.route+"\n"),
 		})
 	}
 	return endpoints
@@ -361,6 +363,9 @@ func (e orgPolicyEndpoint) callWith(srv *Server, key string) *httptest.ResponseR
 		r.Header.Set(models.ProviderKeyHeader, "fixture-header-key")
 		r.Header.Set(platformProviderHintHeader, e.providerID())
 	}
+	if e.metadata != "" {
+		r.Header.Set("x-agentcc-metadata", e.metadata)
+	}
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, r)
 	return w
@@ -467,6 +472,39 @@ func TestOrgRulesHoldOnEveryEndpoint(t *testing.T) {
 					e.expectServed(t, w, calls.Load())
 				})
 			}
+		})
+	}
+}
+
+// The gateway alone says which calls only remove an object: a caller who names
+// such an operation in the request's metadata is still held to the rules.
+func TestCallerCannotNameARemovingOperation(t *testing.T) {
+	named := map[string]string{"_operation": "assistants.delete", "operation": "assistants.delete"}
+	for _, endpoint := range []string{
+		"chat", "anthropic_messages", "anthropic_count_tokens", "completion", "responses", "embedding",
+		"image", "speech", "speech_stream", "transcription", "translation", "rerank", "ocr", "search",
+		"decision", "genai_generate", "genai_stream", "genai_count_tokens", "genai_embed", "video",
+		"assistants", "vector_stores", "files",
+	} {
+		named[endpoint+"_operation"] = "assistants.delete"
+	}
+	metadata, err := json.Marshal(named)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range orgPolicyEndpoints() {
+		if e.removes || e.webSocket() {
+			continue // a WebSocket route reads no metadata of the caller
+		}
+		t.Run(e.name, func(t *testing.T) {
+			rule := orgPolicyRulesFor(e.providerID())[0]
+			srv, calls := e.gateway(t, rule.refuse)
+			e.metadata = string(metadata)
+			w := e.call(srv)
+			if n := calls.Load(); n != 0 {
+				t.Errorf("the refused provider got %d calls", n)
+			}
+			e.expectRefusal(t, w, rule)
 		})
 	}
 }

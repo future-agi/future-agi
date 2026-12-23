@@ -77,9 +77,17 @@ var removingOperations = map[string]bool{
 	"vector_stores.files.delete": true,
 }
 
-// onlyRemoves reports whether rc is one of removingOperations.
+// onlyRemoves reports whether rc is one of removingOperations. It reads the
+// operation on the two APIs that have them only: callers cannot set these two
+// names, but they can set the name of another endpoint's operation.
 func onlyRemoves(rc *models.RequestContext) bool {
-	return removingOperations[rc.Metadata[rc.EndpointType+"_operation"]]
+	switch rc.EndpointType {
+	case "assistants":
+		return removingOperations[rc.Metadata["assistants_operation"]]
+	case "vector_stores":
+		return removingOperations[rc.Metadata["vector_stores_operation"]]
+	}
+	return false
 }
 
 // passedThroughCall serves a request passed through: body is what to send,

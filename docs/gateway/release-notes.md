@@ -212,6 +212,13 @@ may use no target, the answer is the key's 403 in any order of the targets.
   these rules and no settings for the provider now gets the 403 where another
   credential pays: a video submit, a speech session on the platform's
   credential, and a chat call or a decision with a provider key in the header.
+  An entry counts only when it is enabled and has its own key.
+- A call with a provider key in the header is judged on the gateway's own name
+  of the provider: `gemini` for Google AI Studio, `together` for Together AI and
+  `fireworks` for Fireworks AI. Use these names in the lock. Two names of one
+  vendor, such as `kimi` and `moonshot`, are two providers for the lock.
+- `GET /v1/responses/{id}` still asks the provider for the state of a
+  background response that it accepted before a rule was set.
 - A speech session that is open when a rule is set continues until it ends.
 - `block_preview_in_envs` holds on chat, embeddings and rerank only, and on the
   copies that a mirror sends.
@@ -219,6 +226,7 @@ may use no target, the answer is the key's 403 in any order of the targets.
 Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestOrgRulesHoldOnToolSearchEmbeddings`,
 `TestKeyRefusalComesBeforeTheOrgRules`,
+`TestCallerCannotNameARemovingOperation`,
 `TestSpeechSessionUsesAProviderTheOrgRulesAllow`,
 `TestPlatformSpeechSessionIsHeldToTheOrgRules`,
 `TestInternalDecisionIsHeldToTheRulesOfItsKeysOrg`,
@@ -248,7 +256,10 @@ an allowed one. Before a rule refuses `openai`, note the ids of the
 assistants, threads and vector stores you have there: you need them to delete
 these later.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
-`zdr_attested`. For `allowed_regions`, set its `data_region`.
+`zdr_attested`. For `allowed_regions`, set its `data_region`. Evaluations need
+this too: save the provider, enabled and with its key, in the gateway under
+the gateway's name for it, also when its key is already in Settings > AI
+Providers.
 
 ### Alerts are sent in the background
 
