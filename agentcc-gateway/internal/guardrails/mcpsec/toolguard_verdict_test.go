@@ -17,7 +17,7 @@ func TestToolGuardVerdictNamesItsChecks(t *testing.T) {
 	})
 	g.CheckPre("github_limited", "github", nil) // uses the one call of the minute
 	const (
-		injection = "drop table users"
+		injection = "<script>alert(1)</script>"
 		custom    = "the codeword"
 	)
 	args := func(s string) map[string]interface{} { return map[string]interface{}{"q": s} }
