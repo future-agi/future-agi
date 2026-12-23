@@ -74,6 +74,8 @@ x-scale-sanitized-credentials: &scale-sanitized-credentials
   FUTURE_AGI_LICENSE_URL: http://127.0.0.1:9
   FUTURE_AGI_TELEMETRY_DISABLED: "true"
   FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+  GPG_KEY: ""
+  PYTHON_GET_PIP_URL: ""
 
 x-scale-common-env: &scale-common-env
   <<: *scale-sanitized-credentials

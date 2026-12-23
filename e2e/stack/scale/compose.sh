@@ -26,15 +26,31 @@ while [[ $# -gt 0 ]]; do
       PROJECT="$2"
       shift 2
       ;;
+    --project-name=*)
+      PROJECT="${1#*=}"
+      shift
+      ;;
+    -p*)
+      PROJECT="${1#-p}"
+      shift
+      ;;
     --license-env)
       [[ $# -ge 2 ]] || { echo "error: --license-env requires a file path" >&2; exit 2; }
       LICENSE_ENV="$2"
       shift 2
       ;;
+    --license-env=*)
+      LICENSE_ENV="${1#*=}"
+      shift
+      ;;
     --tokens-file)
       [[ $# -ge 2 ]] || { echo "error: --tokens-file requires a file path" >&2; exit 2; }
       TOKENS_FILE="$2"
       shift 2
+      ;;
+    --tokens-file=*)
+      TOKENS_FILE="${1#*=}"
+      shift
       ;;
     --init-tokens-only)
       INIT_TOKENS_ONLY=1
@@ -50,8 +66,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "${PROJECT}" || "${PROJECT}" == "futureagi" ]]; then
-  echo "error: refusing compose project '${PROJECT}' (must not target default 'futureagi' stack)" >&2
+if [[ ! "${PROJECT}" =~ ^[a-z0-9][a-z0-9_-]*$ || "${PROJECT}" == "futureagi" ]]; then
+  echo "error: refusing compose project '${PROJECT}' (must match [a-z0-9][a-z0-9_-]* and not target 'futureagi')" >&2
   exit 2
 fi
 
@@ -59,6 +75,66 @@ if [[ -n "${DOCKER_HOST:-}" && "${DOCKER_HOST}" != unix://* ]]; then
   echo "error: refusing remote DOCKER_HOST '${DOCKER_HOST}'; scale stack must run on a local daemon" >&2
   exit 2
 fi
+
+# Block pass-through Compose flags that could retarget the project, load extra
+# compose/env files, publish ports, or re-enable disabled-in-scale services,
+# while leaving container command arguments after `exec`/`run` service names untouched.
+SUBCMD=""
+IN_CONTAINER_CMD=0
+EXPECT_SUBCMD_OPT_VAL=0
+for arg in "$@"; do
+  if [[ "${IN_CONTAINER_CMD}" -eq 1 ]]; then
+    break
+  fi
+  if [[ "${EXPECT_SUBCMD_OPT_VAL}" -eq 1 ]]; then
+    EXPECT_SUBCMD_OPT_VAL=0
+    continue
+  fi
+  if [[ -z "${SUBCMD}" ]]; then
+    case "${arg}" in
+      -p|-p*|--project-name|--project-name=*|--env-file|--env-file=*|--profile|--profile=*|-f|-f*|--file|--file=*|--project-directory|--project-directory=*)
+        echo "error: refusing pass-through compose flag '${arg}'; use compose.sh options instead" >&2
+        exit 2
+        ;;
+      -*)
+        continue
+        ;;
+      *)
+        SUBCMD="${arg}"
+        ;;
+    esac
+  else
+    case "${arg}" in
+      -p|-p*|--project-name|--project-name=*|--env-file|--env-file=*|--profile|--profile=*|--file|--file=*|--project-directory|--project-directory=*|--publish|--publish=*)
+        echo "error: refusing pass-through compose flag '${arg}'; use compose.sh options instead" >&2
+        exit 2
+        ;;
+      -f|-f*)
+        if [[ "${SUBCMD}" != "logs" && "${SUBCMD}" != "rm" ]]; then
+          echo "error: refusing pass-through compose flag '${arg}'; use compose.sh options instead" >&2
+          exit 2
+        fi
+        ;;
+      --)
+        IN_CONTAINER_CMD=1
+        ;;
+      -*)
+        if [[ "${SUBCMD}" == "exec" || "${SUBCMD}" == "run" ]]; then
+          case "${arg}" in
+            -e|--env|-u|--user|-w|--workdir|--index|-l|--label|--name|-v|--volume|--entrypoint)
+              EXPECT_SUBCMD_OPT_VAL=1
+              ;;
+          esac
+        fi
+        ;;
+      *)
+        if [[ "${SUBCMD}" == "exec" || "${SUBCMD}" == "run" ]]; then
+          IN_CONTAINER_CMD=1
+        fi
+        ;;
+    esac
+  fi
+done
 
 if [[ -n "${LICENSE_ENV}" ]]; then
   if [[ ! -f "${LICENSE_ENV}" ]]; then
@@ -99,12 +175,14 @@ ensure_tokens_file() {
   if [[ -f "${TOKENS_FILE}" ]]; then
     return 0
   fi
-  mkdir -p "$(dirname "${TOKENS_FILE}")"
-  local tmp_file
-  tmp_file="${TOKENS_FILE}.tmp.$$"
   (
     umask 077
-    local gw_token pepper col_token
+    mkdir -p "$(dirname "${TOKENS_FILE}")"
+    if [[ -n "${DEFAULT_TOKENS_DIR}" ]]; then
+      chmod 700 "${DEFAULT_TOKENS_DIR}" 2>/dev/null || true
+    fi
+    local tmp_file gw_token pepper col_token
+    tmp_file="${TOKENS_FILE}.tmp.$$"
     gw_token="scale-gw-$(generate_hex32)"
     pepper="scale-pep-$(generate_hex32)"
     col_token="scale-col-$(generate_hex32)"
@@ -114,9 +192,10 @@ AGENTCC_CONTROL_PLANE_TOKEN=${gw_token}
 FI_API_SECRET_PEPPER=${pepper}
 FI_COLLECTOR_ADMIN_TOKEN=${col_token}
 EOF
+    chmod 600 "${tmp_file}"
+    ln "${tmp_file}" "${TOKENS_FILE}" 2>/dev/null || true
+    rm -f "${tmp_file}"
   )
-  chmod 600 "${tmp_file}"
-  mv -n "${tmp_file}" "${TOKENS_FILE}" 2>/dev/null || rm -f "${tmp_file}"
 }
 
 ensure_tokens_file

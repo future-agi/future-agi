@@ -12,25 +12,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-func TestSetAgentccHeadersEmitsProviderLatencyMs(t *testing.T) {
-	h := &Handlers{}
-
-	t.Run("emits integer milliseconds when provider timing is recorded", func(t *testing.T) {
-		rc := models.AcquireRequestContext()
-		defer rc.Release()
-		rc.RequestID = "req-1"
-		rc.Model = "gpt-4o"
-		rc.Provider = "openai"
-		rc.RecordTiming("provider", 47*time.Millisecond+800*time.Microsecond)
-
+func TestMiddlewareRequestIDStampsProviderLatencyMs(t *testing.T) {
+	serve := func(fn http.HandlerFunc) *httptest.ResponseRecorder {
+		h := middleware.RequestID(fn)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 		w := httptest.NewRecorder()
-		h.setAgentccHeaders(w, rc)
+		h.ServeHTTP(w, req)
+		return w
+	}
+
+	t.Run("emits integer milliseconds when provider timing is recorded on 200", func(t *testing.T) {
+		w := serve(func(w http.ResponseWriter, r *http.Request) {
+			models.MarkDispatched(r.Context())
+			models.RecordProviderLatency(r.Context(), 47*time.Millisecond+800*time.Microsecond)
+			w.WriteHeader(http.StatusOK)
+		})
 
 		if got := w.Header().Get("x-agentcc-provider-latency-ms"); got != "47" {
 			t.Fatalf("x-agentcc-provider-latency-ms = %q, want %q", got, "47")
@@ -38,18 +46,17 @@ func TestSetAgentccHeadersEmitsProviderLatencyMs(t *testing.T) {
 		if got := w.Header().Get("x-agentcc-latency-ms"); got == "" {
 			t.Fatalf("expected x-agentcc-latency-ms to be set")
 		}
+		if got := w.Header().Get("x-agentcc-dispatched"); got != "" {
+			t.Fatalf("x-agentcc-dispatched = %q, want empty", got)
+		}
 	})
 
 	t.Run("emits zero when sub-millisecond provider timing is recorded", func(t *testing.T) {
-		rc := models.AcquireRequestContext()
-		defer rc.Release()
-		rc.RequestID = "req-2"
-		rc.Model = "gpt-4o"
-		rc.Provider = "openai"
-		rc.RecordTiming("provider", 250*time.Microsecond)
-
-		w := httptest.NewRecorder()
-		h.setAgentccHeaders(w, rc)
+		w := serve(func(w http.ResponseWriter, r *http.Request) {
+			models.MarkDispatched(r.Context())
+			models.RecordProviderLatency(r.Context(), 250*time.Microsecond)
+			w.WriteHeader(http.StatusOK)
+		})
 
 		if got := w.Header().Get("x-agentcc-provider-latency-ms"); got != "0" {
 			t.Fatalf("x-agentcc-provider-latency-ms = %q, want %q", got, "0")
@@ -57,34 +64,59 @@ func TestSetAgentccHeadersEmitsProviderLatencyMs(t *testing.T) {
 	})
 
 	t.Run("omits header when provider timing is absent", func(t *testing.T) {
-		rc := models.AcquireRequestContext()
-		defer rc.Release()
-		rc.RequestID = "req-3"
-		rc.Model = "gpt-4o"
-		rc.Provider = "openai"
-		rc.Flags.CacheHit = true
-
-		w := httptest.NewRecorder()
-		h.setAgentccHeaders(w, rc)
+		w := serve(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
 
 		if got := w.Header().Get("x-agentcc-provider-latency-ms"); got != "" {
 			t.Fatalf("x-agentcc-provider-latency-ms = %q, want empty", got)
 		}
 	})
 
-	t.Run("emits header on error responses when provider failed after timing", func(t *testing.T) {
-		rc := models.AcquireRequestContext()
-		defer rc.Release()
-		rc.RequestID = "req-4"
-		rc.Model = "gpt-4o"
-		rc.Provider = "openai"
-		rc.RecordTiming("provider", 123*time.Millisecond)
-
-		w := httptest.NewRecorder()
-		h.setAgentccErrorHeaders(w, rc)
+	t.Run("emits header on dispatched error responses", func(t *testing.T) {
+		w := serve(func(w http.ResponseWriter, r *http.Request) {
+			models.MarkDispatched(r.Context())
+			models.RecordProviderLatency(r.Context(), 123*time.Millisecond)
+			w.WriteHeader(http.StatusInternalServerError)
+		})
 
 		if got := w.Header().Get("x-agentcc-provider-latency-ms"); got != "123" {
 			t.Fatalf("x-agentcc-provider-latency-ms = %q, want %q", got, "123")
+		}
+		if got := w.Header().Get("x-agentcc-dispatched"); got != "" {
+			t.Fatalf("dispatched 500 must not emit x-agentcc-dispatched, got %q", got)
+		}
+	})
+
+	t.Run("omits provider latency on non-dispatched error even if provider stage ran", func(t *testing.T) {
+		for _, status := range []int{http.StatusForbidden, http.StatusServiceUnavailable} {
+			w := serve(func(w http.ResponseWriter, r *http.Request) {
+				models.RecordProviderLatency(r.Context(), 19*time.Millisecond)
+				w.WriteHeader(status)
+			})
+
+			if got := w.Header().Get("x-agentcc-dispatched"); got != "false" {
+				t.Fatalf("status=%d x-agentcc-dispatched = %q, want %q", status, got, "false")
+			}
+			if got := w.Header().Get("x-agentcc-provider-latency-ms"); got != "" {
+				t.Fatalf("status=%d non-dispatched error must omit x-agentcc-provider-latency-ms, got %q", status, got)
+			}
+		}
+	})
+
+	t.Run("setAgentccHeaders does not duplicate provider latency stamping", func(t *testing.T) {
+		h := &Handlers{}
+		rc := models.AcquireRequestContext()
+		defer rc.Release()
+		rc.RequestID = "req-single-site"
+		rc.Model = "gpt-4o"
+		rc.Provider = "openai"
+		rc.RecordTiming("provider", 47*time.Millisecond)
+
+		w := httptest.NewRecorder()
+		h.setAgentccHeaders(w, rc)
+		if got := w.Header().Get("x-agentcc-provider-latency-ms"); got != "" {
+			t.Fatalf("setAgentccHeaders must not stamp x-agentcc-provider-latency-ms, got %q", got)
 		}
 	})
 }
@@ -296,6 +328,9 @@ func TestHandlersEmitProviderLatencyMsOnSuccessAndProviderErrors(t *testing.T) {
 				t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
 			}
 			assertProviderLatencyPresent(t, rec, 15)
+			if got := rec.Header().Get("x-agentcc-dispatched"); got != "" {
+				t.Fatalf("dispatched request must omit x-agentcc-dispatched, got %q", got)
+			}
 		})
 	}
 
@@ -315,6 +350,235 @@ func TestHandlersEmitProviderLatencyMsOnSuccessAndProviderErrors(t *testing.T) {
 		}
 		if got := rec404.Header().Get("x-agentcc-provider-latency-ms"); got != "" {
 			t.Fatalf("pre-dispatch 404 must omit x-agentcc-provider-latency-ms, got %q", got)
+		}
+	})
+}
+
+func TestProviderLatencyHeaderOmittedOnCacheHit(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		upstreamCalls.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"cmpl-cache-1","object":"text_completion","created":1700000000,"model":"gpt-4o","choices":[{"index":0,"text":"cached","finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`))
+	}))
+	defer upstream.Close()
+
+	off := false
+	const testKey = "synthetic-provider-latency-cache-key"
+	const testOrg = "provider-latency-cache-org"
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{
+		Name:     "provider-latency-cache",
+		Key:      testKey,
+		KeyType:  "internal",
+		Metadata: map[string]string{"org_id": testOrg},
+	}}
+	cfg.Providers["openai"] = config.ProviderConfig{
+		BaseURL:      upstream.URL,
+		APIKey:       "scale-mock",
+		APIFormat:    "openai",
+		Models:       []string{"gpt-4o"},
+		AutoDiscover: &off,
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	tenants := tenant.NewStore()
+	tenants.Set(testOrg, &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+	keys := auth.NewKeyStore(cfg.Auth)
+	engine := pipeline.NewEngine(
+		authplugin.New(keys, true),
+		cacheplugin.NewFromStore(cache.NewStore(10), time.Minute),
+	)
+	srv := New(cfg, "", registry, engine, keys, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/completions", bytes.NewBufferString(`{"model":"gpt-4o","prompt":"cache probe","temperature":0}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		rec := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	miss := post()
+	if miss.Code != http.StatusOK {
+		t.Fatalf("cache miss status = %d, want 200 (body=%s)", miss.Code, miss.Body.String())
+	}
+	missMs, err := strconv.Atoi(miss.Header().Get("x-agentcc-provider-latency-ms"))
+	if err != nil || missMs < 15 {
+		t.Fatalf("cache miss x-agentcc-provider-latency-ms = %q, want integer >= 15", miss.Header().Get("x-agentcc-provider-latency-ms"))
+	}
+
+	hit := post()
+	if hit.Code != http.StatusOK || !strings.HasPrefix(hit.Header().Get("x-agentcc-cache"), "hit") {
+		t.Fatalf("second request: status=%d cache=%q, want 200 hit (body=%s)", hit.Code, hit.Header().Get("x-agentcc-cache"), hit.Body.String())
+	}
+	if got := hit.Header().Get("x-agentcc-provider-latency-ms"); got != "" {
+		t.Fatalf("cache hit must omit x-agentcc-provider-latency-ms, got %q", got)
+	}
+	if upstreamCalls.Load() != 1 {
+		t.Fatalf("upstream calls = %d, want 1", upstreamCalls.Load())
+	}
+}
+
+type providerStageObserver struct {
+	sawProviderTiming atomic.Bool
+}
+
+func (p *providerStageObserver) Name() string  { return "provider_stage_observer" }
+func (p *providerStageObserver) Priority() int { return 950 }
+func (p *providerStageObserver) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (p *providerStageObserver) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	_, ok := rc.Timings["provider"]
+	p.sawProviderTiming.Store(ok)
+	return pipeline.ResultContinue()
+}
+
+func TestDecisionsProviderLatencyHeaderAndPreDispatchRefusal(t *testing.T) {
+	var upstreamStatus atomic.Int32
+	var upstreamCalls atomic.Int32
+	upstreamStatus.Store(http.StatusOK)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		status := int(upstreamStatus.Load())
+		w.WriteHeader(status)
+		if status != http.StatusOK {
+			_, _ = w.Write([]byte(`{"error":{"message":"synthetic decision upstream failure"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"answers":{"q1":true},"usage":{"input_tokens":10,"output_tokens":2}}`))
+	}))
+	defer upstream.Close()
+
+	const allowedKey = "synthetic-decision-latency-allowed-key"
+	const forbiddenKey = "synthetic-decision-latency-forbidden-key"
+	const orgID = "decision-latency-org"
+
+	remote := false
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{
+		{
+			Name:     "decision-allowed",
+			Key:      allowedKey,
+			KeyType:  "byok",
+			Metadata: map[string]string{"org_id": orgID},
+		},
+		{
+			Name:      "decision-forbidden-provider",
+			Key:       forbiddenKey,
+			KeyType:   "internal",
+			Providers: []string{"openai"},
+			Metadata:  map[string]string{"org_id": orgID},
+		},
+	}
+	cfg.Providers = map[string]config.ProviderConfig{
+		"typesafe": {
+			APIFormat: "systemone",
+			BaseURL:   upstream.URL,
+			Models:    []string{"jev-latest"},
+			Local:     &remote,
+		},
+	}
+	tenants := tenant.NewStore()
+	tenants.Set(orgID, &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"typesafe": {
+				Enabled:   true,
+				APIKey:    "scale-mock",
+				APIFormat: "systemone",
+				Models:    []string{"jev-latest"},
+			},
+		},
+	})
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	keys := auth.NewKeyStore(cfg.Auth)
+	observer := &providerStageObserver{}
+	engine := pipeline.NewEngine(authplugin.New(keys, true), observer)
+	srv := New(cfg, "", registry, engine, keys, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+
+	const body = `{"model":"typesafe/jev-latest","state":{"synthetic":true},"questions":{"q1":{"type":"boolean"}}}`
+	postDecision := func(key, providerKey string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/decisions", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+		if providerKey != "" {
+			req.Header.Set(models.ProviderKeyHeader, providerKey)
+		}
+		rec := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	t.Run("pre-dispatch provider ACL refusal inside providerCall omits provider latency", func(t *testing.T) {
+		upstreamCalls.Store(0)
+		observer.sawProviderTiming.Store(false)
+		rec := postDecision(forbiddenKey, "scale-mock")
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if !observer.sawProviderTiming.Load() {
+			t.Fatalf("expected refusal to occur inside providerCall so provider stage timing was recorded")
+		}
+		if upstreamCalls.Load() != 0 {
+			t.Fatalf("upstream calls = %d, want 0", upstreamCalls.Load())
+		}
+		if got := rec.Header().Get("x-agentcc-dispatched"); got != "false" {
+			t.Fatalf("x-agentcc-dispatched = %q, want %q", got, "false")
+		}
+		if got := rec.Header().Get("x-agentcc-provider-latency-ms"); got != "" {
+			t.Fatalf("pre-dispatch refusal inside providerCall must omit x-agentcc-provider-latency-ms, got %q", got)
+		}
+	})
+
+	t.Run("dispatched 200 emits provider latency", func(t *testing.T) {
+		upstreamStatus.Store(http.StatusOK)
+		rec := postDecision(allowedKey, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+		}
+		ms, err := strconv.Atoi(rec.Header().Get("x-agentcc-provider-latency-ms"))
+		if err != nil || ms < 15 {
+			t.Fatalf("x-agentcc-provider-latency-ms = %q, want integer >= 15", rec.Header().Get("x-agentcc-provider-latency-ms"))
+		}
+		if got := rec.Header().Get("x-agentcc-dispatched"); got != "" {
+			t.Fatalf("dispatched 200 must omit x-agentcc-dispatched, got %q", got)
+		}
+	})
+
+	t.Run("dispatched upstream 500 emits provider latency", func(t *testing.T) {
+		upstreamStatus.Store(http.StatusInternalServerError)
+		rec := postDecision(allowedKey, "")
+		if rec.Code < http.StatusBadRequest {
+			t.Fatalf("status = %d, want >= 400 (body=%s)", rec.Code, rec.Body.String())
+		}
+		ms, err := strconv.Atoi(rec.Header().Get("x-agentcc-provider-latency-ms"))
+		if err != nil || ms < 15 {
+			t.Fatalf("x-agentcc-provider-latency-ms = %q, want integer >= 15", rec.Header().Get("x-agentcc-provider-latency-ms"))
+		}
+		if got := rec.Header().Get("x-agentcc-dispatched"); got != "" {
+			t.Fatalf("dispatched upstream error must omit x-agentcc-dispatched, got %q", got)
 		}
 	})
 }

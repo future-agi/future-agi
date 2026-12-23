@@ -270,15 +270,65 @@ def test_project_name_and_launcher_isolate_from_base_install(tmp_path: Path) -> 
         assert "e2e/stack/scale/compose.sh" in header_text
         assert "-p futureagi-scale" in header_text
 
-    # Launcher must refuse default `futureagi` project and remote DOCKER_HOST.
-    bad_proj = subprocess.run(
-        [str(COMPOSE_SH_PATH), "-p", "futureagi", "config"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert bad_proj.returncode != 0
+    # Launcher must refuse default `futureagi` project, invalid names, pass-through
+    # override flags, and remote DOCKER_HOST.
+    for bad_args in (
+        ["-p", "futureagi", "config"],
+        ["--project-name=futureagi", "config"],
+        ["-pfutureagi", "config"],
+        ["-p", "../bad", "config"],
+        ["--", "-p", "futureagi", "config"],
+        ["-f", "/tmp/other.yml", "config"],
+        ["config", "--file", "/tmp/other.yml"],
+        ["config", "--project-directory", "/tmp"],
+        ["--env-file", "/etc/hosts", "config"],
+        ["--profile", "disabled-in-scale", "config"],
+        ["run", "-p", "8080:80", "backend"],
+        ["run", "--publish=8080:80", "backend"],
+        ["config", "-f", "/tmp/other.yml"],
+    ):
+        bad_run = subprocess.run(
+            [str(COMPOSE_SH_PATH), *bad_args],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad_run.returncode != 0, f"compose.sh unexpectedly accepted {bad_args}"
+
+    # Legitimate subcommand flags (`logs -f`) and container args after `exec <svc>` stay allowed.
+    allow_tokens = tmp_path / "allow-check-tokens.env"
+    for good_args in (
+        [
+            "--tokens-file",
+            str(allow_tokens),
+            "--init-tokens-only",
+            "logs",
+            "-f",
+            "backend",
+        ],
+        [
+            "--tokens-file",
+            str(allow_tokens),
+            "--init-tokens-only",
+            "exec",
+            "-T",
+            "backend",
+            "psql",
+            "-p",
+            "5432",
+        ],
+    ):
+        good_run = subprocess.run(
+            [str(COMPOSE_SH_PATH), *good_args],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert good_run.returncode == 0, (
+            f"compose.sh wrongly rejected {good_args}: {good_run.stderr}"
+        )
 
     bad_host = subprocess.run(
         [str(COMPOSE_SH_PATH), "config"],
@@ -289,6 +339,21 @@ def test_project_name_and_launcher_isolate_from_base_install(tmp_path: Path) -> 
         check=False,
     )
     assert bad_host.returncode != 0
+
+    # Default token directory under TMPDIR must be 0700 with 0600 tokens.env and no stray temp files.
+    default_tmp = tmp_path / "default-tmp"
+    default_tmp.mkdir()
+    subprocess.run(
+        [str(COMPOSE_SH_PATH), "--init-tokens-only"],
+        cwd=REPO_ROOT,
+        env={**os.environ, "TMPDIR": str(default_tmp)},
+        check=True,
+    )
+    default_dir = default_tmp / "futureagi-scale-futureagi-scale"
+    default_tokens = default_dir / "tokens.env"
+    assert (default_dir.stat().st_mode & 0o777) == 0o700
+    assert (default_tokens.stat().st_mode & 0o777) == 0o600
+    assert [p.name for p in default_dir.iterdir()] == ["tokens.env"]
 
     # --license-env must reject any variable other than EE_LICENSE_KEY / EE_LICENSE_PUBLIC_KEY.
     bad_lic = tmp_path / "bad-license.env"
@@ -452,6 +517,19 @@ def test_merged_compose_has_no_ports_no_env_files_all_internal_networks_and_pref
     pf = merged["services"]["scale-preflight"]
     assert pf["entrypoint"] == ["python", "/srv/scale/preflight.py"]
     assert "--gateway-config" in pf["command"]
+    for py_svc in (
+        "scale-preflight",
+        "backend",
+        "worker-sql-workbench",
+        *EXPECTED_PER_QUEUE_WORKERS,
+    ):
+        py_env = merged["services"][py_svc].get("environment") or {}
+        assert py_env.get("GPG_KEY") == "", (
+            f"{py_svc} must blank Python base image GPG_KEY"
+        )
+        assert py_env.get("PYTHON_GET_PIP_URL") == "", (
+            f"{py_svc} must blank Python base image PYTHON_GET_PIP_URL"
+        )
     for gated in (
         "backend",
         "agentcc-gateway",
@@ -683,6 +761,20 @@ def test_compose_sh_blocks_every_poisoned_compose_env_var(tmp_path: Path) -> Non
     assert omega_env["CH_HOST"] == "clickhouse"
     assert omega_env["REDIS_HOST"] == "redis"
     assert omega_env["REDIS_URL"] == "redis://redis:6379/0"
+
+    for py_svc in (
+        "scale-preflight",
+        "backend",
+        "worker-sql-workbench",
+        *EXPECTED_PER_QUEUE_WORKERS,
+    ):
+        py_env = rendered_services[py_svc].get("environment") or {}
+        assert py_env.get("GPG_KEY") == "", (
+            f"rendered {py_svc} must blank Python base image GPG_KEY"
+        )
+        assert py_env.get("PYTHON_GET_PIP_URL") == "", (
+            f"rendered {py_svc} must blank Python base image PYTHON_GET_PIP_URL"
+        )
 
 
 def test_gateway_scale_yaml_routes_only_to_mock_llm_with_250_pool() -> None:

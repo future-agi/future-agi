@@ -645,8 +645,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			return refusal
 		}
 		// Keep the opened stream bound to streamRootCtx so a short-lived
-		// per-attempt failover context cannot cancel it after opening.
-		dispatchCtx, body, attempt, refusal := h.beforeNativeDispatch(streamRootCtx, callRC, req, targetRP, nil, "")
+		// per-attempt failover context cannot cancel it after opening, while
+		// attaching the dispatch trace so upstream requests mark Dispatched.
+		dispatchCtx, body, attempt, refusal := h.beforeNativeDispatch(models.WithDispatchTrace(streamRootCtx), callRC, req, targetRP, nil, "")
 		if refusal != nil {
 			return refusal
 		}

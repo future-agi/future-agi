@@ -124,10 +124,29 @@ def test_url_audit_rejects_external_hosts_and_embedded_credentials() -> None:
                 "HARNESS_PUBLIC_BASE_URL": "https://platform.e2e.invalid",
                 "FUTURE_AGI_LICENSE_URL": "http://127.0.0.1:9",
                 "APP_URL": "http://app.localhost:3100",
+                "IPV6_LOOPBACK_URL": "http://[::1]:8080/v1",
             }
         )
         == []
     )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://[2606:4700:4700::1111]/v1",
+        "http://16843009",
+        "http://0x01010101",
+        "http://localhost https://api.openai.com",
+        "http://[bad",
+    ],
+)
+def test_url_audit_rejects_public_ipv6_numeric_ipv4_whitespace_and_malformed_urls(
+    bad_url: str,
+) -> None:
+    assert preflight.audit_environ({"CUSTOM_API_URL": bad_url}) == [
+        "unapproved_url:CUSTOM_API_URL"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -211,6 +230,38 @@ def test_audit_gateway_config_rejects_external_url_missing_base_url_and_secrets(
     assert preflight.audit_gateway_config(tmp_path / "missing.yaml") == [
         "gateway_config_missing:missing.yaml"
     ]
+
+
+def test_audit_gateway_config_rejects_sequence_items_quoted_keys_inline_maps_and_env_defaults(
+    tmp_path: Path,
+) -> None:
+    cfg = tmp_path / "gateway.tricky.yaml"
+    cfg.write_text(
+        "admin:\n"
+        '  token: "${AGENTCC_ADMIN_TOKEN:-hardcoded-default}"\n'
+        '  control_token: "${AGENTCC_CONTROL_PLANE_TOKEN}"\n'
+        "auth:\n"
+        "  keys:\n"
+        '    - key: "opaque-sequence-secret"\n'
+        "providers:\n"
+        '  evil: {base_url: "https://api.openai.com", api_key: "real"}\n'
+        "  quoted:\n"
+        '    "base_url": "http://mock-llm:8080"\n'
+        '    "api_key": "opaque-quoted-secret"\n'
+        '    "headers":\n'
+        '      "Authorization": "Bearer opaque-quoted-bearer"\n',
+        encoding="utf-8",
+    )
+    violations = preflight.audit_gateway_config(cfg)
+    assert "gateway_unapproved_secret:admin:token" in violations
+    assert "gateway_unapproved_secret:admin:control_token" not in violations
+    assert "gateway_unapproved_secret:auth:key" in violations
+    assert "gateway_unapproved_inline_provider:evil" in violations
+    assert "gateway_missing_base_url:evil" in violations
+    assert "gateway_unapproved_api_key:quoted" in violations
+    assert "gateway_unapproved_header:quoted:authorization" in violations
+    assert "gateway_missing_base_url:quoted" not in violations
+    assert "gateway_unapproved_base_url:quoted" not in violations
 
 
 def test_egress_probe_passes_when_all_targets_fail() -> None:

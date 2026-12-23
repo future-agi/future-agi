@@ -147,6 +147,9 @@ LOCAL_HOST_SUFFIXES: tuple[str, ...] = (
     ".test",
 )
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+SINGLE_LABEL_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$")
+NUMERIC_HOST_RE = re.compile(r"^(?:0x[0-9a-f]+|[0-9]+)$")
+PURE_ENV_REF_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 
 EPHEMERAL_LICENSE_CUSTOMER_ID = "scale-test"
 EPHEMERAL_LICENSE_ISSUED_TO = "Scale Testing Ephemeral Fixture"
@@ -205,7 +208,12 @@ def _is_local_scale_url(value: str) -> bool:
         token = part.strip()
         if not token or "://" not in token:
             continue
-        parsed = urlsplit(token)
+        if any(ch.isspace() for ch in token):
+            return False
+        try:
+            parsed = urlsplit(token)
+        except ValueError:
+            return False
         if parsed.username is not None or parsed.password is not None:
             return False
         host = (parsed.hostname or "").lower().rstrip(".")
@@ -215,8 +223,9 @@ def _is_local_scale_url(value: str) -> bool:
             continue
         if any(host.endswith(suffix) for suffix in LOCAL_HOST_SUFFIXES):
             continue
-        # Single-label Docker Compose service hostnames (e.g. mock-llm, redis, backend).
-        if "." not in host:
+        # Single-label Docker Compose service hostnames (e.g. mock-llm, redis, backend),
+        # excluding IPv6 literals, numeric/hex IPv4 encodings, and whitespace smuggling.
+        if SINGLE_LABEL_HOST_RE.fullmatch(host) and not NUMERIC_HOST_RE.fullmatch(host):
             continue
         return False
     return True
@@ -335,17 +344,27 @@ def audit_gateway_config(
             continue
 
         if top_section == "providers":
-            if indent == 2 and stripped.endswith(":"):
-                current_provider = stripped[:-1].strip()
-                provider_has_base_url.setdefault(current_provider, False)
-                in_provider_headers = False
+            if indent == 2:
+                if ":" in stripped:
+                    raw_pname, _, inline_rest = stripped.partition(":")
+                    pname = _unquote_yaml_scalar(raw_pname)
+                    current_provider = pname
+                    provider_has_base_url.setdefault(current_provider, False)
+                    in_provider_headers = False
+                    if inline_rest.strip():
+                        violations.append(
+                            f"gateway_unapproved_inline_provider:{current_provider}"
+                        )
                 continue
             if current_provider is None or ":" not in stripped:
                 continue
             if indent <= 4:
                 in_provider_headers = False
-            key, _, rest = stripped.partition(":")
-            key = key.strip()
+            item_text = stripped[2:].lstrip() if stripped.startswith("- ") else stripped
+            if ":" not in item_text:
+                continue
+            raw_key, _, rest = item_text.partition(":")
+            key = _unquote_yaml_scalar(raw_key)
             val = _unquote_yaml_scalar(rest)
             if indent == 4:
                 if key == "base_url":
@@ -380,15 +399,16 @@ def audit_gateway_config(
                 )
             continue
 
-        if ":" in stripped:
-            key, _, rest = stripped.partition(":")
-            key = key.strip()
+        item_text = stripped[2:].lstrip() if stripped.startswith("- ") else stripped
+        if ":" in item_text:
+            raw_key, _, rest = item_text.partition(":")
+            key = _unquote_yaml_scalar(raw_key)
             val = _unquote_yaml_scalar(rest)
             if (
                 val
                 and GATEWAY_SECRET_KEY_RE.search(key)
                 and val not in allowed_api_keys
-                and not (val.startswith("${") and val.endswith("}"))
+                and not PURE_ENV_REF_RE.fullmatch(val)
             ):
                 violations.append(f"gateway_unapproved_secret:{top_section}:{key}")
 
