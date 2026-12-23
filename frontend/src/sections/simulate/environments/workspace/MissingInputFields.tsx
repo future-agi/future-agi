@@ -1,5 +1,5 @@
-import PropTypes from "prop-types";
 import { useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import {
   Box,
   Button,
@@ -14,33 +14,32 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { useController } from "react-hook-form";
+import { useController, type Control } from "react-hook-form";
 import Iconify from "src/components/iconify";
+import type { HarnessBuildInputFieldApi } from "src/generated/api-contracts/api.schemas";
 import { BUILD_STOPPED_COPY as C } from "./workspace.constants";
 
-const FIELD_PROP_TYPES = {
-  field: PropTypes.shape({
-    key: PropTypes.string,
-    kind: PropTypes.string,
-    label: PropTypes.string,
-    description: PropTypes.string,
-    required: PropTypes.bool,
-    sensitive: PropTypes.bool,
-    source_location: PropTypes.string,
-    validation: PropTypes.object,
-    options: PropTypes.arrayOf(PropTypes.object),
-  }).isRequired,
-  name: PropTypes.string.isRequired,
-  control: PropTypes.object.isRequired,
-  disabled: PropTypes.bool,
-};
+interface MissingInputProps {
+  field: HarnessBuildInputFieldApi;
+  name: string;
+  control: Control;
+  disabled?: boolean;
+}
 
-const requiredRule = (field, isGiven) => ({
-  validate: (value) =>
+interface TypedInputProps extends MissingInputProps {
+  /** Runs after each change, so what the last attempt said about it goes. */
+  onEdited: (name: string) => void;
+}
+
+const requiredRule = (
+  field: HarnessBuildInputFieldApi,
+  isGiven: (value: unknown) => boolean,
+) => ({
+  validate: (value: unknown) =>
     !field.required || isGiven(value) || `${field.label} is required.`,
 });
 
-function useTypedInput({ field, name, control, onEdited }) {
+function useTypedInput({ field, name, control, onEdited }: TypedInputProps) {
   const { field: input, fieldState } = useController({
     name,
     control,
@@ -51,7 +50,7 @@ function useTypedInput({ field, name, control, onEdited }) {
     inputRef: input.ref,
     value: input.value ?? "",
     errorText: fieldState.error?.message || "",
-    onChange: (event) => {
+    onChange: (event: ChangeEvent<HTMLInputElement>) => {
       input.onChange(event.target.value);
       onEdited(name);
     },
@@ -64,8 +63,10 @@ export function MissingFileInput({
   control,
   disabled,
   onSelectFile,
+}: MissingInputProps & {
+  onSelectFile: (field: HarnessBuildInputFieldApi, file: File) => void;
 }) {
-  const inputRef = useRef(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const {
     field: { value: uploaded, ref: buttonRef },
     fieldState,
@@ -73,12 +74,13 @@ export function MissingFileInput({
     name,
     control,
     defaultValue: null,
-    rules: requiredRule(field, (file) => Boolean(file?.secret_ref)),
+    rules: requiredRule(field, (file) =>
+      Boolean((file as { secret_ref?: string } | null)?.secret_ref),
+    ),
   });
   const errorText = fieldState.error?.message;
-  const accept = Array.isArray(field.validation?.accept)
-    ? field.validation.accept.join(",")
-    : ".json";
+  const types = field.validation?.accept;
+  const accept = Array.isArray(types) ? types.join(",") : ".json";
 
   return (
     <Box>
@@ -139,19 +141,13 @@ export function MissingFileInput({
   );
 }
 
-MissingFileInput.propTypes = {
-  ...FIELD_PROP_TYPES,
-  // (field, file)
-  onSelectFile: PropTypes.func.isRequired,
-};
-
 export function MissingChoiceInput({
   field,
   name,
   control,
   disabled,
   onEdited,
-}) {
+}: TypedInputProps) {
   const { inputRef, value, errorText, onChange } = useTypedInput({
     field,
     name,
@@ -173,7 +169,7 @@ export function MissingChoiceInput({
         </Typography>
       )}
       <RadioGroup value={value} onChange={onChange} sx={{ mt: 0.75 }}>
-        {field.options.map((opt, index) => (
+        {field.options?.map((opt, index) => (
           <FormControlLabel
             key={opt.value || opt.label}
             value={opt.value || opt.label}
@@ -203,13 +199,13 @@ export function MissingChoiceInput({
   );
 }
 
-MissingChoiceInput.propTypes = {
-  ...FIELD_PROP_TYPES,
-  // (name) after each change, so what the last attempt said about it goes.
-  onEdited: PropTypes.func.isRequired,
-};
-
-export function MissingTextInput({ field, name, control, disabled, onEdited }) {
+export function MissingTextInput({
+  field,
+  name,
+  control,
+  disabled,
+  onEdited,
+}: TypedInputProps) {
   const { inputRef, value, errorText, onChange } = useTypedInput({
     field,
     name,
@@ -282,5 +278,3 @@ export function MissingTextInput({ field, name, control, disabled, onEdited }) {
     />
   );
 }
-
-MissingTextInput.propTypes = MissingChoiceInput.propTypes;

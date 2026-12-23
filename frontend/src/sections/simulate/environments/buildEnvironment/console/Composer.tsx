@@ -1,5 +1,5 @@
-import PropTypes from "prop-types";
 import { useEffect, useReducer, useRef, useState } from "react";
+import type { ComponentProps, MutableRefObject } from "react";
 import {
   Box,
   Stack,
@@ -27,80 +27,45 @@ import { POLICY_LABEL } from "../../workspace/sources/sources.constants";
 import AddSourceMenu from "../../workspace/sources/AddSourceMenu";
 import KnowledgeBasePicker from "../../workspace/sources/KnowledgeBasePicker";
 import { knowledgeSelectionOf } from "../../buildDrawer/forms/shared/useBuildSources";
+import {
+  EMPTY_MESSAGE,
+  composerReducer,
+  type KnowledgePick,
+} from "./composerState";
 
-const INITIAL = {
-  draft: "",
-  scaffolds: [],
-  files: [],
-  policyFiles: [],
-  knowledge: [],
-};
-
-// Not the build forms' by-name merge: a message can carry two files that share a name.
-const sameFile = (a, b) => a.name === b.name && a.size === b.size;
-
-function composerReducer(state, action) {
-  switch (action.type) {
-    case "draft":
-      return { ...state, draft: action.value };
-    case "scaffold":
-      return state.scaffolds.includes(action.text)
-        ? state
-        : { ...state, scaffolds: [...state.scaffolds, action.text] };
-    case "unscaffold":
-      return {
-        ...state,
-        scaffolds: state.scaffolds.filter((_, i) => i !== action.index),
-      };
-    // The same file picked twice is attached once.
-    case "attach":
-      return {
-        ...state,
-        files: [
-          ...state.files,
-          ...action.files.filter(
-            (file, i) =>
-              !state.files.some((one) => sameFile(one, file)) &&
-              action.files.findIndex((one) => sameFile(one, file)) === i,
-          ),
-        ],
-      };
-    case "policy":
-      return {
-        ...state,
-        policyFiles: action.checked
-          ? [...state.policyFiles, action.file]
-          : state.policyFiles.filter((f) => f !== action.file),
-      };
-    case "unattach":
-      return {
-        ...state,
-        files: state.files.filter((_, i) => i !== action.index),
-        policyFiles: state.policyFiles.filter(
-          (f) => f !== state.files[action.index],
-        ),
-      };
-    // One chip per Knowledge base: picking it again replaces the pick.
-    case "attachKnowledge":
-      return {
-        ...state,
-        knowledge: [
-          ...state.knowledge.filter(
-            (one) => one.selection.kb_id !== action.item.selection.kb_id,
-          ),
-          action.item,
-        ],
-      };
-    case "unattachKnowledge":
-      return {
-        ...state,
-        knowledge: state.knowledge.filter((_, i) => i !== action.index),
-      };
-    case "clear":
-      return INITIAL;
-    default:
-      return state;
-  }
+interface ComposerProps {
+  initialDraft?: string;
+  onDraftChange?: (draft: string) => void;
+  onSend?: (
+    text: string,
+    files: File[],
+    policyFiles?: File[],
+    knowledge?: KnowledgePick[],
+  ) => void;
+  onStop?: () => void;
+  canStop?: boolean;
+  running?: boolean;
+  /** Work is in flight, so Stop shows its orbit. */
+  busy?: boolean;
+  stopping?: boolean;
+  frozen?: boolean;
+  frozenReason?: string;
+  /** Nothing can be sent for now; `reason` says why. */
+  locked?: boolean;
+  reason?: string;
+  unavailable?: boolean;
+  answerWithOptions?: boolean;
+  canAttach?: boolean;
+  attachHold?: string;
+  canChooseFilePurpose?: boolean;
+  /** The paperclip opens this menu instead of the file picker. */
+  sourceMenu?: {
+    envId?: string;
+    limits?: ComponentProps<typeof AddSourceMenu>["limits"];
+    knowledgeBase?: boolean;
+    /** Gets a function that opens the Knowledge base picker. */
+    openRef?: MutableRefObject<(() => void) | null>;
+  };
 }
 
 // The message being written. It keeps its own state, so typing doesn't draw the chat above it again.
@@ -123,11 +88,15 @@ export default function Composer({
   attachHold,
   canChooseFilePurpose = false,
   sourceMenu,
-}) {
-  const [state, dispatch] = useReducer(composerReducer, INITIAL, (initial) => ({
-    ...initial,
-    draft: initialDraft || "",
-  }));
+}: ComposerProps) {
+  const [state, dispatch] = useReducer(
+    composerReducer,
+    EMPTY_MESSAGE,
+    (initial) => ({
+      ...initial,
+      draft: initialDraft || "",
+    }),
+  );
   const { canEdit } = useSimulationAccess();
   const { draft, scaffolds, files, knowledge } = state;
   const draftChangeRef = useRef(onDraftChange);
@@ -135,8 +104,8 @@ export default function Composer({
   useEffect(() => {
     draftChangeRef.current?.(draft);
   }, [draft]);
-  const fileRef = useRef(null);
-  const [menuAnchor, setMenuAnchor] = useState(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [kbOpen, setKbOpen] = useState(false);
   // Lets the owner reopen the Knowledge base picker, after a file it can't read.
   useEffect(() => {
@@ -149,7 +118,9 @@ export default function Composer({
   }, [sourceMenu?.openRef]);
   useEffect(
     () =>
-      subscribeComposerScaffold((text) => dispatch({ type: "scaffold", text })),
+      subscribeComposerScaffold((text: string) =>
+        dispatch({ type: "scaffold", text }),
+      ),
     [],
   );
 
@@ -586,9 +557,9 @@ export default function Composer({
           <Typography
             data-testid="builder-send-blocked-note"
             role="status"
-            variant="s2"
+            component="span"
             color="text.secondary"
-            sx={{ mt: 0.5, px: 0.5 }}
+            sx={{ typography: "s2", mt: 0.5, px: 0.5 }}
           >
             {blockedSendMessage}
           </Typography>
@@ -597,26 +568,3 @@ export default function Composer({
     </Box>
   );
 }
-
-Composer.propTypes = {
-  initialDraft: PropTypes.string,
-  onDraftChange: PropTypes.func,
-  onSend: PropTypes.func,
-  onStop: PropTypes.func,
-  canStop: PropTypes.bool,
-  running: PropTypes.bool,
-  // Work is in flight, so Stop shows its orbit.
-  busy: PropTypes.bool,
-  stopping: PropTypes.bool,
-  frozen: PropTypes.bool,
-  frozenReason: PropTypes.string,
-  // Nothing can be sent for now; `reason` says why.
-  locked: PropTypes.bool,
-  reason: PropTypes.string,
-  unavailable: PropTypes.bool,
-  answerWithOptions: PropTypes.bool,
-  canAttach: PropTypes.bool,
-  attachHold: PropTypes.string,
-  canChooseFilePurpose: PropTypes.bool,
-  sourceMenu: PropTypes.object,
-};
