@@ -110885,6 +110885,158 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/drafts/hand-edits/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_hand_edit",
+                "description": "Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the\ndrafts. Makes no model call and no usage.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHandEditRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessDrafts"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHandEditRefusal"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/drafts/hand-edits/{edit_id}/undo/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_undo_hand_edit",
+                "description": "Undo one hand edit: what it replaced comes back where it was; returns the drafts.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHandEditUndo"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessDrafts"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHandEditRefusal"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "edit_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/drafts/review/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_drafts_drafts_review",
@@ -321961,6 +322113,60 @@
                 }
             }
         },
+        "HandEdit": {
+            "description": "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+            "required": [
+                "id",
+                "kind",
+                "op",
+                "summary",
+                "at",
+                "by"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "Send it to undo the edit.",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "rule",
+                        "use_case",
+                        "objective",
+                        "tool"
+                    ]
+                },
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "add",
+                        "edit",
+                        "remove"
+                    ]
+                },
+                "summary": {
+                    "title": "Summary",
+                    "description": "The edit in words.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "$ref": "#/definitions/HarnessVersionPerson"
+                }
+            }
+        },
         "HarnessDraftItem": {
             "required": [
                 "id",
@@ -321995,7 +322201,8 @@
                 "updated_at",
                 "parent_label",
                 "default_label",
-                "changes"
+                "changes",
+                "hand_edits"
             ],
             "type": "object",
             "properties": {
@@ -322235,6 +322442,13 @@
                     "additionalProperties": {
                         "type": "integer"
                     }
+                },
+                "hand_edits": {
+                    "description": "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HandEdit"
+                    }
                 }
             },
             "x-nullable": true
@@ -322408,6 +322622,144 @@
                     "title": "Validation required",
                     "description": "A Save of these drafts must go through Validate first; a plain Save is refused. Always sent by this release; read as false when absent (a server from before it, during a rolling deploy).",
                     "type": "boolean"
+                }
+            }
+        },
+        "HarnessHandEditToolFields": {
+            "description": "A tool's text fields to change.",
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "effects": {
+                    "title": "Effects",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "refuses": {
+                    "title": "Refuses",
+                    "type": "string",
+                    "maxLength": 2000
+                }
+            }
+        },
+        "HarnessHandEditRequest": {
+            "required": [
+                "expected_revision",
+                "kind",
+                "op"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "description": "The environment draft's revision the edit was made on; 0 when no draft is open.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "rule",
+                        "use_case",
+                        "objective",
+                        "tool"
+                    ]
+                },
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "add",
+                        "edit",
+                        "remove"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "description": "The target by its current text (a rule or a use case) or name (a tool); never a position.",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "text": {
+                    "title": "Text",
+                    "description": "The new text of a rule, a use case or the objective.",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "tool_fields": {
+                    "$ref": "#/definitions/HarnessHandEditToolFields"
+                }
+            }
+        },
+        "HarnessHandEditRefusal": {
+            "required": [
+                "error",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
+                },
+                "scenario_names": {
+                    "description": "tool_in_use: the scenarios that call the tool.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tools": {
+                    "description": "tool_in_use: the tools that need it; rule_names_missing_tool: the removed tools the rule names.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "actors": {
+                    "description": "tool_in_use: the ids of the actors that join on it.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "rules": {
+                    "description": "tool_in_use: the rules that name it; rule_names_missing_tool: the rule.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "HarnessHandEditUndo": {
+            "required": [
+                "expected_revision"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "description": "The environment draft's revision the edit was made on; 0 when no draft is open.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },

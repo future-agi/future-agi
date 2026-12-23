@@ -382,6 +382,14 @@
           "type": "string",
           "description": "[OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured."
         },
+        "omegaOsApiKey": {
+          "type": "string",
+          "description": "[OMEGA_OS_API_KEY] operator API key authenticating connector-trigger dispatch requests to Omega EE (takes precedence over OMEGA_EE_INTERNAL_TOKEN when set). Empty leaves it unset."
+        },
+        "omegaTriggerAssertionSecret": {
+          "type": "string",
+          "description": "[OMEGA_TRIGGER_ASSERTION_SECRET] dedicated HMAC-SHA256 signing secret for X-Omega-Tenant-Assertion headers on operator-authenticated connector-trigger dispatch requests to Omega EE. Empty falls back to the configured operator token."
+        },
         "extra": {
           "type": "object",
           "additionalProperties": {
@@ -3963,6 +3971,34 @@
             "secretKey": {
               "type": "string",
               "description": "Key of the shared service token in `existingSecret`."
+            }
+          }
+        },
+        "osApiKey": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "[OMEGA_OS_API_KEY] Existing Secret with the operator API key authenticating connector-trigger dispatch requests to Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaOsApiKey` when set."
+            },
+            "secretKey": {
+              "type": "string",
+              "description": "Key of the operator API key in `existingSecret`."
+            }
+          }
+        },
+        "triggerAssertion": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "[OMEGA_TRIGGER_ASSERTION_SECRET] Existing Secret with the dedicated HMAC-SHA256 signing secret for X-Omega-Tenant-Assertion headers on connector-trigger dispatch requests to Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaTriggerAssertionSecret` when set."
+            },
+            "secretKey": {
+              "type": "string",
+              "description": "Key of the tenant assertion signing secret in `existingSecret`."
             }
           }
         },
