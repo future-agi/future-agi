@@ -100,35 +100,26 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     ).not.toMatch(/LangGraph/);
   });
 
-  it("renders AnyAgentFrameworkPanel with its framework grid, live auto-detect, controlled tracing, and informational capabilities", () => {
-    const onSelect = vi.fn();
+  it("renders AnyAgentFrameworkPanel with the projects that deploy, the file check and controlled tracing", () => {
     const onToggleTracing = vi.fn();
     render(
       <AnyAgentFrameworkPanel
-        onSelectFramework={onSelect}
         tracingEnabled={false}
         onToggleTracing={onToggleTracing}
         cliReleased
+        langgraphReleased
       />,
     );
     expect(screen.getByTestId("framework-tile-omega")).toBeTruthy();
-    expect(screen.getByTestId("framework-tile-langgraph-py")).toBeTruthy();
-    expect(screen.getByTestId("framework-tile-crewai")).toBeTruthy();
-    expect(screen.getByTestId("framework-tile-mcp-server")).toBeTruthy();
-    const tileCount = screen.getAllByTestId(/^framework-tile-/).length;
-    expect(
-      screen.getByText(`Supported runtimes & frameworks (${tileCount})`),
-    ).toBeTruthy();
+    expect(screen.getByTestId("framework-tile-langgraph-js")).toBeTruthy();
     expect(screen.getByText(/omega deploy --project \./)).toBeTruthy();
 
-    // Only the wired tracing checkbox is interactive; unsupported managed add-ons are informational.
     const checkboxes = screen.getAllByRole("checkbox");
     expect(checkboxes).toHaveLength(1);
     const tracingBox = screen.getByTestId("preflight-tracing-checkbox");
     expect(tracingBox).not.toBeChecked();
     fireEvent.click(tracingBox);
     expect(onToggleTracing).toHaveBeenCalledWith(true);
-    expect(screen.getByTestId("preflight-capabilities-info")).toBeTruthy();
 
     // Python langgraph.json must not be misdetected as JS/TS due to ".js" inside "langgraph.json".
     fireEvent.change(screen.getByTestId("any-agent-detect-input"), {

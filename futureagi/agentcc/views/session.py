@@ -24,6 +24,7 @@ from agentcc.services.cost_pricing import (
     UNPRICED_LOG_Q,
     priced_total_or_none,
 )
+from agentcc.services.read_time_limit import limit_read_time
 from agentcc.services.session_activity import (
     closed_reason,
     effective_status,
@@ -110,6 +111,7 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             }
         )
 
+    @limit_read_time
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
@@ -248,6 +250,7 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception("session_create_error")
             return self._gm.bad_request("Failed to create session.")
 
+    @limit_read_time
     def retrieve(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
@@ -330,6 +333,7 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request("Failed to close session.")
 
     @action(detail=True, methods=["get"])
+    @limit_read_time
     def requests(self, request, pk=None):
         """List all request logs for this session."""
         try:

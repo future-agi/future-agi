@@ -501,6 +501,7 @@ export default function OrgConfigSection() {
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
         onActivated={onActivated}
+        activeConfig={activeConfig}
       />
     </Stack>
   );

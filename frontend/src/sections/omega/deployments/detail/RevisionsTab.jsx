@@ -6,7 +6,7 @@ import Typography from "@mui/material/Typography";
 
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
-import { holdOf, servingRevision } from "../lib/deploymentStatus";
+import { HOLD_LABELS, servingRevision } from "../lib/deploymentStatus";
 import {
   absoluteTime,
   actionLabel,
@@ -15,6 +15,7 @@ import {
   relativeTime,
   shortDigest,
 } from "../lib/format";
+import { holdOf } from "../lib/holdState";
 import { computeRevisionDiff } from "../lib/revisionDiff";
 import { RevisionDiffPanel, RollbackDialog } from "./actions";
 
@@ -37,10 +38,11 @@ const ENDED_EARLY = new Set(["failed", "cancelled"]);
 
 /**
  * "live" only for the revision that serves, whatever its record still says;
- * "stopped" or "paused" for the one that serves again once it is started.
+ * for the one that serves again later, what keeps it from serving ("stopped",
+ * "paused", or on the way there or back).
  */
 function shownStatus(deployment, revision) {
-  const hold = holdOf(deployment);
+  const hold = holdOf(deployment)?.kind;
   const current = hold ? deployment.liveRevision : servingRevision(deployment);
   if (revision.revision === current) return hold ?? "live";
   return revision.status === "live" ? "superseded" : revision.status;
@@ -54,6 +56,7 @@ function RevisionRow({
   onToggleDiff,
   onRollback,
 }) {
+  const status = shownStatus(deployment, revision);
   const env = Object.keys(revision.env || {});
   const secrets = revision.secretRefs || [];
   const { bundle } = revision;
@@ -98,7 +101,8 @@ function RevisionRow({
             Revision {revision.revision}
           </Typography>
           <StatusChip
-            status={shownStatus(deployment, revision)}
+            status={status}
+            label={HOLD_LABELS[status]}
             testId="revision-status"
           />
         </Box>

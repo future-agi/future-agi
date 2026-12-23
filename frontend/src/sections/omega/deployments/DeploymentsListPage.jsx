@@ -22,11 +22,9 @@ import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
-import {
-  deriveDeploymentStatus,
-  holdOf,
-  lastFailureOf,
-} from "./lib/deploymentStatus";
+import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
+import { isBusy } from "./lib/format";
+import { holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -53,8 +51,10 @@ function matchesStatus(deployment, wanted) {
   // The server's status is "failed" for both.
   if (wanted === "failed" || wanted === "cancelled")
     return lastFailureOf(deployment)?.outcome === wanted;
-  const hold = holdOf(deployment);
-  if (hold) return wanted === hold;
+  // While it is being paused or started again it counts as that change.
+  const hold = holdOf(deployment)?.kind;
+  if (hold === "stopped" || (hold && !isBusy(deployment.status)))
+    return wanted === hold;
   if (wanted === "live") return deriveDeploymentStatus(deployment).isLive;
   return deployment.status === wanted;
 }

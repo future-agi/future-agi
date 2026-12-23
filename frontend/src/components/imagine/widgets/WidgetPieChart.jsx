@@ -3,12 +3,17 @@ import PropTypes from "prop-types";
 import ReactApexChart from "react-apexcharts";
 import { useTheme } from "@mui/material/styles";
 import { seriesColors } from "src/theme/data-colors";
+import {
+  escapedLegendFormatter,
+  escapedTooltip,
+  numericSeries,
+} from "./chartTextOptions";
 
 export default function WidgetPieChart({ config }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
 
-  const series = config.series || [];
+  const series = numericSeries(config.series);
   const labels = config.labels || [];
 
   const options = {
@@ -24,8 +29,9 @@ export default function WidgetPieChart({ config }) {
     legend: {
       position: "bottom",
       fontSize: "11px",
+      formatter: escapedLegendFormatter,
     },
-    tooltip: { theme: isDark ? "dark" : "light" },
+    tooltip: { ...escapedTooltip, theme: isDark ? "dark" : "light" },
     stroke: { width: isDark ? 1 : 2, colors: [theme.palette.background.paper] },
   };
 

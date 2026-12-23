@@ -35,7 +35,7 @@ BuildLog.propTypes = {
 function servingNow({ hold, isLive, servingRevision, replicas, health }) {
   if (hold)
     return {
-      text: `Nothing is serving: this deployment is ${hold}.`,
+      text: `Nothing is serving: this deployment is ${hold === "deleting" ? "being deleted" : hold}.`,
       serves: false,
     };
   if (!isLive) return { text: "Nothing is serving.", serves: false };

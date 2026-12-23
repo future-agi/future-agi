@@ -14,6 +14,7 @@ import {
   credentialRoutes,
   deploymentRoutes,
 } from "../deployments/api/deploymentsApi";
+import { deployInput } from "../deployments/lib/redeploy";
 
 import { offered } from "./refused";
 
@@ -192,15 +193,7 @@ export function deploymentCreateRequest(
 ) {
   if (!canManage) return null;
   if (!bundle || !settings || !checks?.ok) return null;
-  return deploymentRequest.create({
-    name: settings.name,
-    bundle,
-    env: checks.env,
-    secretRefs: settings.secretRefs,
-    studio: settings.studio,
-    ...(settings.scaling ? { scaling: settings.scaling } : {}),
-    ...(settings.tracing ? { tracing: settings.tracing } : {}),
-  });
+  return deploymentRequest.create(deployInput({ bundle, settings, checks }));
 }
 
 /** Deployment secrets: names only. Adding, replacing and revoking stay in the form. */
