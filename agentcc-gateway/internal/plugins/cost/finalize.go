@@ -318,6 +318,15 @@ func attemptUsage(rc *models.RequestContext, a *models.Attempt, serving bool) *m
 	return u
 }
 
+// catalogueNames are the names the BYOK attempt a's model is looked up under,
+// for its recorded cost and for the price a budget holds it at.
+func catalogueNames(rc *models.RequestContext, a *models.Attempt) []string {
+	if movesDownModelChain(a.Kind) {
+		return []string{a.Model}
+	}
+	return modelCandidates(rc, a.Model)
+}
+
 func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
 	db := p.modelDB()
 	if db == nil || usage == nil {
@@ -343,10 +352,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 	}
 	table := p.priceTableName(rc, a.Provider)
-	candidates := modelCandidates(rc, a.Model)
-	if movesDownModelChain(a.Kind) {
-		candidates = []string{a.Model}
-	}
+	candidates := catalogueNames(rc, a)
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {

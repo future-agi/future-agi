@@ -9798,6 +9798,7 @@ export const AgentccGatewaysUpdateConfigBody = zod.object({
   managed_models: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .optional(),
+  expected_version: zod.number().min(1).optional(),
   change_description: zod
     .string()
     .max(agentccGatewaysUpdateConfigBodyChangeDescriptionMax)
@@ -138961,6 +138962,15 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
   named_count: zod
     .number()
     .describe("The named runs only: ``count`` without the untagged bucket."),
+  environment_name: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .describe("Display name of the target environment or ready release."),
+      zod.null(),
+    ])
+    .optional(),
   page: zod.number(),
   page_size: zod.number(),
   results: zod.array(
@@ -139267,7 +139277,8 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
   page_size: zod.number(),
   results: zod.array(
     zod.object({
-      environment_id: zod.guid(),
+      environment_id: zod.union([zod.guid(), zod.null()]),
+      suite_release_id: zod.union([zod.guid(), zod.null()]).optional(),
       environment_name: zod.string().min(1),
       active_lock: zod.union([
         zod
@@ -139919,6 +139930,15 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
   named_count: zod
     .number()
     .describe("The named runs only: ``count`` without the untagged bucket."),
+  environment_name: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .describe("Display name of the target environment or ready release."),
+      zod.null(),
+    ])
+    .optional(),
   page: zod.number(),
   page_size: zod.number(),
   results: zod.array(

@@ -362,11 +362,25 @@ class AgentccAPIKeyViewSet(
         except AgentccProject.DoesNotExist:
             return self._gm.not_found("Project not found")
         except GatewayClientError as e:
-            logger.exception("api_key_create_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_create_gateway_error", e)
         except Exception as e:
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    def _gateway_failed(self, event, error):
+        """The answer when the gateway did not make a change.
+
+        A gateway that is down or not ready yet is a 503: the same request works
+        later. Any other refusal is a 400 with the reason of the gateway.
+        """
+        logger.exception(event, error=str(error))
+        if error.status_code in (None, status.HTTP_503_SERVICE_UNAVAILABLE):
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The gateway is not available right now. Try again in a moment.",
+                code="gateway_unavailable",
+            )
+        return self._gm.bad_request(f"Gateway error: {error}")
 
     def _refuse_key_change(self, request, api_key, updated_fields=()):
         """Return a 403 response when the caller may not change ``api_key``.
@@ -458,8 +472,7 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            logger.exception("api_key_update_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_update_gateway_error", e)
         except Exception as e:
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -474,8 +487,7 @@ class AgentccAPIKeyViewSet(
         except Http404:
             return self._gm.not_found("API key not found")
         except GatewayClientError as e:
-            logger.exception("api_key_destroy_gateway_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_destroy_gateway_error", e)
 
         from accounts.models.audit_log import AuditAction, AuditScope
         from tfc.utils.audit import log_audit
@@ -691,8 +703,7 @@ class AgentccAPIKeyViewSet(
             count = auth_bridge.sync_keys(org=org)
             return self._gm.success_response({"synced": count})
         except GatewayClientError as e:
-            logger.exception("api_key_sync_error", error=str(e))
-            return self._gm.bad_request(f"Gateway error: {e}")
+            return self._gateway_failed("api_key_sync_error", e)
         except Exception as e:
             logger.exception("api_key_sync_error", error=str(e))
             return self._gm.bad_request(str(e))
