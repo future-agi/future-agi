@@ -250,8 +250,8 @@ func TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce(t *testing.T) {
 		return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
 			Orgs: map[string]tenant.OrgSpendSummary{seedOrg: {TotalSpend: 4}}}, nil
 	})
-	if err != nil || summary.Orgs[seedOrg].TotalSpend != 4 || reads != 2 {
-		t.Fatalf("spend = %+v, %v after %d reads; want 4 after the second", summary, err, reads)
+	if err != nil || summary.Orgs[seedOrg].TotalSpend != 4 || reads < 2 {
+		t.Fatalf("spend = %+v, %v after %d reads; want 4 after another read", summary, err, reads)
 	}
 }
 

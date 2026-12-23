@@ -84,15 +84,28 @@ type Raw struct {
 	Lines     []SpendLine
 	Tombs     map[string]float64
 	TombStart time.Time
-	// waiting and evicted are the batches that waited at that moment, and those
-	// dropped before it with their spend kept in Tombs (Delivered).
-	waiting, evicted map[string]bool
+	// waiting are the batches that waited at that moment, also the ones whose
+	// content is lost. undelivered are those, and the ones dropped before it with
+	// their spend kept in Tombs (Delivered).
+	waiting, undelivered map[string]bool
 }
 
 // Snapshot reads the spool's spend. A batch that is delivered while the spend
 // summary is read may be in the summary or not: see Delivered.
 func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
+	// Listed before and after the batches are read. One that changes meanwhile is
+	// then read again at the next look (SameAs), and one that is delivered, wholly
+	// or in part, is noticed now (Delivered). One that is listed still, but was not
+	// among them, has lost its content.
+	waiting, err := s.Waiting(ctx)
+	if err != nil {
+		return nil, err
+	}
 	batches, err := s.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := s.Waiting(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -106,14 +119,12 @@ func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 		return nil, err
 	}
 	r := rawOf(batches, tombs, start, keys...)
-	r.waiting, r.evicted = map[string]bool{}, map[string]bool{}
-	for _, st := range batches {
-		if !st.Delivered && st.name != "" {
-			r.waiting[st.name] = true
-		}
+	r.waiting, r.undelivered = map[string]bool{}, map[string]bool{}
+	for _, name := range waiting {
+		r.waiting[name] = true
 	}
-	for _, id := range evicted {
-		r.evicted[id] = true
+	for _, name := range slices.Concat(listed, evicted) {
+		r.undelivered[name] = true
 	}
 	return r, nil
 }
@@ -121,7 +132,7 @@ func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 // Delivered reports whether a batch that waited before r was read (Waiting) has
 // been delivered since: it waits no more, and its spend is not kept in Tombs.
 func (r *Raw) Delivered(before []string) bool {
-	return slices.ContainsFunc(before, func(id string) bool { return !r.waiting[id] && !r.evicted[id] })
+	return slices.ContainsFunc(before, func(id string) bool { return !r.undelivered[id] })
 }
 
 // SameAs reports whether r still is the spool's spend when ids wait (Waiting)

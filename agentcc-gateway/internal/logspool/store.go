@@ -394,8 +394,6 @@ type Stored struct {
 	// dropped like one whose MAC fails.
 	Corrupt bool
 	ID      string
-
-	name string // what Waiting calls it; "" when it does not wait any more
 }
 
 // Oldest returns up to n batches, oldest first.
@@ -457,19 +455,7 @@ func (s *Store) All(ctx context.Context) ([]Stored, error) {
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		if out, err = s.read(ctx, rdb, ids); err != nil {
-			return err
-		}
-		// The names after the batches: one that was delivered between the two,
-		// wholly or in part, then does not have the name it waited under.
-		spooled, err := rdb.ZRangeWithScores(ctx, s.tKey(), 0, -1).Result()
-		names := make(map[string]string, len(spooled))
-		for _, z := range spooled {
-			names[z.Member.(string)] = waitingName(z)
-		}
-		for i := range out {
-			out[i].name = names[out[i].ID]
-		}
+		out, err = s.read(ctx, rdb, ids)
 		return err
 	})
 	return out, err

@@ -333,10 +333,6 @@ func (s *DirStore) Waiting(ctx context.Context) ([]string, error) {
 	})
 }
 
-// snapshotReads is how many batches Snapshot reads before it keeps what it has:
-// a disk too slow for all of them in one time limit gets on at each try.
-const snapshotReads = 64
-
 // Snapshot is the spend of the undelivered batches and of the evicted ones. A
 // batch that cannot be read or is not sealed with one of keys has none, but it
 // waits like the others (Waiting).
@@ -351,7 +347,7 @@ func (s *DirStore) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 			maps.Copy(s.lines, read)
 			var next step
 			for _, b := range s.batches {
-				if _, ok := s.lines[b.name()]; !ok && len(next.unread) < snapshotReads {
+				if _, ok := s.lines[b.name()]; !ok {
 					next.unread = append(next.unread, b)
 				}
 			}
@@ -383,9 +379,9 @@ func (s *DirStore) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 
 // spend is the Raw of the batches that are here now, all of which are read.
 func (s *DirStore) spend() *Raw {
-	raw := &Raw{Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now()), waiting: map[string]bool{}, evicted: map[string]bool{}}
+	raw := &Raw{Tombs: map[string]float64{}, TombStart: PeriodStart(s.period, s.now()), waiting: map[string]bool{}, undelivered: map[string]bool{}}
 	for name := range s.evicted {
-		raw.evicted[name] = true
+		raw.undelivered[name] = true
 	}
 	suffix := "total"
 	if s.period != "total" {
@@ -396,7 +392,7 @@ func (s *DirStore) spend() *Raw {
 	}
 	seen := map[seenKey]bool{}
 	for _, b := range s.batches {
-		raw.waiting[b.name()] = true
+		raw.waiting[b.name()], raw.undelivered[b.name()] = true, true
 		if !slices.Contains(s.notes.Batches, b.ID) {
 			raw.add(s.lines[b.name()], seen)
 		}

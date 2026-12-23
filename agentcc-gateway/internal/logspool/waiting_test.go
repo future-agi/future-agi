@@ -72,3 +72,28 @@ func TestOnlyADeliveredBatchCountsAsDelivered(t *testing.T) {
 		t.Error("SameAs() = true after another delivery")
 	}
 }
+
+// A batch whose content is lost, as when Redis runs out of memory, never leaves
+// the list by being delivered: it must not look delivered for ever.
+func TestABatchThatLostItsContentIsNotDelivered(t *testing.T) {
+	ctx := context.Background()
+	store, rdb := testStore(t, "daily", 1<<20)
+	b := batch(t, entry("org", "req-1", 1, time.Now().UTC()))
+	if _, _, err := store.Put(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.Waiting(ctx)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("Waiting() = %v, %v, want one batch", before, err)
+	}
+	if err := rdb.Del(ctx, store.bKey()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := store.Snapshot(ctx, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.Delivered(before) {
+		t.Error("Delivered() = true for a batch that is still listed")
+	}
+}
