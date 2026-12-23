@@ -203,7 +203,12 @@ def fold_releases(
         if event["kind"] == "agent" and event.get("origin") == agent.FROM_MARKERS
     ]
     released = {release["id"] for release in releases}
-    changes = [event for event in found if event["kind"] in NAMED_LANES]
+    # A model that stopped is not what a release names: that is the new one.
+    changes = [
+        event
+        for event in found
+        if event["kind"] in NAMED_LANES and not model.is_stop(event)
+    ]
     near = {
         release["id"]: [
             change for change in changes if _apart(release, change) <= SAME_CHANGE

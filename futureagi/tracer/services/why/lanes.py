@@ -7,7 +7,9 @@ the read could not answer now. Reads also cover a fixed lookback before the
 window, so a shorter window does not always help.
 """
 
+from bisect import bisect_left, bisect_right
 from datetime import UTC, timedelta
+from itertools import accumulate, pairwise
 
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
@@ -27,6 +29,17 @@ LOOKBACK = timedelta(days=7)
 # hash or a timestamp), not a few changes: one answer cannot carry it.
 MAX_KEYS = 1000
 MAX_NEW_KEYS = 100
+HOUR = timedelta(hours=1)
+# A key has stopped when it names nothing for this long while the rest went
+# on: a day, so one that only runs by day never reads as stopped each night.
+QUIET = timedelta(hours=24)
+# Those hours without it must be no accident: at the share it held in its last
+# day, the chance that none of the rows after it named it is under this. A
+# model that answers one call in fifty is not stopped by thirty calls.
+QUIET_ODDS = 0.01
+# A key that stopped and came back this often runs that way (weekdays only, a
+# weekly batch): its stops are no changes.
+REGULAR_RUNS = 3
 
 
 class TooManyKeys(ReadDeadlineExceeded):
@@ -74,8 +87,8 @@ def event(kind, key, at, label, origin, ref="", ramp=None) -> dict:
     }
 
 
-def hourly_shares(rows, key_of):
-    """The hours seen, and each key's share of every hour's rows."""
+def _hourly_counts(rows, key_of) -> tuple[dict, dict]:
+    """``({hour: rows}, {key: {hour: rows}})``."""
     totals: dict = {}
     counts: dict = {}
     for row in rows:
@@ -85,6 +98,12 @@ def hourly_shares(rows, key_of):
         if key:
             per_hour = counts.setdefault(key, {})
             per_hour[hour] = per_hour.get(hour, 0) + n
+    return totals, counts
+
+
+def hourly_shares(rows, key_of):
+    """The hours seen, and each key's share of every hour's rows."""
+    totals, counts = _hourly_counts(rows, key_of)
     shares = {
         key: {hour: n / totals[hour] for hour, n in per_hour.items()}
         for key, per_hour in counts.items()
@@ -127,3 +146,69 @@ def appeared(rows, key_of, start) -> list[tuple]:
         ]
         found.append((key, first, ramp))
     return found
+
+
+def _runs(totals: dict, counts: dict) -> dict[str, list[tuple]]:
+    """Each key's runs, ``[(first hour, last hour, stopped)]`` in time order.
+    A run ends where the key then names nothing for QUIET or longer while
+    enough other rows went by that this is no accident (``QUIET_ODDS``), at
+    the share it held in the day before; a key under MIN_SHARE of that day
+    never stops. The last run has stopped when the hours after it say so."""
+    hours = sorted(totals)
+    upto = [0, *accumulate(totals[hour] for hour in hours)]
+
+    def between(after, until) -> int:
+        """The rows of the hours after ``after`` and before ``until``."""
+        return upto[bisect_left(hours, until)] - upto[bisect_right(hours, after)]
+
+    def stops(per_hour: dict, at, until) -> bool:
+        if until - at - HOUR < QUIET:
+            return False
+        since = at - QUIET
+        own = sum(n for hour, n in per_hour.items() if since < hour <= at)
+        share = own / between(since, at + HOUR)
+        silent: bool = (1 - share) ** between(at, until) < QUIET_ODDS
+        return share >= MIN_SHARE and silent
+
+    found: dict[str, list[tuple]] = {}
+    for key, per_hour in counts.items():
+        seen = sorted(per_hour)
+        first, runs = seen[0], []
+        for at, later in pairwise(seen):
+            if stops(per_hour, at, later):
+                runs.append((first, at, True))
+                first = later
+        runs.append((first, seen[-1], stops(per_hour, seen[-1], hours[-1] + HOUR)))
+        found[key] = runs
+    return found
+
+
+def switched(rows, key_of, start) -> tuple[list[tuple], list[tuple]]:
+    """``(stopped, back)`` in the window from ``start``: ``(key, last hour)``
+    for each key that stopped being used, and ``(key, first hour, ramp)`` for
+    each one used again after it had stopped. ``rows`` also cover the lookback
+    before ``start``, so a key that ran only then can stop or come back in the
+    window. A key that goes on and off (REGULAR_RUNS) is left out, and so is
+    one that never reached ``MIN_SHARE`` of a day."""
+    start = utc(start)
+    totals, counts = _hourly_counts(rows, key_of)
+    stopped: list[tuple] = []
+    back: list[tuple] = []
+    for key, runs in sorted(_runs(totals, counts).items()):
+        if len(runs) >= REGULAR_RUNS:
+            continue
+        stopped.extend(
+            (key, last) for _, last, ended in runs if ended and last >= start
+        )
+        for first, _, _ in runs[1:]:
+            if first < start:
+                continue
+            ramp = [
+                {"t": hour, "share": round(counts[key].get(hour, 0) / totals[hour], 4)}
+                for hour in sorted(totals)
+                if hour >= first
+            ]
+            back.append((key, first, ramp))
+    if len(stopped) + len(back) > MAX_NEW_KEYS:
+        raise TooManyKeys(f"{len(stopped) + len(back)} keys stopped or came back")
+    return stopped, back

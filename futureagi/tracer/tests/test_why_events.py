@@ -29,6 +29,7 @@ H0 = datetime.now(UTC).replace(minute=0, second=0, microsecond=0, tzinfo=None)
 H0 -= timedelta(days=1)
 H1, H2 = H0 + timedelta(hours=1), H0 + timedelta(hours=2)
 EARLIER = H0 - timedelta(hours=5)
+DAY = timedelta(days=1)
 
 
 def prow(hour, n, version_id="", name="", version=""):
@@ -574,6 +575,98 @@ def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
     assert params["stt_model"] == "gen_ai.voice.stt.model"
     assert params["tts_model"] == "gen_ai.voice.tts.model"
     assert "gen_ai.voice" not in query
+
+
+def _served(days, *runs, base=20):
+    """Hourly rows over ``days`` before H0's day: ``base`` calls an hour of
+    one model throughout, and each ``(model, n, from hour, to hour)`` run."""
+    first = H0 - timedelta(days=days)
+    rows = [
+        mrow(first + timedelta(hours=hour), "gpt-3.5", "openai", base)
+        for hour in range(24 * days)
+    ]
+    for name, n, since, until in runs:
+        rows += [
+            mrow(first + timedelta(hours=hour), name, "openai", n)
+            for hour in range(since, until)
+        ]
+    return first.replace(tzinfo=UTC), rows
+
+
+def _model_events(rows, start, end):
+    _, found = model.collect(Project(), start, end, lambda *_: rows)
+    return [(e["label"], e["at"], e["ref"], bool(e["ramp"])) for e in found]
+
+
+def test_a_model_that_stops_being_used_is_an_event():
+    # gpt-4 answers from before the window until hour 100, then never again.
+    first, rows = _served(10, ("gpt-4", 5, 0, 101))
+    start = first + timedelta(days=3)
+
+    found = _model_events(rows, start, first + timedelta(days=10))
+
+    # At the last hour it answered in, with nothing to compare it by.
+    last = first + timedelta(hours=100)
+    assert found == [("Switch away from openai/gpt-4", last, "", False)]
+    # Read before the day is over, whether it stopped is not known yet.
+    early = [row for row in rows if row["hour"] < last.replace(tzinfo=None) + DAY]
+    assert _model_events(early, start, last + DAY) == []
+
+
+def test_a_model_used_again_after_it_stopped_is_an_event():
+    # Off for two days, then back for a day and gone again.
+    first, rows = _served(12, ("gpt-4", 5, 0, 120), ("gpt-4", 5, 168, 192))
+    start = first + timedelta(days=6)
+
+    found = _model_events(rows, start, first + timedelta(days=12))
+
+    assert found == [
+        ("Return to openai/gpt-4", first + timedelta(hours=168), "openai/gpt-4", True),
+        ("Switch away from openai/gpt-4", first + timedelta(hours=191), "", False),
+    ]
+
+
+def test_a_quiet_or_a_regular_model_never_stops():
+    def events_of(days, *runs, base=20):
+        first, rows = _served(days, *runs, base=base)
+        return _model_events(rows, first + 2 * DAY, first + days * DAY)
+
+    # One call in a hundred is too small to miss.
+    assert events_of(10, ("rare", 1, 0, 100), base=99) == []
+    # Nights off, and a batch every third day, are how the project uses it.
+    by_day = [("day", 5, 24 * d + 8, 24 * d + 18) for d in range(12)]
+    assert events_of(12, *by_day) == []
+    batches = [("batch", 5, 72 * d, 72 * d + 6) for d in range(4)]
+    assert events_of(12, *batches) == []
+
+
+@pytest.mark.parametrize("calls, stopped", [(30, False), (60, True)])
+def test_a_model_has_stopped_once_its_absence_is_no_accident(calls, stopped):
+    # A tenth of the calls for three days, then ``calls`` more calls a day
+    # later, none of them its own: 30 can miss it by chance, 60 can not.
+    first, rows = _served(3, ("gpt-4", 2, 0, 72), base=18)
+    hour = first.replace(tzinfo=None) + timedelta(hours=98)
+    rows.append(mrow(hour, "gpt-3.5", "openai", calls))
+
+    found = _model_events(rows, first + 2 * DAY, first + 5 * DAY)
+
+    last = first + timedelta(hours=71)
+    gone = [("Switch away from openai/gpt-4", last, "", False)]
+    assert found == (gone if stopped else [])
+
+
+def test_a_release_is_not_folded_into_a_model_that_stopped():
+    at = H0.replace(tzinfo=UTC)
+    stop = lanes.event(
+        "model", "stopped:openai/gpt-4", at, "Switch away from openai/gpt-4", ""
+    )
+    stop["diff"] = {"change": model.STOPPED, "model": "openai/gpt-4"}
+    release = lanes.event("agent", "r", at, "v1.9", events.agent.FROM_MARKERS, "r")
+    meta = {"r": {"component": "model", "current": "gpt-4"}}
+
+    kept = events.fold_releases([stop, release], lambda refs: meta)
+
+    assert [event["label"] for event in kept] == [stop["label"], "v1.9"]
 
 
 def test_a_model_that_ran_in_the_lookback_is_not_new():

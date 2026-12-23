@@ -1,6 +1,7 @@
-"""Model lane: models and providers that started serving LLM spans, and the
-speech models a voice call names (speech-to-text and text-to-speech, from the
-call's ``gen_ai.voice.stt.model`` and ``gen_ai.voice.tts.model``).
+"""Model lane: models and providers that started serving LLM spans, stopped or
+came back, and the speech models a voice call names (speech-to-text and
+text-to-speech, from the call's ``gen_ai.voice.stt.model`` and
+``gen_ai.voice.tts.model``).
 
 A speech model is read from its own hourly ramp, the share of the voice spans
 that name it. It is never compared as an LLM model is: the comparison reads
@@ -34,6 +35,9 @@ FROM_STT = "from span attribute gen_ai.voice.stt.model"
 FROM_TTS = "from span attribute gen_ai.voice.tts.model"
 STT = "stt"
 TTS = "tts"
+# What a model event that is no new model says of its model (``diff.change``).
+STOPPED = "stopped"
+BACK = "back"
 # Each speech part: the row's model and provider columns, its origin and the
 # words its event's diff names it by.
 SPEECH = {
@@ -105,10 +109,39 @@ def _speech_events(rows, start) -> tuple[str, list[dict]]:
     return origin, found
 
 
+def _switches(rows, start) -> list[dict]:
+    """The models that stopped being used in the window, at the last hour they
+    answered in, and the ones used again after a stop. A stop has no ref and no
+    ramp: no session "has" it, so it is never compared as a new model is."""
+    stopped, back = lanes.switched(rows, _key, start)
+    found = []
+    for key, last in stopped:
+        event = lanes.event(
+            "model", f"stopped:{key}", last, f"Switch away from {key}", FROM_SPANS
+        )
+        event["diff"] = {"change": STOPPED, "model": key}
+        found.append(event)
+    for key, first, ramp in back:
+        event = lanes.event(
+            "model", f"back:{key}", first, f"Return to {key}", FROM_SPANS, key, ramp
+        )
+        event["diff"] = {"change": BACK, "model": key}
+        found.append(event)
+    return found
+
+
+def is_stop(event: dict) -> bool:
+    """Whether a model lane event is a model that stopped being used."""
+    diff = event.get("diff")
+    return isinstance(diff, dict) and diff.get("change") == STOPPED
+
+
 def collect(project, start, end, run, *, partial=None) -> tuple[str, list[dict]]:
     """The lane's origin ("" when neither an LLM span names a model nor a
-    voice span a speech model) and its events. ``partial``, a set when
-    given, gets ``SPEECH_PART`` when the speech models could not be read.
+    voice span a speech model) and its events: the models new in the window,
+    the ones that stopped being used and the ones used again. ``partial``, a
+    set when given, gets ``SPEECH_PART`` when the speech models could not be
+    read.
 
     The ramps read from ``lanes.LOOKBACK`` before ``start``, so a model that
     already served then is not reported as new.
@@ -121,6 +154,8 @@ def collect(project, start, end, run, *, partial=None) -> tuple[str, list[dict]]
             lanes.event("model", key, first, key, FROM_SPANS, key, ramp)
             for key, first, ramp in lanes.appeared(rows, _key, start)
         ]
+        events.extend(_switches(rows, start))
+        events.sort(key=lambda event: lanes.utc(event["at"]))
     speech = _speech_rows(project, start - lanes.LOOKBACK, end, run, partial)
     speech_origin, speech_events = _speech_events(speech, start)
     if speech_events or speech_origin:
