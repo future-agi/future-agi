@@ -2870,13 +2870,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"]
     default = "empty (on)"
     setups = ["S", "D", "H"]
-    text = "`false` switches off the gateway's Call log, the page that lists each recorded MCP tool call: the page says so, and `/agentcc/mcp/tool-calls/` answers `404`. Calls are still recorded, and MCP analytics still shows its totals and its recent calls. The backend reads it; with Compose, set it in the `.env` file next to the Compose file (Production: in the file you pass with `--env-file`) and run `docker compose up -d`. Helm: `config.extraEnv`."
+    text = "`false` switches off the gateway's Call log, the page that lists each recorded MCP tool call: the page says so, and `/agentcc/mcp/tool-calls/` answers `404`. Calls are still recorded, and MCP analytics still shows its totals and its recent calls. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED"]
     default = "empty (on)"
     setups = ["S", "D", "H"]
-    text = "`false` keeps the Call log and removes its CSV and JSON export. The backend reads it; with Compose, set it in the `.env` file next to the Compose file (Production: in the file you pass with `--env-file`) and run `docker compose up -d`. Helm: `config.extraEnv`."
+    text = "`false` keeps the Call log and removes its CSV and JSON export. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]

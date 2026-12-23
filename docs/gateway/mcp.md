@@ -235,9 +235,10 @@ the two switches, not the gateway:
 | `AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED` | The Call log page says that the log is off, and `/agentcc/mcp/tool-calls/` answers `404`. |
 | `AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED` | The log cannot be exported as CSV or JSON. The page stays.                                |
 
-With Compose, set them in the `.env` file next to the Compose file (Production: in
-the file you pass with `--env-file`) and run `docker compose up -d`; a `restart`
-keeps the old values. With Helm, set them in `config.extraEnv`.
+With Compose, set them in the `.env` file next to the Compose file and run
+`docker compose up -d`; a `restart` keeps the old values. In Production, set them in
+the file you pass with `--env-file` and run your usual production command. With
+Helm, set them in `config.extraEnv`.
 
 Calls are recorded even when the log is off, and MCP analytics still shows its
 totals and its recent calls. Stop and Resume for one agent run are only on the Call
