@@ -101,7 +101,8 @@ export const toSamplingIsoTimestamp = (value) => {
   if (typeof value !== "string") return value;
   const trimmed = value.trim();
   if (!trimmed) return value;
-  const parsed = new Date(trimmed);
+  const normalized = trimmed.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/, "$1T$2");
+  const parsed = new Date(normalized);
   if (!Number.isFinite(parsed.getTime())) return value;
   return parsed.toISOString();
 };

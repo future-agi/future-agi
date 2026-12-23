@@ -218,5 +218,11 @@ describe("timezone-aware ISO window normalization", () => {
       start: "2026-10-01 00:00:00",
       end: "2026-10-02 00:00:00",
     });
+    expect(toSamplingIsoTimestamp("2026-10-01 00:00:00")).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+    );
+    expect(toSamplingIsoTimestamp("2026-10-01 00:00:00")).toBe(
+      new Date("2026-10-01T00:00:00").toISOString(),
+    );
   });
 });
