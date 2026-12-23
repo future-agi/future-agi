@@ -79,7 +79,9 @@ describe("Tool calls tab, explorer switch off", () => {
       await screen.findByText("Not available in this deployment"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/tool-call log is switched off for this deployment/i),
+      screen.getByText(
+        "The tool-call log is switched off for this deployment, so no calls are listed here.",
+      ),
     ).toBeInTheDocument();
     expect(container.querySelector("button")).toBeNull();
     expect(api.get.mock.calls.filter(([url]) => url === LIST_URL)).toHaveLength(

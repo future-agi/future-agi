@@ -308,6 +308,17 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    tool_call_explorer = serializers.BooleanField(
+        required=False,
+        help_text="Whether this deployment lists MCP tool calls in the Call log.",
+    )
+    tool_call_download = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the Call log can be exported as a file. Off when the Call "
+            "log is off."
+        ),
+    )
 
 
 class GatewayMCPStatusResultSerializer(serializers.Serializer):

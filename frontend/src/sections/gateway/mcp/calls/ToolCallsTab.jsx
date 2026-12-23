@@ -185,7 +185,7 @@ export default function ToolCallsTab({ gatewayId }) {
   if (explorer)
     return <EnabledToolCallsTab gatewayId={gatewayId} download={download} />;
   return off ? (
-    <NotAvailableState reason="The tool-call log is switched off for this deployment, so no calls are recorded or listed here." />
+    <NotAvailableState reason="The tool-call log is switched off for this deployment, so no calls are listed here." />
   ) : null;
 }
 

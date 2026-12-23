@@ -1,6 +1,5 @@
 from datetime import UTC
 
-from django.conf import settings
 from django.http import JsonResponse, StreamingHttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -11,6 +10,10 @@ from rest_framework.views import APIView
 
 from accounts.permissions import RefusesMcpKey
 from accounts.utils import get_user_organization
+from agentcc.mcp_features import (
+    tool_call_download_enabled,
+    tool_call_explorer_enabled,
+)
 from agentcc.models import AgentccToolCall
 from agentcc.permissions import may_change_gateway
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
@@ -49,12 +52,10 @@ _TOOL_CALL_ERRORS = {
 
 
 def tool_call_unavailable(*, download: bool = False):
-    if not getattr(settings, "AGENTCC_MCP_TOOL_CALLS_ENABLED", True):
+    if not tool_call_explorer_enabled():
         code = "mcp_tool_calls_disabled"
         message = "MCP tool-call logs are off on this deployment."
-    elif download and not getattr(
-        settings, "AGENTCC_MCP_TOOL_CALL_DOWNLOADS_ENABLED", True
-    ):
+    elif download and not tool_call_download_enabled():
         code = "mcp_tool_call_downloads_disabled"
         message = "MCP tool-call downloads are off on this deployment."
     else:

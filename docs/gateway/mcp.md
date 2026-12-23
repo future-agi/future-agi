@@ -223,6 +223,18 @@ OAuth is OFF. K2 OAuth apps need **both** K2 and upstream OAuth enabled, but nei
 switch enables the other. Core platform MCP OAuth is a separate service; these
 gates apply to the gateway's `/agentcc/mcp-oauth` authorization server.
 
+### The Call log switch
+
+The Call log lists every recorded tool call. It is on by default, and the backend
+reads its two switches, not the gateway:
+
+| Environment variable                     | What `false` does                                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED` | The Console's Tool calls and Call log pages say that the log is off, and `/agentcc/mcp/tool-calls/` answers `404`. |
+| `AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED` | The log cannot be exported as CSV or JSON. The pages stay.                                                         |
+
+Calls are recorded even when the log is off. A restart of the backend is required.
+
 ### Known issues when a gate ships OFF
 
 - **W08:** Upstream OAuth app connections are not available in this deployment;
