@@ -354,3 +354,250 @@ def test_score_dataset_for_task_handles_5000_digit_nested_index_safely():
             "valid_first": "ok",
         }
     ]
+
+
+def _seed_dataset_with_rows(organization, workspace, *, name="Dataset", row_count=2):
+    from model_hub.models.choices import StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+
+    dataset = Dataset.objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+    )
+    column = Column.objects.create(
+        id=uuid.uuid4(),
+        name="prompt",
+        data_type="text",
+        source="OTHERS",
+        status=StatusType.RUNNING.value,
+        dataset=dataset,
+    )
+    for idx in range(row_count):
+        row = Row.objects.create(dataset=dataset, order=idx)
+        Cell.objects.create(
+            dataset=dataset,
+            column=column,
+            row=row,
+            value=f"sample-{idx}",
+        )
+    return dataset
+
+
+def _create_observe_task(project, eval_config, *, status, name="Live Observe Task"):
+    from django.utils import timezone
+
+    from tracer.models.eval_task import EvalTask, RowType, RunType
+
+    task = EvalTask.objects.create(
+        project=project,
+        name=name,
+        filters={"project_id": str(project.id)},
+        run_type=RunType.CONTINUOUS,
+        row_type=RowType.SPANS,
+        status=status,
+        last_run=timezone.now(),
+    )
+    task.evals.set([eval_config])
+    return task
+
+
+@pytest.mark.django_db
+def test_attach_refuses_observe_task(
+    auth_client, organization, workspace, project, custom_eval_config
+):
+    from tracer.models.eval_task import EvalTaskStatus
+
+    task = _create_observe_task(
+        project, custom_eval_config, status=EvalTaskStatus.RUNNING
+    )
+    original_filters = dict(task.filters)
+    original_last_run = task.last_run
+    dataset = _seed_dataset_with_rows(organization, workspace)
+
+    response = auth_client.post(
+        "/tracer/eval-task/dataset-source/",
+        {
+            "task_id": str(task.id),
+            "dataset_id": str(dataset.id),
+            "run_immediately": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    task.refresh_from_db()
+    assert task.filters == original_filters
+    assert "source_type" not in task.filters
+    assert "dataset_id" not in task.filters
+    assert "dataset_progress" not in task.filters
+    assert task.status == EvalTaskStatus.RUNNING
+    assert task.last_run == original_last_run
+
+
+@pytest.mark.django_db
+def test_attach_refuses_paused_observe_task(
+    auth_client, organization, workspace, project, custom_eval_config
+):
+    from tracer.models.eval_task import EvalTaskStatus
+
+    task = _create_observe_task(
+        project,
+        custom_eval_config,
+        status=EvalTaskStatus.PAUSED,
+        name="Paused Observe Task",
+    )
+    dataset = _seed_dataset_with_rows(organization, workspace)
+
+    response = auth_client.post(
+        "/tracer/eval-task/dataset-source/",
+        {
+            "task_id": str(task.id),
+            "dataset_id": str(dataset.id),
+            "run_immediately": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    task.refresh_from_db()
+    assert task.status == EvalTaskStatus.PAUSED
+    assert "dataset_progress" not in task.filters
+
+
+@pytest.mark.django_db
+def test_dataset_run_refuses_continuous_task_with_dataset_filters(
+    auth_client, organization, workspace, project, custom_eval_config
+):
+    from tracer.models.eval_task import EvalTask, EvalTaskStatus
+
+    task = _create_observe_task(
+        project,
+        custom_eval_config,
+        status=EvalTaskStatus.RUNNING,
+        name="Legacy Attached Continuous Task",
+    )
+    dataset = _seed_dataset_with_rows(organization, workspace)
+    EvalTask.objects.filter(id=task.id).update(
+        filters={
+            "project_id": str(project.id),
+            "source_type": SOURCE_TYPE_DATASET,
+            "dataset_id": str(dataset.id),
+        }
+    )
+
+    response = auth_client.post(
+        f"/tracer/eval-task/{task.id}/dataset-run/",
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    task.refresh_from_db()
+    assert task.status == EvalTaskStatus.RUNNING
+    assert "dataset_progress" not in task.filters
+
+
+@pytest.mark.django_db
+def test_dataset_run_without_scorer_reports_no_scores(
+    auth_client, organization, workspace, project, custom_eval_config
+):
+    from tracer.models.eval_task import EvalTask, EvalTaskStatus
+
+    dataset = _seed_dataset_with_rows(organization, workspace, row_count=3)
+
+    response = auth_client.post(
+        "/tracer/eval-task/dataset-source/",
+        {
+            "name": "Dataset Pending Task",
+            "project": str(project.id),
+            "evals": [str(custom_eval_config.id)],
+            "dataset_id": str(dataset.id),
+            "run_immediately": True,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    payload = response.json()["result"]
+    progress = payload["progress"]
+    assert progress["status"] == "pending"
+    assert progress["scored_rows"] == 0
+    assert progress["dispatched_rows"] == 0
+
+    task = EvalTask.objects.get(id=payload["id"])
+    assert task.status == EvalTaskStatus.PENDING
+    assert "dataset_progress" not in (task.filters or {})
+
+
+@pytest.mark.django_db
+def test_patch_refuses_dataset_filter_keys(
+    auth_client, organization, workspace, project, custom_eval_config
+):
+    from tracer.models.eval_task import EvalTaskStatus
+
+    task = _create_observe_task(
+        project, custom_eval_config, status=EvalTaskStatus.RUNNING
+    )
+    original_filters = dict(task.filters)
+    dataset = _seed_dataset_with_rows(organization, workspace)
+
+    response = auth_client.patch(
+        f"/tracer/eval-task/{task.id}/",
+        {
+            "filters": {
+                "project_id": str(project.id),
+                "source_type": SOURCE_TYPE_DATASET,
+                "dataset_id": str(dataset.id),
+            }
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    task.refresh_from_db()
+    assert task.filters == original_filters
+
+
+@pytest.mark.django_db
+def test_attach_to_existing_dataset_task_still_works(
+    auth_client, organization, workspace, project, custom_eval_config
+):
+    from tracer.models.eval_task import EvalTask
+
+    first_dataset = _seed_dataset_with_rows(
+        organization, workspace, name="Dataset One"
+    )
+    second_dataset = _seed_dataset_with_rows(
+        organization, workspace, name="Dataset Two"
+    )
+
+    create_resp = auth_client.post(
+        "/tracer/eval-task/dataset-source/",
+        {
+            "name": "Reusable Dataset Task",
+            "project": str(project.id),
+            "evals": [str(custom_eval_config.id)],
+            "dataset_id": str(first_dataset.id),
+            "run_immediately": False,
+        },
+        format="json",
+    )
+    assert create_resp.status_code == 200, create_resp.json()
+    task_id = create_resp.json()["result"]["id"]
+
+    reattach_resp = auth_client.post(
+        "/tracer/eval-task/dataset-source/",
+        {
+            "task_id": task_id,
+            "dataset_id": str(second_dataset.id),
+            "run_immediately": True,
+        },
+        format="json",
+    )
+
+    assert reattach_resp.status_code == 200, reattach_resp.json()
+    result = reattach_resp.json()["result"]
+    assert "progress" in result
+    task = EvalTask.objects.get(id=task_id)
+    assert task.filters["dataset_id"] == str(second_dataset.id)

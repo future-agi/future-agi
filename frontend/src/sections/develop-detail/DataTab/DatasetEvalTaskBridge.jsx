@@ -73,7 +73,7 @@ const DatasetEvalTaskBridge = ({
         endpoints?.project?.getEvalTaskList?.() ||
         "/tracer/eval-task/list_eval_tasks/";
       const resp = await axios.get(listUrl, {
-        params: { page_number: 0, page_size: 25 },
+        params: { page_number: 0, page_size: 25, source_type: "dataset" },
       });
       const rows = resp?.data?.result?.table || resp?.data?.results || [];
       setExistingTasks(Array.isArray(rows) ? rows : []);
