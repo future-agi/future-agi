@@ -21,11 +21,13 @@ import {
 import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 import { fDateTime } from "src/utils/format-time";
 import RlHeldOutCell from "src/sections/simulate/environments/workspace/rl/RlHeldOutCell";
 import { RlRunStatus } from "src/sections/simulate/environments/workspace/rl/RlRunsTable";
 import {
   NUM_SX,
+  RL_RUN_PARAM,
   RL_RUNS_COPY,
   LAST_ROW_OPEN,
   RL_TABLE_SX,
@@ -73,8 +75,18 @@ function Head() {
   );
 }
 
+const readyHref = (suiteId, runId) => {
+  const qs = new URLSearchParams({ ready: suiteId });
+  if (runId) qs.set(RL_RUN_PARAM, runId);
+  return `${paths.dashboard.simulate.rlTraining}?${qs.toString()}`;
+};
+
 function GroupRow({ group, open, onToggle }) {
-  const { environmentId, environmentName, runs } = group;
+  const { environmentId, suiteReleaseId, isReady, environmentName, runs } =
+    group;
+  const href = isReady
+    ? readyHref(suiteReleaseId)
+    : groupPath(environmentId, runs.length > 0);
   return (
     <TableRow
       data-testid={`rl-group-${environmentId}`}
@@ -110,7 +122,8 @@ function GroupRow({ group, open, onToggle }) {
           <OverflowTooltip title={environmentName}>
             <Link
               component={RouterLink}
-              href={groupPath(environmentId, runs.length > 0)}
+              href={href}
+              state={isReady ? { environmentName } : undefined}
               onClick={(event) => event.stopPropagation()}
               underline="hover"
               color="text.primary"
@@ -124,6 +137,22 @@ function GroupRow({ group, open, onToggle }) {
               {environmentName}
             </Link>
           </OverflowTooltip>
+          {isReady && (
+            <Box
+              component="span"
+              sx={{
+                typography: "s3",
+                color: "text.tertiary",
+                px: 0.75,
+                borderRadius: 0.75,
+                border: 1,
+                borderColor: "divider",
+                flexShrink: 0,
+              }}
+            >
+              {RL_TRAINING_COPY.readyBadge}
+            </Box>
+          )}
         </Stack>
       </TableCell>
     </TableRow>
@@ -187,7 +216,12 @@ Score.propTypes = { score: PropTypes.object };
 
 const RunRow = forwardRef(function RunRow({ run, group, ...fade }, ref) {
   const navigate = useNavigate();
-  const path = runPath(group.environmentId, run.id);
+  const path = group.isReady
+    ? readyHref(group.suiteReleaseId, run.id)
+    : runPath(group.environmentId, run.id);
+  const navOpts = group.isReady
+    ? { state: { environmentName: group.environmentName } }
+    : undefined;
   const name = runTitle(run);
   // As in Training runs: untagged attempts say how to get a curve, not what they train.
   const kind =
@@ -203,8 +237,8 @@ const RunRow = forwardRef(function RunRow({ run, group, ...fade }, ref) {
       hover
       tabIndex={0}
       aria-label={RL_RUNS_COPY.openRun(name)}
-      onClick={() => navigate(path)}
-      onKeyDown={(event) => event.key === "Enter" && navigate(path)}
+      onClick={() => navigate(path, navOpts)}
+      onKeyDown={(event) => event.key === "Enter" && navigate(path, navOpts)}
       sx={{ cursor: "pointer" }}
     >
       <TableCell sx={RUN_COLUMN.sx}>

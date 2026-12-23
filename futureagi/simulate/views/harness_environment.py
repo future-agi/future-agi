@@ -233,6 +233,11 @@ from simulate.serializers.harness_environment import (
     HarnessVersionDiffSerializer,
     HarnessVersionsSerializer,
 )
+from simulate.serializers.harness_hand_edits import (
+    HarnessHandEditRefusalSerializer,
+    HarnessHandEditRequestSerializer,
+    HarnessHandEditUndoSerializer,
+)
 from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateSerializer,
@@ -265,6 +270,7 @@ from simulate.services import (
     harness_actor_view,
     harness_actors,
     harness_file_roles,
+    harness_hand_edits,
 )
 from simulate.services.agent_fix_issue import import_epoch_blocker, run_import_epoch
 from simulate.services.evidence_drafts import start_drafting, stop_batches
@@ -333,6 +339,7 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
+    ViewerReadOnlyErrorSerializer,
 )
 from tfc.utils.errors import format_validation_error
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -400,6 +407,20 @@ def _actor_check_refused(errors: dict) -> Response:
             build_error_envelope(errors), status=status.HTTP_400_BAD_REQUEST
         )
     return Response(harness_actors.request_problems_verdict(problems))
+
+
+def _hand_edit_refused(errors: dict) -> Response:
+    return _refused("validation_error", errors)
+
+
+# What a hand edit of the contract, or its undo, may answer besides the drafts.
+_HAND_EDIT_RESPONSES = {
+    400: ApiErrorWithDetailsResponseSerializer,
+    403: ViewerReadOnlyErrorSerializer,
+    404: ApiErrorWithDetailsResponseSerializer,
+    409: ApiErrorWithDetailsResponseSerializer,
+    422: HarnessHandEditRefusalSerializer,
+}
 
 
 def _upload_refused(errors: dict) -> Response:
@@ -1536,6 +1557,66 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(list_drafts(job))
+
+    @viewer_denied("edit the environment's contract")
+    @validated_request(
+        request_serializer=HarnessHandEditRequestSerializer,
+        responses={200: HarnessDraftsSerializer, **_HAND_EDIT_RESPONSES},
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+        validation_error_response=_hand_edit_refused,
+        operation_id="simulate_api_harness-environments_hand_edit",
+    )
+    @action(detail=True, methods=["post"], url_path="drafts/hand-edits")
+    def hand_edit(self, request, pk=None):
+        """Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the
+        drafts. Makes no model call and no usage."""
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        data = request.validated_data
+        return Response(
+            harness_hand_edits.edit_contract(
+                job,
+                kind=data["kind"],
+                op=data["op"],
+                key=data.get("key"),
+                text=data.get("text"),
+                tool_fields=data.get("tool_fields"),
+                user=request.user,
+                expected_revision=data["expected_revision"],
+            )
+        )
+
+    @viewer_denied("edit the environment's contract")
+    @validated_request(
+        request_serializer=HarnessHandEditUndoSerializer,
+        responses={200: HarnessDraftsSerializer, **_HAND_EDIT_RESPONSES},
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+        validation_error_response=_hand_edit_refused,
+        operation_id="simulate_api_harness-environments_undo_hand_edit",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"drafts/hand-edits/(?P<edit_id>[0-9a-f]{32})/undo",
+    )
+    def undo_hand_edit(self, request, pk=None, edit_id=None):
+        """Undo one hand edit: what it replaced comes back where it was; returns the drafts."""
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            harness_hand_edits.undo_hand_edit(
+                job,
+                edit_id,
+                user=request.user,
+                expected_revision=request.validated_data["expected_revision"],
+            )
+        )
 
     @validated_request(responses={200: HarnessSourceCapabilitiesSerializer})
     @action(detail=True, methods=["get"], url_path="sources/capabilities")

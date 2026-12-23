@@ -1805,6 +1805,7 @@ def _authorize_smart_property_schema(
 
     from tracer.utils.property_registry import (
         parse_property_registry_id,
+        property_row_binding_source,
         validate_property_filter_binding,
     )
 
@@ -1854,7 +1855,7 @@ def _authorize_smart_property_schema(
                 property_id,
                 column_id=native_field,
                 column_type=filter_column_type_by_category[declared_category],
-                source=source,
+                source=property_row_binding_source(decoded, source),
             )
         except (KeyError, ValueError) as exc:
             raise _grounding_too_broad() from exc

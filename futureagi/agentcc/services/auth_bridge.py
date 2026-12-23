@@ -1,7 +1,7 @@
 import hashlib
 import re
 import secrets
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -830,7 +830,9 @@ def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
     The new secret is returned once and stored only as its hash. The secret
     it replaces keeps working until the grace period ends; with no grace it
     stops at once. Rotating again while a previous secret is held drops that
-    older secret immediately: at most one previous secret is kept.
+    older secret immediately: at most one previous secret is kept. A
+    deployment grant made from the key ends together with the secret that was
+    current when it was made.
 
     Returns (api_key, raw_key, gateway_failed). As for a revoke, the change is
     stored even when the gateway cannot be reached; ``gateway_failed`` is then
@@ -838,6 +840,8 @@ def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
     """
     if grace not in SECRET_ROTATION_GRACE_PERIODS:
         raise ValueError(f"Unknown grace period: {grace}")
+    from agentcc.services import deployment_grants
+
     raw_key, key_prefix, key_hash = _generate_gateway_secret()
     with transaction.atomic():
         locked = (
@@ -858,6 +862,7 @@ def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
             raw_key, key_prefix, key_hash = _generate_gateway_secret(
                 {locked.key_prefix}
             )
+        last_rotation = locked.secret_rotated_at
         grace_period = SECRET_ROTATION_GRACE_PERIODS[grace]
         keep_previous = bool(grace_period) and bool(locked.key_hash)
         locked.previous_key_hash = locked.key_hash if keep_previous else ""
@@ -877,6 +882,7 @@ def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
                 "updated_at",
             ]
         )
+        deployment_grants.secret_rotated(locked, last_rotation)
     try:
         client = get_gateway_client()
     except Exception as exc:  # noqa: BLE001 - gateway client after the commit: logged, reported as gateway_failed
@@ -907,6 +913,8 @@ def end_previous_secret(api_key):
         now = timezone.now()
         if not locked.previous_secret_active(now):
             raise SecretRotationRefused("This key has no previous secret to end")
+        from agentcc.services import deployment_grants
+
         locked.previous_key_hash = ""
         locked.previous_key_expires_at = now
         locked.save(
@@ -915,6 +923,10 @@ def end_previous_secret(api_key):
                 "previous_key_expires_at",
                 "updated_at",
             ]
+        )
+        # The grants made before the rotation end with the secret it replaced.
+        deployment_grants.revoke_grants_of(
+            locked, created_at__lt=locked.secret_rotated_at
         )
     gateway_failed = not _push_rotated_key(get_gateway_client(), locked)
     return locked, gateway_failed
@@ -1303,14 +1315,12 @@ def sync_keys(org=None):
 
         if local_key:
             gw_status = gk.get("status", "active")
-            update_fields = []
             # Django is source of truth. Only sync Go→Django if the
             # gateway revoked a key that Django still considers active
             # (gateway-initiated revoke). Never un-revoke: if Django
             # says REVOKED, keep it REVOKED regardless of Go state.
             if local_key.status == AgentccAPIKey.ACTIVE and gw_status == "revoked":
-                local_key.status = AgentccAPIKey.REVOKED
-                update_fields.append("status")
+                _mark_revoked(local_key)
             elif (
                 local_key.status == AgentccAPIKey.ACTIVE
                 and local_key.workspace is not None
@@ -1319,8 +1329,7 @@ def sync_keys(org=None):
                 # A key of a deleted workspace: it is revoked on the gateway and
                 # never pushed back. Unconfirmed, it stays for the next sync.
                 if _revoke_on_gateway(client, gateway_key_id):
-                    local_key.status = AgentccAPIKey.REVOKED
-                    update_fields.append("status")
+                    _mark_revoked(local_key)
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 _revoke_on_gateway(client, gateway_key_id)
@@ -1334,9 +1343,16 @@ def sync_keys(org=None):
                 # cannot tell: two secrets can share one. The push is
                 # additive and idempotent.
                 _push_rotated_key(client, local_key)
-            if update_fields:
-                update_fields.append("updated_at")
-                local_key.save(update_fields=update_fields)
+            gw_expires_at = _gateway_expires_at(gk)
+            if (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and gw_expires_at is not None
+                and (
+                    local_key.expires_at is None or gw_expires_at < local_key.expires_at
+                )
+            ):
+                local_key.expires_at = gw_expires_at
+                local_key.save(update_fields=["expires_at", "updated_at"])
         elif any(
             (
                 org is not None
@@ -1414,6 +1430,9 @@ def _gateway_expires_at(gateway_key):
             "sync_keys_unreadable_expiry",
             gateway_key_id=gateway_key.get("id", ""),
         )
+        return None
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, UTC)
     return parsed
 
 

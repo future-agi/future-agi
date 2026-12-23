@@ -54,7 +54,8 @@ func (r *RateLimiter) ReadCounters(ctx context.Context, queries []CounterQuery) 
 	}
 
 	var raw []interface{}
-	readCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	// A caller's ended deadline is not a Redis failure: see MCPSessionStore.do.
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 	defer cancel()
 	err := r.client.Do(func(rdb redis.UniversalClient) error {
 		vals, err := rdb.MGet(readCtx, redisKeys...).Result()
@@ -109,7 +110,8 @@ func (r *RateLimiter) ReadLeases(ctx context.Context, keys []string) ([]int64, e
 		full[i] = r.prefix + k
 	}
 	var counts []int64
-	readCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	// A caller's ended deadline is not a Redis failure: see MCPSessionStore.do.
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 	defer cancel()
 	err := r.client.Do(func(rdb redis.UniversalClient) error {
 		res, err := leaseCountMultiScript.Run(readCtx, rdb, full).Int64Slice()
