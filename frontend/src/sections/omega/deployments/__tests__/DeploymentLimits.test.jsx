@@ -206,6 +206,7 @@ describe("Variables the server would refuse", () => {
   it.each([
     ["OMEGA_GATEWAY_API_KEY", /set by the deployment itself/],
     ["OMEGA_RUN_EVENTS_URL", /set by the deployment itself/],
+    ["OMEGA_DEPLOY_ID", /set by the deployment itself/],
     ["NODE_OPTIONS", /changes how the container itself runs/],
     ["https_proxy", /changes how the container itself runs/],
     ["LD_PRELOAD", /changes how the container itself runs/],
@@ -227,7 +228,7 @@ describe("Variables the server would refuse", () => {
     await addVariable(3, "RULES", "x".repeat(29 * KB));
     await addVariable(4, "SMALL", "x");
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The variables and secrets are too large together: 90.0 KB, and this server takes 85.8 KB. Largest: PRICES (31.0 KB), CATALOG (30.0 KB), RULES (29.0 KB).",
+      "The variables and secrets are too large together: 90.0 KB, and this server takes 79.6 KB. Largest: PRICES (31.0 KB), CATALOG (30.0 KB), RULES (29.0 KB).",
     );
     expect(next()).toBeDisabled();
   });
@@ -237,7 +238,12 @@ describe("Variables the server would refuse", () => {
     expect(envSizeProblem({ A: "x".repeat(KB) }, ["B"], 2 * KB)).toMatch(
       /2\.0 KB, and this server takes 2\.0 KB/,
     );
-    expect(ENV_TOTAL_BYTES).toBeLessThan(96 * KB);
+    // Eighty values of 1 KB: no server takes them beside its own names.
+    const many = Object.fromEntries(
+      Array.from({ length: 80 }, (_, i) => [`SETTING_${i}`, "x".repeat(KB)]),
+    );
+    expect(envSizeProblem(many, [])).toMatch(/too large together/);
+    expect(ENV_TOTAL_BYTES).toBeLessThan(80 * KB);
   });
 });
 
@@ -307,6 +313,20 @@ describe("What the form says when the server refuses", () => {
     );
     expect(shown).toHaveTextContent(/refused this deployment.*\(validation\)/);
     expect(shown).not.toHaveTextContent(/Try again|SOME_NAME/);
+  });
+
+  it("explains a refused name that only some servers set themselves", async () => {
+    const shown = await refusedWith(
+      refuse(400, {
+        code: "validation",
+        message: "FI_PROJECT_NAME is set by the control plane.",
+      }),
+      () => addVariable(1, "FI_PROJECT_NAME", "shop"),
+    );
+    expect(shown).toHaveTextContent(
+      "sets FI_PROJECT_NAME for that, so a deployment can't. Remove it and deploy again.",
+    );
+    expect(shown).not.toHaveTextContent(/Try again/);
   });
 
   it("still says to try again when the server failed", async () => {

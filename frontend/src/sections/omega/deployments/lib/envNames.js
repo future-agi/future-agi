@@ -5,7 +5,7 @@
 
 export const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Set by the deployment itself, whatever its project is. */
+/** Set by the deployment itself, on every server. */
 export const RESERVED_ENV_NAMES = [
   "OMEGA_SERVE_TOKEN",
   "OMEGA_DEPLOY_NAME",
@@ -17,6 +17,24 @@ export const RESERVED_ENV_NAMES = [
   "OMEGA_DEPLOYMENT_STOPPED",
   "OMEGA_GATEWAY_BASE_URL",
   "OMEGA_GATEWAY_API_KEY",
+  "OMEGA_DEPLOY_ID",
+  "OMEGA_DEPLOY_ENV",
+  "OMEGA_RUN_SOURCE",
+  "OMEGA_RUN_CALLBACK_ORIGINS",
+  "OMEGA_RUN_CALLBACK_SECRET_FILE",
+  "OMEGA_RUN_CALLBACK_HEADERS_FILE",
+];
+
+/**
+ * Set only by a server that sends the traces to Observe itself. Any other takes
+ * them from the person, so the form does too and explains a refusal.
+ */
+export const TRACE_ENV_NAMES = [
+  "FI_BASE_URL",
+  "FI_API_KEY",
+  "FI_SECRET_KEY",
+  "FI_PROJECT_NAME",
+  "OMEGA_FI_CAPTURE_CONTENT",
 ];
 
 /** They change how the container itself starts or connects. */

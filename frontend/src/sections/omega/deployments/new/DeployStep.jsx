@@ -17,6 +17,7 @@ import LogViewer from "../components/LogViewer";
 import OpenInStudio from "../components/OpenInStudio";
 import { isHostOnly } from "../lib/reach";
 import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
+import { TRACE_ENV_NAMES } from "../lib/envNames";
 import { envTooLargeCopy } from "../lib/envSize";
 import { isBusy, shortDigest } from "../lib/format";
 import { deploymentPath } from "../lib/links";
@@ -306,6 +307,14 @@ const goneCopy = (error) => {
     : null;
 };
 
+/** The likely reason when names are sent that some servers set themselves. */
+const traceNamesCopy = (error, names) => {
+  const taken = names.filter((name) => TRACE_ENV_NAMES.includes(name));
+  return error.code === "validation" && taken.length > 0
+    ? `This server probably sends traces to Observe itself and sets ${taken.join(", ")} for that, so a deployment can't. Remove ${taken.length === 1 ? "it" : "them"} and deploy again.`
+    : null;
+};
+
 /**
  * For an answer that turns the request down without words a page may show:
  * sending the same request again changes nothing, so it doesn't say "Try again".
@@ -326,6 +335,7 @@ export function CreateError({ error, names = [] }) {
     ? envTooLargeCopy(error, names) ||
       goneCopy(error) ||
       ownWords(error) ||
+      traceNamesCopy(error, names) ||
       unexplained(error)
     : null;
   return (
