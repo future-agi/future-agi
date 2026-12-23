@@ -74,6 +74,10 @@ describe("explainConsoleNoHello", () => {
     const fetchImpl = answering("Unauthorized", { status: 401 });
     const wait = { frame: CONSOLE_PAGE };
     expect(await explain(wait, fetchImpl)).toBe(STILL_LOADING);
+    // Its code can hold the frame's load event back.
+    expect(await explain({ ...wait, loaded: false }, fetchImpl)).toBe(
+      STILL_LOADING,
+    );
     expect(
       await explain({ ...wait, waitedMs: CONSOLE_LOAD_LIMIT_MS }, fetchImpl),
     ).toBe(DIAGNOSIS.tooSlow);

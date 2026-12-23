@@ -49,8 +49,9 @@ function consoleFolder(src, origin) {
 export const consoleBuildUrl = (src, origin = window.location.origin) =>
   `${consoleFolder(src, origin)}build.json`;
 
-// What a loaded frame on this site holds. The Console's page takes its scripts
-// from its own folder; this app's page or a gateway's error page does not.
+// What a frame on this site holds. The Console's page takes its scripts from its
+// own folder; this app's page or a gateway's error page does not. Before the
+// frame's load event any other page is only the empty one it starts with.
 function frameHolds(frame, folder) {
   let page = null;
   try {
@@ -116,7 +117,7 @@ export async function explainConsoleNoHello(
   // for local pages comes first, and the shared diagnosis knows it.
   if (isLoopbackOrigin(consoleOrigin(src, origin), origin)) return undefined;
   const holds =
-    loaded && consoleOrigin(src, origin) === origin
+    consoleOrigin(src, origin) === origin
       ? frameHolds(frame, consoleFolder(src, origin))
       : null;
   if (holds === HOLDS.failed)
@@ -126,7 +127,7 @@ export async function explainConsoleNoHello(
   const answer = await ask(src, { origin, fetchImpl });
   if (answer === ANSWER.other) return undefined;
   // The Console is there, and this frame will never hold it as it is.
-  if (holds === HOLDS.other && answer === ANSWER.console)
+  if (loaded && holds === HOLDS.other && answer === ANSWER.console)
     return loadedAgain ? undefined : LOAD_AGAIN;
   const limit =
     loaded && answer === ANSWER.unseen
