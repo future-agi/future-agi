@@ -39,6 +39,20 @@ export function compareModelMetric(a, b, _nodeA, _nodeB, descending) {
   return left - right;
 }
 
+// Bound repeating-decimal quotients (e.g. 28-digit Decimal divisions) for
+// per-request cost display while keeping tiny non-zero averages readable.
+export function boundPerRequestCost(value) {
+  if (value === null || value === undefined || value === "") return value;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (n === 0) return 0;
+  const abs = Math.abs(n);
+  if (abs >= 1) return Number(n.toFixed(2));
+  if (abs >= 0.01) return Number(n.toFixed(4));
+  if (abs >= 1e-6) return Number(n.toFixed(6));
+  return Number(n.toPrecision(2));
+}
+
 // A row's cost over requests the gateway found no price for (stored at 0):
 // unknown when none had one, a floor when some had none.
 // An unknown sorts as missing, not as 0.
@@ -140,9 +154,11 @@ const columnsFor = (isPhone, cacheOff) =>
       flex: 0.8,
       valueGetter: ({ data }) => costOrUnknown(data.avg_cost_per_request, data),
       valueFormatter: ({ data }) =>
-        rowCost(data.avg_cost_per_request, data, "average").text,
+        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+          .text,
       tooltipValueGetter: ({ data }) =>
-        rowCost(data.avg_cost_per_request, data, "average").title,
+        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+          .title,
     },
     {
       field: "avg_latency_ms",

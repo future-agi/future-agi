@@ -387,6 +387,52 @@ describe("PropertyPicker", () => {
       document.querySelector("[data-filter-property-manual-exact]"),
     ).not.toBeInTheDocument();
   });
+
+  it("does not append 'Use exact attribute:' when attribute discovery is exhausted but properties match the search", async () => {
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({
+        data: [],
+        browseStatus: "exhausted",
+        hasNextPage: false,
+        debouncedSearch: "prefix-eval",
+      }),
+    );
+    legacyAttributeMetricsMock.mockReturnValue({
+      ...idleLegacyAttributeMetrics,
+      isSuccess: true,
+    });
+    renderPicker({
+      unifiedCatalogActive: true,
+      pickerSource: "spans",
+      source: "spans",
+      properties: [
+        {
+          id: "eval-1",
+          name: "prefix-eval-a",
+          category: "eval",
+          type: "string",
+        },
+        {
+          id: "eval-2",
+          name: "prefix-eval-b",
+          category: "eval",
+          type: "string",
+        },
+      ],
+    });
+
+    typeSearch("prefix-eval");
+
+    await waitFor(() => {
+      const ids = [
+        ...document.querySelectorAll("[data-filter-property-option]"),
+      ].map((node) => node.getAttribute("data-filter-property-option"));
+      expect(ids).toEqual(["eval-1", "eval-2"]);
+    });
+    expect(
+      document.querySelector("[data-filter-property-manual-exact]"),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("an unseen key on a traces picker under the catalog", () => {

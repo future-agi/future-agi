@@ -635,6 +635,15 @@ class APIKeyAuthentication(BaseAuthentication):
         request.org_api_key = org_api_key
         self._bind_user_context(user)
         self._set_workspace_context(request, user)
+        if org_api_key.type == "mcp":
+            # This dedicated agent key also works outside the tool dispatcher.
+            from mcp_server.held_back import mcp_key_read_marker
+
+            mark = mcp_key_read_marker(org_api_key)
+            mark()
+            # DRF authenticates its wrapper; middleware receives the Django request.
+            http_request = getattr(request, "_request", request)
+            http_request._close_mcp_key_read = mark
 
     @staticmethod
     def _bind_request_scope(

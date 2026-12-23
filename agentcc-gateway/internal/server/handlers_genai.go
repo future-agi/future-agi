@@ -100,7 +100,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// Read request body.
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		genaifmt.WriteError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Failed to read request body")
+		genaifmt.WriteAPIError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -648,6 +648,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	events := streaming.NewEventReader(stream)
 	// The error chunk the upstream sent in its stream, relayed as it came.
 	var sentErr *models.APIError
+	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
 		// The usage is counted before any read error: tokens a cut-off event
@@ -669,8 +670,12 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if len(ev.Raw) > 0 {
 			upstreamErr := genaiUpstreamStreamError(ev.Raw, providerSecrets...)
 			if upstreamErr != nil {
+				sawTerminal = true
 				ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			} else {
+				if genaiTerminalEvent(ev.Data()) {
+					sawTerminal = true
+				}
 				// Error text in a shape the check above does not know, and
 				// bytes that are not SSE framing, are relayed as sent too,
 				// their credentials removed; the model's chunks are not.
@@ -699,6 +704,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 		}
 		if readErr == io.EOF {
+			if !sawTerminal {
+				nativeReason = capbudget.NativeProviderDisconnected
+				fail(incompleteStreamError())
+				return
+			}
 			nativeReason = capbudget.NativeCompleted
 			finalize(false)
 			endGenAIStream(w, flusher, held, rc, holder, sentErr)

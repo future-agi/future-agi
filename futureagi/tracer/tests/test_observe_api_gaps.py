@@ -606,3 +606,67 @@ def test_public_scores_list_returns_own_scores_only(window_on):
     assert body["data"][0]["value"] == 0.7
     assert body["data"][0]["deleted"] is False
     assert body["has_more"] is False
+
+
+def test_public_trace_tags_answers_400_for_a_name_saved_tags_refuse(settings):
+    settings.FI_SAVED_TAGS_ENABLED = True
+    org, ws, user, project = _make_tenant("tag-name")
+    client = _api_key_client(*_mint_api_key(org, user, scope="full", workspace=ws))
+    trace = Trace.no_workspace_objects.create(project=project, name="tagged")
+
+    resp = client.post(
+        f"/tracer/public/v1/projects/{project.id}/traces/tags/",
+        {"trace_ids": [str(trace.id)], "add": ["x" * 101]},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert "at most 100 characters" in resp.content.decode()
+    trace.refresh_from_db()
+    assert not trace.tags
+
+
+def test_public_export_error_says_what_to_change_when_a_limit_stopped_it():
+    from tracer.models.bulk_export import BulkExportJob
+    from tracer.services.bulk_export import EXPORT_TIMED_OUT_MESSAGE
+    from tracer.views.public_query import EXPORT_FAILED_MESSAGE
+
+    org, ws, user, project = _make_tenant("export-error")
+    client = _api_key_client(
+        *_mint_api_key(org, user, scope="observe:read", workspace=ws)
+    )
+
+    def error_shown_for(stored):
+        job = BulkExportJob.objects.create(
+            project=project,
+            created_by=user,
+            row_type="traces",
+            status="failed",
+            error=stored,
+        )
+        resp = client.get(f"/tracer/public/v1/projects/{project.id}/exports/{job.id}/")
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        return resp.json()["error"]
+
+    assert error_shown_for(EXPORT_TIMED_OUT_MESSAGE) == EXPORT_TIMED_OUT_MESSAGE
+    # Any other stored text stays private.
+    assert error_shown_for("bucket acme-private refused") == EXPORT_FAILED_MESSAGE
+
+
+def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch):
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.views import public_query
+
+    def out_of_time(*_args, **_kwargs):
+        raise ReadDeadlineExceeded("deadline")
+
+    monkeypatch.setattr(public_query, "list_resource", out_of_time)
+    org, ws, user, project = _make_tenant("slow-read")
+    client = _api_key_client(
+        *_mint_api_key(org, user, scope="observe:read", workspace=ws)
+    )
+
+    resp = client.get(f"/tracer/public/v1/projects/{project.id}/runs/")
+
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.content
+    assert public_query.READ_TOO_LONG_MESSAGE in resp.content.decode()

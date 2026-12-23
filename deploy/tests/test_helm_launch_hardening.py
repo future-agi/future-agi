@@ -490,6 +490,71 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             [["alert_group", "=", "gateway-logs"]],
         )
 
+    def test_clickhouse_and_platform_slo_grafana_alert_rules(self) -> None:
+        import json
+
+        ch_path = (
+            REPO
+            / "deploy"
+            / "grafana"
+            / "alerts"
+            / "clickhouse-health-and-backups.json"
+        )
+        ch_data = json.loads(ch_path.read_text(encoding="utf-8"))
+        ch_rules = {rule["uid"]: rule for rule in ch_data["rules"]}
+        self.assertEqual(
+            set(ch_rules),
+            {
+                "clickhouse-memory-saturation",
+                "clickhouse-cpu-throttling",
+                "clickhouse-disk-saturation",
+                "clickhouse-backup-failed",
+                "clickhouse-backup-stale",
+            },
+        )
+        self.assertEqual(ch_rules["clickhouse-backup-stale"]["noDataState"], "Alerting")
+        self.assertIn(
+            "container_memory_working_set_bytes",
+            ch_rules["clickhouse-memory-saturation"]["data"][0]["model"]["expr"],
+        )
+        self.assertIn(
+            "kube_cronjob_status_last_successful_time",
+            ch_rules["clickhouse-backup-stale"]["data"][0]["model"]["expr"],
+        )
+        self.assertEqual(
+            ch_data["notification_policy_route"]["object_matchers"],
+            [["alert_group", "=", "clickhouse-health"]],
+        )
+
+        slo_path = REPO / "deploy" / "grafana" / "alerts" / "platform-slos.json"
+        slo_data = json.loads(slo_path.read_text(encoding="utf-8"))
+        slo_rules = {rule["uid"]: rule for rule in slo_data["rules"]}
+        self.assertEqual(
+            set(slo_rules),
+            {
+                "collector-span-rows-lost",
+                "collector-usage-events-dropped",
+                "gateway-5xx-error-rate",
+                "redis-memory-saturation",
+            },
+        )
+        self.assertIn(
+            "fi_collector_writer_rows_lost_total",
+            slo_rules["collector-span-rows-lost"]["data"][0]["model"]["expr"],
+        )
+        self.assertIn(
+            "fi_collector_usage_events_dropped_total",
+            slo_rules["collector-usage-events-dropped"]["data"][0]["model"]["expr"],
+        )
+        self.assertIn(
+            "agentcc_requests_total",
+            slo_rules["gateway-5xx-error-rate"]["data"][0]["model"]["expr"],
+        )
+        self.assertEqual(
+            slo_data["notification_policy_route"]["object_matchers"],
+            [["alert_group", "=", "platform-slos"]],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

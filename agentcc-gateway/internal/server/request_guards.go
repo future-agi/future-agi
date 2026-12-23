@@ -119,6 +119,15 @@ func rejectDisabledCORSPreflight(next http.Handler) http.Handler {
 	})
 }
 
+// bodyReadRefusal answers a request whose body could not be read: a 408 when it
+// did not arrive within the server's read limit, else a 400 with code and message.
+func bodyReadRefusal(err error, code, message string) *models.APIError {
+	if common.ReadTimedOut(err) {
+		return models.ErrRequestTimeout("The request body did not arrive in time. Check your connection and send the request again.")
+	}
+	return models.ErrBadRequest(code, message)
+}
+
 // enforceCallerMetadataLimits rejects requests whose caller metadata, in the
 // x-agentcc-metadata header or the JSON request body's metadata field, has
 // more than MaxCallerMetadataKeys keys in all, a key over
@@ -146,7 +155,7 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 				}
 				raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 				if err != nil {
-					models.WriteError(w, models.ErrBadRequest("invalid_request", "failed to read request body"))
+					models.WriteError(w, bodyReadRefusal(err, "invalid_request", "failed to read request body"))
 					return
 				}
 				r.Body.Close()

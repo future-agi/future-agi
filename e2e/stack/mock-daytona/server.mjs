@@ -99,6 +99,17 @@ const heldCommands = new Map();
 // Each reading sandbox's model call, by sandbox: its labels, the kind of key it was handed,
 // the HTTP status and the start of the reply (GET /model-calls, loopback only).
 const modelCalls = [];
+// Agent versions whose reading session stays in flight until released (loopback only).
+// Bounded by a safety TTL so an interrupted test never leaves a worker stuck forever.
+const READING_HOLD_TTL_MS = 5 * 60_000;
+const heldReadings = new Map();
+
+function isReadingHeld(versionId) {
+  if (typeof versionId !== 'string' || !heldReadings.has(versionId)) return false;
+  if (Date.now() < heldReadings.get(versionId)) return true;
+  heldReadings.delete(versionId);
+  return false;
+}
 // The backend as the compose network reaches it; the material names the public base URL.
 const PLATFORM_URL = process.env.PLATFORM_URL || '';
 const READING_ROUTE_URL = process.env.READING_ROUTE_URL || '';
@@ -558,6 +569,24 @@ const server = http.createServer(async (req, res) => {
     const released = await releaseHeldSandbox(String(sandboxId));
     return reply(res, 200, { released, sandboxId: String(sandboxId) });
   }
+  // Hold a specific agent version's reading command in flight while a flow inspects its live logs.
+  if (path === '/reading-hold' && req.method === 'POST') {
+    const { versionId } = JSON.parse((await readBody(req)).toString() || '{}');
+    if (typeof versionId !== 'string' || !versionId) {
+      return reply(res, 400, { message: 'versionId is required' });
+    }
+    heldReadings.set(versionId, Date.now() + READING_HOLD_TTL_MS);
+    return reply(res, 200, { held: true, versionId });
+  }
+  if (path === '/reading-hold' && req.method === 'DELETE') {
+    const raw = (await readBody(req)).toString();
+    const versionId = url.searchParams.get('versionId') || (raw ? JSON.parse(raw).versionId : '');
+    if (typeof versionId !== 'string' || !versionId) {
+      return reply(res, 400, { message: 'versionId is required' });
+    }
+    heldReadings.delete(versionId);
+    return reply(res, 200, { held: false, versionId });
+  }
 
   if (path === '/api/sandbox' && req.method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString() || '{}');
@@ -664,8 +693,9 @@ const server = http.createServer(async (req, res) => {
             }
           }
         }
+        const held = isReading && isReadingHeld(box?.labels['futureagi.agent_version']);
         sessions.get(key).push(
-          isReading && !holdActive
+          isReading && !holdActive && !held
             ? { id: cmdId, command: body.command, exitCode: 0 }
             : { id: cmdId, command: body.command }
         );
@@ -687,6 +717,15 @@ const server = http.createServer(async (req, res) => {
               return reply(res, 500, { message: 'could not pack benchmark fixture', statusCode: 500 });
             }
             return reply(res, 200, { id: box.cmdId, command: 'benchmark', exitCode: 0 });
+          }
+          if (
+            command
+            && sessionId === READING_SESSION
+            && command.exitCode === undefined
+            && !heldCommands.has(sandboxId)
+            && !isReadingHeld(box?.labels['futureagi.agent_version'])
+          ) {
+            command.exitCode = 0;
           }
           return command ? reply(res, 200, command) : reply(res, 404, { message: 'command not found' });
         }

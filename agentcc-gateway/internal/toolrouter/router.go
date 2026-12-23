@@ -2,14 +2,18 @@ package toolrouter
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/catalog/connectors"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
 )
 
 //go:embed catalog_data.json.gz
@@ -576,7 +580,7 @@ func (c *Catalog) ListTools(connector, vertical string, readOnlyOnly bool, offse
 	}
 	total := len(filtered)
 	if offset >= total {
-		return nil, total
+		return []*IndexedTool{}, total // JSON [], not null
 	}
 	end := offset + limit
 	if end > total {
@@ -645,7 +649,7 @@ func (c *Catalog) ListConnectors(vertical, authScheme, query string, offset, lim
 	}
 	total := len(matched)
 	if offset >= total {
-		return nil, total
+		return []ConnectorSummary{}, total // JSON [], not null
 	}
 	end := offset + limit
 	if end > total {
@@ -791,6 +795,25 @@ func (c *Catalog) SearchTools(req SearchRequest) SearchResponse {
 	}
 }
 
+// checkArguments says why args do not fit a tool's input schema, "" when they
+// do: an argument of the wrong type, or one that a closed schema
+// (additionalProperties false) does not name.
+func checkArguments(schema map[string]interface{}, args map[string]interface{}) string {
+	if open, ok := schema["additionalProperties"].(bool); ok && !open {
+		props, _ := schema["properties"].(map[string]interface{})
+		for _, name := range slices.Sorted(maps.Keys(args)) {
+			if _, known := props[name]; !known {
+				return fmt.Sprintf("unknown parameter %q", name)
+			}
+		}
+	}
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return "the tool's input schema cannot be read"
+	}
+	return mcp.ValidateArgsAgainstSchema(raw, args)
+}
+
 // ExecuteTool validates input schema, enforces fail-closed approval on destructive
 // tools, guards against path traversal, and compiles the vendor HTTP request.
 func (c *Catalog) ExecuteTool(req ExecuteRequest) ExecuteResponse {
@@ -804,7 +827,7 @@ func (c *Catalog) ExecuteTool(req ExecuteRequest) ExecuteResponse {
 			Tool:   req.Tool,
 			DryRun: false,
 			Code:   "execution_not_supported",
-			Error:  "live tool execution is not supported on /v1/tools/execute; set dry_run=true to validate and compile, or invoke tools via /mcp",
+			Error:  "live tool execution is not supported on /v1/tools/execute; set dry_run=true to validate and compile",
 		}
 	}
 	it, ok := c.GetTool(req.Tool)
@@ -851,6 +874,18 @@ func (c *Catalog) ExecuteTool(req ExecuteRequest) ExecuteResponse {
 					Error:     fmt.Sprintf("missing required parameter %q", field),
 				}
 			}
+		}
+	}
+
+	if msg := checkArguments(it.Tool.InputSchema, args); msg != "" {
+		return ExecuteResponse{
+			OK:        false,
+			Tool:      it.FullName,
+			Connector: it.Connector,
+			Posture:   it.Tool.Posture,
+			DryRun:    dryRun,
+			Code:      "validation_error",
+			Error:     msg,
 		}
 	}
 

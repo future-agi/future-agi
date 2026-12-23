@@ -41,6 +41,8 @@ import { formatPercent } from "../utils/formatters";
 import { DetailRow, DetailSection } from "../providers/ui/DetailRows";
 import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
+import { API_KEY_ENV } from "../overview/quickstart";
+import { PLACEHOLDER_BASE_URL, trimBaseUrl } from "../utils/snippetBaseUrl";
 import { RESERVED_KEY_METADATA, canRotate } from "./rotate";
 import {
   KEY_STATUS,
@@ -146,6 +148,7 @@ const KeyDetailDrawer = ({
   open,
   onClose,
   gatewayId,
+  requestBaseUrl,
   onEdit,
   onRotate,
   onRotateSecret,
@@ -630,11 +633,19 @@ const KeyDetailDrawer = ({
               Call GET /v1/key with this virtual key to inspect live spend,
               budget limits, expiry, and allowed models or providers.
             </Typography>
-            <CodeBlock
-              code={`curl -s "$GATEWAY_URL/v1/key" \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY"`}
-              copyText={`curl -s "$GATEWAY_URL/v1/key" -H "Authorization: Bearer $GATEWAY_API_KEY"`}
-              ariaLabel="Copy self-check command"
-            />
+            {(() => {
+              const originUrl = (
+                trimBaseUrl(requestBaseUrl) || PLACEHOLDER_BASE_URL
+              ).replace(/\/v1\/?$/, "");
+              const selfCheckUrl = `${originUrl}/v1/key`;
+              return (
+                <CodeBlock
+                  code={`curl -s "${selfCheckUrl}" \\\n  -H "Authorization: Bearer $${API_KEY_ENV}"`}
+                  copyText={`curl -s "${selfCheckUrl}" -H "Authorization: Bearer $${API_KEY_ENV}"`}
+                  ariaLabel="Copy self-check command"
+                />
+              );
+            })()}
           </DetailSection>
         </Stack>
       ) : (
@@ -651,6 +662,7 @@ KeyDetailDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
+  requestBaseUrl: PropTypes.string,
   onEdit: PropTypes.func,
   onRotate: PropTypes.func,
   onRotateSecret: PropTypes.func,

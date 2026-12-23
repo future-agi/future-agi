@@ -17,11 +17,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
-// An A2A task belongs to the org of the API key that created it. tasks/get and
-// tasks/cancel, on /a2a and on /v1/a2a, answer another org's task id exactly
-// as they answer an id that does not exist, and leave the task alone. A key
-// with no org reaches only tasks created with no org. Any key of the creating
-// org may read and cancel the task.
+// An A2A task belongs to the API key that created it. tasks/get and
+// tasks/cancel, on /a2a and on /v1/a2a, answer another key's task id — even
+// from another key in the same org — exactly as they answer an id that does
+// not exist, and leave the task alone. A key with no org reaches only tasks
+// created by that same key.
 
 const (
 	a2aOrgA     = "org-a2a-a"
@@ -109,7 +109,7 @@ func a2aSend(t *testing.T, srv *Server, path, key string, returnImmediately bool
 
 func a2aTaskCall(t *testing.T, srv *Server, path, key, method, taskID string) *httptest.ResponseRecorder {
 	t.Helper()
-	return a2aCall(t, srv, path, key, fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":%q,"params":{"task_id":%q}}`, method, taskID))
+	return a2aCall(t, srv, path, key, fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":%q,"params":{"taskId":%q}}`, method, taskID))
 }
 
 // requireA2ATask asserts the call returned the task with this id and returns it.
@@ -161,13 +161,16 @@ func TestA2ATasks_AnotherOrgCannotReadATask(t *testing.T) {
 			requireA2ANotFound(t, srv, w, path, a2aKeyNoOrg, "tasks/get", task.ID,
 				fmt.Sprintf("no-org key tasks/get on %s for org A's task created on %s", path, createPath))
 
-			// Any key of the creating org reads it.
-			for _, key := range []string{a2aKeyA, a2aKeyA2} {
-				got := requireA2ATask(t, a2aTaskCall(t, srv, path, key, "tasks/get", task.ID), task.ID,
-					fmt.Sprintf("org A key %s tasks/get on %s", key, path))
-				if got.Status.State != agentcca2a.TaskStatusCompleted {
-					t.Fatalf("org A's task state = %q, want completed", got.Status.State)
-				}
+			// Another key in the same org cannot read it either.
+			w = a2aTaskCall(t, srv, path, a2aKeyA2, "tasks/get", task.ID)
+			requireA2ANotFound(t, srv, w, path, a2aKeyA2, "tasks/get", task.ID,
+				fmt.Sprintf("same-org second key tasks/get on %s for org A's task created on %s", path, createPath))
+
+			// Only the creating key reads it.
+			got := requireA2ATask(t, a2aTaskCall(t, srv, path, a2aKeyA, "tasks/get", task.ID), task.ID,
+				fmt.Sprintf("org A creating key %s tasks/get on %s", a2aKeyA, path))
+			if got.Status.State != agentcca2a.TaskStatusCompleted {
+				t.Fatalf("org A's task state = %q, want completed", got.Status.State)
 			}
 		}
 	}
@@ -203,19 +206,22 @@ func TestA2ATasks_AnotherOrgCannotCancelAFinishedTask(t *testing.T) {
 		w := a2aTaskCall(t, srv, path, a2aKeyB, "tasks/cancel", task.ID)
 		requireA2ANotFound(t, srv, w, path, a2aKeyB, "tasks/cancel", task.ID,
 			"org B tasks/cancel on "+path+" for org A's task")
+		w = a2aTaskCall(t, srv, path, a2aKeyA2, "tasks/cancel", task.ID)
+		requireA2ANotFound(t, srv, w, path, a2aKeyA2, "tasks/cancel", task.ID,
+			"same-org second key tasks/cancel on "+path+" for org A's task")
 		w = a2aTaskCall(t, srv, path, a2aKeyNoOrg, "tasks/cancel", task.ID)
 		requireA2ANotFound(t, srv, w, path, a2aKeyNoOrg, "tasks/cancel", task.ID,
 			"no-org key tasks/cancel on "+path+" for org A's task")
 	}
-	got := requireA2ATask(t, a2aTaskCall(t, srv, "/a2a", a2aKeyA, "tasks/get", task.ID), task.ID, "org A tasks/get after org B's cancel")
+	got := requireA2ATask(t, a2aTaskCall(t, srv, "/a2a", a2aKeyA, "tasks/get", task.ID), task.ID, "org A tasks/get after other keys' cancels")
 	if got.Status.State != agentcca2a.TaskStatusCompleted {
-		t.Fatalf("org A's task state after org B's cancel = %q, want completed", got.Status.State)
+		t.Fatalf("org A's task state after other keys' cancels = %q, want completed", got.Status.State)
 	}
 
-	// A second key of org A may cancel it.
-	got = requireA2ATask(t, a2aTaskCall(t, srv, "/a2a", a2aKeyA2, "tasks/cancel", task.ID), task.ID, "org A second key tasks/cancel")
+	// The creating key may cancel it.
+	got = requireA2ATask(t, a2aTaskCall(t, srv, "/a2a", a2aKeyA, "tasks/cancel", task.ID), task.ID, "org A creating key tasks/cancel")
 	if got.Status.State != agentcca2a.TaskStatusCanceled {
-		t.Fatalf("org A second key cancel: state %q, want canceled", got.Status.State)
+		t.Fatalf("org A creating key cancel: state %q, want canceled", got.Status.State)
 	}
 }
 
@@ -272,6 +278,10 @@ func TestA2ATasks_AnotherOrgCannotCancelARunningTask(t *testing.T) {
 	w := a2aTaskCall(t, srv, "/v1/a2a", a2aKeyB, "tasks/cancel", task.ID)
 	if resp := a2aDecode(t, w); resp.Error == nil {
 		t.Errorf("org B tasks/cancel for org A's running task succeeded: %s", w.Body.String())
+	}
+	w = a2aTaskCall(t, srv, "/v1/a2a", a2aKeyA2, "tasks/cancel", task.ID)
+	if resp := a2aDecode(t, w); resp.Error == nil {
+		t.Errorf("same-org second key tasks/cancel for org A's running task succeeded: %s", w.Body.String())
 	}
 
 	select {
