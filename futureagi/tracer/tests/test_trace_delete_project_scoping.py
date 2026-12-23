@@ -29,7 +29,7 @@ def _make_org_project(suffix: str):
         name=f"Project {suffix}",
         organization=org,
         workspace=ws,
-        created_by=user,
+        user=user,
     )
     return org, ws, user, project
 
@@ -44,35 +44,29 @@ def test_soft_delete_trace_tree_preserves_other_org_evals_and_annotations_sharin
     trace_a = Trace.no_workspace_objects.create(
         id=shared_trace_id,
         project=project_a,
-        workspace=ws_a,
         name="trace-a",
     )
     span_a = ObservationSpan.no_workspace_objects.create(
+        id=f"span-a-{uuid.uuid4().hex[:8]}",
         trace=trace_a,
         project=project_a,
-        workspace=ws_a,
         name="span-a",
     )
 
-    task_a = EvalTask.no_workspace_objects.create(
-        name="task-a", project=project_a, workspace=ws_a
-    )
-    task_b = EvalTask.no_workspace_objects.create(
-        name="task-b", project=project_b, workspace=ws_b
-    )
+    task_a = EvalTask.no_workspace_objects.create(name="task-a", project=project_a)
+    task_b = EvalTask.no_workspace_objects.create(name="task-b", project=project_b)
 
     eval_a = EvalLogger.no_workspace_objects.create(
         trace_id=shared_trace_id,
         observation_span=span_a,
         eval_task_id=str(task_a.id),
         eval_type_id="Contains",
-        workspace=ws_a,
     )
     eval_b = EvalLogger.no_workspace_objects.create(
         trace_id=shared_trace_id,
+        observation_span_id=f"span-b-{uuid.uuid4().hex[:8]}",
         eval_task_id=str(task_b.id),
         eval_type_id="Contains",
-        workspace=ws_b,
     )
 
     label_a = AnnotationsLabels.no_workspace_objects.create(
@@ -101,19 +95,16 @@ def test_soft_delete_trace_tree_preserves_other_org_evals_and_annotations_sharin
         trace_id=shared_trace_id,
         annotation_label=label_a,
         annotation_value="a-val",
-        workspace=ws_a,
     )
     ann_b = TraceAnnotation.no_workspace_objects.create(
         trace_id=shared_trace_id,
         annotation_label=label_b,
         annotation_value="b-val",
-        workspace=ws_b,
     )
     ann_b_org = TraceAnnotation.no_workspace_objects.create(
         trace_id=shared_trace_id,
         annotation_label=label_b_org_wide,
         annotation_value="b-org-val",
-        workspace=ws_b,
     )
 
     _soft_delete_trace_tree([trace_a])
