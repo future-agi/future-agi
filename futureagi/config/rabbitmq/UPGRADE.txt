@@ -1,0 +1,125 @@
+RabbitMQ retained-data upgrade (single-node legacy Compose)
+===========================================================
+
+The normal Compose service starts 4.3.7 only after a READ-ONLY preflight.
+It accepts an empty volume or a matching short-name node with 4.2/4.3
+version feature flags and Khepri storage. It rejects 3.x, incomplete,
+unknown, mixed-node, future-version and legacy Mnesia volumes with exit 78
+BEFORE the image entrypoint can chown files, create a cookie or start Erlang.
+There is no force/skip environment variable and no migration-certificate file.
+Do not manufacture feature flags, rename node directories, delete the volume,
+or remove the guard to get past refusal. A healthy listener is not proof that
+messages survived. The guard is not an integrity/backup or cluster-health check.
+
+Fresh installs
+--------------
+Set generated RABBITMQ_PASSWORD and RABBITMQ_USER in .env; leave
+RABBITMQ_HOSTNAME=rabbitmq. Start normally with docker compose up -d rabbitmq.
+The hostname and RABBITMQ_NODENAME=rabbit@rabbitmq remain stable on recreation.
+Credentials initialize empty data only; changing .env never rotates accounts.
+
+Existing node: identify, freeze and back up BEFORE changing its image
+------------------------------------------------------------------
+Use the ORIGINAL running image/config and original Erlang cookie. Record:
+  docker exec rabbitmq rabbitmq-diagnostics server_version
+  docker exec rabbitmq rabbitmqctl eval 'node().'
+  docker exec rabbitmq rabbitmqctl cluster_status
+  docker exec rabbitmq rabbitmqctl list_feature_flags
+  docker inspect rabbitmq
+Inspect the data mount to record its real Docker volume name. Record each
+vhost, user, permission, policy, exchange, binding, durable queue type, queue
+arguments and ready/unacknowledged message count, and an application-specific
+message/task-ID manifest. Definitions export includes passwords hashes: keep
+it private, but remember it DOES NOT back up messages.
+
+Stop producers, beat and consumers, wait for zero unacknowledged messages,
+and prevent any other container mounting this data. Take a clean offline
+backup after docker stop --time 120 rabbitmq. Retain the complete volume,
+including .erlang.cookie, the original image digest, config and exact node
+name. Test restoring to a DIFFERENT volume using that original image/name.
+Never run two brokers on one volume. Never start an old image on data already
+opened by a newer image. Rollback means restore the offline backup into a
+new volume, not downgrade the mutated volume.
+
+Set RABBITMQ_HOSTNAME in .env to the ORIGINAL short hostname from node().
+For rabbit@abc123 use abc123, not the new default rabbitmq. Do not silently
+rename the database. Long names, non-rabbit node prefixes, clusters, mixed
+node directories, damaged data and unknown older releases require a separate
+migration plan; this single-node path refuses them. If recreation previously
+made another node directory, recover the authoritative original backup first.
+
+Supported staged path: 3.13.x -> 4.2.x -> 4.3.7
+----------------------------------------------
+Official versioned requirements:
+  https://www.rabbitmq.com/docs/4.3/upgrade
+  https://www.rabbitmq.com/docs/4.2/upgrade
+  https://www.rabbitmq.com/docs/4.3/feature-flags
+The tested intermediates are 3.13.7-management and 4.2.9-management; pin their
+resolved image digests in the maintenance record. Older 3.x needs the vendor's
+intermediate versions first. Experimental Khepri enabled on 3.13 is NOT
+upgradeable in place: use blue-green instead. Never enable it on 3.13.
+
+1. On the original 3.13 broker, with all applications quiesced:
+     docker exec rabbitmq rabbitmqctl enable_feature_flag all
+     docker exec rabbitmq rabbitmqctl list_feature_flags
+   Verify every stable flag is enabled, Khepri is NOT enabled, no alarms and
+   no replica synchronization in progress. Preserve queue counts/identities.
+   Stop cleanly and take the full offline backup described above.
+
+2. Start ONLY the 4.2.9 maintenance broker on the SAME volume, hostname,
+   nodename and cookie. Do not use the guarded 4.3 service for this step.
+   Example (VOLUME and HOST are the inspected values, not guesses):
+     docker run -d --name rabbitmq-stage --network none \
+       --hostname "$HOST" -e RABBITMQ_NODENAME="rabbit@$HOST" \
+       --mount "type=volume,src=$VOLUME,dst=/var/lib/rabbitmq" \
+       --mount "type=bind,src=$PWD/config/rabbitmq/compatibility.conf,dst=/etc/rabbitmq/conf.d/20-futureagi-compatibility.conf,readonly" \
+       rabbitmq:4.2.9-management@sha256:<recorded-4.2.9-digest>
+   Do NOT pass new initialization credentials. Existing users must survive.
+   Check diagnostics/version and all recorded definitions and queue counts
+   using rabbitmqctl. Then explicitly migrate metadata and enable all flags:
+     docker exec rabbitmq-stage rabbitmqctl enable_feature_flag khepri_db
+     docker exec rabbitmq-stage rabbitmqctl enable_feature_flag all
+     docker exec rabbitmq-stage rabbitmqctl list_feature_flags
+   Verify Khepri + rabbitmq_4.0.0 + rabbitmq_4.1.0 + rabbitmq_4.2.0 are enabled,
+   all stable flags enabled, no alarms, all queues available, all messages
+   and original users/permissions retained. Classic queues must be v2 (4.x
+   does not support CQv1); never infer conversion from an empty queue list.
+   Stop cleanly, preserve an offline 4.2 checkpoint and test its restore.
+
+3. Remove the STOPPED maintenance container (never its volume). Ensure the
+   ordinary Compose rabbitmq_data volume maps to this exact prepared volume
+   and .env contains the original RABBITMQ_HOSTNAME and original credentials.
+   Start the normal, guarded service: docker compose up -d --no-deps rabbitmq.
+   Verify broker 4.3.7, identical node identity, every user/permission/vhost,
+   exchange/binding/queue and every recorded message/task ID. Enable all stable
+   4.3 flags only after the upgrade is accepted. Recreate the container without
+   deleting its volume and repeat these checks BEFORE resuming applications.
+   Consume representative persisted Celery tasks through the normal worker
+   and confirm results in the application's configured result backend. Gate
+   production cutover on application-specific payload/result verification.
+
+Interruption recovery
+---------------------
+A refused 4.3 startup leaves the files unchanged: the original image can still
+open that unchanged volume. If an actual upgrade process was interrupted,
+keep the frozen input and failed working volume separate. Resume the SAME
+version only after assessing that stage, or restore its pre-stage checkpoint
+to a new volume and repeat. Never roll back by downgrading a touched volume.
+No automated migration runs during ordinary service startup. An interrupted
+fresh initialization with missing flags is also refused; inspect before
+retrying, and discard it only after proving that it holds no required data.
+
+Blue-green alternative
+----------------------
+For unsupported paths (especially 3.13 experimental Khepri), start a separate
+fresh guarded 4.3 cluster with a NEW volume and stable node identity. Export
+and import definitions (users, password hashes, vhosts, permissions, policies,
+exchanges, bindings, queues); this alone does NOT move messages. With producers
+and consumers paused, use RabbitMQ Shovel with publisher confirms / on-confirm
+source acknowledgements to transfer every durable queue. Resume after any
+interruption with at-least-once/deduplication semantics: do not claim exactly
+once. Reconcile message/task IDs and counts, process tasks and verify results,
+then switch clients. Keep the old stopped cluster/backup until acceptance.
+The staged single-node path above is the qualified path for this change;
+blue-green orchestration and clustered/production cutovers require their own
+operator qualification. Nothing in this file authorizes a production change.

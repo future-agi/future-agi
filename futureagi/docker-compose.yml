@@ -446,16 +446,24 @@ services:
     restart: unless-stopped
 
   rabbitmq:
-    image: rabbitmq:3-management
+    # Read-only startup gate rejects legacy/unknown volumes before Erlang starts.
+    # Existing data: preserve its actual hostname; follow config/rabbitmq/UPGRADE.txt.
+    image: rabbitmq:4.3.7-management@sha256:19631289492291db06639e466539be96fa84236fc6ae22ab2babe90f6fa26af7
     container_name: rabbitmq
+    hostname: ${RABBITMQ_HOSTNAME:-rabbitmq}
+    entrypoint: ["/bin/sh", "/etc/rabbitmq/futureagi-entrypoint.sh"]
     ports:
       - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
       - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER is required}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
+      RABBITMQ_NODENAME: rabbit@${RABBITMQ_HOSTNAME:-rabbitmq}
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
+      - ./config/rabbitmq/compatibility.conf:/etc/rabbitmq/conf.d/20-futureagi-compatibility.conf:ro
+      - ./config/rabbitmq/preflight.sh:/etc/rabbitmq/futureagi-preflight.sh:ro
+      - ./config/rabbitmq/entrypoint.sh:/etc/rabbitmq/futureagi-entrypoint.sh:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "check_running"]
       interval: 10s
