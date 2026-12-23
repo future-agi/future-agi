@@ -85,7 +85,7 @@ class TestMapOnlyLens:
     def test_the_prompt_asks_what_the_agent_did(self):
         prompt = summarise.build_prompt(CONTENT, summarise.resolve_lenses(["did"]))
         assert (
-            '"did": "answer": "What the agent did, as its own steps, in 3-8 words'
+            '"did": {"answer": "What the agent did, as its own steps, in 3-8 words'
             in prompt
         )
 

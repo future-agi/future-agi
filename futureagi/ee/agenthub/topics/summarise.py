@@ -219,7 +219,7 @@ def _lens_line(lens: dict) -> str:
     asks = ""
     if question:
         question = facets.escape_content(question)
-        asks = f"question: {json.dumps(question, ensure_ascii=False)}; "
+        asks = f" (question: {json.dumps(question, ensure_ascii=False)})"
     if lens["mode"] == "list":
         labels = json.dumps(
             [facets.escape_content(label) for label in [*options, OTHER]],
@@ -228,10 +228,11 @@ def _lens_line(lens: dict) -> str:
         label = f'exactly one of {labels}, "{OTHER}" when none fits'
     else:
         label = _LABEL_INSTRUCTION
+    # Shown as the object to write: a small model copies the shape it sees,
+    # and a reply without the braces is no JSON.
     return (
-        f"  {json.dumps(lens['key'])}: "
-        f"{asks}"
-        f'"answer": "{lens["instruction"]}", "label": {label}'
+        f"  {json.dumps(lens['key'])}{asks}: "
+        f'{{"answer": "{lens["instruction"]}", "label": {label}}}'
     )
 
 
@@ -330,7 +331,11 @@ def normalise(raw, lenses: list[dict]) -> dict:
     return {
         **facets.normalise(raw, []),
         "lenses": {
-            lens["id"]: _lens_reading(lens, readings.get(lens["key"]))
+            # A small model may close "lenses" early and write the rest of
+            # them beside it.
+            lens["id"]: _lens_reading(
+                lens, readings.get(lens["key"], raw.get(lens["key"]))
+            )
             for lens in lenses
         },
         "signals": {name: _flag(signals.get(name)) for name in SIGNALS},

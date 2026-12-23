@@ -145,9 +145,10 @@ class TestReading:
         summarise.summarise(CONTENT, LENSES)
 
         prompt = calls[0]["user"]
-        line = f'"{lens_id}": "answer": "{facets.LENSES[key].instruction}"'
-        assert line in prompt
-        assert '"q1": question: "What was the user\'s goal?"' in prompt
+        # As the object to write, so that a small model writes one.
+        line = f'"{lens_id}": {{"answer": "{facets.LENSES[key].instruction}"'
+        assert f'{line}, "label": 2-5 word label for the answer}}' in prompt
+        assert '"q1" (question: "What was the user\'s goal?"): {"answer": ' in prompt
         assert 'exactly one of ["Free", "Pro", "Enterprise", "Other"]' in prompt
         assert calls[0]["system"] == facets._system("sessions", "")
 
@@ -349,6 +350,19 @@ class TestReading:
         assert reading["dropped_quotes"] == 1
         # The lens answers stay as the model wrote them.
         assert reading["lenses"]["short"]["label"] == "Address change refused"
+
+    def test_lenses_written_beside_the_others_are_read(self, monkeypatch):
+        """A small model closes "lenses" too early and writes the rest of
+        them next to it."""
+        reply = copy.deepcopy(REPLY)
+        for key in ("short", "feel", "q1"):
+            reply[key] = reply["lenses"].pop(key)
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        assert reading["lenses"]["short"]["label"] == "Address change refused"
+        assert reading["lenses"]["c_goal"]["label"] == "New delivery address"
 
     def test_one_fast_call_with_room_for_every_lens(self, monkeypatch):
         calls = _stub(monkeypatch, REPLY)
