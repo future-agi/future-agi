@@ -330,7 +330,10 @@ def usage_cost(
 
 
 def parse_json(raw: str):
-    """The first JSON object or array in a model reply, tolerating fences."""
+    """The first JSON object or array in a model reply, tolerating fences and
+    stray closing brackets after it. Anything else after it is refused: the
+    model may have closed the object early and gone on, and what it wrote
+    first would be only part of the answer."""
     text = (raw or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
@@ -343,7 +346,11 @@ def parse_json(raw: str):
     end = text.rfind(closer)
     if end <= start:
         raise ValueError("unterminated JSON in reply")
-    return json.loads(text[start : end + 1])
+    body = text[start : end + 1]
+    value, stop = json.JSONDecoder().raw_decode(body)
+    if body[stop:].strip(" \t\r\n]}"):
+        raise ValueError("more than one JSON value in reply")
+    return value
 
 
 def _managed(model: str) -> bool:
