@@ -600,7 +600,8 @@ class GatewayClient:
                 status_code=503,
                 error_code="gateway_unavailable",
             )
-        url = f"{self.base_url}{path}"
+        target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
+        url = f"{target_base}{path}"
         request_headers = self._headers()
         request_headers["X-Gateway-Admin-Token"] = self.admin_token
         for name, value in (headers or {}).items():

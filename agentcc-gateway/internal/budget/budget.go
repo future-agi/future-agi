@@ -331,7 +331,7 @@ func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model
 			if h.lb.limit <= 0 && modelLimit <= 0 {
 				continue
 			}
-			_, allowed, ok := dh.ReserveHold("", "global_"+h.level, k, h.lb.period, model, holdID, estimatedCost, h.lb.limit, modelLimit, ttl)
+			_, allowed, ok := dh.ReserveHold("", "global_"+h.level, k, h.lb.period, model, holdID, estimatedCost, h.lb.limit, modelLimit, ttl, false)
 			if !ok {
 				result.StoreUnavailable = true
 				continue

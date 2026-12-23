@@ -9,7 +9,7 @@ the System fields an organization's projects share.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from django.core.cache import cache
@@ -517,6 +517,39 @@ def test_the_org_values_read_is_one_capped_statement_without_a_fold(monkeypatch)
     assert "LIMIT 50 BY project_id, field" in sql
     assert params["project_ids"] == ("a", "b")
     assert kwargs["server_execution_cap_ms"] == scope.ORG_READ_CAP_MS
+
+
+# The driver writes an aware time in the server's own zone, with no zone in the
+# text, and ClickHouse reads that text as UTC: an aware bound would move the
+# window on a server that isn't in UTC.
+def test_the_org_values_window_is_the_same_whatever_the_server_s_zone(monkeypatch):
+    from types import SimpleNamespace
+
+    from clickhouse_driver import Client
+
+    from tracer.services.clickhouse.v2 import query_service
+
+    client = Client("localhost")
+    # Never connected, so it is told the server's zone.
+    client.connection.context.server_info = SimpleNamespace(
+        get_timezone=lambda: "Asia/Kolkata"
+    )
+    sent = []
+
+    class Service:
+        def execute_ch_query(self, sql, params, **kwargs):
+            sent.append(
+                client.substitute_params(sql, params, client.connection.context)
+            )
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    for window in (WINDOW, tuple(value.astimezone(ist) for value in WINDOW)):
+        scope._read_org_system_values(["a"], window)
+    assert len(sent) == 2 and sent[0] == sent[1]
+    assert "start_time >= '2026-12-01 09:30:15'" in sent[0]
+    assert "start_time < '2026-12-08 09:30:45'" in sent[0]
 
 
 def test_an_org_values_read_out_of_time_is_unavailable(monkeypatch):

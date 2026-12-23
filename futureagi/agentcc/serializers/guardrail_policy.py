@@ -8,11 +8,11 @@ from rest_framework import serializers
 
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
-    bounded_go_pattern_error,
     builtin_config_error,
     can_redact,
     colliding_check_names,
     duplicate_check_identity,
+    go_pattern_error,
     guardrails_empty_pattern_error,
     guardrails_remediation_error,
     is_pairs_list_config,
@@ -74,7 +74,7 @@ def _blocklist_terms_error(config):
     if not _nonblank_strings(patterns):
         return "patterns must be an array of non-blank regex strings"
     for index, pattern in enumerate(patterns):
-        if reason := bounded_go_pattern_error(pattern):
+        if reason := go_pattern_error(pattern):
             return f"patterns[{index}]: {reason}"
     if not patterns and not words:
         return "words or patterns must hold at least one entry"

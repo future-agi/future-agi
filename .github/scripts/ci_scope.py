@@ -39,6 +39,8 @@ BACKEND_READS = (
     "docs/readme/**",
     # simulate/tests/test_rl_billing_staging_lane.py checks the fixture runbook.
     "docs/rl-billing-staging-fixture.md",
+    # simulate/tests/test_harness_state_machine_matrix.py loads and runs it.
+    "e2e/lib/customize_park_seed.py",
     # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
     "e2e/lib/harness_environment_seed.py",
     "e2e/lib/managed-mock-background.py",

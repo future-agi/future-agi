@@ -174,28 +174,13 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-
 	// The actual selected instance owns the credential, including a direct
 	// org-provider fallback or override with no billing metadata.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)
 
-	// Enforce provider ACL.
-	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-		allowed := false
-		for _, p := range splitCSV(allowedCSV) {
-			if p == rc.Provider {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, models.ErrForbidden("API key does not have access to provider: "+rc.Provider)))
-			return
-		}
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))

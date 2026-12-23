@@ -14,8 +14,9 @@ import {
 } from "./gatewayDateTime";
 
 // The gateway's date and time field (A4): a styled picker, not the browser's
-// datetime input. 32 px high, 1 px #e4e4e7 border, radius 6, the label above
-// and the error under the field. It reads the way event times read in the
+// datetime input. 28 px high like the gateway's other fields, a 1 px
+// border.default border, radius 6, the label above and the error under the
+// field. It reads the way event times read in the
 // tables ("Nov 24, 2026 03:50 PM").
 //
 // The value is a local wall time, "2026-11-24T15:50" (the old datetime-local
@@ -25,12 +26,12 @@ import {
 
 const FIELD_SX = {
   "& .MuiInputBase-root": {
-    height: 32,
+    height: 28,
     borderRadius: "6px",
     fontSize: 12,
     pr: 0.5,
   },
-  "& .MuiInputBase-input": { py: 0, px: 1.25, height: 32 },
+  "& .MuiInputBase-input": { py: 0, px: 1.25, height: 28 },
   "& .MuiOutlinedInput-notchedOutline": {
     borderColor: "border.default",
     borderWidth: "1px",
@@ -55,7 +56,7 @@ const FIELD_SX = {
 
 // An outline calendar drawn at 16 px in the text's muted colour. The theme's
 // picker default is a 24 px duotone glyph, which reads as a dark blob in a
-// 32 px field.
+// 28 px field.
 function CalendarIcon() {
   return (
     <svg

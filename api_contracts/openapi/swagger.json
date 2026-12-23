@@ -15867,6 +15867,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -21716,8 +21722,26 @@
         "/agentcc/org-configs/bulk/": {
             "get": {
                 "operationId": "agentcc_org-configs_bulk_list",
-                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\nAuthenticated by admin token (not user JWT).",
-                "parameters": [],
+                "description": "Bulk endpoint for gateway startup sync.\nReturns all active org configs keyed by org ID, plus the ids of orgs whose\npayload cannot be built (any error but a transient one), or has no room in\nthe response budget. A transient error (database, timeout, connection)\nfails the request (503) instead.\n\nWith ``limit`` the orgs come in pages, in org id order. A page ends at\n``limit`` orgs, or before the org that would take it over the response\nbudget, so no org is left out for the size of the others. While more orgs\nremain, ``next_after_id`` is the ``after_id`` of the next page.\n\nAuthenticated by admin token (not user JWT).",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Most orgs to return in one page. Without it, every org is returned in one answer.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "after_id",
+                        "in": "query",
+                        "description": "Return the orgs after this org id: the next_after_id of the page before. Needs limit.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -21740,7 +21764,9 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -24958,7 +24984,7 @@
         "/agentcc/spend-summary/": {
             "get": {
                 "operationId": "agentcc_spend-summary_list",
-                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly",
+                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.",
                 "parameters": [
                     {
                         "name": "period",
@@ -24971,6 +24997,31 @@
                             "monthly",
                             "total"
                         ]
+                    },
+                    {
+                        "name": "org_id",
+                        "in": "query",
+                        "description": "Answer for this organization only. orgs is empty when it has no spend.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "description": "The most organizations in one answer. Without it, one answer has all of them.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "next_cursor of the previous page. Needs page_size.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -38038,7 +38089,24 @@
             "get": {
                 "operationId": "model-hub_dataset_eval-stats_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -38085,7 +38153,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -38168,7 +38238,24 @@
             "get": {
                 "operationId": "model-hub_dataset_run-prompt-stats_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -38215,7 +38302,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -49022,6 +49111,59 @@
             ]
         },
         "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": {
+            "get": {
+                "operationId": "model-hub_develops_edit_dataset_behavior_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetDetailsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
             "put": {
                 "operationId": "model-hub_develops_edit_dataset_behavior_update",
                 "description": "",
@@ -101695,6 +101837,16 @@
                         "type": "string",
                         "format": "uuid",
                         "x-nullable": true
+                    },
+                    {
+                        "name": "view",
+                        "in": "query",
+                        "description": "options: only each agent's id and agent_name, for a picker.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "options"
+                        ]
                     },
                     {
                         "name": "page",
@@ -190358,6 +190510,11 @@
                         "description": "Any valid JSON value."
                     }
                 },
+                "expected_version": {
+                    "title": "Expected version",
+                    "type": "integer",
+                    "minimum": 1
+                },
                 "change_description": {
                     "title": "Change description",
                     "type": "string",
@@ -197480,6 +197637,12 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "next_after_id": {
+                    "title": "Next after id",
+                    "description": "The after_id of the next page. Sent only with limit, while more orgs remain.",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
@@ -199729,6 +199892,11 @@
                     "additionalProperties": {
                         "$ref": "#/definitions/SpendSummaryOrg"
                     }
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "description": "Sent when page_size is set. Empty on the last page.",
+                    "type": "string"
                 }
             }
         },
@@ -239117,12 +239285,74 @@
                 }
             }
         },
+        "DatasetDetailsResult": {
+            "required": [
+                "id",
+                "name",
+                "description",
+                "tags"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DatasetDetailsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetDetailsResult"
+                }
+            }
+        },
         "DatasetBehaviorRequest": {
             "type": "object",
             "properties": {
                 "dataset_name": {
                     "title": "Dataset name",
                     "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$",
+                        "minLength": 1
+                    },
+                    "maxItems": 20
                 },
                 "column_order": {
                     "type": "array",
@@ -308687,7 +308917,8 @@
                 "total_pages",
                 "current_page",
                 "results",
-                "status_counts"
+                "status_counts",
+                "listed_total"
             ],
             "type": "object",
             "properties": {
@@ -308723,6 +308954,11 @@
                 },
                 "status_counts": {
                     "$ref": "#/definitions/HarnessEnvironmentStatusCounts"
+                },
+                "listed_total": {
+                    "title": "Listed total",
+                    "description": "Every environment the list shows, before search and filters.",
+                    "type": "integer"
                 }
             }
         },
@@ -340322,6 +340558,13 @@
                     "description": "The named runs only: ``count`` without the untagged bucket.",
                     "type": "integer"
                 },
+                "environment_name": {
+                    "title": "Environment name",
+                    "description": "Display name of the target environment or ready release.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "page": {
                     "title": "Page",
                     "type": "integer"
@@ -340989,7 +341232,14 @@
                 "environment_id": {
                     "title": "Environment id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_release_id": {
+                    "title": "Suite release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "environment_name": {
                     "title": "Environment name",
@@ -359141,7 +359391,8 @@
                     "enum": [
                         "docker",
                         "kubernetes",
-                        "bare_metal"
+                        "bare_metal",
+                        "ci"
                     ]
                 },
                 "timestamp": {

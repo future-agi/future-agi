@@ -1,7 +1,7 @@
 """Bounded control-plane syntax checks, explicitly not a full RE2 validator.
 
-Go's regexp compiler remains authoritative for ranges, Unicode class names, the
-size of a repetition and other syntax outside this scanner. No Python or JavaScript
+Go's regexp compiler remains authoritative for ranges with an escape, Unicode
+class names and other syntax outside this scanner. No Python or JavaScript
 compilation is used as evidence of Go acceptance.
 """
 
@@ -33,6 +33,14 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
         "(*a)",
         "a{2,1}",
         r"\h",
+        "a{1001}",
+        "a{2,5000}",
+        "(?>abc)",
+        "(?#abc)",
+        "[z-a]",
+        "[^9-0]",
+        "[a-z9-0]",
+        r"[\x2a-9z-a]",
     ],
 )
 def test_bounded_pattern_errors_are_rejected_without_raw_pattern(pattern):
@@ -80,6 +88,23 @@ def test_bounded_pattern_errors_are_rejected_without_raw_pattern(pattern):
         "[()]",
         "",
         "abc]",
+        "a{1000}",
+        "[a{1001}]",
+        "[a-a]",
+        "[]-a]",
+        "[a-c-b]",
+        "[z-]",
+        "[-a]",
+        "[+--]",
+        r"[z\-a]",
+        r"[\x2a-9]",
+        r"[\047-/]",
+        r"[\pL-.]",
+        r"[\t-z-_]",
+        r"[a-\x7a-0]",
+        "[Q-[:p[:]",
+        "[[:alnum:](?&=]",
+        "[[:digit:]{1001}]",
     ],
 )
 def test_go_specific_and_escaped_syntax_is_not_rejected_by_foreign_regex_engine(
@@ -96,6 +121,19 @@ def test_go_specific_and_escaped_syntax_is_not_rejected_by_foreign_regex_engine(
         partial=True,
     )
     assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.parametrize("pattern", ["a{1001}", "(?>abc)", "[z-a]"])
+def test_a_blocklist_pattern_gets_the_same_check(pattern):
+    policy = AgentccGuardrailPolicy(scope="key", applied_keys=["existing-key"])
+    serializer = AgentccGuardrailPolicySerializer(
+        policy,
+        data={
+            "checks": [{"name": "keyword-blocklist", "config": {"patterns": [pattern]}}]
+        },
+        partial=True,
+    )
+    assert not serializer.is_valid()
 
 
 @pytest.mark.parametrize(
