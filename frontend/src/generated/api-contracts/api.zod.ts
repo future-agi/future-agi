@@ -197977,6 +197977,7 @@ export const TracerTopicsMapListResponse = zod.object({
       total: zod.number(),
       total_all: zod.number(),
       days: zod.array(zod.string().min(1)),
+      starts_at: zod.string().min(1).optional(),
       window: zod.object({
         this: zod.array(zod.number()),
         last: zod.array(zod.number()),
@@ -198630,6 +198631,7 @@ export const TracerTopicsOrgOverviewListResponse = zod.object({
         to: zod.number(),
         delta: zod.number(),
         improved: zod.boolean(),
+        significant: zod.boolean().optional(),
         sparkline: zod.array(zod.number()),
         from: zod.number(),
       }),
@@ -198817,6 +198819,32 @@ export const TracerTopicsOverviewListResponse = zod.object({
     other: zod.object({
       sessions: zod.number(),
       label: zod.string().min(1),
+      share: zod.number(),
+      users: zod.number(),
+      outcomes: zod.object({
+        resolved: zod.number(),
+        partial: zod.number(),
+        escalated: zod.number(),
+        unresolved: zod.number(),
+        unclear: zod.number().optional(),
+      }),
+      feelings: zod.object({
+        satisfied: zod.number(),
+        neutral: zod.number(),
+        confused: zod.number(),
+        frustrated: zod.number(),
+      }),
+      measure: zod.object({
+        value: zod.number(),
+        previous: zod.number(),
+        delta: zod.number(),
+        q: zod.number(),
+        significant: zod.boolean(),
+      }),
+      cost: zod.object({
+        total_usd: zod.number(),
+        per_session_usd: zod.number(),
+      }),
     }),
     no_problem: zod.object({
       sessions: zod.number(),
@@ -199604,6 +199632,24 @@ export const TracerTopicsSplitCreateResponse = zod.object({
         ),
       }),
     ),
+    other: zod.object({
+      topic_id: zod.string().min(1),
+      sessions: zod.number(),
+      value: zod.number(),
+      gap: zod.number(),
+      gap_label: zod.string(),
+      quiet: zod.boolean(),
+      cells: zod.array(
+        zod.object({
+          v: zod.string().min(1),
+          sessions: zod.number(),
+          value: zod.number(),
+          worse: zod.boolean(),
+          better: zod.boolean(),
+          too_few: zod.boolean(),
+        }),
+      ),
+    }),
     quiet_count: zod.number(),
     sessions_total: zod.number(),
     floor: zod.number(),
@@ -209021,6 +209067,32 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
     other: zod.object({
       sessions: zod.number(),
       label: zod.string().min(1),
+      share: zod.number(),
+      users: zod.number(),
+      outcomes: zod.object({
+        resolved: zod.number(),
+        partial: zod.number(),
+        escalated: zod.number(),
+        unresolved: zod.number(),
+        unclear: zod.number().optional(),
+      }),
+      feelings: zod.object({
+        satisfied: zod.number(),
+        neutral: zod.number(),
+        confused: zod.number(),
+        frustrated: zod.number(),
+      }),
+      measure: zod.object({
+        value: zod.number(),
+        previous: zod.number(),
+        delta: zod.number(),
+        q: zod.number(),
+        significant: zod.boolean(),
+      }),
+      cost: zod.object({
+        total_usd: zod.number(),
+        per_session_usd: zod.number(),
+      }),
     }),
     no_problem: zod.object({
       sessions: zod.number(),
