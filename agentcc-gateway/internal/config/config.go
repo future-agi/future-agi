@@ -1036,20 +1036,25 @@ type ServerConfig struct {
 	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
-	// MaxInFlight caps concurrent data-plane requests; past it the gateway
-	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
+	// MaxInFlight caps concurrent data-plane requests. Past MaxInFlightCeiling
+	// the gateway answers 503 with Retry-After: 1 before any auth or quota
+	// Redis work; the ceiling is MaxInFlight itself when an operator set it.
 	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
 	// AGENTCC_MAX_IN_FLIGHT overrides it.
 	MaxInFlight int `yaml:"max_in_flight" json:"max_in_flight"`
+	// maxInFlightSet: the file or the environment gave MaxInFlight, also when
+	// it gave the default's number.
+	maxInFlightSet bool
 	// MaxInFlightPerOrg is the number of slots a single authenticated
 	// organization (or orgless key) keeps when the gateway is full, so one
-	// tenant's slow or retrying provider cannot shut the others out: at
-	// MaxInFlight, organizations below it still get slots, up to
-	// MaxInFlightCeiling. When 0 (the default), it derives from MaxInFlight via
-	// DefaultMaxInFlightPerOrg and limits nobody below MaxInFlight, so an
-	// organization alone may use every slot. A positive value is also a cap
-	// that holds at any time, except for the deployment's own internal keys. A
-	// negative value turns it and the extra slots off.
+	// tenant's slow or retrying provider cannot shut the others out: at the
+	// default MaxInFlight, organizations below it still get slots, up to
+	// MaxInFlightCeiling. When 0 (the default), it derives from the default
+	// MaxInFlight via DefaultMaxInFlightPerOrg and limits nobody below
+	// MaxInFlight, so an organization alone may use every slot; with a
+	// MaxInFlight an operator set, there is no share. A positive value is also
+	// a cap that holds at any time, except for an internal key without an
+	// organization. A negative value turns it and the extra slots off.
 	// AGENTCC_MAX_IN_FLIGHT_PER_ORG overrides it.
 	MaxInFlightPerOrg     int           `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
@@ -2006,10 +2011,11 @@ func DefaultMaxInFlightPerOrg(globalLimit int) int {
 }
 
 // MaxInFlightCeiling is the number of requests past which every caller is
-// refused: MaxInFlight and half as much again, which only organizations below
-// their share may use. Without a per-org share it is MaxInFlight.
+// refused: the default MaxInFlight and half as much again, which only
+// organizations below their share may use. A MaxInFlight an operator set is
+// never exceeded, and without a per-org share it is MaxInFlight too.
 func (s ServerConfig) MaxInFlightCeiling() int {
-	if s.MaxInFlight <= 0 || s.EffectiveMaxInFlightPerOrg() <= 0 {
+	if s.maxInFlightSet || s.MaxInFlight <= 0 || s.EffectiveMaxInFlightPerOrg() <= 0 {
 		return s.MaxInFlight
 	}
 	return s.MaxInFlight + s.MaxInFlight/2
@@ -2017,8 +2023,9 @@ func (s ServerConfig) MaxInFlightCeiling() int {
 
 // EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
 // request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
-// when MaxInFlight > 0), 0 when disabled by a negative value, or the default
-// fraction of MaxInFlight when unset (0).
+// when MaxInFlight > 0), 0 when disabled by a negative value, or, when unset
+// (0), the default fraction of the default MaxInFlight and 0 for a MaxInFlight
+// an operator set.
 func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
 	if s.MaxInFlightPerOrg < 0 {
 		return 0
@@ -2028,6 +2035,9 @@ func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
 			return s.MaxInFlight
 		}
 		return s.MaxInFlightPerOrg
+	}
+	if s.maxInFlightSet {
+		return 0
 	}
 	return DefaultMaxInFlightPerOrg(s.MaxInFlight)
 }
@@ -2312,8 +2322,12 @@ func loadFromFile(cfg *Config, path string) error {
 			return err
 		}
 	}
-	// A pointer distinguishes an explicit false from an omitted setting.
+	// A pointer distinguishes an explicit false, or the default's own number,
+	// from an omitted setting.
 	var presence struct {
+		Server struct {
+			MaxInFlight *int `yaml:"max_in_flight"`
+		} `yaml:"server"`
 		MCP struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"mcp"`
@@ -2322,6 +2336,7 @@ func loadFromFile(cfg *Config, path string) error {
 		return err
 	}
 	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
+	cfg.Server.maxInFlightSet = presence.Server.MaxInFlight != nil
 	return nil
 }
 
@@ -2530,19 +2545,20 @@ func envDuration(name string, dst *time.Duration) {
 	*dst = d
 }
 
-// envInt is envDuration for a plain integer.
-func envInt(name string, dst *int) {
+// envInt is envDuration for a plain integer. It reports whether it set dst.
+func envInt(name string, dst *int) bool {
 	v := os.Getenv(name)
 	if v == "" {
-		return
+		return false
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
 		slog.Warn("ignoring environment variable: not a whole number",
 			"env", name, "value", v)
-		return
+		return false
 	}
 	*dst = n
+	return true
 }
 
 func loadFromEnv(cfg *Config) {
@@ -2575,7 +2591,9 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.PoolSize = DefaultRedisPoolSize()
 	}
 	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
-	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
+	if envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight) {
+		cfg.Server.maxInFlightSet = true
+	}
 	envInt("AGENTCC_MAX_IN_FLIGHT_PER_ORG", &cfg.Server.MaxInFlightPerOrg)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"cmp"
 	"net/http"
 	"strings"
 	"sync"
@@ -93,12 +94,15 @@ func isHealthProbePath(path string) bool {
 // alone may still use every slot. The MaxInFlight gate in front must admit more
 // than maxInFlight, or no slot is left for the others.
 //
-// With hardCap, share also holds below maxInFlight. It does not hold there for
-// requests without an identity, nor for an internal key without an
-// organization: the platform's calls for all its customers share that key.
+// An internal key without an organization can carry the platform's calls for
+// many customers, so its share is at least half of maxInFlight.
+//
+// With hardCap, share also holds below maxInFlight, but not for that key, nor
+// for requests that name no tenant (auth off, MCP sign-in): those share one
+// count, and a cap would hold for all of them together.
 //
 // It runs after KeyAuth so tenant identity comes only from the authenticated
-// key, never from caller-supplied headers. When maxInFlight <= 0, the gateway
+// key or license token, never from caller-supplied headers. When maxInFlight <= 0, the gateway
 // is never full. When share <= 0, per-org shedding is disabled.
 func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
 	if share <= 0 {
@@ -115,12 +119,16 @@ func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*htt
 				next.ServeHTTP(w, r)
 				return
 			}
-			tenantKey, capped := inFlightTenant(r)
+			tenantKey, internal := inFlightTenant(r)
+			limit, capped := share, hardCap && tenantKey != ""
+			if internal {
+				limit, capped = max(share, maxInFlight/2), false
+			}
 			mu.Lock()
 			full := maxInFlight > 0 && total >= maxInFlight
-			if counts[tenantKey] >= share && (full || hardCap && capped) {
+			if counts[tenantKey] >= limit && (full || capped) {
 				mu.Unlock()
-				models.WriteError(w, &models.APIError{
+				writeGateError(w, r, &models.APIError{
 					Status:     http.StatusServiceUnavailable,
 					Type:       models.ErrTypeServer,
 					Code:       "org_overloaded",
@@ -147,18 +155,19 @@ func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*htt
 	}
 }
 
-// inFlightTenant is the tenant a request counts for, and whether a hard cap per
-// organization applies to it.
-func inFlightTenant(r *http.Request) (key string, capped bool) {
-	id, ok := KeyIdentity(r.Context())
-	switch {
-	case !ok:
-		return "", false
-	case id.OrgID != "":
-		return "org:" + id.OrgID, true
-	case id.KeyID != "":
-		return "key:" + id.KeyID, !id.Internal
-	default:
-		return "", false
+// inFlightTenant is the tenant a request counts for, "" when nothing names one,
+// and whether that is an internal key without an organization.
+func inFlightTenant(r *http.Request) (key string, internal bool) {
+	if id, ok := KeyIdentity(r.Context()); ok {
+		switch {
+		case id.OrgID != "":
+			return "org:" + id.OrgID, false
+		case id.KeyID != "":
+			return "key:" + id.KeyID, id.Internal
+		}
 	}
+	if c := GetLicenseClaims(r.Context()); c != nil {
+		return "license:" + cmp.Or(c.CustomerID, c.LicenseID), false
+	}
+	return "", false
 }

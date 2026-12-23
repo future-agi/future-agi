@@ -157,24 +157,34 @@ func TestMaxInFlightPerOrgAppliesOnlyWhenFull(t *testing.T) {
 		hold(orgA)
 	}
 	refused(orgA)
-	// The last one has no identity, as when auth is off.
-	others := []auth.Identity{{KeyID: "k-b", OrgID: "org-b"}, {KeyID: "k-internal", Internal: true}, {}}
-	for _, id := range others {
-		for range share {
-			hold(id)
+	// An internal key without an organization keeps half of maxInFlight. The
+	// last one has no identity, as when auth is off.
+	others := []struct {
+		id    auth.Identity
+		share int
+	}{
+		{auth.Identity{KeyID: "k-b", OrgID: "org-b"}, share},
+		{auth.Identity{KeyID: "k-internal", Internal: true}, maxInFlight / 2},
+		{auth.Identity{}, share},
+	}
+	held := maxInFlight
+	for _, o := range others {
+		for range o.share {
+			hold(o.id)
 		}
-		refused(id)
+		refused(o.id)
+		held += o.share
 	}
 	close(release)
-	for range maxInFlight + share*len(others) {
+	for range held {
 		if code := <-codes; code != http.StatusOK {
 			t.Fatalf("held request = %d, want 200", code)
 		}
 	}
 }
 
-// A configured cap holds on a gateway with room, but not for the platform's own
-// key: the calls of all customers share it.
+// A configured cap holds on a gateway with room, but not for an internal key
+// without an organization, which can carry the calls of many customers.
 func TestMaxInFlightPerOrgHardCapSkipsTheInternalKey(t *testing.T) {
 	const maxInFlight, share = 8, 2
 	for _, tc := range []struct {
@@ -202,6 +212,73 @@ func TestMaxInFlightPerOrgHardCapSkipsTheInternalKey(t *testing.T) {
 			h.ServeHTTP(httptest.NewRecorder(), reqWithIdentity(http.MethodPost, "/v1/chat/completions", tc.id))
 			if served != tc.want {
 				t.Fatalf("%d parallel requests served, want %d", served, tc.want)
+			}
+		})
+	}
+}
+
+// Calls on a license token have no key identity; they count for the customer
+// the token names.
+func TestMaxInFlightPerOrgCountsLicenseTokensByCustomer(t *testing.T) {
+	licensed := func(customer, license string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		return r.WithContext(context.WithValue(r.Context(), licenseClaimsContextKey{}, &licenseClaims{CustomerID: customer, LicenseID: license}))
+	}
+	var next *http.Request
+	var nextCode int
+	var h http.Handler
+	h = MaxInFlightPerOrg(1, 8, true)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if r := next; r != nil {
+			next = nil
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, r)
+			nextCode = rr.Code
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	for _, tc := range []struct {
+		name         string
+		first, while *http.Request
+		want         int
+	}{
+		{"same customer", licensed("cust-a", "lic-1"), licensed("cust-a", "lic-2"), http.StatusServiceUnavailable},
+		{"another customer", licensed("cust-a", "lic-1"), licensed("cust-b", "lic-3"), http.StatusOK},
+		{"no customer in the token, same license", licensed("", "lic-1"), licensed("", "lic-1"), http.StatusServiceUnavailable},
+		{"no customer in the token, another license", licensed("", "lic-1"), licensed("", "lic-2"), http.StatusOK},
+	} {
+		next = tc.while
+		h.ServeHTTP(httptest.NewRecorder(), tc.first)
+		if nextCode != tc.want {
+			t.Errorf("%s: call beside one in progress = %d, want %d", tc.name, nextCode, tc.want)
+		}
+	}
+}
+
+// The refusal has the error shape of the API it answers, as the key gate's
+// refusals beside it, and the gate's observer sees it.
+func TestMaxInFlightPerOrgRefusalShape(t *testing.T) {
+	const message = "Organization has too many concurrent in-flight requests; please retry after backoff"
+	for path, want := range map[string]string{
+		"/v1/chat/completions":                    `{"error":{"message":"` + message + `","type":"server_error","param":null,"code":"org_overloaded"}}`,
+		"/v1/messages":                            `{"type":"error","error":{"type":"overloaded_error","message":"` + message + `","code":"org_overloaded"}}`,
+		"/v1beta/models/gemini-x:generateContent": `"status":"UNAVAILABLE"`,
+	} {
+		t.Run(path, func(t *testing.T) {
+			observer := &recordingGateObserver{}
+			rr := httptest.NewRecorder()
+			var h http.Handler
+			h = ObserveGateRefusals(observer)(MaxInFlightPerOrg(1, 8, true)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				h.ServeHTTP(rr, reqWithIdentity(http.MethodPost, path, auth.Identity{KeyID: "k-a", OrgID: "org-a"}))
+			})))
+			h.ServeHTTP(httptest.NewRecorder(), reqWithIdentity(http.MethodPost, path, auth.Identity{KeyID: "k-a", OrgID: "org-a"}))
+			if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), want) {
+				t.Errorf("refusal = %d %s, want 503 with %s", rr.Code, rr.Body.String(), want)
+			}
+			if got := rr.Header().Get("Retry-After"); got != "1" {
+				t.Errorf("Retry-After = %q, want 1", got)
+			}
+			if len(observer.seen) != 1 || observer.seen[0].code != "org_overloaded" {
+				t.Errorf("observer saw %+v, want one org_overloaded", observer.seen)
 			}
 		})
 	}

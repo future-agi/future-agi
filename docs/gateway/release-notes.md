@@ -34,29 +34,45 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
-### One organization can no longer fill the gateway
+### A full gateway keeps places for the other organizations
 
 An organization with a slow or failing provider could hold every place under
 `server.max_in_flight`. Every other organization then got 503
-`server_overloaded`.
+`server_overloaded`. With `max_in_flight` not set, this now holds:
 
-- Nothing changes below `max_in_flight`: one organization may use every place.
+- Below `max_in_flight` nothing changes: one organization may use every place.
 - At `max_in_flight`, an organization that already holds its share gets 503
   `org_overloaded` with `Retry-After: 1`. An organization below its share is
-  still served, up to 50% above `max_in_flight`. At the default of 512 places
-  the share is 128, and at most 768 calls run at once.
-- `server.max_in_flight_per_org` (`AGENTCC_MAX_IN_FLIGHT_PER_ORG`) sets the
-  share. Not set, it is a quarter of `max_in_flight`. A positive number is also
-  a cap that holds at any time. A negative number turns off the share and the
-  extra 50%.
-- A key without an organization counts as its own organization. The cap does not
-  hold for an `internal` key without an organization, such as the one from
-  `AGENTCC_INTERNAL_API_KEY`.
+  still served, up to 50% above `max_in_flight`.
+- The share is a quarter of `max_in_flight`. An `internal` key without an
+  organization, such as the one from `AGENTCC_INTERNAL_API_KEY`, keeps half. At
+  the default of 512 places an organization keeps 128 and the internal key 256,
+  and at most 768 calls run at once.
+
+A `max_in_flight` that you set, in the file or with `AGENTCC_MAX_IN_FLIGHT`, is
+never exceeded, and nothing changes until you also set the new
+`server.max_in_flight_per_org` (`AGENTCC_MAX_IN_FLIGHT_PER_ORG`):
+
+- A positive number is the share, and also a cap on each organization that holds
+  at any time.
+- A key without an organization counts as its own organization, and a license
+  token as its customer. The cap does not hold for an `internal` key without an
+  organization, nor for calls that name no organization to this check: those with
+  key auth off, and MCP sign-in. All of those share one count.
+- A negative number turns off the share and the extra 50%.
 
 **Who notices:** a client of an organization that holds its share while the
 gateway is full: the code is `org_overloaded`, not `server_overloaded`.
-**What to do:** wait for `Retry-After` and retry, as before. An operator who
-sizes memory for `max_in_flight` calls must allow for 50% more.
+**What to do:** wait for `Retry-After` and retry, as before. An operator who did
+not set `max_in_flight` must allow memory for 50% more calls, or set it. The Helm
+chart sets `max_in_flight: 1024`, so its gateway keeps no places for the other
+organizations until you set `max_in_flight_per_org` too, for example to 256.
+
+Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
+`TestInFlightLimitsFromTheEnvironment`,
+`TestMaxInFlightSetByAnOperatorIsTheCeiling`,
+`TestMaxInFlightPerOrgAppliesOnlyWhenFull`,
+`TestMaxInFlightPerOrgRefusalShape`.
 
 ### Batches and the tool catalogue: answers that match what happened
 

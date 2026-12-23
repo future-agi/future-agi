@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 )
 
@@ -78,7 +79,6 @@ func TestMaxInFlightPerOrgDefaultsAndOverrides(t *testing.T) {
 	}
 
 	t.Setenv("AGENTCC_ADMIN_TOKEN", strongToken)
-	t.Setenv("AGENTCC_MAX_IN_FLIGHT", "400")
 	t.Setenv("AGENTCC_MAX_IN_FLIGHT_PER_ORG", "64")
 	cfg, err := Load("")
 	if err != nil {
@@ -86,5 +86,46 @@ func TestMaxInFlightPerOrgDefaultsAndOverrides(t *testing.T) {
 	}
 	if cfg.Server.EffectiveMaxInFlightPerOrg() != 64 {
 		t.Fatalf("EffectiveMaxInFlightPerOrg() = %d, want 64 from AGENTCC_MAX_IN_FLIGHT_PER_ORG", cfg.Server.EffectiveMaxInFlightPerOrg())
+	}
+}
+
+// A limit an operator set is never exceeded, and brings no share by itself,
+// also when it is the default's own number.
+func TestMaxInFlightSetByAnOperatorIsTheCeiling(t *testing.T) {
+	t.Setenv("AGENTCC_ADMIN_TOKEN", strongToken)
+	def := DefaultMaxInFlight()
+	same := strconv.Itoa(def)
+	for _, tc := range []struct {
+		name, file, env, perOrg string
+		ceiling, share          int
+	}{
+		{"not set", "server:\n  port: 8080\n", "", "", def + def/2, def / 4},
+		{"empty in the file", "server:\n  max_in_flight:\n", "", "", def + def/2, def / 4},
+		{"not a number in the environment", "", "many", "", def + def/2, def / 4},
+		{"not set, share set", "", "", "64", def + def/2, 64},
+		{"file", "server:\n  max_in_flight: 1024\n", "", "", 1024, 0},
+		{"environment", "", "1024", "", 1024, 0},
+		{"file, the default's number", "server:\n  max_in_flight: " + same + "\n", "", "", def, 0},
+		{"environment, the default's number", "", same, "", def, 0},
+		{"file, share set", "server:\n  max_in_flight: 1024\n", "", "64", 1024, 64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTCC_MAX_IN_FLIGHT", tc.env)
+			t.Setenv("AGENTCC_MAX_IN_FLIGHT_PER_ORG", tc.perOrg)
+			path := filepath.Join(t.TempDir(), "agentcc.yaml")
+			if err := os.WriteFile(path, []byte(tc.file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load error: %v", err)
+			}
+			if got := cfg.Server.MaxInFlightCeiling(); got != tc.ceiling {
+				t.Errorf("MaxInFlightCeiling() = %d, want %d", got, tc.ceiling)
+			}
+			if got := cfg.Server.EffectiveMaxInFlightPerOrg(); got != tc.share {
+				t.Errorf("EffectiveMaxInFlightPerOrg() = %d, want %d", got, tc.share)
+			}
+		})
 	}
 }

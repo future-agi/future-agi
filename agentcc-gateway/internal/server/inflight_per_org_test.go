@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			entered := make(chan struct{}, 64)
+			var badCalls atomic.Int64
 			releaseSlow := make(chan struct{})
 			var releaseOnce sync.Once
 			closeRelease := func() { releaseOnce.Do(func() { close(releaseSlow) }) }
@@ -42,13 +44,15 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 					return
 				}
 				_, _ = io.Copy(io.Discard, r.Body)
-				entered <- struct{}{}
-				if tc.mode == "retry" {
+				// Org-a's requests start one at a time, so each one's first
+				// attempt fails and its retry holds the slot.
+				if tc.mode == "retry" && badCalls.Add(1)%2 == 1 {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusServiceUnavailable)
 					fmt.Fprint(w, `{"error":{"message":"upstream down","type":"server_error"}}`)
 					return
 				}
+				entered <- struct{}{}
 				select {
 				case <-releaseSlow:
 				case <-r.Context().Done():
@@ -77,9 +81,9 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 			if tc.mode == "retry" {
 				cfg.Routing.Retry = config.RetryConfig{
 					Enabled:       true,
-					MaxRetries:    2,
-					InitialDelay:  3 * time.Second,
-					MaxDelay:      3 * time.Second,
+					MaxRetries:    1,
+					InitialDelay:  time.Millisecond,
+					MaxDelay:      time.Millisecond,
 					Multiplier:    1,
 					OnStatusCodes: []int{http.StatusServiceUnavailable},
 				}
@@ -108,9 +112,9 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 				tenants.Set("org-a", &tenant.OrgConfig{Routing: &tenant.RoutingConfig{
 					Retry: &tenant.RetryConfig{
 						Enabled:       true,
-						MaxRetries:    2,
-						InitialDelay:  "3s",
-						MaxDelay:      "3s",
+						MaxRetries:    1,
+						InitialDelay:  "1ms",
+						MaxDelay:      "1ms",
 						Multiplier:    1,
 						OnStatusCodes: []int{http.StatusServiceUnavailable},
 					},
@@ -123,8 +127,8 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 			srv.ready.Store(true)
 			handler := srv.httpServer.Handler
 
-			// Org-a, alone, fills every one of the global slots in retry backoff
-			// or slow upstream.
+			// Org-a, alone, fills every one of the global slots with retries or a
+			// slow upstream.
 			orgACtx, cancelOrgA := context.WithCancel(context.Background())
 			orgARecs := make(chan *httptest.ResponseRecorder, cfg.Server.MaxInFlight)
 			var orgA sync.WaitGroup
@@ -179,70 +183,102 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 	}
 }
 
-// The backend sends managed AI, evals and Falcon calls of every customer on one
-// internal key, so a cap per organization must not hold for it.
-func TestInternalKeyIsNotHeldToTheCapPerOrganization(t *testing.T) {
-	const internalKey, calls = "itest-internal-0123456789abcdef0123456789abcdef", 6
-	entered := make(chan struct{}, calls)
-	release := make(chan struct{})
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			fmt.Fprint(w, `{"object":"list","data":[]}`)
-			return
-		}
-		_, _ = io.Copy(io.Discard, r.Body)
-		entered <- struct{}{}
-		<-release
-		writeProbeResponse(w, false, "ok")
-	}))
-	t.Cleanup(provider.Close)
+// The settings, from the environment to the answer: a cap per organization holds
+// on a gateway with room, but not for the internal key, on which the backend
+// sends managed AI, evals and Falcon calls of many customers. A limit an
+// operator set is not exceeded, and one organization may reach it.
+func TestInFlightLimitsFromTheEnvironment(t *testing.T) {
+	const internalKey, orgKey = "itest-internal-0123456789abcdef0123456789abcdef", "sk-org-a-0123456789"
+	for _, tc := range []struct {
+		name, key, limit, perOrg string
+		served                   int
+		refusal                  string // code of the call after those, "" to send none
+	}{
+		{"internal key under a cap per organization", internalKey, "8", "1", 6, ""},
+		{"organization under a cap per organization", orgKey, "8", "1", 1, "org_overloaded"},
+		{"organization alone under the operator's limit", orgKey, "4", "", 4, "server_overloaded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entered := make(chan struct{}, 8)
+			release := make(chan struct{})
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					fmt.Fprint(w, `{"object":"list","data":[]}`)
+					return
+				}
+				_, _ = io.Copy(io.Discard, r.Body)
+				entered <- struct{}{}
+				<-release
+				writeProbeResponse(w, false, "ok")
+			}))
+			t.Cleanup(provider.Close)
 
-	t.Setenv(config.EnvInternalAPIKey, internalKey)
-	t.Setenv("AGENTCC_ADMIN_TOKEN", "itest-admin-0123456789abcdef0123456789abcdef")
-	cfg, err := config.Load("")
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	cfg.Server.MaxInFlight, cfg.Server.MaxInFlightPerOrg = 8, 1
-	cfg.Providers = map[string]config.ProviderConfig{
-		"managed": {BaseURL: provider.URL, APIKey: "operator-managed", APIFormat: "openai", Models: []string{"managed-model"}},
-	}
-	registry, err := providers.NewRegistry(cfg)
-	if err != nil {
-		t.Fatalf("NewRegistry: %v", err)
-	}
-	t.Cleanup(func() { registry.Close() })
-	ks := auth.NewKeyStore(cfg.Auth)
-	srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(ks, true)), ks, nil, nil, metrics.NewRegistry(), testModelDBPtr(), tenant.NewStore(), nil)
-	releaseTestServer(t, srv)
-	srv.ready.Store(true)
+			t.Setenv(config.EnvInternalAPIKey, internalKey)
+			t.Setenv("AGENTCC_ADMIN_TOKEN", "itest-admin-0123456789abcdef0123456789abcdef")
+			t.Setenv("AGENTCC_MAX_IN_FLIGHT", tc.limit)
+			t.Setenv("AGENTCC_MAX_IN_FLIGHT_PER_ORG", tc.perOrg)
+			cfg, err := config.Load("")
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			cfg.Auth.Keys = append(cfg.Auth.Keys, config.AuthKeyConfig{
+				Name: "org-a", Key: orgKey, Owner: "org-a", KeyType: "internal",
+				Metadata: map[string]string{"org_id": "org-a", "access_groups": "internal"},
+			})
+			cfg.Providers = map[string]config.ProviderConfig{
+				"managed": {BaseURL: provider.URL, APIKey: "operator-managed", APIFormat: "openai", Models: []string{"managed-model"}},
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("NewRegistry: %v", err)
+			}
+			t.Cleanup(func() { registry.Close() })
+			ks := auth.NewKeyStore(cfg.Auth)
+			srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(ks, true)), ks, nil, nil, metrics.NewRegistry(), testModelDBPtr(), tenant.NewStore(), nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
+			call := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"managed-model","messages":[{"role":"user","content":"hi"}]}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+tc.key)
+				rr := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(rr, req)
+				return rr
+			}
 
-	answers := make(chan *httptest.ResponseRecorder, calls)
-	var held sync.WaitGroup
-	var releaseOnce sync.Once
-	finish := func() { releaseOnce.Do(func() { close(release) }); held.Wait() }
-	t.Cleanup(finish)
-	for i := range calls {
-		held.Go(func() {
-			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"managed-model","messages":[{"role":"user","content":"hi"}]}`))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Authorization", "Bearer "+internalKey)
-			rr := httptest.NewRecorder()
-			srv.httpServer.Handler.ServeHTTP(rr, req)
-			answers <- rr
+			answers := make(chan *httptest.ResponseRecorder, tc.served)
+			var held sync.WaitGroup
+			var releaseOnce sync.Once
+			finish := func() { releaseOnce.Do(func() { close(release) }); held.Wait() }
+			t.Cleanup(finish)
+			for i := range tc.served {
+				held.Go(func() { answers <- call() })
+				select {
+				case <-entered:
+				case rr := <-answers:
+					t.Fatalf("call %d = %d %s, want it served", i, rr.Code, rr.Body.String())
+				case <-time.After(5 * time.Second):
+					t.Fatalf("call %d never reached the provider", i)
+				}
+			}
+			if tc.refusal != "" {
+				refused := make(chan *httptest.ResponseRecorder, 1)
+				held.Go(func() { refused <- call() })
+				select {
+				case rr := <-refused:
+					if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), tc.refusal) {
+						t.Errorf("call past the limit = %d %s, want 503 %s", rr.Code, rr.Body.String(), tc.refusal)
+					}
+				case <-entered:
+					t.Errorf("call past the limit reached the provider, want 503 %s", tc.refusal)
+				}
+			}
+			finish()
+			for range tc.served {
+				if rr := <-answers; rr.Code != http.StatusOK {
+					t.Errorf("held call = %d %s, want 200", rr.Code, rr.Body.String())
+				}
+			}
 		})
-		select {
-		case <-entered:
-		case rr := <-answers:
-			t.Fatalf("call %d on the internal key = %d %s, want it served", i, rr.Code, rr.Body.String())
-		case <-time.After(5 * time.Second):
-			t.Fatalf("call %d never reached the provider", i)
-		}
-	}
-	finish()
-	for range calls {
-		if rr := <-answers; rr.Code != http.StatusOK {
-			t.Fatalf("held call = %d %s, want 200", rr.Code, rr.Body.String())
-		}
 	}
 }
