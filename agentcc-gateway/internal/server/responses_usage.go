@@ -59,6 +59,14 @@ func responsesUsage(response []byte) (model string, usage *models.Usage) {
 	if raw := bytes.TrimSpace(counts.InputTokensDetails); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 		cp := append(json.RawMessage(nil), raw...)
 		u.PromptTokensDetails = &cp
+		var writes struct {
+			ByLifetime struct {
+				HalfDay int `json:"ttl_12h_tokens"`
+			} `json:"cache_write_tokens_details"`
+		}
+		if json.Unmarshal(raw, &writes) == nil {
+			u.HalfDayWriteTokens = writes.ByLifetime.HalfDay
+		}
 	}
 	if raw := bytes.TrimSpace(counts.OutputTokensDetails); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 		cp := append(json.RawMessage(nil), raw...)
