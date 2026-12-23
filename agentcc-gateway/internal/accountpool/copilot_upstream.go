@@ -384,11 +384,12 @@ func (p *CopilotUpstreamProvider) doChatRequest(ctx context.Context, req *models
 			httpReq.Header.Set("User-Agent", copilotUserAgent)
 		}
 
-		send := p.httpClient.Do
+		var resp *http.Response
 		if stream {
-			send = func(req *http.Request) (*http.Response, error) { return common.DoStream(p.httpClient, req) }
+			resp, err = common.DoStream(p.httpClient, httpReq)
+		} else {
+			resp, err = p.httpClient.Do(httpReq)
 		}
-		resp, err := send(httpReq)
 		if err != nil {
 			return nil, &models.APIError{
 				Status:  http.StatusBadGateway,

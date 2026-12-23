@@ -17,7 +17,9 @@ import (
 // headers are set and before handing the request to the HTTP client, retrying
 // once on a fresh connection after a pre-response transport error (e.g. HTTP/2 GOAWAY).
 func (p *Provider) do(req *http.Request) (*http.Response, error) {
-	return p.send(req, p.httpClient.Do)
+	return p.send(req, func(req *http.Request) (*http.Response, error) {
+		return p.httpClient.Do(req)
+	})
 }
 
 // doStream is do for an answer that is streamed (common.DoStream).
