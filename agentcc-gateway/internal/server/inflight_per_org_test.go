@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -33,6 +34,8 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 			entered := make(chan struct{})
 			var enterOnce sync.Once
 			releaseSlow := make(chan struct{})
+			var releaseOnce sync.Once
+			closeRelease := func() { releaseOnce.Do(func() { close(releaseSlow) }) }
 
 			badProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
@@ -69,8 +72,8 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 			// Global gate of 4 -> default per-org cap is 1 (4/4).
 			cfg.Server.MaxInFlight = 4
 			cfg.Providers = map[string]config.ProviderConfig{
-				"bad":  {BaseURL: badProvider.URL, APIFormat: "openai", Models: []string{"bad-model"}},
-				"good": {BaseURL: goodProvider.URL, APIFormat: "openai", Models: []string{"good-model"}},
+				"bad":  {BaseURL: badProvider.URL, APIKey: "operator-bad", APIFormat: "openai", Models: []string{"bad-model"}},
+				"good": {BaseURL: goodProvider.URL, APIKey: "operator-good", APIFormat: "openai", Models: []string{"good-model"}},
 			}
 			if tc.mode == "retry" {
 				cfg.Routing.Retry = config.RetryConfig{
@@ -90,37 +93,80 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 			if err != nil {
 				t.Fatalf("NewRegistry: %v", err)
 			}
+			t.Cleanup(func() { registry.Close() })
+
 			ks := auth.NewKeyStore(cfg.Auth)
 			_, keyA := ks.Create("org-a-key", "org-a", nil, nil, map[string]string{"org_id": "org-a"})
 			_, keyB := ks.Create("org-b-key", "org-b", nil, nil, map[string]string{"org_id": "org-b"})
 
-			srv := New(cfg, "", registry, pipeline.NewEngine(), ks, nil, nil, metrics.NewRegistry(), testModelDBPtr(), tenant.NewStore(), nil)
-			releaseTestServer(t, srv, nil)
+			tenants := tenant.NewStore()
+			orgACfg := &tenant.OrgConfig{
+				Providers: map[string]*tenant.ProviderConfig{
+					"bad": {
+						Enabled:   true,
+						BaseURL:   badProvider.URL,
+						APIFormat: "openai",
+						APIKey:    "org-a-bad-key",
+						Models:    []string{"bad-model"},
+					},
+				},
+			}
+			if tc.mode == "retry" {
+				orgACfg.Routing = &tenant.RoutingConfig{
+					Retry: &tenant.RetryConfig{
+						Enabled:       true,
+						MaxRetries:    2,
+						InitialDelay:  "3s",
+						MaxDelay:      "3s",
+						Multiplier:    1,
+						OnStatusCodes: []int{http.StatusServiceUnavailable},
+					},
+				}
+			}
+			tenants.Set("org-a", orgACfg)
+			tenants.Set("org-b", &tenant.OrgConfig{
+				Providers: map[string]*tenant.ProviderConfig{
+					"good": {
+						Enabled:   true,
+						BaseURL:   goodProvider.URL,
+						APIFormat: "openai",
+						APIKey:    "org-b-good-key",
+						Models:    []string{"good-model"},
+					},
+				},
+			})
+
+			engine := pipeline.NewEngine(authplugin.New(ks, true))
+			srv := New(cfg, "", registry, engine, ks, nil, nil, metrics.NewRegistry(), testModelDBPtr(), tenants, nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
 			handler := srv.httpServer.Handler
 
 			// Hold org-a's single per-org slot in retry backoff or slow upstream.
 			orgACtx, cancelOrgA := context.WithCancel(context.Background())
 			orgADone := make(chan struct{})
+			orgARec := httptest.NewRecorder()
 			go func() {
 				defer close(orgADone)
 				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"bad-model","messages":[{"role":"user","content":"hi"}]}`)).WithContext(orgACtx)
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Authorization", "Bearer "+keyA)
-				handler.ServeHTTP(httptest.NewRecorder(), req)
+				handler.ServeHTTP(orgARec, req)
 			}()
+
+			t.Cleanup(func() {
+				cancelOrgA()
+				closeRelease()
+				<-orgADone
+			})
 
 			select {
 			case <-entered:
+			case <-orgADone:
+				t.Fatalf("org-a request finished before reaching bad provider: %d %s", orgARec.Code, orgARec.Body.String())
 			case <-time.After(5 * time.Second):
-				cancelOrgA()
-				close(releaseSlow)
 				t.Fatal("org-a request never reached bad provider")
 			}
-			t.Cleanup(func() {
-				cancelOrgA()
-				close(releaseSlow)
-				<-orgADone
-			})
 
 			// Additional concurrent requests from org-a are immediately shed by the
 			// per-org cap rather than filling the remaining global slots.
