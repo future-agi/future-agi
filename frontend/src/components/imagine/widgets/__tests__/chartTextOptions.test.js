@@ -27,6 +27,15 @@ describe("chartTextOptions", () => {
     expect(escapedTooltip.y.title.formatter("")).toBe("");
   });
 
+  it("names the category in line and area tooltips, not its position", () => {
+    const at = (categoryLabels) => ({
+      dataPointIndex: 1,
+      w: { globals: { categoryLabels } },
+    });
+    expect(escapedTooltip.x.formatter(2, at(["a", "<b>"]))).toBe("&lt;b&gt;");
+    expect(escapedTooltip.x.formatter("c", at([]))).toBe("c");
+  });
+
   it("coerces non-axis pie and donut series entries to finite numbers", () => {
     expect(numericSeries([1, "2", HTML_TEXT, null, Infinity])).toEqual([
       1, 2, 0, 0, 0,

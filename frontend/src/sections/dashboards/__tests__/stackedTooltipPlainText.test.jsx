@@ -152,7 +152,7 @@ describe("Stacked widget chart tooltips render breakdown labels as plain text", 
       const options = h.apex.mock.calls.at(-1)?.[0]?.options;
       const titleFormatter = options?.tooltip?.y?.title?.formatter;
       expect(typeof titleFormatter).toBe("function");
-      expect(titleFormatter(RAW_LABEL)).toBe(ESCAPED_LABEL);
+      expect(titleFormatter(RAW_LABEL)).toBe(`${ESCAPED_LABEL}: `);
       expect(titleFormatter(null)).toBe("");
     },
   );
@@ -207,7 +207,7 @@ describe("Stacked widget chart tooltips render breakdown labels as plain text", 
     const options = h.apex.mock.calls.at(-1)?.[0]?.options;
     const titleFormatter = options?.tooltip?.y?.title?.formatter;
     expect(typeof titleFormatter).toBe("function");
-    expect(titleFormatter(RAW_LABEL)).toBe(ESCAPED_LABEL);
+    expect(titleFormatter(RAW_LABEL)).toBe(`${ESCAPED_LABEL}: `);
     expect(titleFormatter(undefined)).toBe("");
   });
 });

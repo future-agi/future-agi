@@ -7,8 +7,13 @@ export const chartText = (v) =>
 
 export const escapedLegendFormatter = (name) => chartText(name);
 
+// Line and area charts pass the 1-based position of the point, not its
+// category; ApexCharts keeps the category names in globals.categoryLabels.
+const tooltipHeading = (value, { dataPointIndex, w } = {}) =>
+  chartText(w?.globals?.categoryLabels?.[dataPointIndex] ?? value);
+
 export const escapedTooltip = {
-  x: { formatter: chartText },
+  x: { formatter: tooltipHeading },
   y: {
     formatter: chartText,
     title: { formatter: (name) => (name ? `${chartText(name)}: ` : "") },
