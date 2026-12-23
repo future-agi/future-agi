@@ -625,7 +625,7 @@ class TestTraceAnnotationAPI:
         trace_label = AnnotationsLabels.objects.create(
             name=f"Trace Score {uuid.uuid4().hex[:8]}",
             type=AnnotationTypeChoices.NUMERIC.value,
-            settings={"min": 0, "max": 10, "step_size": 1},
+            settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
             organization=organization,
             workspace=workspace,
             project=project,
@@ -633,7 +633,7 @@ class TestTraceAnnotationAPI:
         span_label = AnnotationsLabels.objects.create(
             name=f"Span Score {uuid.uuid4().hex[:8]}",
             type=AnnotationTypeChoices.NUMERIC.value,
-            settings={"min": 0, "max": 10, "step_size": 1},
+            settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
             organization=organization,
             workspace=workspace,
             project=project,
@@ -718,7 +718,7 @@ class TestTraceAnnotationAPI:
         score_label = AnnotationsLabels.objects.create(
             name=f"Root Only {uuid.uuid4().hex[:8]}",
             type=AnnotationTypeChoices.NUMERIC.value,
-            settings={"min": 0, "max": 10, "step_size": 1},
+            settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
             organization=organization,
             workspace=workspace,
             project=project,
@@ -726,7 +726,7 @@ class TestTraceAnnotationAPI:
         legacy_label = AnnotationsLabels.objects.create(
             name=f"Legacy Root {uuid.uuid4().hex[:8]}",
             type=AnnotationTypeChoices.NUMERIC.value,
-            settings={"min": 0, "max": 10, "step_size": 1},
+            settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
             organization=organization,
             workspace=workspace,
             project=project,
