@@ -45,6 +45,7 @@ from agentcc.serializers.org_config import (
     MissingGuardrailCredentials,
     OrgConfigListQuerySerializer,
     OrgConfigListResponseSerializer,
+    OrgConfigVersionSerializer,
     futureagi_checks,
     ip_acl_error,
     mcp_server_id_error,
@@ -79,6 +80,7 @@ from agentcc.services.guardrail_sync import (
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
+from agentcc.services.org_config_history import record_activation, with_history
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     credentials_changed,
@@ -252,12 +254,13 @@ class AgentccOrgConfigViewSet(
         try:
             query = request.validated_query_data
             limit = query.get("limit")
-            versions = self.get_queryset().select_related("organization")
+            versions = self.get_queryset().select_related("organization", "created_by")
             if "before_version" in query:
                 versions = versions.filter(version__lt=query["before_version"])
             # One more than the page, to know whether older versions remain.
             rows = list(versions[: limit + 1] if limit else versions)
-            serializer = AgentccOrgConfigSerializer(rows[:limit], many=True)
+            page = with_history(rows[:limit])
+            serializer = OrgConfigVersionSerializer(page, many=True)
             response = self._gm.success_response(serializer.data)
             if limit and len(rows) > limit:
                 response.data["next_before_version"] = rows[limit - 1].version
@@ -751,6 +754,8 @@ class AgentccOrgConfigViewSet(
                 # Activate the selected version
                 instance.is_active = True
                 instance.save(update_fields=["is_active", "updated_at"])
+
+            record_activation(org, request.user, before=active, after=instance)
 
             # Push to gateway
             synced = self._push_config_to_gateway(org.id, instance)

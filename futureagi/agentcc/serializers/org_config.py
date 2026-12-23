@@ -1104,6 +1104,41 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         ]
 
 
+class OrgConfigActivationSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True,
+        help_text="The person's name, or email without one. Null when the "
+        "account no longer exists.",
+    )
+    from_version = serializers.IntegerField(
+        allow_null=True, help_text="The version that was in use before."
+    )
+
+
+class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
+    """A version as the history lists it (org_config_history.with_history)."""
+
+    created_by_name = serializers.CharField(
+        read_only=True,
+        allow_null=True,
+        help_text="Who saved the version: the person's name, or email without one.",
+    )
+    last_activation = OrgConfigActivationSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time the version was put back into use, null when it "
+        "never was.",
+    )
+
+    class Meta(AgentccOrgConfigSerializer.Meta):
+        fields = [
+            *AgentccOrgConfigSerializer.Meta.fields,
+            "created_by_name",
+            "last_activation",
+        ]
+
+
 ORG_CONFIG_LIST_MAX_PAGE_SIZE = 100
 
 
@@ -1132,7 +1167,7 @@ class OrgConfigListQuerySerializer(serializers.Serializer):
 
 class OrgConfigListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = AgentccOrgConfigSerializer(many=True)
+    result = OrgConfigVersionSerializer(many=True)
     next_before_version = serializers.IntegerField(
         required=False,
         help_text="The before_version of the next page. Sent only with limit, "

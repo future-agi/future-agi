@@ -337,6 +337,32 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
                       {cfg.change_description}
                     </Typography>
                   )}
+                  {cfg.created_by_name && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ mt: 0.25 }}
+                    >
+                      Saved by {cfg.created_by_name}
+                    </Typography>
+                  )}
+                  {/* Going back to a version saves no new one. */}
+                  {cfg.last_activation && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ mt: 0.25 }}
+                    >
+                      Put back into use{" "}
+                      <EventTime value={cfg.last_activation.at} fallback="" />
+                      {cfg.last_activation.by
+                        ? ` by ${cfg.last_activation.by}`
+                        : ""}
+                      {cfg.last_activation.from_version
+                        ? `, after v${cfg.last_activation.from_version}`
+                        : ""}
+                    </Typography>
+                  )}
                   <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
                     <Button
                       size="small"

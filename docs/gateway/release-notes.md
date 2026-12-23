@@ -193,6 +193,24 @@ faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
 
+### The config history names the people
+
+- **Config history** shows who saved each version. A version that was put back
+  into use also shows when, by whom, and which version was in use before.
+- **Last updated** on the settings page is the time of that change too. It kept
+  the day on which the version was first saved.
+- `GET /agentcc/org-configs/` returns `created_by_name` and `last_activation`
+  (`at`, `by`, `from_version`) with each version. The name is the person's email
+  when the account has no name, and null when the account no longer exists.
+- The same fact is kept in the audit log as `gateway_settings.activated`.
+
+Proof: `TestOrgConfigHistory`, `ConfigHistoryDrawer.test.jsx`,
+`OrgConfigSection.test.jsx`.
+
+**Who notices:** everyone who opens the history. A version that was put back
+into use before this release shows only who saved it: that was not kept. **What
+to do:** nothing.
+
 ### A config rollback reaches the gateway
 
 - The gateway keeps the org config that was saved or activated last. It kept

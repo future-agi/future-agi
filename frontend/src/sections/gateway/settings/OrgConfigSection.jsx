@@ -368,11 +368,13 @@ export default function OrgConfigSection() {
                 {`Version ${activeConfig.version || 1}`}
               </Typography>
             </Stack>
-            {activeConfig.created_at && (
+            {/* updated_at also moves when an older version is put back into
+                use, which saves no new version. */}
+            {(activeConfig.updated_at || activeConfig.created_at) && (
               <Typography typography="s2" color="text.secondary">
                 Last updated:{" "}
                 <EventTime
-                  value={activeConfig.created_at}
+                  value={activeConfig.updated_at || activeConfig.created_at}
                   fallback="No update time recorded"
                 />
               </Typography>

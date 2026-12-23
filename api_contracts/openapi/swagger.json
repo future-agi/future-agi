@@ -197538,6 +197538,169 @@
                 }
             }
         },
+        "OrgConfigActivation": {
+            "description": "The last time the version was put back into use, null when it never was.",
+            "required": [
+                "at",
+                "by",
+                "from_version"
+            ],
+            "type": "object",
+            "properties": {
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "title": "By",
+                    "description": "The person's name, or email without one. Null when the account no longer exists.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "from_version": {
+                    "title": "From version",
+                    "description": "The version that was in use before.",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "OrgConfigVersion": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "guardrails": {
+                    "title": "Guardrails",
+                    "type": "object"
+                },
+                "routing": {
+                    "title": "Routing",
+                    "type": "object"
+                },
+                "cache": {
+                    "title": "Cache",
+                    "type": "object"
+                },
+                "rate_limiting": {
+                    "title": "Rate limiting",
+                    "type": "object"
+                },
+                "budgets": {
+                    "title": "Budgets",
+                    "type": "object"
+                },
+                "cost_tracking": {
+                    "title": "Cost tracking",
+                    "type": "object"
+                },
+                "ip_acl": {
+                    "title": "Ip acl",
+                    "type": "object"
+                },
+                "alerting": {
+                    "title": "Alerting",
+                    "type": "object"
+                },
+                "privacy": {
+                    "title": "Privacy",
+                    "type": "object"
+                },
+                "tool_policy": {
+                    "title": "Tool policy",
+                    "type": "object"
+                },
+                "mcp": {
+                    "title": "Mcp",
+                    "type": "object"
+                },
+                "a2a": {
+                    "title": "A2a",
+                    "type": "object"
+                },
+                "audit": {
+                    "title": "Audit",
+                    "type": "object"
+                },
+                "model_database": {
+                    "title": "Model database",
+                    "type": "object"
+                },
+                "model_map": {
+                    "title": "Model map",
+                    "type": "object"
+                },
+                "managed_models": {
+                    "title": "Managed models",
+                    "type": "object"
+                },
+                "tools": {
+                    "title": "Tools",
+                    "type": "object"
+                },
+                "identity": {
+                    "title": "Identity",
+                    "type": "object"
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "change_description": {
+                    "title": "Change description",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "created_by_name": {
+                    "title": "Created by name",
+                    "description": "Who saved the version: the person's name, or email without one.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_activation": {
+                    "$ref": "#/definitions/OrgConfigActivation"
+                }
+            }
+        },
         "AgentccOrgConfig": {
             "type": "object",
             "properties": {
@@ -197674,7 +197837,7 @@
                 "result": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/AgentccOrgConfig"
+                        "$ref": "#/definitions/OrgConfigVersion"
                     }
                 },
                 "next_before_version": {

@@ -45,6 +45,10 @@ class AuditAction:
     GATEWAY_KEY_SECRET_ROTATED = "gateway_api_key.secret_rotated"
     GATEWAY_KEY_SECRET_GRACE_ENDED = "gateway_api_key.secret_grace_ended"
     GATEWAY_KEY_SECRET_GRACE_EXPIRED = "gateway_api_key.secret_grace_expired"
+    # A stored version of the gateway settings put back into use. Read by the
+    # settings history (agentcc/services/org_config_history.py). Not in CHOICES:
+    # `action` has no DB constraint, so no accounts migration is needed.
+    GATEWAY_SETTINGS_ACTIVATED = "gateway_settings.activated"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
     USER_PASSWORD_RESET = "user.password_reset"
     TRACES_DELETED = "traces.deleted"

@@ -13897,6 +13897,30 @@ export const AgentccOrgConfigsListResponse = zod.object({
       change_description: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
+      created_by_name: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who saved the version: the person's name, or email without one.",
+        ),
+      last_activation: zod
+        .object({
+          at: zod.iso.datetime({ offset: true }),
+          by: zod
+            .string()
+            .min(1)
+            .describe(
+              "The person's name, or email without one. Null when the account no longer exists.",
+            ),
+          from_version: zod
+            .number()
+            .describe("The version that was in use before."),
+        })
+        .optional()
+        .describe(
+          "The last time the version was put back into use, null when it never was.",
+        ),
     }),
   ),
   next_before_version: zod

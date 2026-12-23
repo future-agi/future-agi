@@ -4,7 +4,11 @@ from datetime import datetime
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
+from accounts.models.audit_log import AuditLog
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -93,6 +97,94 @@ class TestOrgConfigList:
         result = response.json()["result"]
         assert len(result) == 1
         assert result[0]["organization"] == str(org_b.id)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch(
+    "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+    return_value=True,
+)
+class TestOrgConfigHistory:
+    """The list says who saved a version and who put an older one back into use."""
+
+    def _list(self, client):
+        response = client.get("/agentcc/org-configs/")
+        assert response.status_code == 200, response.json()
+        return {row["version"]: row for row in response.json()["result"]}
+
+    def test_a_version_names_the_person_who_saved_it(
+        self, mock_push, auth_client, user
+    ):
+        _make_config(user.organization, version=1, is_active=False)
+        response = auth_client.post(
+            "/agentcc/org-configs/", {"cache": {"enabled": True}}, format="json"
+        )
+        assert response.status_code == 200, response.json()
+
+        rows = self._list(auth_client)
+        assert rows[2]["created_by_name"] == (user.name or user.email)
+        assert rows[2]["last_activation"] is None
+        # Saved by no person, as a migration or a setup step does.
+        assert rows[1]["created_by_name"] is None
+
+    def test_going_back_leaves_who_when_and_from_which_version(
+        self, mock_push, auth_client, user
+    ):
+        first = _make_config(user.organization, version=1, is_active=False)
+        second = _make_config(user.organization, version=2, is_active=True)
+
+        for version in (first, second, first):
+            started = timezone.now()
+            response = auth_client.post(f"/agentcc/org-configs/{version.id}/activate/")
+            assert response.status_code == 200, response.json()
+
+        rows = self._list(auth_client)
+        # The last of the two times that version 1 was put back.
+        activation = rows[1]["last_activation"]
+        assert datetime.fromisoformat(activation.pop("at")) >= started
+        assert activation == {"by": user.name or user.email, "from_version": 2}
+        assert rows[2]["last_activation"]["from_version"] == 1
+        # Every one of them stays in the audit log.
+        entries = AuditLog.objects.filter(
+            organization=user.organization, action="gateway_settings.activated"
+        ).order_by("created_at")
+        assert [e.changes["version"] for e in entries] == [
+            {"old": 2, "new": 1},
+            {"old": 1, "new": 2},
+            {"old": 2, "new": 1},
+        ]
+        assert {e.actor_id for e in entries} == {user.id}
+
+    def test_what_changes_nothing_leaves_no_entry(self, mock_push, auth_client, user):
+        active = _make_config(user.organization, version=1, is_active=True)
+        response = auth_client.post(f"/agentcc/org-configs/{active.id}/activate/")
+        assert response.status_code == 200, response.json()
+        assert self._list(auth_client)[1]["last_activation"] is None
+
+    def test_another_organization_reads_none_of_it(
+        self, mock_push, auth_client, user, secondary_org_context, secondary_org_client
+    ):
+        older = _make_config(user.organization, version=1, is_active=False)
+        _make_config(user.organization, version=2, is_active=True)
+        auth_client.post(f"/agentcc/org-configs/{older.id}/activate/")
+        org_b, _ = secondary_org_context
+        _make_config(org_b, version=1)
+        assert self._list(secondary_org_client)[1]["last_activation"] is None
+
+    def test_a_longer_history_takes_no_more_queries(
+        self, mock_push, auth_client, user, django_assert_max_num_queries
+    ):
+        for version in range(1, 4):
+            _make_config(user.organization, version=version, is_active=False)
+        with CaptureQueriesContext(connection) as short:
+            self._list(auth_client)
+        for version in range(4, 12):
+            _make_config(
+                user.organization, version=version, is_active=False, created_by=user
+            )
+        with django_assert_max_num_queries(len(short)):
+            self._list(auth_client)
 
 
 @pytest.mark.integration
