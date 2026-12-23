@@ -7,7 +7,6 @@ from django.http import HttpResponseForbidden
 
 from tfc.utils.request_id import request_id_middleware
 
-
 # Another site's page posts a form to these: a customer's identity provider, and
 # the AWS and Google Cloud marketplaces. No allowlist can name every sender, and
 # each view checks the signed message or token it is sent, not the sender.
