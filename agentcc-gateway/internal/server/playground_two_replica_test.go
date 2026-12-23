@@ -103,7 +103,9 @@ func newPlaygroundReplica(t *testing.T, upstreamURL string, shared *memoryShared
 	keys := auth.NewKeyStore(cfg.Auth)
 	keys.SetSharedKeyLookup(shared.Lookup)
 	orgs := tenant.NewStore()
-	orgs.Set("org-playground", &tenant.OrgConfig{})
+	orgs.Set("org-playground", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
+		"openai": {Enabled: true, APIKey: "stub-org-provider-key", Models: []string{"gpt-4o-mini"}},
+	}})
 
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
