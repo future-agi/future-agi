@@ -1,8 +1,17 @@
 import { act, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import type { SimulateSandboxLogResponseApi } from "src/generated/api-contracts/api.schemas";
+import axios, { endpoints } from "src/utils/axios";
 import useBuildLogs from "../useBuildLogs";
 import { ELSEWHERE, ENV_ID, renderInPage } from "./renderInPage";
 import { heldAnswer, refused, server } from "./runServer";
@@ -68,7 +77,10 @@ beforeAll(async () => {
   server.listen({ onUnhandledRequest: "error" });
   await loadOpenApiContract();
 });
-afterEach(() => server.resetHandlers());
+afterEach(() => {
+  vi.restoreAllMocks();
+  server.resetHandlers();
+});
 afterAll(() => server.close());
 
 describe("when the build log is read", () => {
@@ -97,13 +109,20 @@ describe("when the build log is read", () => {
   });
 
   it("asks a running build for its newest lines, as it still adds to them", async () => {
-    const read = serveLogs();
+    // The API contract doesn't list `tail`, which the server does read, so the
+    // contract check would stop this request before it reaches the mock server.
+    const get = vi.spyOn(axios, "get").mockResolvedValue({ data: LOG });
     const { logs, press } = openPage({ building: true });
 
     await press(({ openBuildLogs }) => openBuildLogs());
 
     await waitFor(() => expect(logs().buildLog?.title).toBe("Build"));
-    expect(read).toEqual([`${ENV_ID}?tail=1`]);
+    expect(get.mock.calls).toEqual([
+      [
+        endpoints.sandboxLogs.environment(ENV_ID),
+        { params: { tail: 1 }, signal: expect.any(AbortSignal) },
+      ],
+    ]);
   });
 
   it("is never for an environment the server doesn't have", async () => {

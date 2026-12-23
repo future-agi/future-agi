@@ -190,7 +190,7 @@ describe("an agent's versions", () => {
     expect(asked.slice(1)).toEqual([`${AGENT_ID}?page=2&limit=10`]);
     expect(
       result.current.data?.pages.flatMap((page) =>
-        page.results.map(({ id }: { id: string }) => id),
+        page.results.map(({ id }) => id),
       ),
     ).toEqual(["version-2", "version-1"]);
   });
@@ -242,7 +242,9 @@ describe("saving a new version", () => {
       }),
     );
     const reads = { ...READ_AGAIN, ...LEFT_ALONE };
-    Object.values(reads).forEach((key) => queryClient.setQueryData(key, {}));
+    Object.values(reads).forEach((key) =>
+      queryClient.setQueryData<object>(key, {}),
+    );
 
     const outcome = await act(() =>
       result.current

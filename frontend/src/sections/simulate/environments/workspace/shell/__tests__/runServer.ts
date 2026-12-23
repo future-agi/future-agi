@@ -42,7 +42,12 @@ export const startedRun = (
   selection: {
     suite_total: 3,
     excluded: { count: 0, keys: [], truncated: false, reason: "not_selected" },
-    changed: { count: 0, keys: [], truncated: false, since: null },
+    changed: {
+      count: 0,
+      keys: [],
+      truncated: false,
+      since: { run_id: EXECUTION_ID, suite_version: { label: "v1" } },
+    },
     requested: 3,
     running: 3,
     held_back: { count: 0, keys: [], truncated: false, names: {}, by: {} },
