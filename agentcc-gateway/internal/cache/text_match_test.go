@@ -16,6 +16,7 @@ func TestTextToken(t *testing.T) {
 		"marks at the end of word": {"yes, it is: ready; now.", "yes it is ready now"},
 		"mark before a line break": {"first line.\nsecond line", "first line\nsecond line"},
 		"mark after another word":  {"Über alles.", "über alles"},
+		"depth of indentation":     {"if x:\n  return y", "if x:\n    return y"},
 	}
 	for name, texts := range same {
 		if TextToken(texts[0]) != TextToken(texts[1]) {

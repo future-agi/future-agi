@@ -102,7 +102,7 @@ func (p *PineconeBackend) Search(scope, text, model string) *models.ChatCompleti
 	}
 
 	hit := result.Matches[0]
-	if got, _ := hit.Metadata[textTokenPayloadKey].(string); got != token {
+	if !isEntry(hit.Metadata, "model", scope, model, token) {
 		return nil
 	}
 	responseJSON, ok := hit.Metadata["response"].(string)

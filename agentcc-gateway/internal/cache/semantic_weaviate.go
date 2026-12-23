@@ -74,6 +74,8 @@ func (w *WeaviateBackend) Search(scope, text, model string) *models.ChatCompleti
 					limit: 1
 				) {
 					response_json
+					model_name
+					` + scopePayloadKey + `
 					` + textTokenPayloadKey + `
 				}
 			}
@@ -105,10 +107,7 @@ func (w *WeaviateBackend) Search(scope, text, model string) *models.ChatCompleti
 
 	var result struct {
 		Data struct {
-			Get map[string][]struct {
-				ResponseJSON string `json:"response_json"`
-				TextToken    string `json:"cache_entity_sig"`
-			} `json:"Get"`
+			Get map[string][]map[string]interface{} `json:"Get"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -121,11 +120,15 @@ func (w *WeaviateBackend) Search(scope, text, model string) *models.ChatCompleti
 	}
 
 	hit := items[0]
-	if hit.TextToken != token {
+	if !isEntry(hit, "model_name", scope, model, token) {
+		return nil
+	}
+	responseJSON, ok := hit["response_json"].(string)
+	if !ok {
 		return nil
 	}
 	var chatResp models.ChatCompletionResponse
-	if err := json.Unmarshal([]byte(hit.ResponseJSON), &chatResp); err != nil {
+	if err := json.Unmarshal([]byte(responseJSON), &chatResp); err != nil {
 		return nil
 	}
 

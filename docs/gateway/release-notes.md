@@ -139,36 +139,56 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
 
-### Response cache: only the same request gets a stored answer
+### Response cache: a stored answer goes only to a request that asks the same
 
 - The exact cache compares the whole request. It had left out some settings,
   such as `reasoning_effort`, `top_k`, `stop`, `presence_penalty`,
   `frequency_penalty` and `logit_bias`, so a request could get the answer to one
   that differed only in those. A field the gateway does not know counts too, and
-  so do `provider` and `models`.
+  so do `provider`, `models`, `route`, `plugins`, `transforms`, a provider lock
+  (`x-agentcc-provider-lock`), the provider that a conditional route chose and
+  the `fallback` section of `x-agentcc-config`.
   Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and
   `prompt_cache_key` are left out.
 - The semantic tier of a self-hosted gateway (`cache.semantic`) no longer answers
   from a similar question. The last user message must have the same words in the
   same order. Only letter case, runs of spaces, and one `.`, `,`, `;` or `:`
   directly after a word are ignored, so "US" and "us" match, and "It is ready?"
-  and "It is ready." do not.
+  and "It is ready." do not. Indentation is a run of spaces: the same code
+  indented by two and by four spaces matches.
 - `cache.semantic.threshold` is accepted and has no effect. A semantic hit
   reports the similarity `1.0000`.
 - A `/v1/completions` request with a list of prompts is not cached on an
   OpenAI-compatible provider. It could share an entry with the one prompt that
   the joined list spells.
-- Entries stored before the upgrade are not read. They expire as before.
+- The answer to a call whose `max_tokens` a cost cap lowered
+  (`x-agentcc-max-tokens-clamped`) is not stored. The same request without the
+  cap could get the short answer.
+- `/v1/completions` and `/v1/chat/completions` still share an entry when the
+  prompt is the only message and the settings are equal. Each gets the answer in
+  the shape of its own endpoint, also through an OpenAI-compatible provider.
+- Entries stored before the upgrade are not read, except under a caller's own
+  key. They expire as before.
+- Known limit: when an organization changes the default output limit of a model,
+  entries stored before the change are served until they expire.
 - A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
   mixed into it, so requests that send the same key share an entry.
 
 Proof: `TestResponseCacheKeyCoversEverySetting`,
 `TestResponseCacheTextMatchKeepsTheQuestion`,
-`TestCacheKeyDecidesEveryRequestField`, `TestCacheKeyOfExtraFields`,
+`TestCacheKeyDecidesEveryRequestField`,
+`TestCacheKeyDecidesEveryRoutingOption`, `TestCacheKeyOfExtraFields`,
 `TestTextToken`, `TestBackendMatrix_OnlyTheSameTextHits`,
-`TestBackendMatrix_EntryWithoutTextTokenIsNeverServed`,
+`TestBackendMatrix_OldEntryIsNeverServed`,
+`TestRemoteBackendsCheckTheEntryTheyGet`, `TestOldKeyIsNeverRead`,
 `TestSemanticCacheOrgThresholdHasNoEffect`, `TestResponseCacheKeepsProvidersApart`,
-`TestResponseCacheKeepsCompletionPromptListsApart`.
+`TestResponseCacheKeepsLocksAndRulesApart`,
+`TestResponseCacheKeepsCompletionPromptListsApart`,
+`TestResponseCacheHitsAcrossBalancedProviders`,
+`TestResponseCacheKeepsOpenRouterFieldsApart`,
+`TestResponseCacheLeavesOutCallsWithALoweredLimit`,
+`TestResponseCacheHitKeepsTheShapeOfTheEndpoint`,
+`TestChatCacheHitFromNativeCompletion`.
 
 **Who notices:** organizations with the response cache on. They get fewer hits,
 and none just after the upgrade. **What to do:** nothing, or remove

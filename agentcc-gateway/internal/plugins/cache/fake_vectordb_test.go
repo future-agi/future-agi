@@ -516,12 +516,13 @@ func (f *fakeWeaviate) search(w http.ResponseWriter, q string) {
 	}
 	items := []map[string]any{}
 	if best != nil {
-		item := map[string]any{
-			"cache_key":     best.payload["cache_key"],
-			"response_json": best.payload["response_json"],
-		}
-		if sig, ok := best.payload["cache_entity_sig"]; ok {
-			item["cache_entity_sig"] = sig
+		// As the real one, return only the properties the query names.
+		item := map[string]any{}
+		selection := q[strings.LastIndex(q, ")"):]
+		for name, v := range best.payload {
+			if strings.Contains(selection, name) {
+				item[name] = v
+			}
 		}
 		items = append(items, item)
 	}

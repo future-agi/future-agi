@@ -15,10 +15,18 @@ import (
 // content; it is kept so that existing collections need no schema change.
 const textTokenPayloadKey = "cache_entity_sig"
 
+// isEntry reports whether a vector store's payload is an entry of scope and
+// model for the text of token. Every search filters on the three; this check
+// holds for a store that does not apply a filter.
+func isEntry(payload map[string]interface{}, modelKey, scope, model, token string) bool {
+	return payload[scopePayloadKey] == scope && payload[modelKey] == model && payload[textTokenPayloadKey] == token
+}
+
 // TextToken identifies a prompt text up to the differences normalizeText
 // ignores: two texts match exactly when their tokens are equal. It is fixed-length
 // and alphanumeric, so equality filters stay exact on vector stores that
-// word-tokenize text fields.
+// word-tokenize text fields. The leading letter is its version: entries that
+// older gateways stored start with "e".
 func TextToken(text string) string {
 	sum := sha256.Sum256([]byte(normalizeText(text)))
 	return "t" + hex.EncodeToString(sum[:16])
@@ -49,6 +57,12 @@ func normalizeText(text string) string {
 		prev = r
 	}
 	return strings.TrimSuffix(b.String(), " ")
+}
+
+// HasWords reports whether text has a letter or a digit. A text without one,
+// empty or only marks, asks nothing that can be compared.
+func HasWords(text string) bool {
+	return strings.ContainsFunc(text, isWordRune)
 }
 
 func isWordRune(r rune) bool {

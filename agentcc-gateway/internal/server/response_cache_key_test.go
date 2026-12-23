@@ -5,17 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/redis/go-redis/v9"
 )
@@ -79,7 +85,9 @@ func cacheAsk(t *testing.T, srv *Server, path, body string) (string, string) {
 // the same settings, known to the gateway or not. Labels that cannot change
 // the answer do not cost a hit.
 func TestResponseCacheKeyCoversEverySetting(t *testing.T) {
+	// The full stop leaves only the text match to answer the last request.
 	const chat = `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]%s}`
+	const sameWords = `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello."}]%s}`
 	for _, tc := range []struct{ name, first, second, want string }{
 		{"reasoning_effort", `,"reasoning_effort":"low"`, `,"reasoning_effort":"high"`, "miss"},
 		{"top_k", `,"top_k":1`, `,"top_k":50`, "miss"},
@@ -91,6 +99,14 @@ func TestResponseCacheKeyCoversEverySetting(t *testing.T) {
 		{"a setting only one request sends", ``, `,"top_k":50`, "miss"},
 		{"provider", `,"provider":{"order":["a"]}`, `,"provider":{"order":["b"]}`, "miss"},
 		{"models", ``, `,"models":["gpt-4o"]`, "miss"},
+		{"route", ``, `,"route":"fallback"`, "miss"},
+		{"plugins", `,"plugins":[{"id":"web"}]`, `,"plugins":[{"id":"file-parser"}]`, "miss"},
+		{"transforms", ``, `,"transforms":["middle-out"]`, "miss"},
+		{"an empty provider object", ``, `,"provider":{}`, "hit_exact"},
+		{"functions only one request sends", ``, `,"functions":[{"name":"a"}]`, "miss"},
+		{"functions", `,"functions":[{"name":"a"}]`, `,"functions":[{"name":"b"}]`, "miss"},
+		{"function_call only one request sends", ``, `,"function_call":"none"`, "miss"},
+		{"function_call", `,"function_call":"none"`, `,"function_call":"auto"`, "miss"},
 		{"the same settings in another order", `,"top_k":1,"stop":"a"`, `,"stop":"a","top_k":1`, "hit_exact"},
 		{"user", `,"user":"a"`, `,"user":"b"`, "hit_exact"},
 		{"metadata", `,"metadata":{"request":"1"}`, `,"metadata":{"request":"2"}`, "hit_exact"},
@@ -102,7 +118,9 @@ func TestResponseCacheKeyCoversEverySetting(t *testing.T) {
 				up := &numberedUpstream{}
 				upSrv := httptest.NewServer(up)
 				defer upSrv.Close()
-				srv := cacheTestServer(t, upSrv, cacheplugin.New(backend, time.Minute), 0)
+				plugin := cacheplugin.New(backend, time.Minute)
+				plugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(100))
+				srv := cacheTestServer(t, upSrv, plugin, 0)
 
 				first := fmt.Sprintf(chat, tc.first)
 				if status, _ := cacheAsk(t, srv, "/v1/chat/completions", first); status != "miss" {
@@ -111,13 +129,22 @@ func TestResponseCacheKeyCoversEverySetting(t *testing.T) {
 				if status, body := cacheAsk(t, srv, "/v1/chat/completions", first); status != "hit_exact" || !strings.Contains(body, "answer-1") {
 					t.Fatalf("the same request again: %q %s, want hit_exact and answer-1", status, body)
 				}
-				status, body := cacheAsk(t, srv, "/v1/chat/completions", fmt.Sprintf(chat, tc.second))
-				wantAnswer := "answer-2"
+				wantText, wantAnswers := "miss", [2]string{"answer-2", "answer-3"}
 				if tc.want == "hit_exact" {
-					wantAnswer = "answer-1"
+					wantText, wantAnswers = "hit_semantic", [2]string{"answer-1", "answer-1"}
 				}
-				if status != tc.want || !strings.Contains(body, wantAnswer) {
-					t.Errorf("second request: %q %s, want %s and %s", status, body, tc.want, wantAnswer)
+				status, body := cacheAsk(t, srv, "/v1/chat/completions", fmt.Sprintf(sameWords, tc.second))
+				if status != wantText || !strings.Contains(body, wantAnswers[0]) {
+					t.Errorf("second request, same words: %q %s, want %s and %s", status, body, wantText, wantAnswers[0])
+				}
+				if tc.want == "miss" {
+					// The text match would now answer from that entry: ask a
+					// server that has only the exact one.
+					srv = cacheTestServer(t, upSrv, cacheplugin.New(backend, time.Minute), 0)
+				}
+				status, body = cacheAsk(t, srv, "/v1/chat/completions", fmt.Sprintf(chat, tc.second))
+				if status != tc.want || !strings.Contains(body, wantAnswers[1]) {
+					t.Errorf("second request: %q %s, want %s and %s", status, body, tc.want, wantAnswers[1])
 				}
 			})
 		})
@@ -136,10 +163,11 @@ func TestResponseCacheKeepsProvidersApart(t *testing.T) {
 	h := g.srv.handlers
 	h.engine = pipeline.NewEngine(plugin, h.engine.Plugin("cost"), h.engine.Plugin("credits"))
 
-	for i, step := range []struct{ provider, cache string }{
-		{"fast", "miss"}, {"mid", "miss"}, {"fast", "hit_exact"}, {"mid", "hit_exact"},
+	for i, step := range []struct{ field, provider, cache string }{
+		{"order", "fast", "miss"}, {"order", "mid", "miss"}, {"order", "fast", "hit_exact"}, {"order", "mid", "hit_exact"},
+		{"only", "fast", "miss"}, {"only", "mid", "miss"}, {"only", "fast", "hit_exact"}, {"only", "mid", "hit_exact"},
 	} {
-		w := g.chat(t, body(managedModel, `"provider":{"order":["`+step.provider+`"]}`))
+		w := g.chat(t, body(managedModel, `"provider":{"`+step.field+`":["`+step.provider+`"]}`))
 		if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != step.cache {
 			t.Fatalf("request %d for %s: %d %q, want 200 %s: %s", i+1, step.provider, w.Code, got, step.cache, w.Body)
 		}
@@ -147,8 +175,8 @@ func TestResponseCacheKeepsProvidersApart(t *testing.T) {
 			t.Errorf("request %d for %s went to %v", i+1, step.provider, pinnedOrder(t, g))
 		}
 	}
-	if n := len(g.openrouter.received()); n != 2 {
-		t.Errorf("%d provider calls, want 2", n)
+	if n := len(g.openrouter.received()); n != 4 {
+		t.Errorf("%d provider calls, want 4", n)
 	}
 }
 
@@ -221,5 +249,217 @@ func TestResponseCacheKeepsCompletionPromptListsApart(t *testing.T) {
 				t.Errorf("chat request got the list's answer: %q %s", status, body)
 			}
 		})
+	}
+}
+
+// twoProviderCacheServer serves gpt-5.5 from providers a and b, which answer
+// with their names, through both cache layers. calls counts provider calls.
+func twoProviderCacheServer(t *testing.T, change func(*config.Config)) (srv *Server, calls *atomic.Int32) {
+	t.Helper()
+	calls = new(atomic.Int32)
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "cached", Key: "sk-agentcc-cached", Owner: "user", KeyType: "internal", Metadata: map[string]string{"org_id": "org-cache"}}}
+	for _, name := range []string{"a", "b"} {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost { // the start-up connectivity check
+				return
+			}
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"gpt-5.5","choices":[{"index":0,"message":{"role":"assistant","content":"from-%s"},"finish_reason":"stop"}]}`, name)
+		}))
+		t.Cleanup(up.Close)
+		cfg.Providers[name] = config.ProviderConfig{BaseURL: up.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-5.5"}}
+	}
+	change(cfg)
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenants := tenant.NewStore()
+	tenants.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}})
+	plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
+	plugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(100))
+	srv = New(cfg, "", registry, pipeline.NewEngine(plugin), nil, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+	return srv, calls
+}
+
+// Load balancing between two providers is not the caller's choice: the answer
+// of either one is served to the next identical request.
+func TestResponseCacheHitsAcrossBalancedProviders(t *testing.T) {
+	srv, calls := twoProviderCacheServer(t, func(cfg *config.Config) {
+		cfg.Routing.DefaultStrategy = "round-robin"
+		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"gpt-5.5": {{Provider: "a", Weight: 1}, {Provider: "b", Weight: 1}}}
+	})
+	ask := func(prompt string) (string, string) {
+		return cacheAsk(t, srv, "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"`+prompt+`"}]}`)
+	}
+	prompts := []string{"one", "two", "three"} // an odd number, so a repeat is the other provider's turn
+	answers := map[string]string{}
+	for _, prompt := range prompts {
+		_, answers[prompt] = ask(prompt)
+	}
+	if answers["one"] == answers["two"] {
+		t.Fatalf("setup: one provider answered both: %s", answers["one"])
+	}
+	for _, prompt := range prompts {
+		if status, got := ask(prompt); status != "hit_exact" || got != answers[prompt] {
+			t.Errorf("%s again: %q %s, want hit_exact %s", prompt, status, got, answers[prompt])
+		}
+	}
+	if calls.Load() != 3 {
+		t.Errorf("%d provider calls, want 3", calls.Load())
+	}
+}
+
+// A provider lock is a header or a metadata entry, and a conditional route can
+// match on metadata, user or session. None of them is in the key by itself, but
+// each request gets the answer of the provider that the lock or the route names.
+func TestResponseCacheKeepsLocksAndRulesApart(t *testing.T) {
+	srv, _ := twoProviderCacheServer(t, func(cfg *config.Config) {
+		cfg.ModelMap = map[string]string{"gpt-5.5": "a"}
+		cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true}
+		for _, rule := range [][3]string{{"metadata.tier", "a", "a"}, {"metadata.tier", "b", "b"}, {"user", "b", "b"}, {"session_id", "b", "b"}} {
+			cfg.Routing.ConditionalRoutes = append(cfg.Routing.ConditionalRoutes, config.ConditionalRouteConfig{
+				Name: strings.Join(rule[:], "-"), Condition: config.ConditionConfig{Field: rule[0], Op: "$eq", Value: rule[1]},
+				Action: config.RouteActionConfig{Provider: rule[2]},
+			})
+		}
+	})
+	const lock, metadata, session = "x-agentcc-provider-lock", "x-agentcc-metadata", "x-agentcc-session-id"
+	for i, step := range []struct{ prompt, header, value, fields, cache, answer string }{
+		{"hello", lock, "a", "", "miss", "from-a"},
+		{"hello.", lock, "b", "", "miss", "from-b"},
+		{"hello", lock, "b", "", "hit_semantic", "from-b"},
+		{"hello", "", "", "", "miss", "from-a"},
+		{"hello", lock, "a", "", "hit_exact", "from-a"},
+		{"hello", "", "", `"metadata":{"provider_lock":"a"}`, "hit_exact", "from-a"},
+		{"hello", "", "", `"metadata":{"provider_lock":"b"}`, "hit_semantic", "from-b"},
+		{"hello", "", "", `"metadata":{"tier":"a"}`, "miss", "from-a"},
+		{"hello", "", "", `"metadata":{"tier":"b"}`, "miss", "from-b"},
+		{"hello.", "", "", `"metadata":{"tier":"a"}`, "hit_semantic", "from-a"},
+		{"hello", "", "", `"metadata":{"tier":"b","request":"2"}`, "hit_exact", "from-b"},
+		{"hello", metadata, `{"tier":"b"}`, "", "hit_exact", "from-b"},
+		{"hello", "", "", `"user":"b"`, "hit_exact", "from-b"},
+		{"hello", session, "b", "", "hit_exact", "from-b"},
+		{"hello", session, "other", `"user":"other"`, "hit_exact", "from-a"},
+	} {
+		fields := ""
+		if step.fields != "" {
+			fields = "," + step.fields
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5.5","messages":[{"role":"user","content":"`+step.prompt+`"}]`+fields+`}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer sk-agentcc-cached")
+		if step.header != "" {
+			req.Header.Set(step.header, step.value)
+		}
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != step.cache || !strings.Contains(w.Body.String(), step.answer) {
+			t.Errorf("request %d %+v: %d %q %s", i+1, step, w.Code, got, w.Body)
+		}
+	}
+}
+
+// A call whose max_tokens the gateway lowered to fit a cost cap is not stored:
+// the same request without the cap would get the short answer. A cap that the
+// call fits under changes nothing.
+func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
+	for _, tc := range []struct{ name, maxCost, clamped, second, answer string }{
+		{"lowered", "300", "300", "miss", "max_tokens=2000"},
+		{"not lowered", "4000", "", "hit_exact", "max_tokens=2000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var sent struct {
+					MaxTokens int `json:"max_tokens"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"max_tokens=%d"},"finish_reason":"length"}]}`, sent.MaxTokens)
+			}))
+			defer up.Close()
+			ht := r7BudgetGateway(t, up.URL, nil)
+			h := ht.srv.handlers
+			h.tenantStore.Set(r7BudgetOrg, &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+			plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
+			h.engine = pipeline.NewEngine(h.engine.Plugin("auth"), h.engine.Plugin("agentbudget"), plugin)
+
+			limit, _ := strconv.Atoi(tc.maxCost)
+			w := r7BudgetChat(t, ht, r7BudgetKey, r7BudgetBody, "x-agentcc-max-cost-usd", r7USD(r7Worst(t, ht, limit)))
+			if got := w.Header().Get(agentbudget.HeaderMaxTokensClamped); w.Code != http.StatusOK || got != tc.clamped || w.Header().Get("x-agentcc-cache") != "miss" {
+				t.Fatalf("with the cap: %d, limit lowered to %q, cache %q: %s", w.Code, got, w.Header().Get("x-agentcc-cache"), w.Body)
+			}
+			w = r7BudgetChat(t, ht, r7BudgetKey, r7BudgetBody)
+			if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != tc.second || !strings.Contains(w.Body.String(), tc.answer) {
+				t.Errorf("without the cap: %d %q %s, want %s and %s", w.Code, got, w.Body, tc.second, tc.answer)
+			}
+		})
+	}
+}
+
+// plugins, transforms and route reach OpenRouter on the organization's own key,
+// so a request with one of them is not answered by a request without it.
+func TestResponseCacheKeepsOpenRouterFieldsApart(t *testing.T) {
+	for _, field := range []string{`"plugins":[{"id":"web"}]`, `"transforms":["middle-out"]`, `"route":"fallback"`} {
+		t.Run(field, func(t *testing.T) {
+			org := byokOrg()
+			org.Cache = &tenant.CacheConfig{Enabled: true}
+			g := newRoutingGateway(t, org)
+			h := g.srv.handlers
+			plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
+			h.engine = pipeline.NewEngine(plugin, h.engine.Plugin("cost"), h.engine.Plugin("credits"))
+			for i, step := range []struct{ fields, cache string }{{"", "miss"}, {field, "miss"}, {field, "hit_exact"}, {"", "hit_exact"}} {
+				w := g.chat(t, body(managedModel, step.fields))
+				if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != step.cache {
+					t.Errorf("request %d (%s): %d %q, want 200 %s: %s", i+1, step.fields, w.Code, got, step.cache, w.Body)
+				}
+			}
+			name, _, _ := strings.Cut(strings.TrimPrefix(field, `"`), `"`)
+			if len(g.openrouter.received()) != 2 || lastBody(t, g.openrouter)[name] == nil {
+				t.Errorf("OpenRouter got %v, want two calls and %s in the second", g.openrouter.received(), name)
+			}
+		})
+	}
+}
+
+// Requests that ask the same on two endpoints can share an entry. The answer
+// still has the shape of the endpoint that asked.
+func TestResponseCacheHitKeepsTheShapeOfTheEndpoint(t *testing.T) {
+	endpoints := []struct{ path, body string }{
+		{"/v1/chat/completions", `{"model":"gpt-5.5","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`},
+		{"/v1/messages", `{"model":"gpt-5.5","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`},
+		{"/v1beta/models/gpt-5.5:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":16}}`},
+	}
+	shape := func(body string) string {
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(body), &fields); err != nil {
+			t.Fatalf("%v: %s", err, body)
+		}
+		return strings.Join(slices.Sorted(maps.Keys(fields)), " ")
+	}
+	for i, first := range endpoints {
+		up := httptest.NewServer(&dialectUpstream{reply: "stored"})
+		defer up.Close()
+		srv := cacheTestServer(t, up, cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute), 0)
+		cacheAsk(t, srv, first.path, first.body)
+		for j, second := range endpoints {
+			fresh := cacheTestServer(t, up, cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute), 0)
+			_, want := cacheAsk(t, fresh, second.path, second.body)
+			status, got := cacheAsk(t, srv, second.path, second.body)
+			if i == j && status != "hit_exact" {
+				t.Errorf("%s twice: %q, want hit_exact", first.path, status)
+			}
+			if i == 0 && j == 1 && status != "hit_exact" {
+				t.Errorf("%s after %s: %q, want hit_exact", second.path, first.path, status)
+			}
+			if shape(got) != shape(want) || !strings.Contains(got, "stored") {
+				t.Errorf("%s after %s (%s): %s, want the shape of %s", second.path, first.path, status, got, want)
+			}
+		}
 	}
 }

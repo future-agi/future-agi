@@ -213,6 +213,30 @@ func TestNativeCompletionCacheHitFromChat(t *testing.T) {
 	}
 }
 
+// The other direction: a chat request that hits the entry of a native
+// completion gets a chat answer.
+func TestChatCacheHitFromNativeCompletion(t *testing.T) {
+	const chatBody = `{"model":"gpt-4o","messages":[{"role":"user","content":"cached prompt"}],"max_tokens":16,"temperature":0,"n":2}`
+	srv, calls := newCompletionCacheGateway(t)
+	assertCompletionCacheHeaders(t, postCompletionCache(t, srv, "/v1/completions", completionCacheRequestBody(true, false), nil), "miss")
+	hit := postCompletionCache(t, srv, "/v1/chat/completions", chatBody, nil)
+	assertCompletionCacheHeaders(t, hit, "hit_exact")
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("cross-route cache hit called upstream: calls=%d", got)
+	}
+	fresh, _ := newCompletionCacheGateway(t)
+	uncached := postCompletionCache(t, fresh, "/v1/chat/completions", chatBody, nil)
+	var got, want models.ChatCompletionResponse
+	for body, into := range map[*httptest.ResponseRecorder]*models.ChatCompletionResponse{hit: &got, uncached: &want} {
+		if err := json.Unmarshal(body.Body.Bytes(), into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got.Object != "chat.completion" || !reflect.DeepEqual(got, want) {
+		t.Errorf("hit %s, want the answer of an uncached chat request %s", hit.Body, uncached.Body)
+	}
+}
+
 func TestNativeCompletionCacheRoundTripLogprobs(t *testing.T) {
 	logprobs := json.RawMessage(`{"tokens":["answer"],"token_logprobs":[-0.25]}`)
 	want := &models.CompletionResponse{

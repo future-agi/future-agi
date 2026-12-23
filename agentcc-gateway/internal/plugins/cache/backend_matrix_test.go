@@ -2,6 +2,7 @@ package cache
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Every cache backend in the tree, driven through the plugin with keys from
@@ -418,121 +418,104 @@ func TestBackendMatrix_OnlyTheSameTextHits(t *testing.T) {
 	}
 }
 
-// An entry of the right org and model that holds no text token was written by
-// an older version, which matched similar texts. It is never served.
-func TestBackendMatrix_EntryWithoutTextTokenIsNeverServed(t *testing.T) {
-	scope := cache.OrgScope(orgA)
-	entry := func() *fakePoint {
-		return &fakePoint{id: "0123456789abcdef0123456789abcdef", vector: anyVector(), payload: map[string]any{
-			"cache_scope": scope, "model": "gpt-4o", "model_name": "gpt-4o", "cache_key": "old",
-			"response": legacyResponseJSON("old"), "response_json": legacyResponseJSON("old"),
-			"expires_at": float64(time.Now().Add(time.Hour).Unix()),
-		}}
+// remoteEntry is an entry as the vector stores hold it. Qdrant and Pinecone
+// name the model and the response differently from Weaviate; it has both.
+func remoteEntry(scope, model, token string) map[string]any {
+	entry := map[string]any{
+		"cache_scope": scope, "model": model, "model_name": model, "cache_key": "k",
+		"response": legacyResponseJSON("stored"), "response_json": legacyResponseJSON("stored"),
+		"expires_at": float64(time.Now().Add(time.Hour).Unix()),
 	}
-	for name, makeBackend := range map[string]func(t *testing.T) (cache.SemanticBackend, error){
-		"qdrant": func(t *testing.T) (cache.SemanticBackend, error) {
-			f := newFakeQdrant(t)
-			f.points["old"] = entry()
-			return cache.NewQdrantBackend(f.srv.URL, "agentcc_cache", "", testDims, 2*time.Second)
-		},
-		"pinecone": func(t *testing.T) (cache.SemanticBackend, error) {
-			f := newFakePinecone(t)
-			f.vectors["old"] = entry()
-			return cache.NewPineconeBackend(f.srv.URL, "test-key", testDims, 2*time.Second)
-		},
-		"weaviate": func(t *testing.T) (cache.SemanticBackend, error) {
-			f := newFakeWeaviate(t, "AgentccSemanticCache")
-			f.objects = append(f.objects, entry())
-			return cache.NewWeaviateBackend(f.srv.URL, "", "", testDims, 2*time.Second)
-		},
+	if token != "" {
+		entry["cache_entity_sig"] = token
+	}
+	return entry
+}
+
+// Entries that older gateways stored for the right org and model matched
+// similar texts. None is served: neither one without a text token, nor one with
+// the token of the older form.
+func TestBackendMatrix_OldEntryIsNeverServed(t *testing.T) {
+	scope := cache.OrgScope(orgA)
+	for name, tc := range map[string]struct {
+		token string
+		want  bool
+	}{
+		"no token": {"", false},
+		// What the older form gave every text without a number or a name.
+		"the older token":   {"ee3b0c44298fc1c149afbf4c8996fb924", false},
+		"the current token": {cache.TextToken(franceQ), true}, // the control
 	} {
-		t.Run(name, func(t *testing.T) {
-			sem, err := makeBackend(t)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if hit := sem.Search(scope, franceQ, "gpt-4o"); hit != nil {
-				t.Fatalf("an entry without a text token was served: %+v", hit)
-			}
-		})
+		point := &fakePoint{id: "old", vector: anyVector(), payload: remoteEntry(scope, "gpt-4o", tc.token)}
+		for store, makeBackend := range map[string]func(t *testing.T) (cache.SemanticBackend, error){
+			"qdrant": func(t *testing.T) (cache.SemanticBackend, error) {
+				f := newFakeQdrant(t)
+				f.points["old"] = point
+				return cache.NewQdrantBackend(f.srv.URL, "agentcc_cache", "", testDims, 2*time.Second)
+			},
+			"pinecone": func(t *testing.T) (cache.SemanticBackend, error) {
+				f := newFakePinecone(t)
+				f.vectors["old"] = point
+				return cache.NewPineconeBackend(f.srv.URL, "test-key", testDims, 2*time.Second)
+			},
+			"weaviate": func(t *testing.T) (cache.SemanticBackend, error) {
+				f := newFakeWeaviate(t, "AgentccSemanticCache")
+				f.objects = append(f.objects, point)
+				return cache.NewWeaviateBackend(f.srv.URL, "", "", testDims, 2*time.Second)
+			},
+		} {
+			t.Run(store+"/"+name, func(t *testing.T) {
+				sem, err := makeBackend(t)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if hit := sem.Search(scope, franceQ, "gpt-4o"); (hit != nil) != tc.want {
+					t.Fatalf("served %+v, want a hit = %t", hit, tc.want)
+				}
+			})
+		}
 	}
 }
 
-// Defense-in-depth: even if a vector store ignores query filters and returns an
-// entry missing or mismatching cache_entity_sig, every remote backend must fail
-// closed in Go rather than serving the unverified hit.
-func TestRemoteBackendsRejectUnfilteredOrMismatchedEntitySig(t *testing.T) {
-	respJSON, _ := json.Marshal(&models.ChatCompletionResponse{ID: "rogue-hit", Model: "gpt-4o"})
-	prompt := "Show balance for user_123"
-	wrongSig := cache.TextToken("Show balance for user_456")
-
-	for _, payloadSig := range []string{"", wrongSig} {
-		label := "missing_sig"
-		if payloadSig != "" {
-			label = "mismatched_sig"
-		}
-		t.Run("qdrant/"+label, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/points/search") {
-					pl := map[string]any{"response": string(respJSON)}
-					if payloadSig != "" {
-						pl["cache_entity_sig"] = payloadSig
-					}
-					writeJSON(w, 200, map[string]any{"result": []map[string]any{{"score": 0.99, "payload": pl}}})
-					return
-				}
-				writeJSON(w, 200, map[string]any{"result": true})
-			}))
-			defer srv.Close()
-			b, err := cache.NewQdrantBackend(srv.URL, "c", "", testDims, 2*time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if hit := b.Search(cache.OrgScope(orgA), prompt, "gpt-4o"); hit != nil {
-				t.Fatalf("qdrant accepted unverified hit (%s): %+v", label, hit)
-			}
-		})
-
-		t.Run("pinecone/"+label, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				md := map[string]any{"response": string(respJSON)}
-				if payloadSig != "" {
-					md["cache_entity_sig"] = payloadSig
-				}
-				writeJSON(w, 200, map[string]any{"matches": []map[string]any{{"score": 0.99, "metadata": md}}})
-			}))
-			defer srv.Close()
-			b, err := cache.NewPineconeBackend(srv.URL, "k", testDims, 2*time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if hit := b.Search(cache.OrgScope(orgA), prompt, "gpt-4o"); hit != nil {
-				t.Fatalf("pinecone accepted unverified hit (%s): %+v", label, hit)
-			}
-		})
-
-		t.Run("weaviate/"+label, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/v1/graphql" {
-					item := map[string]any{
-						"response_json": string(respJSON),
-					}
-					if payloadSig != "" {
-						item["cache_entity_sig"] = payloadSig
-					}
-					writeJSON(w, 200, map[string]any{"data": map[string]any{"Get": map[string]any{"AgentccSemanticCache": []map[string]any{item}}}})
-					return
-				}
+// A vector store that applies no filter and answers with any entry it holds:
+// the gateway compares org, model and text itself before it serves the entry.
+func TestRemoteBackendsCheckTheEntryTheyGet(t *testing.T) {
+	scope, token := cache.OrgScope(orgA), cache.TextToken(franceQ)
+	for name, tc := range map[string]struct {
+		entry map[string]any
+		want  bool
+	}{
+		"another org":   {remoteEntry(cache.OrgScope(orgB), "gpt-4o", token), false},
+		"another model": {remoteEntry(scope, "gpt-4o-mini", token), false},
+		"another text":  {remoteEntry(scope, "gpt-4o", cache.TextToken("what is the capital of Spain")), false},
+		"no text token": {remoteEntry(scope, "gpt-4o", ""), false},
+		"the same":      {remoteEntry(scope, "gpt-4o", token), true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/points/search"):
+				writeJSON(w, 200, map[string]any{"result": []any{map[string]any{"payload": tc.entry}}})
+			case r.URL.Path == "/query":
+				writeJSON(w, 200, map[string]any{"matches": []any{map[string]any{"metadata": tc.entry}}})
+			case r.URL.Path == "/v1/graphql":
+				writeJSON(w, 200, map[string]any{"data": map[string]any{"Get": map[string]any{"AgentccSemanticCache": []any{tc.entry}}}})
+			default:
 				writeJSON(w, 200, map[string]any{})
-			}))
-			defer srv.Close()
-			b, err := cache.NewWeaviateBackend(srv.URL, "", "", testDims, 2*time.Second)
-			if err != nil {
-				t.Fatal(err)
 			}
-			if hit := b.Search(cache.OrgScope(orgA), prompt, "gpt-4o"); hit != nil {
-				t.Fatalf("weaviate accepted unverified hit (%s): %+v", label, hit)
-			}
-		})
+		}))
+		t.Cleanup(srv.Close)
+		qdrant, err1 := cache.NewQdrantBackend(srv.URL, "c", "", testDims, 2*time.Second)
+		pinecone, err2 := cache.NewPineconeBackend(srv.URL, "k", testDims, 2*time.Second)
+		weaviate, err3 := cache.NewWeaviateBackend(srv.URL, "", "", testDims, 2*time.Second)
+		if err := errors.Join(err1, err2, err3); err != nil {
+			t.Fatal(err)
+		}
+		for store, sem := range map[string]cache.SemanticBackend{"qdrant": qdrant, "pinecone": pinecone, "weaviate": weaviate} {
+			t.Run(store+"/"+name, func(t *testing.T) {
+				if hit := sem.Search(scope, franceQ, "gpt-4o"); (hit != nil) != tc.want {
+					t.Fatalf("served %+v, want a hit = %t", hit, tc.want)
+				}
+			})
+		}
 	}
 }

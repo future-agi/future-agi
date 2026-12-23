@@ -2,11 +2,14 @@ package cache
 
 import (
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -132,5 +135,112 @@ func TestRequestWithoutAKeyIsNotCached(t *testing.T) {
 	}
 	if store.Len() != 0 || sem.Len() != 0 {
 		t.Errorf("stored %d exact and %d semantic entries, want none", store.Len(), sem.Len())
+	}
+}
+
+// Entries of older gateways stay in Redis or on disk after an upgrade. Their
+// keys, built from a list of fields, are never read.
+func TestOldKeyIsNeverRead(t *testing.T) {
+	store := cache.NewStore(10)
+	p := NewFromStore(store, time.Minute)
+	store.Set("cbe262f2fe4850f78463afa53d9882d7", makeResp("old"), time.Minute) // of the request below
+	if status, got := ask(p, "", "gpt-4o", "hello"); status != "miss" || got != "" {
+		t.Errorf("status %q, response %q, want a miss", status, got)
+	}
+}
+
+// A text without a letter or a digit asks nothing: only the exact match may
+// answer it.
+func TestTextWithoutWordsIsNotTextMatched(t *testing.T) {
+	for _, text := range []string{"", " ", "  ", "?", "...", " ?! "} {
+		p, store, sem := newTestSemanticPlugin()
+		prime(t, p, orgA, "gpt-4o", text, "stored")
+		if store.Len() != 1 || sem.Len() != 0 {
+			t.Errorf("%q: stored %d exact and %d text entries, want 1 and 0", text, store.Len(), sem.Len())
+		}
+		if status, got := ask(p, orgA, "gpt-4o", text+" "); status != "miss" {
+			t.Errorf("%q with a space more: %q %q, want a miss", text, status, got)
+		}
+		if status, _ := ask(p, orgA, "gpt-4o", text); status != "hit_exact" {
+			t.Errorf("%q again: %q, want hit_exact", text, status)
+		}
+	}
+}
+
+// An answer to a call whose output limit the gateway lowered is stored by
+// neither match, nor under the caller's own key.
+func TestAnswerWithALoweredLimitIsNotStored(t *testing.T) {
+	for _, tc := range []struct {
+		lowered             bool
+		ownKey              string
+		wantExact, wantText int
+	}{
+		{true, "", 0, 0}, {false, "", 1, 1}, {true, "mine", 0, 0}, {false, "mine", 1, 0},
+	} {
+		p, store, sem := newTestSemanticPlugin()
+		rc := models.AcquireRequestContext()
+		t.Cleanup(rc.Release)
+		rc.Request = makeReq("gpt-4o", "hello")
+		rc.Model = "gpt-4o"
+		if tc.ownKey != "" {
+			rc.RequestHeaders = http.Header{"X-Agentcc-Cache-Key": {tc.ownKey}}
+		}
+		p.ProcessRequest(t.Context(), rc)
+		if tc.lowered {
+			rc.SetResponseHeader(agentbudget.HeaderMaxTokensClamped, "300")
+		}
+		rc.Response = makeResp("r")
+		p.ProcessResponse(t.Context(), rc)
+		if store.Len() != tc.wantExact || sem.Len() != tc.wantText {
+			t.Errorf("%+v: stored %d exact and %d text entries", tc, store.Len(), sem.Len())
+		}
+	}
+}
+
+// As TestCacheKeyDecidesEveryRequestField, for the routing options that the
+// gateway takes out of the request: a new one needs a decision here.
+func TestCacheKeyDecidesEveryRoutingOption(t *testing.T) {
+	inKey := func(v any) requestField { return requestField{v, true} }
+	leftOut := func(v any) requestField { return requestField{v, false} }
+	fields := map[string]requestField{
+		"Provider":       inKey(&models.ProviderPrefs{Only: []string{"a"}}),
+		"Models":         inKey([]string{"gpt-4o-mini"}),
+		"Route":          inKey("fallback"),
+		"Plugins":        inKey(json.RawMessage(`[{"id":"web"}]`)),
+		"Transforms":     inKey(json.RawMessage(`["middle-out"]`)),
+		"FallbackPolicy": inKey(&models.RequestFallbackPolicy{Disabled: true}),
+
+		// Labels of the call: tags and a session.
+		"Gateway":   leftOut(&models.GatewayOptions{Tags: []string{"a"}}),
+		"SessionID": leftOut("s"),
+		// Refused before the cache (reqopts.CheckSupported).
+		"Preset":  leftOut("p"),
+		"Caching": leftOut(json.RawMessage(`{}`)),
+		// The organization's policy, the same for all its requests, with the
+		// caller's own part of it from Provider.
+		"Effective": leftOut(models.EffectiveDataPolicy{ZDR: true}),
+		// Of native routes, which are not cached.
+		"ComputerUse":        leftOut(models.ComputerUseRequirement{Required: true}),
+		"ComputerUseBinding": leftOut(models.NativeRouteBinding{ProviderID: "a"}),
+	}
+	key := func(rc *models.RequestContext) string { return namespaceWithRouting("default", rc) }
+	typ := reflect.TypeOf(models.RoutingOptions{})
+	for i := range typ.NumField() {
+		name := typ.Field(i).Name
+		field, ok := fields[name]
+		if !ok {
+			t.Errorf("routing option %s is new: decide here whether it is part of the cache key", name)
+			continue
+		}
+		delete(fields, name)
+		rc := models.AcquireRequestContext()
+		t.Cleanup(rc.Release)
+		reflect.ValueOf(&rc.Routing).Elem().Field(i).Set(reflect.ValueOf(field.value))
+		if changed := key(rc) != "default"; changed != field.inKey {
+			t.Errorf("routing option %s: changes the key = %t, want %t", name, changed, field.inKey)
+		}
+	}
+	for name := range fields {
+		t.Errorf("%s is not a routing option", name)
 	}
 }

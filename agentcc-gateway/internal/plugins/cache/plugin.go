@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -237,7 +240,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// L2: Check semantic cache, which agent traffic, caller-chosen keys,
 	// and orgs without semantic opt-in never use.
 	if p.semanticStore != nil && fp == "" && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
-		if text := extractLastUserMessage(rc.Request); text != "" {
+		if text := extractLastUserMessage(rc.Request); cache.HasWords(text) {
 			if stored := p.semanticStore.Search(scope, text, rc.Metadata["cache_semantic_partition"]); stored != nil {
 				servedModel, servedProvider := extractServedOrigin(stored)
 				if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
@@ -317,6 +320,10 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
+	if outputLimitLowered(rc) {
+		return pipeline.ResultContinue()
+	}
+
 	key, ok := rc.Metadata["cache_key"]
 	if !ok || key == "" {
 		return pipeline.ResultContinue()
@@ -334,7 +341,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		// Store under the partition the lookup used: later plugins (PII
 		// remediation, fallback model rewrites) may have changed rc.Request.
 		partition := rc.Metadata["cache_semantic_partition"]
-		if text := extractLastUserMessage(rc.Request); text != "" && partition != "" {
+		if text := extractLastUserMessage(rc.Request); cache.HasWords(text) && partition != "" {
 			p.semanticStore.Set(orgScope(rc), key, text, partition, resp, ttl)
 		}
 	}
@@ -346,6 +353,15 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// outputLimitLowered reports whether the gateway lowered this call's output
+// limit to fit a cost cap, which happens after the key was made. The key is that
+// of the request as sent, so a call without the cap would get the short answer.
+func outputLimitLowered(rc *models.RequestContext) bool {
+	return slices.ContainsFunc(rc.ResponseHeaders(), func(h models.ResponseHeader) bool {
+		return strings.EqualFold(h.Name, agentbudget.HeaderMaxTokensClamped)
+	})
 }
 
 // orgScope returns the cache partition for the request's org (and workspace
@@ -517,18 +533,50 @@ func namespaceWithKeyPolicies(ns, fp string) string {
 	return ns + "\x00key_policies=" + fp
 }
 
-// namespaceWithRouting partitions the namespace by the request's provider
-// preferences and fallback models. They decide which provider and model
-// answer, and they have left the request body by now (reqopts.Parse). A
-// request without them keeps the plain namespace.
+// routing is what decides who answers a request, and how, without being in the
+// request body: the gateway takes the caller's routing fields out of it
+// (reqopts.Parse), and a lock, a rule and the fallback policy never were in it.
+// TestCacheKeyDecidesEveryRoutingOption says why the other options are left out.
+type routing struct {
+	LockedProvider string
+	RuledProvider  string // chosen by a conditional route, which can match on a label
+	Provider       *models.ProviderPrefs
+	Models         []string
+	FallbackPolicy *models.RequestFallbackPolicy
+	// OpenRouter gets these three on the caller's own key (openai.EmitBYOK).
+	Route      string
+	Plugins    json.RawMessage
+	Transforms json.RawMessage
+}
+
+// namespaceWithRouting partitions the namespace by the request's routing. A
+// request without any keeps the plain namespace. The provider is in it only
+// when the caller or a rule chose it: load balancing between providers must not
+// cost a hit.
 func namespaceWithRouting(ns string, rc *models.RequestContext) string {
-	if rc.Routing.Provider == nil && len(rc.Routing.Models) == 0 {
+	r := routing{
+		Provider:       rc.Routing.Provider,
+		Models:         append([]string(nil), rc.Routing.Models...),
+		FallbackPolicy: rc.Routing.FallbackPolicy,
+		Route:          rc.Routing.Route,
+		Plugins:        rc.Routing.Plugins,
+		Transforms:     rc.Routing.Transforms,
+	}
+	if rc.ProviderLocked {
+		r.LockedProvider = rc.LockedProvider
+	}
+	if rc.Metadata["routing_rule"] != "" {
+		r.RuledProvider = rc.Provider
+	}
+	if r.Provider != nil && reflect.ValueOf(*r.Provider).IsZero() {
+		r.Provider = nil // "provider": {} asks for nothing
+	}
+	if reflect.ValueOf(r).IsZero() {
 		return ns
 	}
-	provider, _ := json.Marshal(rc.Routing.Provider) // strings, booleans and parsed numbers
-	fallbacks, _ := json.Marshal(rc.Routing.Models)
+	fields, _ := json.Marshal(r) // strings, booleans, numbers and JSON that parsed
 	// As in namespaceWithKeyPolicies, no client-chosen namespace holds a NUL.
-	return ns + "\x00routing=" + string(provider) + string(fallbacks)
+	return ns + "\x00routing=" + string(fields)
 }
 
 // semanticPartition scopes semantic cache entries. Only the last user
@@ -588,9 +636,11 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 
 // labelFields are the request fields left out of the cache key. They say how
 // the answer is sent (stream, stream_options) or name the caller or the call
-// (the others); none can change the answer. Every other field is in the key,
-// one the gateway does not know included: a needless miss costs one provider
-// call, a needless hit gives a caller the answer to another request.
+// (the others). None changes the answer of a given provider. A conditional
+// route can choose the provider by them; the provider it chose is in the key
+// (namespaceWithRouting). Every other field is in the key, one the gateway does
+// not know included: a needless miss costs one provider call, a needless hit
+// gives a caller the answer to another request.
 var labelFields = [...]string{
 	"stream", "stream_options", "user", "metadata", "safety_identifier", "prompt_cache_key",
 }

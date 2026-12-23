@@ -119,7 +119,7 @@ func (q *QdrantBackend) Search(scope, text, model string) *models.ChatCompletion
 	}
 
 	hit := result.Result[0]
-	if got, _ := hit.Payload[textTokenPayloadKey].(string); got != token {
+	if !isEntry(hit.Payload, "model", scope, model, token) {
 		return nil
 	}
 	responseJSON, ok := hit.Payload["response"].(string)
