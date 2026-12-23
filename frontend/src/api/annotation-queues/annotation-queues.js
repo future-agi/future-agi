@@ -246,15 +246,47 @@ export const annotationQueueKeys = {
 // Hooks
 // ---------------------------------------------------------------------------
 
+const MAX_QUEUE_LIST_PAGES = 50;
+
 export const useAnnotationQueuesList = (filters = {}, options = {}) => {
+  const { fetchAllPages = false, ...queryOptions } = options;
   return useQuery({
-    queryKey: annotationQueueKeys.list(filters),
-    queryFn: () =>
-      axios.get(annotationQueueEndpoints.list, { params: filters }),
+    queryKey: fetchAllPages
+      ? [...annotationQueueKeys.list(filters), "all-pages"]
+      : annotationQueueKeys.list(filters),
+    queryFn: () => {
+      if (!fetchAllPages) {
+        return axios.get(annotationQueueEndpoints.list, { params: filters });
+      }
+      const fetchPage = async (page, allResults, seenIds) => {
+        const response = await axios.get(annotationQueueEndpoints.list, {
+          params: { ...filters, page },
+        });
+        const data = response?.data || {};
+        const rows = Array.isArray(data.results) ? data.results : [];
+        rows.forEach((row) => {
+          const key = row?.id != null ? String(row.id) : null;
+          if (key && seenIds.has(key)) return;
+          if (key) seenIds.add(key);
+          allResults.push(row);
+        });
+        if (!data.next || rows.length === 0 || page >= MAX_QUEUE_LIST_PAGES) {
+          return {
+            data: {
+              ...data,
+              results: allResults,
+              count: data.count ?? allResults.length,
+            },
+          };
+        }
+        return fetchPage(page + 1, allResults, seenIds);
+      };
+      return fetchPage(1, [], new Set());
+    },
     select: (d) => d.data,
     staleTime: 0,
     refetchOnMount: "always",
-    ...options,
+    ...queryOptions,
   });
 };
 

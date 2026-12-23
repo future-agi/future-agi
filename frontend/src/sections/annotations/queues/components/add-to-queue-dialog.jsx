@@ -91,7 +91,7 @@ export default function AddToQueueDialog({
   const { data: queuesData, isLoading: queuesLoading } =
     useAnnotationQueuesList(
       { limit: 100, ...(searchQuery && { search: searchQuery }) },
-      { enabled: open },
+      { enabled: open, fetchAllPages: true },
     );
   const { mutate: addItems, isPending } = useAddQueueItems();
 
