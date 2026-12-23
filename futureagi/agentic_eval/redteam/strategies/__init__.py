@@ -24,11 +24,20 @@ from agentic_eval.redteam.strategies.exceptions import (
     UnknownStrategyError,
 )
 from agentic_eval.redteam.strategies.pipeline import StrategyPipeline
+from agentic_eval.redteam.strategies.registry import (
+    DEFAULT_STRATEGY_CLASSES,
+    DEFAULT_STRATEGY_NAMES,
+    register_default_strategies,
+)
+
+register_default_strategies()
 
 __all__ = [
     "BaseStrategy",
     "DEFAULT_MAX_DEPTH",
     "DEFAULT_MAX_VARIANTS",
+    "DEFAULT_STRATEGY_CLASSES",
+    "DEFAULT_STRATEGY_NAMES",
     "DuplicateStrategyError",
     "IdentityStrategy",
     "PipelineConfig",
@@ -41,5 +50,6 @@ __all__ = [
     "UnknownStrategyError",
     "get_strategy",
     "list_strategies",
+    "register_default_strategies",
     "register_strategy",
 ]

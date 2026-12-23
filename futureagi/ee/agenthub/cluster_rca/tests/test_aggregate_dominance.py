@@ -28,7 +28,10 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
-from ee.agenthub.cluster_rca.tools import ERROR_CODE_INVALID_ARGS
+from ee.agenthub.cluster_rca.tools import (
+    ERROR_CODE_INVALID_ARGS,
+    ERROR_CODE_UNAVAILABLE,
+)
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -45,6 +48,10 @@ from tracer.models.trace_investigation import (
     TraceInvestigationReport,
 )
 from tracer.services.clickhouse.span_attribute_lookups import AttributeBucket
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 
 @pytest.fixture
@@ -840,3 +847,64 @@ class TestDegenerateSingleBucketMarker:
         assert multi["buckets"][0]["pct"] == 100.0
         assert "degenerate" not in multi
         assert "information" not in multi
+
+
+class TestFailedReadsAreNotEmptyResults:
+    """A read ClickHouse refuses reaches the agent as an error, never as "this
+    cluster has none", which it is told to accept as a settled fact."""
+
+    @pytest.fixture
+    def refusing_clickhouse(self):
+        with (
+            patch(
+                "tracer.services.clickhouse.cluster_rca_spans._analytics."
+                "execute_ch_query",
+                side_effect=RuntimeError("Max query size exceeded"),
+            ) as execute,
+            pinned_read_state(TrajectoryReadState.NOT_READY),
+        ):
+            yield execute
+
+    @pytest.mark.parametrize(
+        ("tool", "args"),
+        [
+            ("list", {"dimension": "spans"}),
+            ("list", {"dimension": "traces"}),
+            ("list", {"dimension": "sessions"}),
+            ("list", {"dimension": "error_messages"}),
+            ("list", {"dimension": "tool_names"}),
+            ("aggregate", {"metric": "span_count", "group_by": "span_status"}),
+            ("aggregate", {"metric": "trace_count", "group_by": "session_id"}),
+            ("timeline", {"bucket": "hour"}),
+        ],
+    )
+    def test_a_refused_read_is_a_retryable_tool_error(
+        self, project, refusing_clickhouse, tool, args
+    ):
+        cluster, _ = _make_cluster(project, "S-REFUSED1")
+        agent = _make_agent(cluster, project)
+
+        first = agent._execute_tool(tool, dict(args))
+        again = agent._execute_tool(tool, dict(args))
+
+        assert first["code"] == ERROR_CODE_UNAVAILABLE
+        assert "Max query size" not in first["message"]
+        # A failed call is not remembered as one that succeeded.
+        assert again["code"] == ERROR_CODE_UNAVAILABLE
+
+    @pytest.mark.parametrize("source", [ClusterSource.SCANNER, ClusterSource.EVAL])
+    def test_the_manifest_does_not_report_an_unknown_span_count_as_zero(
+        self, project, refusing_clickhouse, source
+    ):
+        cluster, trace_ids = _make_cluster(project, "S-MANIFEST", source=source)
+        agent = _make_agent(cluster, project)
+
+        payload = agent._execute_tool(
+            "read", {"entity": "cluster", "id": cluster.cluster_id}
+        )
+
+        assert payload["telemetry"]["traces"] == len(trace_ids)
+        assert payload["telemetry"]["spans"] is None
+        note = payload.get("telemetry_note", "")
+        assert "NO span-level" not in note
+        assert "No span-level" not in note

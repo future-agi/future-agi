@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   post: vi.fn(),
   login: vi.fn(),
+  startAuthentication: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -40,7 +41,7 @@ vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
 }));
 vi.mock("@simplewebauthn/browser", () => ({
-  startAuthentication: vi.fn(),
+  startAuthentication: mocks.startAuthentication,
 }));
 vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 
@@ -109,6 +110,124 @@ describe("two-factor verification post-login path", () => {
 
     await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
     expect(mocks.push).toHaveBeenCalledWith("/dashboard/falcon-ai");
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+});
+
+describe("two-factor sign-in for a re-invitee with no organization", () => {
+  const EXISTING_INVITE_PATH =
+    "/auth/jwt/invitation/accept-existing/signed-token-example";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    window.history.replaceState({}, "", paths.auth.jwt.twoFactor);
+    mocks.login.mockResolvedValue(undefined);
+    mocks.startAuthentication.mockResolvedValue({ id: "example" });
+  });
+
+  function setChallenge(methods) {
+    sessionStorage.setItem(
+      SS_KEY_TWO_FA_CHALLENGE,
+      JSON.stringify({
+        challengeToken: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        methods,
+      }),
+    );
+  }
+
+  it("returns to the accept-existing page after TOTP verification when requires_org_setup is true", async () => {
+    setChallenge(["totp"]);
+    localStorage.setItem("redirectUrl", EXISTING_INVITE_PATH);
+    mocks.post.mockResolvedValueOnce({
+      data: {
+        access: "access-value",
+        refresh: "refresh-value",
+        requires_org_setup: true,
+      },
+    });
+
+    renderVerify("cloud");
+    await verifyWithCode();
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+    expect(mocks.login).toHaveBeenCalledTimes(1);
+    expect(mocks.push).toHaveBeenCalledWith(EXISTING_INVITE_PATH);
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("returns to the accept-existing page after passkey 2FA verification when requires_org_setup is true", async () => {
+    setChallenge(["passkey"]);
+    localStorage.setItem("redirectUrl", EXISTING_INVITE_PATH);
+    mocks.post
+      .mockResolvedValueOnce({
+        data: { challenge: "challenge-value", session_id: "session-2" },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          access: "access-value",
+          refresh: "refresh-value",
+          requires_org_setup: true,
+        },
+      });
+
+    renderVerify("cloud");
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: "Verify with passkey" }),
+    );
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+    expect(mocks.login).toHaveBeenCalledTimes(1);
+    expect(mocks.push).toHaveBeenCalledWith(EXISTING_INVITE_PATH);
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("routes to setup-org after TOTP verification when new_org is true even with a stored invite return path", async () => {
+    setChallenge(["totp"]);
+    localStorage.setItem("redirectUrl", EXISTING_INVITE_PATH);
+    mocks.post.mockResolvedValueOnce({
+      data: {
+        access: "access-value",
+        refresh: "refresh-value",
+        new_org: true,
+      },
+    });
+
+    renderVerify("cloud");
+    await verifyWithCode();
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+    expect(mocks.login).toHaveBeenCalledTimes(1);
+    expect(mocks.push).toHaveBeenCalledWith(paths.auth.jwt.setup_org);
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("routes to setup-org after passkey 2FA verification when new_org is true even with a stored invite return path", async () => {
+    setChallenge(["passkey"]);
+    localStorage.setItem("redirectUrl", EXISTING_INVITE_PATH);
+    mocks.post
+      .mockResolvedValueOnce({
+        data: { challenge: "challenge-value", session_id: "session-3" },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          access: "access-value",
+          refresh: "refresh-value",
+          new_org: true,
+        },
+      });
+
+    renderVerify("cloud");
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: "Verify with passkey" }),
+    );
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+    expect(mocks.login).toHaveBeenCalledTimes(1);
+    expect(mocks.push).toHaveBeenCalledWith(paths.auth.jwt.setup_org);
     expect(localStorage.getItem("redirectUrl")).toBeNull();
   });
 });
