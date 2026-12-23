@@ -174,6 +174,9 @@ class TopicSetupPreviewV2Serializer(TopicSetupPreviewSerializer):
     kind = serializers.ChoiceField(choices=PREVIEW_KINDS)
     # Units per day over the last 30 days, oldest first; [] until filled.
     daily = TopicDailyCountSerializer(many=True)
+    # False when the sample was read without a model (the free preview): the
+    # outcomes then say nothing of how a session ended.
+    judged = serializers.BooleanField()
     first_finding = TopicFirstFindingSerializer(allow_null=True)
     estimate = TopicEstimateV2Serializer()
     # On a failed preview only, why as a code: "no_model" when the models

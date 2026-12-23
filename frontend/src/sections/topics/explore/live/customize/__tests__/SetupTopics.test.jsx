@@ -119,6 +119,41 @@ describe("Setting Topics up", () => {
     expect(screen.getByText("Shows how each ends")).toBeVisible();
   });
 
+  it("says a preview read without a model judges nothing", async () => {
+    const unclear = (name, sessions) => ({
+      ...want(name, sessions, 0),
+      outcomes: { unresolved: 3 },
+    });
+    h.preview = {
+      data: {
+        ...PREVIEW,
+        judged: false,
+        topics: [unclear("refund · order", 260), unclear("billing", 200)],
+      },
+    };
+    setup();
+    expect(await screen.findByText("Preview: What users want")).toBeVisible();
+    // No share resolved, no colours and no warning: only how many.
+    expect(screen.queryByText(PREVIEW.first_finding.text)).toBeNull();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "What the colours mean" }),
+    ).toBeNull();
+    expect(screen.getByText("260")).toBeVisible();
+    expect(
+      screen.getByText(/How each one ended is not judged here/),
+    ).toBeVisible();
+    // How endings look is shown on an example, marked as one.
+    expect(screen.getAllByText("Example")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    expect(
+      await screen.findByText(/How each one ended is not judged here/),
+    ).toBeVisible();
+  });
+
   it("walks what is read, the preview and Turn on, sorting the sample first", async () => {
     setup();
     await waitFor(() => expect(h.start).toHaveBeenCalled());

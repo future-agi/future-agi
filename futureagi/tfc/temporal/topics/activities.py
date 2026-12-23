@@ -156,6 +156,7 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
     # The scope's own dates, when it has them, say nothing about a month.
     own_dates = len(discover.scope_with_window(scope, window)) == len(scope)
     spend = Spend()
+    basic = config is None or config.basic_only
     try:
         found = discover.discover(
             str(project.id),
@@ -165,7 +166,7 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
             redact_pii=bool(config and config.redact_pii),
             naming_language=config.naming_language if config else "",
             sample_size=input.sample_size,
-            basic_only=config is None or config.basic_only,
+            basic_only=basic,
             spend=spend,
         )
     except discover.EmbeddingsUnavailable:
@@ -182,6 +183,7 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
         input.preview_id,
         found,
         sessions_per_month=None if own_dates else found["population"],
+        judged=not basic,
     )
     logger.info(
         "topics_setup_previewed",

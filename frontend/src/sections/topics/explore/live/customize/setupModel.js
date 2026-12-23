@@ -8,18 +8,25 @@ const isOther = (name) => /^other$/i.test(String(name ?? "").trim());
 export const PREVIEW_PATIENCE_MS = 30000;
 
 /**
+ * Whether the preview says how its sessions ended. The free one is read
+ * without a model and judges nothing (`judged` false).
+ */
+export const previewJudged = (preview) => preview?.judged !== false;
+
+/**
  * The sample's What users want topics as the outcome bars draw them,
- * biggest first, with Other last.
+ * biggest first, with Other last; with no outcomes where none was judged.
  */
 export function setupFound(preview) {
   const want = (preview?.topics ?? []).filter(
     (t) => !t.lens || t.lens === "want",
   );
+  const judged = previewJudged(preview);
   const rows = want.map((t) => ({
     id: t.name,
     name: t.name,
     sessions: t.sessions ?? 0,
-    outcomes: t.outcomes ?? null,
+    outcomes: judged ? t.outcomes ?? null : null,
   }));
   const named = rows
     .filter((t) => !isOther(t.name))
