@@ -179,8 +179,8 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
         measure with its change against the compare, plus Other, totals and
         the filters in words. ``source=insights_report`` reads a finished
         report run's kept units instead (no compare). While the project's
-        first sort runs, the counts are the ones so far and are compared with
-        nothing: the days before are sorted last."""
+        first sort runs, the counts are the ones so far, with no change
+        against the compare, as the days before are sorted last."""
         return self._read(request, request.validated_query_data, sorting=True)
 
     def _read(self, request, data, *, sorting: bool = False):

@@ -11,6 +11,7 @@ tests run before the shared urls.py gains them.
 
 from __future__ import annotations
 
+import inspect
 import json
 import uuid
 from contextlib import contextmanager
@@ -21,10 +22,12 @@ from django.core.cache import cache
 from django.urls import include, path
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.schemas.inspectors import ViewInspector
 from rest_framework.test import APIClient
 
 from accounts.models.user import OrgApiKey
 from tfc.middleware.workspace_context import clear_workspace_context
+from tracer import topics_urls
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicConfig, TopicConfigStatus
 from tracer.services.topics import analytics, changes, faults, scope, store
@@ -796,3 +799,19 @@ def test_paused_project_keeps_its_last_overview_without_permitting_writes(
     assert topics_off(GeneralMethods(), config).status_code == 409
     config.refresh_from_db()
     assert config.status == TopicConfigStatus.PAUSED_CREDITS
+
+
+def test_the_api_reference_holds_every_topics_description_whole():
+    """The reference is written from the handlers' docstrings, where a line
+    that starts with one word and a colon is read as the title of a section
+    of its own: the text from there on is left out."""
+    cut = [
+        f"{route.callback.cls.__name__}.{method}: {line}"
+        for route in topics_urls.urlpatterns
+        for method in ("get", "post", "put", "patch", "delete")
+        for line in (
+            inspect.getdoc(getattr(route.callback.cls, method, None)) or ""
+        ).splitlines()
+        if ViewInspector.header_regex.match(line)
+    ]
+    assert cut == []

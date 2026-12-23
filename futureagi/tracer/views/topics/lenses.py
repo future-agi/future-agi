@@ -284,8 +284,8 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
         },
     )
     def post(self, request):
-        """Read a few of the project's sessions through a lens before adding
-        it: each session's opening words and the label the lens gives it.
+        """Read a few of the project's sessions through a lens before it is
+        added, for each session's opening words and the label it gets.
         Nothing is stored. With ``preview_id`` they are units that grouping
         preview put in its groups, read with no model (``page`` moves on to
         the next ones); without one they are read with the model, and a

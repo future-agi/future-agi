@@ -253,8 +253,8 @@ class TopicReviewListView(TopicsLicenseRequired, APIView):
         responses={200: TopicReviewListV2ResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        """The possible new topics still waiting for a decision, largest
-        first: of one lens, or of every lens when none is named."""
+        """The possible new topics still waiting for a decision, the largest
+        first, of one lens, or of every lens when none is named."""
         data = request.validated_query_data
         project = scoped_project(request, data["project_id"])
         if project is None:
