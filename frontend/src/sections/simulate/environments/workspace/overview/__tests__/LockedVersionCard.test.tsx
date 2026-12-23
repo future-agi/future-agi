@@ -5,14 +5,15 @@ import userEvent from "@testing-library/user-event";
 import type {
   HarnessLockPreviewApi,
   HarnessLockedVersionApi,
-  HarnessVersionApi,
 } from "src/generated/api-contracts/api.schemas";
 import type { LockedVersion, VersionPair } from "../LockedVersionCard";
 
 // A version row as the read sends it, with only the fields the card reads.
-interface PieceRow
-  extends Pick<HarnessVersionApi, "id" | "status" | "is_default"> {
+interface PieceRow {
+  id: string;
   label: string;
+  status: string;
+  is_default: boolean;
   source?: { repository: string; ref: string; commit_sha: string };
 }
 
@@ -649,9 +650,7 @@ describe("LockedVersionCard read errors, pending states, and viewer hint", () =>
     const user = userEvent.setup();
     render(<LockedVersionCard envId="env-bg-err" />);
 
-    expect(
-      screen.queryByTestId("locked-version-error"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("locked-version-error")).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /^unlock$/i }),
     ).toBeInTheDocument();
