@@ -766,6 +766,9 @@ describe("A submission's page: the next action", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Withdraw this submission" }),
     );
+    // Where the page asks before it withdraws, the box is confirmed.
+    const confirm = screen.queryByTestId("hub-withdraw-confirm");
+    if (confirm) fireEvent.click(confirm);
     await waitFor(() =>
       expect(screen.queryByTestId("hub-withdraw")).toBeNull(),
     );
