@@ -1966,7 +1966,9 @@ def _statement_setting_scalar_columns_sql() -> str:
         f"getSetting({_sql_text(setting)}) AS {name}"
         for name, setting in PROBE_OVERFLOW_SETTINGS
     )
-    row_settings = (f"{expression} AS {name}" for name, expression in PROBE_ROW_SETTINGS)
+    row_settings = (
+        f"{expression} AS {name}" for name, expression in PROBE_ROW_SETTINGS
+    )
     return ", ".join((*modes, *row_settings))
 
 
