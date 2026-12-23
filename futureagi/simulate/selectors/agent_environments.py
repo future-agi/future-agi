@@ -5,14 +5,17 @@ production change reaches all start from these, so they agree on which builds ar
 agent's.
 """
 
+import uuid
 from collections.abc import Iterable
-from typing import Any, TypeVar
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from django.db.models import (
     Case,
     Exists,
     F,
     Func,
+    IntegerField,
     OuterRef,
     Q,
     QuerySet,
@@ -22,11 +25,15 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.fields.json import KT
+from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Cast, Coalesce
 
 from simulate.models import AgentDefinition, AgentVersion, HostedHarnessJob
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
+
+if TYPE_CHECKING:
+    from accounts.models import Organization
+    from accounts.models.workspace import Workspace
 
 _Jobs = TypeVar("_Jobs", bound=QuerySet[Any])
 
@@ -50,6 +57,128 @@ LISTED = (
     )
     | UNSTARTED_AUTO
 ) & Q(payload__metadata__benchmark_job__isnull=True)
+
+LISTED_BIT = 1
+UNSTARTED_AUTO_BIT = 2
+AUTO_FAILED_BIT = 4
+_CLASS_CODES = range(8)
+LISTED_CLASSES = tuple(code for code in _CLASS_CODES if code & LISTED_BIT)
+UNSTARTED_AUTO_CLASSES = tuple(
+    code for code in _CLASS_CODES if code & UNSTARTED_AUTO_BIT
+)
+AUTO_FAILED_CLASSES = tuple(code for code in _CLASS_CODES if code & AUTO_FAILED_BIT)
+NOT_AUTOMATIC_CLASSES = tuple(
+    code for code in _CLASS_CODES if not code & UNSTARTED_AUTO_BIT
+)
+
+_COMPLETED = HostedHarnessJob.State.COMPLETED.value
+_FAILED = HostedHarnessJob.State.FAILED.value
+_CANCELED = HostedHarnessJob.State.CANCELED.value
+_UNSTARTED_AUTO_SQL = (
+    "(m #> '{adaptation,mode}') = '\"run\"'::jsonb "
+    "AND (m #> '{adaptation_result,run}') IS NULL"
+)
+_LISTED_SQL = (
+    "((m #> '{adaptation}') IS NULL "
+    "OR ((m #> '{adaptation,mode}') = '\"review\"'::jsonb "
+    f"AND NOT (s = '{_COMPLETED}')) "
+    f"OR ({_UNSTARTED_AUTO_SQL})) "
+    "AND (m #> '{benchmark_job}') IS NULL"
+)
+_AUTO_FAILED_SQL = (
+    f"{_UNSTARTED_AUTO_SQL} AND (s IN ('{_FAILED}', '{_CANCELED}') "
+    "OR (m #> '{adaptation_result,run_failure}') IS NOT NULL "
+    "OR (m #> '{adaptation_result,compose}') IS NOT NULL)"
+)
+_LISTING_CLASS_SQL = (
+    f"(SELECT CASE WHEN {_LISTED_SQL} THEN {LISTED_BIT} ELSE 0 END"
+    f" + CASE WHEN {_UNSTARTED_AUTO_SQL} THEN {UNSTARTED_AUTO_BIT} ELSE 0 END"
+    f" + CASE WHEN {_AUTO_FAILED_SQL} THEN {AUTO_FAILED_BIT} ELSE 0 END"
+    " FROM (SELECT %(expressions)s OFFSET 0) AS listing (m, s))"
+)
+
+
+def listing_class() -> Func:
+    """``LISTED``, ``UNSTARTED_AUTO`` and ``AUTO_FAILED`` as the bits of one number, so a
+    row's metadata is read once.
+
+    ``_LISTING_CLASS_SQL`` repeats those three rules in SQL: change a rule in both places.
+    ``test_listing_class_matches_the_listed_and_automatic_rules_row_by_row`` pins them.
+    """
+    return Func(
+        KeyTransform("metadata", "payload"),
+        F("state"),
+        template=_LISTING_CLASS_SQL,
+        output_field=IntegerField(),
+    )
+
+
+def with_listing_class(queryset: _Jobs) -> _Jobs:
+    """Alias ``list_class``, the row's ``listing_class``.
+
+    ``list_class__in`` with ``LISTED_CLASSES``, ``UNSTARTED_AUTO_CLASSES`` or
+    ``AUTO_FAILED_CLASSES`` must equal ``LISTED``, ``UNSTARTED_AUTO`` or ``AUTO_FAILED``;
+    ``test_listing_class_matches_the_listed_and_automatic_rules_row_by_row`` pins it.
+    """
+    if "list_class" in queryset.query.annotations:
+        return queryset
+    return queryset.alias(list_class=listing_class())
+
+
+def _canonical_uuid(raw: Any) -> uuid.UUID | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = uuid.UUID(raw)
+    except ValueError:
+        return None
+    return parsed if str(parsed) == raw else None
+
+
+def _pending_compositions(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    return with_listing_class(queryset).filter(Q(list_class__in=UNSTARTED_AUTO_CLASSES))
+
+
+def pending_composition_ids(queryset: QuerySet[HostedHarnessJob]) -> list[uuid.UUID]:
+    """The compositions the automatic adaptations in ``queryset`` still stand for.
+
+    Over the jobs of one organization and workspace, must equal the rows where
+    ``pending_adaptation_parent()`` holds;
+    ``test_pending_compositions_match_the_pending_parent_rule`` pins it.
+    """
+    raw_ids = _pending_compositions(queryset).values_list(
+        KT("payload__metadata__adaptation_result__composition_id"), flat=True
+    )
+    pending = [
+        parsed for raw in raw_ids if (parsed := _canonical_uuid(raw)) is not None
+    ]
+    return list(dict.fromkeys(pending))
+
+
+def pending_composition_keys(
+    queryset: QuerySet[HostedHarnessJob],
+) -> set[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID]]:
+    """``pending_composition_ids`` across tenants: (organization, workspace, composition).
+
+    Must equal the rows where ``pending_adaptation_parent()`` holds, each with its own
+    organization and workspace;
+    ``test_pending_compositions_match_the_pending_parent_rule`` pins it.
+    """
+    keys: set[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID]] = set()
+    for organization_id, workspace_id, raw in _pending_compositions(
+        queryset
+    ).values_list(
+        "organization_id",
+        "workspace_id",
+        KT("payload__metadata__adaptation_result__composition_id"),
+    ):
+        parsed = _canonical_uuid(raw)
+        if parsed is not None:
+            keys.add((organization_id, workspace_id, parsed))
+    return keys
+
 
 # A build holds its agent through the version it was made from until its scenarios are submitted
 # and it is linked to a test; from then on, through the test. An environment of a deleted test is
@@ -237,3 +366,39 @@ def deduplicate_environment_rows(
     return queryset.alias(
         pending_adaptation_parent=pending_adaptation_parent(),
     ).filter(pending_adaptation_parent=False)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ListedEnvironmentScope:
+    candidates: QuerySet[HostedHarnessJob]
+    listed: QuerySet[HostedHarnessJob]
+
+
+def listed_environment_scope(
+    organization: "Organization", workspace: "Workspace | None"
+) -> ListedEnvironmentScope:
+    """What the Environments list shows in one organization and workspace.
+
+    ``listed`` must equal ``deduplicate_environment_rows(listed_environment_jobs())`` in
+    that scope; ``test_pending_compositions_match_the_pending_parent_rule`` pins it.
+    ``candidates`` also holds the unlisted jobs, for a count that classifies rows itself.
+    """
+    jobs = with_listing_class(
+        environment_jobs().filter(organization=organization).filter(in_scope(workspace))
+    )
+    pending = pending_composition_ids(jobs)
+    candidates = jobs.exclude(id__in=pending) if pending else jobs
+    return ListedEnvironmentScope(
+        candidates=candidates,
+        listed=candidates.filter(Q(list_class__in=LISTED_CLASSES)),
+    )
+
+
+def still_listed_ids(page_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    # A handoff mid-request was already counted, so ``count`` is one above the rows shown.
+    composed_since = set(
+        pending_composition_ids(
+            HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+        )
+    )
+    return [job_id for job_id in page_ids if job_id not in composed_since]
