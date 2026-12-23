@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import { useState } from "react";
 
+import LoadFailedState from "src/components/load-failed-state";
 import axios, { endpoints } from "src/utils/axios";
 import { formatUsageUnit, fUsage } from "src/utils/format-number";
 
@@ -28,7 +29,6 @@ WorkspaceBreakdown.propTypes = {
   period: PropTypes.string,
   periodEnd: PropTypes.string,
   displayUnit: PropTypes.string,
-  refreshing: PropTypes.bool,
 };
 
 export default function WorkspaceBreakdown({
@@ -36,12 +36,17 @@ export default function WorkspaceBreakdown({
   period,
   periodEnd,
   displayUnit,
-  refreshing,
 }) {
   const [orderBy, setOrderBy] = useState("usage");
   const [order, setOrder] = useState("desc");
 
-  const { data: workspaces, isLoading } = useQuery({
+  const {
+    data: workspaces,
+    isLoading,
+    isError,
+    refetch,
+    isRefetching,
+  } = useQuery({
     queryKey: ["v2-workspace-breakdown", dimension, period, periodEnd],
     queryFn: () =>
       axios.get(endpoints.settings.v2.usageWorkspaceBreakdown, {
@@ -53,7 +58,7 @@ export default function WorkspaceBreakdown({
       }),
     select: (res) => res.data?.result?.workspaces || [],
     enabled: !!dimension,
-    meta: { errorHandled: refreshing },
+    meta: { errorHandled: true },
   });
 
   const sortedWorkspaces = [...(workspaces || [])].sort((a, b) => {
@@ -75,6 +80,16 @@ export default function WorkspaceBreakdown({
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={200} />;
+  }
+
+  if (isError && !workspaces) {
+    return (
+      <LoadFailedState
+        title="The workspace breakdown couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   if (!workspaces || workspaces.length === 0) {

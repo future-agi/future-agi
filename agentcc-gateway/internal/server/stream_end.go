@@ -13,7 +13,7 @@ import (
 // contexts when graceful shutdown reaches its deadline, so streaming handlers
 // can emit an error event, record partial usage/cost, and log the request
 // before the process exits.
-var errServerShutdown = errors.New("server shutdown")
+var errServerShutdown = models.ErrServerShutdown
 
 // isServerShutdown reports whether ctx was canceled because the gateway
 // reached its shutdown deadline.

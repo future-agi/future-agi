@@ -1160,6 +1160,9 @@ import type {
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
   HarnessEventBatchResponseApi,
+  HarnessHandEditRefusalApi,
+  HarnessHandEditRequestApi,
+  HarnessHandEditUndoApi,
   HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
@@ -3214,6 +3217,7 @@ import type {
   UserAlertMonitorLogWriteResponseApi,
   UserAlertMonitorMetricOptionsResponseApi,
   UserAlertMonitorPreviewGraphApi,
+  UserAlertMonitorThresholdPreviewResponseApi,
   UserChecksResponseApi,
   UserCodeExampleResponseApi,
   UserEvalMutationRequestApi,
@@ -123439,6 +123443,165 @@ export const simulateApiHarnessEnvironmentsDrafts = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsHandEditResponse200 = {
+  data: HarnessDraftsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse422 = {
+  data: HarnessHandEditRefusalApi;
+  status: 422;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 422>;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponseSuccess =
+  simulateApiHarnessEnvironmentsHandEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsHandEditResponseError = (
+  | simulateApiHarnessEnvironmentsHandEditResponse400
+  | simulateApiHarnessEnvironmentsHandEditResponse403
+  | simulateApiHarnessEnvironmentsHandEditResponse404
+  | simulateApiHarnessEnvironmentsHandEditResponse409
+  | simulateApiHarnessEnvironmentsHandEditResponse422
+  | simulateApiHarnessEnvironmentsHandEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsHandEditResponse =
+  | simulateApiHarnessEnvironmentsHandEditResponseSuccess
+  | simulateApiHarnessEnvironmentsHandEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsHandEditUrl = (id: string) => {
+  return `/simulate/api/harness-environments/${id}/drafts/hand-edits/`;
+};
+
+/**
+ * Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the
+drafts. Makes no model call and no usage.
+ */
+export const simulateApiHarnessEnvironmentsHandEdit = async (
+  id: string,
+  harnessHandEditRequestApi: HarnessHandEditRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsHandEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsHandEditResponse>(
+    getSimulateApiHarnessEnvironmentsHandEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessHandEditRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse200 = {
+  data: HarnessDraftsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse422 = {
+  data: HarnessHandEditRefusalApi;
+  status: 422;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 422>;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseSuccess =
+  simulateApiHarnessEnvironmentsUndoHandEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsUndoHandEditResponseError = (
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse400
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse403
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse404
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse409
+  | simulateApiHarnessEnvironmentsUndoHandEditResponse422
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsUndoHandEditResponse =
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseSuccess
+  | simulateApiHarnessEnvironmentsUndoHandEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsUndoHandEditUrl = (
+  id: string,
+  editId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/drafts/hand-edits/${editId}/undo/`;
+};
+
+/**
+ * Undo one hand edit: what it replaced comes back where it was; returns the drafts.
+ */
+export const simulateApiHarnessEnvironmentsUndoHandEdit = async (
+  id: string,
+  editId: string,
+  harnessHandEditUndoApi: HarnessHandEditUndoApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsUndoHandEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsUndoHandEditResponse>(
+    getSimulateApiHarnessEnvironmentsUndoHandEditUrl(id, editId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessHandEditUndoApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsDraftsDraftsReviewResponse200 = {
   data: HarnessDraftReviewApi;
   status: 200;
@@ -175311,6 +175474,64 @@ export const tracerUserAlertsPreviewGraph = async (
   );
 };
 
+export type tracerUserAlertsPreviewResponse200 = {
+  data: UserAlertMonitorThresholdPreviewResponseApi;
+  status: 200;
+};
+
+export type tracerUserAlertsPreviewResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerUserAlertsPreviewResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerUserAlertsPreviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 503>;
+};
+
+export type tracerUserAlertsPreviewResponseSuccess =
+  tracerUserAlertsPreviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerUserAlertsPreviewResponseError = (
+  | tracerUserAlertsPreviewResponse400
+  | tracerUserAlertsPreviewResponse503
+  | tracerUserAlertsPreviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerUserAlertsPreviewResponse =
+  | tracerUserAlertsPreviewResponseSuccess
+  | tracerUserAlertsPreviewResponseError;
+
+export const getTracerUserAlertsPreviewUrl = () => {
+  return `/tracer/user-alerts/preview/`;
+};
+
+/**
+ * Preview an unsaved definition over at most seven days / 168 intervals.
+ */
+export const tracerUserAlertsPreview = async (
+  userAlertMonitorApi: NonReadonly<UserAlertMonitorApi>,
+  options?: RequestInit,
+): Promise<tracerUserAlertsPreviewResponse> => {
+  return apiMutator<tracerUserAlertsPreviewResponse>(
+    getTracerUserAlertsPreviewUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(userAlertMonitorApi),
+    },
+  );
+};
+
 export type tracerUserAlertsReadResponse200 = {
   data: UserAlertMonitorApi;
   status: 200;
@@ -175577,6 +175798,71 @@ export const tracerUserAlertsGraphData = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerUserAlertsPreviewEditResponse200 = {
+  data: UserAlertMonitorThresholdPreviewResponseApi;
+  status: 200;
+};
+
+export type tracerUserAlertsPreviewEditResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerUserAlertsPreviewEditResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerUserAlertsPreviewEditResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerUserAlertsPreviewEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 503>;
+};
+
+export type tracerUserAlertsPreviewEditResponseSuccess =
+  tracerUserAlertsPreviewEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerUserAlertsPreviewEditResponseError = (
+  | tracerUserAlertsPreviewEditResponse400
+  | tracerUserAlertsPreviewEditResponse404
+  | tracerUserAlertsPreviewEditResponse503
+  | tracerUserAlertsPreviewEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerUserAlertsPreviewEditResponse =
+  | tracerUserAlertsPreviewEditResponseSuccess
+  | tracerUserAlertsPreviewEditResponseError;
+
+export const getTracerUserAlertsPreviewEditUrl = (id: string) => {
+  return `/tracer/user-alerts/${id}/preview/`;
+};
+
+/**
+ * Preview unsaved edits without changing the saved monitor.
+ */
+export const tracerUserAlertsPreviewEdit = async (
+  id: string,
+  userAlertMonitorApi: NonReadonly<UserAlertMonitorApi>,
+  options?: RequestInit,
+): Promise<tracerUserAlertsPreviewEditResponse> => {
+  return apiMutator<tracerUserAlertsPreviewEditResponse>(
+    getTracerUserAlertsPreviewEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(userAlertMonitorApi),
     },
   );
 };

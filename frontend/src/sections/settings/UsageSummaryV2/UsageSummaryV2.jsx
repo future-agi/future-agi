@@ -37,12 +37,14 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import MetricStrip from "src/components/metric-strip";
+import LoadFailedState from "src/components/load-failed-state";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency, fUsage, formatUsageUnit } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
 import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import PendingCancelNotice from "../BillingV2/PendingCancelNotice";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
@@ -1184,6 +1186,7 @@ export default function UsageSummaryV2() {
     isError,
     dataUpdatedAt,
     isPlaceholderData: loading,
+    refetch: refetchOverview,
   } = useQuery({
     queryKey: ["v2-usage-overview", periodParams],
     queryFn: () =>
@@ -1193,7 +1196,7 @@ export default function UsageSummaryV2() {
     select: (res) => res.data?.result,
     refetchInterval: 60000,
     placeholderData: keepPreviousData,
-    meta: { errorHandled: isRefreshing },
+    meta: { errorHandled: true },
   });
 
   useEffect(() => {
@@ -1307,32 +1310,9 @@ export default function UsageSummaryV2() {
     );
   }
 
-  const addonFeesUsd =
-    typeof overview?.addon_fees_usd === "number"
-      ? overview.addon_fees_usd
-      : typeof overview?.addon_fee_usd === "number"
-        ? overview.addon_fee_usd
-        : 0;
-  const planAndAddonFeeTotal = Number(
-    overview?.platform_fee ?? addonFeesUsd ?? 0,
-  );
-  const showPlanAndAddonFeesRow = planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
-
-  return (
-    <Box>
-      {/* Pending add-on cancellation notice */}
-      {overview?.pending_cancel && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          You&apos;ve requested to cancel your add-on. Your plan will become
-          inactive
-          {overview.cancel_at
-            ? ` on ${new Date(overview.cancel_at).toLocaleDateString()}`
-            : " at the end of the current billing cycle"}
-          .
-        </Alert>
-      )}
-
-      {/* ── Banners ── */}
+  const notices = (
+    <>
+      <PendingCancelNotice overview={overview} sx={{ mb: 2 }} />
       {banners?.map((banner) => (
         <Alert
           key={banner.id}
@@ -1349,6 +1329,37 @@ export default function UsageSummaryV2() {
           {banner.message}
         </Alert>
       ))}
+    </>
+  );
+
+  // Amounts that could not be read must not show as $0 and "No usage data yet".
+  if (!overview || overview.amounts_unavailable === true) {
+    return (
+      <Box>
+        {notices}
+        <LoadFailedState
+          title="Usage couldn't be loaded"
+          onRetry={refetchOverview}
+          retrying={isFetching}
+        />
+      </Box>
+    );
+  }
+
+  const addonFeesUsd =
+    typeof overview?.addon_fees_usd === "number"
+      ? overview.addon_fees_usd
+      : typeof overview?.addon_fee_usd === "number"
+        ? overview.addon_fee_usd
+        : 0;
+  const planAndAddonFeeTotal = Number(
+    overview?.platform_fee ?? addonFeesUsd ?? 0,
+  );
+  const showPlanAndAddonFeesRow = planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
+
+  return (
+    <Box>
+      {notices}
 
       {/* ── Hero Section ── */}
       <Stack
@@ -1704,7 +1715,6 @@ export default function UsageSummaryV2() {
           period={periodParams.period}
           periodEnd={periodParams.period_end}
           loading={loading}
-          refreshing={isRefreshing}
         />
       )}
     </Box>
@@ -1725,16 +1735,9 @@ DimensionDetail.propTypes = {
   period: PropTypes.string,
   periodEnd: PropTypes.string,
   loading: PropTypes.bool,
-  refreshing: PropTypes.bool,
 };
 
-function DimensionDetail({
-  dimensions,
-  period,
-  periodEnd,
-  loading,
-  refreshing,
-}) {
+function DimensionDetail({ dimensions, period, periodEnd, loading }) {
   const theme = useTheme();
   const [selectedDim, setSelectedDim] = useState(dimensions[0]?.key || "");
   const [selectedSourceKey, setSelectedSourceKey] = useState("");
@@ -1860,7 +1863,6 @@ function DimensionDetail({
           periodEnd={periodEnd}
           freeAllowance={activeSource.free_allowance}
           displayUnit={activeSource.display_unit}
-          refreshing={refreshing}
         />
       </Section>
 
@@ -1874,7 +1876,6 @@ function DimensionDetail({
           period={period}
           periodEnd={periodEnd}
           displayUnit={activeSource.display_unit}
-          refreshing={refreshing}
         />
       </Section>
     </Box>

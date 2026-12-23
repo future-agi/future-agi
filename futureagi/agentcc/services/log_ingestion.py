@@ -18,6 +18,7 @@ from agentcc.models import (
     AgentccRequestOutcome,
     AgentccSession,
 )
+from agentcc.services.cost_pricing import is_unpriced
 from agentcc.services.key_metadata import (
     KEY_BILLING_METADATA,
     PLATFORM_FUNDED_BILLING,
@@ -370,6 +371,19 @@ class _EntryKeys:
         return key_id, self._names.get(key_id, "")
 
 
+def _event_cost(entry):
+    """The cost a webhook reports: the one of the stored request log, or None
+    when nothing priced the request, so that a receiver cannot read it as free."""
+    if entry.get("cache_hit"):
+        return 0.0
+    metadata = entry.get("metadata")
+    source = entry.get("cost_source") or (
+        metadata.get("cost_source") if isinstance(metadata, dict) else None
+    )
+    cost = _compute_cost(entry)
+    return None if is_unpriced(source, cost) else float(cost)
+
+
 def _dispatch_webhook_events(org, logs, keys=None):
     from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
     from agentcc.services.notification_filters import matches, route_fields
@@ -427,9 +441,7 @@ def _dispatch_webhook_events(org, logs, keys=None):
             # says separately whether the match was Monitor-only.
             "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
             "guardrail_monitored": _monitor_only(entry),
-            "cost": 0.0
-            if bool(entry.get("cache_hit", False))
-            else float(entry.get("cost", 0) or 0),
+            "cost": _event_cost(entry),
         }
 
         for event_type in _event_types(entry):
