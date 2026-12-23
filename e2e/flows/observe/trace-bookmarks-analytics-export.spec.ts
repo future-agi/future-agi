@@ -269,9 +269,9 @@ test(
       await test.step('Export options and Manage schedules open cleanly', async () => {
         await page.keyboard.press('Escape');
         for (const name of ['Export options', 'Manage schedules']) {
-          if (!(await page.getByRole('button', { name: 'Export all rows' }).isVisible())) {
-            await page.getByRole('button', { name: 'Export', exact: true }).click();
-          }
+          // Opening a dialog closes the export menu, and its closing animation still counts as visible.
+          await expect(page.getByRole('button', { name: 'Export all rows' })).toBeHidden();
+          await page.getByRole('button', { name: 'Export', exact: true }).click();
           await page.getByRole('button', { name }).click();
           const dialog = page.getByRole('dialog').last();
           await expect(dialog).toBeVisible({ timeout: UI_READY });
