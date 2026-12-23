@@ -10,8 +10,10 @@ import {
   isSimpleSamplingPolicy,
   samplingContextError,
   samplingMatcherValue,
+  samplingWindowInvalid,
   simpleGroupsForValues,
   simpleSamplingPolicy,
+  toSamplingIsoTimestamp,
 } from "./simpleSamplingPolicy";
 const values = {
   rowType: "spans",
@@ -158,5 +160,63 @@ describe("opaque advanced settings and unchanged rule validation", () => {
       }),
     ).toMatch(/valid past sampling window/);
     expect(policy).toEqual(before);
+  });
+});
+
+describe("timezone-aware ISO window normalization", () => {
+  it("converts naive local start/end strings into UTC ISO timestamps", () => {
+    const startLocal = "2026-10-01 00:00:00";
+    const endLocal = "2026-10-02 00:00:00";
+    const policy = simpleSamplingPolicy({
+      rowType: "spans",
+      runType: "historical",
+      startDate: startLocal,
+      endDate: endLocal,
+      samplingRate: 50,
+    });
+    expect(policy.window).toEqual({
+      start: new Date(startLocal).toISOString(),
+      end: new Date(endLocal).toISOString(),
+    });
+    expect(samplingWindowInvalid(policy)).toBe(false);
+  });
+
+  it("rejects naive timestamps without a timezone designator in samplingWindowInvalid", () => {
+    const naivePolicy = {
+      ...simpleSamplingPolicy(values),
+      window: {
+        start: "2026-10-01 00:00:00",
+        end: "2026-10-02 00:00:00",
+      },
+    };
+    expect(samplingWindowInvalid(naivePolicy)).toBe(true);
+    expect(
+      samplingWindowInvalid({
+        ...naivePolicy,
+        window: {
+          start: "2026-10-01T00:00:00+05:30",
+          end: "2026-10-02T00:00:00+05:30",
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("normalizes naive window bounds in samplingPolicyForApi without mutating input", () => {
+    const input = {
+      ...defaultSamplingPolicy(),
+      window: {
+        start: "2026-10-01 00:00:00",
+        end: "2026-10-02 00:00:00",
+      },
+    };
+    const wire = samplingPolicyForApi(input);
+    expect(wire.window).toEqual({
+      start: toSamplingIsoTimestamp("2026-10-01 00:00:00"),
+      end: toSamplingIsoTimestamp("2026-10-02 00:00:00"),
+    });
+    expect(input.window).toEqual({
+      start: "2026-10-01 00:00:00",
+      end: "2026-10-02 00:00:00",
+    });
   });
 });
