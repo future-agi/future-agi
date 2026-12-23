@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { AxiosError, type InternalAxiosRequestConfig } from "axios";
 import {
@@ -63,6 +67,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   axiosInstance.defaults.adapter = realAdapter;
+  onlineManager.setOnline(true);
 });
 
 describe("a run's failed request", () => {
@@ -95,6 +100,18 @@ describe("a run's failed request", () => {
     const { error } = await run();
     expect(error).toBeTruthy();
     expect(didNotRun(error)).toBe(false);
+    expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends at once while the browser is offline, and is not sent later", async () => {
+    adapter.mockImplementation((config: InternalAxiosRequestConfig) =>
+      Promise.reject(new AxiosError("Network Error", "ERR_NETWORK", config)),
+    );
+    onlineManager.setOnline(false);
+    const { error } = await run();
+    expect(didNotRun(error)).toBe(false);
+    onlineManager.setOnline(true);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(adapter).toHaveBeenCalledTimes(1);
   });
 

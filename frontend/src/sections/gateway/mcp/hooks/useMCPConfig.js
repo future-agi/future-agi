@@ -172,6 +172,8 @@ export function useTestMCPTool({ meta } = {}) {
   const running = useIsMutating({ mutationKey: TOOL_RUN_KEY }) > 0;
   const run = useMutation({
     mutationKey: TOOL_RUN_KEY,
+    // Offline, a run fails now. It is never kept and sent later.
+    networkMode: "always",
     meta,
     mutationFn: async ({ gatewayId, name, arguments: args }) => {
       const { data } = await axios.post(
