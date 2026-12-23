@@ -216,6 +216,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
 		_, err := h.runNonStream(jobCtx, jobRC, h.registry.CurrentInstance(provider), orgCfg)
+		err = budgetHopError(jobRC, err)
 		// A job whose answer an output check withheld fails with that
 		// guardrail's error, as its synchronous request would.
 		err = pipelineErr(jobRC, err)

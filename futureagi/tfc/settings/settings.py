@@ -2898,6 +2898,11 @@ AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
 AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
     "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
 )
+# The longest that one database query of the gateway's analytics and log pages
+# may run (0 disables the limit).
+AGENTCC_READ_QUERY_TIMEOUT_SECONDS = env_int(
+    "AGENTCC_READ_QUERY_TIMEOUT_SECONDS", 60, minimum=0
+)
 
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same

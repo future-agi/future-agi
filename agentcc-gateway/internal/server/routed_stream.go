@@ -239,7 +239,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 						}
 						break
 					}
-					err := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
+					err := h.retryLeasedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, fbLease, func(kind models.AttemptKind, previous error) error {
 						return openStream(ctx, fbProvider, fbProviderID, kind, previous, false)
 					})
 					if err == nil {
@@ -251,7 +251,6 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 						return nil
 					}
 					fbHold.Rollback()
-					fbLease.Complete(ctx, err)
 					lastErr = err
 					if isGatewayToolRequestError(err) {
 						rc.Request.Model = originalModel
@@ -354,11 +353,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		if admitErr != nil {
 			return tryModelFallbacks(admitErr)
 		}
-		if err := h.retryRoutedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
+		if err := h.retryLeasedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, directLease, func(kind models.AttemptKind, previous error) error {
 			return openStream(ctx, provider, rc.Provider, kind, previous, false)
 		}); err != nil {
 			directHold.Rollback()
-			directLease.Complete(ctx, err)
 			return tryModelFallbacks(err)
 		}
 		directHold.Attach(rc)
