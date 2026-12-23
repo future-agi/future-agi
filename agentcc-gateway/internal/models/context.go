@@ -380,6 +380,7 @@ type MessagesThinkingIntent struct {
 	SentThinking         bool
 	NonGemini3Level      string
 	FirstHadThinkingDrop bool
+	DirectOffModel       string
 }
 
 type RequestFlags struct {

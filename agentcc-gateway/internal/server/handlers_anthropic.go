@@ -266,8 +266,11 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
 	drops, intent := anthropictrans.SettleMessagesThinking(body, upstreamModel, canonicalReq, drops)
-	if orgGemini3ReasoningOff(orgCfg, rc.Provider, upstreamModel, rc.Model) {
+	if orgGemini3ReasoningOff(orgCfg, rc.Provider, upstreamModel, false, rc.RoutedModel, rc.Model) {
 		setReasoningEffort(canonicalReq, "")
+	} else if orgGemini3ReasoningOff(orgCfg, rc.Provider, upstreamModel, true, rc.Model) {
+		setReasoningEffort(canonicalReq, "")
+		intent.DirectOffModel = upstreamModel
 	}
 	rc.MessagesThinkingIntent = intent
 	rc.TranslationDrops = drops
@@ -1045,15 +1048,29 @@ func sameUnprefixedModel(a, b string) bool {
 	return strings.EqualFold(a, b)
 }
 
-func orgGemini3ReasoningOff(orgCfg *tenant.OrgConfig, providerID, model, altModel string) bool {
+func orgReasoningDisabled(ov *tenant.ModelOverrideOrgConfig) bool {
+	return ov != nil && ov.Capabilities != nil && ov.Capabilities.Reasoning != nil && !*ov.Capabilities.Reasoning
+}
+
+func orgGemini3ReasoningOff(orgCfg *tenant.OrgConfig, providerID, model string, allowUnmatched bool, altModels ...string) bool {
 	if orgCfg == nil || !anthropictrans.IsGemini3TextModel(model) {
 		return false
 	}
-	ov := orgdb.Override(orgCfg, providerID, model)
-	if ov == nil && altModel != "" && altModel != model && sameUnprefixedModel(model, altModel) {
-		ov = orgdb.Override(orgCfg, providerID, altModel)
+	if orgReasoningDisabled(orgdb.Override(orgCfg, providerID, model)) {
+		return true
 	}
-	return ov != nil && ov.Capabilities != nil && ov.Capabilities.Reasoning != nil && !*ov.Capabilities.Reasoning
+	for _, alt := range altModels {
+		if alt == "" || alt == model {
+			continue
+		}
+		if !allowUnmatched && !sameUnprefixedModel(model, alt) {
+			continue
+		}
+		if orgReasoningDisabled(orgdb.Override(orgCfg, providerID, alt)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handlers) settleMessagesThinkingForDispatch(ctx context.Context, rc *models.RequestContext, providerID string) error {
@@ -1076,7 +1093,8 @@ func (h *Handlers) settleMessagesThinking(rc *models.RequestContext, providerID 
 	var level string
 	var wantThinkingDrop bool
 	if anthropictrans.IsGemini3TextModel(req.Model) {
-		if intent.AskedLow && !orgGemini3ReasoningOff(h.orgConfigFor(rc), providerID, req.Model, rc.RoutedModel) {
+		allowClientModel := intent.DirectOffModel != "" && sameUnprefixedModel(req.Model, intent.DirectOffModel)
+		if intent.AskedLow && !orgGemini3ReasoningOff(h.orgConfigFor(rc), providerID, req.Model, allowClientModel, rc.RoutedModel, rc.Model) {
 			level = "low"
 		}
 		wantThinkingDrop = intent.SentThinking

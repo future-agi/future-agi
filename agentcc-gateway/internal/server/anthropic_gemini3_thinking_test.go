@@ -1169,6 +1169,238 @@ func TestAnthropicMessages_Gemini3OrgReasoningDisabled(t *testing.T) {
 			}
 		})
 
+		t.Run(fmt.Sprintf("direct_renamed_model_reasoning_disabled/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, nil)
+			off := false
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{
+				Name:     "internal-org-key",
+				Key:      apiKey,
+				Owner:    orgID,
+				KeyType:  "internal",
+				Metadata: map[string]string{"org_id": orgID},
+			}}
+			cfg.Providers["vertex"] = config.ProviderConfig{
+				BaseURL:      up.srv.URL,
+				APIKey:       "test-key",
+				APIFormat:    "gemini",
+				Models:       []string{"vertex_ai/gemini-3.8-flash", "gemini-3.8-flash", "gemini-4-argon"},
+				AutoDiscover: &off,
+			}
+			cfg.Routing.DefaultStrategy = "round-robin"
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+				"fast": {
+					{Provider: "vertex", Priority: 1, ModelOverride: "vertex_ai/gemini-3.8-flash"},
+				},
+				"fast-g4": {
+					{Provider: "vertex", Priority: 1, ModelOverride: "gemini-4-argon"},
+				},
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("creating registry: %v", err)
+			}
+			keyStore := auth.NewKeyStore(cfg.Auth)
+			db := testModelDBPtr()
+			tenants := tenant.NewStore()
+			reasoningOff := false
+			tenants.Set(orgID, &tenant.OrgConfig{
+				ModelDatabase: &tenant.ModelDatabaseOrgConfig{
+					Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+						"fast": {
+							Capabilities: &tenant.CapabilityOverrideOrg{Reasoning: &reasoningOff},
+						},
+						"fast-g4": {
+							Capabilities: &tenant.CapabilityOverrideOrg{Reasoning: &reasoningOff},
+						},
+					},
+				},
+			})
+			vp := validationplugin.New(true, func() *modeldb.ModelDB { return db.Load() })
+			vp.SetTenantStore(tenants)
+			recDrops := &metadataDropsRecorder{}
+			engine := pipeline.NewEngine(authplugin.New(keyStore, true), vp, recDrops)
+			srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, db, tenants, nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
+
+			hdrs := map[string]string{"Authorization": "Bearer " + apiKey}
+
+			lowBody := fmt.Sprintf(`{"model":"fast","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			recLow := g3PostMessages(srv, lowBody, hdrs)
+			if recLow.Code != http.StatusOK {
+				t.Fatalf("renamed model effort=low with org reasoning=false: status=%d body=%s, want 200", recLow.Code, recLow.Body.String())
+			}
+			if gotHdr := recLow.Header().Get("x-agentcc-translation-drops"); strings.Contains(gotHdr, "thinking_unsupported") {
+				t.Fatalf("renamed model effort=low (no thinking) header=%q, want no thinking_unsupported", gotHdr)
+			}
+			if gotMeta := recDrops.last(); strings.Contains(gotMeta, "thinking_unsupported") {
+				t.Fatalf("renamed model effort=low (no thinking) metadata=%q, want no thinking_unsupported", gotMeta)
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 1 {
+				t.Fatalf("renamed model effort=low upstream calls=%d, want 1", len(reqs))
+			}
+			if _, hasLvl, _, _, hasCfg := geminiThinkingDetails(reqs[0].Body); hasCfg || hasLvl {
+				t.Fatalf("renamed model effort=low with org reasoning=false should send no thinkingConfig, got %v", reqs[0].Body)
+			}
+
+			lowThinkingBody := fmt.Sprintf(`{"model":"fast","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"thinking":{"type":"enabled","budget_tokens":2048},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			recLowThinking := g3PostMessages(srv, lowThinkingBody, hdrs)
+			if recLowThinking.Code != http.StatusOK {
+				t.Fatalf("renamed model effort=low+thinking with org reasoning=false: status=%d body=%s, want 200", recLowThinking.Code, recLowThinking.Body.String())
+			}
+			if gotHdr := recLowThinking.Header().Get("x-agentcc-translation-drops"); !strings.Contains(gotHdr, "thinking_unsupported") {
+				t.Fatalf("renamed model effort=low+thinking header=%q, want thinking_unsupported", gotHdr)
+			}
+			if gotMeta := recDrops.last(); !strings.Contains(gotMeta, "thinking_unsupported") {
+				t.Fatalf("renamed model effort=low+thinking metadata=%q, want thinking_unsupported", gotMeta)
+			}
+			reqs = up.snapshot()
+			if len(reqs) != 2 {
+				t.Fatalf("renamed model effort=low+thinking upstream calls=%d, want 2", len(reqs))
+			}
+			if _, hasLvl, _, _, hasCfg := geminiThinkingDetails(reqs[1].Body); hasCfg || hasLvl {
+				t.Fatalf("renamed model effort=low+thinking with org reasoning=false should send no thinkingConfig, got %v", reqs[1].Body)
+			}
+
+			// Control: renamed Gemini 4 model keeps dev's 400 refusal untouched.
+			g4Body := fmt.Sprintf(`{"model":"fast-g4","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			recG4 := g3PostMessages(srv, g4Body, hdrs)
+			if recG4.Code != http.StatusBadRequest {
+				t.Fatalf("control renamed gemini-4 effort=low with org reasoning=false: status=%d body=%s, want 400", recG4.Code, recG4.Body.String())
+			}
+			if len(up.snapshot()) != 2 {
+				t.Fatalf("refused renamed gemini-4 must not reach upstream, got %d calls", len(up.snapshot()))
+			}
+
+			// Fallback from renamed disabled model ("fast" -> gemini-3.8-flash, 503) to enabled gemini-3.7-flash restores low.
+			fbUp := newGemini3TestUpstream(t, func(model string, _ int) bool {
+				return model == "gemini-3.8-flash"
+			})
+			cfgFB := config.DefaultConfig()
+			cfgFB.Auth.Enabled = true
+			cfgFB.Auth.Keys = []config.AuthKeyConfig{{
+				Name:     "internal-org-key",
+				Key:      apiKey,
+				Owner:    orgID,
+				KeyType:  "internal",
+				Metadata: map[string]string{"org_id": orgID},
+			}}
+			cfgFB.Providers["vertex"] = config.ProviderConfig{
+				BaseURL:      fbUp.srv.URL,
+				APIKey:       "test-key",
+				APIFormat:    "gemini",
+				Models:       []string{"vertex_ai/gemini-3.8-flash", "vertex_ai/gemini-3.7-flash"},
+				AutoDiscover: &off,
+			}
+			cfgFB.Routing.DefaultStrategy = "round-robin"
+			cfgFB.Routing.Failover = config.FailoverConfig{
+				Enabled:       true,
+				MaxAttempts:   2,
+				OnStatusCodes: []int{503},
+			}
+			cfgFB.Routing.Targets = map[string][]config.RoutingTargetConfig{
+				"fast": {
+					{Provider: "vertex", Priority: 1, ModelOverride: "vertex_ai/gemini-3.8-flash"},
+				},
+			}
+			cfgFB.Routing.ModelFallbacks = map[string][]string{
+				"fast": {"vertex_ai/gemini-3.7-flash"},
+			}
+			regFB, err := providers.NewRegistry(cfgFB)
+			if err != nil {
+				t.Fatalf("creating fallback registry: %v", err)
+			}
+			ksFB := auth.NewKeyStore(cfgFB.Auth)
+			vpFB := validationplugin.New(true, func() *modeldb.ModelDB { return db.Load() })
+			vpFB.SetTenantStore(tenants)
+			srvFB := New(cfgFB, "", regFB, pipeline.NewEngine(authplugin.New(ksFB, true), vpFB), ksFB, nil, nil, nil, db, tenants, nil)
+			releaseTestServer(t, srvFB)
+			srvFB.ready.Store(true)
+
+			recFB := g3PostMessages(srvFB, lowBody, hdrs)
+			if recFB.Code != http.StatusOK {
+				t.Fatalf("renamed model fallback status=%d body=%s, want 200", recFB.Code, recFB.Body.String())
+			}
+			fbReqs := fbUp.snapshot()
+			if len(fbReqs) != 2 {
+				t.Fatalf("renamed model fallback upstream calls=%d, want 2", len(fbReqs))
+			}
+			if _, has0, _, _, hasCfg0 := geminiThinkingDetails(fbReqs[0].Body); hasCfg0 || has0 {
+				t.Fatalf("hop 0 (fast -> gemini-3.8 reasoning=false) should send no thinkingConfig, got %v", fbReqs[0].Body)
+			}
+			lvl1, has1, inc1, _, _ := geminiThinkingDetails(fbReqs[1].Body)
+			if !has1 || lvl1 != "low" || inc1 {
+				t.Fatalf("hop 1 (gemini-3.7 enabled) level=(%q,%v) inc=%v, want low without summaries", lvl1, has1, inc1)
+			}
+		})
+
+		t.Run(fmt.Sprintf("direct_prefix_stripped_reasoning_disabled/stream=%v", stream), func(t *testing.T) {
+			up := newGemini3TestUpstream(t, nil)
+			off := false
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{
+				Name:     "internal-org-key",
+				Key:      apiKey,
+				Owner:    orgID,
+				KeyType:  "internal",
+				Metadata: map[string]string{"org_id": orgID},
+			}}
+			cfg.Providers["vertex"] = config.ProviderConfig{
+				BaseURL:      up.srv.URL,
+				APIKey:       "test-key",
+				APIFormat:    "gemini",
+				Models:       []string{"gemini-3.8-flash"},
+				AutoDiscover: &off,
+			}
+			cfg.Routing.DefaultStrategy = "round-robin"
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+				"vertex_ai/gemini-3.8-flash": {
+					{Provider: "vertex", Priority: 1, ModelOverride: "gemini-3.8-flash"},
+				},
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("creating registry: %v", err)
+			}
+			keyStore := auth.NewKeyStore(cfg.Auth)
+			db := testModelDBPtr()
+			tenants := tenant.NewStore()
+			reasoningOff := false
+			tenants.Set(orgID, &tenant.OrgConfig{
+				ModelDatabase: &tenant.ModelDatabaseOrgConfig{
+					Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+						"vertex_ai/gemini-3.8-flash": {
+							Capabilities: &tenant.CapabilityOverrideOrg{Reasoning: &reasoningOff},
+						},
+					},
+				},
+			})
+			vp := validationplugin.New(true, func() *modeldb.ModelDB { return db.Load() })
+			vp.SetTenantStore(tenants)
+			engine := pipeline.NewEngine(authplugin.New(keyStore, true), vp)
+			srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, db, tenants, nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
+
+			hdrs := map[string]string{"Authorization": "Bearer " + apiKey}
+			lowBody := fmt.Sprintf(`{"model":"vertex_ai/gemini-3.8-flash","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			recLow := g3PostMessages(srv, lowBody, hdrs)
+			if recLow.Code != http.StatusOK {
+				t.Fatalf("prefix-stripped effort=low with org reasoning=false: status=%d body=%s, want 200", recLow.Code, recLow.Body.String())
+			}
+			reqs := up.snapshot()
+			if len(reqs) != 1 {
+				t.Fatalf("prefix-stripped effort=low upstream calls=%d, want 1", len(reqs))
+			}
+			if _, hasLvl, _, _, hasCfg := geminiThinkingDetails(reqs[0].Body); hasCfg || hasLvl {
+				t.Fatalf("prefix-stripped effort=low with org reasoning=false must not re-inject thinkingConfig at dispatch, got %v", reqs[0].Body)
+			}
+		})
+
 		t.Run(fmt.Sprintf("fallback_to_gemini3_reasoning_disabled/stream=%v", stream), func(t *testing.T) {
 			oaiUp := newOpenAITestUpstream(t, func(string, int) bool { return true })
 			gemUp := newGemini3TestUpstream(t, nil)

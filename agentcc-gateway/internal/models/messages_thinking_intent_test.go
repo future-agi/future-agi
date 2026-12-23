@@ -12,6 +12,7 @@ func TestRequestContextReleaseZerosMessagesThinkingIntent(t *testing.T) {
 		SentThinking:         true,
 		NonGemini3Level:      "high",
 		FirstHadThinkingDrop: true,
+		DirectOffModel:       "vertex_ai/gemini-3.8-flash",
 	}
 
 	orig := AcquireRequestContext()
