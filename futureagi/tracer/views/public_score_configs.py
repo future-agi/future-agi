@@ -189,8 +189,11 @@ class PublicScoreConfigListView(_PublicQueryView):
     )
     def post(self, request):
         data = dict(request.validated_data)
-        if "project" in data:
-            data["project"] = str(data["project"])
+        project_id = data.get("project")
+        if project_id is not None:
+            if not self._visible_projects(request).filter(id=project_id).exists():
+                return self._not_found("Project")
+            data["project"] = str(project_id)
         serializer = AnnotationsLabelsSerializer(
             data=data, context={"request": request}
         )
@@ -201,6 +204,12 @@ class PublicScoreConfigListView(_PublicQueryView):
             # workspace: the route's own not-found answer, as for a label.
             return self._not_found("Project")
         if not valid:
+            project_errors = serializer.errors.get("project")
+            if isinstance(project_errors, list) and any(
+                getattr(err, "code", None) == "does_not_exist"
+                for err in project_errors
+            ):
+                return self._not_found("Project")
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST,
                 f"Annotation label creation failed: {serializer.errors}",
