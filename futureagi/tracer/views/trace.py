@@ -34,7 +34,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, JSONObject, Round
+from django.db.models.functions import Cast, Coalesce, JSONObject, Round
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -1758,31 +1758,66 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
             retire_merged_copies_later(project_id, unchecked)
 
         now = timezone.now()
-        ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).update(
-            deleted=True, deleted_at=now
-        )
-        # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
+        from tracer.models.eval_task import EvalTask
         from tracer.services.clickhouse.v2 import span_writer
 
+        # A trace id is chosen by the client, so another organization can hold rows
+        # under the same id: every match is scoped to the trace's own project.
         for project_id in project_ids:
-            span_writer.retire_trace_spans_on_commit(
-                project_id,
-                [trace.id for trace in traces if trace.project_id == project_id],
+            own_trace_ids = [
+                trace.id for trace in traces if trace.project_id == project_id
+            ]
+            ObservationSpan.no_workspace_objects.filter(
+                trace_id__in=own_trace_ids, project_id=project_id
+            ).update(deleted=True, deleted_at=now)
+            # CH25: queue ClickHouse tombstones for the traces' mirrored spans on
+            # commit.
+            span_writer.retire_trace_spans_on_commit(project_id, own_trace_ids)
+            # Deleted tasks too: ending an Ask run above marked its task deleted.
+            own_task_ids = (
+                EvalTask._base_manager.filter(project_id=project_id)
+                .annotate(id_text=Cast("id", output_field=models.TextField()))
+                .values("id_text")
+                .order_by()
             )
-        soft_delete_eval_results(
-            EvalLogger.no_workspace_objects.filter(trace_id__in=trace_ids)
-        )
-        try:
-            from tracer.models.trace_annotation import TraceAnnotation
+            # Deleted spans too: the ones above were just marked deleted.
+            own_span = ObservationSpan._base_manager.filter(
+                pk=OuterRef("observation_span_id"), project_id=project_id
+            )
+            soft_delete_eval_results(
+                EvalLogger.no_workspace_objects.filter(
+                    Q(eval_task_id__in=own_task_ids)
+                    | Q(custom_eval_config__project_id=project_id)
+                    # An imported score names neither: its span says whose it is.
+                    | Q(
+                        Q(eval_task_id__isnull=True) | Q(eval_task_id=""),
+                        Exists(own_span),
+                        custom_eval_config__isnull=True,
+                    ),
+                    trace_id__in=own_trace_ids,
+                )
+            )
+            try:
+                from tracer.models.trace_annotation import TraceAnnotation
 
-            # Annotation cleanup is best effort, but a DB error must not poison
-            # the enclosing source-retirement transaction.
-            with transaction.atomic(using="default"):
-                TraceAnnotation.no_workspace_objects.filter(
-                    trace_id__in=trace_ids
-                ).update(deleted=True, deleted_at=now)
-        except Exception:
-            logger.warning("trace_annotation_soft_delete_failed", trace_ids=trace_ids)
+                # Annotation cleanup is best effort, but a DB error must not poison
+                # the enclosing source-retirement transaction.
+                with transaction.atomic(using="default"):
+                    TraceAnnotation.no_workspace_objects.filter(
+                        # A label without a project serves its whole organization.
+                        Q(annotation_label__project_id=project_id)
+                        | Q(annotation_label__project__isnull=True),
+                        annotation_label__organization_id__in=(
+                            Project._base_manager.filter(pk=project_id).values(
+                                "organization_id"
+                            )
+                        ),
+                        trace_id__in=own_trace_ids,
+                    ).update(deleted=True, deleted_at=now)
+            except Exception:
+                logger.warning(
+                    "trace_annotation_soft_delete_failed", trace_ids=own_trace_ids
+                )
 
         Trace.no_workspace_objects.filter(id__in=trace_ids).update(
             deleted=True, deleted_at=now

@@ -605,7 +605,9 @@ def _delete_traces(
             missing = [t for t in trace_ids if t not in found]
             if asked.issuperset(missing):
                 total = ObservationSpan.no_workspace_objects.filter(
-                    trace_id__in=[trace.id for trace in traces], deleted=False
+                    project_id=project.id,
+                    trace_id__in=[trace.id for trace in traces],
+                    deleted=False,
                 ).count() + sum(ch_counts.get(t, 0) for t in missing)
                 if total > cap:
                     raise DeleteTooLarge
