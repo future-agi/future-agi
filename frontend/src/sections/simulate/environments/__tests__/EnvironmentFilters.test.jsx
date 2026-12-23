@@ -5,19 +5,22 @@ import { EMPTY_ENV_FILTERS } from "src/api/simulate-environments/environmentList
 import { NOT_PROVIDED } from "../myEnvironments.constants";
 
 const agentReads = vi.hoisted(() => []);
+const agentRead = vi.hoisted(() => ({ current: null }));
 
 vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: (...args) => {
     agentReads.push(args);
-    return {
-      data: {
-        items: [
-          { id: "a1", name: "Billing" },
-          { id: "a2", name: "Returns" },
-        ],
-        total: 2,
-      },
-    };
+    return (
+      agentRead.current || {
+        data: {
+          items: [
+            { id: "a1", name: "Billing" },
+            { id: "a2", name: "Returns" },
+          ],
+          total: 2,
+        },
+      }
+    );
   },
 }));
 
@@ -210,6 +213,41 @@ describe("EnvironmentFilters", () => {
     expect(screen.getByRole("combobox", { name: "Agent" })).toHaveTextContent(
       "Returns",
     );
+  });
+
+  describe("while the agent names are missing", () => {
+    afterEach(() => {
+      agentRead.current = null;
+    });
+
+    it("says the agents are loading", () => {
+      agentRead.current = { isLoading: true, isError: false };
+      renderBar();
+      openMenu("Agent");
+      expect(option("Loading agents")).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("says the agents couldn't load and asks again when reopened", () => {
+      const refetch = vi.fn();
+      agentRead.current = { isLoading: false, isError: true, refetch };
+      renderBar();
+      openMenu("Agent");
+      expect(option("Couldn't load agents")).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      expect(refetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows neither line once the agents are there", () => {
+      renderBar();
+      openMenu("Agent");
+      expect(
+        within(screen.getByRole("listbox"))
+          .getAllByRole("option")
+          .map((item) => item.textContent),
+      ).toEqual(["All agents", "Billing", "Returns"]);
+    });
   });
 
   it("doesn't offer Clear for a search of only spaces", () => {

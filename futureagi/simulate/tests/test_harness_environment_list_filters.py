@@ -1,9 +1,12 @@
 import uuid
+from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models import Organization
@@ -17,11 +20,14 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.services.harness_environment import (
+    _listed_documents,
     _run_link,
     annotate_for_list,
     environment_row,
     environment_run_counts,
     filter_for_list,
+    listed_status_counts,
+    with_version_contract,
 )
 from simulate.services.hosted_harness_conversation import conversation_runs
 from simulate.tests.test_agent_overview_api import (
@@ -1443,6 +1449,63 @@ def test_automatic_adaptation_is_replaced_by_composition_only_after_dispatch(
     }
     _payload(job, metadata=metadata)
     assert _ids(_get(auth_client, workspace)) == {str(composition.id)}
+
+
+@pytest.mark.django_db
+def test_a_handoff_during_the_request_never_lists_both_rows(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Handoff")
+    job = _payload(_environment(agent, 1), metadata={"adaptation": {"mode": "run"}})
+    composed = []
+
+    def compose_then_count(*args, **kwargs):
+        composition = _environment(agent, 2)
+        composed.append(composition.id)
+        _payload(
+            job,
+            metadata={
+                "adaptation": {"mode": "run"},
+                "adaptation_result": {"composition_id": str(composition.id)},
+            },
+        )
+        return listed_status_counts(*args, **kwargs)
+
+    with patch(
+        "simulate.views.harness_environment.listed_status_counts",
+        side_effect=compose_then_count,
+    ):
+        body = _get(auth_client, workspace)
+
+    assert composed
+    assert _ids(body) == {str(job.id)}
+
+
+@pytest.mark.django_db
+def test_the_list_reads_the_newest_output_of_each_kind(organization, workspace):
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    now = timezone.now()
+    for age, names in ((60, ["a"]), (0, ["a", "b", "c"]), (120, ["a", "b"])):
+        for kind, data in (
+            ("contract", {"tools": names}),
+            ("sub_goals", {"sub_goals": [{"name": name} for name in names]}),
+        ):
+            output = HostedHarnessStageOutput.no_workspace_objects.create(
+                job=environment, kind=kind, data=data
+            )
+            HostedHarnessStageOutput.no_workspace_objects.filter(id=output.id).update(
+                created_at=now - timedelta(minutes=age)
+            )
+
+    listed = _listed_documents(
+        with_version_contract(
+            annotate_for_list(
+                HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+            )
+        ).get()
+    )
+
+    assert (listed.tools_count, listed.sub_goals_count) == (3, 3)
 
 
 @pytest.mark.django_db

@@ -83,15 +83,12 @@ from simulate.models import (
 from simulate.models.harness_versioning import VersionStatus
 from simulate.selectors.agent_environments import (
     AGENT_VERSION_PATHS,
-    AUTO_FAILED,
     AUTO_FAILED_BIT,
     AUTO_FAILED_CLASSES,
     LISTED_BIT,
     NOT_AUTOMATIC_CLASSES,
-    UNSTARTED_AUTO,
     UNSTARTED_AUTO_BIT,
     UNSTARTED_AUTO_CLASSES,
-    deduplicate_environment_rows,
     metadata_uuid,
     with_listing_class,
 )
@@ -420,9 +417,7 @@ def filter_for_list(
             list_repository=KT("payload__source__repository"),
         ).filter(matches)
     if status:
-        queryset = with_listing_class(queryset).filter(
-            _status_q(status, predicates, classified=True)
-        )
+        queryset = with_listing_class(queryset).filter(_status_q(status, predicates))
     if agent_type:
         # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
         # ``list_name`` above, since its declared return type does not carry it.
@@ -505,32 +500,12 @@ def _blank_as_null(expression: Any) -> NullIf:
     return NullIf(Trim(expression), Value(""))
 
 
-def status_counts(
-    queryset: QuerySet[HostedHarnessJob],
-    *,
-    predicates: EnvironmentStatusPredicates | None = None,
-) -> dict[str, int]:
-    """Count list statuses, including automatic jobs waiting for dispatch."""
-    counts, _ = _counted_statuses(
-        deduplicate_environment_rows(queryset), predicates=predicates, listed_only=False
-    )
-    return counts
-
-
 def listed_status_counts(
     queryset: QuerySet[HostedHarnessJob],
     *,
     predicates: EnvironmentStatusPredicates | None = None,
 ) -> tuple[dict[str, int], int]:
-    return _counted_statuses(queryset, predicates=predicates, listed_only=True)
-
-
-def _counted_statuses(
-    queryset: QuerySet[HostedHarnessJob],
-    *,
-    predicates: EnvironmentStatusPredicates | None,
-    listed_only: bool,
-) -> tuple[dict[str, int], int]:
+    """Count list statuses, including automatic jobs waiting for dispatch, and their total."""
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
     classified = with_listing_class(queryset)
@@ -552,7 +527,7 @@ def _counted_statuses(
     )
     for row in state_rows:
         code = row["list_code"]
-        if listed_only and not code & LISTED_BIT:
+        if not code & LISTED_BIT:
             continue
         total += row["rows"]
         if row["state"] == parked:
@@ -591,11 +566,7 @@ def _counted_statuses(
     if not in_flight_states:
         return counts, total
 
-    normal_classes = (
-        tuple(code for code in NOT_AUTOMATIC_CLASSES if code & LISTED_BIT)
-        if listed_only
-        else NOT_AUTOMATIC_CLASSES
-    )
+    normal_classes = tuple(code for code in NOT_AUTOMATIC_CLASSES if code & LISTED_BIT)
     rows = (
         classified.filter(Q(list_class__in=normal_classes), state__in=in_flight_states)
         .order_by()
@@ -1000,22 +971,12 @@ class EnvironmentStatusPredicates:
         )
 
 
-def _automatic_q() -> Q:
-    return Q(Case(When(UNSTARTED_AUTO, then=True), default=False))
-
-
 def _status_q(
     status: str,
     predicates: EnvironmentStatusPredicates | None = None,
-    *,
-    classified: bool = False,
 ) -> Q:
-    if classified:
-        automatic = Q(list_class__in=UNSTARTED_AUTO_CLASSES)
-        failed = Q(list_class__in=AUTO_FAILED_CLASSES)
-    else:
-        automatic = _automatic_q()
-        failed = Q(Case(When(AUTO_FAILED, then=True), default=False))
+    automatic = Q(list_class__in=UNSTARTED_AUTO_CLASSES)
+    failed = Q(list_class__in=AUTO_FAILED_CLASSES)
     normal = ~automatic & _normal_status_q(status, predicates)
     if status == STATUS_BUILDING:
         return normal | (automatic & ~failed)

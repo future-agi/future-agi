@@ -489,6 +489,9 @@ describe("useDeleteEnvironment", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "list"],
     });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["agents", "connected"],
+    });
   });
 });
 

@@ -43,6 +43,7 @@ from simulate.serializers.response.agent_definition import (
     AgentDefinitionEditResponseSerializer,
     AgentDefinitionListPaginatedResponseSerializer,
     AgentDefinitionListResponseSerializer,
+    AgentDefinitionOptionResponseSerializer,
     AgentDefinitionResponseSerializer,
     AgentRunsResponseSerializer,
     FetchAssistantResponseSerializer,
@@ -547,10 +548,7 @@ class AgentDefinitionView(APIView):
 
             if options_only:
                 return paginator.get_paginated_response(
-                    [
-                        {"id": str(agent.id), "agent_name": agent.agent_name}
-                        for agent in result_page or []
-                    ]
+                    AgentDefinitionOptionResponseSerializer(result_page, many=True).data
                 )
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(

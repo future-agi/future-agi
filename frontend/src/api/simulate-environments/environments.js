@@ -204,6 +204,11 @@ export function useListedEnvironmentsTotal() {
   return listed;
 }
 
+export const refreshAfterEnvironmentDelete = (queryClient) => {
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+};
+
 export function useDeleteEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -212,9 +217,7 @@ export function useDeleteEnvironment() {
     mutationFn: (id) => deleteHarnessEnvironment(id),
     // Refetch the visible page (its rows shift up from later pages), rather than
     // filtering one page in place — which server pagination can't do correctly.
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-    },
+    onSuccess: () => refreshAfterEnvironmentDelete(queryClient),
   });
 }
 
@@ -238,9 +241,7 @@ export function useDeleteEnvironments() {
       });
       return { deleted, failed };
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-    },
+    onSettled: () => refreshAfterEnvironmentDelete(queryClient),
   });
 }
 

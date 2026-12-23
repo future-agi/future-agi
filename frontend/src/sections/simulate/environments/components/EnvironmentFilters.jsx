@@ -65,7 +65,16 @@ const labelOf = (options, all) => (value) =>
   options.find((o) => o.value === value)?.label || all;
 
 // One single-value select, "All …" sending nothing.
-function FilterSelect({ label, all, value, options, onChange, count, onOpen }) {
+function FilterSelect({
+  label,
+  all,
+  value,
+  options,
+  onChange,
+  count,
+  onOpen,
+  notice,
+}) {
   return (
     <TextField
       select
@@ -92,6 +101,11 @@ function FilterSelect({ label, all, value, options, onChange, count, onOpen }) {
           {count?.(o.value)}
         </MenuItem>
       ))}
+      {notice && (
+        <MenuItem disabled sx={{ typography: "s2" }}>
+          {notice}
+        </MenuItem>
+      )}
     </TextField>
   );
 }
@@ -106,6 +120,7 @@ FilterSelect.propTypes = {
   onChange: PropTypes.func.isRequired,
   count: PropTypes.func,
   onOpen: PropTypes.func,
+  notice: PropTypes.string,
 };
 
 /**
@@ -121,13 +136,26 @@ export default function EnvironmentFilters({
   trailing = null,
 }) {
   const [agentMenuOpened, setAgentMenuOpened] = useState(false);
-  const { data: agents } = useConnectedAgents(
+  const {
+    data: agents,
+    isLoading: agentsLoading,
+    isError: agentsFailed,
+    refetch: refetchAgents,
+  } = useConnectedAgents(
     { page: 0, pageSize: AGENT_OPTIONS_LIMIT, optionsOnly: true },
     {
       enabled: agentMenuOpened || Boolean(value.agentId),
       staleTime: AGENT_OPTIONS_STALE_MS,
     },
   );
+  const agentsNotice =
+    (agentsLoading && "Loading agents…") ||
+    (agentsFailed && !agents && "Couldn't load agents. Reopen to try again.") ||
+    null;
+  const openAgentMenu = () => {
+    setAgentMenuOpened(true);
+    if (agentsFailed) refetchAgents();
+  };
   const agentOptions = (agents?.items || []).map((a) => ({
     value: a.id,
     label: a.name,
@@ -217,7 +245,8 @@ export default function EnvironmentFilters({
         value={value.agentId}
         options={agentOptions}
         onChange={set("agentId")}
-        onOpen={() => setAgentMenuOpened(true)}
+        onOpen={openAgentMenu}
+        notice={agentsNotice}
       />
       {filtering && (
         <Button

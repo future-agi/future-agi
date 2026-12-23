@@ -334,8 +334,6 @@ def deduplicate_environment_rows(
     queryset: QuerySet[HostedHarnessJob],
 ) -> QuerySet[HostedHarnessJob]:
     """Show one row during automatic preparation; keep compositions addressable by ID."""
-    if "pending_adaptation_parent" in queryset.query.annotations:
-        return queryset
     return queryset.alias(
         pending_adaptation_parent=pending_adaptation_parent(),
     ).filter(pending_adaptation_parent=False)

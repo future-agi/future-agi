@@ -71,21 +71,6 @@ def test_list_prefetches_only_the_latest_output_of_each_kind():
     assert sql.count('"kind" = %s THEN') == 2
 
 
-def test_deduplicating_listed_rows_twice_adds_one_anti_join():
-    from simulate.selectors.agent_environments import (
-        deduplicate_environment_rows,
-        environment_jobs,
-    )
-
-    once = deduplicate_environment_rows(environment_jobs())
-    twice = deduplicate_environment_rows(once)
-    once_sql, _ = once.query.sql_with_params()
-    twice_sql, _ = twice.query.sql_with_params()
-
-    assert once_sql.count("EXISTS") == 1
-    assert twice_sql == once_sql
-
-
 def test_identity_lookup_does_not_build_a_list_projection():
     view = HarnessEnvironmentViewSet()
     identifier = uuid4()

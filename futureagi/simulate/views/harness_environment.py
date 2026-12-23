@@ -3654,6 +3654,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             paginator.paginate_queryset(page_id_qs, request, view=self) or []
         )
         if page_ids:
+            composed_since = set(
+                pending_composition_ids(
+                    HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+                )
+            )
             hydrated_by_id = {
                 job.id: job
                 for job in with_version_contract(
@@ -3665,7 +3670,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             page = [
                 hydrated_by_id[job_id]
                 for job_id in page_ids
-                if job_id in hydrated_by_id
+                if job_id in hydrated_by_id and job_id not in composed_since
             ]
         else:
             page = []
