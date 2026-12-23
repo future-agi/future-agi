@@ -10398,6 +10398,7 @@ class HostedHarnessGateway:
         call is made while the conversation row is locked.
         """
         from simulate.services.harness_designs import design_of
+        from simulate.services.harness_releases import customization_of
 
         terminal_states = {
             HostedHarnessJob.State.COMPLETED,
@@ -10411,6 +10412,59 @@ class HostedHarnessGateway:
             settle_stop_only_queue,
         )
 
+        if job.state in terminal_states and (
+            design_of(job) is not None or customization_of(job) is not None
+        ):
+            # Only a design/customization job's own attempt process answers its
+            # conversation; once terminal, never start a standalone chat sandbox
+            # (which has no design controller and no attempt_id in metadata.design).
+            # Settle any leftover unacked command from a cut-off finish_design turn
+            # so periodic recovery neither loops nor emits a spurious failure banner.
+            retired_ref = ""
+            with transaction.atomic():
+                locked_chat = (
+                    HostedHarnessConversation.no_workspace_objects.select_for_update()
+                    .filter(id=conversation.id)
+                    .first()
+                )
+                if locked_chat is not None:
+                    lease = (
+                        HostedHarnessConversationLease.no_workspace_objects.select_for_update()
+                        .filter(conversation=locked_chat)
+                        .first()
+                    )
+                    retired_ref = _retire_stale_chat_lease(lease)
+                    waiting = _unacked_commands(locked_chat)
+                    max_seq = (
+                        waiting.order_by("-sequence")
+                        .values_list("sequence", flat=True)
+                        .first()
+                    )
+                    waiting.update(
+                        state=HostedHarnessConversationMessage.State.COMPLETED,
+                        updated_at=timezone.now(),
+                    )
+                    settle_interrupted_turn(locked_chat)
+                    if (
+                        max_seq is not None
+                        and max_seq > locked_chat.command_acked_through
+                    ):
+                        locked_chat.command_acked_through = max_seq
+                    locked_chat.active_invocation_id = None
+                    locked_chat.blocking_input = None
+                    locked_chat.state = HostedHarnessConversation.State.COLD
+                    locked_chat.save(
+                        update_fields=[
+                            "command_acked_through",
+                            "active_invocation_id",
+                            "blocking_input",
+                            "state",
+                            "updated_at",
+                        ]
+                    )
+            if retired_ref:
+                self._retire_deleted_or_handoff(conversation.id, retired_ref)
+            return None
         attempt = None
         wanted = None
         skipped_give_up = False
