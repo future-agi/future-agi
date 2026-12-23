@@ -28,6 +28,7 @@ from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.test import APIClient
 
 from accounts import gcp_marketplace_utils as marketplace
+from accounts.authentication import decrypt_message
 from accounts.models.auth_token import AuthToken
 from accounts.models.gcp_marketplace import GCPMarketplaceAccount
 from accounts.models.organization import Organization
@@ -48,7 +49,7 @@ from saml2_auth.oauth_state import (
     browser_cookie_name,
     consume_oauth_login,
 )
-from saml2_auth.tests.oauth_helpers import LOGIN_PATH, start_oauth_login
+from saml2_auth.tests.oauth_helpers import CODE_PAGE, LOGIN_PATH, start_oauth_login
 
 GOOGLE_CLIENT = "synthetic-google-client"
 MICROSOFT_CLIENT = "synthetic-microsoft-client"
@@ -330,6 +331,114 @@ def test_sign_in_started_in_the_same_browser_completes(providers, owner, provide
     assert len(providers.token_exchanges()) == 1
 
 
+def _handoff_binders(response):
+    return [name for name in response.cookies if "fai_handoff_b_" in name]
+
+
+def _signed_in_by_address(response, owner):
+    """The redirect a page loaded before one-time codes reads: the session in
+    the query, and nothing in the fragment, which that page ignores."""
+    assert response.status_code == 302
+    assert response["Location"].partition("?")[0] == views.default_next_url
+    parsed = urlparse(response["Location"])
+    assert parsed.fragment == ""
+    query = parse_qs(parsed.query)
+    assert set(query) == {"sso_token", "is_new_user"}
+    assert query["is_new_user"] == ["false"]
+    session = AuthToken.objects.get(user=owner, is_active=True)
+    assert decrypt_message(query["sso_token"][0])["id"] == str(session.id)
+    assert _handoff_binders(response) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_a_page_from_before_codes_gets_the_redirect_it_reads(
+    providers, owner, settings, provider
+):
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = True
+    client = APIClient()
+    state = _start(client, provider, providers, code_page=False)["state"]
+    _signed_in_by_address(_callback(client, provider, state), owner)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("legacy_enabled", [True, False])
+def test_a_page_that_redeems_codes_never_gets_a_token_in_the_address(
+    providers, owner, settings, provider, legacy_enabled
+):
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = legacy_enabled
+    client = APIClient()
+    response = _callback(client, provider, _start(client, provider, providers)["state"])
+    _signed_in(response)
+    assert "sso_token" not in response["Location"]
+    assert len(_handoff_binders(response)) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_with_the_old_redirect_switched_off_every_page_gets_a_code(
+    providers, owner, settings, provider
+):
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = False
+    client = APIClient()
+    state = _start(client, provider, providers, code_page=False)["state"]
+    response = _callback(client, provider, state)
+    _signed_in(response)
+    assert "sso_token" not in response["Location"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("code_page", [True, False])
+def test_the_callback_cannot_change_how_a_sign_in_ends(
+    providers, owner, settings, provider, code_page
+):
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = True
+    client = APIClient()
+    state = _start(client, provider, providers, code_page=code_page)["state"]
+    # The callback claims the opposite of what the start said.
+    claim = {"HTTP_X_FI_TOKEN_TRANSPORT": "cookie"} if code_page else CODE_PAGE
+    response = client.get(
+        reverse(CALLBACKS[provider]), {"code": CODE, "state": state}, **claim
+    )
+    if code_page:
+        _signed_in(response)
+        assert "sso_token" not in response["Location"]
+    else:
+        _signed_in_by_address(response, owner)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_a_start_without_the_marker_gives_another_browser_nothing(
+    providers, owner, settings, provider
+):
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = True
+    state = _start(APIClient(), provider, providers, code_page=False)["state"]
+    counts = _counts()
+    _assert_refused(
+        _callback(APIClient(), provider, state), reason_code=_failed_code(provider)
+    )
+    assert providers.token_exchanges() == []
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+def test_a_sign_in_the_previous_release_started_completes_for_its_page(
+    providers, owner, settings
+):
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = True
+    client = APIClient()
+    state = _start(client, "google", providers, code_page=False)["state"]
+    # That release stored no word about codes.
+    key = "oauth_login_state:" + hashlib.sha256(state.encode()).hexdigest()
+    stored = cache.get(key)
+    del stored["redeems_code"]
+    cache.set(key, stored, timeout=OAUTH_LOGIN_TTL_SECONDS)
+    _signed_in_by_address(_callback(client, "google", state), owner)
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("provider", PROVIDERS)
 @pytest.mark.parametrize(
@@ -468,7 +577,7 @@ def test_callback_under_an_api_path_prefix_still_gets_the_cookie(
     setting, route = CALLBACK_URL_SETTINGS[provider]
     monkeypatch.setattr(views, setting, prefixed_base_url + route)
     client = APIClient()
-    response = client.get(LOGIN_PATH, {"provider": provider})
+    response = client.get(LOGIN_PATH, {"provider": provider}, **CODE_PAGE)
     assert response.status_code == 200
     query = parse_qs(urlparse(response.json()["result"]["url"]).query)
     callback_path = urlparse(query["redirect_uri"][0]).path

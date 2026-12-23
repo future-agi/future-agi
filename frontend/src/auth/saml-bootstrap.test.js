@@ -20,6 +20,7 @@ vi.mock("src/utils/axios", () => ({
 
 import { paths } from "src/routes/paths";
 import { SS_KEY_TWO_FA_CHALLENGE } from "src/utils/sessionKeys";
+import { markAuthMethodPending } from "./last-auth-method";
 import {
   awaitPendingSsoHandoff,
   bootstrapSamlSession,
@@ -186,6 +187,104 @@ describe("SSO and SAML bootstrap barrier", () => {
     expect(bootstrapSamlSession()).toBe(false);
     expect(localStorage.getItem("accessToken")).toBeNull();
     expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  // A page loaded before one-time codes started the sign-in, or an API from
+  // before them answered it.
+  describe("a query sso_token in a browser that just started a sign-in", () => {
+    it("finishes a social sign-in and removes the token from the address", async () => {
+      markAuthMethodPending("google");
+      localStorage.setItem("refreshToken", "old-refresh");
+      localStorage.setItem("redirectUrl", "/dashboard/observe");
+      sessionStorage.setItem("organizationId", "org-b");
+      window.history.replaceState(
+        null,
+        "",
+        "/dashboard/develop?sso_token=legacy-token&is_new_user=true&tab=runs",
+      );
+
+      expect(bootstrapSamlSession()).toBe(true);
+
+      expect(window.location.search).toBe("?tab=runs");
+      expect(localStorage.getItem("accessToken")).toBe("legacy-token");
+      expect(axios.defaults.headers.common).toEqual({
+        Authorization: "Bearer legacy-token",
+      });
+      expect(localStorage.getItem("refreshToken")).toBeNull();
+      expect(sessionStorage.getItem("organizationId")).toBeNull();
+      expect(sessionStorage.getItem("fai_oauth_handoff")).toBe("1");
+      expect(localStorage.getItem("isNewOAuthSignup")).toBe("1");
+      expect(localStorage.getItem("redirectUrl")).toBe("/dashboard/observe");
+      expect(axios.post).not.toHaveBeenCalled();
+      expect(hasPendingSsoHandoff()).toBe(false);
+
+      // Once: the address holds nothing for a second run to read.
+      localStorage.removeItem("accessToken");
+      expect(bootstrapSamlSession()).toBe(false);
+      expect(localStorage.getItem("accessToken")).toBeNull();
+    });
+
+    it("finishes a SAML sign-in and keeps only a safe next", () => {
+      markAuthMethodPending("sso");
+      window.history.replaceState(
+        null,
+        "",
+        "/dashboard/develop?sso_token=legacy-token&next=%2Fdashboard%2Fdevelop%2Fruns&auth=saml",
+      );
+
+      expect(bootstrapSamlSession()).toBe(true);
+
+      expect(window.location.search).toBe("");
+      expect(localStorage.getItem("accessToken")).toBe("legacy-token");
+      expect(sessionStorage.getItem("fai_saml_next")).toBe(
+        "/dashboard/develop/runs",
+      );
+      expect(localStorage.getItem(SAML_AUTH_GENERATION_KEY)).toBe(
+        "saml-generation",
+      );
+
+      window.history.replaceState(
+        null,
+        "",
+        "/dashboard/develop?sso_token=legacy-token&next=%2F%2Fevil.example&auth=saml",
+      );
+      expect(bootstrapSamlSession()).toBe(true);
+      expect(sessionStorage.getItem("fai_saml_next")).toBeNull();
+    });
+
+    it("redeems the one-time code when both are present", async () => {
+      markAuthMethodPending("google");
+      axios.post.mockResolvedValueOnce({ data: { access: "code-token" } });
+      window.history.replaceState(
+        null,
+        "",
+        "/dashboard/develop?sso_token=legacy-token#sso_code=one-time-code",
+      );
+
+      expect(bootstrapSamlSession()).toBe(true);
+      expect(window.location.href).not.toContain("legacy-token");
+      await expect(awaitPendingSsoHandoff()).resolves.toBe("code-token");
+      expect(localStorage.getItem("accessToken")).toBe("code-token");
+    });
+
+    it.each(["email", "passkey"])(
+      "ignores it when the sign-in that was started is by %s",
+      (method) => {
+        markAuthMethodPending(method);
+        window.history.replaceState(null, "", "/?sso_token=legacy-token");
+
+        expect(bootstrapSamlSession()).toBe(false);
+        expect(localStorage.getItem("accessToken")).toBeNull();
+      },
+    );
+
+    it("ignores one in the fragment, where no release put it", () => {
+      markAuthMethodPending("google");
+      window.history.replaceState(null, "", "/#sso_token=legacy-token");
+
+      expect(bootstrapSamlSession()).toBe(false);
+      expect(localStorage.getItem("accessToken")).toBeNull();
+    });
   });
 
   describe("replaceLocationWithout", () => {

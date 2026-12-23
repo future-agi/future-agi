@@ -17,6 +17,7 @@ import {
   setSession,
 } from "src/auth/context/jwt/utils";
 import {
+  TOKEN_TRANSPORT_CODE,
   TOKEN_TRANSPORT_COOKIE,
   TOKEN_TRANSPORT_HEADER,
 } from "src/auth/context/jwt/refresh-credential";
@@ -229,6 +230,15 @@ const DOLLAR_CREDIT_UNIT = "usd_1";
 const carriesRunLimit = ({ data } = {}) =>
   data?.max_credits != null || data?.max_run_credits != null;
 
+// The calls that start a Google, GitHub, Microsoft or SAML sign-in.
+const PROVIDER_SIGN_IN_PATHS = ["/saml2_auth/login/", "/saml2_auth/idp-login/"];
+
+export const startsProviderSignIn = (config) => {
+  if (String(config?.method ?? "get").toLowerCase() !== "get") return false;
+  const path = requestPathname(config);
+  return PROVIDER_SIGN_IN_PATHS.some((suffix) => path.endsWith(suffix));
+};
+
 axiosInstance.interceptors.request.use((config) => {
   if (carriesRunLimit(config)) {
     config.headers = AxiosHeaders.from(config.headers).set(
@@ -242,6 +252,14 @@ axiosInstance.interceptors.request.use((config) => {
       TOKEN_TRANSPORT_COOKIE,
     );
     config.withCredentials = true;
+  }
+  if (startsProviderSignIn(config)) {
+    // A header, not a query parameter: the API refuses unknown parameters, and
+    // releases before one-time codes already accept this header cross-origin.
+    config.headers = AxiosHeaders.from(config.headers).set(
+      TOKEN_TRANSPORT_HEADER,
+      TOKEN_TRANSPORT_CODE,
+    );
   }
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);

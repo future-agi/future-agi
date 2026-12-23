@@ -19,6 +19,7 @@ import {
   storeTwoFactorChallenge,
 } from "src/utils/twoFactorChallenge";
 import { paths } from "src/routes/paths";
+import { hasPendingProviderSignIn } from "./last-auth-method";
 
 const SAML_NEXT_KEY = "fai_saml_next";
 const OAUTH_HANDOFF_KEY = "fai_oauth_handoff";
@@ -53,6 +54,16 @@ export function isSafeSamlNext(next) {
   );
 }
 
+// Stores the session an SSO sign-in ended with. It has no refresh token of its
+// own, so a cookie left by an earlier sign-in must not renew it.
+function storeSsoSession(access) {
+  localStorage.setItem("accessToken", access);
+  clearRefreshCredential();
+  if (axios?.defaults?.headers?.common) {
+    axios.defaults.headers.common.Authorization = `Bearer ${access}`;
+  }
+}
+
 export async function redeemSsoHandoff(code, kind) {
   const url = endpoints?.auth?.handoffRedeem || HANDOFF_REDEEM_PATH;
   const response = await axios.post(
@@ -68,11 +79,7 @@ export async function redeemSsoHandoff(code, kind) {
   if (typeof access !== "string" || !access) {
     throw new Error("Handoff exchange returned no access token.");
   }
-  localStorage.setItem("accessToken", access);
-  clearRefreshCredential();
-  if (axios?.defaults?.headers?.common) {
-    axios.defaults.headers.common.Authorization = `Bearer ${access}`;
-  }
+  storeSsoSession(access);
   return access;
 }
 
@@ -211,15 +218,22 @@ function arriveWithTwoFactorChallenge(param) {
 
 export function bootstrapSamlSession() {
   // Handoff parameters may arrive in the URL fragment or the query string;
-  // the fragment wins and both are cleared. Only the one-time sso_code is
-  // redeemed; a bearer sso_token in the URL is never used.
+  // the fragment wins and both are cleared.
   const hash = new URLSearchParams(
     (window.location.hash || "").replace(/^#/, ""),
   );
   const query = new URLSearchParams(window.location.search);
   const param = (name) => hash.get(name) ?? query.get(name);
   const code = param("sso_code");
-  if (!code) {
+  // Temporary: a sign-in started by a page loaded before one-time codes, or
+  // answered by an API from before them, ends with the session itself in the
+  // query. The provider's redirect loads the current app whatever page started
+  // the sign-in, so it can arrive here. It counts only in a browser that has
+  // just started a provider sign-in: opening a link that carries a token must
+  // not sign anyone in.
+  const legacyToken =
+    !code && hasPendingProviderSignIn() ? query.get("sso_token") : null;
+  if (!code && !legacyToken) {
     pendingHandoffPromise = null;
     if (param("requires_two_factor") === "true") {
       arriveWithTwoFactorChallenge(param);
@@ -244,6 +258,12 @@ export function bootstrapSamlSession() {
   }
 
   replaceLocationWithout(HANDOFF_URL_PARAMS);
+
+  if (legacyToken) {
+    pendingHandoffPromise = null;
+    storeSsoSession(legacyToken);
+    return true;
+  }
 
   pendingHandoffPromise = redeemSsoHandoff(code, kind);
   // Avoid unhandled rejection warnings before initialize() awaits the exchange.

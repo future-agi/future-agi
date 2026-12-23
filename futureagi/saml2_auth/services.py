@@ -31,6 +31,10 @@ if TYPE_CHECKING:
 
 security_logger = structlog.get_logger("saml2_auth.security")
 
+# Starts the relay key of an attempt whose page redeems a one-time code. "." is
+# never in secrets.token_urlsafe output, so no other relay key can start this way.
+CODE_RELAY_PREFIX = "c."
+
 
 class SamlDenied(Exception):
     """A deliberately non-sensitive failure reason for the SAML boundary."""
@@ -323,8 +327,23 @@ def stale_binder_cookies(cookies: Mapping[str, str]) -> list[str]:
     return stale
 
 
+def attempt_redeems_code(attempt: Any) -> bool:
+    """Whether the page that started ``attempt`` redeems a one-time code.
+
+    Read from the stored attempt. A RelayState changed on the way names no
+    attempt, so it is refused before this is asked.
+    """
+
+    return bool(attempt.relay_key.startswith(CODE_RELAY_PREFIX))
+
+
 def admit_attempt(
-    *, user: User, idp: SAMLMetadataModel, binder: str, next_path: str
+    *,
+    user: User,
+    idp: SAMLMetadataModel,
+    binder: str,
+    next_path: str,
+    redeems_code: bool = False,
 ) -> Any:
     """TX-I: bound, per-user admission for a new login attempt."""
 
@@ -355,7 +374,8 @@ def admit_attempt(
                 id__in=list(window.values_list("id", flat=True)[:excess])
             ).delete()
         return SamlLoginAttempt.objects.create(
-            relay_key=secrets.token_urlsafe(32),
+            relay_key=(CODE_RELAY_PREFIX if redeems_code else "")
+            + secrets.token_urlsafe(32),
             request_id=f"pending-{secrets.token_urlsafe(32)}",
             idp=idp,
             organization_id=idp.organization_id,

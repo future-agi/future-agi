@@ -2565,6 +2565,14 @@ def _saml_login_enabled() -> bool:
 
 
 SAML_LOGIN_ENABLED = _saml_login_enabled()
+# Temporary: on for the release that brings one-time sign-in codes, then to be
+# removed. A sign-in started by a page loaded before that release (it sends no
+# code marker, see saml2_auth/oauth_state.py) ends with the ?sso_token redirect
+# that page reads. A page that sends the marker never gets it. Off: every
+# sign-in ends with a one-time code.
+SSO_LEGACY_TOKEN_REDIRECT_ENABLED = _env_switch(
+    "SSO_LEGACY_TOKEN_REDIRECT_ENABLED", True
+)
 SAML_ATTEMPT_TTL_SECONDS = _saml_setting("SAML_ATTEMPT_TTL_SECONDS", 600, maximum=600)
 SAML_CANDIDATE_TTL_SECONDS = _saml_setting(
     "SAML_CANDIDATE_TTL_SECONDS", 60, maximum=120

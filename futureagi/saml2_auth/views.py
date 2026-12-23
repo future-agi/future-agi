@@ -80,6 +80,7 @@ from saml2_auth.oauth_state import (
     consume_oauth_login,
     cookie_path,
     cookie_secure,
+    page_redeems_code,
     saml_binder_cookie_name,
     saml_binder_cookie_prefix,
 )
@@ -99,6 +100,7 @@ from saml2_auth.serializers import (
 from saml2_auth.services import (
     SamlDenied,
     admit_attempt,
+    attempt_redeems_code,
     build_sp_client,
     claim_attempt,
     issue_token,
@@ -295,8 +297,25 @@ def _issue_sso_handoff_redirect(
     access_token: str,
     params: dict[str, str],
     new_org: str | None = None,
+    redeems_code: bool = True,
 ) -> HttpResponseRedirect:
-    """Issue a one-time browser-bound handoff code instead of a query token."""
+    """Issue a one-time browser-bound handoff code instead of a query token.
+
+    ``redeems_code`` is what the page said when it started this sign-in. A page
+    loaded before one-time codes said nothing and reads only ``sso_token`` in
+    the query, so while SSO_LEGACY_TOKEN_REDIRECT_ENABLED is on it still gets
+    that. Either way the redirect goes to this app, in the browser that started
+    the sign-in: the caller has already checked that browser's cookie.
+    """
+    if not redeems_code and settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED:
+        # A sign-in lands on the web app now deployed, not on the page that
+        # started it: once that app redeems codes, switch the setting off.
+        logger.info("sso_legacy_token_redirect", kind=kind)
+        query = urlencode({"sso_token": str(access_token), **params})
+        response = HttpResponseRedirect(f"{target_url}?{query}")
+        if new_org is not None:
+            response["new_org"] = new_org
+        return response
     binder = new_binder()
     code = issue_handoff(
         kind,
@@ -313,7 +332,7 @@ def _issue_sso_handoff_redirect(
 
 
 def _oauth_handoff_redirect(
-    request, *, next_url: str, access_token: str, new_org: str
+    request, *, next_url: str, access_token: str, new_org: str, redeems_code: bool
 ) -> HttpResponseRedirect:
     params = {"is_new_user": new_org}
     login_next_url = request.session.pop("login_next_url", None)
@@ -325,6 +344,7 @@ def _oauth_handoff_redirect(
         access_token=access_token,
         params=params,
         new_org=new_org,
+        redeems_code=redeems_code,
     )
 
 
@@ -867,6 +887,7 @@ class CompleteView(APIView):
                     target_url=default_next_url,
                     access_token=token,
                     params={"next": attempt.next_path, "auth": "saml"},
+                    redeems_code=attempt_redeems_code(attempt),
                 )
         except SamlDenied as exc:
             if claimed_attempt_id:
@@ -930,6 +951,7 @@ class IDPLoginView(APIView):
                 idp=idp,
                 binder=binder,
                 next_path=validate_next_path(request.validated_query_data.get("next")),
+                redeems_code=page_redeems_code(request),
             )
             request_id, info = build_sp_client(idp).prepare_for_authenticate(
                 relay_state=attempt.relay_key
@@ -1595,6 +1617,7 @@ class Auth0CallbackView(APIView):
                     next_url=next_url,
                     access_token=str(access_token_encrypted),
                     new_org=new_org,
+                    redeems_code=login.redeems_code,
                 )
 
             # A 200 from the token endpoint without an ID token used to end
@@ -1771,6 +1794,7 @@ class GithubCallbackView(APIView):
                 next_url=next_url,
                 access_token=str(access_token_encrypted),
                 new_org=new_org,
+                redeems_code=login.redeems_code,
             )
 
         except WorkEmailRequired:
@@ -2164,6 +2188,7 @@ class MicrosoftCallbackView(APIView):
                 next_url=next_url,
                 access_token=str(access_token_encrypted),
                 new_org=new_org,
+                redeems_code=login.redeems_code,
             )
 
         except WorkEmailRequired:

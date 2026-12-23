@@ -91,7 +91,8 @@ async function initiate(page: Page, email: string, next = '/dashboard/develop'):
     const url = new URL('/saml2_auth/idp-login/', apiUrl);
     url.searchParams.set('email', userEmail);
     url.searchParams.set('next', nextPath);
-    const response = await fetch(url, { credentials: 'include' });
+    // The header the sign-in page sends (frontend src/utils/axios.js).
+    const response = await fetch(url, { credentials: 'include', headers: { 'X-FI-Token-Transport': 'code' } });
     const body = await response.json();
     if (!response.ok) throw new Error(`SAML initiation failed: ${response.status}`);
     return body.result.url as string;

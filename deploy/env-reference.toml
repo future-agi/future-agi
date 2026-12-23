@@ -1688,6 +1688,12 @@ matters in an image built with a PostHog key.
     text = "Microsoft sign-in: a multi-tenant Entra app registration (the `common` endpoint). Redirect URI: `<API URL>/saml2_auth/microsoft/callback/`. Helm: `auth.microsoft`."
 
     [[part.section.row]]
+    keys = ["SSO_LEGACY_TOKEN_REDIRECT_ENABLED"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "Temporary, for the upgrade to one-time sign-in codes; it will be removed in a later release. A Google, GitHub, Microsoft or SAML sign-in started by a page loaded before the upgrade ends with the session token in the address (`?sso_token`), the only form that page reads. A sign-in started by the upgraded page always ends with a one-time code. Set `false` once the upgraded web app is fully deployed: every sign-in then ends with a one-time code, also from a page opened before the upgrade, because the sign-in returns the browser to the upgraded web app. Set it back to `true` before returning to an earlier web app. The backend logs `sso_legacy_token_redirect` each time the old form is used. Any value other than true/false (or 1/0, yes/no, on/off) refuses to start."
+
+    [[part.section.row]]
     keys = ["ADMIN_ENABLED"]
     default = { S = "`false`", D = "`false`", H = "`true`" }
     setups = ["S", "D", "H"]
@@ -1704,7 +1710,8 @@ matters in an image built with a PostHog key.
   body = '''
 SAML is SP-initiated: sign-in starts on the Future AGI login page, and an
 unsolicited (IdP-initiated) response is refused. The service refuses invalid
-values for these settings at startup. Deploy the backend and frontend together.
+values for these settings at startup. Deploy the backend first, then the
+frontend.
 '''
 
     [[part.section.row]]

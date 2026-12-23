@@ -360,6 +360,21 @@ def test_an_unreadable_saml_switch_refuses_to_load(value):
     assert "SAML_LOGIN_ENABLED" in loaded.stderr
 
 
+# SSO_LEGACY_TOKEN_REDIRECT_ENABLED: on for the release that brings one-time
+# sign-in codes, so pages loaded before it can finish a sign-in.
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("", "True"), ("true", "True"), ("false", "False")]
+)
+def test_the_old_sign_in_redirect_is_on_until_switched_off(value, expected):
+    loaded = _load_settings(
+        ["SSO_LEGACY_TOKEN_REDIRECT_ENABLED"], SSO_LEGACY_TOKEN_REDIRECT_ENABLED=value
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == expected
+
+
 _ATTACHMENT_NUMBERS = {
     "FI_ATTACHMENTS_TRANSFER_SECONDS": (120, 30),
     "FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND": (8388608, 4096),
