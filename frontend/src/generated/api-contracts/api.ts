@@ -109644,7 +109644,8 @@ export const getOmegaHubV1ReviewSubmissionsFilesReadUrl = (
 };
 
 /**
- * A submission file as plain text; never rendered as HTML (SPEC §5.2).
+ * A submission file: a picture with its own type, anything else as plain text; never
+rendered as HTML (SPEC §5.2).
  */
 export const omegaHubV1ReviewSubmissionsFilesRead = async (
   submissionId: string,
