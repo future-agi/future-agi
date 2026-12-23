@@ -307,6 +307,33 @@ describe("changeMarkers", () => {
     expect(cause.events[0].when).toBe("Nov 24, 22:10 UTC");
   });
 
+  it("leaves the cause where it landed when two stretches of days are compared", () => {
+    // "vs the previous 7 days": the later week starts four days after it.
+    const base = explanation().result;
+    const split = "2026-11-29T00:00:00+00:00";
+    const levels = [
+      { start: "2026-11-22T00:00:00+00:00", end: split, mean: 92, n: 900 },
+      { start: split, end: "2026-12-02T00:00:00+00:00", mean: 61, n: 700 },
+    ];
+    const result = {
+      ...base,
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, t: split },
+        segments: levels,
+      },
+    };
+    const landed = Date.parse("2026-11-24T22:10:00+00:00");
+    const [cause] = changeMarkers(result, RANGE).filter((m) => m.main);
+    expect(cause.label).toBe("Prompt v2.4");
+    expect(cause.t).toBe(landed);
+    expect(cause.frac).toBeCloseTo((landed - FROM) / (TO - FROM));
+    // One that landed before the days drawn sits at their start.
+    const later = { from: landed + 3600 * 1000, to: TO };
+    const [first] = changeMarkers(result, later).filter((m) => m.main);
+    expect(first.frac).toBe(0);
+  });
+
   it("puts changes less than an hour apart on one dot, 'A + B'", () => {
     const result = withEvents([
       change("gateway:1", "gateway", "2026-11-24T22:40:00+00:00", "Routing"),

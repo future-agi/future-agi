@@ -21,6 +21,7 @@ import {
   STATE,
   STATE_ORDER,
   STATE_WORD,
+  comparesStretches,
   formatWhen,
   landedAt,
   leadEventId,
@@ -225,10 +226,10 @@ function mergeClose(groups, width) {
 /**
  * The dots under the chart, left to right, at most MAX_MARKERS: each
  * `{ key, t, frac, label, main, events }`, where `t` is where it is drawn
- * (the cause's dot on the onset, any other where its first change landed),
- * `frac` that place across the plot from `from` to `to`, `main` whether it
- * holds the cause, and `events` each change's `{ id, label, when, state,
- * origin }`. Changes are put on one dot by when they landed, before the
+ * (the cause's dot on the onset, any other where its first change landed; the
+ * cause's too when the run compares two stretches of days), `frac` that place
+ * across the plot from `from` to `to`, `main` whether it holds the cause, and
+ * `events` each change's `{ id, label, when, state, origin }`. Changes are put on one dot by when they landed, before the
  * cause's dot moves to the onset. Empty with no onset in the plot. With the
  * plot's `width` in px, dots too close to tell apart share one.
  *
@@ -305,10 +306,14 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
     (best, run) => (mainCount(run) > (best ? mainCount(best) : 0) ? run : best),
     null,
   );
+  // Two stretches of a topic's days are held against each other from a day the
+  // page chose, which is no onset: the cause's dot stays where it landed.
+  const stretches = comparesStretches(result);
   const groups = runs.map((run) => {
     // Once grouped by when they landed, the cause's dot moves to the onset.
     const main = !sameDays && run === mainRun;
-    const t = main ? onset : run[0].at;
+    const landed = Math.min(to, Math.max(from, run[0].at));
+    const t = main && !stretches ? onset : landed;
     return {
       key: run.map((event) => event.id).join("|"),
       t,
