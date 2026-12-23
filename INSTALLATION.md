@@ -1613,15 +1613,18 @@ When you upgrade from an earlier release, note these changes:
 
 - **UI and LLM gateway default to `127.0.0.1`.** Standalone, Distributed and
   `docker-compose.frontend.yml` now default `FI_UI_BIND` and `FI_GATEWAY_BIND`
-  to `127.0.0.1` instead of `0.0.0.0`. An upgraded install keeps what it had:
-  when the UI or gateway container publishes its port on every interface and
-  `.env` (or `deploy/.env.production`) does not set the variable, a manual
-  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=0.0.0.0` and/or
-  `FI_GATEWAY_BIND=0.0.0.0` and say so. Set them to `127.0.0.1` afterwards to
-  keep the UI and gateway to the host. Fresh installs, and upgrades that run
-  without those tools (a plain `git pull && docker compose up -d`, an
-  automatic update, or after `docker compose down` removed the containers),
-  get `127.0.0.1`: remote
+  to `127.0.0.1`; releases up to v1.68.0 listened on every interface. An
+  upgraded install keeps what it had: when the UI or gateway container
+  publishes its port on every interface and `.env` (or
+  `deploy/.env.production`) does not set the variable, a manual
+  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=` and/or
+  `FI_GATEWAY_BIND=` and say so. The empty value means every IPv4 and IPv6
+  interface; only an unset variable means `127.0.0.1`. They write `0.0.0.0` or
+  `::` instead when the port was published on IPv4 only or IPv6 only. Set both
+  to `127.0.0.1` afterwards to keep the UI and gateway to the host. Fresh
+  installs, and upgrades that run without those tools (a plain
+  `git pull && docker compose up -d`, an automatic update, or after
+  `docker compose down` removed the containers), get `127.0.0.1`: remote
   browsers and clients on `:3000` or `:8090` then get connection refused until
   `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
   callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
@@ -1640,11 +1643,25 @@ When you upgrade from an earlier release, note these changes:
     working. To keep the old behaviour, add `FI_UI_BIND=0.0.0.0` (and
     `FI_GATEWAY_BIND=0.0.0.0` for remote gateway callers) to
     `deploy/.env.production` before the `up`.
-  - **Security.** `0.0.0.0` publishes plain HTTP on every interface, and
-    Docker's published ports bypass host firewalls such as `ufw`. Restrict
-    the ports to your proxy (cloud firewall, security group or the
-    `DOCKER-USER` chain) and keep them off the internet, or leave the
+  - **Security.** `0.0.0.0` and an empty value publish plain HTTP on every
+    interface, and Docker's published ports bypass host firewalls such as
+    `ufw`. Restrict the ports to your proxy (cloud firewall, security group or
+    the `DOCKER-USER` chain) and keep them off the internet, or leave the
     variables unset and put the proxy on the host.
+- **Service provider error rate alerts measure providers with errors.** The
+  metric is now the share of providers that had at least one error, as the
+  alert pages describe it; v1.68 and earlier measured the share that had none.
+  Static alerts saved before v1.68 are converted and fire as before. Alerts
+  created on a v1.68 release keep their numbers and are now judged on the
+  share with errors, so one tuned to the values that release charted can fire
+  all the time or never: review their thresholds after the upgrade. The
+  migration prints how many there are, deleted ones included, on a line that
+  ends `already current, now read on the share with errors: <count>`, and no
+  such line when there are none.
+- **Hugging Face dataset imports use each organization's own key.**
+  `HUGGINGFACE_API_TOKEN` no longer has any effect. If `.env` sets it, save a
+  Hugging Face key under **Settings › AI Providers** in every organization
+  that imports gated or private datasets, before you upgrade.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.

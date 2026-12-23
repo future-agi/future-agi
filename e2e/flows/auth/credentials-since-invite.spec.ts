@@ -129,7 +129,9 @@ test('AUTH-E2E-030: an invited member reviews and revokes API keys made after se
       data: {},
     });
     expect(rest.status).toBe(200);
-    expect(rest.body.revoked).toBe(1);
+    // revoke-all re-disables every listed API key (including already-disabled ones)
+    // so collector cache eviction still runs for both keys created since the invite.
+    expect(rest.body.revoked).toBe(2);
   });
 
   await test.step('Postgres records both keys as disabled', async () => {

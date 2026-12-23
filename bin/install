@@ -53,7 +53,11 @@
 # to install-*.log.
 # ============================================================================
 
+set +xv
 set -eEuo pipefail
+# Prevent command tracing (xtrace/verbose) from echoing .env values or
+# generated credentials in this shell or child bash processes.
+export -n SHELLOPTS 2>/dev/null || true
 
 # These standalone host-only actions precede logging, Docker probes and .env
 # handling. They never install/recreate a stack or modify an existing directory.
@@ -1980,13 +1984,15 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
   fi
   ch_pass=$(env_value CH_PASSWORD "")
   ch_base_args=(clickhouse-client)
+  # Empty when CH_PASSWORD is, so expand it as ${a[@]+"${a[@]}"}: with `set -u`,
+  # bash before 4.4 (macOS has 3.2) fails on "${a[@]}" of an empty array.
   ch_env_args=()
   if [[ -n "$ch_pass" ]]; then
     ch_env_args=(-e "CLICKHOUSE_PASSWORD=${ch_pass}")
   fi
   ch_user_exists() {
     local count=""
-    count=$($DC exec -T "${ch_env_args[@]}" clickhouse "${ch_base_args[@]}" \
+    count=$($DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" \
       --param_u "$sql_wb_user" \
       --query "SELECT count() FROM system.users WHERE name = {u:String}" 2>/dev/null | tr -d '[:space:]' || true)
     [[ "$count" =~ ^[1-9][0-9]*$ ]]
@@ -2006,7 +2012,7 @@ if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
       emit && /;$/ { print }
     ')
     if (( sql_ddl_rc == 0 )) && [[ -n "$sql_ddl" ]]; then
-      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T "${ch_env_args[@]}" clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
+      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
         if ch_user_exists; then
           ok "Provisioned ClickHouse SQL Workbench principal ($sql_wb_user)"
         else

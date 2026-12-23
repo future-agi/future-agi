@@ -858,6 +858,45 @@ def test_decompose_reads_are_bounded(key):
     assert params["value_chars"] == why_decompose.MAX_VALUE_CHARS
 
 
+def test_a_segment_read_never_reads_the_project_s_whole_history():
+    # Newer versions outside the windows are looked for a day either side. With
+    # no bound on them the read costs as much as the project is old, and a
+    # project with a long history is refused for any window.
+    reach = {
+        "start": ("start_reach", datetime(2026, 11, 19)),
+        "trace_start": ("trace_start_reach", datetime(2026, 11, 18)),
+    }
+    for sql, params, starts in (
+        (
+            *why_decompose.span_segments_query(
+                "p1", "error_rate", BEFORE, AFTER, "attr:channel"
+            ),
+            ("start", "trace_start"),
+        ),
+        (
+            *why_decompose.span_segments_query(
+                "p1", "error_rate", BEFORE, AFTER, "service_name"
+            ),
+            ("start",),
+        ),
+        (
+            *why_decompose.eval_segments_query(
+                "p1", "c1", PASS_FAIL, BEFORE, AFTER, "attr:channel"
+            ),
+            ("trace_start",),
+        ),
+    ):
+        assert sql.count("AND NOT (") == len(starts)
+        assert params["end_reach"] == datetime(2026, 12, 2)
+        for start in starts:
+            name, value = reach[start]
+            assert params[name] == value
+            assert (
+                f"start_time >= %({name})s AND start_time < %(end_reach)s "
+                f"AND NOT (start_time >= %({start})s" in sql
+            )
+
+
 def test_attribute_keys_are_bound_never_written_into_the_statement():
     key = "x'] OR 1=1) --"
     for sql, params in (
