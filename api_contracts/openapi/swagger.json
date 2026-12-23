@@ -401668,6 +401668,12 @@
                         "type"
                     ],
                     "additionalProperties": false
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the chart is of the sessions the session list shows for that topic.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },

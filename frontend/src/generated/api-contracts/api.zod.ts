@@ -200650,6 +200650,7 @@ export const tracerTraceSessionGetSessionGraphDataBodyFiltersItemGroupMax = 2147
 export const tracerTraceSessionGetSessionGraphDataBodyFiltersDefault = [];
 export const tracerTraceSessionGetSessionGraphDataBodyIntervalDefault = `day`;
 export const tracerTraceSessionGetSessionGraphDataBodyPropertyDefault = `average`;
+export const tracerTraceSessionGetSessionGraphDataBodyTopicMax = 128;
 
 export const TracerTraceSessionGetSessionGraphDataBody = zod.object({
   project_id: zod.guid(),
@@ -200749,6 +200750,13 @@ export const TracerTraceSessionGetSessionGraphDataBody = zod.object({
       .describe("Stable Property Registry identity."),
     source: zod.enum(["traces", "sessions"]).optional(),
   }),
+  topic: zod
+    .string()
+    .max(tracerTraceSessionGetSessionGraphDataBodyTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the chart is of the sessions the session list shows for that topic.",
+    ),
 });
 
 export const tracerTraceSessionGetSessionGraphDataResponseStatusDefault = true;
