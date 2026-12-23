@@ -1,6 +1,8 @@
 // `Run eval task ▾` in the dataset toolbar, beside `Run prompt`. It used to
 // sit alone in a bar of its own under the toolbar; as an ActionBar menu
-// action it shares the toolbar's row, style, `More ▾` folding and ⌘K.
+// action it shares the toolbar's row, `More ▾` folding and ⌘K. It is the
+// toolbar's one filled (primary) button: evaluating the rows is what this
+// page is for, so Add rows and Run prompt stay quiet text actions.
 
 export const EVAL_TASK_INTENT = {
   NEW: "new",
@@ -9,13 +11,14 @@ export const EVAL_TASK_INTENT = {
 
 /**
  * @param {{onNew: () => void, onAttach: () => void}} handlers
- * @returns the ActionBar action (priority 2, like Run prompt)
+ * @returns the ActionBar action: the bar's primary (filled, never folds)
  */
 export const runEvalTaskAction = ({ onNew, onAttach }) => ({
   id: "run-eval-task",
   label: "Run eval task",
   icon: "solar:play-circle-linear",
   priority: 2,
+  variant: "primary",
   keywords: ["eval task", "evaluate dataset", "attach task"],
   menu: [
     {

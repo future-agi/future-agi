@@ -3217,6 +3217,7 @@ import type {
   UserAlertMonitorLogWriteResponseApi,
   UserAlertMonitorMetricOptionsResponseApi,
   UserAlertMonitorPreviewGraphApi,
+  UserAlertMonitorThresholdPreviewResponseApi,
   UserChecksResponseApi,
   UserCodeExampleResponseApi,
   UserEvalMutationRequestApi,
@@ -21197,9 +21198,29 @@ export type agentccGatewaysTestMcpToolResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysTestMcpToolResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccGatewaysTestMcpToolResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccGatewaysTestMcpToolResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccGatewaysTestMcpToolResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccGatewaysTestMcpToolResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
 };
 
 export type agentccGatewaysTestMcpToolResponseSuccess =
@@ -21208,6 +21229,10 @@ export type agentccGatewaysTestMcpToolResponseSuccess =
   };
 export type agentccGatewaysTestMcpToolResponseError = (
   | agentccGatewaysTestMcpToolResponse400
+  | agentccGatewaysTestMcpToolResponse403
+  | agentccGatewaysTestMcpToolResponse404
+  | agentccGatewaysTestMcpToolResponse409
+  | agentccGatewaysTestMcpToolResponse503
   | agentccGatewaysTestMcpToolResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21222,7 +21247,10 @@ export const getAgentccGatewaysTestMcpToolUrl = (id: string) => {
 };
 
 /**
- * Org-saved servers have no runtime connection for tool testing yet.
+ * A run is a real call. A 4xx or 503 answer with a ``code`` means that
+the tool did not run; a 200 means that it ran, or may have (see the
+result's ``code``).
+ * @summary Run one of the organization's MCP tools, once.
  */
 export const agentccGatewaysTestMcpTool = async (
   id: string,
@@ -175473,6 +175501,64 @@ export const tracerUserAlertsPreviewGraph = async (
   );
 };
 
+export type tracerUserAlertsPreviewResponse200 = {
+  data: UserAlertMonitorThresholdPreviewResponseApi;
+  status: 200;
+};
+
+export type tracerUserAlertsPreviewResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerUserAlertsPreviewResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerUserAlertsPreviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 503>;
+};
+
+export type tracerUserAlertsPreviewResponseSuccess =
+  tracerUserAlertsPreviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerUserAlertsPreviewResponseError = (
+  | tracerUserAlertsPreviewResponse400
+  | tracerUserAlertsPreviewResponse503
+  | tracerUserAlertsPreviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerUserAlertsPreviewResponse =
+  | tracerUserAlertsPreviewResponseSuccess
+  | tracerUserAlertsPreviewResponseError;
+
+export const getTracerUserAlertsPreviewUrl = () => {
+  return `/tracer/user-alerts/preview/`;
+};
+
+/**
+ * Preview an unsaved definition over at most seven days / 168 intervals.
+ */
+export const tracerUserAlertsPreview = async (
+  userAlertMonitorApi: NonReadonly<UserAlertMonitorApi>,
+  options?: RequestInit,
+): Promise<tracerUserAlertsPreviewResponse> => {
+  return apiMutator<tracerUserAlertsPreviewResponse>(
+    getTracerUserAlertsPreviewUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(userAlertMonitorApi),
+    },
+  );
+};
+
 export type tracerUserAlertsReadResponse200 = {
   data: UserAlertMonitorApi;
   status: 200;
@@ -175739,6 +175825,71 @@ export const tracerUserAlertsGraphData = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerUserAlertsPreviewEditResponse200 = {
+  data: UserAlertMonitorThresholdPreviewResponseApi;
+  status: 200;
+};
+
+export type tracerUserAlertsPreviewEditResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerUserAlertsPreviewEditResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerUserAlertsPreviewEditResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerUserAlertsPreviewEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 503>;
+};
+
+export type tracerUserAlertsPreviewEditResponseSuccess =
+  tracerUserAlertsPreviewEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerUserAlertsPreviewEditResponseError = (
+  | tracerUserAlertsPreviewEditResponse400
+  | tracerUserAlertsPreviewEditResponse404
+  | tracerUserAlertsPreviewEditResponse503
+  | tracerUserAlertsPreviewEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerUserAlertsPreviewEditResponse =
+  | tracerUserAlertsPreviewEditResponseSuccess
+  | tracerUserAlertsPreviewEditResponseError;
+
+export const getTracerUserAlertsPreviewEditUrl = (id: string) => {
+  return `/tracer/user-alerts/${id}/preview/`;
+};
+
+/**
+ * Preview unsaved edits without changing the saved monitor.
+ */
+export const tracerUserAlertsPreviewEdit = async (
+  id: string,
+  userAlertMonitorApi: NonReadonly<UserAlertMonitorApi>,
+  options?: RequestInit,
+): Promise<tracerUserAlertsPreviewEditResponse> => {
+  return apiMutator<tracerUserAlertsPreviewEditResponse>(
+    getTracerUserAlertsPreviewEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(userAlertMonitorApi),
     },
   );
 };
