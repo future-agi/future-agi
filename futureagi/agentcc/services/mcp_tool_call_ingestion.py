@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from accounts.models import Organization
 from agentcc.models import AgentccRequestLog, AgentccToolCall
-from agentcc.models.mcp_tool_call import URL_MAX_LENGTH
+from agentcc.models.mcp_tool_call import GUARDRAIL_BLOCK_CODES, URL_MAX_LENGTH
 from agentcc.services.mcp_refused_arguments import is_refused, withheld_marker
 
 logger = structlog.get_logger(__name__)
@@ -209,6 +209,7 @@ def _project_denials(organization, calls):
     for call in denied:
         if cutoff is not None and call.started_at < cutoff:
             continue
+        guardrail_blocked = call.error_code in GUARDRAIL_BLOCK_CODES
         metadata = {
             "mcp_tool_call_id": call.event_id,
             "mcp_tool": call.tool,
@@ -232,7 +233,8 @@ def _project_denials(organization, calls):
                 latency_ms=call.latency_ms or 0,
                 is_error=True,
                 error_message=call.error_message or call.error_code,
-                guardrail_triggered=call.denied_by in ("policy", "guardrail", "dlp"),
+                guardrail_triggered=guardrail_blocked,
+                guardrail_results=_blocking_checks(call) if guardrail_blocked else None,
                 error_code=call.error_code or None,
                 error_source="gateway",
                 error_category="denied",
@@ -252,6 +254,21 @@ def _project_denials(organization, calls):
             organization, [{"session_id": log.session_id} for log in logs]
         )
     return len(logs)
+
+
+def _blocking_checks(call):
+    """The checks that blocked a call, in the request log's form for checks.
+
+    ``None`` when the gateway named none, as older gateways do.
+    """
+    names = (call.guardrail or {}).get("blocked")
+    if not isinstance(names, list):
+        return None
+    return [
+        {"name": name, "action": "block"}
+        for name in names
+        if isinstance(name, str) and name
+    ] or None
 
 
 _ROW_REJECTIONS = (DataError, IntegrityError, RecursionError)

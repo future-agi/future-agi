@@ -263,6 +263,65 @@ class TestMcpToolCallIngestion:
             assert canary not in str(log.metadata)
             assert canary not in str(row.arguments)
 
+    def test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log(
+        self, auth_client, organization
+    ):
+        """An access rule and a guardrail are both denied_by policy."""
+        now = timezone.now()
+        lists = {"checked": [], "blocked": [], "masked": [], "shadow": []}
+        named = {**lists, "checked": ["blocked_tools"], "blocked": ["blocked_tools"]}
+        refusals = {
+            "access": ("policy", "tool_denied", lists),
+            "approval": ("policy", "approval_required", lists),
+            "limit": ("rate_limit", "tool_rate_limited", lists),
+            "call": ("policy", "tool_call_blocked", named),
+            "result": (
+                "policy",
+                "tool_result_blocked",
+                {**lists, "blocked": ["validate_outputs"]},
+            ),
+            "old_gateway": ("policy", "tool_call_blocked", lists),
+        }
+        records = []
+        for event_id, (denied_by, error_code, guardrail) in refusals.items():
+            record = _tool_call_event(
+                event_id=event_id,
+                org_id=str(organization.id),
+                started_at=now,
+                outcome="denied",
+                denied_by=denied_by,
+                error_code=error_code,
+            )
+            record["guardrail"] = guardrail
+            records.append(record)
+        assert ingest_request_logs(records) == len(refusals)
+
+        def result_of(path):
+            response = auth_client.get(path)
+            assert response.status_code == status.HTTP_200_OK
+            return response.json()
+
+        logs = AgentccRequestLog.no_workspace_objects.filter(organization=organization)
+        assert set(logs.values_list("error_category", flat=True)) == {"denied"}
+        listed = result_of("/agentcc/request-logs/?guardrail_triggered=true")
+        assert {row["request_id"] for row in listed["results"]} == {
+            "mcp_call",
+            "mcp_result",
+            "mcp_old_gateway",
+        }
+        assert dict(logs.values_list("request_id", "guardrail_results")) == {
+            "mcp_access": None,
+            "mcp_approval": None,
+            "mcp_limit": None,
+            "mcp_call": [{"name": "blocked_tools", "action": "block"}],
+            "mcp_result": [{"name": "validate_outputs", "action": "block"}],
+            "mcp_old_gateway": None,
+        }
+        overview = result_of("/agentcc/analytics/guardrail-overview/")["result"]
+        assert overview["total_requests"] == len(refusals)
+        assert overview["guardrail_triggered"] == 3
+        assert overview["block_count"] == 2
+
     def test_webhook_gateway_id_envelope_applies_only_when_unset(
         self, api_client, organization
     ):

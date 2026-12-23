@@ -1295,7 +1295,7 @@ def get_guardrail_overview(queryset, start, end):
                 latency_count += 1
 
     top_rule = max(rule_counts, key=rule_counts.get) if rule_counts else None
-    avg_latency = round(total_latency / latency_count, 2) if latency_count > 0 else 0.0
+    avg_latency = round(total_latency / latency_count, 2) if latency_count > 0 else None
 
     return {
         "total_requests": total,

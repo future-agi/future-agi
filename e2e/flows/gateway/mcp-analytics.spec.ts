@@ -110,7 +110,7 @@ test(
         tool: 'create_issue',
         outcome: 'denied',
         denied_by: 'policy',
-        error_code: 'policy_denied',
+        error_code: 'tool_call_blocked',
         is_error: false,
         latency_ms: 190,
         api_key_id: gatewayKeyId,

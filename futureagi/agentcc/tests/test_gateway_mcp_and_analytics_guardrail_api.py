@@ -3,8 +3,10 @@
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 
 from accounts.models.organization import Organization
+from agentcc.models import AgentccRequestLog
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
 from agentcc.services.gateway_client import GatewayClientError
@@ -404,6 +406,30 @@ class TestAnalyticsGuardrail:
         # test flips red instead of the FE rendering blank cards.
         assert isinstance(result, dict)
         assert "total_requests" in result
+
+    @pytest.mark.parametrize(
+        ("latencies", "average"),
+        [([], None), ([None], None), ([0], 0.0), ([10, None, 20], 15.0)],
+        ids=["no-check", "not-timed", "timed-at-zero", "timed"],
+    )
+    def test_guardrail_overview_latency_is_null_when_nothing_was_timed(
+        self, auth_client, user, latencies, average
+    ):
+        checks = [
+            {"name": "pii-detection", "action": "block"}
+            | ({} if latency is None else {"latency_ms": latency})
+            for latency in latencies
+        ]
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=user.organization,
+            request_id="guardrail-latency",
+            started_at=timezone.now(),
+            guardrail_triggered=bool(checks),
+            guardrail_results=checks,
+        )
+        response = auth_client.get("/agentcc/analytics/guardrail-overview/")
+        assert response.status_code == 200
+        assert response.json()["result"]["avg_guardrail_latency_ms"] == average
 
     def test_guardrail_rules_pins_top_level_shape(self, auth_client):
         response = auth_client.get("/agentcc/analytics/guardrail-rules/")
