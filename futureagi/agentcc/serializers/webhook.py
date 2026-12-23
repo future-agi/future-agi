@@ -24,6 +24,7 @@ from agentcc.services.webhook_credential_updates import (
     create_webhook,
     update_webhook,
 )
+from agentcc.services.webhook_delivery import shown_delivery_error
 from agentcc.services.webhook_headers import (
     UnsupportedHeaders,
     header_map,
@@ -82,7 +83,7 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
         try:
             return validate_safe_agentcc_name(value)
         except ValueError as exc:
-            raise serializers.ValidationError(str(exc))
+            raise serializers.ValidationError(str(exc)) from exc
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -219,3 +220,8 @@ class AgentccWebhookEventSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["last_error"] = shown_delivery_error(data["last_error"])
+        return data

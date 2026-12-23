@@ -17,17 +17,19 @@ const defaultRedisOpTimeout = 5 * time.Second
 // hashes with native TTL expiration so any gateway replica can read or delete
 // them while keeping identical upstream response IDs isolated per org.
 type redisBackend struct {
-	client *redisstate.Client
-	prefix string
-	ttl    time.Duration
-	exec   func(fn func(rdb redis.UniversalClient) error) error
+	client          *redisstate.Client
+	prefix          string
+	ttl             time.Duration
+	maxPayloadBytes int
+	exec            func(fn func(rdb redis.UniversalClient) error) error
 }
 
 func newRedisBackend(client *redisstate.Client, prefix string, ttl time.Duration) *redisBackend {
 	b := &redisBackend{
-		client: client,
-		prefix: prefix,
-		ttl:    ttl,
+		client:          client,
+		prefix:          prefix,
+		ttl:             ttl,
+		maxPayloadBytes: DefaultMaxPayloadBytes,
 	}
 	if client != nil {
 		b.exec = client.Do
@@ -69,7 +71,17 @@ return 1
 `)
 )
 
+func (b *redisBackend) payloadLimit() int {
+	if b.maxPayloadBytes > 0 {
+		return b.maxPayloadBytes
+	}
+	return DefaultMaxPayloadBytes
+}
+
 func (b *redisBackend) put(rec *StoredResponse) error {
+	if len(rec.Body) > b.payloadLimit() {
+		return ErrPayloadTooLarge
+	}
 	ttlMs := b.ttl.Milliseconds()
 	if b.ttl > 0 && ttlMs <= 0 {
 		ttlMs = 1

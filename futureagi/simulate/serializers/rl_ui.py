@@ -103,13 +103,19 @@ class RlUiRunListSerializer(serializers.Serializer):
     named_count = serializers.IntegerField(
         help_text="The named runs only: ``count`` without the untagged bucket."
     )
+    environment_name = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="Display name of the target environment or ready release.",
+    )
     page = serializers.IntegerField()
     page_size = serializers.IntegerField()
     results = RlUiRunRowSerializer(many=True)
 
 
 class RlUiWorkspaceRunRowSerializer(serializers.Serializer):
-    environment_id = serializers.UUIDField()
+    environment_id = serializers.UUIDField(allow_null=True)
+    suite_release_id = serializers.UUIDField(allow_null=True, required=False)
     environment_name = serializers.CharField()
     active_lock = RlUiLockRefSerializer(allow_null=True)
     run = RlUiRunRowSerializer(

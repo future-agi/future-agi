@@ -2,6 +2,7 @@ package responses
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -12,6 +13,14 @@ import (
 
 // DefaultResponseTTL is how long stored responses are kept.
 const DefaultResponseTTL = 24 * time.Hour
+
+// DefaultMaxPayloadBytes is the per-object payload size limit for the shared
+// Redis response store (4 MiB, well below the 50 MB HTTP request body limit).
+const DefaultMaxPayloadBytes = 4 << 20
+
+// ErrPayloadTooLarge is returned when a response body exceeds the shared
+// response store's per-object size limit.
+var ErrPayloadTooLarge = errors.New("response payload exceeds shared store limit")
 
 // StoreError reports a shared response-store backend failure without naming
 // Redis keys, response IDs, response payloads, or raw backend error text.
@@ -96,6 +105,18 @@ func NewRedisStore(client *redisstate.Client, prefix string, ttl time.Duration) 
 // Shared reports whether the store is backed by Redis rather than local memory.
 func (s *Store) Shared() bool {
 	return s.redis != nil
+}
+
+// SetMaxPayloadBytes overrides the per-object payload limit on a Redis-backed
+// store. Non-positive values reset it to DefaultMaxPayloadBytes.
+func (s *Store) SetMaxPayloadBytes(n int) {
+	if s.redis == nil {
+		return
+	}
+	if n <= 0 {
+		n = DefaultMaxPayloadBytes
+	}
+	s.redis.maxPayloadBytes = n
 }
 
 // Put stores a response under orgID unless that org has deleted the ID within
