@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import axios, { endpoints } from "src/utils/axios";
+import { getApiErrorData } from "src/utils/apiError";
 import { getAgentFormValues } from "./common";
 import { agentDefinitionEventFields } from "./agentDefinitionEventFields";
 import { useMutation } from "@tanstack/react-query";
@@ -31,12 +32,19 @@ export const useAgentConfigForm = (schema, agentDetails) => {
     resolver: zodResolver(schema, undefined, { mode: "async" }),
     defaultValues: getAgentFormValues(agentDetails),
   });
+  const { isDirty } = formState;
 
+  // The details are read again on focus. A change to the version being edited
+  // waits until its edits are saved or cancelled, so it never replaces them;
+  // another version loads its own values at once.
+  const loaded = useRef(agentDetails);
   useEffect(() => {
-    if (agentDetails?.configuration_snapshot) {
-      reset(getAgentFormValues(agentDetails));
-    }
-  }, [agentDetails, reset]);
+    if (!agentDetails?.configuration_snapshot) return;
+    if (loaded.current === agentDetails) return;
+    if (isDirty && loaded.current?.id === agentDetails.id) return;
+    loaded.current = agentDetails;
+    reset(getAgentFormValues(agentDetails));
+  }, [agentDetails, isDirty, reset]);
 
   return {
     control,
@@ -60,10 +68,14 @@ const REFUSAL_FIELDS = {
   observability_enabled: "observabilityEnabled",
 };
 
-const saveErrorMessage = (error) =>
-  error.response?.data?.error ||
-  error.response?.data?.details?.non_field_errors?.[0] ||
-  "Failed to update agent definition. Please try again.";
+const saveErrorMessage = (saveError) => {
+  const { error, details } = getApiErrorData(saveError);
+  return (
+    (typeof error === "string" && error) ||
+    details?.non_field_errors?.[0] ||
+    "Failed to update agent definition. Please try again."
+  );
+};
 
 export const useAgentSubmit = ({
   agentDefinitionId,
@@ -88,8 +100,11 @@ export const useAgentSubmit = ({
         endpoints.agentDefinitions.createVersion(agentDefinitionId),
         payload,
       ),
+    // Every form that saves shows `error` beside its fields.
+    meta: { errorHandled: true },
   });
 
+  // Resolves to whether the version was saved.
   const onSubmit = async (data) => {
     try {
       // Build payload with snake_case keys for the backend
@@ -288,11 +303,12 @@ export const useAgentSubmit = ({
       setSelectedVersion(response.data?.version?.id || "");
 
       if (onClose) onClose(response);
+      return true;
     } catch (err) {
-      const refusal = err.response?.data;
+      const refusal = getApiErrorData(err);
       // Only this code names form fields; an ordinary 400 also carries details.
       if (
-        refusal?.code === "observability_prerequisite_missing" &&
+        refusal.code === "observability_prerequisite_missing" &&
         refusal.details &&
         typeof refusal.details === "object"
       ) {
@@ -302,6 +318,7 @@ export const useAgentSubmit = ({
         });
         setValue("observabilityEnabled", false);
       }
+      return false;
     }
   };
 

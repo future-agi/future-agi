@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Dialog,
@@ -14,6 +15,7 @@ import KeyConfiguration from "./KeyConfiguration";
 import { LoadingButton } from "@mui/lab";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "src/components/snackbar";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const UpdateKeysDialogChild = ({
   agentDetails,
@@ -38,7 +40,8 @@ const UpdateKeysDialogChild = ({
   );
 
   const queryClient = useQueryClient();
-  const { onSubmit, isPending } = useAgentSubmit({
+  const { canEdit } = useSimulationAccess();
+  const { onSubmit, isPending, error } = useAgentSubmit({
     agentDefinitionId,
     reset,
     queryClient,
@@ -58,6 +61,7 @@ const UpdateKeysDialogChild = ({
         <Box
           sx={{ display: "flex", flexDirection: "column", gap: 2, paddingY: 1 }}
         >
+          {error && <Alert severity="error">{error}</Alert>}
           <KeyConfiguration control={control} errors={errors} required={true} />
         </Box>
       </DialogContent>
@@ -71,6 +75,7 @@ const UpdateKeysDialogChild = ({
           type="submit"
           onClick={handleSubmit(onSubmit)}
           loading={isPending}
+          disabled={!canEdit}
         >
           Save
         </LoadingButton>

@@ -13,6 +13,9 @@ vi.mock("src/components/VersionList/VersionList", () => ({
   default: () => null,
 }));
 
+const { default: useSimulationAccess } = await import(
+  "src/sections/simulate/environments/hooks/useSimulationAccess"
+);
 const { default: VersionManagement } = await import("../VersionManagement");
 
 describe("VersionManagement", () => {
@@ -39,5 +42,18 @@ describe("VersionManagement", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
 
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a viewer from creating a version", () => {
+    useSimulationAccess.mockReturnValue({ canEdit: false });
+    try {
+      render(<VersionManagement agentId="agent-1" versions={[]} />);
+
+      expect(
+        screen.getByRole("button", { name: "Create new version" }),
+      ).toBeDisabled();
+    } finally {
+      useSimulationAccess.mockReturnValue({ canEdit: true });
+    }
   });
 });

@@ -22,6 +22,7 @@ import { LoadingButton } from "@mui/lab";
 import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
   const { agentDefinitionId } = useParams();
@@ -30,6 +31,7 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
   const { enqueueSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
   const agentKind = agentDetails?.agent_kind;
+  const { canEdit } = useSimulationAccess();
 
   const {
     control,
@@ -230,7 +232,7 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
             color="primary"
             onClick={handleSubmit(onSubmit)}
             loading={isSubmitting}
-            disabled={!isValid || !commitMessage}
+            disabled={!canEdit || !isValid || !commitMessage}
           >
             {`Create version v${latestVersion + 1}`}
           </LoadingButton>

@@ -172,14 +172,12 @@ const fieldOf = (label) =>
 
 // What the version endpoint answers when the switch is refused (08 error
 // envelope: a banner string plus details keyed by field).
+// The app's axios rejects with that body spread onto the error.
 const refusal = (details) => ({
-  response: {
-    data: {
-      error: "Observability prerequisites are not met",
-      code: "observability_prerequisite_missing",
-      details,
-    },
-  },
+  error: "Observability prerequisites are not met",
+  code: "observability_prerequisite_missing",
+  details,
+  statusCode: 400,
 });
 
 function rejectCreateWith(error) {
@@ -319,12 +317,9 @@ describe.each(MOUNTS)("observability refusal on $name", ({ mount, save }) => {
       selectedVersion: "v1",
     });
     rejectCreateWith({
-      response: {
-        data: {
-          error: "Something else was wrong",
-          details: { instrumentation: ["Not an observability refusal"] },
-        },
-      },
+      error: "Something else was wrong",
+      details: { instrumentation: ["Not an observability refusal"] },
+      statusCode: 400,
     });
     mount();
     await screen.findByText("Enable Observability");

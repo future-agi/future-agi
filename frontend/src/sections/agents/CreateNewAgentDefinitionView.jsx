@@ -38,12 +38,11 @@ import {
   isLiveKitProvider,
   supportsConcurrency,
 } from "./constants";
-import { useAuthContext } from "src/auth/hooks";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import { agentDefinitionEventFields } from "./agentDefinitionEventFields";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 
 const CreateNewAgentDefinitionView = () => {
-  const { role } = useAuthContext();
+  const { canCreate } = useSimulationAccess();
   const { currentStep, reset, nextStep, prevStep, setStepValidated } =
     useCreateNewAgentStore();
   const methods = useForm({
@@ -451,9 +450,7 @@ const CreateNewAgentDefinitionView = () => {
                   onClick={handleSubmit(onSubmit)}
                   variant="contained"
                   loading={isSubmitting}
-                  disabled={
-                    !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
-                  }
+                  disabled={!canCreate}
                   color="primary"
                 >
                   Create agent definition

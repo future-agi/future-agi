@@ -8,6 +8,7 @@ import { agentDetailPath } from "src/sections/agent-playground/connected/detail/
 import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
 import VersionList from "src/components/VersionList/VersionList";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const VersionManagement = ({
   agentId,
@@ -19,6 +20,7 @@ const VersionManagement = ({
 }) => {
   const theme = useTheme();
   const navigate = useNavigate();
+  const { canEdit } = useSimulationAccess();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const { selectedVersion, setSelectedVersion, setLatestVersionNumber } =
     useAgentDetailsStore();
@@ -68,6 +70,7 @@ const VersionManagement = ({
           variant="contained"
           size="small"
           fullWidth
+          disabled={!connected && !canEdit}
           startIcon={
             <Iconify
               icon={

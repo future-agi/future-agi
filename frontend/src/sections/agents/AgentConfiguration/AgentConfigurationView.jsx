@@ -10,6 +10,7 @@ import { useSnackbar } from "notistack";
 import { LoadingButton } from "@mui/lab";
 import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 // import SaveNewAgentVersionModal from "./SaveNewAgentVersionModal";
 
 const AgentConfigurationView = () => {
@@ -18,6 +19,7 @@ const AgentConfigurationView = () => {
   const { enqueueSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
   const agentKind = agentDetails?.agent_kind;
+  const { canEdit } = useSimulationAccess();
   // const [open, setOpen] = useState(false);
   const {
     control,
@@ -133,6 +135,7 @@ const AgentConfigurationView = () => {
                   onClick={handleSubmit(onSubmit)}
                   // onClick={() => setOpen(true)}
                   loading={isSubmitting}
+                  disabled={!canEdit}
                   // disabled={!isValid}
                 >
                   Save
