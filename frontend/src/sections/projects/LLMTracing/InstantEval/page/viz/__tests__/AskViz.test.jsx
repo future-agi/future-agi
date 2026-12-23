@@ -233,6 +233,35 @@ describe("AskTimeline", () => {
     );
   });
 
+  // Hovering a column (above its squares) or moving to it with the keys
+  // gives its counts, not only one row's card.
+  it("gives a column's counts above its squares and reads them out on the keys", async () => {
+    const { container } = renderViz(AskTimeline);
+    const { timeline, colW, pitch, baseY } = geometryOf(
+      run.records,
+      run.window,
+    );
+    const sizes = timeline.columns.map((c) => c.items.length);
+    const fewest = Math.min(...sizes.filter(Boolean));
+    const col = sizes.indexOf(fewest);
+    const column = timeline.columns[col];
+    const svg = container.querySelector("svg[role='img']");
+    fireEvent.mouseMove(svg, {
+      clientX: col * colW + colW / 2,
+      clientY: baseY - (fewest + 0.5) * pitch,
+    });
+    expect(await screen.findByText("Click to select them")).toBeInTheDocument();
+    const counts = new RegExp(`^${fewest} sessions?\\b`);
+    expect(screen.getAllByText(counts).length).toBeGreaterThan(0);
+    fireEvent.mouseLeave(svg);
+    for (let step = 0; step <= col; step += 1)
+      fireEvent.keyDown(svg, { key: "ArrowRight" });
+    const live = container.querySelector("[aria-live='polite']");
+    expect(live).toHaveTextContent(
+      `${rangeText(column.start, column.end)}: ${fewest} session`,
+    );
+  });
+
   it("shows rows being read and rows not reached while it runs", () => {
     const { container } = renderViz(AskTimeline, {
       records: live.records,

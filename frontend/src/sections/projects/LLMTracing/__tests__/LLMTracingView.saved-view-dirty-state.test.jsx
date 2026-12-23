@@ -12,6 +12,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import LLMTracingView from "../LLMTracingView";
+import { savedViewStorageKeys } from "../savedViewStorage";
 
 const harness = vi.hoisted(() => ({
   updateSavedView: vi.fn(),
@@ -43,7 +44,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Admin" }),
+  useAuthContext: () => ({ role: "Admin", user: { id: "user-1" } }),
 }));
 
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
@@ -659,7 +660,11 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
 });
 
 describe("LLMTracingView filter chip removal localStorage sync", () => {
-  const storageKey = "observe-filters-project-1";
+  const storageKey = savedViewStorageKeys(
+    "user-1",
+    "workspace-1",
+    "project-1",
+  ).filters;
 
   it("clears persisted localStorage entry when removing the last active chip via onRemoveFilter", async () => {
     const oneFilter = canonicalFilter("only");

@@ -52,7 +52,7 @@ def eval_store(settings, custom_eval_config):
             http.close()
 
 
-def _builder(config):
+def _builder(config, *, eval_output_type="PASS_FAIL", choices=None):
     return EvalMetricsQueryBuilderV2(
         project_id=str(config.project_id),
         custom_eval_config_id=str(config.id),
@@ -60,7 +60,8 @@ def _builder(config):
         start_date=START,
         end_date=END,
         interval="hour",
-        eval_output_type="PASS_FAIL",
+        eval_output_type=eval_output_type,
+        choices=choices,
     )
 
 
@@ -143,6 +144,28 @@ def test_unresolved_status_counts_only_toward_traffic(
 
     point = _fetch_graph(custom_eval_config, analytics)["data"][0]
     assert point == {"timestamp": _bucket(0), "value": None, "primary_traffic": 2}
+
+
+def test_choice_percentages_count_completed_results_only(
+    eval_store, custom_eval_config
+):
+    seed, analytics = eval_store
+    seed([None, None, None], output_str="good")
+    seed([None], output_str="bad")
+    for status in ("pending", "running", "skipped", "errored"):
+        seed([None], status=status)
+    # A re-run entry can still carry the choice of its previous result.
+    seed([None], output_str="good", status="pending")
+    seed([None], error=True, output_str="ERROR")
+    seed([None], hour=1, status="running")
+
+    query, params = _builder(
+        custom_eval_config, eval_output_type="CHOICES", choices=["good", "bad"]
+    ).build()
+    rows = analytics.execute_ch_query(query, params).data
+
+    points = [(row["total_count"], row["choice_0"], row["choice_1"]) for row in rows]
+    assert points == [(10, 75.0, 25.0), (1, 0.0, 0.0)]
 
 
 def test_no_rows_returns_null_gaps_instead_of_zero(eval_store, custom_eval_config):

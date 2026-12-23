@@ -89,7 +89,7 @@ const LIVE = {
     status: "live",
     lenses: [
       { id: "want", name: "What users want" },
-      { id: "short", name: "Where it falls short" },
+      { id: "short", name: "Where AI falls short" },
     ],
   },
   isLoading: false,
@@ -187,7 +187,7 @@ describe("Explain a number, with Topics on", () => {
     const listbox = screen.getByRole("listbox");
     expect(within(listbox).getByText("What users want")).toBeInTheDocument();
     expect(
-      within(listbox).getByText("Where it falls short"),
+      within(listbox).getByText("Where AI falls short"),
     ).toBeInTheDocument();
     expect(readLiveTopics).toHaveBeenCalledWith(
       "overview",

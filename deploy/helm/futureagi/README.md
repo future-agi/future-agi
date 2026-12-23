@@ -1643,6 +1643,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
 | `global.proxy.httpProxy` | `""` | [HTTP_PROXY, http_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.httpsProxy` | `""` | [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
+| `global.proxy.existingSecret` | `""` | Secret holding proxy URLs (`httpProxy` and/or `httpsProxy` keys), referenced via `secretKeyRef` on outbound workloads instead of plaintext pod env values. |
 | `global.proxy.noProxy` | `""` | [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`. |
 | `global.caBundle.configMap` | `""` | ConfigMap holding the PEM bundle. Use `configMap` or `secret`, not both. |
 | `global.caBundle.secret` | `""` | Secret holding the PEM bundle. |
@@ -1748,7 +1749,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.image.repository` | `"library/postgres"` | Repository of the bundled PostgreSQL image. Debian-based, like the compose setups, so data directories are interchangeable. |
 | `postgres.bundled.image.tag` | `"16.15-trixie"` | Tag of the bundled PostgreSQL image: an exact 16.x release on Debian (the compose setups run `postgres:16`, also Debian). |
 | `postgres.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
-| `postgres.bundled.parameters` | `{"max_connections": "300", "shared_buffers": "256MB"}` | Server settings passed as `-c name=value`. |
+| `postgres.bundled.parameters` | see values.yaml | Server settings passed as `-c name=value`. |
 | `postgres.bundled.persistence.size` | `"20Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `postgres.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
 | `postgres.bundled.resources` | see values.yaml | Resources of the bundled PostgreSQL. |
@@ -1883,6 +1884,34 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.tolerations` | `[]` | Tolerations of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `tolerations`. |
 | `backend.affinity` | `{}` | Affinity of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `affinity`. |
 | `backend.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `backend.logsWebhook.enabled` | `false` | Run a dedicated backend Deployment and Service for gateway request-log ingestion (`/agentcc/webhook/logs/`), isolating log bursts from the main API pods and setting `AGENTCC_LOGS_WEBHOOK_URL` on `agentcc-gateway`. |
+| `backend.logsWebhook.replicas` | `2` | Replicas of the dedicated logs-webhook pods when autoscaling is off. |
+| `backend.logsWebhook.preStopSleepSeconds` | `10` | Seconds each logs-webhook pod sleeps before stopping (preStop). 0: none. |
+| `backend.logsWebhook.terminationGracePeriodSeconds` | `60` | Seconds a stopping logs-webhook pod gets to drain in-flight webhook batches. |
+| `backend.logsWebhook.granian.workers` | `1` | Granian worker processes per logs-webhook pod. |
+| `backend.logsWebhook.granian.threads` | `2` | Runtime threads per Granian worker. |
+| `backend.logsWebhook.granian.accessLog` | `false` | Log every request. |
+| `backend.logsWebhook.service.type` | `"ClusterIP"` | Service type of the dedicated logs-webhook pods. |
+| `backend.logsWebhook.service.port` | `8000` | Service port of the dedicated logs-webhook pods. |
+| `backend.logsWebhook.service.annotations` | `{}` | Service annotations. |
+| `backend.logsWebhook.resources` | see values.yaml | Resources of each logs-webhook pod. |
+| `backend.logsWebhook.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the logs-webhook pods. |
+| `backend.logsWebhook.autoscaling.minReplicas` | `2` | Minimum replicas. |
+| `backend.logsWebhook.autoscaling.maxReplicas` | `6` | Maximum replicas. |
+| `backend.logsWebhook.autoscaling.targetCPUUtilizationPercentage` | `70` | Target average CPU utilization (percent of requests). |
+| `backend.logsWebhook.autoscaling.targetMemoryUtilizationPercentage` | `""` | Target average memory utilization (percent of requests). Empty: not used. |
+| `backend.logsWebhook.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2). Empty: the Kubernetes defaults. |
+| `backend.logsWebhook.pdb.enabled` | `true` | PodDisruptionBudget for the logs-webhook pods. |
+| `backend.logsWebhook.pdb.maxUnavailable` | `1` | At most this many logs-webhook pods down during voluntary disruptions. |
+| `backend.logsWebhook.extraEnv` | `{}` | Extra environment variables for the logs-webhook pods only, as `NAME: value`. |
+| `backend.logsWebhook.podAnnotations` | `{}` | Pod annotations. |
+| `backend.logsWebhook.podLabels` | `{}` | Extra pod labels. |
+| `backend.logsWebhook.podSecurityContext` | `{}` | Merged over the chart's pod security context (non-root uid 1000, fsGroup 1000, RuntimeDefault seccomp). |
+| `backend.logsWebhook.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem, no privilege escalation, all capabilities dropped). |
+| `backend.logsWebhook.nodeSelector` | `{}` | Node selector of the logs-webhook pods. Empty: the top-level `nodeSelector`. |
+| `backend.logsWebhook.tolerations` | `[]` | Tolerations of the logs-webhook pods. Empty: the top-level `tolerations`. |
+| `backend.logsWebhook.affinity` | `{}` | Affinity of the logs-webhook pods. Empty: the top-level `affinity`. |
+| `backend.logsWebhook.topologySpreadConstraints` | `[]` | Topology spread constraints of the logs-webhook pods. Empty: the top-level `topologySpreadConstraints`. |
 | `worker.image.registry` | `""` | Registry. Empty: `backend.image.registry`, else `image.registry`. |
 | `worker.image.repository` | `""` | Repository. Empty: `backend.image.repository` (workers run the backend image). |
 | `worker.image.tag` | `""` | Tag. Empty: `backend.image.tag`, else `image.tag`, else the chart's appVersion. |
@@ -1968,6 +1997,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.service.type` | `"ClusterIP"` | Service type. `LoadBalancer` exposes OTLP/gRPC (4317) outside the cluster; OTLP/HTTP can go through the ingress instead. |
 | `fiCollector.service.grpcPort` | `4317` | OTLP/gRPC port. |
 | `fiCollector.service.httpPort` | `4318` | OTLP/HTTP port (POST /v1/traces). |
+| `fiCollector.service.separateAdminService` | `false` | Publish port 9464 (admin/metrics) only on a separate internal ClusterIP Service (`<collector>-admin`), keeping the main Service OTLP-only. Useful when `service.type` is `LoadBalancer` or `NodePort`. |
 | `fiCollector.service.annotations` | `{}` | Service annotations (e.g. for a cloud load balancer). |
 | `fiCollector.goMemLimit` | `"900MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. The ingest budget is derived from it. |
 | `fiCollector.ingestBudgetMiB` | `0` | [FI_INGEST_BUDGET_MIB] memory, in MiB, that all OTLP requests may hold at once, from reading a body to storing its spans; past it, requests wait their turn (up to 2 s), then get 503 / UNAVAILABLE, which exporters retry. A request that could never fit gets 413 / INVALID_ARGUMENT. 0: derived from `goMemLimit` (about half of it, less a fixed allowance: 391 with the default). |
@@ -1979,6 +2009,10 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.trajectory.billDedupedBytes` | `""` | [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing). |
 | `fiCollector.trajectory.maxReuseAge` | `""` | [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h. |
 | `fiCollector.trajectory.acceptCollectorRedisMetering` | `false` | With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true. |
+| `fiCollector.trajectory.seenRedis.address` | `""` | [FI_TRAJECTORY_SEEN_REDIS_ADDR] the seen store's own Redis, `host:port` or a `redis://` or `rediss://` URL whose path picks the database. Empty: the store shares the collector's Redis. Rendered only with dedup on, which this release refuses. Point the backend's FI_TRAJECTORY_SEEN_REDIS_URL at the same Redis through `config.extraEnvFrom`. An address with a user or password is refused. |
+| `fiCollector.trajectory.seenRedis.tls` | `false` | [FI_TRAJECTORY_SEEN_REDIS_TLS] connect to `address` over TLS (a `rediss://` address always does). |
+| `fiCollector.trajectory.seenRedis.existingSecret` | `""` | Secret holding the password of `address` [FI_TRAJECTORY_SEEN_REDIS_PASSWORD], read with `passwordKey`; the chart takes no plain password for it. Empty: no password. Keep the password out of `address`. |
+| `fiCollector.trajectory.seenRedis.passwordKey` | `"password"` | Key of the password in `existingSecret`. |
 | `fiCollector.resources` | see values.yaml | Resources of each collector pod. |
 | `fiCollector.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the collector. |
 | `fiCollector.autoscaling.minReplicas` | `2` | Minimum replicas. |

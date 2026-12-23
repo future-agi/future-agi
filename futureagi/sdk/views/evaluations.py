@@ -1143,13 +1143,15 @@ class GetEvalsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            # Filter to show only system evals and user's organization evals
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            # Show built-in system templates plus templates visible in the
+            # request's active organization and workspace scope.
+            organization = getattr(request, "organization", None)
             evals = EvalTemplate.no_workspace_objects.filter(
-                Q(organization=organization, workspace=request.workspace)
-                | Q(organization__isnull=True)
+                visible_eval_template_q(
+                    getattr(organization, "id", None),
+                    getattr(request, "workspace", None),
+                ),
+                deleted=False,
             ).values(
                 "id",
                 "name",

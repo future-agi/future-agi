@@ -171,6 +171,7 @@ const TraceDisplayPanel = ({
   onResetView,
   onSetDefaultView,
   hideSetDefault = false,
+  onSaveAsNewView,
 }) => {
   const [spanTypeAnchor, setSpanTypeAnchor] = useState(null);
 
@@ -408,7 +409,23 @@ const TraceDisplayPanel = ({
         >
           Reset
         </ButtonBase>
-        {!hideSetDefault && onSetDefaultView && (
+        {!hideSetDefault && onSaveAsNewView && (
+          <ButtonBase
+            onClick={() => {
+              onSaveAsNewView();
+              onClose();
+            }}
+            sx={{
+              fontSize: 11,
+              fontFamily: "'IBM Plex Sans', sans-serif",
+              color: "text.link",
+              py: 0.5,
+            }}
+          >
+            Save as new view…
+          </ButtonBase>
+        )}
+        {!hideSetDefault && !onSaveAsNewView && onSetDefaultView && (
           <ButtonBase
             onClick={() => {
               onSetDefaultView();
@@ -427,7 +444,7 @@ const TraceDisplayPanel = ({
         {/* No handler (the drawer passes none, so it never shares): kept
             visible but disabled, with no click path, under the label the
             Observe views use. */}
-        {!hideSetDefault && !onSetDefaultView && (
+        {!hideSetDefault && !onSaveAsNewView && !onSetDefaultView && (
           <CustomTooltip
             show
             describeChild
@@ -472,6 +489,7 @@ TraceDisplayPanel.propTypes = {
   onResetView: PropTypes.func,
   onSetDefaultView: PropTypes.func,
   hideSetDefault: PropTypes.bool,
+  onSaveAsNewView: PropTypes.func,
 };
 
 export default React.memo(TraceDisplayPanel);

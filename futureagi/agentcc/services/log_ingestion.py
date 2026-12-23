@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from agentcc.models import (
     AgentccAPIKey,
+    AgentccRequestAttempt,
     AgentccRequestLog,
     AgentccRequestOutcome,
     AgentccSession,
@@ -36,6 +37,8 @@ _BUDGET_PERIODS = ("daily", "weekly", "monthly", "total")
 # agent: names the administrative binding, never a caller-supplied run scope.
 _BUDGET_LEVEL_PREFIXES = ("team:", "user:", "key:", "tag:", "agent:", "key_id:")
 MAX_BUDGET_LEVEL_LEN = 256
+# The callers choose the model names, so one batch can hold any number of them.
+MAX_UNPRICED_MODELS_LOGGED = 20
 # A period start later than the request itself (beyond clock skew) is not the
 # request's period; the entry falls back to the per-day key.
 _BUDGET_PERIOD_SKEW = timedelta(days=1)
@@ -116,6 +119,37 @@ _ERROR_SOURCES = frozenset({"gateway", "provider", "client"})
 _REQUEST_ERROR_CATEGORIES = frozenset({"budget", "rate_limit", "provider"})
 # The most attempts a request makes; a longer attempts[] is cut to this.
 MAX_ATTEMPTS = 16
+_ATTEMPT_TEXT_FIELDS = (
+    "kind",
+    "reason",
+    "provider",
+    "model",
+    "endpoint_id",
+    "upstream_provider",
+    "served_upstream_provider",
+    "upstream_key_id",
+    "credential_type",
+    "outcome",
+    "error_class",
+    "error_origin",
+    "error_message",
+    "cost_source",
+)
+_ATTEMPT_INT_FIELDS = (
+    "status_code",
+    "latency_ms",
+    "ttfb_ms",
+    "prompt_tokens",
+    "completion_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+    "upstream_cost_micros",
+    "billed_cost_micros",
+    "landed_cost_micros",
+    "upstream_fee_bps",
+    "processing_fee_bps",
+)
 
 
 def _sanitize_entry_metadata(metadata):
@@ -445,12 +479,15 @@ def _dispatch_webhook_events(org, logs, keys=None):
             count=len(events_to_create),
         )
 
-        from agentcc.services.webhook_delivery import deliver_webhook_events
+        # Outbound webhook delivery runs on the background schedule rather than
+        # inline during request-log ingestion, so slow or failing receivers
+        # never stall log ingestion. Enforce the per-webhook pending cap here.
+        from agentcc.services.webhook_hygiene import enforce_pending_cap
 
         try:
-            deliver_webhook_events(org_id=org.id, limit=max(len(events_to_create), 100))
+            enforce_pending_cap({event.webhook_id for event in events_to_create})
         except Exception:
-            logger.exception("webhook_immediate_delivery_failed", org_id=str(org.id))
+            logger.exception("webhook_pending_cap_failed", org_id=str(org.id))
 
 
 def _send_email_alerts(org, logs, keys=None):
@@ -618,7 +655,25 @@ def _sanitize_headers(headers):
     return {k: "***" if k.lower() in sensitive_keys else v for k, v in headers.items()}
 
 
-def _compute_cost(entry):
+def _warn_unpriced_models(org, models: set[str]) -> None:
+    """Name the models of a batch that have no known price, in one warning.
+
+    A warning for each request made a batch wait for the log handler's lock.
+    """
+    if models:
+        logger.warning(
+            "gateway_unknown_model_pricing",
+            org_id=str(org.id),
+            model_count=len(models),
+            models=sorted(models)[:MAX_UNPRICED_MODELS_LOGGED],
+        )
+
+
+def _compute_cost(entry, unpriced_models: set[str] | None = None):
+    """Return the cost of one request, 0 when nothing prices it.
+
+    A model without a known price is added to ``unpriced_models``.
+    """
     gateway_cost = entry.get("cost", 0)
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -733,19 +788,22 @@ def _compute_cost(entry):
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage, at=priced_at) or {}
+            result = (
+                calculate_total_cost(
+                    model, token_usage, at=priced_at, warn_missing=False
+                )
+                or {}
+            )
             # Do not store generic default fallback estimates (such as the
             # $15/1M character TTS default) as a known request cost; leave
             # unpriced requests at 0 so they stay marked unpriced.
-            if result.get("pricing_source") == "default":
+            is_default = result.get("pricing_source") == "default"
+            if is_default or cost_is_unknown(result):
+                if unpriced_models is not None:
+                    unpriced_models.add(str(model))
                 continue
             total = result.get("total_cost")
-            if cost_is_unknown(result):
-                logger.warning(
-                    "gateway_unknown_model_pricing model=%s pricing_source=unknown",
-                    model,
-                )
-            elif total:
+            if total:
                 return total
         except Exception:
             pass
@@ -1185,6 +1243,7 @@ def _ingest_org_logs(org, logs):
 
     objects = []
     entries = []
+    unpriced_models: set[str] = set()
     for entry in logs:
         try:
             is_cache_hit = bool(entry.get("cache_hit", False))
@@ -1214,7 +1273,7 @@ def _ingest_org_logs(org, logs):
                     entry.get("completion_tokens") or entry.get("output_tokens") or 0
                 ),
                 total_tokens=int(entry.get("total_tokens", 0)),
-                cost=_compute_cost(entry),
+                cost=_compute_cost(entry, unpriced_models),
                 status_code=int(entry.get("status_code", 0)),
                 is_stream=bool(entry.get("is_stream", False)),
                 is_error=_entry_is_error(entry),
@@ -1251,6 +1310,8 @@ def _ingest_org_logs(org, logs):
                 model=entry.get("model", "") if isinstance(entry, dict) else "",
             )
 
+    _warn_unpriced_models(org, unpriced_models)
+
     if objects:
         _save_request_logs(org, objects)
         # The gateway resends a batch whose response it did not get in time, so a
@@ -1265,6 +1326,15 @@ def _ingest_org_logs(org, logs):
             e for o, e in zip(objects, entries, strict=True) if o.id in saved_ids
         ]
         objects = [o for o in objects if o.id in saved_ids]
+        if objects:
+            try:
+                _save_request_attempts(org, objects, entries)
+            except Exception:  # noqa: BLE001 - attempt storage must not drop logs or metering
+                logger.exception(
+                    "request_attempt_ingestion_failed",
+                    org_id=str(org.id),
+                    log_count=len(objects),
+                )
 
     if entries:
         # One read of the batch's key names, shared by webhooks and alerts.
@@ -1332,13 +1402,15 @@ def _ingest_unstored_logs(org, logs):
     entries = request_metrics.first_sighting(
         org, [e for e in logs if isinstance(e, dict)]
     )
+    unpriced_models: set[str] = set()
     request_metrics.record_unstored_requests(
         org,
         entries,
         parse_datetime=_parse_datetime,
-        compute_cost=_compute_cost,
+        compute_cost=lambda e: _compute_cost(e, unpriced_models),
         key_id_of=lambda e: _entry_key_id(e) or "",
     )
+    _warn_unpriced_models(org, unpriced_models)
     metering_keys = _non_billed_platform_key_ids(
         _entry_key_id(e) or "" for e in entries
     )
@@ -1861,6 +1933,86 @@ def _attempt_count(entry):
     if _is_v2(entry) and bool(entry.get("cache_hit")):
         return 0
     return None
+
+
+def _save_request_attempts(org, objects, entries):
+    """Persist log-entry-v2 attempts[] for newly stored request logs."""
+    attempts = [
+        attempt
+        for log_row, entry in zip(objects, entries, strict=True)
+        for attempt in _attempt_rows(org, log_row, entry)
+    ]
+    if not attempts:
+        return
+    try:
+        with transaction.atomic():
+            AgentccRequestAttempt.objects.bulk_create(attempts, ignore_conflicts=True)
+        return
+    except DataError as exc:
+        logger.warning(
+            "request_attempt_batch_refused_saving_rows_one_by_one",
+            org_id=str(org.id),
+            rows=len(attempts),
+            **_database_error_fields(exc),
+        )
+    for attempt in attempts:
+        try:
+            with transaction.atomic():
+                AgentccRequestAttempt.objects.bulk_create(
+                    [attempt], ignore_conflicts=True
+                )
+        except DataError as exc:
+            logger.warning(
+                "request_attempt_row_refused",
+                org_id=str(org.id),
+                **_database_error_fields(exc),
+            )
+
+
+def _attempt_rows(org, log_row, entry):
+    """The AgentccRequestAttempt rows of a new log row's attempts[]."""
+    attempts = entry.get("attempts")
+    if not isinstance(attempts, list) or not log_row.request_id:
+        return []
+    if len(attempts) > MAX_ATTEMPTS:
+        logger.warning("log_entry_too_many_attempts", count=len(attempts))
+        attempts = attempts[:MAX_ATTEMPTS]
+    rows = []
+    for attempt in attempts:
+        row = _attempt_row(org, log_row, attempt) if isinstance(attempt, dict) else None
+        if row is None:
+            logger.warning("log_entry_attempt_skipped", request_id=log_row.request_id)
+            continue
+        rows.append(row)
+    return rows
+
+
+def _attempt_row(org, log_row, attempt):
+    attempt_id = _text(attempt.get("attempt_id"))
+    index = _non_negative_int(attempt.get("index"))
+    if not attempt_id or not index:
+        return None
+    if not _fits(AgentccRequestAttempt._meta.get_field("attempt_id"), attempt_id):
+        return None
+    if not _fits(AgentccRequestAttempt._meta.get_field("index"), index):
+        return None
+    row = AgentccRequestAttempt(
+        organization=org,
+        request_log=log_row,
+        request_id=log_row.request_id,
+        attempt_id=attempt_id,
+        index=index,
+        started_at=_parse_datetime(attempt.get("started_at")),
+        usage_estimated=attempt.get("usage_estimated") is True,
+        billable=attempt.get("billable") is True,
+        **{field: _text(attempt.get(field)) or "" for field in _ATTEMPT_TEXT_FIELDS},
+        **{
+            field: _non_negative_int(attempt.get(field))
+            for field in _ATTEMPT_INT_FIELDS
+        },
+    )
+    _fit_to_columns(row)
+    return row if row.attempt_id and row.index else None
 
 
 def _ingest_outcome_events(events):
