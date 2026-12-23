@@ -461,6 +461,27 @@ most 7 more.
 The figures, the machine and the command that reproduces them are in
 [`agentcc-gateway/README.md`](../../agentcc-gateway/README.md#-benchmarks).
 
+### MCP: tool pins and shared credential removals run every minute
+
+Two background jobs of the backend now run every minute.
+
+- **Tool pins.** On installs with MCP servers without pins, such as self-hosted
+  ones, the first run pins the tools that they list now. Later changes wait for
+  an Owner or Admin. The pins are saved as a new version of the organization's
+  gateway config. To review the tools that are listed now too, set
+  `mcp.pinning.auto_baseline` to `false` before you upgrade. See
+  [What the first listing trusts](./mcp.md#what-the-first-listing-trusts).
+- **Shared credentials.** When you remove or replace an MCP server's shared
+  credential and the gateway does not confirm it, the backend sends the request
+  again until the gateway confirms. Then tool calls with the old credential are
+  refused, on open and new sessions.
+
+The bootstrap step of the Helm chart and of the Compose files registers both
+jobs, as U18 says for the alert and webhook schedules.
+
+With Redis, the gateway serves the tools of MCP servers that use a shared token
+or API key.
+
 ### Provider type defaults before validation
 
 **PROVIDER-PRESET-ORDER-1.** A config.yaml provider's `type` now fills preset
