@@ -192,4 +192,20 @@ func TestCallCapSetsMaxTokensWhenOmitted(t *testing.T) {
 			}
 		})
 	}
+	t.Run("nil request under cap does not panic", func(t *testing.T) {
+		p := testPlugin(nil, cardTokens, nil)
+		rc := call(t, 0)
+		rc.Request = nil
+		rc.Agent.MaxCostUSD = &perCall
+		if apiErr := admit(p, rc, nil); apiErr != nil {
+			t.Fatalf("admit refused: %v", apiErr)
+		}
+		// Also cover direct fit with nil Request and populated token card.
+		st := &runState{capMicros: 100_000}
+		e := &estimate{micros: 1_000, card: cardTokens, priced: true, maxOut: 4096}
+		if apiErr := p.fit(rc, st, e); apiErr != nil {
+			t.Fatalf("fit refused: %v", apiErr)
+		}
+		setMaxTokens(nil, 4096)
+	})
 }
