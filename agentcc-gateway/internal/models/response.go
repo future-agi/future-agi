@@ -111,6 +111,9 @@ type Usage struct {
 	// breaks that subset down by lifetime when the upstream reports it.
 	CacheCreationInputTokens int            `json:"cache_creation_input_tokens,omitempty"`
 	CacheCreation            *CacheCreation `json:"cache_creation,omitempty"`
+	// HalfDayWriteTokens is the part of an OpenAI prompt's cache writes kept
+	// for 12 hours, which cost more than the default 30 minutes.
+	HalfDayWriteTokens int `json:"-"`
 	// ServerToolUse counts provider-executed tool calls, which are billed per
 	// call on top of tokens.  A response that reports tokens alone understates
 	// what the request cost.
