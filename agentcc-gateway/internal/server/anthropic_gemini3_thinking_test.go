@@ -1401,6 +1401,89 @@ func TestAnthropicMessages_Gemini3OrgReasoningDisabled(t *testing.T) {
 			}
 		})
 
+		t.Run(fmt.Sprintf("resolution_fallback_routed_model_reasoning_disabled/stream=%v", stream), func(t *testing.T) {
+			gemUp := newGemini3TestUpstream(t, nil)
+			off := false
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{
+				Name:     "org-key",
+				Key:      apiKey,
+				Owner:    orgID,
+				KeyType:  "internal",
+				Metadata: map[string]string{"org_id": orgID},
+			}}
+			cfg.Providers["vertex"] = config.ProviderConfig{
+				BaseURL:      gemUp.srv.URL,
+				APIKey:       "test-key",
+				APIFormat:    "gemini",
+				Models:       []string{"unused-model"},
+				AutoDiscover: &off,
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("creating registry: %v", err)
+			}
+			keyStore := auth.NewKeyStore(cfg.Auth)
+			db := testModelDBPtr()
+			tenants := tenant.NewStore()
+			reasoningOff := false
+			tenants.Set(orgID, &tenant.OrgConfig{
+				Providers: map[string]*tenant.ProviderConfig{
+					"vertex": {
+						APIKey:    "org-gem-key",
+						APIFormat: "gemini",
+						Models:    []string{"gemini-3.8-flash"},
+						Enabled:   true,
+					},
+				},
+				ModelMap: map[string]string{
+					"vertex_ai/gemini-3.8-flash": "vertex",
+				},
+				Routing: &tenant.RoutingConfig{
+					FallbackEnabled: true,
+					ModelFallbacks: map[string][]string{
+						"missing-primary": {"vertex_ai/gemini-3.8-flash"},
+					},
+				},
+				ModelDatabase: &tenant.ModelDatabaseOrgConfig{
+					Overrides: map[string]*tenant.ModelOverrideOrgConfig{
+						"vertex_ai/gemini-3.8-flash": {
+							Capabilities: &tenant.CapabilityOverrideOrg{Reasoning: &reasoningOff},
+						},
+					},
+				},
+			})
+			vp := validationplugin.New(true, func() *modeldb.ModelDB { return db.Load() })
+			vp.SetTenantStore(tenants)
+			recorder := &contextPointerRecorder{}
+			engine := pipeline.NewEngine(authplugin.New(keyStore, true), recorder, vp)
+			srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, db, tenants, nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
+
+			hdrs := map[string]string{"Authorization": "Bearer " + apiKey}
+			lowBody := fmt.Sprintf(`{"model":"missing-primary","max_tokens":64,"stream":%v,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`, stream)
+			recLow := g3PostMessages(srv, lowBody, hdrs)
+			if recLow.Code != http.StatusOK {
+				t.Fatalf("resolution fallback effort=low with org reasoning=false: status=%d body=%s, want 200", recLow.Code, recLow.Body.String())
+			}
+			seen := recorder.last()
+			if seen.routedModel != "vertex_ai/gemini-3.8-flash" || seen.requestModel != "gemini-3.8-flash" {
+				t.Fatalf("expected resolution fallback to set RoutedModel=vertex_ai/gemini-3.8-flash and Request.Model=gemini-3.8-flash, got routed=%q req=%q", seen.routedModel, seen.requestModel)
+			}
+			if seen.reasoningEffort != "" {
+				t.Fatalf("first settle must clear reasoning_effort before pipeline when org disables reasoning on RoutedModel, got %q", seen.reasoningEffort)
+			}
+			reqs := gemUp.snapshot()
+			if len(reqs) != 1 {
+				t.Fatalf("resolution fallback upstream calls=%d, want 1", len(reqs))
+			}
+			if _, hasLvl, _, _, hasCfg := geminiThinkingDetails(reqs[0].Body); hasCfg || hasLvl {
+				t.Fatalf("resolution fallback effort=low with org reasoning=false should send no thinkingConfig, got %v", reqs[0].Body)
+			}
+		})
+
 		t.Run(fmt.Sprintf("fallback_to_gemini3_reasoning_disabled/stream=%v", stream), func(t *testing.T) {
 			oaiUp := newOpenAITestUpstream(t, func(string, int) bool { return true })
 			gemUp := newGemini3TestUpstream(t, nil)
@@ -1988,6 +2071,8 @@ func TestAnthropicMessages_FallbackRetainsTranslationDropsMetadataOnNonGemini3(t
 type capturedContextState struct {
 	intent          models.MessagesThinkingIntent
 	reasoningEffort string
+	routedModel     string
+	requestModel    string
 	drops           []string
 }
 
@@ -2000,14 +2085,19 @@ func (r *contextPointerRecorder) Name() string  { return "context-pointer-record
 func (r *contextPointerRecorder) Priority() int { return 1 }
 
 func (r *contextPointerRecorder) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	var effort string
-	if rc.Request != nil && rc.Request.Extra != nil {
-		effort = string(rc.Request.Extra["reasoning_effort"])
+	var effort, reqModel string
+	if rc.Request != nil {
+		reqModel = rc.Request.Model
+		if rc.Request.Extra != nil {
+			effort = string(rc.Request.Extra["reasoning_effort"])
+		}
 	}
 	r.mu.Lock()
 	r.records = append(r.records, capturedContextState{
 		intent:          rc.MessagesThinkingIntent,
 		reasoningEffort: effort,
+		routedModel:     rc.RoutedModel,
+		requestModel:    reqModel,
 		drops:           slices.Clone(rc.TranslationDrops),
 	})
 	r.mu.Unlock()
