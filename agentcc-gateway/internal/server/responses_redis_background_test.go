@@ -325,24 +325,39 @@ func TestStoredResponse_ContinuesOnAnyReplicaUntilDeleted(t *testing.T) {
 	g.want("continue on B after the delete", g.b, "POST", "/v1/responses", next, 404, "response_not_found", "")
 }
 
-// A continuation that Redis cannot confirm is refused with a 503 of the
-// gateway: it asks no other target and does not open their circuits, for a
-// plain and for a streamed request.
-func TestStoredResponse_StoreOutageIsNotAProviderFailure(t *testing.T) {
-	for _, stream := range []string{"false", "true"} {
-		t.Run("stream="+stream, func(t *testing.T) {
+// The gateway itself refuses a continuation of an unknown response (404) and
+// one that Redis cannot confirm (503). Neither asks another target, counts
+// against a target's health or opens its circuit.
+func TestStoredResponse_RefusedContinuationIsNotAProviderFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, stream string
+		store        *responses.Store
+		status       int
+	}{
+		{"unknown", "false", responses.NewStore(time.Minute), http.StatusNotFound},
+		{"unknown, stream", "true", responses.NewStore(time.Minute), http.StatusNotFound},
+		{"outage", "false", responses.NewRedisStore(nil, "", time.Minute), http.StatusServiceUnavailable},
+		{"outage, stream", "true", responses.NewRedisStore(nil, "", time.Minute), http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			upstream := newBackgroundUpstream(t)
 			cfg := timeLimitConfig(&slowProvider{Server: upstream.Server})
 			p := cfg.Providers["p"]
 			p.APIKey = "fixture-provider-key-0001"
 			cfg.Providers = map[string]config.ProviderConfig{"p": p, "q": p}
 			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"m": {{Provider: "p", Weight: 1}, {Provider: "q", Weight: 1}}}
-			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{http.StatusServiceUnavailable}}
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{http.StatusNotFound, http.StatusServiceUnavailable}}
+			cfg.Routing.CircuitBreaker.OnStatusCodes = cfg.Routing.Failover.OnStatusCodes
 			srv, gateway := adaptiveServer(t, cfg)
-			srv.handlers.responsesStore = responses.NewRedisStore(nil, "", time.Minute) // every call fails
+			srv.handlers.responsesStore = tc.store
 			for range timeLimitThreshold {
-				if got := timeLimitSend(t, gateway, "/v1/responses", `{"model":"m","input":"hi","previous_response_id":"resp_done","stream":`+stream+`}`, "", ""); got != http.StatusServiceUnavailable {
-					t.Fatalf("continue during the outage: %d, want 503", got)
+				if got := timeLimitSend(t, gateway, "/v1/responses", `{"model":"m","input":"hi","previous_response_id":"resp_done","stream":`+tc.stream+`}`, "", ""); got != tc.status {
+					t.Fatalf("continue: %d, want %d", got, tc.status)
+				}
+			}
+			for _, target := range []string{"p", "q"} {
+				if health := srv.handlers.healthMonitor.GetHealth(target); health.RequestCount != 0 || health.ErrorCount != 0 {
+					t.Errorf("%s: %d health samples, %d errors, want none", target, health.RequestCount, health.ErrorCount)
 				}
 			}
 			if got := timeLimitSend(t, gateway, "/v1/responses", `{"model":"m","input":"hi"}`, "", ""); got != http.StatusOK {
