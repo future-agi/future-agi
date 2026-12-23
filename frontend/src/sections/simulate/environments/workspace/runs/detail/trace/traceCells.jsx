@@ -67,7 +67,12 @@ export function MetricValue({
     { chatRun, isBenchmark },
   );
   return (
-    <Stack direction="row" alignItems="center" spacing={0.625}>
+    <Stack
+      direction="row"
+      alignItems="center"
+      justifyContent="flex-end"
+      spacing={0.625}
+    >
       {bad && (
         <Iconify icon="solar:danger-triangle-bold" width={12} sx={{ color: "status.danger.solid", flexShrink: 0 }} />
       )}

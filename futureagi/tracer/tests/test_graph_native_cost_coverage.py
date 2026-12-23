@@ -726,17 +726,23 @@ def test_rolling_worker_cache_cannot_drop_monetary_companion(
         pending_payload={},
     )
     accept = schedule.call_args.kwargs["accept_snapshot"]
-    # Agent Graph snapshots also need their own current-worker marker; carry it
-    # on both sides so this test isolates the money companion.
+    # Agent Graph snapshots also need their own current-worker markers; carry
+    # them on both sides so this test isolates the money companion.
+    stamp = graph_dispatch.stamp_exact_window_bounds
     marker = (
         {"path_ordering_basis": "observed_start_order"}
         if namespace == "observe-agent-graph"
         else {}
     )
-    assert not accept({key: [{"value": 0.625, "total_cost": 1.25}], **marker})
+    assert not accept(
+        stamp(namespace, {key: [{"value": 0.625, "total_cost": 1.25}], **marker})
+    )
     assert accept(
-        {
-            key: [{"value": 0.625, "total_cost": 1.25, "cost_coverage": PARTIAL}],
-            **marker,
-        }
+        stamp(
+            namespace,
+            {
+                key: [{"value": 0.625, "total_cost": 1.25, "cost_coverage": PARTIAL}],
+                **marker,
+            },
+        )
     )

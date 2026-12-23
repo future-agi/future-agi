@@ -81,10 +81,23 @@ def _extract_update_fields(call: ast.Call) -> list[str] | None:
     return None
 
 
+def _helper_status_member(node: ast.Call) -> str | None:
+    if not (
+        isinstance(node.func, ast.Name)
+        and node.func.id == "update_eval_config_status_if_changed"
+        and len(node.args) == 2
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "eval_config"
+        and not node.keywords
+    ):
+        return None
+    return _status_type_member(node.args[1])
+
+
 def _inspect_eval_config_writes(
     path: Path,
-) -> tuple[list[int], list[int], dict[str, list[ast.If]]]:
-    """Return (unguarded_lines, bad_update_fields_lines, guarded_if_nodes_by_member)."""
+) -> tuple[list[int], list[int], dict[str, list[ast.If | ast.Call]]]:
+    """Return (unguarded_lines, bad_update_fields_lines, guarded_nodes_by_member)."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     parent_map: dict[ast.AST, ast.AST] = {}
     for parent in ast.walk(tree):
@@ -104,18 +117,22 @@ def _inspect_eval_config_writes(
 
     unguarded: list[int] = []
     bad_update_fields: list[int] = []
-    guarded_nodes: dict[str, list[ast.If]] = {"COMPLETED": [], "FAILED": []}
+    guarded_nodes: dict[str, list[ast.If | ast.Call]] = {"COMPLETED": [], "FAILED": []}
 
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _is_eval_config_attr(node.func, "save"):
-            guard = _enclosing_status_guard(node)
-            if guard is None:
-                unguarded.append(node.lineno)
-            elif _extract_update_fields(node) != ["status", "updated_at"]:
-                bad_update_fields.append(node.lineno)
-            else:
-                if_node, member = guard
-                guarded_nodes.setdefault(member, []).append(if_node)
+        if isinstance(node, ast.Call):
+            helper_member = _helper_status_member(node)
+            if helper_member is not None:
+                guarded_nodes.setdefault(helper_member, []).append(node)
+            elif _is_eval_config_attr(node.func, "save"):
+                guard = _enclosing_status_guard(node)
+                if guard is None:
+                    unguarded.append(node.lineno)
+                elif _extract_update_fields(node) != ["status", "updated_at"]:
+                    bad_update_fields.append(node.lineno)
+                else:
+                    if_node, member = guard
+                    guarded_nodes.setdefault(member, []).append(if_node)
         elif isinstance(node, ast.Assign):
             for target in node.targets:
                 if _is_eval_config_attr(target, "status"):
@@ -178,18 +195,31 @@ def test_guarded_eval_config_status_writes_handle_transitions_noop_and_missing_a
         assert bad_fields == []
         for member, target_value in (("COMPLETED", "Completed"), ("FAILED", "Failed")):
             assert guarded[member], f"missing {member} guard in {path.name}"
-            for if_node in guarded[member]:
+            from simulate.services.scoring_status import (
+                update_eval_config_status_if_changed,
+            )
+
+            for guarded_node in guarded[member]:
+                stmt = (
+                    ast.Expr(value=guarded_node)
+                    if isinstance(guarded_node, ast.Call)
+                    else guarded_node
+                )
                 code = compile(
-                    ast.fix_missing_locations(
-                        ast.Module(body=[if_node], type_ignores=[])
-                    ),
+                    ast.fix_missing_locations(ast.Module(body=[stmt], type_ignores=[])),
                     str(path),
                     "exec",
                 )
+                base_ns = {
+                    "StatusType": status_type,
+                    "update_eval_config_status_if_changed": (
+                        update_eval_config_status_if_changed
+                    ),
+                }
 
                 # 1. Initial transition from Queued -> target writes once.
                 queued_cfg = SimpleNamespace(status="Queued", save=MagicMock())
-                exec(code, {"eval_config": queued_cfg, "StatusType": status_type})
+                exec(code, {**base_ns, "eval_config": queued_cfg})
                 assert queued_cfg.status == target_value
                 queued_cfg.save.assert_called_once_with(
                     update_fields=["status", "updated_at"]
@@ -197,13 +227,13 @@ def test_guarded_eval_config_status_writes_handle_transitions_noop_and_missing_a
 
                 # 2. Already in target status -> zero DB writes on subsequent calls.
                 already_cfg = SimpleNamespace(status=target_value, save=MagicMock())
-                exec(code, {"eval_config": already_cfg, "StatusType": status_type})
+                exec(code, {**base_ns, "eval_config": already_cfg})
                 assert already_cfg.status == target_value
                 already_cfg.save.assert_not_called()
 
                 # 3. Stub without a .status attribute -> does not raise AttributeError.
                 stub_cfg = SimpleNamespace(save=MagicMock())
-                exec(code, {"eval_config": stub_cfg, "StatusType": status_type})
+                exec(code, {**base_ns, "eval_config": stub_cfg})
                 assert stub_cfg.status == target_value
                 stub_cfg.save.assert_called_once_with(
                     update_fields=["status", "updated_at"]

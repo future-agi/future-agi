@@ -10,7 +10,7 @@ import time
 import uuid
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from itertools import islice
 from typing import Any, get_args
 
@@ -20,6 +20,7 @@ from django.db.models import Count, Max, Q, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.http import parse_etags
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -29,6 +30,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesMcpKey
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
@@ -43,6 +45,7 @@ from simulate.selectors.call_detail import (
     earlier_attempts,
     has_customer,
     participants,
+    project_alk_detail_times,
     tagged_function_calls,
     tool_call_count,
     transcript_turns,
@@ -464,6 +467,7 @@ class RunExecutionSerializer(serializers.Serializer):
     status = serializers.CharField()
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
+    evals_updated_at = serializers.DateTimeField(allow_null=True, required=False)
     ordinal = serializers.IntegerField(allow_null=True)
     agent_version = serializers.CharField(allow_null=True)
     environment_version = RunVersionLabelSerializer(allow_null=True, required=False)
@@ -1253,6 +1257,80 @@ def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
     return get_capacity_queue_summary(job)
 
 
+def _live_evals_updated_at(live_evals: LiveEvals) -> datetime | None:
+    candidates: list[datetime] = []
+    for live in live_evals.values():
+        cfg_ts = getattr(live.config, "updated_at", None)
+        if cfg_ts is not None:
+            candidates.append(cfg_ts)
+        tpl = getattr(live.config, "eval_template", None)
+        tpl_ts = getattr(tpl, "updated_at", None)
+        if tpl_ts is not None:
+            candidates.append(tpl_ts)
+    return max(candidates) if candidates else None
+
+
+def _execution_evals_updated_at(execution: TestExecution) -> datetime | None:
+    meta = getattr(execution, "execution_metadata", None)
+    if not isinstance(meta, dict):
+        return None
+    raw = meta.get("evals_updated_at")
+    if not isinstance(raw, str) or not raw:
+        return None
+    parsed = parse_datetime(raw)
+    if parsed is None:
+        return None
+    if timezone.is_naive(parsed):
+        return timezone.make_aware(parsed, UTC)
+    return parsed
+
+
+def _evals_updated_at(
+    execution: TestExecution,
+    *,
+    live_evals: LiveEvals | None = None,
+) -> datetime | None:
+    """Latest timestamp when an eval attached to this run or a verdict changed."""
+    candidates: list[datetime] = []
+    if live_evals is not None:
+        live_ts = _live_evals_updated_at(live_evals)
+        if live_ts is not None:
+            candidates.append(live_ts)
+    else:
+        config_agg = SimulateEvalConfig.objects.filter(
+            run_test_id=execution.run_test_id,
+            deleted=False,
+        ).aggregate(
+            last_config=Max("updated_at"),
+            last_template=Max("eval_template__updated_at"),
+        )
+        for key in ("last_config", "last_template"):
+            ts = config_agg.get(key)
+            if ts is not None:
+                candidates.append(ts)
+    exec_ts = _execution_evals_updated_at(execution)
+    if exec_ts is not None:
+        candidates.append(exec_ts)
+    return max(candidates) if candidates else None
+
+
+def _evals_updated_at_by_execution(
+    executions: list[TestExecution],
+    *,
+    live_evals: LiveEvals,
+) -> dict[Any, datetime | None]:
+    """Zero-query ``_evals_updated_at`` for runs sharing ``live_evals``."""
+    base_ts = _live_evals_updated_at(live_evals)
+    result: dict[Any, datetime | None] = {}
+    for execution in executions:
+        exec_ts = _execution_evals_updated_at(execution)
+        if base_ts is not None and exec_ts is not None:
+            result[execution.id] = max(base_ts, exec_ts)
+        else:
+            result[execution.id] = exec_ts or base_ts
+    return result
+
+
 def _execution_payload(
     execution: TestExecution,
     summary: dict[str, Any],
@@ -1263,6 +1341,7 @@ def _execution_payload(
     connected_calls: int | None = None,
     coding_agent: bool = False,
     regrade_available: dict[str, Any] | None = None,
+    evals_updated_at: datetime | None = None,
     cost: dict[str, Any] | None = _UNSET,
     capacity_queue: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
@@ -1309,6 +1388,7 @@ def _execution_payload(
         "status": execution.status,
         "started_at": execution.started_at,
         "completed_at": execution.completed_at,
+        "evals_updated_at": evals_updated_at,
         "ordinal": ordinal,
         "agent_version": getattr(version, "version_name", None),
         "environment_version": pinned.get("environment_version"),
@@ -1563,6 +1643,9 @@ class RunCallsV3View(APIView):
                     connected_calls=connected_calls,
                     coding_agent=is_coding_agent,
                     regrade_available=regrade_available,
+                    evals_updated_at=_evals_updated_at(
+                        execution, live_evals=live_evals
+                    ),
                 ),
                 **run_scenario_totals(calls_page["execution_rows"], ended=ended),
             },
@@ -1669,9 +1752,11 @@ def build_call_execution_detail(
     )
     normalized = row[0]
     actors = call_actors(call.call_metadata)
+    turns = data.get("transcript") or []
     calls = tagged_function_calls(function_calls(call))
+    project_alk_detail_times(call, turns, calls)
     data["transcript"] = transcript_turns(
-        data.get("transcript") or [],
+        turns,
         actors,
         chat=call.simulation_call_type == CallExecution.SimulationCallType.TEXT,
         traced_agent_calls=any(one["kind"] != "world_actor_action" for one in calls),
@@ -2444,6 +2529,7 @@ def _csv_rows(
         "trials_passed",
         "trials_scored",
         "trials_total",
+        "started_at",
         "scenario_details",
         "goal",
         "ideal_outcome",
@@ -2487,6 +2573,7 @@ def _csv_rows(
             # display_name carries the worker, so same-named checks stay distinct.
             sub_goals.append(f"{goal.get('display_name') or goal['name']} ({label})")
         rollup = rollups.get(str(row["id"]))
+        started_at = row.get("started_at")
         yield writer.writerow(
             [
                 _escape_csv_cell(value)
@@ -2498,6 +2585,8 @@ def _csv_rows(
                     rollup["trials_passed"] if rollup else None,
                     rollup["trials_scored"] if rollup else None,
                     rollup["trials_total"] if rollup else None,
+                    # Explicit ISO text; str(datetime) uses a space separator.
+                    started_at.isoformat() if started_at else None,
                     row["scenario_details"],
                     row["goal"],
                     row["ideal_outcome"],
@@ -2548,7 +2637,8 @@ def _csv_rows_from_queryset(execution: TestExecution, queryset) -> Iterator[str]
 
 
 class RunExportV3View(APIView):
-    permission_classes = [IsAuthenticated]
+    # Streams goals, ideal outcomes and transcripts after the response exists.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
 
     @validated_request(
         request_serializer=RunExportV3RequestSerializer,

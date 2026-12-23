@@ -79,9 +79,10 @@ jobs:
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
     runs-on: ubuntu-latest
-    # On 22 Dec `make test` alone took 18 min and the race pass was still
-    # running after 10 more, so a 30 min cap cancelled the job. A timeout fails the verdict, never skips.
-    timeout-minutes: 75
+    # Split from the race-detector job so non-race tests (~24 min) and -race
+    # tests (~13 min) run in parallel instead of taking ~37 min sequentially.
+    # A timeout fails the verdict, never skips.
+    timeout-minutes: 50
 
     services:
       redis:
@@ -143,24 +144,6 @@ jobs:
         working-directory: agentcc-gateway
         run: make test
 
-      # The post-parallel plugin window relies on nothing writing to the shared
-      # RequestContext while it is open; a write there is a runtime fatal that
-      # kills the process. Only the race detector catches it, so these packages
-      # are gated on it, as is internal/audit, whose guard against an Emit
-      # racing Close only -race checks. internal/auth, internal/config,
-      # internal/redisstate and cmd/agentcc are gated too, so any test there
-      # that exercises concurrent key sync runs under it. Scoped rather than
-      # `make test-race`: the full suite under -race took 68-84 min on a
-      # hosted runner and ran internal/server, connectorcatalog/manifest and
-      # connectorcatalog/restmcp past their 30 min -timeout (catalogue tests
-      # run about 17x slower under the detector), with no race reported.
-      # internal/a2a is gated so the task store's cancel-against-send path
-      # stays race-free; it runs in seconds under the detector.
-      # Widen this once the race build of those packages fits.
-      - name: Run gateway tests under the race detector
-        working-directory: agentcc-gateway
-        run: go test -race -count=1 -timeout 30m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./internal/a2a/... ./cmd/agentcc/...
-
       - name: Pull pinned BuildKit image (mirror, then Docker Hub)
         uses: ./.github/actions/pull-pinned-buildkit
 
@@ -189,10 +172,64 @@ jobs:
         working-directory: agentcc-gateway
         run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 49 --max-rest-spec-issues 0
 
+  gateway-race:
+    name: Gateway race tests
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
+    runs-on: ubuntu-latest
+    # Runs in parallel with `gateway` to cut end-to-end gateway CI wall time
+    # (~13 min for this scoped race pass vs ~37 min combined). A timeout fails
+    # the verdict, never skips.
+    timeout-minutes: 45
+
+    services:
+      redis:
+        image: mirror.gcr.io/library/redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      TEST_REDIS_ADDR: localhost:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agentcc-gateway/go.mod
+          cache-dependency-path: agentcc-gateway/go.sum
+
+      - name: Download gateway deps
+        working-directory: agentcc-gateway
+        run: go mod download
+
+      # The post-parallel plugin window relies on nothing writing to the shared
+      # RequestContext while it is open; a write there is a runtime fatal that
+      # kills the process. Only the race detector catches it, so these packages
+      # are gated on it, as is internal/audit, whose guard against an Emit
+      # racing Close only -race checks. internal/auth, internal/config,
+      # internal/redisstate and cmd/agentcc are gated too, so any test there
+      # that exercises concurrent key sync runs under it. Scoped rather than
+      # `make test-race`: the full suite under -race took 68-84 min on a
+      # hosted runner and ran internal/server, connectorcatalog/manifest and
+      # connectorcatalog/restmcp past their 30 min -timeout (catalogue tests
+      # run about 17x slower under the detector), with no race reported.
+      # internal/a2a is gated so the task store's cancel-against-send path
+      # stays race-free; it runs in seconds under the detector.
+      # Widen this once the race build of those packages fits.
+      - name: Run gateway tests under the race detector
+        working-directory: agentcc-gateway
+        run: go test -race -count=1 -timeout 35m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./internal/a2a/... ./cmd/agentcc/...
+
   gateway-pass:
     name: Gateway Tests Pass
     if: ${{ always() }}
-    needs: [changes, gateway]
+    needs: [changes, gateway, gateway-race]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -201,17 +238,18 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           GATEWAY_CHANGED: ${{ needs.changes.outputs.gateway }}
           GATEWAY: ${{ needs.gateway.result }}
+          GATEWAY_RACE: ${{ needs.gateway-race.result }}
         run: |
-          echo "changes=$CHANGES gateway_changed=${GATEWAY_CHANGED:-<none>} gateway=$GATEWAY"
+          echo "changes=$CHANGES gateway_changed=${GATEWAY_CHANGED:-<none>} gateway=$GATEWAY gateway_race=$GATEWAY_RACE"
           if [ "$CHANGES" != "success" ]; then
             echo "::error::Gateway changes job did not succeed ($CHANGES)."
             exit 1
           fi
-          if [ "$GATEWAY" = "success" ]; then
-            echo "Gateway contracts and tests passed."
-          elif [ "$GATEWAY" = "skipped" ] && [ "$GATEWAY_CHANGED" = "false" ]; then
+          if [ "$GATEWAY" = "success" ] && [ "$GATEWAY_RACE" = "success" ]; then
+            echo "Gateway contracts, tests, and race tests passed."
+          elif [ "$GATEWAY" = "skipped" ] && [ "$GATEWAY_RACE" = "skipped" ] && [ "$GATEWAY_CHANGED" = "false" ]; then
             echo "No gateway paths changed; Gateway contracts and tests skipped."
           else
-            echo "::error::Gateway contracts and tests did not pass (gateway=$GATEWAY, changed=${GATEWAY_CHANGED:-<none>})."
+            echo "::error::Gateway contracts and tests did not pass (gateway=$GATEWAY, gateway_race=$GATEWAY_RACE, changed=${GATEWAY_CHANGED:-<none>})."
             exit 1
           fi

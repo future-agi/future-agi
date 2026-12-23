@@ -842,8 +842,7 @@ class TestSavedViewRetrieve:
     def test_retrieve_nonexistent_returns_error(self, auth_client):
         fake_id = uuid.uuid4()
         response = auth_client.get(f"{BASE_URL}/{fake_id}/", format="json")
-        # DRF returns 400 via our exception handler (not 404)
-        assert response.status_code in (400, 404)
+        assert response.status_code == 404
 
 
 class TestSavedViewUpdate:
@@ -1172,13 +1171,16 @@ class TestSavedViewReorder:
         )
         assert response.status_code == 200
 
-        # Verify positions updated
+        # Source positions never change; ordering is personal.
         views[0].refresh_from_db()
         views[1].refresh_from_db()
         views[2].refresh_from_db()
-        assert views[0].position == 2
+        assert views[0].position == 0
         assert views[1].position == 1
-        assert views[2].position == 0
+        assert views[2].position == 2
+        assert response.json()["result"]["tab_order"]["order"] == [
+            str(v.id) for v in reversed(views)
+        ]
 
     @pytest.mark.django_db
     def test_reorder_with_invalid_ids_fails(self, auth_client, project):
@@ -1302,25 +1304,26 @@ class TestSavedViewWorkspaceScope:
         assert create_response.status_code == 404
 
         detail_response = auth_client.get(_view_url(hidden_view), format="json")
-        assert detail_response.status_code in (400, 404)
+        assert detail_response.status_code == 404
 
         patch_response = auth_client.patch(
             _view_url(hidden_view),
-            {"name": "Leaked Update"},
+            {"expected_revision": 1, "name": "Leaked Update"},
             format="json",
         )
-        assert patch_response.status_code in (400, 404)
+        assert patch_response.status_code == 404
 
         duplicate_response = auth_client.post(
             _view_url(hidden_view, "duplicate/"),
             {"name": "Leaked Duplicate"},
             format="json",
         )
-        assert duplicate_response.status_code in (400, 404)
+        assert duplicate_response.status_code == 404
 
         reorder_response = auth_client.post(
             f"{BASE_URL}/reorder/",
             {
+                "expected_revision": 0,
                 "project_id": str(other_workspace_project.id),
                 "order": [{"id": str(hidden_view.id), "position": 9}],
             },
@@ -1328,8 +1331,10 @@ class TestSavedViewWorkspaceScope:
         )
         assert reorder_response.status_code == 400
 
-        delete_response = auth_client.delete(_view_url(hidden_view), format="json")
-        assert delete_response.status_code in (400, 404)
+        delete_response = auth_client.delete(
+            _view_url(hidden_view) + "&expected_revision=1", format="json"
+        )
+        assert delete_response.status_code == 404
 
         hidden_view.refresh_from_db()
         assert hidden_view.name == "Hidden Other Workspace"

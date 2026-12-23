@@ -1,7 +1,9 @@
 import {
+  askName,
   changeOf,
   countWords,
   eventById,
+  explainedTopic,
   formatWhen,
   leadEventId,
   metricLabel,
@@ -80,6 +82,23 @@ export function shortText(text, words = LABEL_WORDS) {
 
 export const moreText = (hidden) => `+${hidden} more`;
 
+// A version at the end of a side's name: "v2.4" in "support-agent system
+// prompt v2.4".
+const SIDE_VERSION = /\s(v?\d+(?:\.\d+)+[a-z]?|v\d+)$/i;
+
+/**
+ * A path side's name as its row writes it: a long prompt name by its
+ * version, as the strip names it ("Prompt v2.4" for "support-agent system
+ * prompt v2.4"), any other long name cut to its first words.
+ */
+export function sideName(label) {
+  const text = String(label ?? "").trim();
+  if (text.split(/\s+/).length <= LABEL_WORDS) return text;
+  const version = SIDE_VERSION.exec(text);
+  if (version && /prompt/i.test(text)) return `Prompt ${version[1]}`;
+  return shortText(text);
+}
+
 // ---------------------------------------------------------------- rows
 
 // The side labels when the snapshot names neither: the runs without the
@@ -94,6 +113,8 @@ const REASON_TEXT = {
   unavailable: "Traces could not be read",
 };
 const NOTHING_TO_COMPARE = "No runs to compare";
+// Runs on both sides, but nothing they do moved clearly.
+const NO_CLEAR_DIFFERENCE = "Nothing the runs do moved clearly";
 
 function rowOf(row) {
   if (!isObject(row) || !isText(row.label)) return null;
@@ -128,18 +149,36 @@ export function rowTitle(row) {
 const size = (row) => (row.change === null ? -1 : Math.abs(row.change));
 
 /**
+ * The smallest standardised change the coloured row may have: a small effect
+ * by the usual rule of thumb. Below it every row is a trivial difference
+ * ("0 → 0.01 calls per run" on thousands of runs) and none is coloured.
+ */
+export const HOT_FLOOR = 0.2;
+
+// Both sides known and written alike, at the most decimals a row gets.
+function readsSame(row) {
+  if (!isNumber(row.a) || !isNumber(row.b)) return false;
+  const { a, b } = rowValues(row);
+  return a === b;
+}
+
+/**
  * The rows, largest standardised change first (rows with none last, ties in
  * the snapshot's order). The first is the one coloured row (`hot`), so it is
- * always among the rows shown at rest; with no change anywhere no row is.
+ * always among the rows shown at rest; when no row changed by at least
+ * HOT_FLOOR no row is.
  */
 export function rowsOf(rows) {
   const kept = (Array.isArray(rows) ? rows : [])
     .map(rowOf)
     .filter(Boolean)
+    // A row whose two sides read the same ("LLM calls 1 → 1") says nothing
+    // the agent does differently.
+    .filter((row) => !readsSame(row))
     .map((row, index) => ({ row, index }))
     .sort((x, y) => size(y.row) - size(x.row) || x.index - y.index)
     .map(({ row }) => ({ ...row, hot: false }));
-  if (kept.length && size(kept[0]) > 0) kept[0].hot = true;
+  if (kept.length && size(kept[0]) >= HOT_FLOOR) kept[0].hot = true;
   return kept;
 }
 
@@ -211,6 +250,17 @@ export function rowValues(row) {
 export function pairText(row, groups = false) {
   const { a, b } = rowValues(row);
   return `${a}${groups ? " vs " : " → "}${b}`;
+}
+
+/**
+ * The value pair as the row shows it: `pairText` with a per-run count's unit
+ * on its last value ("0.92 → 0.04/run"), so a count is never read as a share
+ * or a total. A share already carries "%" and a mean per call names its unit
+ * in its label ("Tokens per call"). The unit adds no word.
+ */
+export function valueText(row, groups = false) {
+  const text = pairText(row, groups);
+  return row?.per && isNumber(row.b) ? `${text}/run` : text;
 }
 
 /**
@@ -334,12 +384,26 @@ export function behaviourOf(result) {
     a: isText(summary?.a?.label) ? summary.a.label : SIDE_FALLBACK.a,
     b: isText(summary?.b?.label) ? summary.b.label : SIDE_FALLBACK.b,
   };
-  const rows = rowsOf(summary?.rows);
+  const read = rowsOf(summary?.rows);
+  // Rows of which none moved by a small effect or more (none is coloured)
+  // say nothing the agent does differently: they are left out, so the
+  // section leads with its path, its pairs and its example.
+  const rows = read.some((row) => row.hot) ? read : [];
+  const quiet = read.length > 0 && rows.length === 0;
   const path = pathOf(summary?.path);
+  // A topic's release is read from its own sessions only: its part holds
+  // matched pairs and no rows or path, and no reason for them is owed.
+  const pairsOnly =
+    !rows.length &&
+    !path &&
+    !summary?.reason &&
+    !behaviour.reason &&
+    (isObject(summary?.flips) || isObject(summary?.example_pair));
+  if (pairsOnly) return null;
   const why =
     REASON_TEXT[summary?.reason] ??
     REASON_TEXT[behaviour.reason] ??
-    NOTHING_TO_COMPARE;
+    (quiet ? NO_CLEAR_DIFFERENCE : NOTHING_TO_COMPARE);
   return {
     sides,
     rows,
@@ -347,6 +411,57 @@ export function behaviourOf(result) {
     reason: rows.length || path ? null : why,
     groups: result?.family === "users",
   };
+}
+
+// What a behaviour row's measure did, as a story chip says it, by which way
+// it moved: "More refund.create calls", "Fewer errors". Null for a row the
+// chip has no words for.
+function movedWords(row, up) {
+  const more = up ? "More" : "Fewer";
+  if (String(row.key).startsWith("tool:")) return `${more} ${row.label} calls`;
+  if (row.key === "llm_calls") return `${more} LLM calls`;
+  if (row.key === "spans") return `${more} spans`;
+  if (row.key === "output_tokens") return `${more} output tokens`;
+  if (row.key === "errored_runs") return `${more} errors`;
+  return null;
+}
+
+/**
+ * The story's own question for Ask, from the coloured behaviour row, the
+ * measure the runs with the change moved most on, as the design's first
+ * chip asks the story's own check ("Said done while tool pending?"):
+ * `{ key, label, question }`, its label at most six words ("More
+ * refund.create calls with Prompt v2.4?") and its full question for Ask.
+ * Null unless the agent changed and a row is coloured.
+ */
+export function behaviourQuestion(explanation) {
+  const result = explanation?.result;
+  if (result?.family !== "agent" || result?.verdict?.kind !== "cause") {
+    return null;
+  }
+  const row = behaviourOf(result)?.rows.find((item) => item.hot);
+  const name = askName(eventById(result, leadEventId(result)));
+  if (!row || !isText(name) || !isNumber(row.a) || !isNumber(row.b)) {
+    return null;
+  }
+  const words = movedWords(row, row.b > row.a);
+  if (!words) return null;
+  return {
+    key: "behaviour",
+    label: `${words} with ${name}?`,
+    question: `Why do runs with ${name} have ${words.toLowerCase()} than runs without it?`,
+  };
+}
+
+/**
+ * The Ask row's chips: the story's own question first where the behaviour
+ * rows give one, in place of the general "Did replies change after …?",
+ * then the others, three at most.
+ */
+export function storyQuestions(questions, story) {
+  const list = Array.isArray(questions) ? questions : [];
+  if (!story) return list.slice(0, 3);
+  return [story, ...list.filter((item) => item.key !== "cause")].slice(0, 3);
 }
 
 /** The words the rows and "+n more" show at rest. */
@@ -357,7 +472,7 @@ export function restingRowWords(rows, groups = false) {
     (total, row) =>
       total +
       countWords(shortText(row.label)) +
-      countWords(pairText(row, groups)),
+      countWords(valueText(row, groups)),
     0,
   );
   return words + (hidden > 0 ? countWords(moreText(hidden)) : 0);
@@ -432,24 +547,88 @@ export function flipsOf(result) {
   };
 }
 
-/** The flip bar's parts in legend order, each with the word after its count. */
+// A version's own word at the end of its label: "v3" from "Tone v3", else
+// the label.
+function versionWord(label) {
+  const text = label.trim();
+  const tail = /\s(v\d+(?:\.\d+)*)$/i.exec(text);
+  return tail ? tail[1] : text;
+}
+
+/**
+ * When the eval changed how the number is measured, the flip counts of its
+ * finished re-score (`explanation.rescore.flips`), as flipsOf gives them: the
+ * same runs scored by both versions, worse when only the new version fails
+ * one. Null for any other verdict, until the re-score is done, or for an eval
+ * with no verdict to flip.
+ */
+export function rescoreFlipsOf(result, explanation) {
+  const changed =
+    result?.verdict?.kind === "eval_changed" &&
+    result?.family === "measurement";
+  const rescore = explanation?.rescore;
+  if (!changed || !isObject(rescore) || rescore.status !== "completed") {
+    return null;
+  }
+  const flips = flipsOf({ flips: rescore.flips });
+  if (!flips) return null;
+  // What was re-scored, in the re-score's own word ("traces", as its sign
+  // test and grid say), and the two versions the heading names.
+  const named = {};
+  if (isText(rescore.unit)) named.noun = rescore.unit.trim();
+  const oldLabel = rescore.old?.label;
+  const newLabel = rescore.new?.label;
+  if (isText(oldLabel) && isText(newLabel)) {
+    named.versions = [versionWord(oldLabel), versionWord(newLabel)];
+  }
+  return { ...flips, ...named };
+}
+
+/**
+ * The flip bar's parts in legend order, each with the word after its count
+ * in the legend ("165 same") and in the bar's name for a screen reader
+ * ("165 unchanged").
+ */
 export const FLIP_PARTS = Object.freeze([
-  { key: "worse", word: "worse" },
-  { key: "better", word: "better" },
-  { key: "same", word: "unchanged" },
+  { key: "worse", word: "worse", spoken: "worse" },
+  { key: "better", word: "better", spoken: "better" },
+  { key: "same", word: "same", spoken: "unchanged" },
 ]);
+
+/**
+ * What the flip bar's ⓘ says: what the pairs were matched on, and what worse
+ * and better mean for them. Two runs of a pair are two different runs, so a
+ * pair went worse when the side with the change failed; a new eval scored the
+ * same runs twice, so worse is a run only the new eval fails.
+ */
+export function flipTip(flips, measurement = false) {
+  const meaning = measurement
+    ? "Worse: fails only under the new eval. Better: fails only under the old one."
+    : "Worse: the new side failed. Better: the old side failed.";
+  const matched = isText(flips?.matchedOn)
+    ? `Matched on ${flips.matchedOn}.`
+    : "";
+  return [matched, meaning].filter(Boolean).join(" ");
+}
 
 /** A whole count as the flip bar writes it: "1,200". */
 export const countText = (n) => n.toLocaleString("en-US");
 
 /**
  * The flip bar's heading: "200 matched pairs", or for a new eval, whose same
- * runs were scored twice, "200 runs re-scored with both versions".
+ * runs were scored twice, "400 traces re-scored · v3 vs v4" as the design
+ * names the versions, in the re-score's own word for what it scored; "200
+ * runs re-scored with both versions" when the flips name neither.
  */
-export const flipHeading = (flips, measurement = false) =>
-  measurement
-    ? `${countText(flips.pairs)} runs re-scored with both versions`
-    : `${countText(flips.pairs)} matched pairs`;
+export function flipHeading(flips, measurement = false) {
+  const n = countText(flips.pairs);
+  if (!measurement) return `${n} matched pairs`;
+  const noun = isText(flips.noun) ? flips.noun : "runs";
+  if (Array.isArray(flips.versions) && flips.versions.length === 2) {
+    return `${n} ${noun} re-scored · ${flips.versions.join(" vs ")}`;
+  }
+  return `${n} ${noun} re-scored with both versions`;
+}
 
 /**
  * The words the flip bar shows at rest: its heading, and a count and a word
@@ -473,13 +652,20 @@ export const ROLE_WORD = {
 // Turns shown per side of the example.
 export const MAX_TURNS = 6;
 
-function exampleSide(side) {
+// A turn's speaker. `userWord` names the person in the project's words
+// ("Customer", "Caller", "Developer") when the pair says who they are.
+function roleWord(role, userWord) {
+  if (role === "user" && userWord) return userWord;
+  return ROLE_WORD[role] ?? "";
+}
+
+function exampleSide(side, userWord = "") {
   if (!isObject(side) || !Array.isArray(side.turns)) return null;
   const turns = side.turns
     .filter((turn) => isObject(turn) && isText(turn.text))
     .slice(0, MAX_TURNS)
     .map((turn) => ({
-      role: ROLE_WORD[turn.role] ?? "",
+      role: roleWord(turn.role, userWord),
       text: turn.text,
       differs: turn.differs === true,
     }));
@@ -488,6 +674,8 @@ function exampleSide(side) {
     label: isText(side.label) ? side.label : "",
     traceId: isText(side.trace_id) ? side.trace_id : "",
     turns,
+    // The tools its whole session called; a topic's pair names them.
+    tools: Array.isArray(side.tools) ? side.tools.filter(isText) : [],
   };
 }
 
@@ -496,13 +684,15 @@ function exampleSide(side) {
  * `result.example_pair`) `= { before: { label, trace_id, turns: [{ role,
  * text, differs }] }, after: {…} }`: `{ before, after }`, each `{ label,
  * traceId, turns }`, or null unless both sides have a turn with text. The
- * pair is one that went worse, so `after` is the run that failed.
+ * pair is one that went worse, so `after` is the run that failed. A topic's
+ * pair names its person (`user_word`), which the user's turns read as.
  */
 export function examplePairOf(result) {
   const pair = pairsPart(result, "example_pair");
   if (!isObject(pair)) return null;
-  const before = exampleSide(pair.before);
-  const after = exampleSide(pair.after);
+  const userWord = isText(pair.user_word) ? pair.user_word.trim() : "";
+  const before = exampleSide(pair.before, userWord);
+  const after = exampleSide(pair.after, userWord);
   return before && after ? { before, after } : null;
 }
 
@@ -511,10 +701,37 @@ export function examplePairOf(result) {
 /** Spans read from each trace of the pair, and rows the trace view shows. */
 export const MAX_TRACE_SPANS = 200;
 export const MAX_TRACE_ROWS = 8;
-// What two lined-up spans are compared on, and how many differences a row
-// shows.
-const TRACE_ATTRS = ["model"];
+// What two lined-up spans are compared on, each named as a row shows it and
+// read from the span's own field or the first of its attributes that holds
+// a value: the model, the prompt version, the release, and a voice agent's
+// speech models. A row shows at most MAX_DIFFS differences.
+const TRACE_ATTRS = [
+  { key: "model", field: "model" },
+  {
+    key: "prompt_version",
+    attributes: ["llm.prompt_template.version", "prompt_version"],
+  },
+  { key: "agent.version", attributes: ["service.version", "agent.version"] },
+  { key: "stt.model", attributes: ["gen_ai.voice.stt.model", "stt.model"] },
+  { key: "tts.model", attributes: ["gen_ai.voice.tts.model", "tts.model"] },
+];
 const MAX_DIFFS = 2;
+
+const attrText = (value) =>
+  isText(value) || isNumber(value) ? String(value).trim() : null;
+
+// A span's value of one compared attribute, or null when it has none.
+function traceAttr(span, { field, attributes = [] }) {
+  if (field) return attrText(span[field]);
+  const sources = [span.span_attributes, span.resource_attributes];
+  for (const key of attributes) {
+    for (const source of sources) {
+      const value = isObject(source) ? attrText(source[key]) : null;
+      if (value) return value;
+    }
+  }
+  return null;
+}
 // Two lined-up spans, one of which took over this many times as long as the
 // other, never fold away, so the shared time scale still shows the gap.
 const SAME_TIME_RATIO = 2;
@@ -522,8 +739,9 @@ const SAME_TIME_RATIO = 2;
 function traceSpan(span, depth, index) {
   const ms = [span.latency_ms, span.latency].find(isNumber);
   const attrs = {};
-  TRACE_ATTRS.forEach((key) => {
-    if (isText(span[key])) attrs[key] = span[key];
+  TRACE_ATTRS.forEach((attr) => {
+    const value = traceAttr(span, attr);
+    if (value) attrs[attr.key] = value;
   });
   return {
     id: isText(span.id) ? span.id : `span-${index}`,
@@ -653,6 +871,22 @@ export function alignSpans(a = [], b = []) {
 }
 
 /**
+ * Whether a side of the example (`examplePairOf`) ran a span named `name`
+ * in another exchange of its session: its trace is one exchange, the marked
+ * turn's. True when the session's tools (a topic's pair names them) include
+ * it, or a tool reply in its transcript starts with that name.
+ */
+export function ranElsewhere(run, name) {
+  if (!isObject(run) || !isText(name)) return false;
+  if (Array.isArray(run.tools) && run.tools.includes(name)) return true;
+  return (run.turns ?? []).some(
+    (turn) =>
+      turn.role === ROLE_WORD.tool &&
+      (turn.text === name || turn.text.startsWith(`${name} `)),
+  );
+}
+
+/**
  * The longest time on the shared scale of both columns: the longest span
  * under a root, or the longest root when the traces have nothing under one.
  * Null with no time at all.
@@ -712,13 +946,33 @@ export function versionSplitOf(result) {
   };
 }
 
+// A topic's sessions as its measure counts them failing, which is how its
+// matched pairs count a session as worse: "Yes" is what went wrong.
+const TOPIC_FAILING = {
+  resolution_rate: "Was this session left unresolved?",
+  unresolved_rate: "Was this session left unresolved?",
+  ended_badly: "Did this session end badly?",
+  escalation_rate: "Was this session escalated to a person?",
+  error_share: "Did this session hit an error?",
+  negative_share: "Did the user feel negative in this session?",
+  sentiment: "Did the user feel negative in this session?",
+  sentiment_avg: "Did the user feel negative in this session?",
+};
+// The design's own question where a measure has no yes or no of its own.
+const TOPIC_FALLBACK = "Did this session show the new behaviour?";
+
 /**
  * The question asked of every trace about the behaviour the example shows
  * failing: the eval the explanation is about, or else an error, which is how
- * the matched pairs count a run as failed.
+ * the matched pairs count a run as failed. A topic's sessions are asked
+ * about its measure.
  */
 export function failingQuestion(explanation) {
-  if (explanation?.request?.metric?.type === "eval_metric") {
+  const metric = explanation?.request?.metric;
+  if (metric?.type === "topic_measure") {
+    return TOPIC_FAILING[metric.id] || TOPIC_FALLBACK;
+  }
+  if (metric?.type === "eval_metric") {
     const label = metricLabel(explanation);
     return label
       ? `Did this trace fail ${label}?`
@@ -731,23 +985,35 @@ export function failingQuestion(explanation) {
  * What the hub's Ask opens with from "See all": the explanation's scope over
  * the window after the change, a yes or no question about the failing
  * behaviour, the windows either side of the change and the split by
- * version. Null without a window to ask about.
+ * version, as the design's goAsk hands over. A topic's pairs are its own
+ * sessions, scored by its own measure, so a topic's explanation hands the
+ * topic over (Ask reads the sessions Topics put in it) and asks about the
+ * measure. Null without a window to ask about, and for a report sample's
+ * topic, which has no live topic to hand over.
  */
 export function seeAllSeed(explanation) {
+  const topic = explainedTopic(explanation);
+  if (explanation?.request?.metric?.type === "topic_measure" && !topic) {
+    return null;
+  }
   const windows = changeWindowsOf(explanation);
   if (!windows) return null;
   const window = windows.after ?? windows.whole;
   const scope = explanation?.request?.scope;
   const last = timeOf(window[1]) - 1;
+  const named = topic ? topic.name || "This topic" : "Whole project";
   return {
-    unit: "traces",
+    unit: topic ? "sessions" : "traces",
     filters: Array.isArray(scope?.filters) ? scope.filters : [],
+    ...(topic ? { topic } : {}),
     dateOption: "Custom",
     window,
-    label: `Whole project · ${dayOf(timeOf(window[0]))} – ${dayOf(last)}`,
+    label: `${named} · ${dayOf(timeOf(window[0]))} – ${dayOf(last)}`,
     source: "Change explanation",
     windows: { before: windows.before, after: windows.after },
     split: versionSplitOf(explanation?.result),
+    // "Yes" to "Did this trace fail …?" is what went wrong.
+    problem: "Yes",
     questions: [
       { question: failingQuestion(explanation), answerType: "yes_no" },
     ],

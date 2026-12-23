@@ -580,14 +580,14 @@ def _resolve_host_from_parts(
                 return {
                     "kind": "endpoint",
                     "label": _url_hostname(url) or "your endpoint",
-                    "where": url,
+                    "where": _url_origin(url),
                 }
         ws_url = str(getattr(definition, "websocket_url", None) or "").strip()
         if ws_url:
             return {
                 "kind": "endpoint",
                 "label": _url_hostname(ws_url) or "your endpoint",
-                "where": ws_url,
+                "where": _url_origin(ws_url),
             }
         contact = str(getattr(definition, "contact_number", None) or "").strip()
         if contact:
@@ -831,6 +831,14 @@ def _is_expired(
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt is not None else None
+
+
+def _from_an_earlier_attempt(meta: Mapping[str, Any], last_ended: Any) -> bool:
+    stamp = _parse_dt(
+        meta.get("started_at") or meta.get("captured_at") or meta.get("finished_at")
+    )
+    ended = _parse_dt(last_ended)
+    return stamp is not None and ended is not None and stamp <= ended
 
 
 def _duration_ms_between(start: datetime | None, end: datetime | None) -> int | None:
@@ -3489,6 +3497,9 @@ def build_version_preflight_sandbox_logs(
     meta = _ephemeral_meta(report)
     Status = HarnessAgentVersionRuntime.PreflightStatus
     live = runtime.preflight_status == Status.PENDING
+    stale_attempt = live and _from_an_earlier_attempt(meta, runtime.preflighted_at)
+    if stale_attempt:
+        meta = {}
     if (
         runtime.preflight_status == Status.PENDING
         and not meta
@@ -3534,7 +3545,7 @@ def build_version_preflight_sandbox_logs(
     finished_at = (
         _parse_dt((diagnostics or {}).get("finished_at"))
         or _parse_dt(meta.get("finished_at"))
-        or _parse_dt(runtime.preflighted_at)
+        or (None if live else _parse_dt(runtime.preflighted_at))
     )
     cleaned_at = _parse_dt((diagnostics or {}).get("cleaned_at")) or _parse_dt(
         meta.get("cleaned_at")
@@ -3569,8 +3580,16 @@ def build_version_preflight_sandbox_logs(
             if isinstance(report.get("reading"), Mapping)
             else None
         )
+        if (
+            live
+            and reading is not None
+            and (stale_attempt or reading.get("status") == "failed")
+        ):
+            reading = None
         checks = (
-            report.get("checks") if isinstance(report.get("checks"), list) else None
+            report.get("checks")
+            if not live and isinstance(report.get("checks"), list)
+            else None
         )
         source_scan = (
             report.get("source_scan")
@@ -3700,7 +3719,7 @@ def build_version_preflight_sandbox_logs(
                             abs_dt=finished_at,
                         )
                     )
-            if report.get("message") and not reading:
+            if report.get("message") and not reading and not live:
                 ts, ts_ms = _format_ts(finished_at, started_at)
                 read_entries.append(
                     _make_entry(

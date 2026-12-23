@@ -1,7 +1,7 @@
 import { Paper, Popper, ClickAwayListener, Stack } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { AGENT_NODE, NODE_TYPES } from "../utils/constants";
+import { NODE_TYPES } from "../utils/constants";
 import { useGetNodeTemplates } from "src/api/agent-playground/agent-playground";
 import NodeCard from "./NodeCard";
 import PromptNodePopper from "./PromptNodePopper";
@@ -9,6 +9,7 @@ import AgentNodeSetupDialog from "./AgentNodeSetupDialog";
 import { enqueueSnackbar } from "notistack";
 import useAddNodeOptimistic from "../AgentBuilder/hooks/useAddNodeOptimistic";
 import useAgentNodeInsertGuard from "../hooks/useAgentNodeInsertGuard";
+import { withOverridePaletteEntries } from "../nodeKit/overrides/palette";
 
 export default function NodeSelectionPopper({
   open,
@@ -26,7 +27,7 @@ export default function NodeSelectionPopper({
   // right now is decided per click by useAgentNodeInsertGuard.
   const { data: templateNodes = [] } = useGetNodeTemplates();
   const nodesList = useMemo(
-    () => [...templateNodes, AGENT_NODE],
+    () => withOverridePaletteEntries(templateNodes),
     [templateNodes],
   );
 

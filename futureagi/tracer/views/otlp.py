@@ -29,6 +29,7 @@ from rest_framework.request import Request
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
@@ -153,16 +154,17 @@ class OTLPTraceView(APIView):
         The request body contains an ExportTraceServiceRequest with resource spans.
         """
         try:
-            # Validate user and organization
+            # Validate user and authenticated request organization
             user = request.user
-            if not hasattr(user, "organization") or not user.organization:
+            organization = request_organization(request)
+            if organization is None:
                 return self._error_response(
                     request,
                     "User has no organization",
                     status.HTTP_403_FORBIDDEN,
                 )
 
-            organization_id = str(user.organization.id)
+            organization_id = str(organization.id)
 
             # Ingestion rate limit check
             try:

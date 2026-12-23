@@ -43,9 +43,11 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     futureagi_checks,
+    ip_acl_error,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    privacy_patterns_error,
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
@@ -670,6 +672,18 @@ class AgentccOrgConfigViewSet(
             # Nor with a remediation the gateway does not support, which would
             # detect matches without redacting them.
             reason = reason or guardrails_remediation_error(instance.guardrails or {})
+            # Nor with a redaction pattern the gateway cannot run, which would
+            # redact all logged content.
+            reason = reason or privacy_patterns_error(
+                instance.privacy,
+                remedy="Activate another version, or save a corrected pattern.",
+            )
+            # Nor with an IP list entry the gateway cannot use: an allow list of
+            # only such entries blocks every call.
+            reason = reason or ip_acl_error(
+                instance.ip_acl,
+                remedy="Activate another version, or save a corrected list.",
+            )
             if reason:
                 return self._gm.bad_request(reason)
             # The key-policy rules a save applies: an older version can hold an
@@ -797,6 +811,8 @@ class AgentccOrgConfigViewSet(
                     section, getattr(other, section), getattr(instance, section)
                 )
             return self._gm.success_response(diff)
+        except Http404:
+            return self._gm.not_found("Org config not found")
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_diff_error", e, READ_FAILED)
 

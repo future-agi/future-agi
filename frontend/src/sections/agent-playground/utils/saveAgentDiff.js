@@ -1,9 +1,7 @@
 import { diffLines } from "diff";
 import { jsonDiff } from "src/sections/common/Values/jsonDiff";
-import {
-  buildVersionPayload,
-  mapApiTypeToNodeType,
-} from "./versionPayloadUtils";
+import { buildVersionPayload } from "./versionPayloadUtils";
+import { nodeTypeOfApiNode } from "../nodeKit/constants";
 
 export const CHANGE_STATUS = {
   CREATED: "created",
@@ -567,7 +565,7 @@ export function classifySaveChanges({
         id: node.id,
         name: nodeName(node),
         type: node.type || null,
-        nodeType: mapApiTypeToNodeType(node),
+        nodeType: nodeTypeOfApiNode(node),
         status: CHANGE_STATUS.CREATED,
         description: describeChange(CHANGE_STATUS.CREATED),
         changes: [],
@@ -600,7 +598,7 @@ export function classifySaveChanges({
         id: nextNode.id,
         name: nodeName(nextNode),
         type: nextNode.type || currentBody.type,
-        nodeType: mapApiTypeToNodeType(nextNode),
+        nodeType: nodeTypeOfApiNode(nextNode),
         status,
         description: describeChange(status, previousBody, currentBody),
         changes: listChanges(status, previousBody, currentBody, routesChanged),
@@ -623,7 +621,7 @@ export function classifySaveChanges({
         id: node.id,
         name: nodeName(node),
         type: node.type || null,
-        nodeType: mapApiTypeToNodeType(node),
+        nodeType: nodeTypeOfApiNode(node),
         status: CHANGE_STATUS.DELETED,
         description: describeChange(CHANGE_STATUS.DELETED),
         changes: [],

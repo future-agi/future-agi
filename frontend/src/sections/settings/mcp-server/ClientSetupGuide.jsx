@@ -79,15 +79,11 @@ export default function ClientSetupGuide({ config }) {
       // per server; a remote one needs only its url, and signs in with OAuth.
       codex: `[mcp_servers.futureagi]\nurl = "${mcpUrl}"`,
       vscode: JSON.stringify(
-        { "mcp.servers": { futureagi: { type: "http", url: mcpUrl } } },
+        { servers: { futureagi: { type: "http", url: mcpUrl } } },
         null,
         2,
       ),
-      claudeDesktop: JSON.stringify(
-        { mcpServers: { futureagi: { url: mcpUrl } } },
-        null,
-        2,
-      ),
+      claudeDesktop: mcpUrl,
       windsurf: JSON.stringify(
         { mcpServers: { futureagi: { serverUrl: mcpUrl } } },
         null,
@@ -162,7 +158,7 @@ export default function ClientSetupGuide({ config }) {
     {
       label: "VS Code",
       icon: "simple-icons:visualstudiocode",
-      filePath: ".vscode/settings.json",
+      filePath: ".vscode/mcp.json",
       code: configs.vscode,
       deepLink: deepLinks.vscode,
       actionLabel: "Open in VS Code",
@@ -171,7 +167,8 @@ export default function ClientSetupGuide({ config }) {
     {
       label: "Claude Desktop",
       icon: "simple-icons:anthropic",
-      filePath: "claude_desktop_config.json",
+      hint: "Add a custom connector in Settings > Connectors with this URL, then connect and sign in with OAuth:",
+      filePath: "MCP server URL",
       code: configs.claudeDesktop,
     },
     {
@@ -386,9 +383,10 @@ export default function ClientSetupGuide({ config }) {
               fontWeight: "fontWeightMedium",
             }}
           >
-            {item.deepLink || item.copyCommand
-              ? "Or add manually:"
-              : "Add to your config file:"}
+            {item.hint ||
+              (item.deepLink || item.copyCommand
+                ? "Or add manually:"
+                : "Add to your config file:")}
           </Typography>
           <Typography
             sx={{

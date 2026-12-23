@@ -190,6 +190,10 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
 from tracer.services.clickhouse.v2 import span_writer
 from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.physical_span_detail_reads import (
@@ -389,6 +393,7 @@ _SpanListReason = Literal[
     "bounded_statement_failed",
     "bounded_read_incomplete",
     "filter_unsupported",
+    "skill_replay_too_large",
     "recording_verdict_unavailable",
     "unclassified",
 ]
@@ -952,11 +957,15 @@ def _relation_id_key_error(
 
 
 def _get_request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    from model_hub.utils.workspace_scope import request_organization
+
+    return request_organization(request)
 
 
 def _project_workspace_scope_q(request, project_prefix="project__"):
     organization = _get_request_organization(request)
+    if organization is None:
+        return no_rows_q()
     organization_field = f"{project_prefix}organization"
     scope = Q(**{organization_field: organization})
 
@@ -1351,12 +1360,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
     def get_queryset(self):
         observation_span_id = self.kwargs.get("pk")
+        organization = _get_request_organization(self.request)
+        if organization is None:
+            return super().get_queryset().none()
         # Get base queryset with automatic filtering from mixin
-        query_Set = (
-            super()
-            .get_queryset()
-            .filter(project__organization=_get_request_organization(self.request))
-        )
+        query_Set = super().get_queryset().filter(project__organization=organization)
 
         # Mutations must load the latest row, not overwrite it from a stale replica.
         if getattr(self, "action", None) in {"update", "partial_update", "destroy"}:
@@ -2622,10 +2630,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     def create_otel_span(self, request, *args, **kwargs):
         try:
             data_arr = self.request.data
-            organization_id = (
-                getattr(self.request, "organization", None)
-                or self.request.user.organization
-            ).id
+            organization = _get_request_organization(self.request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            organization_id = organization.id
             user_id = self.request.user.id
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
@@ -2838,6 +2846,22 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             status.HTTP_503_SERVICE_UNAVAILABLE, message, code=code
         )
 
+    def _span_list_skill_overflow(self, exc):
+        """A SKILL filter over more load keys than one exact replay admits.
+
+        A fixed size refusal, answered as on the trace lists: retrying cannot
+        help, narrowing the request can.
+        """
+        return self._span_list_503(
+            _SpanListFailure(
+                "skill_replay_too_large",
+                clickhouse_error_code(exc),
+                type(exc).__name__,
+            ),
+            SKILL_LIST_TOO_LARGE_MESSAGE,
+            code="runtime_read_too_large",
+        )
+
     @bounded_list_request(
         wall_ms=SPAN_LIST_WALL_DEADLINE_MS,
         resource="prototype_spans",
@@ -2918,6 +2942,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 code="service_unavailable",
             )
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
+            if is_skill_replay_overflow(exc):
+                return self._span_list_skill_overflow(exc)
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
                     "span_list_query_unavailable",
@@ -3429,6 +3455,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except _TRAJECTORY_READ_ERRORS:
             raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
+            if is_skill_replay_overflow(exc):
+                return self._span_list_skill_overflow(exc)
             # A recording verdict not reached makes the page unavailable, as a
             # read that did not finish does; it is not a ClickHouse outcome.
             if isinstance(exc, (RecordingLookupUnavailable, TraceEvidenceUnavailable)):
@@ -6226,18 +6254,22 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     "Observation span id and annotation values are required"
                 )
 
+            organization = _get_request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
+
             try:
                 if observation_span_id:
                     observation_span = ObservationSpan.objects.using("default").get(
                         _project_workspace_scope_q(request),
                         id=observation_span_id,
-                        project__organization=_get_request_organization(request),
+                        project__organization=organization,
                     )
                 elif trace_id:
                     observation_span = ObservationSpan.objects.using("default").get(
                         _project_workspace_scope_q(request),
                         trace_id=trace_id,
-                        project__organization=_get_request_organization(request),
+                        project__organization=organization,
                         parent_span_id__isnull=True,
                     )
             except ObservationSpan.DoesNotExist:
@@ -6250,8 +6282,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     try:
                         annotation_label = AnnotationsLabels.objects.get(
                             id=label_id,
-                            organization=getattr(request, "organization", None)
-                            or request.user.organization,
+                            organization=organization,
                         )
                     except AnnotationsLabels.DoesNotExist:
                         raise Exception("Annotation label not found")  # noqa: B904
@@ -6402,8 +6433,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             annotation.save()
                         else:
                             annotation = Annotations.objects.create(
-                                organization=getattr(request, "organization", None)
-                                or request.user.organization,
+                                organization=organization,
                                 name=f"Annotation for {observation_span.project_version.name}",
                             )
                             annotation.labels.add(annotation_label)
@@ -6435,15 +6465,33 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     logger.exception("Error in auto-completing queue items")
 
             if notes:
-                try:
-                    span_note = SpanNotes.objects.get(
-                        span=observation_span, created_by_user=request.user
+                note_org = _get_request_organization(request) or getattr(
+                    observation_span.project, "organization", None
+                )
+                note_project = observation_span.project
+                existing_qs = SpanNotes.objects.filter(
+                    span=observation_span, created_by_user=request.user
+                )
+                if note_org is not None:
+                    existing_qs = existing_qs.filter(
+                        Q(organization=note_org) | Q(organization__isnull=True)
                     )
+                span_note = existing_qs.first()
+                if span_note is not None:
                     span_note.notes = notes
-                    span_note.save(update_fields=["notes"])
-                except SpanNotes.DoesNotExist:
+                    update_fields = ["notes"]
+                    if span_note.organization_id is None and note_org is not None:
+                        span_note.organization = note_org
+                        update_fields.append("organization")
+                    if span_note.project_id is None and note_project is not None:
+                        span_note.project = note_project
+                        update_fields.append("project")
+                    span_note.save(update_fields=update_fields)
+                else:
                     SpanNotes.objects.create(
                         span=observation_span,
+                        organization=note_org,
+                        project=note_project,
                         notes=notes,
                         created_by_user=request.user,
                         created_by_annotator=str(request.user.id),
@@ -6733,13 +6781,16 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
+            organization = _get_request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             annotation_labels = get_annotation_labels_for_project(
                 project_version.project.id
             )
             base_query = build_annotation_subqueries(
                 base_query,
                 annotation_labels,
-                request.user.organization,
+                organization,
                 span_filter_kwargs={"observation_span_id": OuterRef("id")},
             )
 
@@ -7060,11 +7111,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
+            organization = _get_request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             annotation_labels = get_annotation_labels_for_project(project_id)
             base_query = build_annotation_subqueries(
                 base_query,
                 annotation_labels,
-                request.user.organization,
+                organization,
                 span_filter_kwargs={"observation_span_id": OuterRef("id")},
             )
 
