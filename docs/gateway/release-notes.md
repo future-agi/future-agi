@@ -118,8 +118,12 @@ do:** send them without `background`.
 - Stored responses are kept in Redis only, not also in the memory of the
   gateway. Without Redis, expired responses are now removed from memory.
 - Responses stored before the update can still be read. An unfinished one stays
-  `queued`, and none of them can be continued: `previous_response_id` answers
-  404 `response_not_found`.
+  `queued` until it expires, and none of them can be continued:
+  `previous_response_id` answers 404 `response_not_found`.
+- While old and new gateways run side by side in a rolling update,
+  `previous_response_id` answers 404 for a response that the other version
+  made. A background response that an old gateway made stays `queued`, also on a
+  new gateway.
 
 Proof: `TestBackgroundResponse_AnyReplicaReadsTheFinishedAnswer`,
 `TestBackgroundResponse_ChangedProviderIsNotPolled`,
@@ -129,8 +133,9 @@ Proof: `TestBackgroundResponse_AnyReplicaReadsTheFinishedAnswer`,
 `TestStore_WritesRemoveExpiredResponses`.
 
 **Who notices:** installs with Redis that use background responses or
-`previous_response_id`. **What to do:** after the update, send unfinished
-background requests and the first request of a conversation again.
+`previous_response_id`. **What to do:** update when few background responses are
+open. After the last old gateway has stopped, send unfinished background
+requests and the first request of a conversation again.
 
 ### A config rollback reaches the gateway
 
