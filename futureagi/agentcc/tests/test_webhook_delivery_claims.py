@@ -8,7 +8,7 @@ import ssl
 import threading
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
 from types import SimpleNamespace
@@ -23,6 +23,7 @@ from cryptography.x509.oid import NameOID
 from django.db import connection, connections
 from django.utils import timezone
 
+from accounts.models import Organization
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services import url_safety, webhook_delivery
 from agentcc.services.webhook_delivery import (
@@ -79,6 +80,32 @@ def receiver():
         yield state
 
 
+@pytest.fixture
+def on_this_thread(monkeypatch):
+    """POSTs run on the test's own thread: an ``on_post`` that uses the database
+    needs the connection that holds the test's transaction."""
+
+    class _Pool:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            pass
+
+        def submit(self, call, *args):
+            future: Future = Future()
+            try:
+                future.set_result(call(*args))
+            except Exception as exc:  # noqa: BLE001 - as a pool thread does
+                future.set_exception(exc)
+            return future
+
+    monkeypatch.setattr(webhook_delivery, "ThreadPoolExecutor", _Pool)
+
+
 def _webhook(organization, name, url):
     return AgentccWebhook.no_workspace_objects.create(
         organization=organization, name=name, url=url, events=["request.completed"]
@@ -91,7 +118,7 @@ def make_event(organization):
 
     def _make(name="event", age=timedelta(0), webhook=default, **fields):
         event = AgentccWebhookEvent.no_workspace_objects.create(
-            organization=organization,
+            organization=webhook.organization,
             webhook=webhook,
             event_type="request.completed",
             payload=name,
@@ -171,7 +198,9 @@ def test_an_event_is_sent_later_when_its_sender_died(receiver, make_event):
     assert event.next_retry_at is None
 
 
-def test_a_sender_that_lost_its_claim_stores_nothing(receiver, make_event):
+def test_a_sender_that_lost_its_claim_stores_nothing(
+    on_this_thread, receiver, make_event
+):
     event = make_event()
     taken_until = timezone.now() + timedelta(minutes=5)
     receiver.status = 500
@@ -200,7 +229,9 @@ def _expire(event):
 
 
 @pytest.mark.parametrize("give_up", [_cap_at_one, _cancel])
-def test_an_event_in_a_send_is_not_given_up(receiver, make_event, give_up):
+def test_an_event_in_a_send_is_not_given_up(
+    on_this_thread, receiver, make_event, give_up
+):
     event = make_event(age=timedelta(minutes=2))
     next_oldest = make_event("next", age=timedelta(minutes=1))
     results: list[int] = []
@@ -239,7 +270,7 @@ def test_an_event_in_a_send_does_not_stop_the_housekeeping(make_event):
 
 
 def test_a_webhook_turned_off_during_a_failed_post_gets_no_second_one(
-    receiver, make_event
+    on_this_thread, receiver, make_event
 ):
     event = make_event()
     receiver.status = 500
@@ -339,6 +370,80 @@ def test_a_dead_receiver_does_not_hold_back_another_webhook(
     assert result == {"delivered": 1, "failed": 1}
     waiting = AgentccWebhookEvent.no_workspace_objects.filter(webhook=dead, attempts=0)
     assert waiting.filter(next_retry_at__isnull=True).count() == 4
+
+
+def _at_the_same_time(posts):
+    """An answer that only comes when ``posts`` POSTs are open together."""
+    barrier = Barrier(posts)
+    return lambda: barrier.wait(timeout=10)
+
+
+def test_webhooks_are_sent_side_by_side(receiver, make_event, organization):
+    other = _webhook(organization, "other", "https://other.example.com/x")
+    make_event("one")
+    make_event("two", webhook=other)
+    receiver.on_post = _at_the_same_time(2)
+
+    assert deliver_webhook_events() == {"delivered": 2, "failed": 0}
+
+
+def test_one_webhook_has_one_post_open_at_a_time(receiver, make_event):
+    for n in range(4):
+        make_event(f"e{n}", age=timedelta(minutes=4 - n))
+    in_a_post = threading.Lock()
+
+    def one_only():
+        assert in_a_post.acquire(blocking=False)
+        time.sleep(0.05)
+        in_a_post.release()
+
+    receiver.on_post = one_only
+
+    assert deliver_webhook_events() == {"delivered": 4, "failed": 0}
+    assert receiver.sent == ['"e0"', '"e1"', '"e2"', '"e3"']
+
+
+def test_the_slow_webhooks_of_one_organization_leave_room_for_another(
+    receiver, make_event, organization, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS", 3)
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS_PER_ORG", 2)
+    for n in range(6):
+        slow = _webhook(organization, f"slow{n}", f"https://slow{n}.example.com/x")
+        make_event("slow", webhook=slow)
+    neighbour = Organization.objects.create(name="Neighbour")
+    hook = _webhook(neighbour, "hook", "https://neighbour.example.com/x")
+    make_event("neighbour", webhook=hook)
+    arrived = threading.Event()
+
+    def slow_until_the_neighbour_was_served():
+        if '"neighbour"' in receiver.sent:
+            arrived.set()
+        assert arrived.wait(timeout=10)
+
+    receiver.on_post = slow_until_the_neighbour_was_served
+
+    assert deliver_webhook_events() == {"delivered": 7, "failed": 0}
+
+
+def test_an_event_that_becomes_due_during_a_slow_post_goes_out_in_the_same_run(
+    receiver, make_event, organization, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "LOOK_AGAIN_SECONDS", 0.05)
+    slow = _webhook(organization, "slow", "https://slow.example.com/x")
+    make_event("slow", webhook=slow)
+    make_event("late", next_retry_at=timezone.now() + timedelta(seconds=1))
+    arrived = threading.Event()
+
+    def slow_until_the_late_one_was_served():
+        if '"late"' in receiver.sent:
+            arrived.set()
+        assert arrived.wait(timeout=10)
+
+    receiver.on_post = slow_until_the_late_one_was_served
+
+    assert deliver_webhook_events() == {"delivered": 2, "failed": 0}
+    assert receiver.sent == ['"slow"', '"late"']
 
 
 def test_a_name_that_does_not_resolve_is_looked_up_once_per_run(
@@ -762,7 +867,9 @@ def test_try_again_is_kept_when_the_start_fails(auth_client, receiver, make_even
     assert _run_schedule()["delivered"] == 1
 
 
-def test_try_again_during_a_post_does_not_send_twice(auth_client, receiver, make_event):
+def test_try_again_during_a_post_does_not_send_twice(
+    on_this_thread, auth_client, receiver, make_event
+):
     event = make_event()
 
     def retry_now():

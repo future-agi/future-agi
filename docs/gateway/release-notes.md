@@ -331,6 +331,25 @@ self-hosted install: emails can start within a minute of the deploy.
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
 
+### Webhooks are sent side by side
+
+- A webhook URL that answers slowly, or not at all, no longer holds up the
+  webhooks of other organizations. Before, one delivery run sent them one
+  after another, and each such URL cost it up to 20 seconds.
+- Each webhook still gets its events one at a time, the oldest first.
+- One run has at most 12 requests open, and at most 4 of one organization.
+  An event that becomes due while it waits for a slow URL is sent in the same
+  run.
+
+Proof: `test_webhooks_are_sent_side_by_side`,
+`test_one_webhook_has_one_post_open_at_a_time`,
+`test_the_slow_webhooks_of_one_organization_leave_room_for_another`,
+`test_an_event_that_becomes_due_during_a_slow_post_goes_out_in_the_same_run`
+in `agentcc/tests/test_webhook_delivery_claims.py`.
+
+**Who notices:** an organization with several webhooks on one server: up to 4
+requests can arrive there at the same time. **What to do:** nothing.
+
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 
 - `usage-timeseries`, `latency-stats`, `error-breakdown` and
