@@ -157,6 +157,59 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     mockSnackbar.mockReset();
   });
 
+  it("says which required input is missing and moves to it", async () => {
+    renderWithQuery(
+      <BuildStoppedStrip
+        envId="env-123"
+        status={{
+          state: "parked",
+          stage: "awaiting_user_input",
+          retry_from: "validation",
+          input_request: {
+            resume_stage: "validation",
+            summary: "Provide the missing values.",
+            fields: [
+              {
+                key: "TENANT_REGION",
+                kind: "env_var",
+                label: "Tenant region",
+                required: true,
+              },
+              {
+                key: "PLAN",
+                kind: "choice",
+                label: "Plan",
+                required: true,
+                options: [
+                  { value: "basic", label: "Basic" },
+                  { value: "pro", label: "Pro" },
+                ],
+              },
+            ],
+          },
+        }}
+        step={stepOfStage("validating_environment")}
+        readsAgent
+      />,
+    );
+    const region = screen.getByTestId("missing-input-field-TENANT_REGION");
+    const resume = screen.getByRole("button", {
+      name: /Validate & resume from validation/i,
+    });
+
+    fireEvent.click(resume);
+    expect(await screen.findByText("Tenant region is required.")).toBeVisible();
+    expect(screen.getByText("Plan is required.")).toBeVisible();
+    expect(region).toHaveFocus();
+
+    fireEvent.change(region, { target: { value: "us-east" } });
+    fireEvent.click(resume);
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: "Basic" })).toHaveFocus(),
+    );
+    expect(mockResumeMutate).not.toHaveBeenCalled();
+  });
+
   it("renders inline missing-input form, submits to resume, and surfaces 422 field errors", async () => {
     const status = {
       state: "parked",

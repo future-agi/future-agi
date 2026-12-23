@@ -48,6 +48,7 @@ function useTypedInput({ field, name, control, onEdited }) {
     rules: requiredRule(field, (value) => Boolean(String(value ?? "").trim())),
   });
   return {
+    inputRef: input.ref,
     value: input.value ?? "",
     errorText: fieldState.error?.message || "",
     onChange: (event) => {
@@ -66,7 +67,7 @@ export function MissingFileInput({
 }) {
   const inputRef = useRef(null);
   const {
-    field: { value: uploaded },
+    field: { value: uploaded, ref: buttonRef },
     fieldState,
   } = useController({
     name,
@@ -106,6 +107,7 @@ export function MissingFileInput({
           }}
         />
         <Button
+          ref={buttonRef}
           size="small"
           variant="outlined"
           disabled={disabled}
@@ -150,7 +152,7 @@ export function MissingChoiceInput({
   disabled,
   onEdited,
 }) {
-  const { value, errorText, onChange } = useTypedInput({
+  const { inputRef, value, errorText, onChange } = useTypedInput({
     field,
     name,
     control,
@@ -171,11 +173,16 @@ export function MissingChoiceInput({
         </Typography>
       )}
       <RadioGroup value={value} onChange={onChange} sx={{ mt: 0.75 }}>
-        {field.options.map((opt) => (
+        {field.options.map((opt, index) => (
           <FormControlLabel
             key={opt.value || opt.label}
             value={opt.value || opt.label}
-            control={<Radio size="small" />}
+            control={
+              <Radio
+                size="small"
+                inputRef={index === 0 ? inputRef : undefined}
+              />
+            }
             label={
               <Box>
                 <Typography sx={{ typography: "s2", color: "text.primary" }}>
@@ -203,7 +210,7 @@ MissingChoiceInput.propTypes = {
 };
 
 export function MissingTextInput({ field, name, control, disabled, onEdited }) {
-  const { value, errorText, onChange } = useTypedInput({
+  const { inputRef, value, errorText, onChange } = useTypedInput({
     field,
     name,
     control,
@@ -238,6 +245,7 @@ export function MissingTextInput({ field, name, control, disabled, onEdited }) {
             ? `Enter ${field.key}`
             : field.key
       }
+      inputRef={inputRef}
       value={value}
       onChange={onChange}
       error={Boolean(errorText)}

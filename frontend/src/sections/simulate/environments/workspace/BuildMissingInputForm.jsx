@@ -87,7 +87,6 @@ export default function BuildMissingInputForm({
   } = useForm({
     // An error stays only until its field is edited; submitting checks again.
     reValidateMode: "onSubmit",
-    shouldFocusError: false,
   });
   const bannerError = errors.root?.message || "";
   const unmatchedFieldErrors = errors.root?.unmatched || [];
@@ -197,6 +196,7 @@ export default function BuildMissingInputForm({
   return (
     <Box
       component="form"
+      noValidate
       onSubmit={submit}
       data-testid="build-missing-input-form"
       sx={{

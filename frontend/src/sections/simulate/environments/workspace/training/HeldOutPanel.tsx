@@ -78,8 +78,6 @@ export default function HeldOutPanel({
   // one evaluation are still there for the next.
   const form = useForm<HeldOutFormValues>({
     resolver: zodResolver(heldOutFormSchema),
-    reValidateMode: "onSubmit",
-    shouldFocusError: false,
     defaultValues: {
       checkpoint: defaultCheckpoint || "",
       trains: defaultTrains,
@@ -146,9 +144,12 @@ export default function HeldOutPanel({
         sx={{ mb: 1.5 }}
       >
         <Box>
-          <Typography variant="subtitle2">Held-out blind evaluations</Typography>
+          <Typography variant="subtitle2">
+            Held-out blind evaluations
+          </Typography>
           <Typography variant="caption" color="text.secondary">
-            Evaluated on the hidden test split; test task names are never disclosed.
+            Evaluated on the hidden test split; test task names are never
+            disclosed.
           </Typography>
         </Box>
         <Button
@@ -200,7 +201,9 @@ export default function HeldOutPanel({
           {evaluations.map((ev) => {
             const doneCount = ev.graded + ev.ungraded;
             const progress =
-              ev.total > 0 ? Math.min(100, Math.round((doneCount / ev.total) * 100)) : 0;
+              ev.total > 0
+                ? Math.min(100, Math.round((doneCount / ev.total) * 100))
+                : 0;
             const perHarnessEntries = ev.per_harness
               ? Object.entries(ev.per_harness)
               : [];
@@ -223,8 +226,16 @@ export default function HeldOutPanel({
                   flexWrap="wrap"
                   gap={1}
                 >
-                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                    <Typography variant="subtitle2" sx={{ fontFamily: "monospace" }}>
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    alignItems="center"
+                    flexWrap="wrap"
+                  >
+                    <Typography
+                      variant="subtitle2"
+                      sx={{ fontFamily: "monospace" }}
+                    >
                       {ev.checkpoint}
                     </Typography>
                     <Chip
@@ -278,13 +289,17 @@ export default function HeldOutPanel({
                   color="text.secondary"
                   sx={{ display: "block", mt: 0.75 }}
                 >
-                  Graded: {ev.graded}/{ev.total} · Running: {ev.running} · Waiting:{" "}
-                  {ev.waiting} · Ungraded: {ev.ungraded}
+                  Graded: {ev.graded}/{ev.total} · Running: {ev.running} ·
+                  Waiting: {ev.waiting} · Ungraded: {ev.ungraded}
                   {ev.eta_seconds != null ? ` · ETA ~${ev.eta_seconds}s` : ""}
                 </Typography>
 
                 {perHarnessEntries.length > 0 && (
-                  <Table size="small" sx={{ mt: 1 }} data-testid="per-harness-table">
+                  <Table
+                    size="small"
+                    sx={{ mt: 1 }}
+                    data-testid="per-harness-table"
+                  >
                     <TableHead>
                       <TableRow>
                         <TableCell>Harness</TableCell>
@@ -299,12 +314,16 @@ export default function HeldOutPanel({
                     <TableBody>
                       {perHarnessEntries.map(([name, stats]) => (
                         <TableRow key={name}>
-                          <TableCell sx={{ fontFamily: "monospace" }}>{name}</TableCell>
+                          <TableCell sx={{ fontFamily: "monospace" }}>
+                            {name}
+                          </TableCell>
                           <TableCell>{stats.graded}</TableCell>
                           <TableCell>{stats.passed}</TableCell>
                           <TableCell>{stats.ungraded}</TableCell>
                           <TableCell>{formatPct(stats.pass_rate)}</TableCell>
-                          <TableCell>{formatCi(stats.pass_rate_wilson_95)}</TableCell>
+                          <TableCell>
+                            {formatCi(stats.pass_rate_wilson_95)}
+                          </TableCell>
                           <TableCell>
                             {stats.mean_tool_calls != null
                               ? stats.mean_tool_calls.toFixed(1)

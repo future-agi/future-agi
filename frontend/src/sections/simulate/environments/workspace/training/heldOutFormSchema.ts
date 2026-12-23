@@ -1,15 +1,20 @@
 import { z } from "zod";
 
-const REQUIRED_FIELDS =
-  "Checkpoint ID, policy base URL, and API key are required.";
+const required = (label: string) =>
+  z.string().trim().min(1, `${label} is required.`);
 
-export const heldOutFormSchema = z.object({
-  checkpoint: z.string().trim().min(1, REQUIRED_FIELDS),
-  trains: z.enum(["model", "agent"]),
-  trials: z.number(),
-  baseUrl: z.string().trim().min(1, REQUIRED_FIELDS),
-  model: z.string().trim(),
-  apiKey: z.string().trim().min(1, REQUIRED_FIELDS),
-});
+export const heldOutFormSchema = z
+  .object({
+    checkpoint: required("Checkpoint ID"),
+    trains: z.enum(["model", "agent"]),
+    trials: z.number(),
+    baseUrl: required("Policy endpoint base URL"),
+    model: z.string().trim(),
+    apiKey: required("Policy API key"),
+  })
+  .refine(({ trains, model }) => trains !== "model" || model !== "", {
+    path: ["model"],
+    message: "Model name is required.",
+  });
 
 export type HeldOutFormValues = z.infer<typeof heldOutFormSchema>;

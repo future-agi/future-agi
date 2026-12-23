@@ -11,7 +11,6 @@ import {
   Controller,
   type UseFormReturn,
   useController,
-  useFormState,
   useWatch,
 } from "react-hook-form";
 import type { HeldOutFormValues } from "./heldOutFormSchema";
@@ -28,9 +27,18 @@ function HeldOutTextField({
 }) {
   const {
     field: { ref, ...field },
+    fieldState: { error },
   } = useController({ control: form.control, name });
   return (
-    <TextField size="small" fullWidth {...props} {...field} inputRef={ref} />
+    <TextField
+      size="small"
+      fullWidth
+      {...props}
+      {...field}
+      inputRef={ref}
+      error={Boolean(error)}
+      helperText={error?.message}
+    />
   );
 }
 
@@ -50,13 +58,12 @@ export default function StartHeldOutForm({
   onClose,
 }: StartHeldOutFormProps) {
   const { control } = form;
-  const { errors } = useFormState({ control });
   const trains = useWatch({ control, name: "trains" });
-  const message = Object.values(errors)[0]?.message ?? startError;
 
   return (
     <Box
       component="form"
+      noValidate
       onSubmit={onSubmit}
       data-testid="start-blind-eval-form"
       sx={{
@@ -136,7 +143,7 @@ export default function StartHeldOutForm({
             required
           />
         </Stack>
-        {message && <Alert severity="error">{message}</Alert>}
+        {startError && <Alert severity="error">{startError}</Alert>}
         <Stack direction="row" justifyContent="flex-end" spacing={1}>
           <Button size="small" variant="outlined" onClick={onClose}>
             Close
