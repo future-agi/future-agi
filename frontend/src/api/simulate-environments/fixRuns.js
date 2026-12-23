@@ -49,6 +49,17 @@ export const OUR_FAILURES = new Set([
   "scheduler_unavailable",
 ]);
 
+// Subset of OUR_FAILURES whose stored failure.message holds internal operator
+// config or workflow-activity text; suppressed from the inline EpochEnding excerpt
+// while pre-existing engine failures (e.g. fix_engine_died) keep their excerpt.
+export const INTERNAL_CONFIG_FAILURE_CODES = new Set([
+  "fix_recheck_prepare_failed",
+  "fix_sandbox_failed",
+  "fix_sandbox_unavailable",
+  "fix_verify_unavailable",
+  "public_base_url_missing",
+]);
+
 export const FIX_RUNS_PAGE_SIZE = 25;
 const NO_ENVIRONMENTS = [];
 

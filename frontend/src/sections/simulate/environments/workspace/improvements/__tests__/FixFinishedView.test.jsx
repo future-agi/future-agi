@@ -882,6 +882,47 @@ describe("FixFinishedView", () => {
     expect(screen.queryByTestId("log-excerpt")).toBeNull();
   });
 
+  it("preserves the inline log excerpt and View full log for pre-existing OUR_FAILURES such as fix_engine_died", () => {
+    const engineDiedFix = fixOf("fix-failed", {
+      retryable: true,
+      failure: {
+        code: "fix_engine_died",
+        message: "the engine stopped 3 times before it finished",
+      },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={engineDiedFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+        fixLog={{
+          kind: "engine",
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                {
+                  id: "ep-failure",
+                  level: "error",
+                  text: "the engine stopped 3 times before it finished",
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "The engine stopped 3 times before it finished",
+    );
+    expect(
+      screen.getByRole("button", { name: "View full log" }),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the inline failure message for a user-owned failure (fix_agent_crashed) and keeps View full log for uncoded failures", () => {
     const userFix = fixOf("fix-failed", {
       retryable: true,

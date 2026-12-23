@@ -7,7 +7,10 @@ import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
-import { OUR_FAILURES } from "src/api/simulate-environments/fixRuns";
+import {
+  INTERNAL_CONFIG_FAILURE_CODES,
+  OUR_FAILURES,
+} from "src/api/simulate-environments/fixRuns";
 import { useFixRunSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
 import { LogViewer } from "src/sections/simulate/components/logs";
 import {
@@ -373,11 +376,13 @@ export default function FixFinishedView({
   const infraEnded =
     fix.state === "failed" &&
     (!fix.failure?.code || OUR_FAILURES.has(fix.failure.code));
-  // Suppress the inline log excerpt for platform-side OUR_FAILURES so raw
+  // Suppress the inline log excerpt for operator/config failure codes so raw
   // internal error strings (e.g. missing operator env vars) are not echoed
-  // under the headline; operators can still inspect the Logs tab.
+  // under the headline; pre-existing OUR_FAILURES (e.g. fix_engine_died) keep
+  // their inline excerpt and operators can still inspect the Logs tab.
   const showInlineLogExcerpt =
-    infraEnded && !(fix.failure?.code && OUR_FAILURES.has(fix.failure.code));
+    infraEnded &&
+    !(fix.failure?.code && INTERNAL_CONFIG_FAILURE_CODES.has(fix.failure.code));
   const tabs = verify
     ? TABS.filter((t) => t.id !== "changes")
     : ready
