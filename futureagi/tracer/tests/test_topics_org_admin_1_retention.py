@@ -1,9 +1,10 @@
 """Topics data follows its source (CONTRACT §2.2.15).
 
-Retention tombstones the Topics readings (facts, their topic assignments and
-map points) of units that started before the organization's cutoff, and a
-deleted session or trace tombstones its own, under any spelling of its id;
-the review quotes and root-cause evidence that cite them are dropped. The
+While plan windows are enforced, retention tombstones the Topics readings
+(facts, their topic assignments and map points) of units that started before
+the organization's cutoff; otherwise it leaves them as they are. A deleted
+session or trace always tombstones its own, under any spelling of its id. The
+review quotes and root-cause evidence that cite them are dropped. The
 returned counts are unchanged. Without the Topics store nothing else
 changes. A failure inside a delete rolls the delete back.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
@@ -39,6 +41,11 @@ def no_external_edges(monkeypatch):
 @pytest.fixture
 def cutoff():
     return timezone.now() - timedelta(days=30)
+
+
+@pytest.fixture
+def plan_windows(monkeypatch):
+    monkeypatch.setattr(retention, "_plan_windows_enforced", lambda: True)
 
 
 def _fact(project, unit_id, started_at, *, unit="sessions", attrs=None):
@@ -106,7 +113,57 @@ def _live_config(project):
 
 
 # ─── Retention ───────────────────────────────────────────────────────────────
-def test_retention_tombstones_old_readings_and_keeps_new_ones(observe_project, cutoff):
+def test_retention_leaves_readings_as_they_are_by_default(observe_project, cutoff):
+    """A window nobody chose must not empty a reading: its words, its place
+    and the quotes citing it stay."""
+    from tracer.models.topics import TopicAssignment, TopicMapPoint, TopicSessionFact
+
+    _live_config(observe_project)
+    old = _fact(observe_project, str(uuid.uuid4()), cutoff - timedelta(days=2))
+    _assign_and_place(observe_project, old)
+    quotes = [{"quote": "old words", "session_id": old.unit_id}]
+    evidence = [{"quote": "old words", "unit_id": old.unit_id}]
+    item = TopicReviewItem.objects.create(
+        project=observe_project, lens="want", proposed_name="Refunds", quotes=quotes
+    )
+    cause = Topic.objects.create(
+        project=observe_project,
+        lens="want",
+        name="Refund status",
+        root_cause={"text": "Refunds look done", "evidence": evidence},
+    )
+
+    retention.expire_analysis_data(
+        organization_id=observe_project.organization_id, cutoff=cutoff
+    )
+
+    kept = TopicSessionFact._base_manager.get(pk=old.pk)
+    assert (kept.deleted, kept.deleted_at) == (False, None)
+    assert kept.summary == "Asked for a refund"
+    assert kept.quotes == [{"quote": "where is my money", "turn": 1}]
+    assert _deleted(TopicAssignment, fact_id=old.pk) == [False]
+    assert _deleted(TopicMapPoint, fact_id=old.pk) == [False]
+    item.refresh_from_db()
+    cause.refresh_from_db()
+    assert item.quotes == quotes
+    assert cause.root_cause["evidence"] == evidence
+
+
+@pytest.mark.parametrize("enforced", [True, False, None])
+def test_plan_windows_are_enforced_only_when_billing_says_so(monkeypatch, enforced):
+    """``None`` is a build whose billing package is absent."""
+    import sys
+
+    billing = None
+    if enforced is not None:
+        billing = SimpleNamespace(plan_windows_enforced=lambda: enforced)
+    monkeypatch.setitem(sys.modules, "ee.usage.services.retention_policy", billing)
+    assert retention._plan_windows_enforced() is bool(enforced)
+
+
+def test_retention_tombstones_old_readings_and_keeps_new_ones(
+    observe_project, cutoff, plan_windows
+):
     from tracer.models.topics import TopicAssignment, TopicMapPoint, TopicSessionFact
 
     _live_config(observe_project)
@@ -128,7 +185,9 @@ def test_retention_tombstones_old_readings_and_keeps_new_ones(observe_project, c
     assert _deleted(TopicMapPoint, fact_id=new.pk) == [False]
 
 
-def test_retention_drops_quotes_and_evidence_of_expired_units(observe_project, cutoff):
+def test_retention_drops_quotes_and_evidence_of_expired_units(
+    observe_project, cutoff, plan_windows
+):
     _live_config(observe_project)
     old_id, new_id = str(uuid.uuid4()), str(uuid.uuid4())
     _fact(observe_project, old_id, cutoff - timedelta(days=2))
@@ -202,7 +261,7 @@ def test_a_deleted_session_tombstones_its_readings_under_any_spelling(observe_pr
 
 
 def test_without_the_topics_store_nothing_else_changes(
-    observe_project, cutoff, monkeypatch
+    observe_project, cutoff, monkeypatch, plan_windows
 ):
     from tracer.models.topics import TopicSessionFact
 

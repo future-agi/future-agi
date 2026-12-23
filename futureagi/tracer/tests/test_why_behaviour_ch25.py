@@ -774,6 +774,8 @@ def test_a_span_updated_after_the_cutoff_keeps_its_first_arrival_and_is_retired(
     traces = ("r1", "r2")
     saved = explanation(observe_project, traces, arrived=example[pairs.ARRIVED])
     copies_read = explanation(observe_project, traces, arrived=utc(LATE_ARRIVAL))
+    # The sweep retires explanations only while plan windows are enforced.
+    monkeypatch.setattr(analysis_retention, "_plan_windows_enforced", lambda: True)
     result = analysis_retention.expire_analysis_data(
         organization_id=observe_project.organization_id, cutoff=utc(CUTOFF)
     )

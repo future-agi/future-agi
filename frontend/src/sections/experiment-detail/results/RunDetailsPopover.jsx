@@ -88,6 +88,10 @@ const paramsText = (params) =>
     .map(([k, v]) => `${k} ${v}`)
     .join(" · ");
 
+// Nothing starts a saved schedule yet, so the control, which promises a next
+// run and alerts, stays out of run details until something does.
+const EXPERIMENT_SCHEDULE_OFFERED = false;
+
 /**
  * Run details (PRODUCT-SPEC §3.10.11, 360 px, from a run chip's menu):
  * Dataset · Target · Evals · Run params · Metadata · ID.
@@ -324,7 +328,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
             </Typography>
           </Section>
 
-          {run.experiment_id ? (
+          {EXPERIMENT_SCHEDULE_OFFERED && run.experiment_id ? (
             <ExperimentSchedule experimentId={run.experiment_id} />
           ) : null}
 

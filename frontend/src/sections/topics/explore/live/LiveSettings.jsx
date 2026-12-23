@@ -215,8 +215,8 @@ export default function LiveSettings({ projectId, config, onClose }) {
       <DialogContent>
         {stop ? (
           <Typography variant="body2">
-            Stop sorting new {unit.many}. Previously sorted data follows your
-            retention settings.
+            Stop sorting new {unit.many}. This does not remove what was already
+            sorted.
           </Typography>
         ) : (
           <Stack gap={2} sx={{ pt: 0.75 }}>

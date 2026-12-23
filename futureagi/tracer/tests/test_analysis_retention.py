@@ -1500,18 +1500,43 @@ def test_a_pair_that_arrived_before_the_cutoff_is_not_saved(
     assert set(asked) == {str(observe_project.organization_id)}
 
 
-def test_the_cutoff_sweep_retires_explanations_whose_pair_arrived_before_it(
+def test_the_cutoff_sweep_leaves_explanations_as_they_are_by_default(
     observe_project, cutoff
 ):
-    """The retention sweep retires a change explanation whose example pair
-    quotes runs that arrived before the cutoff, or runs whose arrival the
-    pair does not record, as it retires Instant eval rows and Insights
-    reports: soft-deleted, its quoted turns emptied. One deleted earlier
-    that still holds quoted turns has them emptied and keeps its deletion
-    time. A pair that arrived at the cutoff or later, an explanation with
-    no pair and another organization's explanation stay, and a second
-    sweep finds nothing left."""
+    """A window nobody chose must not empty a saved explanation: one whose
+    pair arrived before the cutoff, or at an unknown time, stays live with
+    its quoted turns."""
     from tracer.models.why import WhyExplanation
+
+    traces = (str(uuid.uuid4()), uuid.uuid4().hex)
+    old = explanation(observe_project, traces, cutoff - timedelta(days=1))
+    unknown = explanation(observe_project, traces)
+
+    result = retention.expire_analysis_data(
+        organization_id=observe_project.organization_id, cutoff=cutoff
+    )
+
+    assert result["why_explanations"] == 0
+    for kept in (old, unknown):
+        stored = WhyExplanation._base_manager.get(pk=kept.pk)
+        assert not stored.deleted and stored.result == kept.result
+        assert "private source text" in json.dumps(stored.result)
+
+
+def test_the_cutoff_sweep_retires_explanations_whose_pair_arrived_before_it(
+    observe_project, cutoff, monkeypatch
+):
+    """While plan windows are enforced, the retention sweep retires a change
+    explanation whose example pair quotes runs that arrived before the
+    cutoff, or runs whose arrival the pair does not record, as it retires
+    Instant eval rows and Insights reports: soft-deleted, its quoted turns
+    emptied. One deleted earlier that still holds quoted turns has them
+    emptied and keeps its deletion time. A pair that arrived at the cutoff
+    or later, an explanation with no pair and another organization's
+    explanation stay, and a second sweep finds nothing left."""
+    from tracer.models.why import WhyExplanation
+
+    monkeypatch.setattr(retention, "_plan_windows_enforced", lambda: True)
 
     def paired(arrived=None, project=observe_project):
         return explanation(project, (str(uuid.uuid4()), uuid.uuid4().hex), arrived)

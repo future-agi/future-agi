@@ -446,6 +446,19 @@ describe("Live Topics workspace", () => {
       await screen.findByRole("dialog", { name: "Live Topics" }),
     ).toBeVisible();
   });
+  it("says that turning Topics off does not remove what was sorted", async () => {
+    serveLive();
+    setup();
+    await ready();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
+    await screen.findByRole("dialog", { name: "Live Topics" });
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    expect(
+      screen.getByText(/This does not remove what was already sorted\.$/),
+    ).toBeInTheDocument();
+    expect(state.post).not.toHaveBeenCalled();
+  });
   it("leaves Settings out of a viewer's ⋯ menu", async () => {
     state.canWrite = false;
     serveLive();
