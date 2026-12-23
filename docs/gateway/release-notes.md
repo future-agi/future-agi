@@ -375,6 +375,21 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
+### Analytics and log pages: a query ends after 60 seconds
+
+Each database query of the gateway's Analytics, Logs and Sessions pages, and of
+MCP analytics, now ends after 60 seconds. Before, a query without an end kept
+running after the user had left the page. The answer is a 400 with the code
+`query_timeout`: "This took too long. Choose a shorter time range." The details
+of one request, exports, log ingestion and the gateway's own sync have no such
+limit.
+
+**Who notices:** a self-hosted install whose pages need more than 60 seconds for
+one query. **What to do:** choose a shorter time range, or set
+`AGENTCC_READ_QUERY_TIMEOUT_SECONDS` on the backend. `0` switches the limit off.
+
+Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
+
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,
