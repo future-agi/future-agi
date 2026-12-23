@@ -523,7 +523,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 	}
 
 	level := func(name, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
-		if lc == nil || lc.Limit <= 0 {
+		if lc == nil || (lc.Limit <= 0 && len(lc.PerModel) == 0) {
 			return nil
 		}
 		period := lc.Period
@@ -642,28 +642,30 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		return nil
 	}
 
-	note(c.limit - effectiveSpend)
-	if c.level == "org" {
-		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", math.Max(c.limit-effectiveSpend, 0))
-	}
-	if effectiveSpend >= c.limit*c.warn {
-		rc.Metadata["org_budget_warning"] = "true"
-	}
-	if effectiveSpend >= c.limit {
-		msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(effectiveSpend), usdAmount(c.limit), c.period)
-		if c.level != "org" {
-			msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(effectiveSpend), usdAmount(c.limit), c.period)
+	if c.limit > 0 {
+		note(c.limit - effectiveSpend)
+		if c.level == "org" {
+			rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", math.Max(c.limit-effectiveSpend, 0))
 		}
-		if err := past(msg); err != nil {
-			return err
+		if effectiveSpend >= c.limit*c.warn {
+			rc.Metadata["org_budget_warning"] = "true"
 		}
-	} else if c.action == tenant.BudgetActionBlock && c.estimate > 0 && effectiveSpend+c.estimate > c.limit {
-		if err := past(worstCaseMessage(c.level, c.key, c.estimate, c.limit-effectiveSpend)); err != nil {
-			return err
-		}
-	} else if c.action == tenant.BudgetActionBlock && held > 0 && holdAmt > 0 && effectiveSpend+holdAmt > c.limit {
-		if err := past(worstCaseMessage(c.level, c.key, holdAmt, c.limit-effectiveSpend)); err != nil {
-			return err
+		if effectiveSpend >= c.limit {
+			msg := fmt.Sprintf("org budget exceeded: spent $%s of $%s %s limit", usdAmount(effectiveSpend), usdAmount(c.limit), c.period)
+			if c.level != "org" {
+				msg = fmt.Sprintf("%s '%s' budget exceeded: spent $%s of $%s %s limit", c.level, c.key, usdAmount(effectiveSpend), usdAmount(c.limit), c.period)
+			}
+			if err := past(msg); err != nil {
+				return err
+			}
+		} else if c.action == tenant.BudgetActionBlock && c.estimate > 0 && effectiveSpend+c.estimate > c.limit {
+			if err := past(worstCaseMessage(c.level, c.key, c.estimate, c.limit-effectiveSpend)); err != nil {
+				return err
+			}
+		} else if c.action == tenant.BudgetActionBlock && held > 0 && holdAmt > 0 && effectiveSpend+holdAmt > c.limit {
+			if err := past(worstCaseMessage(c.level, c.key, holdAmt, c.limit-effectiveSpend)); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -726,7 +728,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 	}
 
-	if c.action == tenant.BudgetActionBlock && holdAmt > 0 {
+	if c.action == tenant.BudgetActionBlock && holdAmt > 0 && (c.limit > 0 || matchedModelLimit > 0) {
 		*pendingHolds = append(*pendingHolds, orgPendingHold{
 			counter:    bc,
 			orgID:      c.orgID,

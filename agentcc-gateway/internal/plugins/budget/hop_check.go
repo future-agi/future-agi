@@ -67,7 +67,7 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 	hc := p.getOrgHierarchy(orgID)
 	now := p.clock()
 	level := func(name, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
-		if lc == nil || lc.Limit <= 0 {
+		if lc == nil || (lc.Limit <= 0 && len(lc.PerModel) == 0) {
 			return nil
 		}
 		period := lc.Period
