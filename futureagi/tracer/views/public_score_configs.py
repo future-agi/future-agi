@@ -206,8 +206,7 @@ class PublicScoreConfigListView(_PublicQueryView):
         if not valid:
             project_errors = serializer.errors.get("project")
             if isinstance(project_errors, list) and any(
-                getattr(err, "code", None) == "does_not_exist"
-                for err in project_errors
+                getattr(err, "code", None) == "does_not_exist" for err in project_errors
             ):
                 return self._not_found("Project")
             return self._gm.custom_error_response(
