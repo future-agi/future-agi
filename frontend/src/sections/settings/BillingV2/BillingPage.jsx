@@ -219,6 +219,15 @@ function CurrentPeriodSummary({ data }) {
               {planPrice}
             </Typography>
           )}
+          {data.plan_renews_on && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              data-testid="billing-plan-renews"
+            >
+              Renews {data.plan_renews_on}
+            </Typography>
+          )}
         </Box>
         <Box textAlign="right">
           <Typography variant="caption" color="text.secondary">
@@ -293,6 +302,7 @@ CurrentPeriodSummary.propTypes = {
     plan_display_name: PropTypes.string,
     plan_fee_interval_usd: PropTypes.number,
     billing_interval: PropTypes.string,
+    plan_renews_on: PropTypes.string,
     is_custom_contract: PropTypes.bool,
     custom_contract: PropTypes.object,
     period: PropTypes.string,
