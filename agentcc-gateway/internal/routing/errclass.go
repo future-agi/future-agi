@@ -138,9 +138,10 @@ var providerStatusCodes = map[string]int{
 
 // upstreamStatusOf is the HTTP status the provider itself answered e with,
 // 0 when it is unknown: the status the adapter kept on the error, else the
-// one in its code ("provider_<status>", or a named code above). Status lists
-// match it beside e.Status (contract K5), so a list naming the provider's
-// 503 matches the 502 the gateway answers for it.
+// one in its code ("provider_<status>", or a named code above). Retry and
+// circuit breaker lists match it beside e.Status (contract K5), so a list
+// naming the provider's 503 matches the 502 the gateway answers for it.
+// Failover lists do not match both: see MatchesFailoverStatus.
 func upstreamStatusOf(e *models.APIError) int {
 	if e.UpstreamStatus > 0 {
 		return e.UpstreamStatus
@@ -179,6 +180,35 @@ func MatchesStatusCode(codes []int, err error) bool {
 		return slices.Contains(codes, up)
 	}
 	return false
+}
+
+// MatchesFailoverStatus reports whether codes, a failover status list, moves a
+// request that failed with err to another provider or model. Unlike
+// MatchesStatusCode, a provider's 4xx is judged by that status alone: an
+// adapter that cannot parse its body answers 502, and the body's format must
+// not decide. A 401, 402, 403 or 404 of the gateway's own, and a provider's
+// content-moderation 403, never move a request.
+func MatchesFailoverStatus(codes []int, err error) bool {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	up := apiErr.ProviderStatus
+	if up == 0 {
+		up = upstreamStatusOf(apiErr)
+	}
+	// An outage of the gateway's own account keeps the 503 it was given.
+	gatewayAnswer := apiErr.ProviderStatus == 0 && models.IsGatewayCode(apiErr.Code)
+	if up >= http.StatusBadRequest && up < http.StatusInternalServerError && !gatewayAnswer {
+		return slices.Contains(codes, up) && !(up == http.StatusForbidden && IsContentModerationBlock(apiErr))
+	}
+	if up == 0 {
+		switch apiErr.Status {
+		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound:
+			return false
+		}
+	}
+	return slices.Contains(codes, apiErr.Status) || slices.Contains(codes, up)
 }
 
 // IsProviderTimeout reports whether err indicates the provider did not
@@ -472,7 +502,9 @@ func isInvalidModelError(e *models.APIError) bool {
 	return false
 }
 
-func isContentModerationBlock(e *models.APIError) bool {
+// IsContentModerationBlock reports whether e says that content moderation
+// flagged the input: by its code or message, or by the provider's own mark.
+func IsContentModerationBlock(e *models.APIError) bool {
 	if e == nil {
 		return false
 	}
@@ -480,7 +512,7 @@ func isContentModerationBlock(e *models.APIError) bool {
 	case "content_blocked", "moderation_blocked", "content_filter":
 		return true
 	}
-	return isContentFilter(e)
+	return e.ContentModerated || isContentFilter(e)
 }
 
 func isBadRequestAuthError(e *models.APIError) bool {
@@ -529,10 +561,8 @@ func ShouldAutoFallback(err error) bool {
 		return false
 	case models.ErrClassRateLimited, models.ErrClassUpstream5xx, models.ErrClassTimeout, models.ErrClassNetwork, models.ErrClassCircuitOpen:
 		return true
-	case models.ErrClassAuth, models.ErrClassInsufficientCredits:
-		return origin == models.OriginUpstream
-	case models.ErrClassPolicy:
-		return origin == models.OriginUpstream && !isContentModerationBlock(apiErr)
+	case models.ErrClassAuth, models.ErrClassInsufficientCredits, models.ErrClassPolicy:
+		return origin == models.OriginUpstream && !IsContentModerationBlock(apiErr)
 	}
 	if !hasAPI {
 		return false

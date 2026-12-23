@@ -167,13 +167,13 @@ what breaks.
     keys = ["AGENTCC_INTERNAL_API_KEY"]
     default = "`local-dev-only-shared-secret-replace-me`"
     setups = ["S", "D", "H"]
-    text = "Shared secret for app-to-gateway calls, and through the gateway your provider keys. Both sides read the same value, so it can change at any time."
+    text = "Shared secret for app-to-gateway calls, and through the gateway your provider keys. Both sides read the same value, so it can change at any time. The gateway refuses to start on a value that contains a default published in this repository or is a `CHANGEME-` placeholder; on Standalone and Distributed installs `bin/install` and a `bin/update apply` run by hand replace such a value (and an empty one on Distributed, where Compose falls back to the published default) with a generated one, while automatic updates refuse instead. Production installs (`deploy/setup.sh`) are not changed: set it there yourself."
 
     [[part.section.row]]
     keys = ["AGENTCC_ADMIN_TOKEN"]
     default = "`local-dev-only-admin-token-replace-me`"
     setups = ["S", "D", "H"]
-    text = "Bearer token for the LLM gateway's admin API. The gateway also sends it when it loads keys from the app."
+    text = "Bearer token for the LLM gateway's admin API. The gateway also sends it when it loads keys from the app. The gateway refuses to start on a weak token: shorter than 32 characters, a placeholder, or one that contains a default published in this repository. On Standalone and Distributed installs `bin/install` and a `bin/update apply` run by hand replace a `CHANGEME-` placeholder or a value that contains a published default (and an empty one on Distributed, where Compose falls back to the published default) with a generated one, while automatic updates refuse instead. Production installs (`deploy/setup.sh`) are not changed: set it there yourself. Any other weak token stays as it is and the gateway says why it refuses it."
 
     [[part.section.row]]
     keys = ["SQL_WORKBENCH_CH_PASSWORD"]
@@ -607,6 +607,24 @@ for verifying workspace deployment ownership before linking Observe monitors.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "Shared bearer/service token authenticating internal deployment-ownership checks and service-to-service ensure requests with Omega EE. Helm: `secrets.omegaEeInternalToken` (or `secrets.extra.OMEGA_EE_INTERNAL_TOKEN`)."
+
+    [[part.section.row]]
+    keys = ["OMEGA_OS_API_KEY"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Operator API key authenticating connector-trigger dispatch requests to Omega EE (takes precedence over `OMEGA_EE_INTERNAL_TOKEN` when set). Helm: `omega.osApiKey.existingSecret` or `secrets.omegaOsApiKey`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_TRIGGER_ASSERTION_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Dedicated HMAC-SHA256 signing secret shared between Future AGI and Omega EE to sign and verify `X-Omega-Tenant-Assertion` headers on operator-authenticated connector-trigger dispatch requests (falls back to `OMEGA_OS_API_KEY` or `OMEGA_EE_INTERNAL_TOKEN` when unset). Helm: `omega.triggerAssertion.existingSecret` or `secrets.omegaTriggerAssertionSecret`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_REQUIRE_SIGNED_TENANT_ASSERTION"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "When set to `1`/`true` on the optional self-hosted `omega-ee` Compose overlay, Omega EE refuses unsigned operator requests that specify `X-Omega-Org` with `401 tenant_assertion_required`."
 
     [[part.section.row]]
     keys = ["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]
@@ -1523,7 +1541,7 @@ sends and when (nothing when it is off), and how to see what your install sent:
     keys = ["FUTURE_AGI_DEPLOYMENT_TYPE"]
     default = { "S D" = "`docker`", H = "detected: `kubernetes`" }
     setups = ["S", "D", "H"]
-    text = "Reported as `deployment_type` in telemetry. Unset, it is detected: `kubernetes`, `docker` or `bare_metal`."
+    text = "Reported as `deployment_type` in telemetry. Unset, it is detected: `ci` (a CI variable such as `CI` is set), `kubernetes`, `docker` or `bare_metal`. Set to `docker` or `kubernetes` while a CI variable is set, it is reported as `ci`; any other value is reported as set. The compose files do not pass CI variables into the app container, so a CI job that runs a compose stack should set this to `ci`."
     tag = "telemetry"
 
   [[part.section]]
@@ -2955,6 +2973,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`60s` (Helm: `60s`, from `agentccGateway.config.control_plane.sync_interval`)"
     setups = ["S", "D", "H"]
     text = "A Go duration (`60s`, `5m`): the gateway also re-reads keys and org settings from the app this often, so a gateway that started before the app (Distributed on a slow host) or several gateway replicas catch up. A gateway from before this setting ignores it and syncs only on start: its `control plane sync enabled` log line shows an `interval` of `0s`. Helm sets it in the gateway's config file, which every gateway reads."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_ORG_SYNC_MAX_BYTES"]
+    default = "empty (500 MiB); Helm: `agentccGateway.config.control_plane.org_sync_max_bytes`"
+    setups = ["S", "D", "H"]
+    text = "The most bytes of org settings the gateway reads in one load, all organizations together. Above it the gateway logs the error `the org configs are too large to load` and keeps the settings it has; a gateway that has just started stays not ready. A warning is logged from 100 MiB. Raise it together with the gateway's memory. `0` or less means the default."
 
     [[part.section.row]]
     keys = ["GATEWAY_POOL_STORE_PATH"]

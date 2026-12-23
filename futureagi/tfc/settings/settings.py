@@ -2388,6 +2388,13 @@ RETELL_LIVEKIT_URL = os.getenv(
 )
 
 # Stripe
+from .stripe_billing import (  # noqa: E402
+    reject_stripe_on_self_hosted,
+    resolve_accept_live,
+)
+
+reject_stripe_on_self_hosted(os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT))
+
 STRIPE_REDIRECT_DOMAIN = os.getenv("STRIPE_REDIRECT_DOMAIN")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
 BUSINESS_MONTHLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_ID")
@@ -2405,8 +2412,6 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
-
-from .stripe_billing import resolve_accept_live  # noqa: E402
 
 BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
     os.environ

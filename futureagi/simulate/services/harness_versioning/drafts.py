@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import logging
+import typing
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, TypedDict
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -100,6 +101,49 @@ logger = logging.getLogger(__name__)
 # How long a finished turn's publish may still be on its way.
 PUBLISH_GRACE = timedelta(seconds=60)
 DRAFT_SAVES_KEPT = 50
+# Where the environment draft keeps its hand edits (each with what it replaced), for undo until Save.
+HAND_EDITS = "hand_edits"
+
+
+class HandEditChange(TypedDict):
+    """One contract item a hand edit wrote: what it held before (and where), and the digest the edit left it with."""
+
+    id: str
+    kind: str
+    key: str
+    had: bool
+    before: Any
+    index: int | None
+    # For a tool or rule the edit took out, its list's length after the edit: it can return at `index` only while
+    # nothing was added to or taken from that list since.
+    length: int | None
+    after: str | None
+
+
+class HandEditRecord(TypedDict):
+    """One hand edit as the environment draft keeps it under ``HAND_EDITS``."""
+
+    id: str
+    kind: str
+    op: str
+    summary: str
+    by: str | None
+    at: str
+    changes: list[HandEditChange]
+    # The edit made the rule list the contract did not have.
+    list_created: bool
+
+
+def hand_edit_ledger(draft: Any) -> list[HandEditRecord]:
+    """The draft's hand edits, oldest first; none for no draft."""
+    found: Any = (getattr(draft, "documents", None) or {}).get(HAND_EDITS) or []
+    return [
+        typing.cast(HandEditRecord, one)
+        for one in found
+        if isinstance(one, dict) and one.get("id")
+    ]
+
+
 SET_ASIDE_SHOWN = 10
 
 
@@ -722,6 +766,7 @@ def record_draft(
     checked: set[str] | None = None,
     used_files: list[UsedFile] | None = None,
     keep_equal: bool = False,
+    hand_edits: list[HandEditRecord] | None = None,
 ) -> DraftWrite | None:
     """Write an edited authoring tree into the environment's drafts.
 
@@ -731,7 +776,9 @@ def record_draft(
     ``pieces`` limits the writes and the check (both by default); ``checked`` widens the check
     to a piece the write was validated against but does not write; ``nudge`` tags a draft
     this call creates; ``message_id`` is the chat message the write answered, and ``used_files`` the imported
-    files and rows it read (``{"file_id", "row"}``), part of each moved item's source. ``None`` once drafts no longer apply: the caller saves as before.
+    files and rows it read (``{"file_id", "row"}``), part of each moved item's source. ``hand_edits`` replaces the
+    environment draft's hand-edit ledger; left out, the draft keeps the one it holds. ``None`` once drafts no longer
+    apply: the caller saves as before.
     """
     from simulate.services.hosted_harness_conversation import (
         require_checkpoint_scenarios,
@@ -889,6 +936,13 @@ def record_draft(
                 values["documents"]["exempt_keys"] = sorted(exempt)
             if workspace_sealed is not None:
                 values["documents"]["workspace_sealed"] = workspace_sealed
+            if piece == "environment":
+                # Hand edits stay listed for undo across every other writer's edit, until Save or Discard.
+                ledger = hand_edits
+                if ledger is None and fresh and draft is not None:
+                    ledger = hand_edit_ledger(draft)
+                if ledger:
+                    values["documents"][HAND_EDITS] = ledger
 
             values["documents"]["provenance"] = record_sources(
                 (draft.documents or {}).get("provenance")
@@ -956,6 +1010,84 @@ def record_draft(
         written=frozenset(written),
         discarded=frozenset(discarded),
     )
+
+
+def require_drafts_apply(environment: HostedHarnessJob) -> None:
+    """Refuse `drafts_unavailable` (409) for an environment whose edits do not go to drafts."""
+    if not drafts_apply(environment):
+        raise _drafts_unavailable()
+
+
+def _drafts_unavailable() -> HostedHarnessError:
+    return HostedHarnessError(
+        "drafts_unavailable",
+        "this environment does not keep drafts",
+        status_code=409,
+    )
+
+
+def write_manual_draft(
+    environment: HostedHarnessJob,
+    body: bytes,
+    *,
+    refs: Mapping[str, DraftRef],
+    user: Any,
+    pieces: set[str],
+    checked: set[str],
+    conflict_message: str,
+    hand_edits: list[HandEditRecord] | None = None,
+) -> DraftWrite:
+    """A person's own edit, written into the drafts at the refs it read: another edit since refuses `draft_changed`
+    (409) with ``conflict_message``, and drafts no longer applying refuses `drafts_unavailable` (409)."""
+    written = _manual_write(
+        environment,
+        body,
+        refs=refs,
+        user=user,
+        pieces=pieces,
+        checked=checked,
+        conflict_message=conflict_message,
+        hand_edits=hand_edits,
+    )
+    if written is None:
+        raise _drafts_unavailable()
+    return written
+
+
+def _manual_write(
+    environment: HostedHarnessJob,
+    body: bytes,
+    *,
+    refs: Mapping[str, DraftRef],
+    user: Any,
+    pieces: set[str],
+    checked: set[str],
+    conflict_message: str,
+    hand_edits: list[HandEditRecord] | None = None,
+    keep_equal: bool = False,
+) -> DraftWrite | None:
+    """``write_manual_draft``, giving None once drafts no longer apply. The chat's runtime is retired once it
+    commits, so its next turn starts from these files."""
+    try:
+        written = record_draft(
+            environment,
+            body,
+            origin="manual",
+            user=user,
+            expected=dict(refs),
+            pieces=pieces,
+            checked=checked,
+            keep_equal=keep_equal,
+            hand_edits=hand_edits,
+        )
+    except HostedHarnessError as exc:
+        if exc.code != "draft_changed":
+            raise
+        raise HostedHarnessError(
+            "draft_changed", conflict_message, status_code=409
+        ) from exc
+    transaction.on_commit(lambda: retire_chat_runtime(environment))
+    return written
 
 
 def edit_side(
@@ -1102,28 +1234,17 @@ def write_suite_edit(
     body = archives.pack_archive(
         archives.compose(sides["environment"], archives.read_archive(rewritten))
     )
-    try:
-        write = record_draft(
-            environment,
-            body,
-            origin="manual",
-            user=user,
-            pieces={"suite"},
-            expected=refs,
-            # Validated against the actor list: an actor edit landing meanwhile refuses this one.
-            checked=set(DRAFT_PIECES),
-            keep_equal=keep_equal,
-        )
-    except HostedHarnessError as exc:
-        if exc.code != "draft_changed":
-            raise
-        raise HostedHarnessError(
-            "draft_changed",
-            "the environment was edited elsewhere since you read it; read it again",
-            status_code=409,
-        ) from exc
-    transaction.on_commit(lambda: retire_chat_runtime(environment))
-    return write
+    return _manual_write(
+        environment,
+        body,
+        refs=refs,
+        user=user,
+        pieces={"suite"},
+        # Validated against the actor list: an actor edit landing meanwhile refuses this one.
+        checked=set(DRAFT_PIECES),
+        conflict_message="the environment was edited elsewhere since you read it; read it again",
+        keep_equal=keep_equal,
+    )
 
 
 # --- composing a chat workspace -------------------------------------------------------
@@ -1461,6 +1582,13 @@ def activate_drafts(
             )
             draft.authored_against = targets["environment"]
         draft.diff = diff
+        # The hand-edit ledger is the draft's undo list; a saved version never carries it.
+        if HAND_EDITS in (draft.documents or {}):
+            draft.documents = {
+                key: value
+                for key, value in draft.documents.items()
+                if key != HAND_EDITS
+            }
         draft.parent = default
         draft.status = VersionStatus.ACTIVE
         draft.version_number = next_number(piece_model(piece), locked)
@@ -1923,7 +2051,7 @@ def restore_draft(
         values["documents"]["pairs"] = _pairs(locked, prepared.scenarios)
         values["documents"]["exempt_keys"] = sorted(exempted_keys(draft))
     # Where each change came from and what the person decided on it come back with the draft.
-    for kept in ("provenance", "review"):
+    for kept in ("provenance", "review", HAND_EDITS):
         if (draft.documents or {}).get(kept):
             values["documents"][kept] = draft.documents[kept]
     for name, value in values.items():
@@ -1973,7 +2101,36 @@ def _changes(draft: Any, piece: str) -> dict[str, int]:
     }
 
 
-def _draft_item(draft: Any, environment: HostedHarnessJob) -> dict[str, Any]:
+def _hand_edits(draft: Any) -> list[dict[str, Any]]:
+    """The environment draft's hand edits, oldest first, as the Save bar lists them for undo."""
+    from simulate.services.harness_versioning import read
+
+    ledger = hand_edit_ledger(draft)
+    ids = {str(one["by"]) for one in ledger if one.get("by")}
+    people = (
+        {
+            str(person.id): person
+            for person in get_user_model()._default_manager.filter(id__in=ids)
+        }
+        if ids
+        else {}
+    )
+    return [
+        {
+            "id": str(one["id"]),
+            "kind": str(one.get("kind") or ""),
+            "op": str(one.get("op") or ""),
+            "summary": str(one.get("summary") or ""),
+            "at": one.get("at"),
+            "by": read._person(people.get(str(one.get("by") or ""))),
+        }
+        for one in ledger
+    ]
+
+
+def _draft_item(
+    draft: Any, environment: HostedHarnessJob, *, set_aside: bool = False
+) -> dict[str, Any]:
     from simulate.services.harness_versioning import read
 
     piece = piece_of(draft)
@@ -1991,6 +2148,9 @@ def _draft_item(draft: Any, environment: HostedHarnessJob) -> dict[str, Any]:
         "parent_label": read._label(getattr(draft.parent, "version_number", None)),
         "default_label": read._label(getattr(default, "version_number", None)),
         "changes": _changes(draft, piece),
+        "hand_edits": _hand_edits(draft)
+        if piece == "environment" and not set_aside
+        else [],
     }
 
 
@@ -2028,7 +2188,8 @@ def list_drafts(environment: HostedHarnessJob) -> dict[str, Any]:
         )
     set_aside.sort(key=lambda one: one.updated_at, reverse=True)
     body["set_aside"] = [
-        _draft_item(one, environment) for one in set_aside[:SET_ASIDE_SHOWN]
+        _draft_item(one, environment, set_aside=True)
+        for one in set_aside[:SET_ASIDE_SHOWN]
     ]
     entry = live_set(environment)
     body["validation"] = validation_state(environment, entry)
