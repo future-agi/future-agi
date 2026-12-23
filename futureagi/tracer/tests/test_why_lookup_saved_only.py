@@ -94,6 +94,111 @@ def test_a_number_that_held_opens_its_saved_normal_ups_and_downs(
     assert timed == []
 
 
+def _run(metric, window, direction, *, compare=None):
+    """A saved run that found the number moving ``direction``."""
+    saved = _noise(metric, window)
+    saved.request["compare"] = compare
+    onset = {"t": window["start"].isoformat(), "direction": direction, "delta": 1.0}
+    saved.result = {"family": None, "change": {"onset": onset}}
+    return saved
+
+
+def test_a_move_is_answered_only_by_a_run_that_found_that_move(
+    monkeypatch, timed, window
+):
+    """The page says a number is up: a run that found it holding, one that
+    explains a fall and one that sets two groups against each other are no
+    answer, so what the page offers never opens "Not a real change"."""
+    metric = {"type": "topic_measure", "id": "resolution_rate"}
+    monkeypatch.setattr(lookup, "_topics", lambda *_: {})
+    held, fall = _noise(metric, window), _run(metric, window, "down")
+    groups = _run(metric, window, "up", compare={"mode": lookup.groups.GROUPS})
+    rise = _run(metric, window, "up")
+    query = {"key": "n", "metric": metric, **window, "moved": "up"}
+
+    def answer(saved, **asked):
+        monkeypatch.setattr(lookup, "_saved", lambda *_: saved)
+        project = SimpleNamespace(pk=uuid4())
+        return lookup.lookup(project, [{**query, **asked}])["n"]
+
+    assert answer([held, fall, groups])["explanation_id"] is None
+    assert timed == ["n"]
+    assert answer([held, fall, groups, rise])["explanation_id"] == str(rise.pk)
+    assert answer([fall, rise], moved="down")["explanation_id"] == str(fall.pk)
+    # Asked without a direction, the newest answers as before.
+    assert answer([held, rise], moved=None)["explanation_id"] == str(held.pk)
+
+
+def test_a_move_starts_the_question_the_page_asks(now):
+    """This week against the one before it, across the day they meet."""
+    start, against = now - timedelta(days=7), now - timedelta(days=14)
+    raw = {
+        "key": "n",
+        "metric": {"type": "topic_measure", "id": "resolution_rate"},
+        "start": start,
+        "end": now,
+        "moved": "up",
+        "against": against.isoformat(),
+    }
+    project = SimpleNamespace(pk=uuid4())
+
+    def body(**asked):
+        query = lookup._query({**raw, **asked})
+        return lookup._create(project, query, lookup._plan(query), {})
+
+    asked = body()
+    assert (asked["start"], asked["split_at"], asked["end"]) == (
+        against.isoformat(),
+        start.isoformat(),
+        now.isoformat(),
+    )
+    assert asked["bucket"] == "day" and "compare" not in asked
+    # Nothing before it, or more days than one question reads: what moved the
+    # number inside the window.
+    for before in (None, now - timedelta(days=61)):
+        assert "split_at" not in body(against=before)
+
+
+def test_a_change_too_small_to_tell_is_not_called_ups_and_downs(window):
+    result = {
+        "family": None,
+        "verdict": {"kind": explain.NOISE, "headline": explain.TOO_FEW_TO_TELL},
+    }
+    assert lookup.cause_word(result) == "Too few to tell"
+
+
+def test_why_refs_says_which_way_a_row_moved_and_from_which_days(monkeypatch, now):
+    asked = {}
+
+    def fake_lookup(_project, queries):
+        asked.update({query["key"]: query for query in queries})
+        return {}
+
+    monkeypatch.setattr(lookup, "lookup", fake_lookup)
+    rows = [
+        {"id": "up", "measure": {"significant": True, "delta": 0.22}},
+        {"id": "down", "measure": {"significant": True, "delta": -0.1}},
+        {"id": "held", "measure": {"significant": False, "delta": 0.01}},
+    ]
+    window = (now - timedelta(days=7), now)
+    for compare, before in (
+        ("prev7", (now - timedelta(days=14)).isoformat()),
+        ("release:x", None),
+    ):
+        asked.clear()
+        analytics.why_refs(
+            SimpleNamespace(pk=uuid4()),
+            "want",
+            rows,
+            window,
+            "resolution_rate",
+            compare,
+        )
+        assert asked["up"]["moved"] == "up" and asked["down"]["moved"] == "down"
+        assert asked["up"]["against"] == before
+        assert "moved" not in asked["held"]
+
+
 def test_a_saved_only_miss_reads_no_series_and_never_hides_the_timed_answer(
     monkeypatch, timed, kept, window
 ):

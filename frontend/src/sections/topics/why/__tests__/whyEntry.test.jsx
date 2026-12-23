@@ -23,6 +23,7 @@ import {
   evalChangeRequest,
   evalChangeTip,
   filteredWhyTip,
+  foundNoMove,
   openInPage,
   pillText,
   pillTip,
@@ -127,6 +128,20 @@ describe("the cause an entry point names", () => {
     };
     expect(causeTip(unsure)).toBe("Not sure yet");
     expect(seeWhyTip(unsure)).toBe("See why this changed: Not sure yet");
+  });
+
+  it("asks whether a number changed when the saved run found no move", () => {
+    const held = {
+      ...SAVED,
+      cause: "Normal ups and downs",
+      confidence: null,
+      direction: null,
+    };
+    expect(foundNoMove(held)).toBe(true);
+    expect(seeWhyTip(held)).toBe("Did this change? Normal ups and downs");
+    expect(foundNoMove({ ...held, direction: "up" })).toBe(false);
+    // Nothing saved is not a run that found nothing.
+    expect(foundNoMove({ explanation_id: null, direction: null })).toBe(false);
   });
 
   it("keeps family words as they are, and says nothing without a ref", () => {

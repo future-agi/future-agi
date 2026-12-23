@@ -34,6 +34,15 @@ export function refOpens(ref) {
   return isText(ref?.explanation_id) || ref?.clickable === true;
 }
 
+/**
+ * Whether the saved explanation a ref opens found no move: its page asks "Did
+ * it change?" and answers "Normal ups and downs" or "Too few to tell", so
+ * nothing that leads to it may promise a why.
+ */
+export function foundNoMove(ref) {
+  return isText(ref?.explanation_id) && ref.direction === null;
+}
+
 // Which changes a count by timing leaves out: the parts of a lane left
 // unchecked and the lanes that could not be read ("prompt and speech changes
 // not checked"), by number past two ("changes from 6 sources not checked").
@@ -77,10 +86,12 @@ export function refLine(ref) {
 
 /**
  * A change chip's tooltip once it opens the explainer: "See why this
- * changed: Prompt v2.4 · Likely".
+ * changed: Prompt v2.4 · Likely", or for a run that found no move "Did this
+ * change? Normal ups and downs".
  */
 export function seeWhyTip(ref) {
   const line = refLine(ref);
+  if (line && foundNoMove(ref)) return `Did this change? ${line}`;
   return line ? `See why this changed: ${line}` : "See why this changed";
 }
 

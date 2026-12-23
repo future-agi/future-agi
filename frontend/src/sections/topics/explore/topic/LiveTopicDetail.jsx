@@ -43,6 +43,7 @@ import TopicWhyButton from "../../why/TopicWhyButton";
 import { startExplanation } from "../../why/whyApi";
 import {
   filteredWhyTip,
+  foundNoMove,
   refLine,
   releaseCompareRequest,
   seeWhyTip,
@@ -209,8 +210,10 @@ function changeOf(cell, against, fresh = false) {
 // The header's way into an explanation that already exists. A move for the
 // better reads "Why it improved", as on the landing; a move for the worse
 // keeps its literal words. With no direction known, the move is named as it
-// went. On the short lens fewer sessions falling short is the better way.
-function whyLabel(lens, metrics) {
+// went. On the short lens fewer sessions falling short is the better way. One
+// that found no move is offered as the question its page asks.
+function whyLabel(lens, metrics, why) {
+  if (foundNoMove(why)) return "Did it change?";
   const cell = (metrics ?? []).find(
     (m) => m.id === (lens === "short" ? "sessions" : "measure"),
   );
@@ -1713,7 +1716,7 @@ function ScopedTopic({
                   startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
                   data-testid="why-topic-header"
                 >
-                  {whyLabel(lens, data.metrics)}
+                  {whyLabel(lens, data.metrics, topic.why)}
                 </Button>
               </Tooltip>
             ) : (

@@ -48,7 +48,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.why import change_points, events, explain, lanes, series
+from tracer.services.why import change_points, events, explain, groups, lanes, series
 from tracer.utils.helper import eval_output_type_for_config
 
 logger = structlog.get_logger(__name__)
@@ -70,8 +70,11 @@ UNCHECKED_SEEN_S = 3600
 # Saved explanations a lookup reads: the newest of the last 30 days.
 SAVED_SINCE = timedelta(days=30)
 SAVED_LIMIT = 200
-# The longest window the explainer reads.
+# The longest window the explainer reads, and the longest a topic's two
+# stretches of days set against each other may reach (the explain view's
+# MAX_STRETCHES_WINDOW).
 MAX_WINDOW = timedelta(days=42)
+STRETCHES = timedelta(days=60)
 # A move is looked for in at least the two weeks before the window's end.
 FIT_SPAN = timedelta(days=14)
 # Onsets this close together share one events read.
@@ -229,6 +232,9 @@ def cause_word(result: dict) -> str | None:
     kind = verdict.get("kind")
     family = result.get("family")
     headline = str(verdict.get("headline") or "").strip()
+    if headline == explain.TOO_FEW_TO_TELL:
+        # Not told from chance, which is not the same as found to be it.
+        return headline
     if kind == explain.NOISE or family == explain.NOISE:
         return NOISE_WORD
     if kind == explain.OVERLAP:
@@ -308,6 +314,14 @@ def _matches(explanation, query: dict, topic_ids: set[str]) -> bool:
             return False
     elif scoped:
         return False
+    # The caller's number moved, up or down: a run that found it held, that
+    # explains a move the other way, or that set two groups of sessions
+    # against each other says nothing of that move.
+    moved = query.get("moved")
+    if moved and (
+        groups.is_groups(asked) or _direction_of(explanation.result or {}) != moved
+    ):
+        return False
     start, end = _window_of(explanation)
     if start is None or end is None:
         return False
@@ -359,10 +373,11 @@ def _from_saved(query: dict, saved: list, topic_ids: set[str]) -> dict | None:
         return _saved_ref(min(found, key=_strength))
     if query["new_topic"]:
         # A new topic with no explanation of its own: the overall one of new
-        # kinds of requests coming in names it.
+        # kinds of requests coming in names it, whichever way it moved.
+        overall = {**query, "moved": None}
         for explanation in saved:
             family = (explanation.result or {}).get("family")
-            if family == explain.USERS and _matches(explanation, query, set()):
+            if family == explain.USERS and _matches(explanation, overall, set()):
                 return _saved_ref(explanation, cause=NEW_REQUEST)
     return None
 
@@ -731,7 +746,9 @@ def _fits(project, onsets: list) -> list[_Changes]:
 
 def _create(project, query: dict, plan: dict, topics: dict) -> dict:
     """The E51 body that starts an explanation of this move. Optional
-    members the explanation does not need are left out."""
+    members the explanation does not need are left out. A topic's move from
+    the days before its window (``against``) is asked about across the two,
+    as its page asks, so the answer is about the change shown."""
     body: dict = {
         "project_id": str(project.pk),
         "metric": dict(query["metric"]),
@@ -740,6 +757,15 @@ def _create(project, query: dict, plan: dict, topics: dict) -> dict:
         "bucket": plan["bucket"],
         "compare": "auto",
     }
+    against = query["against"]
+    if against is not None:
+        del body["compare"]
+        body.update(
+            start=_iso(against),
+            split_at=_iso(query["start"]),
+            end=_iso(query["end"]),
+            bucket="day" if query["end"] - against >= 3 * DAY else "hour",
+        )
     topic = topics.get(query["topic_id"]) if query["topic_id"] else None
     if topic is not None:
         body["metric"].update(
@@ -806,8 +832,14 @@ def _query(raw: object) -> dict | None:
         return None
     if end <= start:
         return None
+    # The days a topic's number moved from, where one question can hold them
+    # and the window.
+    against = _utc(raw.get("against")) if kind == TOPIC_MEASURE else None
+    if against is not None and not end - STRETCHES <= against < start:
+        against = None
     start = max(start, end - MAX_WINDOW)
     topic_id = raw.get("topic_id")
+    moved = raw.get("moved")
     return {
         "key": str(raw.get("key")),
         "metric": {"type": kind, "id": metric_id},
@@ -816,6 +848,9 @@ def _query(raw: object) -> dict | None:
         "start": start,
         "end": end,
         "new_topic": bool(raw.get("new_topic")),
+        # Which way the caller says the number moved, when it does.
+        "moved": moved if moved in DIRECTIONS else None,
+        "against": against,
         # Answered from the saved explanations alone: a number that held
         # can still have one (normal ups and downs), but no move to time.
         "saved_only": raw.get("saved_only") is True,
@@ -830,6 +865,8 @@ def _cache_key(project, query: dict) -> str:
         "start": _iso(_hour_floor(query["start"])),
         "end": _iso(_hour_floor(query["end"])),
         "new_topic": query["new_topic"],
+        "moved": query["moved"],
+        "against": _iso(_hour_floor(query["against"])) if query["against"] else None,
     }
     # A saved-only miss is not the timed answer of the same number.
     if query.get("saved_only"):

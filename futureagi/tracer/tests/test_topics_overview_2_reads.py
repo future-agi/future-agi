@@ -968,7 +968,7 @@ def test_each_page_looks_for_a_rare_vote_once(world, looked, page, monkeypatch):
     """Its why links too, which draw the rate over days of their own."""
     linked: list = []
 
-    def why_refs(project, lens, rows, window, measure_id):
+    def why_refs(project, lens, rows, window, measure_id, compare):
         ids = [str(world["refunds"].id)]
         days = (at(days=21), NOW)
         linked.append(

@@ -599,6 +599,27 @@ describe("live topic page header", () => {
     expect(screen.queryByRole("link", { name: "Why it rose" })).toBeNull();
   });
 
+  // A saved run that found nothing moving explains nothing: the way to it
+  // asks what its page asks, and the topic's own cause keeps its place.
+  it("promises no why for an explanation that found no move", () => {
+    const why = {
+      explanation_id: "e1",
+      clickable: true,
+      cause: "Normal ups and downs",
+      confidence: null,
+      direction: null,
+    };
+    const root_cause = { text: "The agent asks for the order twice." };
+    h.detail.mockReturnValue({ data: detail({ topic: { why, root_cause } }) });
+    mount();
+    const link = screen.getByRole("link", { name: "Did it change?" });
+    expect(link.getAttribute("title")).toBe("Normal ups and downs");
+    expect(screen.queryByRole("link", { name: /^Why it/ })).toBeNull();
+    const cause = screen.getByRole("region", { name: "Why it happens" });
+    expect(cause).toHaveTextContent("The agent asks for the order twice.");
+    expect(cause).not.toHaveTextContent("Normal ups and downs");
+  });
+
   it("links no saved explanation while explanations are off", () => {
     h.whyOn = false;
     mount();

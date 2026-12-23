@@ -3333,7 +3333,12 @@ def _attach_why(ctx, result: dict) -> None:
     if analytics is None or not hasattr(analytics, "why_refs"):
         return
     refs = analytics.why_refs(
-        ctx.project, ctx.lens, [row], ctx.window, _parsed_measure(ctx.measure_id)
+        ctx.project,
+        ctx.lens,
+        [row],
+        ctx.window,
+        _parsed_measure(ctx.measure_id),
+        ctx.compare,
     )
     ref = refs.get(str(row.get("id")))
     row["why"] = ref
