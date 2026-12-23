@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { LoadingButton } from "@mui/lab";
@@ -79,7 +79,20 @@ function resolveAgentVersionLabel(defaultVersion, env) {
   return null;
 }
 
+// A submission left over from a request that got no answer, whole enough to send again.
+function readPendingSubmission(envId) {
+  const stored = getPendingRunGroupSubmission(envId);
+  const whole =
+    stored?.payload &&
+    stored.idempotencyKey &&
+    Array.isArray(stored.selectedEnvironments) &&
+    stored.selectedEnvironments.length > 0;
+  return whole ? stored : null;
+}
+
 /**
+ * Mounted each time it opens, and once per environment, so it starts from what is stored for that one.
+ *
  * @param {{
  *   open: boolean;
  *   onClose: () => void;
@@ -90,7 +103,11 @@ function resolveAgentVersionLabel(defaultVersion, env) {
  *   onGroupStarted?: (outcome: any, firstRunUrl: string) => void;
  * }} props
  */
-export default function RunInMoreEnvironmentsDialog({
+export default function RunInMoreEnvironmentsDialog(props) {
+  return <EnvironmentsPicker key={props.env?.id} {...props} />;
+}
+
+function EnvironmentsPicker({
   open,
   onClose,
   anchorEl = null,
@@ -100,12 +117,15 @@ export default function RunInMoreEnvironmentsDialog({
   onGroupStarted,
 }) {
   const navigate = useNavigate();
-  const [selectedEnvironments, setSelectedEnvironments] = useState([]);
+  const [pendingSubmission, setPendingSubmission] = useState(() =>
+    readPendingSubmission(env?.id),
+  );
+  const [selectedEnvironments, setSelectedEnvironments] = useState(
+    () => pendingSubmission?.selectedEnvironments ?? [],
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
-  const [submitError, setSubmitError] = useState(null);
   const [submissionOutcome, setSubmissionOutcome] = useState(null);
-  const [pendingSubmission, setPendingSubmission] = useState(null);
 
   const debouncedSearch = useDebounce(searchQuery.trim(), SEARCH_DEBOUNCE_MS);
   const createMutation = useCreateRunGroup();
@@ -162,35 +182,6 @@ export default function RunInMoreEnvironmentsDialog({
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },
   });
-
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch, env?.id]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    setSearchQuery("");
-    setPage(1);
-    setSubmitError(null);
-    setSubmissionOutcome(null);
-
-    const storedPending = getPendingRunGroupSubmission(env?.id);
-    if (
-      storedPending &&
-      storedPending.payload &&
-      storedPending.idempotencyKey &&
-      Array.isArray(storedPending.selectedEnvironments) &&
-      storedPending.selectedEnvironments.length > 0
-    ) {
-      setPendingSubmission(storedPending);
-      setSelectedEnvironments(storedPending.selectedEnvironments);
-    } else {
-      setPendingSubmission(null);
-      setSelectedEnvironments([]);
-    }
-  }, [open, env?.id]);
 
   const candidateRows = useMemo(() => {
     if (!currentAgentId) {
@@ -281,7 +272,7 @@ export default function RunInMoreEnvironmentsDialog({
     if (isSubmitting || hasPendingSubmission) {
       return;
     }
-    setSubmitError(null);
+    createMutation.reset();
     setSubmissionOutcome(null);
     setSelectedEnvironments((previous) => {
       if (previous.some((item) => item.id === candidate.id)) {
@@ -300,7 +291,7 @@ export default function RunInMoreEnvironmentsDialog({
     }
     clearPendingRunGroupSubmission(env?.id);
     setPendingSubmission(null);
-    setSubmitError(null);
+    createMutation.reset();
     setSubmissionOutcome(null);
   };
 
@@ -335,59 +326,60 @@ export default function RunInMoreEnvironmentsDialog({
       setPendingSubmission(submissionToSend);
     }
 
-    setSubmitError(null);
     setSubmissionOutcome(null);
 
+    let response;
     try {
-      const response = await createMutation.mutateAsync({
+      response = await createMutation.mutateAsync({
         payload: submissionToSend.payload,
         idempotencyKey: submissionToSend.idempotencyKey,
       });
+    } catch {
+      // Shown from createMutation.error; the pending submission is kept, to send again.
+      return;
+    }
 
-      clearPendingRunGroupSubmission(env.id);
-      setPendingSubmission(null);
+    clearPendingRunGroupSubmission(env.id);
+    setPendingSubmission(null);
 
-      const outcome = summarizeRunGroupCreateResponse(
-        response,
-        environmentNamesById,
-      );
+    const outcome = summarizeRunGroupCreateResponse(
+      response,
+      environmentNamesById,
+    );
 
-      if (outcome.startedRuns.length === 0) {
-        setSubmissionOutcome({ ...outcome, firstRunUrl: null });
-        return;
-      }
+    if (outcome.startedRuns.length === 0) {
+      setSubmissionOutcome({ ...outcome, firstRunUrl: null });
+      return;
+    }
 
-      const firstStarted = outcome.startedRuns[0];
-      const firstRunUrl = paths.dashboard.simulate.environments.execution(
-        firstStarted.environmentId,
-        firstStarted.runTestId,
-        firstStarted.testExecutionId,
-      );
+    const firstStarted = outcome.startedRuns[0];
+    const firstRunUrl = paths.dashboard.simulate.environments.execution(
+      firstStarted.environmentId,
+      firstStarted.runTestId,
+      firstStarted.testExecutionId,
+    );
 
-      if (outcome.failedRuns.length > 0) {
-        setSubmissionOutcome({ ...outcome, firstRunUrl });
-        onGroupStarted?.(outcome, firstRunUrl);
-        navigate(firstRunUrl, {
-          state: {
-            groupId: outcome.groupId,
-            memberCount: outcome.totalCount,
-            partialFailures: outcome.failedRuns,
-          },
-        });
-        return;
-      }
-
+    if (outcome.failedRuns.length > 0) {
+      setSubmissionOutcome({ ...outcome, firstRunUrl });
       onGroupStarted?.(outcome, firstRunUrl);
-      onClose?.();
       navigate(firstRunUrl, {
         state: {
           groupId: outcome.groupId,
           memberCount: outcome.totalCount,
+          partialFailures: outcome.failedRuns,
         },
       });
-    } catch (error) {
-      setSubmitError(extractErrorMessage(error));
+      return;
     }
+
+    onGroupStarted?.(outcome, firstRunUrl);
+    onClose?.();
+    navigate(firstRunUrl, {
+      state: {
+        groupId: outcome.groupId,
+        memberCount: outcome.totalCount,
+      },
+    });
   };
 
   const hasPreviousPage = page > 1;
@@ -547,7 +539,10 @@ export default function RunInMoreEnvironmentsDialog({
             size="small"
             fullWidth
             value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
+            onChange={(event) => {
+              setSearchQuery(event.target.value);
+              setPage(1);
+            }}
             placeholder={RUN_GROUP_COPY.picker.searchPlaceholder}
             InputProps={{
               startAdornment: (
@@ -795,9 +790,9 @@ export default function RunInMoreEnvironmentsDialog({
           </Alert>
         )}
 
-        {submitError && (
+        {createMutation.isError && (
           <Alert severity="error" data-testid="run-group-submit-error">
-            {submitError}
+            {extractErrorMessage(createMutation.error)}
           </Alert>
         )}
 
@@ -893,7 +888,7 @@ export default function RunInMoreEnvironmentsDialog({
   );
 }
 
-RunInMoreEnvironmentsDialog.propTypes = {
+const PROP_TYPES = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   anchorEl: PropTypes.any,
@@ -916,3 +911,6 @@ RunInMoreEnvironmentsDialog.propTypes = {
   agentVersionId: PropTypes.string,
   onGroupStarted: PropTypes.func,
 };
+
+RunInMoreEnvironmentsDialog.propTypes = PROP_TYPES;
+EnvironmentsPicker.propTypes = PROP_TYPES;

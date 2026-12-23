@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import {
   Alert,
   Box,
@@ -26,9 +27,9 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { fToNow } from "src/utils/format-time";
 import {
   ROWS_PAGE,
-  matchingRowIds,
   useDatasetRows,
   useEvidenceDatasets,
+  useMatchingRowIds,
 } from "src/api/simulate-environments/evidenceDatasets";
 import type {
   DatasetColumn,
@@ -38,6 +39,7 @@ import type {
 import { useImportedDatasetRows } from "src/api/simulate-environments/evidenceSources";
 import type { ImportedSourcesResponse } from "src/api/simulate-environments/evidenceSources";
 import { focusRing } from "../buildDrawer/drawerStyles";
+import DebouncedSearchField from "./DebouncedSearchField";
 import DraftSettings from "./DraftSettings";
 import PanelFooter from "./PanelFooter";
 import PanelHeader from "./PanelHeader";
@@ -409,7 +411,7 @@ function RowsPicker({
   datasetId: string | null;
   dataset: ShownDataset | null;
   picks: Picks;
-  onPicks: (picks: Picks) => void;
+  onPicks: Dispatch<SetStateAction<Picks>>;
   held: Held;
   heldRead: HeldRead;
   roles: Record<string, ColumnRole> | null;
@@ -417,19 +419,16 @@ function RowsPicker({
   onNext: (sent: Picks) => void;
   footer: HTMLElement | null;
 }) {
-  const [search, setSearch] = useState("");
-  const rowSearch = useDebounce(search, SEARCH_DEBOUNCE_MS) as string;
+  const [rowSearch, setRowSearch] = useState("");
   const [tableBox, setTableBox] = useState<HTMLDivElement | null>(null);
   const moreRight = useMoreToTheRight(tableBox);
   const [pages, setPages] = useState(1);
-  const [selecting, setSelecting] = useState(false);
-  const [selectError, setSelectError] = useState(false);
+  const matching = useMatchingRowIds();
   // A search's Select all left matches unread: the picks stay over the cap,
   // however many of them read as held later. Clear, or Select all of every
   // row, replaces those picks.
   const [readCapped, setReadCapped] = useState(false);
   const badgeIds = useId();
-  useEffect(() => setPages(1), [rowSearch]);
   const read = useDatasetRows(datasetId, rowSearch, pages);
   const columns = useMemo(
     () =>
@@ -477,34 +476,49 @@ function RowsPicker({
     onPicks({ all: picks.all, ids });
   };
 
+  const searchRows = (text: string) => {
+    if (text === rowSearch) return;
+    if (matching.isError) matching.reset();
+    setRowSearch(text);
+    setPages(1);
+  };
+
   const clearPicks = () => {
+    matching.reset();
     setReadCapped(false);
     onPicks({ all: false, ids: new Set() });
   };
 
-  const selectAll = async () => {
+  const selectAll = () => {
     if (!rowSearch) {
+      matching.reset();
       setReadCapped(false);
       onPicks({ all: true, ids: new Set() });
       return;
     }
-    setSelecting(true);
-    setSelectError(false);
-    try {
-      // Held rows are dropped from the picks, so read past the cap by as many:
-      // more matches than one import takes still read as over it. One more
-      // tells whether any match was left unread.
-      const limit = MAX_IMPORT_CASES + 1 + Object.keys(held).length;
-      const matching = await matchingRowIds(datasetId, rowSearch, limit + 1);
-      const ids = new Set(picks.ids);
-      matching.forEach((id) => (picks.all ? ids.delete(id) : ids.add(id)));
-      onPicks({ all: picks.all, ids });
-      if (matching.length > limit) setReadCapped(true);
-    } catch {
-      setSelectError(true);
-    } finally {
-      setSelecting(false);
-    }
+    // Held rows are dropped from the picks, so read past the cap by as many:
+    // more matches than one import takes still read as over it. One more
+    // tells whether any match was left unread.
+    const limit = MAX_IMPORT_CASES + 1 + Object.keys(held).length;
+    const before = picks.ids;
+    matching.mutate(
+      { datasetId, search: rowSearch, cap: limit + 1 },
+      {
+        onSuccess: (matches) => {
+          onPicks((current) => {
+            const ids = new Set(current.ids);
+            matches.forEach((id) => {
+              // Ticked or cleared by hand during the read: that choice stands.
+              if (before.has(id) !== current.ids.has(id)) return;
+              if (current.all) ids.delete(id);
+              else ids.add(id);
+            });
+            return { all: current.all, ids };
+          });
+          if (matches.length > limit) setReadCapped(true);
+        },
+      },
+    );
   };
 
   const shown = rowSearch ? read.total : total;
@@ -583,13 +597,11 @@ function RowsPicker({
         spacing={1.5}
         sx={{ px: 1.5, py: 1 }}
       >
-        <FormSearchField
-          placeholder={DATASET_COPY.searchRows}
-          searchQuery={search}
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
-            setSearch(event.target.value)
-          }
-          inputProps={{ "aria-label": DATASET_COPY.searchRows }}
+        {/* The skeleton replaces this field while a new search loads. */}
+        <DebouncedSearchField
+          label={DATASET_COPY.searchRows}
+          initialText={rowSearch}
+          onSearch={searchRows}
           sx={{ flex: 1, maxWidth: 280 }}
         />
         <Typography sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}>
@@ -610,7 +622,7 @@ function RowsPicker({
         <LoadingButton
           size="small"
           variant="outlined"
-          loading={selecting}
+          loading={matching.isPending}
           disabled={
             !shown ||
             allShownPicked ||
@@ -656,10 +668,10 @@ function RowsPicker({
           <Alert severity="warning">{DATASET_COPY.heldTruncated}</Alert>
         </Box>
       ) : null}
-      {noRequest || overCap || tooManyLeftOut || selectError ? (
+      {noRequest || overCap || tooManyLeftOut || matching.isError ? (
         <Box sx={{ px: 1.5, pb: 1 }}>
-          <Alert severity={selectError ? "error" : "warning"}>
-            {selectError
+          <Alert severity={matching.isError ? "error" : "warning"}>
+            {matching.isError
               ? DATASET_COPY.rowsError
               : noRequest
                 ? DATASET_COPY.needsRequest

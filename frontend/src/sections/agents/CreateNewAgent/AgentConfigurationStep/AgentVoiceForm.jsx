@@ -23,7 +23,6 @@ import {
   isLiveKitProvider,
   supportsConcurrency,
   concurrencyFieldProps,
-  validateLiveKitCredentials,
 } from "../../constants";
 import { ShowComponent } from "src/components/show";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
@@ -42,11 +41,13 @@ import { spin } from "../../../../animations/animations";
 import { pinCodeOptions } from "src/components/agent-definitions/helper";
 import { useAuthContext } from "src/auth/hooks";
 import { useCapabilities } from "src/hooks/useCapabilities";
+import { useLivekitCheck } from "src/api/agents/livekitCheck";
+
+const AUTO_VALIDATE_DELAY_MS = 1500;
 
 export default function AgentVoiceForm() {
   const { orgLimit } = useAuthContext();
-  const { control, setValue: setFormValue } = useFormContext();
-  const { getValues, setValue, clearErrors, trigger, setError } =
+  const { control, getValues, setValue, clearErrors, trigger, setError } =
     useFormContext();
 
   const [showSuccess, setShowSuccess] = useState(false);
@@ -104,83 +105,39 @@ export default function AgentVoiceForm() {
   const livekitApiSecret = useWatch({ control, name: "livekitApiSecret" });
   const livekitAgentName = useWatch({ control, name: "livekitAgentName" });
 
-  const [livekitValidation, setLivekitValidation] = useState("idle");
-  const [livekitValidationError, setLivekitValidationError] = useState("");
-
-  // Reset validation when credentials change + auto-validate with debounce
-  const autoValidateTimer = useRef(null);
-  const prevCredsRef = useRef("");
-  const abortControllerRef = useRef(null);
-
-  const runValidation = useCallback(async () => {
-    if (abortControllerRef.current) abortControllerRef.current.abort();
-    abortControllerRef.current = new AbortController();
-
-    setLivekitValidation("validating");
-    setLivekitValidationError("");
-    const result = await validateLiveKitCredentials({
-      livekitUrl,
-      livekitApiKey,
-      livekitApiSecret,
-      livekitAgentName,
-    });
-    // Ignore result if aborted
-    if (abortControllerRef.current?.signal.aborted) return;
-
-    if (result.valid) {
-      setLivekitValidation("valid");
-      setFormValue("_livekitCredentialsValid", true);
-    } else {
-      setLivekitValidation("invalid");
-      setLivekitValidationError(result.error);
-      setFormValue("_livekitCredentialsValid", false);
-    }
-  }, [
+  // Note: we deliberately do NOT rewrite wss:// -> https:// in the form
+  // state. The backend normalizes the scheme in three places (validate
+  // endpoint, livekit config, bridge connector), so storing the user's
+  // typed value as-is is safe. Mutating the input mid-typing causes
+  // cursor jumps and looks like the field is broken.
+  const {
+    status: livekitValidation,
+    error: livekitValidationError,
+    run: runValidation,
+  } = useLivekitCheck({
     livekitUrl,
     livekitApiKey,
     livekitApiSecret,
     livekitAgentName,
-    setFormValue,
-  ]);
+  });
 
+  const canAutoValidate =
+    isLiveKitProvider(selectedProvider) &&
+    Boolean(
+      livekitUrl && livekitApiKey && livekitApiSecret && livekitAgentName,
+    );
+
+  // `runValidation` changes with the credentials, so each edit restarts the wait.
   useEffect(() => {
-    if (!isLiveKitProvider(selectedProvider)) return;
+    if (!canAutoValidate || livekitValidation !== "idle") return undefined;
+    const timer = setTimeout(runValidation, AUTO_VALIDATE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [canAutoValidate, livekitValidation, runValidation]);
 
-    // Note: we deliberately do NOT rewrite wss:// -> https:// in the form
-    // state. The backend normalizes the scheme in three places (validate
-    // endpoint, livekit config, bridge connector), so storing the user's
-    // typed value as-is is safe. Mutating the input mid-typing causes
-    // cursor jumps and looks like the field is broken. [TH-4131]
-
-    const credsKey = `${livekitUrl}|${livekitApiKey}|${livekitApiSecret}|${livekitAgentName}`;
-    if (credsKey === prevCredsRef.current) return;
-    prevCredsRef.current = credsKey;
-
-    setLivekitValidation("idle");
-    setLivekitValidationError("");
-    setFormValue("_livekitCredentialsValid", false);
-
-    if (autoValidateTimer.current) clearTimeout(autoValidateTimer.current);
-    if (abortControllerRef.current) abortControllerRef.current.abort();
-
-    const allFilled =
-      livekitUrl && livekitApiKey && livekitApiSecret && livekitAgentName;
-    if (allFilled) {
-      autoValidateTimer.current = setTimeout(runValidation, 1500);
-    }
-
-    return () => {
-      if (autoValidateTimer.current) clearTimeout(autoValidateTimer.current);
-      if (abortControllerRef.current) abortControllerRef.current.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    livekitUrl,
-    livekitApiKey,
-    livekitApiSecret,
-    livekitAgentName,
-    selectedProvider,
-  ]);
+  // The wizard's Next button reads this from the form.
+  useEffect(() => {
+    setValue("_livekitCredentialsValid", livekitValidation === "valid");
+  }, [livekitValidation, setValue]);
 
   const { mutate, isPending, status } = useMutation({
     /**
@@ -780,7 +737,7 @@ export default function AgentVoiceForm() {
                 size="small"
                 onChange={(_, value) => {
                   if (!value) return;
-                  setFormValue("voiceTransport", value);
+                  setValue("voiceTransport", value);
                   if (value === VOICE_TRANSPORT.WEBRTC) {
                     clearErrors(["countryCode", "contactNumber"]);
                   }

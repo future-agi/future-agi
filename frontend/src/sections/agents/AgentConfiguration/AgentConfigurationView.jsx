@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { Alert, Box, Button, Divider, Link, Typography } from "@mui/material";
 import EditAgentDetails from "./EditAgentDetails";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
@@ -35,15 +35,13 @@ const AgentConfigurationView = () => {
   );
 
   const { errors, isSubmitting, isDirty } = formState;
-  const [error, setError] = useState("");
 
-  const { onSubmit } = useAgentSubmit({
+  const { onSubmit, error, clearError } = useAgentSubmit({
     agentDefinitionId,
     agentKind,
     reset,
     queryClient,
     enqueueSnackbar,
-    setError,
     setFieldError,
     setValue,
     onClose: null,
@@ -118,7 +116,14 @@ const AgentConfigurationView = () => {
             {/* Right side buttons */}
             {isDirty && (
               <Box display="flex" gap={1}>
-                <Button variant="outlined" size="small" onClick={() => reset()}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => {
+                    reset();
+                    clearError();
+                  }}
+                >
                   Cancel
                 </Button>
                 <LoadingButton

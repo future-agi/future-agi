@@ -1,6 +1,5 @@
 import PropTypes from "prop-types";
 import { Suspense, lazy, useEffect, useId, useRef, useState } from "react";
-import { enqueueSnackbar } from "notistack";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { alpha } from "@mui/material/styles";
@@ -40,10 +39,8 @@ import {
   countsWholeRun,
   runSummaryKey,
 } from "src/api/simulate-environments/runCalls";
-import {
-  exportRunResults,
-  useRunReliability,
-} from "src/api/simulate-environments/runAnalytics";
+import { useExportRunResults } from "src/api/simulate-environments/exportRun";
+import { useRunReliability } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
   compareRunsKeyPrefix,
@@ -313,7 +310,7 @@ export default function RunDetail({
   const [briefOpen, setBriefOpen] = useState(false);
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
-  const [exporting, setExporting] = useState(false);
+  const exportRun = useExportRunResults(executionId);
   const [exportMenuAnchor, setExportMenuAnchor] = useState(null);
   const liveRun = useLiveRun(executionId, {
     enabled: liveViewAllowed && Boolean(executionId),
@@ -488,10 +485,6 @@ export default function RunDetail({
     navigate(
       `${paths.dashboard.simulate.test}/${testId}/${executionId}/${row.id}`,
     );
-
-  useEffect(() => {
-    setCostDrawerOpen(false);
-  }, [executionId]);
 
   const status = identity?.runState;
   // A fix's check run is not one of the user's runs: it has no run number, and
@@ -711,20 +704,10 @@ export default function RunDetail({
         paths.dashboard.simulate.environments.workspaceTab(env.id, "runs"),
     );
 
-  const exportResults = async (format = "csv") => {
+  const exportResults = (format) => {
     setExportMenuAnchor(null);
-    setExporting(true);
-    try {
-      // What the table shows: its search and filters.
-      await exportRunResults(executionId, tableQuery, { format });
-      enqueueSnackbar("Run export downloaded", { variant: "success" });
-    } catch (error) {
-      enqueueSnackbar(await exportErrorMessage(error), {
-        variant: "error",
-      });
-    } finally {
-      setExporting(false);
-    }
+    // What the table shows: its search and filters.
+    exportRun.mutate({ query: tableQuery, format });
   };
 
   if (showLiveView) {
@@ -790,7 +773,7 @@ export default function RunDetail({
         aria-haspopup="menu"
         aria-expanded={exportMenuAnchor ? "true" : undefined}
         onClick={(event) => setExportMenuAnchor(event.currentTarget)}
-        disabled={!access.canEdit || live || exporting}
+        disabled={!access.canEdit || live || exportRun.isPending}
         startIcon={
           <Iconify icon="solar:download-minimalistic-linear" width={14} />
         }
@@ -798,7 +781,7 @@ export default function RunDetail({
           <Iconify icon="solar:alt-arrow-down-linear" width={13} />
         }
       >
-        {exporting ? "Exporting…" : "Export"}
+        {exportRun.isPending ? "Exporting…" : "Export"}
       </Button>
     </ViewerLock>
     <Menu
@@ -2009,46 +1992,6 @@ RunDetail.propTypes = {
   creditBanner: PropTypes.node,
   liveSlots: PropTypes.object,
 };
-
-async function exportErrorMessage(error) {
-  const fallback = "Run export could not be generated";
-  const data = error?.response?.data;
-  try {
-    if (typeof Blob !== "undefined" && data instanceof Blob) {
-      const raw =
-        typeof data.text === "function"
-          ? await data.text()
-          : await new Promise((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result ?? ""));
-              reader.onerror = () => reject(reader.error);
-              reader.readAsText(data);
-            });
-      const parsed = JSON.parse(raw);
-      const msg = parsed?.detail || parsed?.message || parsed?.error;
-      if (typeof msg === "string" && msg.trim()) return msg.trim();
-    } else if (data && typeof data === "object") {
-      const msg = data.detail || data.message || data.error;
-      if (typeof msg === "string" && msg.trim()) return msg.trim();
-    }
-  } catch {
-    return fallback;
-  }
-  if (error && typeof error === "object") {
-    const explicit = error.detail || error.error;
-    if (typeof explicit === "string" && explicit.trim()) {
-      return explicit.trim();
-    }
-    if (
-      !(error instanceof Error) &&
-      typeof error.message === "string" &&
-      error.message.trim()
-    ) {
-      return error.message.trim();
-    }
-  }
-  return fallback;
-}
 
 function stopNoticeOf(identity, live) {
   const stop = identity?.stop;

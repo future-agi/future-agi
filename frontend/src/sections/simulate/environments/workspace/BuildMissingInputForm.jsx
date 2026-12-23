@@ -1,21 +1,8 @@
 import PropTypes from "prop-types";
-import { useMemo, useRef, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  FormControl,
-  FormControlLabel,
-  FormHelperText,
-  IconButton,
-  InputAdornment,
-  Radio,
-  RadioGroup,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { useMemo } from "react";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
+import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import { useUploadSecretFile } from "src/api/simulate-environments/environments";
 import {
@@ -24,6 +11,11 @@ import {
 } from "src/api/simulate-environments/retryBuild";
 import ViewerLock from "../components/ViewerLock";
 import { refusalText } from "./evals/refusalText";
+import {
+  MissingChoiceInput,
+  MissingFileInput,
+  MissingTextInput,
+} from "./MissingInputFields";
 import { BUILD_STOPPED_COPY as C, WORKSPACE_COPY } from "./workspace.constants";
 
 function formatFieldError(value) {
@@ -47,88 +39,30 @@ function extractValidationErrors(error) {
   return { fieldErrors, probes };
 }
 
-function FileInputField({
-  field,
-  uploaded,
-  errorText,
-  disabled,
-  uploading,
-  onSelectFile,
-}) {
-  const inputRef = useRef(null);
-  const accept = Array.isArray(field.validation?.accept)
-    ? field.validation.accept.join(",")
-    : ".json";
-
-  return (
-    <Box>
-      <Typography
-        sx={{ typography: "s2", fontWeight: 500, color: "text.primary" }}
-      >
-        {field.label}
-        {field.required ? " *" : ""}
-      </Typography>
-      {field.description && (
-        <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}>
-          {field.description}
-        </Typography>
-      )}
-      <Stack direction="row" alignItems="center" spacing={1.25} sx={{ mt: 1 }}>
-        <input
-          ref={inputRef}
-          type="file"
-          accept={accept}
-          hidden
-          data-testid={`missing-input-file-${field.key}`}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) onSelectFile(field, file);
-            event.target.value = "";
-          }}
-        />
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={disabled || uploading}
-          onClick={() => inputRef.current?.click()}
-          startIcon={<Iconify icon="solar:upload-linear" width={13} />}
-          sx={{ color: "text.primary", borderColor: "divider" }}
-        >
-          {uploaded ? C.missingInput.replaceFile : C.missingInput.uploadFile}
-        </Button>
-        {uploaded && (
-          <Stack direction="row" alignItems="center" spacing={0.5}>
-            <Iconify
-              icon="solar:check-circle-linear"
-              width={13}
-              sx={{ color: "status.success.fg" }}
-            />
-            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              {C.missingInput.uploadedFile(uploaded.name)}
-            </Typography>
-          </Stack>
-        )}
-      </Stack>
-      {errorText && (
-        <FormHelperText error sx={{ mx: 0, mt: 0.5 }}>
-          {errorText}
-        </FormHelperText>
-      )}
-    </Box>
-  );
+// What a refused resume says: about fields on screen, about ones that aren't,
+// and in the banner above them.
+function readRefusal(error, fields) {
+  const { fieldErrors, probes } = extractValidationErrors(error);
+  const shown = new Set(fields.map((item) => item.key));
+  const messages = Object.entries(fieldErrors)
+    .map(([key, value]) => ({ key, message: formatFieldError(value).trim() }))
+    .filter(({ message }) => message);
+  const matched = messages.filter(({ key }) => shown.has(key));
+  const unmatched = messages.filter(({ key }) => !shown.has(key));
+  const failedProbe = probes.find((item) => item && item.ok === false);
+  const serverSummary = failedProbe?.message || refusalText(error, "");
+  const fallbackBanner =
+    matched.length > 0
+      ? C.missingInput.validationFailed
+      : C.missingInput.requestFailed;
+  return {
+    matched,
+    unmatched,
+    banner: serverSummary || (unmatched.length > 0 ? "" : fallbackBanner),
+  };
 }
 
-FileInputField.propTypes = {
-  field: PropTypes.object.isRequired,
-  uploaded: PropTypes.shape({
-    name: PropTypes.string,
-    secret_ref: PropTypes.object,
-  }),
-  errorText: PropTypes.string,
-  disabled: PropTypes.bool,
-  uploading: PropTypes.bool,
-  onSelectFile: PropTypes.func.isRequired,
-};
+const inputName = (field) => `inputs.${field.key}`;
 
 export default function BuildMissingInputForm({
   envId,
@@ -141,13 +75,22 @@ export default function BuildMissingInputForm({
     [inputRequest],
   );
   const effectiveStage = resumeFrom || inputRequest?.resume_stage || "start";
-  const [values, setValues] = useState({});
-  const [revealed, setRevealed] = useState({});
-  const [uploadedFiles, setUploadedFiles] = useState({});
-  const [fieldErrors, setFieldErrors] = useState({});
-  const [unmatchedFieldErrors, setUnmatchedFieldErrors] = useState([]);
-  const [bannerError, setBannerError] = useState("");
-  const [uploadingKey, setUploadingKey] = useState(null);
+  const {
+    control,
+    handleSubmit,
+    getValues,
+    setValue,
+    getFieldState,
+    setError,
+    clearErrors,
+    formState: { errors },
+  } = useForm({
+    // An error stays only until its field is edited; submitting checks again.
+    reValidateMode: "onSubmit",
+    shouldFocusError: false,
+  });
+  const bannerError = errors.root?.message || "";
+  const unmatchedFieldErrors = errors.root?.unmatched || [];
 
   const resume = useResumeBuild(envId);
   const retry = useRetryBuild(envId);
@@ -157,21 +100,12 @@ export default function BuildMissingInputForm({
     (item) => item.kind === "secret" || item.kind === "file" || item.sensitive,
   );
 
-  const handleChange = (key, nextValue) => {
-    setValues((prev) => ({ ...prev, [key]: nextValue }));
-    if (fieldErrors[key]) {
-      setFieldErrors((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-    }
-    if (bannerError) setBannerError("");
-    if (unmatchedFieldErrors.length > 0) setUnmatchedFieldErrors([]);
+  const handleEdited = (name) => {
+    if (getFieldState(name).error) clearErrors(name);
+    if (errors.root) clearErrors("root");
   };
 
   const handleFileSelect = (field, file) => {
-    setUploadingKey(field.key);
     const environmentName =
       field.key === "GOOGLE_APPLICATION_CREDENTIALS_JSON"
         ? "GOOGLE_APPLICATION_CREDENTIALS"
@@ -180,68 +114,38 @@ export default function BuildMissingInputForm({
       { file, environmentName },
       {
         onSuccess: (result) => {
-          setUploadedFiles((prev) => ({ ...prev, [field.key]: result }));
-          setFieldErrors((prev) => {
-            const next = { ...prev };
-            delete next[field.key];
-            return next;
-          });
-          setUploadingKey(null);
+          setValue(inputName(field), result);
+          clearErrors(inputName(field));
         },
-        onError: (error) => {
-          setFieldErrors((prev) => ({
-            ...prev,
-            [field.key]: refusalText(error, C.missingInput.uploadFailed),
-          }));
-          setUploadingKey(null);
-        },
+        onError: (error) =>
+          setError(inputName(field), {
+            message: refusalText(error, C.missingInput.uploadFailed),
+          }),
       },
     );
   };
 
-  const handleSubmit = (event) => {
-    event.preventDefault();
+  const sendInputs = () => {
     const secretValues = {};
     const envValues = {};
     const secretFiles = {};
     const agentConfig = {};
     const answers = {};
-    const clientErrors = {};
 
     fields.forEach((field) => {
+      const given = getValues(inputName(field));
       if (field.kind === "file") {
-        const staged = uploadedFiles[field.key];
-        if (staged?.secret_ref) {
-          secretFiles[field.key] = staged.secret_ref;
-        } else if (field.required) {
-          clientErrors[field.key] = `${field.label} is required.`;
-        }
+        if (given?.secret_ref) secretFiles[field.key] = given.secret_ref;
         return;
       }
-      const raw = String(values[field.key] ?? "").trim();
-      if (!raw) {
-        if (field.required) {
-          clientErrors[field.key] = `${field.label} is required.`;
-        }
-        return;
-      }
+      const raw = String(given ?? "").trim();
+      if (!raw) return;
       if (field.kind === "secret" || field.sensitive)
         secretValues[field.key] = raw;
       else if (field.kind === "env_var") envValues[field.key] = raw;
       else if (field.kind === "agent_config") agentConfig[field.key] = raw;
       else answers[field.key] = raw;
     });
-
-    if (Object.keys(clientErrors).length > 0) {
-      setFieldErrors(clientErrors);
-      setUnmatchedFieldErrors([]);
-      setBannerError(C.missingInput.validationFailed);
-      return;
-    }
-
-    setFieldErrors({});
-    setUnmatchedFieldErrors([]);
-    setBannerError("");
 
     resume.mutate(
       {
@@ -262,35 +166,18 @@ export default function BuildMissingInputForm({
           );
         },
         onError: (error) => {
-          const { fieldErrors: serverFieldErrors, probes } =
-            extractValidationErrors(error);
-          const renderedKeys = new Set(fields.map((item) => item.key));
-          const matchedFieldErrors = {};
-          const unmatched = [];
-          Object.entries(serverFieldErrors).forEach(([key, rawValue]) => {
-            const text = formatFieldError(rawValue).trim();
-            if (!text) return;
-            if (renderedKeys.has(key)) {
-              matchedFieldErrors[key] = text;
-            } else {
-              unmatched.push({ key, message: text });
-            }
-          });
-          setFieldErrors(matchedFieldErrors);
-          setUnmatchedFieldErrors(unmatched);
-          const failedProbe = probes.find((item) => item && item.ok === false);
-          const serverSummary = failedProbe?.message || refusalText(error, "");
-          const fallbackBanner =
-            Object.keys(matchedFieldErrors).length > 0
-              ? C.missingInput.validationFailed
-              : C.missingInput.requestFailed;
-          setBannerError(
-            serverSummary || (unmatched.length > 0 ? "" : fallbackBanner),
+          const { matched, unmatched, banner } = readRefusal(error, fields);
+          matched.forEach(({ key, message }) =>
+            setError(inputName({ key }), { message }),
           );
+          setError("root", { message: banner, unmatched });
         },
       },
     );
   };
+  const submit = handleSubmit(sendInputs, () =>
+    setError("root", { message: C.missingInput.validationFailed }),
+  );
 
   const handleStartOver = () => {
     retry.mutate(
@@ -304,12 +191,13 @@ export default function BuildMissingInputForm({
     );
   };
 
-  const busy = resume.isPending || retry.isPending || Boolean(uploadingKey);
+  const busy =
+    resume.isPending || retry.isPending || uploadSecretFile.isPending;
 
   return (
     <Box
       component="form"
-      onSubmit={handleSubmit}
+      onSubmit={submit}
       data-testid="build-missing-input-form"
       sx={{
         borderTop: "1px solid",
@@ -345,155 +233,28 @@ export default function BuildMissingInputForm({
         )}
 
         {fields.map((field) => {
-          const err = fieldErrors[field.key] || "";
+          const shared = {
+            field,
+            name: inputName(field),
+            control,
+            disabled: !canEdit || busy,
+          };
           if (field.kind === "file") {
             return (
-              <FileInputField
+              <MissingFileInput
                 key={field.key}
-                field={field}
-                uploaded={uploadedFiles[field.key]}
-                errorText={err}
-                disabled={!canEdit || busy}
-                uploading={uploadingKey === field.key}
+                {...shared}
                 onSelectFile={handleFileSelect}
               />
             );
           }
-
-          if (
+          const Input =
             field.kind === "choice" &&
             Array.isArray(field.options) &&
             field.options.length > 0
-          ) {
-            return (
-              <FormControl
-                key={field.key}
-                error={Boolean(err)}
-                disabled={!canEdit || busy}
-              >
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    fontWeight: 500,
-                    color: "text.primary",
-                  }}
-                >
-                  {field.label}
-                  {field.required ? " *" : ""}
-                </Typography>
-                {field.description && (
-                  <Typography
-                    sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}
-                  >
-                    {field.description}
-                  </Typography>
-                )}
-                <RadioGroup
-                  value={values[field.key] ?? ""}
-                  onChange={(event) =>
-                    handleChange(field.key, event.target.value)
-                  }
-                  sx={{ mt: 0.75 }}
-                >
-                  {field.options.map((opt) => (
-                    <FormControlLabel
-                      key={opt.value || opt.label}
-                      value={opt.value || opt.label}
-                      control={<Radio size="small" />}
-                      label={
-                        <Box>
-                          <Typography
-                            sx={{ typography: "s2", color: "text.primary" }}
-                          >
-                            {opt.label}
-                          </Typography>
-                          {opt.description && (
-                            <Typography
-                              sx={{ typography: "s3", color: "text.tertiary" }}
-                            >
-                              {opt.description}
-                            </Typography>
-                          )}
-                        </Box>
-                      }
-                    />
-                  ))}
-                </RadioGroup>
-                {err && <FormHelperText sx={{ mx: 0 }}>{err}</FormHelperText>}
-              </FormControl>
-            );
-          }
-
-          const isSecret = field.kind === "secret" || field.sensitive;
-          const isVisible = Boolean(revealed[field.key]);
-          const isMultiline =
-            field.kind === "text" || field.key === "target_system_prompt";
-          const helperParts = [
-            err,
-            !err && field.description,
-            !err && field.source_location
-              ? `Source: ${field.source_location}`
-              : null,
-          ].filter(Boolean);
-
-          return (
-            <TextField
-              key={field.key}
-              size="small"
-              fullWidth
-              required={Boolean(field.required)}
-              disabled={!canEdit || busy}
-              multiline={isMultiline}
-              minRows={isMultiline ? 3 : undefined}
-              type={isSecret && !isVisible ? "password" : "text"}
-              label={field.label}
-              placeholder={
-                field.key === "phone_number"
-                  ? "+14155550100"
-                  : isSecret
-                    ? `Enter ${field.key}`
-                    : field.key
-              }
-              value={values[field.key] ?? ""}
-              onChange={(event) => handleChange(field.key, event.target.value)}
-              error={Boolean(err)}
-              helperText={helperParts.join(" · ") || undefined}
-              inputProps={{
-                "data-testid": `missing-input-field-${field.key}`,
-                autoComplete: isSecret ? "new-password" : "off",
-              }}
-              InputProps={
-                isSecret
-                  ? {
-                      endAdornment: (
-                        <InputAdornment position="end">
-                          <IconButton
-                            size="small"
-                            aria-label={isVisible ? "Hide value" : "Show value"}
-                            onClick={() =>
-                              setRevealed((prev) => ({
-                                ...prev,
-                                [field.key]: !prev[field.key],
-                              }))
-                            }
-                            edge="end"
-                          >
-                            <Iconify
-                              icon={
-                                isVisible
-                                  ? "solar:eye-closed-linear"
-                                  : "solar:eye-linear"
-                              }
-                              width={14}
-                            />
-                          </IconButton>
-                        </InputAdornment>
-                      ),
-                    }
-                  : undefined
-              }
-            />
-          );
+              ? MissingChoiceInput
+              : MissingTextInput;
+          return <Input key={field.key} {...shared} onEdited={handleEdited} />;
         })}
 
         {hasSecretField && (

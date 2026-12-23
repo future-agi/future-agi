@@ -12,7 +12,9 @@ export const useCreateTrainerKey = (envId, options = {}) => {
   return useMutation({
     ...options,
     meta: { errorHandled: true },
-    mutationFn: async ({ scope }) => {
+    mutationFn: async (
+      /** @type {{ scope?: "workspace" | "environment" }} */ { scope },
+    ) => {
       const key = await mintRlTrainerKey({
         keyName: rlTrainerKeyName(envId, scope),
         environmentId: envId,

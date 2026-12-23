@@ -91,7 +91,6 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
   const workspaceId = detail?.settings?.workspace_id ?? null;
   const allowProductionScenarios =
     detail?.settings?.allow_production_scenarios ?? true;
-  const [prodError, setProdError] = useState(null);
   const [nameDraft, setNameDraft] = useState(null);
   const [nameError, setNameError] = useState(null);
   const displayName = nameDraft ?? currentName;
@@ -184,7 +183,10 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                       <TextField
                         size="small"
                         value={displayName}
-                        onChange={(e) => setNameDraft(e.target.value)}
+                        onChange={(e) => {
+                          setNameDraft(e.target.value);
+                          setNameError(null);
+                        }}
                         error={Boolean(nameError)}
                         helperText={
                           nameError || `1–${MAX_ENV_NAME} characters.`
@@ -377,26 +379,21 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                       }}
                       onChange={(_, checked) => {
                         if (!workspaceId) return;
-                        setProdError(null);
-                        updateProdScenarios.mutate(
-                          {
-                            workspaceId,
-                            allowProductionScenarios: checked,
-                          },
-                          {
-                            onError: (err) =>
-                              setProdError(
-                                err?.message ||
-                                  "Couldn't update workspace setting.",
-                              ),
-                          },
-                        );
+                        updateProdScenarios.mutate({
+                          workspaceId,
+                          allowProductionScenarios: checked,
+                        });
                       }}
                     />
                   </span>
                 </Tooltip>
               </Stack>
-              {prodError ? <Alert severity="error">{prodError}</Alert> : null}
+              {updateProdScenarios.error ? (
+                <Alert severity="error">
+                  {updateProdScenarios.error.message ||
+                    "Couldn't update workspace setting."}
+                </Alert>
+              ) : null}
             </Stack>
           </SectionCard>
 

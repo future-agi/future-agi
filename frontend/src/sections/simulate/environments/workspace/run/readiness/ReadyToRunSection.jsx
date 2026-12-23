@@ -170,12 +170,14 @@ export default function ReadyToRunSection({
     onSendingChange?.(sending);
   }, [sending, onSendingChange]);
   useEffect(() => () => onSendingChange?.(false), [onSendingChange]);
-  // Other picks start with nothing open, nothing running and no answer from the last picks' re-check.
+  // Other picks start with nothing open, nothing running and no answer from the last picks' re-check. The reset drops
+  // the retry's onSettled, so what that clears is cleared here.
   const { reset: resetRecheck } = recheck;
   const { reset: resetRetry } = retryAgent;
   useEffect(() => {
     setPressed(null);
     setOpenArea(undefined);
+    setRefreshing(false);
     resetRecheck();
     resetRetry();
   }, [picksKey, resetRecheck, resetRetry]);

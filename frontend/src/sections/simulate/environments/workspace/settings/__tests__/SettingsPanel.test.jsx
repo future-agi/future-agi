@@ -265,10 +265,10 @@ describe("SettingsPanel — Scenarios from production (E9)", () => {
     expect(toggle).toBeChecked();
     expect(toggle).toBeEnabled();
     fireEvent.click(toggle);
-    expect(updateProdMutate).toHaveBeenCalledWith(
-      { workspaceId: "ws-1", allowProductionScenarios: false },
-      expect.any(Object),
-    );
+    expect(updateProdMutate).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      allowProductionScenarios: false,
+    });
   });
 
   it("disables the toggle for non-admin editors", () => {

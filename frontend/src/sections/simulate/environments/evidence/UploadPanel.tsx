@@ -186,6 +186,7 @@ function TranscriptMode({
 
   const pastedName = name.trim() || EVIDENCE_COPY.pastedName;
   const pastedTooLong = !files.length && pasted.length > MAX_TRANSCRIPT_CHARS;
+  // A refused file was never added, so only what is here can stop Continue.
   const problem =
     fileProblem ||
     (pastedTooLong ? EVIDENCE_COPY.transcriptTooLong(pastedName) : "");
@@ -336,7 +337,10 @@ function TranscriptMode({
               size="small"
               fullWidth
               value={pasted}
-              onChange={(event) => setPasted(event.target.value)}
+              onChange={(event) => {
+                setPasted(event.target.value);
+                setFileProblem("");
+              }}
             />
             <Stack direction="row" spacing={1}>
               <TextField
@@ -413,7 +417,7 @@ function TranscriptMode({
           size="small"
           variant="contained"
           color="primary"
-          disabled={!transcripts.length || Boolean(problem)}
+          disabled={!transcripts.length || pastedTooLong}
           onClick={() => setStep("settings")}
         >
           {UPLOAD_COPY.continue(transcripts.length)}

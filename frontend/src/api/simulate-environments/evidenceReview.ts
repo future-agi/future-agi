@@ -592,6 +592,19 @@ export async function fetchObservePage({
   };
 }
 
+// The exact number of rows a filter matches, when the list's total is only a
+// lower bound.
+export function useCountObserveRows() {
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (list: {
+      kind: ObserveKind;
+      projectId: string;
+      filters: unknown[];
+    }) => (await fetchObservePage({ ...list, exact: true })).total,
+  });
+}
+
 export function useObserveRows({
   kind,
   projectId,

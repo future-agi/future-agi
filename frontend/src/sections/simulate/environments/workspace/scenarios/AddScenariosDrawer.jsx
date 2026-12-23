@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
@@ -66,8 +66,21 @@ const SOURCES = [
 // derived from the agent when the environment is built. So these sources add
 // the ones the derivation could not know to write. The Observe and Datasets
 // shortcuts land here through `?add=`, with their picks in router state.
-export default function AddScenariosDrawer({
-  open,
+export default function AddScenariosDrawer({ open, onClose, ...contentProps }) {
+  return (
+    <SideDrawer open={open} onClose={onClose} width={960}>
+      <AddScenariosContent onClose={onClose} {...contentProps} />
+    </SideDrawer>
+  );
+}
+
+AddScenariosDrawer.propTypes = {
+  open: PropTypes.bool,
+  onClose: PropTypes.func.isRequired,
+};
+
+// Mounted each time the drawer opens, so the hand-off and the import to resume are read once.
+function AddScenariosContent({
   onClose,
   env,
   onImported,
@@ -76,7 +89,7 @@ export default function AddScenariosDrawer({
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const detailQuery = useQuery(
-    harnessEnvironmentQuery(env.id, { enabled: Boolean(open && env?.id) }),
+    harnessEnvironmentQuery(env.id, { enabled: Boolean(env?.id) }),
   );
   const allowProductionScenarios =
     detailQuery.data?.settings?.allow_production_scenarios ??
@@ -86,22 +99,12 @@ export default function AddScenariosDrawer({
   const [footer, setFooter] = useState(null);
   // The open panel: its source, what it starts with, and a key that remounts
   // it when another panel hands it new picks.
-  const [panel, setPanel] = useState(null);
-  // An import whose drafting this drawer shows in place of the tiles.
-  const [draftingId, setDraftingId] = useState(null);
-
-  useEffect(() => {
-    if (!open) {
-      setPanel(null);
-      setDraftingId(null);
-      return;
-    }
-    setDraftingId(resumeImportId);
+  const [panel, setPanel] = useState(() => {
     const handoff = readHandoff(searchParams, location.state);
-    if (handoff) setPanel({ ...handoff, key: 0 });
-    // The hand-off is read once, as the drawer opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    return handoff ? { ...handoff, key: 0 } : null;
+  });
+  // An import whose drafting this drawer shows in place of the tiles.
+  const [draftingId, setDraftingId] = useState(resumeImportId);
 
   const selectSource = (id, preselected = null) =>
     setPanel((prev) => ({
@@ -117,129 +120,124 @@ export default function AddScenariosDrawer({
   const Panel = selected?.Panel;
 
   return (
-    <SideDrawer open={open} onClose={onClose} width={960}>
-      <Stack sx={{ height: "100%" }}>
-        <Box
+    <Stack sx={{ height: "100%" }}>
+      <Box
+        sx={{
+          px: 2.5,
+          py: 2,
+          // Room for the drawer's own close button.
+          pr: 6,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+          flexShrink: 0,
+        }}
+      >
+        <Typography sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}>
+          {SCENARIOS_COPY.addLabel}
+        </Typography>
+        <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+          This environment already has its scenarios. Add the ones it
+          couldn&apos;t work out from your agent on its own.
+        </Typography>
+      </Box>
+
+      {draftingId ? (
+        <DraftingProgress
+          env={env}
+          importId={draftingId}
+          onReview={() => review(draftingId)}
+          onClose={onClose}
+        />
+      ) : (
+        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
+          <Typography
+            sx={{
+              typography: "s3",
+              color: "text.tertiary",
+              fontWeight: "fontWeightMedium",
+              mb: 0.75,
+            }}
+          >
+            From what already happened
+          </Typography>
+          <Box
+            sx={{
+              display: "grid",
+              gap: 1,
+              // The design's five tiles to a row, so a tile keeps its size.
+              gridTemplateColumns: {
+                xs: "repeat(2, minmax(0, 1fr))",
+                md: "repeat(5, minmax(0, 1fr))",
+              },
+            }}
+          >
+            {SOURCES.map((source) => (
+              <SourceTile
+                key={source.id}
+                source={source}
+                selected={source.id === panel?.source}
+                off={Boolean(
+                  source.productionSource && !allowProductionScenarios,
+                )}
+                onClick={() => selectSource(source.id)}
+              />
+            ))}
+          </Box>
+          {Panel ? (
+            <Box
+              sx={{
+                mt: 2,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "8px",
+                bgcolor: "background.paper",
+              }}
+            >
+              <Panel
+                key={`${panel.source}:${panel.key}`}
+                env={env}
+                preselected={panel.preselected}
+                allowProductionScenarios={allowProductionScenarios}
+                onCreated={setDraftingId}
+                onSelectSource={selectSource}
+                onClose={onClose}
+                footer={footer}
+              />
+            </Box>
+          ) : null}
+        </Box>
+      )}
+
+      {/* The drafting view has its own footer. */}
+      {draftingId ? null : (
+        <Stack
+          direction="row"
+          justifyContent="flex-end"
+          gap={1}
           sx={{
             px: 2.5,
-            py: 2,
-            // Room for the drawer's own close button.
-            pr: 6,
-            borderBottom: "1px solid",
+            py: 1.75,
+            borderTop: "1px solid",
             borderColor: "divider",
             flexShrink: 0,
           }}
         >
-          <Typography
-            sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
+          <Button
+            size="small"
+            onClick={onClose}
+            sx={{ color: "text.secondary" }}
           >
-            {SCENARIOS_COPY.addLabel}
-          </Typography>
-          <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-            This environment already has its scenarios. Add the ones it
-            couldn&apos;t work out from your agent on its own.
-          </Typography>
-        </Box>
-
-        {draftingId ? (
-          <DraftingProgress
-            env={env}
-            importId={draftingId}
-            onReview={() => review(draftingId)}
-            onClose={onClose}
-          />
-        ) : (
-          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-            <Typography
-              sx={{
-                typography: "s3",
-                color: "text.tertiary",
-                fontWeight: "fontWeightMedium",
-                mb: 0.75,
-              }}
-            >
-              From what already happened
-            </Typography>
-            <Box
-              sx={{
-                display: "grid",
-                gap: 1,
-                // The design's five tiles to a row, so a tile keeps its size.
-                gridTemplateColumns: {
-                  xs: "repeat(2, minmax(0, 1fr))",
-                  md: "repeat(5, minmax(0, 1fr))",
-                },
-              }}
-            >
-              {SOURCES.map((source) => (
-                <SourceTile
-                  key={source.id}
-                  source={source}
-                  selected={source.id === panel?.source}
-                  off={Boolean(
-                    source.productionSource && !allowProductionScenarios,
-                  )}
-                  onClick={() => selectSource(source.id)}
-                />
-              ))}
-            </Box>
-            {Panel ? (
-              <Box
-                sx={{
-                  mt: 2,
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: "8px",
-                  bgcolor: "background.paper",
-                }}
-              >
-                <Panel
-                  key={`${panel.source}:${panel.key}`}
-                  env={env}
-                  preselected={panel.preselected}
-                  allowProductionScenarios={allowProductionScenarios}
-                  onCreated={setDraftingId}
-                  onSelectSource={selectSource}
-                  onClose={onClose}
-                  footer={footer}
-                />
-              </Box>
-            ) : null}
-          </Box>
-        )}
-
-        {/* The drafting view has its own footer. */}
-        {draftingId ? null : (
-          <Stack
-            direction="row"
-            justifyContent="flex-end"
-            gap={1}
-            sx={{
-              px: 2.5,
-              py: 1.75,
-              borderTop: "1px solid",
-              borderColor: "divider",
-              flexShrink: 0,
-            }}
-          >
-            <Button
-              size="small"
-              onClick={onClose}
-              sx={{ color: "text.secondary" }}
-            >
-              Cancel
-            </Button>
-            {/* No box of its own: the panel's button sits beside Cancel. */}
-            <Box ref={setFooter} sx={{ display: "contents" }} />
-          </Stack>
-        )}
-      </Stack>
-    </SideDrawer>
+            Cancel
+          </Button>
+          {/* No box of its own: the panel's button sits beside Cancel. */}
+          <Box ref={setFooter} sx={{ display: "contents" }} />
+        </Stack>
+      )}
+    </Stack>
   );
 }
 
-AddScenariosDrawer.propTypes = {
-  open: PropTypes.bool,
+AddScenariosContent.propTypes = {
   onClose: PropTypes.func.isRequired,
   // The workspace environment: {id, name, testSubject}.
   env: PropTypes.shape({

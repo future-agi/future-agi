@@ -518,7 +518,11 @@ export default function ChatCallDrawer({
               </Typography>
             ) : null}
             {artifact === "workers" ? null : showVisualReplay ? (
-              <VisualReplayPane visualEvidence={visualEvidence} turns={turns} />
+              <VisualReplayPane
+                key={`${task.id}:${attempt ?? "latest"}`}
+                visualEvidence={visualEvidence}
+                turns={turns}
+              />
             ) : showLogs ? (
               <AgentLogsPane
                 trialLog={trialLog}

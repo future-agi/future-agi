@@ -43,7 +43,6 @@ const UpdateKeysDialogChild = ({
     reset,
     queryClient,
     enqueueSnackbar,
-    setError: () => {},
     onClose: onComplete,
     setSelectedVersion: () => {},
   });

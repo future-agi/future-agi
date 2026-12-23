@@ -1,5 +1,7 @@
+import { enqueueSnackbar } from "notistack";
 import {
   useInfiniteQuery,
+  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -213,3 +215,22 @@ export const stopAsk = (executionId, askId) =>
   axios
     .post(endpoints.runResultsV3.askStop(executionId, askId))
     .then((response) => response.data);
+
+/** Stops one of the run's asks by id, and says so when it can't. */
+export function useStopAsk(executionId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (askId) => stopAsk(executionId, askId),
+    networkMode: "always",
+    onSuccess: (stopped, askId) => {
+      if (stopped?.id)
+        queryClient.setQueryData(runAskKey(executionId, askId), stopped);
+      queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
+    },
+    onError: (failure) =>
+      enqueueSnackbar(failure?.message || "Couldn't stop answering", {
+        variant: "error",
+      }),
+    meta: QUIET,
+  });
+}

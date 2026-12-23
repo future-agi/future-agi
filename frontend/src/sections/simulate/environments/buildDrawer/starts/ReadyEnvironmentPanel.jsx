@@ -449,7 +449,8 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     setEdited({ versionId: null, pairing: null });
     setError(null);
   };
-  const pair = (worldTool, agentTool) =>
+  const pair = (worldTool, agentTool) => {
+    setError(null);
     setEdited((was) => {
       const before =
         (was.versionId === versionId && was.pairing) || pairingOf(fit.rows);
@@ -458,6 +459,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       const next = { ...before, [worldTool]: agentTool };
       return { versionId, pairing: next };
     });
+  };
   const startInFlightRef = useRef(false);
   const stopped = useCallback(
     (failure) => {
@@ -839,6 +841,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                   selected={one.id === suite.id}
                   onClick={() => {
                     setSuiteId(one.id);
+                    setError(null);
                     setSuiteAnchor(null);
                   }}
                   sx={{ ...T13, gap: 2 }}

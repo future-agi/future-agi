@@ -22,10 +22,12 @@ import {
   CONTAINER_IMAGE_RUNTIMES,
   PII_ACTION_OPTIONS,
   buildImageWorld,
-  getImageWorld,
   inspectImageWorld,
-  reviewImageWorld,
 } from "src/api/simulate-environments/containerImageWorlds";
+import {
+  useImageWorldToResume,
+  useReviewImageWorld,
+} from "src/api/simulate-environments/imageWorlds";
 import { BTN_SX, OUTLINED_BTN_SX, T12 } from "../drawerStyles";
 import { Field, MONO } from "../forms/formBits";
 import { QuietTag, StartCard, StartFooter } from "./startBits";
@@ -116,14 +118,51 @@ export default function ContainerImageForm({
   const presetRuntime = resolveInitialRuntime(
     initialRuntime ?? item?.initialRuntime,
   );
-  const skipResume = Boolean(presetName);
+  const [resumeId] = useState(() => (presetName ? null : readActiveWorldId()));
+  const { data: resumed, isPending, isError } = useImageWorldToResume(resumeId);
 
+  const nothingToResume = isError || resumed?.status === "published";
+  useEffect(() => {
+    if (nothingToResume) clearActiveWorldId();
+  }, [nothingToResume]);
+
+  // Every field is off until the read answers, so starting the form over with it loses no typing.
+  return (
+    <ImageWorldForm
+      key={resumed ? "resumed" : "new"}
+      initialWorld={resumed ?? null}
+      initialImageRef={resumed?.image_ref || ""}
+      initialRuntime={
+        resumed ? resolveInitialRuntime(resumed.runtime) : presetRuntime
+      }
+      initialName={resumed ? resumed.name || "" : presetName}
+      resuming={Boolean(resumeId) && isPending}
+      onBusyChange={onBusyChange}
+    />
+  );
+}
+
+ContainerImageForm.propTypes = {
+  item: PropTypes.object,
+  onBusyChange: PropTypes.func,
+  initialWorldName: PropTypes.string,
+  initialRuntime: PropTypes.string,
+};
+
+function ImageWorldForm({
+  initialWorld,
+  initialImageRef,
+  initialRuntime,
+  initialName,
+  resuming,
+  onBusyChange,
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const publishedBannerRef = useRef(null);
-  const [imageRef, setImageRef] = useState("");
-  const [runtime, setRuntime] = useState(presetRuntime);
-  const [worldName, setWorldName] = useState(presetName);
+  const [imageRef, setImageRef] = useState(initialImageRef);
+  const [runtime, setRuntime] = useState(initialRuntime);
+  const [worldName, setWorldName] = useState(initialName);
   const [showCredentials, setShowCredentials] = useState(false);
   const [registryUsername, setRegistryUsername] = useState("");
   const [registryToken, setRegistryToken] = useState("");
@@ -131,14 +170,11 @@ export default function ContainerImageForm({
   const [suppliedOpenapi, setSuppliedOpenapi] = useState("");
   const [suppliedSchemaSql, setSuppliedSchemaSql] = useState("");
   const [suppliedMcpTools, setSuppliedMcpTools] = useState("");
-  const [world, setWorld] = useState(null);
-  const [resuming, setResuming] = useState(
-    () => !skipResume && Boolean(readActiveWorldId()),
-  );
+  const [world, setWorld] = useState(initialWorld);
   const [inspecting, setInspecting] = useState(false);
   const [inspectFailure, setInspectFailure] = useState(null);
-  const [reviewingSection, setReviewingSection] = useState(null);
-  const [reviewError, setReviewError] = useState(null);
+  const review = useReviewImageWorld();
+  const reviewingSection = review.isPending ? review.variables.section : null;
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState(null);
 
@@ -149,33 +185,6 @@ export default function ContainerImageForm({
   }, [busy, onBusyChange]);
 
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
-
-  useEffect(() => {
-    if (skipResume) return undefined;
-    const activeId = readActiveWorldId();
-    if (!activeId) return undefined;
-    let cancelled = false;
-    getImageWorld(activeId)
-      .then((data) => {
-        if (cancelled) return;
-        setWorld(data);
-        setImageRef(data.image_ref || "");
-        setRuntime(resolveInitialRuntime(data.runtime));
-        setWorldName(data.name || "");
-        if (data.status === "published") {
-          clearActiveWorldId();
-        }
-      })
-      .catch(() => {
-        if (!cancelled) clearActiveWorldId();
-      })
-      .finally(() => {
-        if (!cancelled) setResuming(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [skipResume]);
 
   const isPublished = world?.status === "published";
   const isBuilding = world?.status === "building";
@@ -193,7 +202,7 @@ export default function ContainerImageForm({
       clearActiveWorldId();
     }
     setInspectFailure(null);
-    setReviewError(null);
+    if (review.error) review.reset();
     setBuildError(null);
   };
 
@@ -248,7 +257,7 @@ export default function ContainerImageForm({
 
     setInspecting(true);
     setInspectFailure(null);
-    setReviewError(null);
+    review.reset();
     setBuildError(null);
     try {
       const requestPayload = {
@@ -287,21 +296,12 @@ export default function ContainerImageForm({
     }
   };
 
-  const handleReviewToggle = async (section, approved) => {
+  const handleReviewToggle = (section, approved) => {
     if (!world?.id || busy) return;
-    setReviewingSection(section);
-    setReviewError(null);
-    try {
-      const updated = await reviewImageWorld(world.id, { section, approved });
-      setWorld(updated);
-    } catch (err) {
-      setReviewError(errorMessage(err));
-    } finally {
-      setReviewingSection(null);
-    }
+    review.mutate({ id: world.id, section, approved }, { onSuccess: setWorld });
   };
 
-  const handlePersonalDataActionChange = async (colKey, nextAction) => {
+  const handlePersonalDataActionChange = (colKey, nextAction) => {
     if (!world?.id || busy || isLocked) return;
     const nextActions = Object.fromEntries(
       (world.personal_data || []).map((col) => {
@@ -309,20 +309,15 @@ export default function ContainerImageForm({
         return [key, key === colKey ? nextAction : resolvePiiAction(col)];
       }),
     );
-    setReviewingSection("personal_data");
-    setReviewError(null);
-    try {
-      const updated = await reviewImageWorld(world.id, {
+    review.mutate(
+      {
+        id: world.id,
         section: "personal_data",
         approved: Boolean(world.reviews?.personal_data),
         personal_data_actions: nextActions,
-      });
-      setWorld(updated);
-    } catch (err) {
-      setReviewError(errorMessage(err));
-    } finally {
-      setReviewingSection(null);
-    }
+      },
+      { onSuccess: setWorld },
+    );
   };
 
   const handleBuild = async () => {
@@ -358,7 +353,7 @@ export default function ContainerImageForm({
     setWorld(null);
     clearActiveWorldId();
     setInspectFailure(null);
-    setReviewError(null);
+    review.reset();
     setBuildError(null);
     setRegistryUsername("");
     setRegistryToken("");
@@ -823,7 +818,9 @@ export default function ContainerImageForm({
           </Stack>
         </StartCard>
 
-        {reviewError && <Alert severity="error">{reviewError}</Alert>}
+        {review.error && (
+          <Alert severity="error">{errorMessage(review.error)}</Alert>
+        )}
 
         {world && (
           <>
@@ -1170,9 +1167,11 @@ export default function ContainerImageForm({
   );
 }
 
-ContainerImageForm.propTypes = {
-  item: PropTypes.object,
+ImageWorldForm.propTypes = {
+  initialWorld: PropTypes.object,
+  initialImageRef: PropTypes.string.isRequired,
+  initialRuntime: PropTypes.string.isRequired,
+  initialName: PropTypes.string.isRequired,
+  resuming: PropTypes.bool.isRequired,
   onBusyChange: PropTypes.func,
-  initialWorldName: PropTypes.string,
-  initialRuntime: PropTypes.string,
 };

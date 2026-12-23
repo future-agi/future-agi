@@ -99,7 +99,6 @@ import {
   useHarnessScenarios,
   useRunningScenarioValidation,
 } from "src/api/simulate-environments/scenariosHooks";
-import { useDebounce } from "src/hooks/use-debounce";
 import usePlanSelectionSync, {
   pickFromRows,
   readTableRows,
@@ -346,6 +345,7 @@ export default function ScenariosStep({
   // re-run. Lives here (the selection bar is presentational) and rides the run
   // URL as ?trials=k. Default single-shot.
   const [trials, setTrials] = useState(1);
+  // The searched text; the search box holds what is still being typed.
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState({});
   const { listFilters, fieldFilters, activeSuiteId, mustPassFilterActive } =
@@ -474,15 +474,12 @@ export default function ScenariosStep({
   // params the server answers — and selection is a predicate (useSelection) so
   // "select all N matching" never needs every id loaded.
   const [page, setPage] = useState(0);
-  // Debounce the term that drives the fetch so typing doesn't fire a request
-  // per keystroke; the input itself stays on the immediate `query` state.
-  const debouncedQuery = useDebounce(query, 300);
   // Sample mode (?scnSample) pages the 20-row captured suite in smaller pages so
   // the pager is exercisable; the live default is PAGE_SIZE (25).
   const pageSize = isScenarioSampleMode() ? SAMPLE_PAGE_SIZE : PAGE_SIZE;
   const pageData = useScenarioPage({
     jobId: env?.id,
-    search: debouncedQuery,
+    search: query,
     filters: listFilters,
     groupBy,
     page,
@@ -694,7 +691,7 @@ export default function ScenariosStep({
   const hiddenCount = hiddenGroupIds.length;
   // Each group's total from every page seen for this list, so a hidden group
   // still counts on a page where none of its rows land.
-  const totalsKey = JSON.stringify([debouncedQuery, listFilters, groupBy]);
+  const totalsKey = JSON.stringify([query, listFilters, groupBy]);
   if (groupTotals.current.key !== totalsKey)
     groupTotals.current = { key: totalsKey, totals: {} };
   if (!pageData.loading && !pageData.switching)
@@ -757,7 +754,7 @@ export default function ScenariosStep({
   // selection holds row ids; `pick` projects each taken row.
   const resolveSelection = (pick) =>
     resolveScenarioSelection(env?.id, {
-      search: debouncedQuery,
+      search: query,
       filters: listFilters,
       mode: sel.mode,
       marked: sel.idList,
@@ -1285,7 +1282,7 @@ export default function ScenariosStep({
       try {
         scenarioKeys = (
           await resolveScenarioSelection(env.id, {
-            search: debouncedQuery,
+            search: query,
             filters: listFilters,
             mode: "all",
             pick: pickLiveSuiteScenarioKey,
@@ -1508,6 +1505,12 @@ export default function ScenariosStep({
     );
   };
 
+  const closeQualityReview = () => {
+    setQualityReviewOpen(false);
+    setQualityError(null);
+  };
+
+  // Rows save side by side and a mutation only follows its latest call, so a failure is kept here.
   const handleUpdateQualityReview = async ({ scenarioKey, status, note }) => {
     setSavingQualityKey(scenarioKey);
     setQualityError(null);
@@ -1704,7 +1707,7 @@ export default function ScenariosStep({
                         )}
                       <CoverageMatrix
                         jobId={env?.id}
-                        search={debouncedQuery}
+                        search={query}
                         filters={fieldFilters}
                         versioned={versioningEnabled}
                       />
@@ -2087,6 +2090,7 @@ export default function ScenariosStep({
         onClose={() => setEditing(null)}
         row={editing}
         onSave={saveScenario}
+        saveBlocked={amend.isPending}
         scenarioEditing={pageData.scenarioEditing}
         noiseOptions={noiseOptions}
         levelLabels={pageData.levelLabels}
@@ -2140,15 +2144,17 @@ export default function ScenariosStep({
               changeScenarioTags.isPending
             }
             onCreateSuite={({ name, description }) =>
-              createNamedSuite.mutate(
-                { name, description, scenario_keys: [] },
-                {
-                  onError: () =>
+              createNamedSuite
+                .mutateAsync({ name, description, scenario_keys: [] })
+                .then(
+                  () => true,
+                  () => {
                     enqueueSnackbar("Couldn't create suite. Try again", {
                       variant: "error",
-                    }),
-                },
-              )
+                    });
+                    return false;
+                  },
+                )
             }
             onRenameSuite={(suiteId, name) =>
               updateNamedSuite.mutate(
@@ -2207,7 +2213,7 @@ export default function ScenariosStep({
           />
           <QualityReviewDrawer
             open={qualityReviewOpen}
-            onClose={() => setQualityReviewOpen(false)}
+            onClose={closeQualityReview}
             items={qualityReviewItems}
             totalScenarioCount={suiteTotal || pageData.total}
             qualityReviewCounts={suiteQualityReviewCounts}
@@ -2222,7 +2228,7 @@ export default function ScenariosStep({
                 (row) => row.scenarioKey === scenarioKey,
               );
               if (target) {
-                setQualityReviewOpen(false);
+                closeQualityReview();
                 setOpenRow(target);
               }
             }}

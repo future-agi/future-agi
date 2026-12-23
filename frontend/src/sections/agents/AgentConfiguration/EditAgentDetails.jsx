@@ -24,6 +24,7 @@ import {
   pinCodeOptions,
 } from "src/components/agent-definitions/helper";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import { useLivekitCheck } from "src/api/agents/livekitCheck";
 import { useParams } from "react-router";
 import SwitchField from "src/components/Switch/SwitchField";
 import CallDirectionField from "../CallDirectionField";
@@ -40,7 +41,6 @@ import {
   isLiveKitProvider,
   supportsConcurrency,
   concurrencyFieldProps,
-  validateLiveKitCredentials,
 } from "../constants";
 import { ShowComponent } from "src/components/show";
 import CustomTooltip from "src/components/tooltip";
@@ -125,26 +125,17 @@ const EditAgentDetails = ({
   const livekitApiKey = useWatch({ control, name: "livekitApiKey" });
   const livekitApiSecret = useWatch({ control, name: "livekitApiSecret" });
   const livekitAgentName = useWatch({ control, name: "livekitAgentName" });
-  const [livekitValidation, setLivekitValidation] = useState("idle");
-  const [livekitValidationError, setLivekitValidationError] = useState("");
-
-  const validateLivekitCredentials = async () => {
-    setLivekitValidation("validating");
-    setLivekitValidationError("");
-    const result = await validateLiveKitCredentials({
-      livekitUrl,
-      livekitApiKey,
-      livekitApiSecret,
-      livekitAgentName,
-      agentDefinitionId,
-    });
-    if (result.valid) {
-      setLivekitValidation("valid");
-    } else {
-      setLivekitValidation("invalid");
-      setLivekitValidationError(result.error);
-    }
-  };
+  const {
+    status: livekitValidation,
+    error: livekitValidationError,
+    run: validateLivekitCredentials,
+  } = useLivekitCheck({
+    livekitUrl,
+    livekitApiKey,
+    livekitApiSecret,
+    livekitAgentName,
+    agentDefinitionId,
+  });
 
   const { mutate, isPending } = useMutation({
     /**

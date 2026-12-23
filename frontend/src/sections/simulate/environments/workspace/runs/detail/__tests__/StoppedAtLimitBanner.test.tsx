@@ -12,6 +12,8 @@ vi.mock("src/api/simulate-environments/rerunScenarios", () => ({
   useResumeRun: () => ({
     mutate: resumeMutate,
     isPending: false,
+    error: null,
+    reset: vi.fn(),
   }),
 }));
 
@@ -90,10 +92,7 @@ describe("StoppedAtLimitBanner", () => {
 
     expect(resumeMutate).toHaveBeenCalledWith(
       { maxCredits: 1200 },
-      expect.objectContaining({
-        onSuccess: expect.any(Function),
-        onError: expect.any(Function),
-      }),
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
   });
 
@@ -153,10 +152,7 @@ describe("StoppedAtLimitBanner", () => {
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("org-limit-resume-btn"));
-    expect(resumeMutate).toHaveBeenCalledWith(
-      undefined,
-      expect.objectContaining({ onError: expect.any(Function) }),
-    );
+    expect(resumeMutate).toHaveBeenCalledWith(undefined);
   });
 
   it("hides action buttons when resumable is false", () => {

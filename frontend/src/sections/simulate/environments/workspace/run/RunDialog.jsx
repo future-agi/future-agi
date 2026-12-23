@@ -1,8 +1,6 @@
 import PropTypes from "prop-types";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { QueryClientContext } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Link, Skeleton, Stack, Typography } from "@mui/material";
-import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip";
@@ -60,7 +58,7 @@ import {
   runsProblem,
   useMaxRuns,
 } from "../scenarios/trialsLimits";
-import useRunPick, { KEYS_SETTLE_MS, MAX_LEFT_OUT } from "./useRunPick";
+import useRunPick, { MAX_LEFT_OUT } from "./useRunPick";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
 import ReadyToRunSection from "./readiness/ReadyToRunSection";
@@ -95,25 +93,6 @@ const STOP_SX = { typography: "s3", color: "error.main" };
  * offers Fix, what isn't ready can be sent to the builder chat from here. When
  * the picked pair is locked, the run can take its train or test split.
  */
-function SavedPersonasLoader({ channel, enabled, onLoaded }) {
-  const { data } = useGetPersonasPaginated({
-    page: 1,
-    pageSize: 100,
-    simulationType: channel,
-    enabled,
-  });
-  const results = data?.results;
-  useEffect(() => {
-    if (results) onLoaded(results);
-  }, [results, onLoaded]);
-  return null;
-}
-SavedPersonasLoader.propTypes = {
-  channel: PropTypes.string,
-  enabled: PropTypes.bool,
-  onLoaded: PropTypes.func.isRequired,
-};
-
 export default function RunDialog({
   open,
   env,
@@ -177,13 +156,15 @@ export default function RunDialog({
   });
   const maxRuns = useMaxRuns();
   const [personaId, setPersonaId] = useState(initialPersonaId || "");
-  useEffect(() => {
-    setPersonaId(initialPersonaId || "");
-  }, [initialPersonaId]);
   const envPersonaChannel =
     env?.agentType === "voice" ? "voice" : env?.agentType ? "text" : null;
-  const hasQueryClient = Boolean(useContext(QueryClientContext));
-  const [savedPersonas, setSavedPersonas] = useState([]);
+  const { data: personasPage } = useGetPersonasPaginated({
+    page: 1,
+    pageSize: 100,
+    simulationType: envPersonaChannel,
+    enabled: Boolean(open && env?.id),
+  });
+  const savedPersonas = personasPage?.results ?? [];
   const [overrides, setOverrides] = useState(() =>
     Object.fromEntries(
       PICKABLE.filter((piece) => initialPicks?.[piece]).map((piece) => [
@@ -217,8 +198,10 @@ export default function RunDialog({
   const [maxCreditsInput, setMaxCreditsInput] = useState(() =>
     creditLimitInputValue(initialLimit),
   );
-  const [maxCreditsTouched, setMaxCreditsTouched] = useState(
-    () => initialLimit != null,
+  // Whose limit the field shows: the workspace's maximum, the one this run was saved with, or what the person typed.
+  // Only the first two are moved to fit the plan.
+  const [limitFrom, setLimitFrom] = useState(() =>
+    initialLimit != null ? "saved" : "maximum",
   );
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
@@ -275,7 +258,7 @@ export default function RunDialog({
   const splitKeys = runSplit ? splitPlan.data?.scenario_keys ?? null : null;
   // The list to tick, read a page at a time and searched on the server; a split lists only its own.
   const [search, setSearch] = useState("");
-  const searched = useDebounce(search.trim(), KEYS_SETTLE_MS);
+  const searched = search.trim();
   const members = useSuiteMembersPage(env?.id, selected.suite, {
     search: searched,
     split: runSplit,
@@ -345,15 +328,20 @@ export default function RunDialog({
   const planCost = plan.data?.cost ?? null;
   const planMaxAllowed = parseCredits(planCost?.max_allowed);
   useEffect(() => {
-    if (maxCreditsTouched || !planCost || planCost.reason === "billing_off") {
+    if (
+      limitFrom !== "maximum" ||
+      !planCost ||
+      planCost.reason === "billing_off"
+    ) {
       return;
     }
     if (planMaxAllowed != null) {
       setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [maxCreditsTouched, planCost, planMaxAllowed]);
+  }, [limitFrom, planCost, planMaxAllowed]);
   useEffect(() => {
     if (
+      limitFrom === "saved" &&
       initialLimit != null &&
       planMaxAllowed != null &&
       initialLimit > planMaxAllowed &&
@@ -361,7 +349,7 @@ export default function RunDialog({
     ) {
       setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [initialLimit, planMaxAllowed, maxCreditsInput]);
+  }, [limitFrom, initialLimit, planMaxAllowed, maxCreditsInput]);
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
     (one) => one.code === CHANGED_SINCE_PROVED,
@@ -1101,7 +1089,7 @@ export default function RunDialog({
           value={maxCreditsInput}
           onChange={(next) => {
             setMaxCreditsInput(next);
-            setMaxCreditsTouched(true);
+            setLimitFrom("typed");
             setDismissedError(error);
           }}
           totalCalls={totalCalls}
@@ -1537,13 +1525,6 @@ export default function RunDialog({
 
   return (
     <>
-      {hasQueryClient ? (
-        <SavedPersonasLoader
-          channel={envPersonaChannel}
-          enabled={Boolean(open && env?.id)}
-          onLoaded={setSavedPersonas}
-        />
-      ) : null}
       <RunPlanDrawer
         open={open}
         request={request}

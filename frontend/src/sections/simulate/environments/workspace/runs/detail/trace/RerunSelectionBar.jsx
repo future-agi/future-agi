@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import {
   Box,
   Button,
@@ -14,6 +15,7 @@ import CustomTooltip from "src/components/tooltip";
 import { useCapabilities } from "src/hooks/useCapabilities";
 
 import TrialsPicker from "../../../scenarios/TrialsPicker";
+import AskSelectionButton from "./AskSelectionButton";
 
 // Size and type come from the button's size prop and the theme.
 const rerunButtonSx = {
@@ -102,29 +104,14 @@ export default function RerunSelectionBar({
   onClear,
 }) {
   const [anchor, setAnchor] = useState(null);
-  const [resolved, setResolved] = useState(null);
-  const [failed, setFailed] = useState(false);
   const [trials, setTrials] = useState(runTrials);
-  // Each open reads the selection afresh; only the latest read may land, so a
+  // Each open reads the selection afresh; only the latest read shows, so a
   // slow earlier one can't replace a newer count.
-  const readRef = useRef(0);
-  // Asking reads the selection first; a failed read, or a selection whose
-  // calls pass the ask's limit once read, is said here.
-  const [asking, setAsking] = useState(false);
-  const [askFailed, setAskFailed] = useState(null);
-  // A new selection is a new question: the last one's message no longer holds.
-  useEffect(() => setAskFailed(null), [selectionKey]);
-  const ask = async () => {
-    setAsking(true);
-    setAskFailed(null);
-    try {
-      await onAsk();
-    } catch (error) {
-      setAskFailed(error?.askReason ?? "Couldn't read the selected calls");
-    } finally {
-      setAsking(false);
-    }
-  };
+  const read = useMutation({
+    mutationFn: () => resolveSelection(),
+    networkMode: "always",
+    meta: { errorHandled: true },
+  });
 
   const countLabel =
     allMatching || scenarioCount == null
@@ -133,27 +120,15 @@ export default function RerunSelectionBar({
         ? `${selectedCalls.toLocaleString()} selected`
         : `${plural(selectedCalls, "call")} selected · ${plural(scenarioCount, "scenario")}`;
 
-  const readSelection = async () => {
-    setResolved(null);
-    setFailed(false);
-    readRef.current += 1;
-    const read = readRef.current;
-    try {
-      const selection = await resolveSelection();
-      if (read === readRef.current) setResolved(selection);
-    } catch {
-      if (read === readRef.current) setFailed(true);
-    }
-  };
   const openMenu = (event) => {
     setAnchor(event.currentTarget);
     setTrials(runTrials);
-    readSelection();
+    read.mutate();
   };
   const closeMenu = () => setAnchor(null);
 
-  const keys = resolved?.keys ?? null;
-  const callIds = resolved?.callIds ?? [];
+  const keys = read.data?.keys ?? null;
+  const callIds = read.data?.callIds ?? [];
   const scenarios = keys?.length ?? 0;
   const calls = scenarios * trials;
   const { data: capabilities } = useCapabilities();
@@ -204,35 +179,12 @@ export default function RerunSelectionBar({
         Clear
       </Button>
       {onAsk && (
-        <CustomTooltip
-          show={!!askDisabledReason}
-          size="small"
-          arrow
-          title={askDisabledReason}
-        >
-          <span>
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={!!askDisabledReason || asking}
-              onClick={ask}
-              startIcon={
-                <Iconify icon="solar:question-circle-linear" width={14} />
-              }
-              sx={rerunButtonSx}
-            >
-              Ask a question
-            </Button>
-          </span>
-        </CustomTooltip>
-      )}
-      {askFailed && (
-        <Typography
-          role="alert"
-          sx={{ typography: "s3", color: "error.main", whiteSpace: "nowrap" }}
-        >
-          {askFailed}
-        </Typography>
+        <AskSelectionButton
+          key={selectionKey}
+          onAsk={onAsk}
+          disabledReason={askDisabledReason}
+          sx={rerunButtonSx}
+        />
       )}
       <CustomTooltip
         show={!!disabledReason}
@@ -286,14 +238,14 @@ export default function RerunSelectionBar({
                 color: "text.subtitle",
               }}
             >
-              {failed
+              {read.isError
                 ? "Couldn't read the selected scenarios"
                 : keys == null
                   ? "Counting scenarios…"
                   : `Re-run ${plural(scenarios, "scenario")}`}
             </Typography>
-            {failed && (
-              <Button variant="outlined" size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
+            {read.isError && (
+              <Button variant="outlined" size="small" onClick={() => read.mutate()} sx={{ minWidth: 0 }}>
                 Try again
               </Button>
             )}

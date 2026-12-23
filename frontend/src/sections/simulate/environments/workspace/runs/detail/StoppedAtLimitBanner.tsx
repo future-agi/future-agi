@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import {
   Box,
@@ -95,19 +95,11 @@ export default function StoppedAtLimitBanner({
 }: StoppedAtLimitBannerProps) {
   const access = useSimulationAccess();
   const [raising, setRaising] = useState(false);
-  const [limitInput, setLimitInput] = useState("");
-  const [limitTouched, setLimitTouched] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  // The typed limit; null until the person types, so the suggested one shows.
+  const [typedLimit, setTypedLimit] = useState<string | null>(null);
 
   const isRunStop = cost?.stopped_by === "run_limit";
   const isOrgStop = cost?.stopped_by === "org_limit";
-
-  useEffect(() => {
-    setRaising(false);
-    setLimitInput("");
-    setLimitTouched(false);
-    setSubmitError(null);
-  }, [executionId]);
 
   const policyQuery = useSimulationRunPolicy({
     enabled: Boolean(
@@ -121,12 +113,8 @@ export default function StoppedAtLimitBanner({
         ? parseCredits(policyQuery.data.max_run_credits)
         : null;
 
-  useEffect(() => {
-    if (!raising || limitTouched || !cost) return;
-    setLimitInput(suggestedNewLimit(cost, policyMax));
-  }, [raising, limitTouched, cost, policyMax]);
-
   const resume = useResumeRun(executionId, { suppressToast: isRunStop });
+  const submitError = resume.error ? formatResumeRefusal(resume.error) : null;
 
   if (!cost || cost.reason === "billing_off" || live) return null;
   if (!isRunStop && !isOrgStop) return null;
@@ -137,6 +125,7 @@ export default function StoppedAtLimitBanner({
   const spent = parseCredits(cost.credits) ?? 0;
   const spentAtPolicyMax = policyMax != null && spent >= policyMax;
 
+  const limitInput = typedLimit ?? suggestedNewLimit(cost, policyMax);
   let validationError: string | null = null;
   let parsedLimit: number | null = null;
   if (isRunStop && raising) {
@@ -156,36 +145,17 @@ export default function StoppedAtLimitBanner({
   }
 
   const openRaise = () => {
-    setSubmitError(null);
-    setLimitTouched(false);
-    setLimitInput(suggestedNewLimit(cost, policyMax));
+    resume.reset();
+    setTypedLimit(null);
     setRaising(true);
   };
 
   const handleRaiseSubmit = () => {
     if (parsedLimit == null) return;
-    setSubmitError(null);
     resume.mutate(
       { maxCredits: parsedLimit },
-      {
-        onSuccess: () => {
-          setRaising(false);
-          setSubmitError(null);
-        },
-        onError: (err) => {
-          setSubmitError(formatResumeRefusal(err));
-        },
-      },
+      { onSuccess: () => setRaising(false) },
     );
-  };
-
-  const handleOrgResume = () => {
-    setSubmitError(null);
-    resume.mutate(undefined, {
-      onError: (err) => {
-        setSubmitError(formatResumeRefusal(err));
-      },
-    });
   };
 
   const headline = isRunStop
@@ -288,9 +258,8 @@ export default function StoppedAtLimitBanner({
                 value={limitInput}
                 disabled={resume.isPending || spentAtPolicyMax}
                 onChange={(event) => {
-                  setLimitTouched(true);
-                  setLimitInput(event.target.value);
-                  setSubmitError(null);
+                  setTypedLimit(event.target.value);
+                  resume.reset();
                 }}
                 error={Boolean(validationError || submitError)}
                 inputProps={{
@@ -347,7 +316,7 @@ export default function StoppedAtLimitBanner({
                 disabled={resume.isPending}
                 onClick={() => {
                   setRaising(false);
-                  setSubmitError(null);
+                  resume.reset();
                 }}
               >
                 Cancel
@@ -366,7 +335,7 @@ export default function StoppedAtLimitBanner({
                 color="primary"
                 data-testid="org-limit-resume-btn"
                 disabled={!access.canRun || resume.isPending}
-                onClick={handleOrgResume}
+                onClick={() => resume.mutate(undefined)}
                 startIcon={<Iconify icon="solar:play-linear" width={14} />}
                 sx={{ whiteSpace: "nowrap" }}
               >

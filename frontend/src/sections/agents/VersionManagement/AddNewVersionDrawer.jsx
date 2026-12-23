@@ -53,14 +53,13 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
 
   const { errors, isSubmitting, isValid, isDirty } = formState;
 
-  const [error, setError] = useState("");
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
 
   const commitMessage = watch("commitMessage");
 
   const resetFormAndClose = () => {
     reset();
-    setError("");
+    clearError();
     onClose();
   };
 
@@ -72,13 +71,12 @@ const AddNewVersionDrawer = ({ open, onClose, latestVersion }) => {
     }
   };
 
-  const { onSubmit } = useAgentSubmit({
+  const { onSubmit, error, clearError } = useAgentSubmit({
     agentDefinitionId,
     agentKind,
     reset,
     queryClient,
     enqueueSnackbar,
-    setError,
     setFieldError,
     setValue,
     setSelectedVersion,

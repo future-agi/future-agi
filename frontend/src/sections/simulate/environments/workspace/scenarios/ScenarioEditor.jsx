@@ -61,11 +61,18 @@ const PERSONA_FIELD_SPECS = [
   ["Languages", "languages", "languages"],
 ];
 
-export default function ScenarioEditor({
+// Each scenario gets its own form, so a save still running for a closed scenario can't touch the one open now.
+export default function ScenarioEditor({ row, ...props }) {
+  if (!row) return null;
+  return <ScenarioEditorForm key={row.id} row={row} {...props} />;
+}
+
+function ScenarioEditorForm({
   open,
   onClose,
   row,
   onSave,
+  saveBlocked = false,
   scenarioEditing,
   noiseOptions = [],
   levelLabels = {},
@@ -77,6 +84,13 @@ export default function ScenarioEditor({
   // The server's problems with the test conditions, each naming the fault (`index`) and its field.
   const [faultProblems, setFaultProblems] = useState([]);
   const [saving, setSaving] = useState(false);
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
   const editableFields = useMemo(
     () => scenarioEditing?.editable_fields ?? [],
     [scenarioEditing],
@@ -84,9 +98,9 @@ export default function ScenarioEditor({
   // Background-noise choices come from the editing contract, always including the current value.
   const noiseChoices = useMemo(() => {
     const base = noiseOptions;
-    const current = noiseKey(row?.backgroundNoise);
+    const current = noiseKey(row.backgroundNoise);
     return current && !base.includes(current) ? [...base, current] : base;
-  }, [noiseOptions, row?.backgroundNoise]);
+  }, [noiseOptions, row.backgroundNoise]);
   const personaFields = useMemo(
     () => scenarioEditing?.persona_fields ?? [],
     [scenarioEditing],
@@ -109,7 +123,6 @@ export default function ScenarioEditor({
   // `_raw.persona`, since the mapped shape drops keywords/languages). `dirty`
   // and the emitted ops compare against this.
   const base = useMemo(() => {
-    if (!row) return null;
     const p = row._raw?.persona || {};
     const asList = (v) => (Array.isArray(v) ? v.join(", ") : v ?? "");
     return {
@@ -139,18 +152,12 @@ export default function ScenarioEditor({
     };
   }, [row]);
 
-  const [draft, setDraft] = useState(base || {});
-  useEffect(() => {
-    if (base) setDraft(base);
-    setSaveError("");
-    setFaultProblems([]);
-  }, [base]);
+  const [draft, setDraft] = useState(base);
 
   // The amend ops for the fields that actually changed AND are writable, plus
   // whether any of them forces a re-proof. Drives both the Save-enabled state and
   // the emitted body.
   const { changes, rework } = useMemo(() => {
-    if (!base) return { changes: [], rework: false };
     const ops = [];
     const changedFields = [];
 
@@ -264,8 +271,6 @@ export default function ScenarioEditor({
     if (open) discarded.current = false;
   }, [open]);
 
-  if (!row) return null;
-
   const set = (key) => (value) =>
     setDraft((previous) => ({ ...previous, [key]: value }));
   const setPersona = (key) => (value) =>
@@ -275,13 +280,14 @@ export default function ScenarioEditor({
     }));
 
   const save = async () => {
-    if (!changes.length || saving) return;
+    if (!changes.length || saving || saveBlocked) return;
     setSaveError("");
     setFaultProblems([]);
     setSaving(true);
     // A refusal or failed save keeps the editor open with the edits in it.
     const sent = draft.faults || [];
     const answer = await onSave({ changes, rework });
+    if (unmounted.current) return;
     setSaving(false);
     if (answer.failed) {
       if (answer.error) setSaveError(answer.error);
@@ -677,7 +683,7 @@ export default function ScenarioEditor({
           )}
 
           <BuilderEditCommands
-            scenarioName={base?.name || row.name || ""}
+            scenarioName={base.name}
             values={{
               caller_goal: draft.instruction || "",
               setup: [
@@ -726,6 +732,7 @@ export default function ScenarioEditor({
             disabled={
               !changes.length ||
               saving ||
+              saveBlocked ||
               (changes.some((change) => change.field === "negative_controls") &&
                 hasInvalidNegativeControls(draft.negativeControls || []))
             }
@@ -763,13 +770,19 @@ export default function ScenarioEditor({
 }
 
 ScenarioEditor.propTypes = {
+  row: SCENARIO_SHAPE,
+};
+
+ScenarioEditorForm.propTypes = {
   // The scenario fields only the grader reads (the list's `private_fields`).
   privateFields: PropTypes.arrayOf(PropTypes.string),
   open: PropTypes.bool,
   onClose: PropTypes.func,
-  row: SCENARIO_SHAPE,
+  row: SCENARIO_SHAPE.isRequired,
   // ({ changes, rework }) => Promise<{ refused, failed }>
   onSave: PropTypes.func,
+  // True while another scenario change is still being saved.
+  saveBlocked: PropTypes.bool,
   // The server's editability block; gates which fields are writable.
   scenarioEditing: PropTypes.shape({
     editable_fields: PropTypes.arrayOf(PropTypes.string),

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -41,7 +41,6 @@ import {
   costLimitOf,
   excludedWithoutSubGoalNote,
   heldBackNote,
-  initialAllowedModels,
   isTraced,
   callsUnmeasured,
   seesModels,
@@ -51,7 +50,6 @@ import {
   isBelowScenariosMin,
   launchBlockNotice,
   launchError,
-  modelKeyOf,
   mustPassSummaryLine,
   reviewSentence,
   scenariosSummaryLine,
@@ -65,6 +63,7 @@ import {
   heldBackOf,
   shipHeadline,
 } from "./epochBlockers";
+import { useLaunchDraft } from "./useLaunchDraft";
 
 const LAUNCH_NOTE =
   "A winner comes back for you to review. Nothing changes until you ship it.";
@@ -212,83 +211,18 @@ export function LaunchFixSetup({
     enabled: open,
   });
   const launch = useLaunchFix(envId);
-  const [targets, setTargets] = useState([]);
-  const [protectedKeys, setProtectedKeys] = useState([]);
-  const [surfaces, setSurfaces] = useState([]);
-  const [locked, setLocked] = useState([]);
-  const [budget, setBudget] = useState(0);
-  const [minutes, setMinutes] = useState(0);
-  const [models, setModels] = useState([]);
-  const [proposerModel, setProposerModel] = useState("");
-  const [latencyMargin, setLatencyMargin] = useState(0);
-  const [costMargin, setCostMargin] = useState(0);
-  const [costLimit, setCostLimit] = useState("");
-  const [picking, setPicking] = useState(false);
+  const { values, setValue } = useLaunchDraft({
+    open: Boolean(open),
+    options,
+    sourceRunId,
+    initialTargets,
+  });
   const [confirmingAddCases, setConfirmingAddCases] = useState(false);
   const [more, setMore] = useState(false);
   const casesId = useId();
   const moreId = useId();
 
-  const seededRun = useRef(null);
-  useEffect(() => {
-    if (!open || !options) {
-      if (!open || seededRun.current !== sourceRunId) seededRun.current = null;
-      return;
-    }
-    if (seededRun.current !== sourceRunId) {
-      seededRun.current = sourceRunId;
-      setPicking(false);
-      setTargets(
-        initialTargets?.length
-          ? initialTargets
-          : options.suggested.target_scenario_keys,
-      );
-      setProtectedKeys(options.suggested.protected_scenario_keys);
-      setSurfaces(options.defaults.surfaces);
-      setLocked(options.defaults.locked_paths ?? []);
-      setBudget(options.defaults.budget_credits);
-      setMinutes(options.defaults.max_minutes);
-      setModels(initialAllowedModels(options));
-      setProposerModel("");
-      // `?? 0` (No increase) only covers a backend older than dev, which leaves the
-      // margin defaults out; remove once every environment runs current dev.
-      setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
-      setCostMargin(options.defaults.cost_margin_pct ?? 0);
-      setCostLimit("");
-      return;
-    }
-    // Reconcile against refreshed options (for example after Edit agent rules)
-    // so stale cached rules can never widen surfaces, locks, or models on submit.
-    const allowedIds = new Set(
-      options.surfaces.filter((s) => s.allowed).map((s) => s.id),
-    );
-    setSurfaces((prev) => {
-      const kept = prev.filter((id) => allowedIds.has(id));
-      if (kept.length) return kept;
-      return options.defaults.surfaces.filter((id) => allowedIds.has(id));
-    });
-    const requiredLocks = options.defaults.locked_paths ?? [];
-    if (requiredLocks.length) {
-      setLocked((prev) => [...new Set([...requiredLocks, ...prev])]);
-    }
-    const freshMode = options.agent_constraints?.model?.mode ?? null;
-    const freshApproved = approvedModelsOf(options);
-    const freshSeen = seenModelsOf(options);
-    if (freshMode === "locked") {
-      setModels(initialAllowedModels(options));
-    } else if (Array.isArray(freshApproved)) {
-      const permitted = new Set([
-        ...freshSeen.map(modelKeyOf),
-        ...freshApproved.map(modelKeyOf),
-      ]);
-      setModels((prev) => {
-        const kept = prev.filter((name) => permitted.has(modelKeyOf(name)));
-        return kept.length ? kept : initialAllowedModels(options);
-      });
-    }
-  }, [options, open, initialTargets, sourceRunId]);
-
-  if (!options) {
+  if (!options || !values) {
     const loadNote = optionsError ? (
       <Typography sx={{ typography: "s2", flex: 1 }}>
         {fixErrorOf(optionsError).message ||
@@ -332,6 +266,20 @@ export function LaunchFixSetup({
     );
   }
 
+  const {
+    picking,
+    targets,
+    protectedKeys,
+    surfaces,
+    locked,
+    budget,
+    minutes,
+    models,
+    proposerModel,
+    latencyMargin,
+    costMargin,
+    costLimit,
+  } = values;
   const { agent, environment, limits } = options;
   const targetSet = new Set(targets);
   const showOpeningNote =
@@ -602,7 +550,7 @@ export function LaunchFixSetup({
               component="button"
               type="button"
               underline="hover"
-              onClick={() => setPicking((v) => !v)}
+              onClick={() => setValue("picking", !picking)}
               aria-expanded={picking}
               aria-controls={casesId}
               sx={{ typography: "s2" }}
@@ -679,8 +627,8 @@ export function LaunchFixSetup({
                 options={options}
                 targets={targets}
                 protectedKeys={protectedKeys}
-                onTargets={setTargets}
-                onProtected={setProtectedKeys}
+                onTargets={(next) => setValue("targets", next)}
+                onProtected={(next) => setValue("protectedKeys", next)}
               />
             </Box>
           )}
@@ -688,7 +636,7 @@ export function LaunchFixSetup({
         <MayChangeRow
           surfaces={options.surfaces}
           value={surfaces}
-          onChange={setSurfaces}
+          onChange={(next) => setValue("surfaces", next)}
           modelMode={agentModelMode ?? "locked"}
           agentId={agent?.id ?? null}
           onEditAgentRules={onClose}
@@ -698,9 +646,9 @@ export function LaunchFixSetup({
         <LaunchBudget
           limits={limits}
           budget={budget}
-          onBudget={setBudget}
+          onBudget={(next) => setValue("budget", next)}
           minutes={minutes}
-          onMinutes={setMinutes}
+          onMinutes={(next) => setValue("minutes", next)}
         />
       </Box>
       <Button
@@ -738,7 +686,7 @@ export function LaunchFixSetup({
                 size="small"
                 value={proposerModel}
                 displayEmpty
-                onChange={(e) => setProposerModel(e.target.value)}
+                onChange={(e) => setValue("proposerModel", e.target.value)}
                 sx={PROPOSER_SELECT_SX}
                 inputProps={{ "aria-label": "Proposer model" }}
               >
@@ -757,7 +705,7 @@ export function LaunchFixSetup({
             <ChipsInput
               values={locked}
               lockedValues={agentLockedPaths}
-              onChange={setLocked}
+              onChange={(next) => setValue("locked", next)}
               label="Add a locked file"
               placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
               testId="locked-files"
@@ -778,13 +726,13 @@ export function LaunchFixSetup({
                         : UNTRACED_NOTE
             }
             models={models}
-            onModels={setModels}
+            onModels={(next) => setValue("models", next)}
             latencyMargin={latencyMargin}
-            onLatencyMargin={setLatencyMargin}
+            onLatencyMargin={(next) => setValue("latencyMargin", next)}
             costMargin={costMargin}
-            onCostMargin={setCostMargin}
+            onCostMargin={(next) => setValue("costMargin", next)}
             costLimit={costLimit}
-            onCostLimit={setCostLimit}
+            onCostLimit={(next) => setValue("costLimit", next)}
           />
         </Box>
       </Collapse>

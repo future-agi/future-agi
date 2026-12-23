@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -53,6 +54,8 @@ import {
   LIVE_TURN_ROLE,
   NORMAL_ENDED_REASON_CODES,
 } from "./callPlayer.constants";
+import { createPlaybackClock } from "../../playbackClock";
+import PlaybackTime from "../../PlaybackTime";
 import { useLiveParticipantsHost } from "../participants/LiveParticipantsContext";
 import LiveParticipantsStrip from "../participants/LiveParticipantsStrip";
 import { LIVE_PARTICIPANT_STRIP_VARIANT } from "../participants/participants.constants";
@@ -66,6 +69,7 @@ import {
   findActiveTurnAtTime,
   formatCallTime,
 } from "./callTimeline";
+import CallPlayheadLine from "./CallPlayheadLine";
 import { createLivekitListenClient } from "./livekitListenClient";
 
 const VAPI_PCM_SAMPLE_RATE = 16000;
@@ -566,7 +570,7 @@ export default function CallPlayer({
     ],
   );
 
-  const [playheadSeconds, setPlayheadSeconds] = useState(0);
+  const [playhead] = useState(createPlaybackClock);
   const [showTranscript, setShowTranscript] = useState(false);
   const [activeMarkerId, setActiveMarkerId] = useState(null);
   const [focusedTurnId, setFocusedTurnId] = useState(null);
@@ -661,7 +665,7 @@ export default function CallPlayer({
   }, []);
 
   useEffect(() => {
-    setPlayheadSeconds(0);
+    playhead.set(0);
     setActiveMarkerId(null);
     setFocusedTurnId(null);
     focusSeekAnchorRef.current = null;
@@ -673,7 +677,7 @@ export default function CallPlayer({
       wavesurferCleanupRef.current = null;
     }
     stopLiveListen();
-  }, [trialKey, stopLiveListen]);
+  }, [trialKey, stopLiveListen, playhead]);
 
   useEffect(() => () => stopLiveListen(), [stopLiveListen]);
 
@@ -1178,7 +1182,7 @@ export default function CallPlayer({
           focusSeekAnchorRef.current = null;
           setFocusedTurnId(null);
         }
-        setPlayheadSeconds(currentTime);
+        playhead.set(currentTime);
       }
     };
     const handleAudioInteraction = (currentTime) => {
@@ -1202,13 +1206,13 @@ export default function CallPlayer({
         unsubscribeInteraction();
       }
     };
-  }, []);
+  }, [playhead]);
 
   const seekToSeconds = useCallback(
     (targetSeconds) => {
       if (isCallLive) return null;
       const clamped = Math.max(0, Math.min(timeline.total, targetSeconds));
-      setPlayheadSeconds(clamped);
+      playhead.set(clamped);
       if (typeof multitrackRef.current?.setTime === "function") {
         try {
           multitrackRef.current.setTime(clamped);
@@ -1218,7 +1222,7 @@ export default function CallPlayer({
       }
       return clamped;
     },
-    [isCallLive, timeline.total],
+    [isCallLive, timeline.total, playhead],
   );
 
   const handleTimelineClick = useCallback(
@@ -1306,7 +1310,7 @@ export default function CallPlayer({
         flags.find(
           (marker) =>
             marker.at >
-            playheadSeconds + CALL_TIMELINE_LAYOUT.FLAG_SEEK_LEAD_SECONDS + 0.1,
+            playhead.get() + CALL_TIMELINE_LAYOUT.FLAG_SEEK_LEAD_SECONDS + 0.1,
         ) || flags[0];
     }
 
@@ -1315,18 +1319,21 @@ export default function CallPlayer({
     timeline.navigableFlags,
     activeMarkerId,
     isCallLive,
-    playheadSeconds,
+    playhead,
     handleSelectMarker,
   ]);
 
-  const headSeconds = isCallLive ? timeline.total : playheadSeconds;
-  const activeTurn = useMemo(() => {
-    if (focusedTurnId) {
-      const focused = timeline.turns.find((turn) => turn.id === focusedTurnId);
-      if (focused) return focused;
-    }
-    return findActiveTurnAtTime(timeline.turns, headSeconds);
-  }, [focusedTurnId, timeline.turns, headSeconds]);
+  // The turn itself, not the time: the player renders again only when it changes.
+  const turnAtHead = useSyncExternalStore(playhead.subscribe, () =>
+    findActiveTurnAtTime(
+      timeline.turns,
+      isCallLive ? timeline.total : playhead.get(),
+    ),
+  );
+  const activeTurn =
+    (focusedTurnId &&
+      timeline.turns.find((turn) => turn.id === focusedTurnId)) ||
+    turnAtHead;
 
   const spanSeconds = isCallLive
     ? Math.max(timeline.total, CALL_TIMELINE_LAYOUT.LIVE_MIN_SPAN_SECONDS)
@@ -1529,9 +1536,14 @@ export default function CallPlayer({
               color: "text.secondary",
             }}
           >
-            {isCallLive
-              ? `${formatCallTime(timeline.total)} · ${CALL_PLAYER_COPY.liveStatusSuffix}`
-              : `${formatCallTime(playheadSeconds)} / ${formatCallTime(timeline.total)}`}
+            {isCallLive ? (
+              `${formatCallTime(timeline.total)} · ${CALL_PLAYER_COPY.liveStatusSuffix}`
+            ) : (
+              <>
+                <PlaybackTime clock={playhead} />
+                {` / ${formatCallTime(timeline.total)}`}
+              </>
+            )}
           </Typography>
 
           {listenStatus === LISTEN_LIVE_STATUS.ERROR && isCallLive && (
@@ -1937,10 +1949,10 @@ export default function CallPlayer({
                 );
               })}
 
-            <line
-              data-testid="call-playhead-line"
-              x1={toX(headSeconds)}
-              x2={toX(headSeconds)}
+            <CallPlayheadLine
+              clock={playhead}
+              liveSeconds={isCallLive ? timeline.total : null}
+              toX={toX}
               y1={CALL_TIMELINE_LAYOUT.TOP_PADDING - 6}
               y2={svgHeight - 2}
               stroke={theme.palette.text.primary}

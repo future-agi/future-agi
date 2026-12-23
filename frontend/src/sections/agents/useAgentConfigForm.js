@@ -60,20 +60,29 @@ const REFUSAL_FIELDS = {
   observability_enabled: "observabilityEnabled",
 };
 
+const saveErrorMessage = (error) =>
+  error.response?.data?.error ||
+  error.response?.data?.details?.non_field_errors?.[0] ||
+  "Failed to update agent definition. Please try again.";
+
 export const useAgentSubmit = ({
   agentDefinitionId,
   agentKind,
   reset,
   queryClient,
   enqueueSnackbar,
-  setError,
   setFieldError = () => {},
   setValue = () => {},
   setSelectedVersion,
   onClose,
 }) => {
   const isSourceAgent = agentKind === "source";
-  const { isPending, mutateAsync } = useMutation({
+  const {
+    isPending,
+    mutateAsync,
+    error: saveError,
+    reset: clearError,
+  } = useMutation({
     mutationFn: (payload) =>
       axios.post(
         endpoints.agentDefinitions.createVersion(agentDefinitionId),
@@ -293,13 +302,13 @@ export const useAgentSubmit = ({
         });
         setValue("observabilityEnabled", false);
       }
-      setError(
-        err.response?.data?.error ||
-          err.response?.data?.details?.non_field_errors?.[0] ||
-          "Failed to update agent definition. Please try again.",
-      );
     }
   };
 
-  return { onSubmit, isPending };
+  return {
+    onSubmit,
+    isPending,
+    error: saveError ? saveErrorMessage(saveError) : "",
+    clearError,
+  };
 };
