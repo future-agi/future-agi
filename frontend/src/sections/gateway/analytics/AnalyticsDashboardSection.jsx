@@ -27,7 +27,10 @@ import Iconify from "src/components/iconify";
 import { useGatewayContext } from "../context/useGatewayContext";
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
 import AnalyticsKpis from "./AnalyticsKpis";
-import { AnalyticsPageErrorContext } from "./analyticsPageError";
+import {
+  AnalyticsPageErrorContext,
+  READ_TIMEOUT_CODE,
+} from "./analyticsPageError";
 import UsageCharts from "./UsageCharts";
 import RangeToggle from "./RangeToggle";
 import CustomAnalyticsRangeDialog from "./CustomAnalyticsRangeDialog";
@@ -70,6 +73,7 @@ const MCP_TOOL_CALLS_HREF = `${paths.dashboard.gateway.mcp}?tab=calls`;
 
 // Why the page could not be read, in words: never axios' "Network Error".
 function loadErrorReason(error) {
+  if (error?.code === READ_TIMEOUT_CODE) return error.message;
   const status = error?.response?.status;
   if (!status) {
     return "The gateway did not answer. Check your connection, then try again.";

@@ -140,6 +140,9 @@ type APIError struct {
 
 	// Set only by ErrJSONBodyRefusal, never from the wire.
 	jsonBodyRefusal bool
+
+	// Per-process HMAC-SHA256 digests of adapter-removed provider keys.
+	removedSecretFingerprints [][32]byte
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.
