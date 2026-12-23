@@ -30,7 +30,7 @@ from tracer.models.topics import (
     TopicConfigStatus,
     TopicSessionFact,
 )
-from tracer.services.topics import store
+from tracer.services.topics import store, unread
 
 E1 = [1.0, 0.0, 0.0]
 TEXT = (
@@ -465,6 +465,95 @@ def test_a_success_resets_the_count_and_failed_units_wait(project, config, world
     assert world.read_calls == ["s1", "s2", "s3", "s4", "s5"]
     assert result["failed"] == 4 and result["summarised"] == 1 and result["basic"] == 0
     assert _stored(project) == ["s3"]
+    # Not lost: each is noted, to be tried again in a while.
+    assert result["noted"] == 4
+    config.refresh_from_db()
+    assert set(unread.noted(config.backfill_progress)) == {"s1", "s2", "s4", "s5"}
+
+
+@pytest.mark.django_db
+def test_a_unit_that_failed_is_tried_again_further_apart_until_it_is_read(
+    project, config, world
+):
+    world.fail = {"s1"}
+    progress = {"done": 7, "total": 9, "started_at": "2026-12-01T00:00:00+00:00"}
+    TopicConfig.objects.filter(pk=config.pk).update(backfill_progress=progress)
+    touched = TopicConfig.objects.get(pk=config.pk).updated_at
+    now = timezone.now()
+
+    drain.drain_units(str(project.id), ["s1", "s2"], reason="backfill")
+    config.refresh_from_db()
+    assert _stored(project) == ["s2"]
+    # The rest of the progress is kept, and the settings were not changed.
+    assert {k: config.backfill_progress[k] for k in progress} == progress
+    assert config.updated_at == touched
+    soon = now + timedelta(minutes=6)
+    assert unread.due(config, now, 50) == [] and unread.waiting(config, now) == {"s1"}
+    assert unread.due(config, soon, 50) == ["s1"]
+
+    # Tried again in vain: the next try is further off.
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    config.refresh_from_db()
+    assert unread.noted(config.backfill_progress)["s1"]["tries"] == 2
+    assert unread.due(config, soon, 50) == []
+    assert unread.due(config, now + timedelta(minutes=70), 50) == ["s1"]
+
+    # Read at last: it leaves the note.
+    world.fail = set()
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert result["read"] == 1 and "noted" not in result
+    config.refresh_from_db()
+    assert _stored(project) == ["s1", "s2"]
+    assert config.backfill_progress == progress
+
+
+@pytest.mark.django_db
+def test_a_unit_no_model_can_read_is_not_paid_for_without_end(project, config, world):
+    world.fail = {"s1"}
+    for _ in range(unread.TRIES):
+        drain.drain_units(str(project.id), ["s1"], reason="live")
+    config.refresh_from_db()
+    later = timezone.now() + timedelta(days=365)
+    assert unread.due(config, later, 50) == []
+    # Still said to be unread.
+    assert set(unread.noted(config.backfill_progress)) == {"s1"}
+
+
+@pytest.mark.django_db
+def test_a_noted_unit_with_nothing_to_read_leaves_the_note(project, config, world):
+    world.fail = {"s1"}
+    drain.drain_units(str(project.id), ["s1"], reason="backfill")
+    world.fail, world.empty = set(), {"s1"}
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert result["skipped"] == 1
+    config.refresh_from_db()
+    assert unread.noted(config.backfill_progress) == {}
+
+
+@pytest.mark.django_db
+def test_what_stops_every_unit_alike_holds_the_sweep_instead(
+    project, config, world, monkeypatch
+):
+    def no_scanner(*_args, **_kwargs):
+        raise RuntimeError("Personal data can't be redacted here")
+
+    monkeypatch.setattr(read, "read_unit", no_scanner)
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert result["failed"] == 2 and "noted" not in result
+    # The first sort does not come back by itself, so there it is noted.
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="backfill")
+    assert result["noted"] == 2
+
+
+@pytest.mark.django_db
+def test_a_full_note_says_which_units_it_could_not_take(project, config, world):
+    now = timezone.now()
+    first = [f"u{n}" for n in range(unread.MAX_UNITS)]
+    assert unread.settle(config, failed=first, through=[], now=now) == []
+    assert unread.settle(config, failed=["u0", "x"], through=[], now=now) == ["x"]
+    world.fail = {"s1"}
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert result["failed"] == 1 and "noted" not in result
 
 
 # ─── A new grouping on a live project ────────────────────────────────────────

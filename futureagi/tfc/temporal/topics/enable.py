@@ -703,6 +703,14 @@ def run_enable_discover(input: dict) -> dict:
                 )
                 config.save(update_fields=["reading_mode", "updated_at"])
     if input.get("initial_ids"):
+        from tracer.services.topics import unread
+
+        # The sweep moves past the units it handed over: the ones not read
+        # are noted, to be tried again.
+        through = {store.canonical_unit_id(unit_id) for unit_id in readings}
+        asked = [store.canonical_unit_id(unit_id) for unit_id in unit_ids or []]
+        failed = [unit_id for unit_id in asked if unit_id not in through]
+        unread.settle(config, failed=failed, through=through, now=_now())
         _launch_layouts(project, config, None)
     logger.info(
         "topics_enable_discovered",
@@ -712,7 +720,14 @@ def run_enable_discover(input: dict) -> dict:
         topics=written,
         cost_usd=round(spend.cost_usd, 6),
     )
-    return {"topics": written, "sampled": int(found.get("sampled") or 0)}
+    # The sort counts these as done, so only the units that were read: the
+    # others come back with its pages. A sweep handed its first units over
+    # (``initial_ids``) and goes on after all of them.
+    drawn = int(found.get("sampled") or 0)
+    return {
+        "topics": written,
+        "sampled": drawn if input.get("initial_ids") else len(readings),
+    }
 
 
 def _write_facts(
@@ -984,6 +999,10 @@ def run_progress(input: dict) -> dict:
             lenses[lens] = entry
             progress["lenses"] = lenses
         else:
+            from tracer.services.topics import unread
+
+            # A unit whose reading failed is still to be read, not done.
+            done = max(0, done - len(unread.noted(progress)))
             progress["done"] = done
             if total is not None:
                 known = progress.get("total")

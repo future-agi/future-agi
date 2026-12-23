@@ -210,10 +210,22 @@ def _scheduled_project(input):
     return project
 
 
+def _with_unread(config, unit_ids: list[str], now: datetime) -> list[str]:
+    """The scan's units with those whose last reading failed and that may be
+    tried again now, a batch at most, first; one still waiting for its next
+    try is left out."""
+    from tracer.services.topics import unread
+
+    again = unread.due(config, now, BATCH)
+    later = unread.waiting(config, now).union(again)
+    return [*again, *(u for u in unit_ids if u not in later)]
+
+
 def run_sweep_candidates(input: dict) -> dict:
     """``{"unit_ids", "watermark"}``: the project's units to read now, and
     how far the watermark moves once they are read. A scan cut short gives
-    no watermark: the rest of the window is read on a later pass. ``"warm":
+    no watermark: the rest of the window is read on a later pass. The units
+    whose last reading failed come with them (``_with_unread``). ``"warm":
     True`` is added when a finished pass should start a warm (``_warm_due``).
     """
     from tracer.services.topics import sweep
@@ -231,6 +243,7 @@ def run_sweep_candidates(input: dict) -> dict:
     now = _now()
     hi = now - timedelta(seconds=int(config.readiness_s or 0))
     unit_ids, complete = sweep.scan(config, now)
+    unit_ids = _with_unread(config, unit_ids, now)
     result: dict = {
         "unit_ids": unit_ids,
         "watermark": hi.isoformat() if complete else None,
@@ -269,12 +282,17 @@ def run_drain_batch(input: dict) -> dict:
             "paused": False,
         }
     require_topics(project.organization)
-    return drain_units(
+    result = drain_units(
         str(project.pk),
         list(input.get("unit_ids") or []),
         reason=input.get("reason") or "live",
         lenses=input.get("lenses") or None,
     )
+    if noted := result.get("noted"):
+        # They are tried again from the note (``_with_unread``), so only the
+        # other failures hold the watermark.
+        result = {**result, "failed": result["failed"] - noted}
+    return result
 
 
 def run_advance_watermark(input: dict) -> dict:
