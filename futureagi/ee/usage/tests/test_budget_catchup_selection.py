@@ -28,8 +28,17 @@ def evaluated(monkeypatch):
     return seen
 
 
+@pytest.fixture
+def flagged(evaluated):
+    """The warnings and pauses that are set in Redis."""
+    pairs = set()
+    module = sys.modules["ee.cloud.billing.budget_enforcement"]
+    module.flagged_budget_scopes = lambda: pairs
+    return pairs
+
+
 def _budget(scope, action, **fields):
-    UsageBudget.objects.create(
+    return UsageBudget.objects.create(
         organization=Organization.objects.create(name=f"{scope} {action}"),
         name="Limit",
         scope=scope,
@@ -77,3 +86,35 @@ def test_a_budget_that_is_off_or_deleted_is_not_checked(evaluated):
     evaluate_budgets_catchup_activity()
 
     assert evaluated == []
+
+
+@pytest.mark.parametrize("scope", ["gateway_requests", "total_spend"])
+def test_a_pause_whose_budget_is_gone_is_checked(evaluated, flagged, scope):
+    budget = _budget(scope, "pause", deleted=True)
+    flagged.add((str(budget.organization_id), scope))
+
+    evaluate_budgets_catchup_activity()
+
+    assert evaluated == [scope]
+
+
+def test_a_paused_budget_in_force_is_checked_once(evaluated, flagged):
+    budget = _budget("gateway_requests", "pause", last_triggered_period=_this_month())
+    flagged.add((str(budget.organization_id), "gateway_requests"))
+
+    evaluate_budgets_catchup_activity()
+
+    assert evaluated == ["gateway_requests"]
+
+
+def test_budgets_are_checked_when_the_flags_cannot_be_read(evaluated, flagged):
+    def unreadable():
+        raise ConnectionError
+
+    module = sys.modules["ee.cloud.billing.budget_enforcement"]
+    module.flagged_budget_scopes = unreadable
+    _budget("gateway_requests", "pause")
+
+    evaluate_budgets_catchup_activity()
+
+    assert evaluated == ["gateway_requests"]

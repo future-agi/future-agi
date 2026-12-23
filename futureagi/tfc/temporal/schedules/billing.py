@@ -41,6 +41,7 @@ def evaluate_budgets_catchup_activity():
     - Budget created after usage already exceeded threshold
     - total_spend scope budgets (require BillingEngine cost calculation)
     - A warning or pause that was in force and got lost: its Redis flag is set again
+    - A warning or pause that no budget holds any more: its Redis flag is removed
     """
     try:
         from ee.usage.models.usage import UsageBudget
@@ -54,6 +55,11 @@ def evaluate_budgets_catchup_activity():
     except ImportError:
         evaluate_budgets_catchup = None
         evaluate_total_spend_budget = None
+
+    try:
+        from ee.cloud.billing.budget_enforcement import flagged_budget_scopes
+    except ImportError:
+        flagged_budget_scopes = None  # an older billing package
 
     if evaluate_budgets_catchup is None or evaluate_total_spend_budget is None:
         # Budget enforcement lives in the private cloud overlay (ee/cloud/),
@@ -76,10 +82,19 @@ def evaluate_budgets_catchup_activity():
         .distinct()
     )
 
-    evaluated = 0
-    for org_id, scope in active_budgets.iterator(chunk_size=500):
+    due = {(str(org_id), scope) for org_id, scope in active_budgets}
+    flagged = set()
+    if flagged_budget_scopes is not None:
         try:
-            if scope == "total_spend":
+            # Also those whose last budget was removed: nothing else visits them.
+            flagged = flagged_budget_scopes()
+        except Exception:
+            logger.exception("budget_catchup_flags_unreadable", period=period)
+
+    evaluated = 0
+    for org_id, scope in sorted(due | flagged):
+        try:
+            if scope == "total_spend" and (org_id, scope) not in flagged:
                 evaluate_total_spend_budget(str(org_id), period)
             else:
                 evaluate_budgets_catchup(str(org_id), scope, period)
