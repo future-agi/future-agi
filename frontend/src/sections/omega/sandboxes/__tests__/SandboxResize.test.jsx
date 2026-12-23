@@ -31,6 +31,7 @@ const resized = vi.fn(async (_id, { cpu, memoryMb }) => ({
   resize: { hourlyRateUsd: 0.5 },
   sandbox: {
     ...SMALL,
+    size: null,
     limits: { cpus: cpu, memoryMb, pidsLimit: 256 },
   },
 }));
@@ -115,15 +116,6 @@ describe("the size of a running sandbox", () => {
     expect(box().getByTestId("resize-apply-button")).toBeDisabled();
     expect(box().getByTestId("resize-asleep")).toHaveTextContent(
       "Resume it first",
-    );
-  });
-
-  it("is not called Small any more after it was changed", () => {
-    show();
-    expect(screen.getByTestId("overview-size")).toHaveTextContent("Small");
-    show({ ...SMALL, limits: { ...SMALL.limits, memoryMb: 2048 } });
-    expect(screen.getAllByTestId("overview-size")[1]).toHaveTextContent(
-      "Custom",
     );
   });
 

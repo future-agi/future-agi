@@ -45,19 +45,9 @@ function templateName(caps, id) {
   return caps?.templates?.find((template) => template.id === id)?.name || id;
 }
 
-/**
- * "Medium" for the size a sandbox was made with (the id itself when the caps do
- * not list it), "Custom" once it was resized to something else.
- */
-function sizeLabel(caps, { size: id, limits }) {
-  const size = caps?.sizes?.find((item) => item.id === id);
-  if (
-    size &&
-    limits &&
-    (size.cpus !== limits.cpus || size.memoryMb !== limits.memoryMb)
-  )
-    return "Custom";
-  return size?.label || id;
+/** "Medium" for a size id (the id itself when the caps do not list it). */
+function sizeLabel(caps, id) {
+  return caps?.sizes?.find((size) => size.id === id)?.label || id;
 }
 
 function IdleTimeout({ sandbox, caps }) {
@@ -182,7 +172,7 @@ export default function OverviewTab({ sandbox, caps }) {
       <DeletedOverview
         sandbox={sandbox}
         templateName={templateName(caps, sandbox.template)}
-        sizeLabel={sizeLabel(caps, sandbox)}
+        sizeLabel={sizeLabel(caps, sandbox.size)}
       />
     );
   }
@@ -288,7 +278,7 @@ export default function OverviewTab({ sandbox, caps }) {
                 ? [
                     {
                       label: "Size",
-                      value: sizeLabel(caps, sandbox),
+                      value: sizeLabel(caps, sandbox.size),
                       testId: "overview-size",
                     },
                   ]
