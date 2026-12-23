@@ -256,7 +256,13 @@ def add_pick(user, entry: Entry, *, week, why) -> Pick:
         raise HubError("OMEGA_HUB_PICKS_FULL", 409)
     if Pick.objects.filter(entry=entry, week=week_date).exists():
         raise HubError("OMEGA_HUB_INVALID", 409, "already picked that week")
-    pick = Pick.objects.create(entry=entry, week=week_date, why=why, picked_by=user)
+    # A removed pick keeps its row, and an entry has one row a week: take that row back into use.
+    pick = Pick.all_objects.filter(entry=entry, week=week_date).first() or Pick(
+        entry=entry, week=week_date
+    )
+    pick.deleted, pick.deleted_at = False, None
+    pick.why, pick.picked_by = why, user
+    pick.save()
     audit.record(
         "pick.added",
         target_type="pick",

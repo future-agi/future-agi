@@ -115,7 +115,7 @@ describe("deleting snapshots", () => {
     expect(
       await screen.findByText("Deleted 1 snapshot. 1 was already gone."),
     ).toBeInTheDocument();
-    expect(api.deleteSnapshot).toHaveBeenCalledTimes(2);
+    expect(api.deleteSnapshot.mock.calls).toEqual([["sbx-1", "snap-oldest"]]);
     await waitFor(() =>
       expect(screen.getAllByTestId("snapshot-row")).toHaveLength(1),
     );
@@ -143,6 +143,107 @@ describe("deleting snapshots", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("snapshot-prune-dialog")).toBeNull(),
     );
+  });
+
+  it("keeps the newest one also when the list has changed since the question", async () => {
+    const { api, forget } = three();
+    await askToKeep("1");
+    forget("snap-newest");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(
+      await screen.findByText(
+        "Deleted 1 snapshot. 1 snapshot is among the newest now and stayed.",
+      ),
+    ).toBeInTheDocument();
+    expect(api.deleteSnapshot.mock.calls).toEqual([["sbx-1", "snap-oldest"]]);
+  });
+
+  it("keeps the newest one also on Try again", async () => {
+    const { api, forget } = three();
+    api.deleteSnapshot.mockImplementation(async () => {
+      throw Object.assign(new Error("Busy."), { status: 503 });
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "2 snapshots could not be deleted: Busy.",
+    );
+    forget("snap-newest");
+    api.deleteSnapshot.mockClear();
+    api.deleteSnapshot.mockImplementation(async (_sandboxId, id) => forget(id));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText(/among the newest now and stayed/);
+    expect(api.deleteSnapshot.mock.calls).toEqual([["sbx-1", "snap-oldest"]]);
+  });
+
+  it("deletes nothing when the list can't be read", async () => {
+    const { api } = three();
+    await askToKeep("1");
+    api.snapshots.mockRejectedValueOnce(new Error("The server had a problem."));
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "The list of snapshots could not be read, so nothing was deleted. The server had a problem.",
+    );
+    expect(api.deleteSnapshot).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  });
+
+  it("stops when it is not allowed, and says how many were not tried", async () => {
+    const { api } = three();
+    api.deleteSnapshot.mockImplementation(async () => {
+      throw Object.assign(new Error("Only its creator can change it."), {
+        status: 403,
+      });
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "1 snapshot could not be deleted: Only its creator can change it. The other 1 was not tried.",
+    );
+    expect(api.deleteSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives each different reason once", async () => {
+    const { api } = three();
+    const reasons = ["Reason one.", "Reason two."];
+    api.deleteSnapshot.mockImplementation(async () => {
+      throw Object.assign(new Error(reasons.shift()), { status: 500 });
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "2 snapshots could not be deleted: Reason one. Reason two.",
+    );
+  });
+
+  it("does not go on with a number it can't use", async () => {
+    three();
+    await screen.findByTestId("snapshots-list");
+    fireEvent.change(screen.getByTestId("snapshot-retention-ttl"), {
+      target: { value: "1" },
+    });
+    expect(screen.getByTestId("snapshot-retention-apply")).toBeEnabled();
+    fireEvent.change(screen.getByTestId("snapshot-retention-keep"), {
+      target: { value: "1.5" },
+    });
+    expect(screen.getByTestId("snapshot-retention-apply")).toBeDisabled();
+    expect(screen.getByTestId("snapshot-retention-note")).toHaveTextContent(
+      '"Always keep the newest" takes a whole number, such as 3.',
+    );
+  });
+
+  it("takes a snapshot off the page that was already deleted elsewhere", async () => {
+    const { forget } = three();
+    fireEvent.click((await screen.findAllByTestId("snapshot-delete"))[1]);
+    forget("snap-older");
+    fireEvent.click(await screen.findByTestId("snapshot-delete-confirm"));
+    expect(
+      await screen.findByText("1 snapshot was already gone."),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("snapshot-row")).toHaveLength(2),
+    );
+    expect(screen.queryByTestId("snapshot-delete-dialog")).toBeNull();
   });
 
   it("preserves the read-only guard for agent-run sandboxes without fetching or showing controls", () => {

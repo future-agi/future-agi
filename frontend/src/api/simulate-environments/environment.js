@@ -481,7 +481,7 @@ export const canRunHeader = (
 // Overlay only the keys `extra` actually defines onto `base`, so a real §6 field
 // (or a new structured field like amendments) wins while an absent one leaves the
 // job-poll value in place rather than blanking it with undefined.
-const overlayDefined = (base, extra) => {
+export const overlayDefined = (base, extra) => {
   const merged = { ...base };
   for (const [key, value] of Object.entries(extra)) {
     if (value !== undefined) merged[key] = value;
