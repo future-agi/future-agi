@@ -3,10 +3,13 @@ knowledge base again, inside the caller's tenant only."""
 
 import importlib.util
 import uuid
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
+from rest_framework.exceptions import ValidationError
 
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import SourceChoices
@@ -257,6 +260,253 @@ def test_a_match_without_a_mapping_leaves_every_cell_alone(actors, trace_items):
     dataset_imports.execute_import_job(response.json()["result"]["job_id"])
     question = Column.no_workspace_objects.get(dataset=a["dataset"], name="question")
     assert cell(row, question) == "one"
+
+
+@pytest.mark.parametrize(
+    ("extra", "sides"),
+    [
+        ({}, ()),
+        ({"match": {"by": "input", "column": "question"}}, ("input",)),
+        (
+            {"mapping": [{"target": "question", "from": {"field": "output"}}]},
+            ("output",),
+        ),
+    ],
+    ids=["metadata", "input-match", "output-mapping"],
+)
+def test_a_match_reads_only_the_content_it_uses(actors, trace_items, extra, sides):
+    a, _, client, _, _ = actors
+    body = match_body(a, project_of(a), **extra)
+    assert client.post(URL, body, format="json").status_code == 200
+    assert trace_items.call_args.kwargs == {"sides": sides}
+
+
+# ---- which traces a match reads ---------------------------------------------
+
+
+@pytest.fixture
+def ch_spans():
+    """Seeds the ClickHouse spans table, and removes those projects' rows after."""
+    from tracer.tests._ch_seed import delete_ch_spans_for_project, seed_ch_spans
+
+    seeded = set()
+
+    def seed(*spans):
+        seeded.update(span["project_id"] for span in spans)
+        seed_ch_spans(spans, version_from_created_at=True)
+
+    yield seed
+    for project_id in seeded:
+        delete_ch_spans_for_project(project_id)
+
+
+def root_span(project, name, *, age=timedelta(hours=1), **extra):
+    start = datetime.now(UTC) - age
+    return {
+        "id": f"{name}-{uuid.uuid4().hex[:12]}",
+        "trace_id": str(uuid.uuid4()),
+        "project_id": str(project.id),
+        "org_id": str(project.organization_id),
+        "parent_span_id": "",
+        "name": name,
+        "observation_type": "chain",
+        "start_time": start,
+        "end_time": start + timedelta(seconds=1),
+        "created_at": start,
+        "updated_at": start,
+        "input": f"{name} input",
+        "output": f"{name} output",
+        "metadata": {"row_id": name},
+        **extra,
+    }
+
+
+def later(span, **changes):
+    """A newer version of ``span``."""
+    return {**span, "created_at": span["created_at"] + timedelta(minutes=5), **changes}
+
+
+def test_matching_reads_the_newest_live_roots_of_the_window(actors, ch_spans):
+    a = actors[0]
+    project, other_project = project_of(a), project_of(a)
+    kept = root_span(project, "kept")
+    edited = root_span(project, "edited", age=timedelta(hours=2))
+    deleted = root_span(project, "deleted")
+    # A root whose own parent arrived later is a child from then on.
+    adopted = root_span(project, "adopted", trace_id=kept["trace_id"])
+    child = {**kept, "id": f"child-{uuid.uuid4().hex}", "parent_span_id": kept["id"]}
+    ch_spans(
+        kept,
+        child,
+        edited,
+        deleted,
+        adopted,
+        root_span(project, "old", age=timedelta(days=8)),
+        root_span(other_project, "elsewhere"),
+    )
+    ch_spans(
+        later(edited, output="new output", metadata={"row_id": "new"}),
+        later(deleted, deleted=True),
+        later(adopted, parent_span_id=kept["id"]),
+    )
+
+    items = dataset_imports.trace_match_items(None, project, {"kind": "traces"})
+
+    assert [
+        (i["trace_id"], i["span_id"], i["input"], i["output"], i["metadata"])
+        for i in items
+    ] == [
+        (
+            edited["trace_id"],
+            edited["id"],
+            "edited input",
+            "new output",
+            {"row_id": "new"},
+        ),
+        (
+            kept["trace_id"],
+            kept["id"],
+            "kept input",
+            "kept output",
+            {"row_id": "kept"},
+        ),
+    ]
+
+
+def test_matching_named_traces_reads_them_at_any_age(actors, ch_spans):
+    project = project_of(actors[0])
+    version = str(uuid.uuid4())
+    old = root_span(project, "old", age=timedelta(days=40), project_version_id=version)
+    recent = root_span(project, "recent")
+    ch_spans(old, recent, root_span(project, "unnamed"))
+    source = {"kind": "traces", "trace_ids": [recent["trace_id"], old["trace_id"]]}
+
+    items = dataset_imports.trace_match_items(None, project, source, sides=())
+    of_version = dataset_imports.trace_match_items(
+        None, project, {**source, "project_version": version}, sides=()
+    )
+
+    assert [i["span_id"] for i in items] == [old["id"], recent["id"]]
+    assert [i["metadata"] for i in items] == [{"row_id": "old"}, {"row_id": "recent"}]
+    assert {(i["input"], i["output"]) for i in items} == {(None, None)}
+    assert [i["span_id"] for i in of_version] == [old["id"]]
+
+
+class _MatchReader:
+    """Stands in for the span reader: lists ``roots``, then serves their content.
+
+    ``caps`` holds the server time limit in force each time it is opened."""
+
+    def __init__(self, roots=(), error=None):
+        self._client = self
+        self.roots = list(roots)
+        self.error = error
+        self.content_reads: list[tuple[list[str], dict]] = []
+        self.caps: list[int | None] = []
+
+    def __enter__(self):
+        from tracer.services.clickhouse.application_read_policy import (
+            _application_read_execution_cap_ms,
+        )
+
+        self.caps.append(_application_read_execution_cap_ms.get())
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def query(self, sql, parameters=None, settings=None):
+        if self.error is not None:
+            raise self.error
+        return SimpleNamespace(result_rows=self.roots[: parameters["limit"]])
+
+    def list_by_ids(self, span_ids, **kwargs):
+        self.content_reads.append((span_ids, kwargs))
+        content = {"parent_span_id": "", "metadata": "{}"}
+        return [
+            {"id": span_id, "trace_id": trace_id, **content}
+            for span_id, trace_id in zip(span_ids, kwargs["trace_ids"], strict=True)
+        ]
+
+
+@pytest.fixture
+def match_reader(monkeypatch):
+    def install(**kwargs):
+        reader = _MatchReader(**kwargs)
+        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+        return reader
+
+    return install
+
+
+def listed_roots(count):
+    # ClickHouse hands back UTC datetimes without a timezone.
+    start = datetime(2026, 11, 19, 10)
+    return [
+        (f"span-{i}", f"trace-{i}", None, start + timedelta(minutes=i))
+        for i in range(count)
+    ]
+
+
+MATCH_PROJECT = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
+
+
+def test_matching_reads_content_in_bounded_batches(match_reader, monkeypatch):
+    monkeypatch.setattr(dataset_imports, "MATCH_READ_BATCH", 2)
+    reader = match_reader(roots=listed_roots(3))
+
+    items = dataset_imports.trace_match_items(
+        None, MATCH_PROJECT, {"kind": "traces"}, sides=("input",)
+    )
+
+    assert [i["span_id"] for i in items] == ["span-0", "span-1", "span-2"]
+    assert [ids for ids, _ in reader.content_reads] == [
+        ["span-0", "span-1"],
+        ["span-2"],
+    ]
+    first = reader.content_reads[0][1]
+    assert first["project_id"] == str(MATCH_PROJECT.id)
+    assert first["org_id"] == str(MATCH_PROJECT.organization_id)
+    assert first["columns"] == [
+        "id",
+        "trace_id",
+        "parent_span_id",
+        "metadata",
+        "input",
+    ]
+    assert first["start_window"] == (
+        datetime(2026, 11, 19, 10, tzinfo=UTC),
+        datetime(2026, 11, 19, 10, 1, tzinfo=UTC),
+    )
+    # The listing and each batch run under what is left of one wall.
+    assert len(reader.caps) == 3
+    assert all(0 < cap <= 60_000 for cap in reader.caps)
+    assert reader.caps == sorted(reader.caps, reverse=True)
+
+
+def test_too_many_matching_traces_are_refused_before_their_content_is_read(
+    match_reader, monkeypatch
+):
+    monkeypatch.setattr(dataset_imports, "MATCH_MAX_ITEMS", 2)
+    reader = match_reader(roots=listed_roots(5))
+
+    with pytest.raises(ValidationError, match="More than 2 traces match"):
+        dataset_imports.trace_match_items(None, MATCH_PROJECT, {"kind": "traces"})
+
+    assert reader.content_reads == []
+
+
+def test_a_match_read_past_its_time_limit_asks_for_a_narrower_window(match_reader):
+    match_reader(
+        error=DatabaseError(
+            "Received ClickHouse exception, code: 159, server response: private"
+        )
+    )
+
+    with pytest.raises(ValidationError, match="Narrow the window") as refused:
+        dataset_imports.trace_match_items(None, MATCH_PROJECT, {"kind": "traces"})
+
+    assert "private" not in str(refused.value)
 
 
 def versioned(actor):
