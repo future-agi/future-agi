@@ -60,9 +60,13 @@ export const scanPollInterval = (query) =>
 export function useAgentScan(scanId) {
   return useQuery({
     queryKey: ["agents", "scan", scanId],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       unwrap(
-        (await axios.get(endpoints.agentDefinitions.scanDetail(scanId))).data,
+        (
+          await axios.get(endpoints.agentDefinitions.scanDetail(scanId), {
+            signal,
+          })
+        ).data,
       ),
     select: mapScan,
     enabled: !!scanId,
@@ -109,11 +113,12 @@ export function useStopReplacedScan(scanId) {
 export function useConnectedAgent(query) {
   return useQuery({
     queryKey: ["agents", "connected-lookup", query],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       unwrap(
         (
           await axios.get(endpoints.agentDefinitions.connected, {
             params: query,
+            signal,
           })
         ).data,
       ),
@@ -133,9 +138,13 @@ export function useConnectedAgent(query) {
 export function useConnectAvailability() {
   return useQuery({
     queryKey: ["agents", "connect", "availability"],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       unwrap(
-        (await axios.get(endpoints.agentDefinitions.connectAvailability)).data,
+        (
+          await axios.get(endpoints.agentDefinitions.connectAvailability, {
+            signal,
+          })
+        ).data,
       ),
     select: (raw) => ({
       readingEnabled: raw?.reading_enabled === true,

@@ -67,33 +67,31 @@ export const mapConnectedAgent = (raw) => ({
 
 // The generated client types this response as a bare array, but the server
 // sends the paginated envelope, so read it here rather than through it.
-const fetchConnectedAgents = async (args) => {
+const fetchConnectedAgents = async (args, signal) => {
   const res = await axios.get(endpoints.agentDefinitions.list, {
     params: buildConnectedAgentsParams(args),
     paramsSerializer: paramsSerializer(),
+    signal,
   });
   return res.data;
 };
 
 export const MAX_CONNECTED_AGENT_PAGES = 100;
 
-export const fetchAllConnectedAgents = async ({
-  pageSize = 100,
-  search,
-  filters,
-} = {}) => {
+export const fetchAllConnectedAgents = async (
+  { pageSize = 100, search, filters } = {},
+  signal,
+) => {
   const results = [];
   const seen = new Set();
   let total = 0;
 
   const loadPage = async (page) => {
     if (page >= MAX_CONNECTED_AGENT_PAGES) return;
-    const data = await fetchConnectedAgents({
-      page,
-      pageSize,
-      search,
-      filters,
-    });
+    const data = await fetchConnectedAgents(
+      { page, pageSize, search, filters },
+      signal,
+    );
     if (page === 0) {
       total = data?.count ?? 0;
     }
@@ -121,10 +119,10 @@ export function useConnectedAgents(
     // raises no toast.
     meta: { errorHandled: true },
     queryKey: connectedAgentsQueryKey({ page, pageSize, search, filters }),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       page === "all"
-        ? fetchAllConnectedAgents({ pageSize, search, filters })
-        : fetchConnectedAgents({ page, pageSize, search, filters }),
+        ? fetchAllConnectedAgents({ pageSize, search, filters }, signal)
+        : fetchConnectedAgents({ page, pageSize, search, filters }, signal),
     select: (d) => ({
       items: (d.results ?? []).map(mapConnectedAgent),
       total: d.count ?? 0,
@@ -142,8 +140,11 @@ export function useConnectedAgentsInfinite({ pageSize, search, filters }) {
       ...connectedAgentsQueryKey({ page: "all", pageSize, search, filters }),
       "infinite",
     ],
-    queryFn: ({ pageParam }) =>
-      fetchConnectedAgents({ page: pageParam, pageSize, search, filters }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchConnectedAgents(
+        { page: pageParam, pageSize, search, filters },
+        signal,
+      ),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => (last?.next ? pages.length : undefined),
     select: (d) => ({

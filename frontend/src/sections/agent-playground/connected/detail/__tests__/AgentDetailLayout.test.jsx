@@ -516,7 +516,7 @@ describe("AgentDetailLayout", () => {
     await screen.findByRole("option", { name: /^v1/ });
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/agent-definitions/${HOSTED.id}/versions/`,
-      { params: { page: 1, limit: 10 } },
+      { params: { page: 1, limit: 10 }, signal: expect.any(AbortSignal) },
     );
   });
 

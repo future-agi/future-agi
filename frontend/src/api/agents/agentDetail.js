@@ -1,4 +1,5 @@
 import {
+  queryOptions,
   useMutation,
   useQueries,
   useQuery,
@@ -7,13 +8,14 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
+import { agentKeys } from "./agentKeys";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 
 // Agent detail page data (agent pages contract, sections 2-6).
 
 const unwrap = (data) => data?.result ?? data;
 
-export const agentDetailQueryKey = (agentId) => ["agents", "detail", agentId];
+export const agentDetailQueryKey = agentKeys.detail;
 
 const toVersionRef = (v) => (v ? { id: v.id, number: v.version_number } : null);
 
@@ -226,16 +228,17 @@ export const mapVersionDetail = (raw) => ({
   participants: raw.participants,
 });
 
-export async function fetchAgentDetailRaw(agentId) {
+export async function fetchAgentDetailRaw(agentId, { signal } = {}) {
   return unwrap(
-    (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
+    (await axios.get(endpoints.agentDefinitions.detail(agentId), { signal }))
+      .data,
   );
 }
 
 export function useAgentDetail(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: agentDetailQueryKey(agentId),
-    queryFn: () => fetchAgentDetailRaw(agentId),
+    queryFn: ({ signal }) => fetchAgentDetailRaw(agentId, { signal }),
     select: mapAgentDetail,
     enabled: !!agentId && enabled,
   });
@@ -248,11 +251,12 @@ export function useAgentDetail(agentId, { enabled = true } = {}) {
 export function useProviderConfigurationHealth(providerId) {
   return useQuery({
     queryKey: ["agents", "provider-health", providerId],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       unwrap(
         (
           await axios.get(
             endpoints.agentDefinitions.observabilityProvider(providerId),
+            { signal },
           )
         ).data,
       ),
@@ -266,12 +270,13 @@ export function useProviderConfigurationHealth(providerId) {
 
 export function useAgentRuns(agentId, { limit = 5, enabled = true } = {}) {
   return useQuery({
-    queryKey: ["agents", "runs", agentId, limit],
-    queryFn: async () =>
+    queryKey: [...agentKeys.runs(agentId), limit],
+    queryFn: async ({ signal }) =>
       unwrap(
         (
           await axios.get(endpoints.agentDefinitions.runs(agentId), {
             params: { limit },
+            signal,
           })
         ).data,
       ),
@@ -280,23 +285,34 @@ export function useAgentRuns(agentId, { limit = 5, enabled = true } = {}) {
   });
 }
 
+const agentVersionQuery = (agentId, versionId) =>
+  queryOptions({
+    queryKey: agentKeys.version(agentId, versionId),
+    queryFn: async ({ signal }) =>
+      unwrap(
+        (
+          await axios.get(
+            endpoints.agentDefinitions.versionDetail(agentId, versionId),
+            { signal },
+          )
+        ).data,
+      ),
+    enabled: !!agentId && !!versionId,
+  });
+
+// The version as the server sends it, for the forms that edit its snapshot.
+export function useAgentVersionDetail(agentId, versionId) {
+  return useQuery(agentVersionQuery(agentId, versionId));
+}
+
 export function useAgentVersion(
   agentId,
   versionId,
   { pollCheck = false } = {},
 ) {
   return useQuery({
-    queryKey: ["agents", "version", agentId, versionId],
-    queryFn: async () =>
-      unwrap(
-        (
-          await axios.get(
-            endpoints.agentDefinitions.versionDetail(agentId, versionId),
-          )
-        ).data,
-      ),
+    ...agentVersionQuery(agentId, versionId),
     select: mapVersionDetail,
-    enabled: !!agentId && !!versionId,
     refetchInterval: pollCheck
       ? (query) =>
           !query.state.data ||
@@ -313,13 +329,14 @@ export function useAgentVersion(
 // other failure is an error.
 export function useStoredAgent(agentId, versionId, { enabled = true } = {}) {
   return useQuery({
-    queryKey: ["agents", "stored-agent", agentId, versionId],
-    queryFn: async () => {
+    queryKey: agentKeys.storedAgent(agentId, versionId),
+    queryFn: async ({ signal }) => {
       try {
         return unwrap(
           (
             await axios.get(
               endpoints.agentDefinitions.storedAgent(agentId, versionId),
+              { signal },
             )
           ).data,
         );
@@ -353,12 +370,13 @@ export const toVersionValues = (d) => ({
 
 export function useAgentVersionValues(agentId, versionId) {
   return useQuery({
-    queryKey: ["agents", "version", agentId, versionId, "values"],
-    queryFn: async () =>
+    queryKey: agentKeys.versionValues(agentId, versionId),
+    queryFn: async ({ signal }) =>
       unwrap(
         (
           await axios.get(
             endpoints.agentDefinitions.versionValues(agentId, versionId),
+            { signal },
           )
         ).data,
       ),
@@ -372,14 +390,13 @@ const ENVIRONMENTS_PAGE = 100;
 // Every page, newest first: the tab lists all that the agent's count counts, so a new
 // build never pushes an older one off it. A row a new build pushed onto the next page
 // is kept once.
-const listAgentEnvironments = async (agentId) => {
+const listAgentEnvironments = async (agentId, { signal } = {}) => {
   const rows = new Map();
   for (let page = 1; ; page += 1) {
-    const data = await listHarnessEnvironments({
-      agentDefinitionId: agentId,
-      page,
-      limit: ENVIRONMENTS_PAGE,
-    });
+    const data = await listHarnessEnvironments(
+      { agentDefinitionId: agentId, page, limit: ENVIRONMENTS_PAGE },
+      { signal },
+    );
     const results = data?.results ?? [];
     for (const row of results) if (!rows.has(row.id)) rows.set(row.id, row);
     if (!results.length || page >= (data?.total_pages ?? page)) {
@@ -390,8 +407,8 @@ const listAgentEnvironments = async (agentId) => {
 
 export function useAgentEnvironments(agentId, { enabled = true } = {}) {
   return useQuery({
-    queryKey: ["agents", "environments", agentId],
-    queryFn: () => listAgentEnvironments(agentId),
+    queryKey: agentKeys.environments(agentId),
+    queryFn: ({ signal }) => listAgentEnvironments(agentId, { signal }),
     select: (d) =>
       (d?.results ?? []).map((e) => ({
         id: e.id,
@@ -412,12 +429,12 @@ export function useAgentEnvironments(agentId, { enabled = true } = {}) {
 const invalidateVersions = (queryClient, agentId) =>
   Promise.all([
     queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.versionList(agentId) }),
     queryClient.invalidateQueries({
-      queryKey: ["agent-definition-versions", agentId],
+      queryKey: agentKeys.versionReads(agentId),
     }),
-    queryClient.invalidateQueries({ queryKey: ["agents", "version", agentId] }),
     queryClient.invalidateQueries({
-      queryKey: ["agents", "build-preflight", agentId],
+      queryKey: agentKeys.buildPreflights(agentId),
     }),
   ]);
 
@@ -430,12 +447,12 @@ export function useDeleteAgent(agentId) {
     onSuccess: () => {
       [
         agentDetailQueryKey(agentId),
-        ["agents", "version", agentId],
-        ["agents", "environments", agentId],
-        ["agents", "runs", agentId],
-        ["agents", "stored-agent", agentId],
-        ["agents", "build-preflight", agentId],
-        ["agent-definition-versions", agentId],
+        agentKeys.versionReads(agentId),
+        agentKeys.environments(agentId),
+        agentKeys.runs(agentId),
+        agentKeys.storedAgents(agentId),
+        agentKeys.buildPreflights(agentId),
+        agentKeys.versionList(agentId),
       ].forEach((queryKey) => queryClient.removeQueries({ queryKey }));
       queryClient.removeQueries({
         predicate: ({ queryKey }) =>
@@ -444,7 +461,7 @@ export function useDeleteAgent(agentId) {
           queryKey[3] === agentId,
       });
       return queryClient.invalidateQueries({
-        queryKey: ["agents", "connected"],
+        queryKey: agentKeys.connected,
       });
     },
   });
@@ -512,7 +529,7 @@ export function useEditAgentConnection(agentId) {
     onSuccess: () =>
       Promise.all([
         invalidateVersions(queryClient, agentId),
-        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
       ]),
   });
 }
@@ -531,9 +548,9 @@ export function useSetObservability(agentId, { errorHandled = false } = {}) {
           queryKey: agentDetailQueryKey(agentId),
         }),
         queryClient.invalidateQueries({
-          queryKey: ["agents", "build-preflight", agentId],
+          queryKey: agentKeys.buildPreflights(agentId),
         }),
-        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
       ]),
   });
 }
@@ -565,9 +582,9 @@ export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
           queryKey: agentDetailQueryKey(agentId),
         }),
         queryClient.invalidateQueries({
-          queryKey: ["agents", "build-preflight", agentId],
+          queryKey: agentKeys.buildPreflights(agentId),
         }),
-        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
         queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
       ]),
   });
@@ -615,10 +632,10 @@ export function useEnvironmentObservability(
             : null,
           agentId
             ? queryClient.invalidateQueries({
-                queryKey: ["agents", "build-preflight", agentId],
+                queryKey: agentKeys.buildPreflights(agentId),
               })
             : null,
-          queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+          queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
           queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
         ].filter(Boolean),
       ),
@@ -652,11 +669,12 @@ export function useOpenTracingPr(agentId) {
 export function useObserveSetupCode() {
   return useQuery({
     queryKey: ["observe-setup-code"],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       unwrap(
         (
           await axios.get(endpoints.project.getCodeBlockTracer, {
             params: { project_type: "observe" },
+            signal,
           })
         ).data,
       ),
@@ -684,7 +702,7 @@ export function useChangeVersion(agentId) {
     onSuccess: (_data, variables) =>
       Promise.all([
         invalidateVersions(queryClient, agentId),
-        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
         ...(variables?.kind === "skills"
           ? [queryClient.invalidateQueries({ queryKey: ["skills"] })]
           : []),
@@ -705,7 +723,7 @@ export function useRestoreVersion(agentId) {
     onSuccess: () =>
       Promise.all([
         invalidateVersions(queryClient, agentId),
-        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
         queryClient.invalidateQueries({ queryKey: ["skills"] }),
       ]),
   });
@@ -728,7 +746,7 @@ export function useSetProduction(agentId) {
       Promise.all([
         invalidateVersions(queryClient, agentId),
         queryClient.invalidateQueries({
-          queryKey: ["agents", "environments", agentId],
+          queryKey: agentKeys.environments(agentId),
         }),
       ]),
   });
@@ -782,7 +800,7 @@ export function useSetEnvironmentPolicy(agentId) {
     onSuccess: () =>
       Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ["agents", "environments", agentId],
+          queryKey: agentKeys.environments(agentId),
         }),
         invalidateVersions(queryClient, agentId),
       ]),
@@ -792,11 +810,12 @@ export function useSetEnvironmentPolicy(agentId) {
 // What a build from the agent would find: the version, its check, its code.
 export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
   return useQuery({
-    queryKey: ["agents", "build-preflight", agentId, versionId ?? null],
-    queryFn: async () =>
+    queryKey: agentKeys.buildPreflight(agentId, versionId),
+    queryFn: async ({ signal }) =>
       (
         await axios.get(endpoints.agentDefinitions.buildPreflight(agentId), {
           params: versionId ? { version_id: versionId } : {},
+          signal,
         })
       ).data,
     enabled: !!agentId && enabled,
@@ -831,9 +850,11 @@ export function useCodeTree(
 ) {
   return useQuery({
     queryKey: ["agents", "code", "tree", agentId, versionId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       nullOn404(() =>
-        axios.get(endpoints.agentDefinitions.codeTree(agentId, versionId)),
+        axios.get(endpoints.agentDefinitions.codeTree(agentId, versionId), {
+          signal,
+        }),
       ),
     enabled: !!agentId && !!versionId && enabled,
     ...(retry !== undefined ? { retry } : {}),
@@ -844,10 +865,11 @@ export function useCodeTree(
 export function useCodeFile(agentId, versionId, path) {
   return useQuery({
     queryKey: ["agents", "code", "file", agentId, versionId, path],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       nullOn404(() =>
         axios.get(endpoints.agentDefinitions.codeFile(agentId, versionId), {
           params: { path },
+          signal,
         }),
       ),
     enabled: !!agentId && !!versionId && !!path,
@@ -868,10 +890,11 @@ export function useCodeChanges(
       versionId,
       against ?? null,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       nullOn404(() =>
         axios.get(endpoints.agentDefinitions.codeChanges(agentId, versionId), {
           params: against ? { against } : {},
+          signal,
         }),
       ),
     enabled: !!agentId && !!versionId && enabled,
@@ -881,10 +904,11 @@ export function useCodeChanges(
 export function useCodeCompare(agentId, versionId, against) {
   return useQuery({
     queryKey: ["agents", "code", "compare", agentId, versionId, against],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       nullOn404(() =>
         axios.get(endpoints.agentDefinitions.codeCompare(agentId, versionId), {
           params: { against },
+          signal,
         }),
       ),
     enabled: !!agentId && !!versionId && !!against,
@@ -901,7 +925,7 @@ export function useVersionDiff(agentId, baseVersionId, targetVersionId) {
       baseVersionId,
       targetVersionId,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const versionDiffUrl = endpoints.agentDefinitions?.versionDiff;
       if (typeof versionDiffUrl !== "function") {
         throw new Error("Version diff endpoint is unavailable.");
@@ -913,6 +937,7 @@ export function useVersionDiff(agentId, baseVersionId, targetVersionId) {
               base_version_id: baseVersionId,
               target_version_id: targetVersionId,
             },
+            signal,
           })
         ).data,
       );
@@ -940,13 +965,14 @@ export function useCodePatches(agentId, versionId, against, batches) {
         against,
         paths,
       ],
-      queryFn: async () =>
+      queryFn: async ({ signal }) =>
         (
           await axios.get(
             endpoints.agentDefinitions.codePatches(agentId, versionId),
             {
               params: { against, path: paths },
               paramsSerializer: { indexes: null },
+              signal,
             },
           )
         ).data,

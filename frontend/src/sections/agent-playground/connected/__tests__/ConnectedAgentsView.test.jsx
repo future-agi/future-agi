@@ -201,6 +201,7 @@ describe("ConnectedAgentsView", () => {
     expect(axios.get).toHaveBeenLastCalledWith("/simulate/agent-definitions/", {
       params: { page: 2, limit: 25 },
       paramsSerializer: expect.any(Object),
+      signal: expect.any(AbortSignal),
     });
   });
 
