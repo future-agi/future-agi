@@ -329,9 +329,12 @@ func IsGatewayRateLimit(err error) bool {
 // learn that the endpoint wants a bearer token.
 const BearerChallenge = `Bearer realm="agentcc-gateway"`
 
+// CodeGuardrailUnavailable is the code of ErrGuardrailUnavailable.
+const CodeGuardrailUnavailable = "guardrail_unavailable"
+
 // ErrGuardrailUnavailable distinguishes execution failures from content decisions.
 func ErrGuardrailUnavailable(message string) *APIError {
-	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_unavailable", message)
+	return newAPIError(http.StatusServiceUnavailable, "guardrail", CodeGuardrailUnavailable, message)
 }
 
 // WriteError writes an OpenAI-compatible error JSON response. A 401 carries

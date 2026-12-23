@@ -1131,6 +1131,27 @@ Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
 **Who notices:** a script that creates keys right after a deploy and reads the
 status. **What to do:** try again on a 503.
 
+### A caller's time limit no longer takes a connected account out of use
+
+- A connected account keeps serving its workspace when one caller's time limit
+  (`x-agentcc-timeout` or `x-agentcc-deadline-ms`) ends a request, when that
+  caller leaves, or when the gateway refuses the request itself, for example
+  for a budget. Each of these had put the account into cooldown for everyone.
+- The account still cools down after its own 429 or 5xx, and after the
+  gateway's own timeout. One exception: its failure may not count when the
+  gateway then refuses the retry. Messages and Google routes do not read
+  `x-agentcc-deadline-ms`, so there the gateway's timeout ends the call.
+- A 401 still marks it for sign-in, except on non-stream Google
+  `generateContent`, which does not yet report the account.
+- A caller's time limit also no longer counts as a failure of the shared Redis
+  connection in tool-call budgets, MCP approvals, rate-limit usage and
+  idempotency keys. A Redis that does not answer still does.
+
+Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
+`TestAccountPoolFailoverPastTheDeadlineCoolsOnlyTheCalledAccount`,
+`TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
+`TestHungRedisOpensTheBreakerForRequestStores`.
+
 ### Provider failures name their cause class
 
 A provider failure's client error carries `error.metadata.error_class` of
