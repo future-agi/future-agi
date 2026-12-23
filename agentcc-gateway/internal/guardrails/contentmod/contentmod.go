@@ -199,6 +199,14 @@ func (g *ContentModerationGuardrail) Stage() guardrails.Stage { return guardrail
 
 // Check evaluates messages for harmful content.
 func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("content moderation interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -224,7 +232,12 @@ func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrail
 	for _, cat := range g.categories {
 		select {
 		case <-ctx.Done():
-			return &guardrails.CheckResult{Pass: true}
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("content moderation interrupted: %v", ctx.Err()),
+				Err:     ctx.Err(),
+			}
 		default:
 		}
 

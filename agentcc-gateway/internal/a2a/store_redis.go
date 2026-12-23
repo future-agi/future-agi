@@ -102,7 +102,7 @@ func (r *redisTaskStore) ttlMs() int64 {
 
 var (
 	a2aStoreScript = redis.NewScript(`
-redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2], 'owner_org', ARGV[4])
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2], 'owner_org', ARGV[4], 'owner_key', ARGV[5])
 local ttl = tonumber(ARGV[3])
 if ttl > 0 then
   redis.call('PEXPIRE', KEYS[1], ttl)
@@ -111,7 +111,7 @@ return 1
 `)
 	a2aClaimScript = redis.NewScript(`
 local fence = redis.call('HINCRBY', KEYS[1], 'fence', 1)
-redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2], 'owner_org', ARGV[6])
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'payload', ARGV[2], 'owner_org', ARGV[6], 'owner_key', ARGV[7])
 local ttl = tonumber(ARGV[3])
 if ttl > 0 then
   redis.call('PEXPIRE', KEYS[1], ttl)
@@ -149,16 +149,17 @@ end
 return 1
 `)
 	a2aGetOrFailAbandonedScript = redis.NewScript(`
-if redis.call('EXISTS', KEYS[1]) == 0 then return {0, '', '', ''} end
+if redis.call('EXISTS', KEYS[1]) == 0 then return {0, '', '', '', ''} end
 local state = redis.call('HGET', KEYS[1], 'state') or ''
 local payload = redis.call('HGET', KEYS[1], 'payload') or ''
 local owner_org = redis.call('HGET', KEYS[1], 'owner_org') or ''
+local owner_key = redis.call('HGET', KEYS[1], 'owner_key') or ''
 local fence = tonumber(redis.call('HGET', KEYS[1], 'fence') or '0') or 0
 if state == 'working' and fence > 0 and redis.call('EXISTS', KEYS[2]) == 0 then
   redis.call('HSET', KEYS[1], 'state', 'failed')
-  return {2, 'failed', payload, owner_org}
+  return {2, 'failed', payload, owner_org, owner_key}
 end
-return {1, state, payload, owner_org}
+return {1, state, payload, owner_org, owner_key}
 `)
 	a2aCancelScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return {0, ''} end
@@ -166,6 +167,11 @@ local expected_org = ARGV[1]
 if expected_org ~= nil then
   local owner_org = redis.call('HGET', KEYS[1], 'owner_org') or ''
   if owner_org ~= expected_org then return {0, ''} end
+end
+local expected_key = ARGV[2]
+if expected_key ~= nil then
+  local owner_key = redis.call('HGET', KEYS[1], 'owner_key') or ''
+  if owner_key ~= expected_key then return {0, ''} end
 end
 local state = redis.call('HGET', KEYS[1], 'state') or ''
 local payload = redis.call('HGET', KEYS[1], 'payload') or ''
@@ -193,6 +199,7 @@ func (r *redisTaskStore) store(task *Task) error {
 			string(payload),
 			r.ttlMs(),
 			task.owner.OrgID,
+			task.owner.KeyID,
 		).Err()
 	})
 }
@@ -218,6 +225,7 @@ func (r *redisTaskStore) claimLease(task *Task, owner string, leaseTTL time.Dura
 			owner,
 			leaseTTL.Milliseconds(),
 			task.owner.OrgID,
+			task.owner.KeyID,
 		).Int64()
 		if err != nil {
 			return err
@@ -300,7 +308,7 @@ func (r *redisTaskStore) get(id string) (*Task, bool, error) {
 		if err != nil {
 			return err
 		}
-		if len(res) < 4 {
+		if len(res) < 5 {
 			return nil
 		}
 		code, _ := res[0].(int64)
@@ -310,11 +318,13 @@ func (r *redisTaskStore) get(id string) (*Task, bool, error) {
 		state, _ := res[1].(string)
 		payload, _ := res[2].(string)
 		ownerOrg, _ := res[3].(string)
+		ownerKey, _ := res[4].(string)
 		decoded, err := decodeTask(payload, state)
 		if err != nil {
 			return err
 		}
 		decoded.owner.OrgID = ownerOrg
+		decoded.owner.KeyID = ownerKey
 		task = decoded
 		found = true
 		return nil
@@ -325,14 +335,18 @@ func (r *redisTaskStore) get(id string) (*Task, bool, error) {
 }
 
 func (r *redisTaskStore) cancelTask(id string) (*Task, bool, error) {
-	return r.cancelTaskWithOrg(id, nil)
+	return r.cancelTaskWithOwner(id, nil, nil)
 }
 
 func (r *redisTaskStore) cancelTaskForOrg(id, orgID string) (*Task, bool, error) {
-	return r.cancelTaskWithOrg(id, &orgID)
+	return r.cancelTaskWithOwner(id, &orgID, nil)
 }
 
-func (r *redisTaskStore) cancelTaskWithOrg(id string, orgID *string) (*Task, bool, error) {
+func (r *redisTaskStore) cancelTaskForCaller(id string, caller Caller) (*Task, bool, error) {
+	return r.cancelTaskWithOwner(id, &caller.OrgID, &caller.KeyID)
+}
+
+func (r *redisTaskStore) cancelTaskWithOwner(id string, orgID, keyID *string) (*Task, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
@@ -342,6 +356,9 @@ func (r *redisTaskStore) cancelTaskWithOrg(id string, orgID *string) (*Task, boo
 		var args []interface{}
 		if orgID != nil {
 			args = append(args, *orgID)
+			if keyID != nil {
+				args = append(args, *keyID)
+			}
 		}
 		res, err := a2aCancelScript.Run(ctx, rdb,
 			[]string{r.taskKey(id), r.leaseKey(id)},

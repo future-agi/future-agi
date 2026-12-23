@@ -24,6 +24,7 @@ from model_hub.services.eval_group import (
     filter_eval_templates_for_group_scope,
 )
 from model_hub.utils.function_eval_params import get_function_params_schema
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.utils.utils import fetch_required_keys_for_eval_template
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -83,6 +84,9 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
         "feature:eval_group_list" is opted in. No query semantics change.
         """
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             name = request.validated_query_data.get("name")
             page_size = request.validated_query_data["page_size"]
             page_number = request.validated_query_data["page_number"]
@@ -95,8 +99,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                     Q(
                         workspace=request.workspace,
                         deleted=False,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=organization,
                     )
                     | Q(is_sample=True, deleted=False)
                 )
@@ -147,7 +150,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                 EvalTemplate.no_workspace_objects.db_manager(
                     DATABASE_FOR_EVAL_GROUP_LIST
                 ).filter(id__in=list(all_template_ids)),
-                getattr(request, "organization", None) or request.user.organization,
+                organization,
                 request.workspace,
             )
             template_id_to_template = {
@@ -192,6 +195,9 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
     def retrieve(self, request, *args, **kwargs):
         """Retrieve a specific eval group"""
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             eval_group_id = kwargs.get("pk")
             name = request.query_params.get("name")
 
@@ -199,8 +205,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                 eval_group = EvalGroup.no_workspace_objects.get(
                     Q(
                         id=eval_group_id,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=organization,
                         workspace=request.workspace,
                     )
                     | Q(id=eval_group_id, is_sample=True)
@@ -217,7 +222,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             )
             eval_templates = filter_eval_templates_for_group_scope(
                 EvalTemplate.no_workspace_objects.filter(id__in=template_ids),
-                getattr(request, "organization", None) or request.user.organization,
+                organization,
                 request.workspace,
             )
 
@@ -350,13 +355,15 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
     def update(self, request, *args, **kwargs):
         """Update a eval group"""
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             partial = kwargs.pop("partial", False)
             eval_group_id = kwargs.get("pk")
             try:
                 eval_group = EvalGroup.objects.get(
                     id=eval_group_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
@@ -394,12 +401,14 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         """Delete a eval group (soft delete)"""
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             eval_group_id = kwargs.get("pk")
             try:
                 eval_group = EvalGroup.objects.get(
                     id=eval_group_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
@@ -432,11 +441,13 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             if not eval_group_id:
                 return self._gm.bad_request("Eval group id is required")
 
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 EvalGroup.objects.get(
                     id=eval_group_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
@@ -474,12 +485,14 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             deselected_evals = payload.get("deselected_evals", [])
             params = payload.get("params", {})
 
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 eval_group = EvalGroup.no_workspace_objects.get(
                     Q(
                         id=eval_group_id,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=organization,
                         workspace=request.workspace,
                     )
                     | Q(id=eval_group_id, is_sample=True)

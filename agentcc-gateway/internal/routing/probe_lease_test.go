@@ -178,7 +178,7 @@ func TestProbeLeasePointerIsolation(t *testing.T) {
 }
 
 func TestProbeLeaseCancellationClassification(t *testing.T) {
-	for _, mode := range []string{"client", "raw-cancel", "deadline", "deadline-with-canceled-adapter", "http504"} {
+	for _, mode := range []string{"client", "caller-limit", "raw-cancel", "deadline", "deadline-with-canceled-adapter", "http504"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := probeLeaseConfig(1)
 			cfg.OnStatusCodes = []int{500}
@@ -194,6 +194,11 @@ func TestProbeLeaseCancellationClassification(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 				err = serverErr()
+			case "caller-limit":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadlineCause(ctx, time.Now().Add(-time.Second), models.ErrRequestTimeLimit)
+				defer cancel()
+				err = models.ErrGatewayTimeout("the adapter's own error")
 			case "deadline", "deadline-with-canceled-adapter":
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
