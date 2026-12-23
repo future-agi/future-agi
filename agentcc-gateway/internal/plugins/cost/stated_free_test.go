@@ -330,3 +330,102 @@ func TestRoutedEmbeddingAliasWithOwnRateStaysUnpriced(t *testing.T) {
 		})
 	}
 }
+
+// A bundled non-chat/non-embedding rate outside the monetary table (such as a
+// search model with tiered per-query pricing) still vetoes the free label when
+// routed as an embedding alias to a stated-free wire model.
+func TestRoutedEmbeddingBundledNonTokenAliasStaysUnpriced(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	if !db.StatedNonzero("exa_ai/search", "volcengine", "") {
+		t.Fatal("fixture: exa_ai/search must report StatedNonzero")
+	}
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	rc := embeddingRC("exa_ai/search", "volcengine", &models.EmbeddingRequest{Model: "doubao-embedding"})
+	p.ProcessResponse(context.Background(), rc)
+	if cost, present := rc.Metadata["cost"]; present || rc.Metadata["cost_source"] != CostSourceUnpriced {
+		t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, CostSourceUnpriced)
+	}
+}
+
+// A bare non-token rate (per-query) must not suppress an exact qualified free
+// embedding declaration on a direct call.
+func TestDirectQualifiedFreeEmbeddingIgnoresBareNonTokenRate(t *testing.T) {
+	perQuery := 0.01
+	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{
+		"Embeddings": {Pricing: &modeldb.PricingOverride{InputPerQuery: &perQuery}},
+	})
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	rc := embeddingRC("gigachat/Embeddings", "gigachat", &models.EmbeddingRequest{Model: "gigachat/Embeddings"})
+	p.ProcessResponse(context.Background(), rc)
+	if cost, present := rc.Metadata["cost"]; present || rc.Metadata["cost_source"] != models.CostSourceModelDB {
+		t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, models.CostSourceModelDB)
+	}
+}
+
+// When Cohere's qualified namespace supplies a free declaration, an org custom
+// price on that exact qualified key still vetoes the free label.
+func TestCohereQualifiedFreeRespectsOrgPriceOnSameKey(t *testing.T) {
+	zero := 0.0
+	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{
+		"cohere/team-embed": {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}},
+	})
+	store := tenant.NewStore()
+	store.Set("org-1", &tenant.OrgConfig{
+		CostTracking: &tenant.CostTrackingConfig{
+			Enabled:       true,
+			CustomPricing: map[string]*tenant.CustomPricing{"cohere/team-embed": {InputPerMTok: 1}},
+		},
+	})
+	p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
+	rc := embeddingRC("team-embed-alias", "cohere-custom", &models.EmbeddingRequest{Model: "team-embed"})
+	rc.EmbeddingPriceTable = "cohere"
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
+	p.ProcessResponse(context.Background(), rc)
+	if cost, present := rc.Metadata["cost"]; present || rc.Metadata["cost_source"] != CostSourceUnpriced {
+		t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, CostSourceUnpriced)
+	}
+}
+
+// A renamed Azure provider keeps an explicit zero price on its qualified
+// deployment key, while a deployment name colliding with another vendor's bare
+// free entry stays unpriced.
+func TestAzureDeploymentFreeProvenance(t *testing.T) {
+	zero := 0.0
+	for _, tc := range []struct {
+		name      string
+		served    string
+		overrides map[string]modeldb.ModelOverride
+		want      string
+	}{
+		{
+			name:      "qualified-azure-zero-override",
+			served:    "team-embed",
+			overrides: map[string]modeldb.ModelOverride{"azure/team-embed": {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}},
+			want:      models.CostSourceModelDB,
+		},
+		{
+			name:      "bare-azure-zero-override",
+			served:    "team-embed",
+			overrides: map[string]modeldb.ModelOverride{"team-embed": {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}},
+			want:      models.CostSourceModelDB,
+		},
+		{
+			name:      "unrelated-vendor-bare-free-collision",
+			served:    "doubao-embedding",
+			overrides: nil,
+			want:      CostSourceUnpriced,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := modeldb.New(modeldb.BundledModels, tc.overrides)
+			p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+			rc := embeddingRC("team-embed-alias", "embedder", &models.EmbeddingRequest{Model: "azure/" + tc.served})
+			rc.EmbeddingServedModel = tc.served
+			rc.EmbeddingPriceTable = "azure"
+			p.ProcessResponse(context.Background(), rc)
+			if cost, present := rc.Metadata["cost"]; present || rc.Metadata["cost_source"] != tc.want {
+				t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, tc.want)
+			}
+		})
+	}
+}
