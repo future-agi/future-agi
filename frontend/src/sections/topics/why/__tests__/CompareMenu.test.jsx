@@ -157,7 +157,7 @@ async function settle(answer) {
   });
 }
 
-// Named by what it compares now: "Compare When it started: Nov 25".
+// Named by what it compares now: "Compare When it started: Nov 24".
 const compareButton = () => screen.getByRole("button", { name: /^Compare / });
 // The state the page a start opened was given.
 const openedState = () =>
@@ -242,8 +242,8 @@ describe("Compare, before a release", () => {
   it("names what it compares now, with the days either side on hover", async () => {
     renderMenu();
     const button = compareButton();
-    expect(button).toHaveAccessibleName("Compare When it started: Nov 25");
-    expect(button).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    expect(button).toHaveAccessibleName("Compare When it started: Nov 24");
+    expect(button).toHaveTextContent(/^Compare When it started: Nov 24$/);
     fireEvent.mouseOver(button);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
@@ -461,7 +461,7 @@ describe("Previous 7 days", () => {
     expect(axios.post).not.toHaveBeenCalled();
     expect(compareButton()).toHaveTextContent(/^Compare Previous 7 days$/);
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Comparing the last 7 days with the 7 before: Before Nov 23–24 · After Nov 25–26. The explanation still uses the day it started, Nov 25.",
+      "Comparing the last 7 days with the 7 before: Before Nov 23–24 · After Nov 25–26. The explanation still uses the day it started, Nov 24.",
       { variant: "info" },
     );
     fireEvent.click(compareButton());
@@ -473,10 +473,10 @@ describe("Previous 7 days", () => {
     await settle(() => {});
     expect(axios.post).not.toHaveBeenCalled();
     expect(compareButton()).toHaveTextContent(
-      /^Compare When it started: Nov 25$/,
+      /^Compare When it started: Nov 24$/,
     );
     expect(enqueueSnackbar).toHaveBeenLastCalledWith(
-      "Comparing from the day it started, Nov 25.",
+      "Comparing from the day it started, Nov 24.",
       { variant: "info" },
     );
   });
@@ -487,9 +487,9 @@ describe("Previous 7 days", () => {
     expect(shown).toMatchObject({ before: 91.5, after: 62.5, delta: -29 });
     expect(shown.windows).toEqual({ before: "Nov 23–24", after: "Nov 25–26" });
     expect(compareValue(saved, "previous")).toBe("Previous 7 days");
-    expect(compareValue(saved)).toBe("When it started: Nov 25");
+    expect(compareValue(saved)).toBe("When it started: Nov 24");
     expect(compareTip(saved, "previous")).toBe(
-      "Before Nov 23–24 · After Nov 25–26 · Explained from when it started, Nov 25",
+      "Before Nov 23–24 · After Nov 25–26 · Explained from when it started, Nov 24",
     );
     // Not a change found in the series: nothing to read in place.
     expect(shownPreviousDays(noiseExplanation(), "previous")).toBeNull();
@@ -738,16 +738,13 @@ describe("A saved comparison", () => {
 });
 
 describe("What Compare names", () => {
-  it("names the first day after a change found in the series", () => {
-    expect(compareValue(explanation())).toBe("When it started: Nov 25");
+  it("names the onset's own day for an hourly change, late in it or early", () => {
+    // The tooltip, the chart and the timeline all say Nov 24, 22:00 UTC: the
+    // chip names that day, not the first whole one after it.
+    expect(compareValue(explanation())).toBe("When it started: Nov 24");
     expect(compareTip(explanation())).toBe(
       "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
     );
-  });
-
-  it("names the onset's own day for an hourly change early in a day", () => {
-    // The tooltip says Changed Nov 24, 04:00 UTC: the chip says Nov 24,
-    // not the first whole day after it.
     const early = explanation();
     early.result.change.onset = {
       ...early.result.change.onset,

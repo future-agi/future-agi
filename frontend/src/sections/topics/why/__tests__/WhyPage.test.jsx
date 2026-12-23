@@ -754,7 +754,7 @@ describe("The verdict", () => {
     renderPage();
     // From the first full day after the change.
     const compare = screen.getByRole("button", {
-      name: "Compare When it started: Nov 25",
+      name: "Compare When it started: Nov 24",
     });
     expect(compare).toHaveAttribute("data-testid", "why-scope-compare");
     // The days are no longer chips of their own.
@@ -815,7 +815,7 @@ describe("The verdict", () => {
     const compare = screen.getByTestId("why-scope-compare");
     expect(measure).toHaveTextContent(/^Measure Task completion$/);
     expect(scope).toHaveTextContent(/^Scope Whole project$/);
-    expect(compare).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    expect(compare).toHaveTextContent(/^Compare When it started: Nov 24$/);
     expect(
       measure.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -1493,7 +1493,7 @@ describe("Release markers", () => {
   it("offers Compare after the scope", () => {
     renderPage();
     expect(
-      screen.getByRole("button", { name: "Compare When it started: Nov 25" }),
+      screen.getByRole("button", { name: "Compare When it started: Nov 24" }),
     ).toBeEnabled();
   });
 
@@ -2130,7 +2130,7 @@ describe("A topic's toolbar", () => {
       /^Scope Refund status$/,
     );
     const compare = screen.getByTestId("why-scope-compare");
-    expect(compare).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    expect(compare).toHaveTextContent(/^Compare When it started: Nov 24$/);
     // Each is a button that opens its menu, with the menu's chevron.
     for (const id of [
       "why-scope-measure",
