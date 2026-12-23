@@ -527,13 +527,14 @@ def provision_key(
                 .first()
             )
             if raced_row is None:
-                api_key = AgentccAPIKey.no_workspace_objects.create(
-                    gateway_key_id=result["id"],
-                    user=user,
-                    organization=org,
-                    workspace=None,
+                create_fields: dict[str, Any] = {
+                    "gateway_key_id": result["id"],
+                    "user": user,
+                    "organization": org,
+                    "workspace": None,
                     **non_ownership_fields,
-                )
+                }
+                api_key = AgentccAPIKey.no_workspace_objects.create(**create_fields)
             else:
                 # Complete a row that a racing sync stored without key_hash/user,
                 # preserving its established organization and workspace scope.
