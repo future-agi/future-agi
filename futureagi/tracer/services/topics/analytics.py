@@ -1657,6 +1657,7 @@ def topic_aggregates(
     measure_id: str | None,
     topic_ids=None,
     with_users: bool = True,
+    under: str | None = None,
     _stamp: str | None = None,
 ) -> dict:
     """{topic_id | None: counts} over the lens's assignments in the window:
@@ -1665,7 +1666,8 @@ def topic_aggregates(
     the measure's aggregates (with its ``value``). Merged topics count under
     the topic they went into; hidden topics count as Other (None), or under
     the lens's own Other topic when it has one, as its row, its page and its
-    daily bars all read it.
+    daily bars all read it. ``under`` is the one topic read when that is a
+    sub-topic: its units, which are its topic's too, count under it.
 
     With ``_stamp`` (the lens's ``data_stamp``) the grouped rows and the
     users are each kept (``shared_read``): the users do not depend on the
@@ -1744,6 +1746,7 @@ def topic_aggregates(
             key = None
         if key is None:
             key = other
+        key = under or key
         members.setdefault(key, []).append(raw)
         group = groups.get(key)
         if group is None:
@@ -2134,6 +2137,8 @@ def topic_rows(
             else _prev_unit_ids(project, config, filters, _daily_span(end))
         )
     with_measure = bool((_context or {}).get("daily_measure"))
+    # A sub-topic read by itself (its own page) counts its units.
+    under = ids[0] if topic_ids and len(ids) == 1 and topics[0].parent_id else None
 
     def read_now() -> dict:
         return topic_aggregates(
@@ -2144,6 +2149,7 @@ def topic_rows(
             measure_id=agg_measure,
             topic_ids=ids if topic_ids else None,
             with_users=not lean,
+            under=under,
             _stamp=stamp,
         )
 
@@ -2159,6 +2165,7 @@ def topic_rows(
             measure_id=agg_measure,
             topic_ids=ids if topic_ids else None,
             with_users=False,
+            under=under,
             _stamp=stamp,
         )
 
@@ -2173,6 +2180,7 @@ def topic_rows(
             measure_id=measure_id,
             unit_ids=series_ids,
             with_measure=with_measure,
+            under=under,
             _stamp=stamp,
         )
 
@@ -3155,13 +3163,14 @@ def daily(
     measure_id: str,
     unit_ids,
     with_measure: bool = True,
+    under: str | None = None,
     _stamp: str | None = None,
 ) -> dict[str, list[dict]]:
     """{topic_id: [{"date", "sessions", "measure"}]} for the 14 days ending
     at the window's end, zero-filled (a day with no units has measure
     None). Merged topics count under the topic they went into; the lens's
     own Other topic counts hidden topics' units and unsorted ones too, as
-    its row does.
+    its row does, and a sub-topic read by itself (``under``) its own.
 
     ``with_measure=False`` counts the units only (every measure None): the
     assignments hold that alone, so the read never joins the facts. With
@@ -3240,6 +3249,7 @@ def daily(
         tid = row["topic_id"] and alias.get(str(row["topic_id"]), str(row["topic_id"]))
         if not tid or tid in hidden:
             tid = other
+        tid = under or tid
         if tid not in wanted:
             continue
         day = row["day"]
