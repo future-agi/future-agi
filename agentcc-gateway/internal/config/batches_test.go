@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,30 @@ func TestBatchRetention(t *testing.T) {
 	set.loadEnv()
 	if set.ResultRetention != 72*time.Hour {
 		t.Errorf("a value that is no duration changed the setting to %s", set.ResultRetention)
+	}
+}
+
+// The gateway loads its settings with Load: the environment wins over the file.
+func TestBatchRetentionIsLoaded(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("batches:\n  result_retention: 48h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(path string) time.Duration {
+		t.Helper()
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Batches.Retention(true)
+	}
+	t.Setenv(EnvBatchResultRetention, "")
+	if got := load(file); got != 48*time.Hour {
+		t.Errorf("from the file = %s, want 48h", got)
+	}
+	t.Setenv(EnvBatchResultRetention, "72h")
+	if a, b := load(file), load(""); a != 72*time.Hour || b != 72*time.Hour {
+		t.Errorf("with %s=72h = %s over the file and %s without one, want 72h", EnvBatchResultRetention, a, b)
 	}
 }
 
