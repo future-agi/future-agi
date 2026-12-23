@@ -198,24 +198,30 @@ function Get-ClickHouseRunningPassword {
   param([string]$ProjectName)
   $id = @(Invoke-Probe { docker ps -aq --filter "label=com.docker.compose.project=$ProjectName" --filter 'label=com.docker.compose.service=clickhouse' }) | Select-Object -First 1
   if (-not $id) { return $null }
-  # JSON preserves embedded CR/LF; Docker writes UTF-8 regardless of the
-  # native output encoding Windows PowerShell uses to read it.
+  # Read only CLICKHOUSE_PASSWORD= entries from the container environment so
+  # other variables are never printed. JSON preserves embedded CR/LF; Docker
+  # writes UTF-8 regardless of Windows PowerShell's native output encoding.
+  $format = '{{range .Config.Env}}{{if ge (len .) 20}}{{if eq (slice . 0 20) "CLICKHOUSE_PASSWORD="}}{{json .}}{{"\n"}}{{end}}{{end}}{{end}}END'
   $savedEncoding = [Console]::OutputEncoding
   try {
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $json = Invoke-Probe { docker inspect --format '{{json .Config.Env}}' $id }
+    $raw = @(Invoke-Probe { docker inspect --format $format $id })
   } finally {
     [Console]::OutputEncoding = $savedEncoding
   }
-  if (-not $json) { return $null }
-  try { $entries = ConvertFrom-Json -InputObject $json -ErrorAction Stop } catch {
-    # Parser diagnostics may quote the input.
-    throw "Could not read the environment of this install's ClickHouse container."
-  }
+  if ($raw.Count -eq 0 -or $raw[$raw.Count - 1] -cne 'END') { return $null }
   $prefix = 'CLICKHOUSE_PASSWORD='
   $password = ''
-  foreach ($entry in $entries) {
-    if ($entry.StartsWith($prefix, [StringComparison]::Ordinal)) { $password = $entry.Substring($prefix.Length) }
+  for ($i = 0; $i -lt $raw.Count - 1; $i++) {
+    $line = $raw[$i]
+    if (-not $line) { continue }
+    try { $entry = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch {
+      # Parser diagnostics may quote the input.
+      throw "Could not read the environment of this install's ClickHouse container."
+    }
+    if ($entry -is [string] -and $entry.StartsWith($prefix, [StringComparison]::Ordinal)) {
+      $password = $entry.Substring($prefix.Length)
+    }
   }
   return $password
 }

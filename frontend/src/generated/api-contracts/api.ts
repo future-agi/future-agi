@@ -278,6 +278,7 @@ import type {
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
+  AgentccOrgConfigsBulkListParams,
   AgentccOrgConfigsList200,
   AgentccOrgConfigsListParams,
   AgentccProviderCredentialApi,
@@ -639,6 +640,7 @@ import type {
   DatasetDeleteApi,
   DatasetDerivedMetricsReadParams,
   DatasetDerivedVariablesResponseApi,
+  DatasetDetailsResponseApi,
   DatasetEvalStatsResponseApi,
   DatasetExperimentRunsListParams,
   DatasetExplanationSummaryResponseApi,
@@ -1550,8 +1552,10 @@ import type {
   ModelHubApiKeysListParams,
   ModelHubApiModelsListListParams,
   ModelHubDatasetAnnotationSummaryListParams,
+  ModelHubDatasetEvalStatsListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDatasetRunPromptStatsListParams,
   ModelHubDatasetsQueryListParams,
   ModelHubDatasetsRowsActivityListParams,
   ModelHubDatasetsSplitsExportListParams,
@@ -28469,8 +28473,26 @@ export type agentccOrgConfigsBulkListResponse =
   | agentccOrgConfigsBulkListResponseSuccess
   | agentccOrgConfigsBulkListResponseError;
 
-export const getAgentccOrgConfigsBulkListUrl = () => {
-  return `/agentcc/org-configs/bulk/`;
+export const getAgentccOrgConfigsBulkListUrl = (
+  params?: AgentccOrgConfigsBulkListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/org-configs/bulk/?${stringifiedParams}`
+    : `/agentcc/org-configs/bulk/`;
 };
 
 /**
@@ -28479,13 +28501,20 @@ Returns all active org configs keyed by org ID, plus the ids of orgs whose
 payload cannot be built (any error but a transient one), or has no room in
 the response budget. A transient error (database, timeout, connection)
 fails the request (503) instead.
+
+With ``limit`` the orgs come in pages, in org id order. A page ends at
+``limit`` orgs, or before the org that would take it over the response
+budget, so no org is left out for the size of the others. While more orgs
+remain, ``next_after_id`` is the ``after_id`` of the next page.
+
 Authenticated by admin token (not user JWT).
  */
 export const agentccOrgConfigsBulkList = async (
+  params?: AgentccOrgConfigsBulkListParams,
   options?: RequestInit,
 ): Promise<agentccOrgConfigsBulkListResponse> => {
   return apiMutator<agentccOrgConfigsBulkListResponse>(
-    getAgentccOrgConfigsBulkListUrl(),
+    getAgentccOrgConfigsBulkListUrl(params),
     {
       ...options,
       method: "GET",
@@ -31749,6 +31778,10 @@ export const getAgentccSpendSummaryListUrl = (
 on startup.  Authenticated by admin token (not user JWT).
 
 GET /agentcc/spend-summary/?period=monthly
+
+With page_size=N an answer has at most N organizations, and next_cursor:
+send it as cursor to get the next page, until it is empty. Every
+organization is on one page. With org_id=ID it has that organization only.
  */
 export const agentccSpendSummaryList = async (
   params?: AgentccSpendSummaryListParams,
@@ -47042,16 +47075,36 @@ export type modelHubDatasetEvalStatsListResponse =
   | modelHubDatasetEvalStatsListResponseSuccess
   | modelHubDatasetEvalStatsListResponseError;
 
-export const getModelHubDatasetEvalStatsListUrl = (datasetId: string) => {
-  return `/model-hub/dataset/${datasetId}/eval-stats/`;
+export const getModelHubDatasetEvalStatsListUrl = (
+  datasetId: string,
+  params?: ModelHubDatasetEvalStatsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/eval-stats/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/eval-stats/`;
 };
 
 export const modelHubDatasetEvalStatsList = async (
   datasetId: string,
+  params?: ModelHubDatasetEvalStatsListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetEvalStatsListResponse> => {
   return apiMutator<modelHubDatasetEvalStatsListResponse>(
-    getModelHubDatasetEvalStatsListUrl(datasetId),
+    getModelHubDatasetEvalStatsListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
@@ -47195,16 +47248,36 @@ export type modelHubDatasetRunPromptStatsListResponse =
   | modelHubDatasetRunPromptStatsListResponseSuccess
   | modelHubDatasetRunPromptStatsListResponseError;
 
-export const getModelHubDatasetRunPromptStatsListUrl = (datasetId: string) => {
-  return `/model-hub/dataset/${datasetId}/run-prompt-stats/`;
+export const getModelHubDatasetRunPromptStatsListUrl = (
+  datasetId: string,
+  params?: ModelHubDatasetRunPromptStatsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/dataset/${datasetId}/run-prompt-stats/?${stringifiedParams}`
+    : `/model-hub/dataset/${datasetId}/run-prompt-stats/`;
 };
 
 export const modelHubDatasetRunPromptStatsList = async (
   datasetId: string,
+  params?: ModelHubDatasetRunPromptStatsListParams,
   options?: RequestInit,
 ): Promise<modelHubDatasetRunPromptStatsListResponse> => {
   return apiMutator<modelHubDatasetRunPromptStatsListResponse>(
-    getModelHubDatasetRunPromptStatsListUrl(datasetId),
+    getModelHubDatasetRunPromptStatsListUrl(datasetId, params),
     {
       ...options,
       method: "GET",
@@ -58445,6 +58518,79 @@ export const modelHubDevelopsEditAndRunUserEvalCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(userEvalUpdateRequestApi),
+    },
+  );
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse200 = {
+  data: DatasetDetailsResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponseSuccess =
+  modelHubDevelopsEditDatasetBehaviorListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsEditDatasetBehaviorListResponseError = (
+  | modelHubDevelopsEditDatasetBehaviorListResponse400
+  | modelHubDevelopsEditDatasetBehaviorListResponse403
+  | modelHubDevelopsEditDatasetBehaviorListResponse404
+  | modelHubDevelopsEditDatasetBehaviorListResponse409
+  | modelHubDevelopsEditDatasetBehaviorListResponse500
+  | modelHubDevelopsEditDatasetBehaviorListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsEditDatasetBehaviorListResponse =
+  | modelHubDevelopsEditDatasetBehaviorListResponseSuccess
+  | modelHubDevelopsEditDatasetBehaviorListResponseError;
+
+export const getModelHubDevelopsEditDatasetBehaviorListUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/edit_dataset_behavior/`;
+};
+
+export const modelHubDevelopsEditDatasetBehaviorList = async (
+  datasetId: string,
+  options?: RequestInit,
+): Promise<modelHubDevelopsEditDatasetBehaviorListResponse> => {
+  return apiMutator<modelHubDevelopsEditDatasetBehaviorListResponse>(
+    getModelHubDevelopsEditDatasetBehaviorListUrl(datasetId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

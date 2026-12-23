@@ -1,6 +1,9 @@
+from unittest.mock import Mock
+
 import pytest
 
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import AgentccAPIKey, AgentccOrgConfig, AgentccRequestLog
+from agentcc.services import log_ingestion
 from agentcc.services.log_ingestion import _compute_cost, ingest_request_logs
 
 
@@ -32,7 +35,7 @@ def test_compute_cost_does_not_charge_for_zero_generated_images(monkeypatch):
     def fake_get_model_info(model):
         return {"mode": "image_generation"}
 
-    def fake_calculate_total_cost(model, usage, at=None):
+    def fake_calculate_total_cost(model, usage, at=None, warn_missing=True):
         captured.update(usage)
         return {"total_cost": 0}
 
@@ -61,7 +64,7 @@ def _price_from_catalogue_at(monkeypatch, price):
     """Stub the catalogue so a re-price is visible and nothing is looked up."""
     calls = []
 
-    def fake_calculate_total_cost(model, usage, at=None):
+    def fake_calculate_total_cost(model, usage, at=None, warn_missing=True):
         calls.append((model, dict(usage)))
         return {"total_cost": price}
 
@@ -277,3 +280,58 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
     assert speech_row.metadata["cost_source"] == "unpriced"
     assert chat_row.cost == 0
     assert chat_row.metadata["cost_source"] == "unpriced"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stored", [True, False], ids=["stored", "not_stored"])
+def test_a_batch_names_its_unpriced_models_in_one_warning(
+    organization, monkeypatch, stored
+):
+    from agentic_eval.core_evals.fi_utils import token_count_helper
+
+    if not stored:
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            privacy={"gateway_log_storage_mode": "off"},
+        )
+    ours, helper = Mock(), Mock()
+    monkeypatch.setattr(log_ingestion, "logger", ours)
+    monkeypatch.setattr(token_count_helper, "logger", helper)
+    usages = [
+        {"model": "acme/unpriced-chat", "prompt_tokens": 1000},
+        {"model": "acme/unpriced-tts", "metadata": {"input_characters": "1000"}},
+        {"model": "gpt-4o-mini", "prompt_tokens": 1000},
+    ]
+
+    ingest_request_logs(
+        [
+            {
+                "request_id": f"one-warning-{i}",
+                "provider": "openai",
+                "status_code": 200,
+                "cost": 0,
+                **usage,
+                "metadata": {
+                    "org_id": str(organization.id),
+                    **usage.get("metadata", {}),
+                },
+            }
+            for i, usage in enumerate(usages * 10)
+        ]
+    )
+
+    helper.warning.assert_not_called()
+    warnings = [
+        call.kwargs
+        for call in ours.warning.call_args_list
+        if call.args[0] == "gateway_unknown_model_pricing"
+    ]
+    assert warnings == [
+        {
+            "org_id": str(organization.id),
+            "model_count": 2,
+            "models": ["acme/unpriced-chat", "acme/unpriced-tts"],
+        }
+    ]
