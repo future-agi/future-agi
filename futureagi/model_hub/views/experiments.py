@@ -6088,6 +6088,7 @@ class ExperimentsTableV2View(APIView):
                     experiment,
                     data.get("prompt_config"),
                     graph_versions=_scoped_graph_versions(request),
+                    user=request.user,
                 )
 
             # --- Update column_id with change detection ---
@@ -6189,6 +6190,7 @@ class ExperimentsTableV2View(APIView):
                         data,
                         "update",
                         authorized_workspace=workspace,
+                        actor=request.user,
                         rerun_prompt_config_ids=rerun_prompt_ids,
                         rerun_agent_config_ids=rerun_agent_ids,
                         rerun_eval_template_ids=rerun_eval_ids,
@@ -8412,7 +8414,11 @@ class ExperimentRerunV2View(APIView):
                     )
                 target_admission.experiments_admitted(experiment_ids, request=request)
                 admissions = stage_rerun_batch(
-                    experiments, data, workspace, execution_key=execution_key
+                    experiments,
+                    data,
+                    workspace,
+                    execution_key=execution_key,
+                    actor=request.user,
                 )
                 from model_hub.services.experiment_submit import state_of
 
@@ -9641,7 +9647,7 @@ class ExperimentRerunCellsV2View(APIView):
                 ):
                     return self._gm.bad_request("Experiment not found.")
                 state = stage_subset_submission(
-                    locked[0], data, workspace, execution_key
+                    locked[0], data, workspace, execution_key, actor=request.user
                 )
         except ExecutionKeyConflict as error:
             still_running = _still_running_answer(data, error)

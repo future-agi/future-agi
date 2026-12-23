@@ -17,6 +17,7 @@ from simulate.serializers.run_policy import (
 from simulate.services.credit_cap_migration import effective_dollar_cap
 from simulate.services.harness_usage import is_cloud_billing_active
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import refuse_limit_from_outdated_page
 from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
@@ -124,6 +125,7 @@ class SimulationRunPolicyView(APIView):
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
         max_run_credits = request.validated_data["max_run_credits"]
+        refuse_limit_from_outdated_page(request, max_run_credits)
         policy, _ = SimulationRunPolicy.no_workspace_objects.update_or_create(
             workspace=workspace,
             defaults={

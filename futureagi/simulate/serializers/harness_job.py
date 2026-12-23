@@ -2687,7 +2687,8 @@ class RunLimitRefusalSerializer(serializers.Serializer):
     """Structured refusal when a run credit limit or workspace policy rejects a request."""
 
     # Refusal codes: run_limit_over_policy, run_limit_too_low, run_limit_reached,
-    # run_limit_unpriced, run_limit_unavailable, usage_check_failed.
+    # run_limit_unpriced, run_limit_unavailable, run_limit_page_outdated,
+    # usage_check_failed.
     error = serializers.CharField()
     message = serializers.CharField()
     retryable = serializers.BooleanField(required=False, default=False)

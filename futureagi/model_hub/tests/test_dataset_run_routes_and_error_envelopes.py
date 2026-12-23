@@ -618,7 +618,7 @@ def test_experiment_iterate_tenancy_and_error_envelopes() -> None:
         patch(
             "model_hub.views.experiment_iterate.stage_iteration",
             return_value=({"admission_id": "adm-iter-1"}, fx.run),
-        ),
+        ) as staged,
         patch(
             "model_hub.views.experiment_iterate.admit_submission",
             side_effect=ExecutionKeyConflict("Conflict admitting iteration."),
@@ -626,6 +626,8 @@ def test_experiment_iterate_tenancy_and_error_envelopes() -> None:
     ):
         resp = owner_client.post(url, data=body, format="json")
     assert resp.status_code == 409
+    # The run is created by the person who asks, not the experiment's creator.
+    assert staged.call_args.kwargs["actor"] == fx.owner_a1
     _assert_error_envelope(
         resp.json(), expected_type="conflict", expected_code="conflict"
     )

@@ -287,6 +287,8 @@ CORS_ALLOW_HEADERS = (
         "idempotency-key",
         # Immutable Context continuations carry the credential-bound lease.
         "x-context-resolution",
+        # The web app names the unit of a run credit limit it saves.
+        "x-fi-credit-unit",
         "sentry-trace",
         "baggage",
         "traceparent",

@@ -14,6 +14,7 @@ Run with: pytest model_hub/tests/test_experiment_api.py -v
 """
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -55,10 +56,14 @@ from model_hub.models.experiments import (
     PendingRowTask,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion, RunPrompter
+from model_hub.services import experiment_target_admission as target_admission
 from model_hub.services.experiment_agent_versions import (
     AgentVersionUnavailable,
     resolve_agent_version,
 )
+from model_hub.services.experiment_schedules import start_scheduled_run
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -4243,6 +4248,115 @@ class TestExperimentReferencedObjectsOrganizationScope:
         Workspace.no_workspace_objects.filter(id=workspace.id).update(is_active=False)
         with pytest.raises(AgentVersionUnavailable):
             resolve_agent_version(dataset.id, *pair)
+
+    # ---- agent re-runs after the experiment's creator left ----
+
+    @pytest.fixture
+    def departed_creator_experiment(
+        self, snapshot_experiment, organization, user, own_graph_version
+    ):
+        """An owner re-runs an experiment whose creator's membership is off."""
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(role=OrganizationRoles.OWNER, level=Level.OWNER)
+        creator = User.objects.create_user(
+            email="departed-creator@example.com",
+            password="testpassword123",
+            name="Departed Creator",
+            organization=organization,
+        )
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=creator, organization=organization, defaults={"is_active": False}
+        )
+        snapshot_experiment.user = creator
+        snapshot_experiment.save(update_fields=["user"])
+        return snapshot_experiment
+
+    @staticmethod
+    def _rerun_v2(auth_client, experiment):
+        with patch(
+            "tfc.temporal.experiments.start_experiment_v2_workflow",
+            return_value="wf-test",
+        ) as start:
+            response = auth_client.post(
+                "/model-hub/experiments/v2/re-run/",
+                {"experiment_ids": [str(experiment.id)]},
+                format="json",
+            )
+        return response, start
+
+    def test_v2_agent_rerun_checks_the_person_who_asks(
+        self, auth_client, departed_creator_experiment, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        config = self._stored_agent_config(experiment, own_graph_version)
+
+        response, start = self._rerun_v2(auth_client, experiment)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        start.assert_called_once()
+        assert start.call_args.kwargs["experiment_id"] == str(experiment.id)
+
+        # Neither the workflow start nor the worker has a request to check.
+        target_admission.ensure_v2_run_admitted(str(experiment.id))
+        admitted = target_admission.ensure_agent_worker_admitted(
+            experiment_id=str(experiment.id),
+            dataset_id=str(experiment.snapshot_dataset_id),
+            experiment_agent_config_id=str(config.id),
+            graph_version_id=str(own_graph_version.id),
+        )
+        assert admitted.pk == config.pk
+
+    def test_v2_agent_rerun_refuses_an_agent_of_another_workspace(
+        self,
+        auth_client,
+        departed_creator_experiment,
+        organization,
+        user,
+        sibling_workspace,
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(
+            experiment,
+            self._graph_version(organization, sibling_workspace, user, "Sibling Agent"),
+        )
+
+        response, start = self._rerun_v2(auth_client, experiment)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        start.assert_not_called()
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.ensure_v2_run_admitted(str(experiment.id))
+
+    def test_agent_run_needs_a_live_workspace_and_a_person_with_access(
+        self, departed_creator_experiment, organization, workspace, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(experiment, own_graph_version)
+        request = SimpleNamespace(
+            user=experiment.user, organization=organization, workspace=workspace
+        )
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.experiments_admitted([str(experiment.id)], request=request)
+
+        Workspace.no_workspace_objects.filter(id=workspace.id).update(is_active=False)
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.ensure_v2_run_admitted(str(experiment.id))
+
+    def test_scheduled_agent_run_still_needs_its_creator(
+        self, departed_creator_experiment, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(experiment, own_graph_version)
+        with (
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+            pytest.raises(target_admission.AgentTargetNotQualified),
+        ):
+            start_scheduled_run(experiment, None, "sched-test")
+
+        start.assert_not_called()
+        experiment.refresh_from_db()
+        assert experiment.status == StatusType.COMPLETED.value
 
 
 @pytest.mark.django_db

@@ -307,7 +307,7 @@ export const BASELINE_HELP =
  * The list's column catalog (A1-01), in catalog order. The default set
  * (Name · Rows · Last experiment · Baseline · Best · Updated · ⋯) answers
  * "where does each dataset stand" and fits 1280 px; the rest is one click
- * away behind the `6 hidden` chip. `Score now` is retired: its metric name
+ * away behind the `7 hidden` chip. `Score now` is retired: its metric name
  * is the second line of `Baseline`. The `⋯` column is not in the catalog
  * (always last, never hidden).
  */
@@ -327,7 +327,7 @@ export const DATASET_LIST_COLUMNS = Object.freeze([
     label: "Optimizations",
     defaultVisible: false,
   },
-  // v2.1 g8 (list:view): no Derived column; its count opened nothing.
+  { id: "derivedDatasets", label: "Derived", defaultVisible: false },
   { id: "source", label: "Source", defaultVisible: false },
 ]);
 

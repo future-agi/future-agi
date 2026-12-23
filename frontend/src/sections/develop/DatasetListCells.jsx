@@ -4,6 +4,7 @@ import React, { forwardRef, useId, useState } from "react";
 import {
   alpha,
   Box,
+  Button,
   Divider,
   IconButton,
   LinearProgress,
@@ -24,6 +25,7 @@ import {
   resolveExperimentHref,
 } from "src/sections/common/Runs/experimentHref";
 import DatasetModalityIcons, { ScenariosChip } from "./DatasetModalityIcons";
+import DerivedDatasetsDrawer from "./DerivedDatasetsDrawer/DerivedDatasetsDrawer";
 import CustomTooltip from "src/components/tooltip";
 import { ACCESS_COPY } from "src/sections/common/Access/accessModel";
 import { listDoor } from "./listAccessDoors";
@@ -660,6 +662,50 @@ export const ExperimentsCell = ({ row }) => {
     >
       {n}
     </Typography>
+  );
+};
+
+/**
+ * Derived datasets: the count opens the drawer that lists them, one per
+ * experiment variant, each with its own Data and Summary pages.
+ */
+export const DerivedDatasetsCell = ({ row }) => {
+  const [open, setOpen] = useState(false);
+  const count = row.derivedDatasets ?? 0;
+  if (!count)
+    return (
+      <Typography typography="s2" color="text.disabled">
+        {DASH}
+      </Typography>
+    );
+  return (
+    // The grid re-renders the cell on mousedown, which would swallow the
+    // click; and clicks in the drawer bubble to the row, which opens the dataset.
+    <Box
+      component="span"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <Button
+        size="small"
+        variant="text"
+        color="inherit"
+        aria-label={`${row.name}: ${count} derived`}
+        onClick={() => setOpen(true)}
+        sx={{ minWidth: 0, fontVariantNumeric: "tabular-nums" }}
+      >
+        {count}
+      </Button>
+      {open && (
+        <DerivedDatasetsDrawer
+          open
+          onClose={() => setOpen(false)}
+          id={row.id}
+          datasetName={row.name}
+          datasetCount={count}
+        />
+      )}
+    </Box>
   );
 };
 

@@ -6719,6 +6719,7 @@ class HostedHarnessProvider:
                 status=status.HTTP_400_BAD_REQUEST,
             )
         from simulate.services.harness_usage import require_harness_call_usage
+        from simulate.services.run_limit_unit import refuse_limit_from_outdated_page
 
         try:
             require_harness_call_usage(environment)
@@ -6730,6 +6731,9 @@ class HostedHarnessProvider:
         coder = coding_agent_key(request)
         split = request.validated_data.get("split")
         try:
+            refuse_limit_from_outdated_page(
+                request, request.validated_data.get("max_credits")
+            )
             # Refused before a Run exists: its sandbox could not call back.
             base_url = _public_base_url(request)
             refuse_coding_agent_split(request, split)

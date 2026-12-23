@@ -9038,7 +9038,14 @@ class CallExecutionRerunView(APIView):
                 from simulate.services.native_run_budget import (
                     resume_native_voice_run,
                 )
+                from simulate.services.run_limit_unit import (
+                    refuse_limit_from_outdated_page,
+                )
 
+                try:
+                    refuse_limit_from_outdated_page(request, requested_max_credits)
+                except HostedHarnessError as exc:
+                    return Response(exc.as_dict(), status=exc.status_code)
                 if resumable_job(test_execution) is None and native_has_usage_refusal(
                     test_execution
                 ):

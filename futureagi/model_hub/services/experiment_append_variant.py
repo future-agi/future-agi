@@ -69,6 +69,7 @@ def append_variant_response(view, request, experiment_id, data):
             experiment,
             data,
             "append_variant",
+            actor=request.user,
             rerun_prompt_config_ids=prompt_ids,
             rerun_agent_config_ids=[],
             rerun_eval_template_ids=[],

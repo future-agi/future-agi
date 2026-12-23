@@ -170,13 +170,14 @@ describe("dataset list default layout (one view, A1-01/A1-07)", () => {
     ]);
   });
 
-  it("keeps the rest one click away (`6 hidden`), none dropped", () => {
+  it("keeps the rest one click away (`7 hidden`), none dropped", () => {
     expect(hidden).toEqual([
       "version",
       "numberOfExperiments",
       "createdAt",
       "owner",
       "numberOfOptimisations",
+      "derivedDatasets",
       "source",
     ]);
   });

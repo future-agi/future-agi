@@ -134,6 +134,7 @@ class IterateRunsView(APIView):
                     parent,
                     request.validated_data,
                     caller_workspace(request),
+                    actor=request.user,
                 )
         except ExecutionKeyConflict as error:
             return Response(

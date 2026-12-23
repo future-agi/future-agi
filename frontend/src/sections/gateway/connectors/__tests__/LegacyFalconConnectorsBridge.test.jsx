@@ -39,6 +39,7 @@ vi.mock("src/utils/axios", () => ({
     gateway: {
       connectorCatalog: "/agentcc/connectors/catalog/",
       orgConfig: { active: "/agentcc/org-config/active/" },
+      mcpStatus: (id) => `/agentcc/gateways/${id}/mcp-status/`,
     },
     falconAI: {
       connectors: "/falcon-ai/mcp-connectors/",
@@ -158,6 +159,29 @@ function mockLegacyConnectorsPresent() {
   });
 }
 
+const MCP_STATUS = "/agentcc/gateways/default/mcp-status/";
+const MCP_OFF = {
+  enabled: false,
+  reason: "gateway_mcp_disabled",
+  deployment_profile: "self-hosted",
+};
+
+function mockNoConnectors(mcpStatus) {
+  mockGet.mockImplementation((url) => {
+    if (url === MCP_STATUS) {
+      return Promise.resolve({ data: { result: mcpStatus } });
+    }
+    if (url === "/falcon-ai/mcp-connectors/") {
+      return Promise.resolve({ data: { results: [] } });
+    }
+    // The catalog and the MCP config are refused while MCP is off.
+    return Promise.reject(new Error(`Unavailable ${url}`));
+  });
+}
+
+const statusReads = () =>
+  mockGet.mock.calls.filter(([url]) => url === MCP_STATUS);
+
 describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () => {
   beforeEach(() => {
     mockGet.mockReset();
@@ -243,6 +267,62 @@ describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () =>
     expect(
       screen.queryByTestId("legacy-falcon-connectors-bridge"),
     ).not.toBeInTheDocument();
+  });
+
+  it("lets an admin add the first Chat connector while the gateway runs with MCP off", async () => {
+    mockNoConnectors(MCP_OFF);
+
+    renderWithRouter("/dashboard/settings/connectors");
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add a Chat connector" }),
+    );
+    expect(
+      await screen.findByTestId("legacy-connector-settings-page"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("legacy-falcon-connectors-bridge"),
+    ).not.toHaveTextContent("legacy Falcon");
+  });
+
+  it.each([
+    ["MCP is on", { enabled: true }],
+    [
+      "the gateway could not be read",
+      {
+        enabled: false,
+        reason: "gateway_unreachable",
+        gateway_mcp_enabled: false,
+        deployment_profile: "hosted",
+      },
+    ],
+  ])("offers no first connector here when %s", async (_state, mcpStatus) => {
+    mockNoConnectors(mcpStatus);
+
+    renderWithRouter("/dashboard/gateway/connectors");
+
+    await waitFor(() => expect(statusReads()).toHaveLength(1));
+    expect(
+      screen.queryByTestId("legacy-falcon-connectors-bridge"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not offer a first connector to a member, who may not add one", async () => {
+    mockUseAuthContext.mockReturnValue({
+      user: { organization_role: "Member" },
+      role: "workspace_admin",
+    });
+    mockNoConnectors(MCP_OFF);
+
+    renderWithRouter("/dashboard/gateway/connectors");
+
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith("/falcon-ai/mcp-connectors/");
+    });
+    expect(
+      screen.queryByTestId("legacy-falcon-connectors-bridge"),
+    ).not.toBeInTheDocument();
+    expect(statusReads()).toHaveLength(0);
   });
 
   it("hides LegacyFalconConnectorsBridge and does not invoke fetchConnectors for an org Viewer visiting /dashboard/gateway/connectors", async () => {

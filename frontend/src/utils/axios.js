@@ -221,7 +221,21 @@ export const usesCookieTokenTransport = (config) => {
   );
 };
 
+// Every run credit limit this app sends is in $1.00 credits. The API refuses a
+// browser's limit that does not say so: a page loaded before credits changed
+// still counts 100 per dollar (futureagi/simulate/services/run_limit_unit.py).
+export const CREDIT_UNIT_HEADER = "X-FI-Credit-Unit";
+const DOLLAR_CREDIT_UNIT = "usd_1";
+const carriesRunLimit = ({ data } = {}) =>
+  data?.max_credits != null || data?.max_run_credits != null;
+
 axiosInstance.interceptors.request.use((config) => {
+  if (carriesRunLimit(config)) {
+    config.headers = AxiosHeaders.from(config.headers).set(
+      CREDIT_UNIT_HEADER,
+      DOLLAR_CREDIT_UNIT,
+    );
+  }
   if (usesCookieTokenTransport(config)) {
     config.headers = AxiosHeaders.from(config.headers).set(
       TOKEN_TRANSPORT_HEADER,

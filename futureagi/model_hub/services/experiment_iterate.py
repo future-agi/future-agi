@@ -18,7 +18,8 @@ from model_hub.services.native_run_binding import (
 )
 
 
-def stage_iteration(experiment, parent, data, workspace):
+def stage_iteration(experiment, parent, data, workspace, *, actor=None):
+    """``actor`` is the person who asked for the run (see stage_submission)."""
     binding = get_object_or_404(
         NativeRunBinding.objects.select_related("snapshot", "variant", "output_column"),
         run=parent,
@@ -137,7 +138,7 @@ def stage_iteration(experiment, parent, data, workspace):
     selection = {
         "cells": [{"column_id": str(output.pk), "row_id": row} for row in sorted(rows)]
     }
-    state = stage_subset_submission(experiment, selection, workspace)
+    state = stage_subset_submission(experiment, selection, workspace, actor=actor)
     if state is None:
         raise ValidationError("This run does not support native iteration.")
     child = NativeRunBinding.objects.get(

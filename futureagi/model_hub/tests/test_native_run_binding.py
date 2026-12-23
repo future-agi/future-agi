@@ -1,10 +1,14 @@
 """Native identity integration tests; run with real PostgreSQL, not mocked auth."""
 
 import uuid
+from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import SourceChoices
 from model_hub.models.dataset_versions import DatasetVersionItem
@@ -22,7 +26,9 @@ from model_hub.models.native_experiment_runs import (
     NativeRunBinding,
 )
 from model_hub.services.dataset_snapshot import create_dataset_snapshot
+from model_hub.services.experiment_iterate import stage_iteration
 from model_hub.services.experiment_run_writes import RunWriteError
+from model_hub.services.experiment_submit import stage_rerun_batch
 from model_hub.services.native_run_binding import bind_native_run
 from model_hub.services.native_run_projection import project_run, unbound_experiment
 from tfc.middleware.workspace_context import (
@@ -203,6 +209,97 @@ def test_replay_and_new_execution_are_distinct(native_world):
     assert ExperimentRun.objects.count() == 2
     with pytest.raises(RunWriteError):
         bind(native_world, effective_settings={"trials": 1, "concurrency": 2})
+
+
+def created_by_departed_member(world, organization):
+    """The world's experiment, now of a creator whose membership is off."""
+    creator = User.objects.create_user(
+        email=f"departed-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Departed Creator",
+        organization=organization,
+    )
+    OrganizationMembership.no_workspace_objects.update_or_create(
+        user=creator, organization=organization, defaults={"is_active": False}
+    )
+    experiment = ExperimentsTable.no_workspace_objects.get(pk=world["experiment"].pk)
+    experiment.user = creator
+    experiment.save(update_fields=["user"])
+    return experiment
+
+
+def recorded_creator(run):
+    return run.metadata["_futureagi_run_write"]["creation"]["created_by_id"]
+
+
+def test_rerun_is_created_by_the_person_who_asks(
+    native_world, organization, workspace, user
+):
+    experiment = created_by_departed_member(native_world, organization)
+    data = {"experiment_ids": [str(experiment.id)], "max_concurrent_rows": 10}
+
+    # Without an actor (a schedule) the creator still has to have access.
+    with pytest.raises(RunWriteError, match="actor"):
+        stage_rerun_batch([experiment], data, workspace)
+
+    admissions = stage_rerun_batch([experiment], data, workspace, actor=user)
+
+    binding = NativeRunBinding.objects.get(execution_id=admissions[str(experiment.id)])
+    assert recorded_creator(binding.run) == str(user.id)
+
+
+def test_rerun_with_changes_is_created_by_the_person_who_asks(
+    native_world, organization, user, auth_client
+):
+    experiment = created_by_departed_member(native_world, organization)
+    config = native_world["config"]
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test",
+    ):
+        response = auth_client.put(
+            f"/model-hub/experiments/v2/{experiment.id}/",
+            {
+                "append_only": True,
+                "prompt_config": [
+                    {
+                        "prompt_id": str(config.prompt_template_id),
+                        "prompt_version": str(config.prompt_version_id),
+                        "model": "model-b",
+                    }
+                ],
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    binding = NativeRunBinding.objects.get(snapshot__experiment=experiment)
+    assert recorded_creator(binding.run) == str(user.id)
+
+
+def test_iteration_is_created_by_the_person_who_asks(
+    native_world, organization, workspace, user
+):
+    parent = bind(native_world)
+    ExperimentRun.no_workspace_objects.filter(pk=parent.pk).update(
+        status=ExperimentRun.Status.COMPLETED, completed_at=timezone.now()
+    )
+    parent.refresh_from_db()
+    experiment = created_by_departed_member(native_world, organization)
+
+    _, run = stage_iteration(
+        experiment,
+        parent,
+        {
+            "changes": [{"axis": "model", "field": "id", "value": "model-b"}],
+            "scope": {"type": "all"},
+        },
+        workspace,
+        actor=user,
+    )
+
+    assert run.pk != parent.pk
+    assert recorded_creator(run) == str(user.id)
 
 
 def test_source_mutation_cannot_change_pinned_input(native_world):

@@ -46,6 +46,7 @@ export const REAL_LIST_COLUMNS = Object.freeze([
   "numberOfExperiments",
   "createdAt",
   "numberOfOptimisations",
+  "derivedDatasets",
 ]);
 
 /** Metadata columns remain absent from both table and picker until qualified. */

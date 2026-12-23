@@ -1795,6 +1795,78 @@ class TestCostSerializersPolicyRBACAndOSS:
         reread = auth_client.get("/simulate/api/run-policy/")
         assert Decimal(str(reread.json()["max_run_credits"])) == Decimal("20")
 
+    def test_limit_from_a_page_that_counts_old_credits_is_refused(
+        self, auth_client, user, workspace, settings, cloud_billing, workflow
+    ):
+        """A browser sends Origin; the current page also names its credit unit."""
+        origin = {"HTTP_ORIGIN": "https://app.example.com"}
+        current = {**origin, "HTTP_X_FI_CREDIT_UNIT": "usd_1"}
+
+        def save(limit, **headers):
+            return auth_client.put(
+                "/simulate/api/run-policy/",
+                {"max_run_credits": limit},
+                format="json",
+                **headers,
+            )
+
+        old_page = save(500, **origin)
+        assert old_page.status_code == 422, old_page.content
+        assert old_page.json()["error"] == "run_limit_page_outdated"
+        assert "Reload the page" in old_page.json()["message"]
+        assert not SimulationRunPolicy.no_workspace_objects.filter(
+            workspace=workspace
+        ).exists()
+
+        # The current page, an API caller, and clearing the limit still work.
+        for limit, headers in ((500, current), (400, {}), (None, origin)):
+            saved = save(limit, **headers)
+            assert saved.status_code == 200, saved.content
+            assert saved.json()["max_run_credits"] == limit
+
+        env = _env_with_scenarios(user, workspace, settings)
+
+        def start(key, body, **headers):
+            return auth_client.post(
+                f"/simulate/api/harness-environments/{env.id}/run/",
+                {"scenario_ids": ["scenario-a"], **body},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=key,
+                **headers,
+            )
+
+        refused = start("old-page", {"max_credits": 500}, **origin)
+        assert refused.status_code == 422, refused.content
+        assert refused.json()["error"] == "run_limit_page_outdated"
+        started = start("current-page", {"max_credits": 5}, **current)
+        assert started.status_code == 202, started.content
+        assert started.json()["max_credits"] == 5
+        unlimited = start("old-page-no-limit", {}, **origin)
+        assert unlimited.status_code == 202, unlimited.content
+
+    def test_raising_a_limit_from_an_old_page_is_refused(
+        self, auth_client, finished_run, cloud_billing, monkeypatch
+    ):
+        _set_org_check_allowed(monkeypatch, allowed=True)
+        refused = auth_client.post(
+            f"/simulate/test-executions/{finished_run.test_execution_id}/rerun-calls/",
+            {
+                "rerun_type": "call_and_eval",
+                "unfinished_only": True,
+                "max_credits": 500,
+            },
+            format="json",
+            HTTP_ORIGIN="https://app.example.com",
+        )
+        assert refused.status_code == 422, refused.content
+        assert refused.json()["error"] == "run_limit_page_outdated"
+
+    def test_browsers_may_send_the_credit_unit_header(self):
+        from simulate.services.run_limit_unit import CREDIT_UNIT_HEADER
+        from tfc.settings.settings import CORS_ALLOW_HEADERS
+
+        assert CREDIT_UNIT_HEADER.lower() in CORS_ALLOW_HEADERS
+
     def test_oss_refuses_limits_and_reports_billing_off(
         self,
         auth_client,

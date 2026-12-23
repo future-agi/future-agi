@@ -377,7 +377,7 @@ const DevelopView = () => {
   const [collapsedGroups, toggleGroup] = useGroupCollapse(groupBy);
 
   // Columns like Excel (A1-01/02): default set fits 1280; the rest is one
-  // click away behind `6 hidden`; remembered per user. the interface contract: + Folder,
+  // click away behind `7 hidden`; remembered per user. the interface contract: + Folder,
   // Agents, Metadata and one per metadata key (all hidden by default).
   const metaKeys = Object.keys(
     data?.metadataTypes ?? data?.facets?.metadata ?? {},

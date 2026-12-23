@@ -216,13 +216,14 @@ def invalidate_accepted_replay(experiment):
         snapshot.save(update_fields=["dataset_config"])
 
 
-def stage_rerun_batch(experiments, data, workspace, execution_key=None):
+def stage_rerun_batch(experiments, data, workspace, execution_key=None, actor=None):
     """Resolve a cohort from durable admissions, never members' latest slots.
 
     The caller locks and authorizes the complete requested set. A completed
     member can be edited or run again without replacing this cohort's receipt.
     Return exact admission IDs so admission cannot accidentally dispatch a
     sibling's newer PUT/append intent after the transaction commits.
+    ``actor`` is the person who asked for the runs (see stage_submission).
     """
     execution_key = validate_execution_key(execution_key)
     digest = request_hash(data, "rerun")
@@ -332,6 +333,7 @@ def stage_rerun_batch(experiments, data, workspace, execution_key=None):
             batch_id=batch_id,
             batch_members=members,
             execution_key=execution_key,
+            actor=actor,
             max_concurrent_rows=(
                 data["max_concurrent_rows"]
                 if data.get("max_concurrent_rows") is not None
@@ -566,6 +568,7 @@ def stage_native_graph_runs(
     subset_rows=None,
     carry_plan=None,
     carry_source=None,
+    actor=None,
 ):
     """Bind authorized graph rows to the installed canonical execution recorder."""
     from model_hub.models.develop_dataset import Column
@@ -646,7 +649,7 @@ def stage_native_graph_runs(
             variant=agent.experiment_dataset,
             execution_id=execution_id,
             output_column=output,
-            created_by=experiment.user,
+            created_by=actor or experiment.user,
             authorized_workspace=workspace,
             graph_plan=graph_plan,
             requested_settings=requested_settings,
@@ -703,6 +706,7 @@ def _stage_native_prompt_runs(
     evaluator_version_ids=None,
     carry_plan=None,
     carry_source=None,
+    actor=None,
 ):
     """Bind versioned prompt and evaluator-only work before any provider runs.
 
@@ -846,7 +850,7 @@ def _stage_native_prompt_runs(
                 variant=prompt.experiment_dataset,
                 execution_id=execution_id,
                 output_column=outputs[0],
-                created_by=experiment.user,
+                created_by=actor or experiment.user,
                 authorized_workspace=workspace,
                 requested_settings=requested_settings,
                 effective_settings=effective_settings,
@@ -1035,9 +1039,15 @@ def stage_submission(
     http_evaluation_parent=None,
     carry_plan=None,
     carry_source=None,
+    actor=None,
     **workflow_args,
 ):
-    """Persist intent in the mutation transaction with the experiment locked."""
+    """Persist intent in the mutation transaction with the experiment locked.
+
+    Prompt and agent runs are created by ``actor``, the person who asked for
+    them and whose write access is checked. Without one (a new experiment, a
+    schedule) that is the experiment's creator.
+    """
     execution_key = validate_execution_key(execution_key)
     if execution_key is not None:
         previous = keyed_submission(experiment, data, operation, execution_key)
@@ -1117,6 +1127,7 @@ def stage_submission(
                 evaluator_version_ids=data.get("evaluator_version_ids"),
                 carry_plan=carry_plan if operation == "create" else None,
                 carry_source=carry_source,
+                actor=actor,
             )
         if agent_ids and selected_agents != [] and not native_eval_only:
             if NativeExperimentSnapshot.objects.filter(experiment=experiment).exists():
@@ -1130,6 +1141,7 @@ def stage_submission(
                         subset_rows=subset_rows,
                         carry_plan=carry_plan if operation == "create" else None,
                         carry_source=carry_source,
+                        actor=actor,
                     )
                 )
             else:
@@ -1168,6 +1180,7 @@ def stage_submission(
                     config_ids=remaining,
                     eval_only=True,
                     evaluator_metric_ids=eval_ids,
+                    actor=actor,
                 )
                 native_runs.update(evaluations)
                 native_pending.extend(pending)
@@ -1856,11 +1869,14 @@ def _selected_evaluation_cells(native, data):
     return {**data, "source_ids": [], "cells": cells}, sources
 
 
-def stage_subset_submission(experiment, data, workspace, execution_key=None):
+def stage_subset_submission(
+    experiment, data, workspace, execution_key=None, actor=None
+):
     """Resolve exact targets before reset under source/experiment/snapshot locks.
 
     Historical and base-only targets retain their existing executor.
     Native evaluator-only selections pin output receipts, rows and evaluator IDs.
+    ``actor`` is the person who asked for the run (see stage_submission).
     """
     from model_hub.models.choices import CellStatus, SourceChoices
     from model_hub.models.develop_dataset import Cell, Column
@@ -2311,6 +2327,7 @@ def stage_subset_submission(experiment, data, workspace, execution_key=None):
         "subset",
         authorized_workspace=workspace,
         execution_key=execution_key,
+        actor=actor,
         subset_rows=selected,
         native_eval_only=eval_only,
         evaluator_metric_ids=sorted(metrics) if eval_only else None,

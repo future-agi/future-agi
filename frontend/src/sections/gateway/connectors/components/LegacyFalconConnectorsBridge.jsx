@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useMemo, useState } from "react";
+import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
@@ -11,6 +12,8 @@ import Typography from "@mui/material/Typography";
 import { useAuthContext } from "src/auth/hooks";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { fetchConnectors } from "src/sections/falcon-ai/hooks/useFalconAPI";
+import { isMCPRuntimeOff } from "src/sections/gateway/mcp/hooks/mcpRuntimeState";
+import { useMCPStatus } from "src/sections/gateway/mcp/hooks/useMCPConfig";
 
 const ConnectorSettingsPage = lazy(
   () =>
@@ -30,6 +33,12 @@ const LEGACY_CONNECTOR_ALLOWED_ROLES = [
   "workspace_member",
 ];
 
+// The API lets only an organization owner or admin add a connector.
+const CONNECTOR_ADD_ROLES = ["Owner", "Admin"];
+
+// The API serves one gateway, under this id.
+const GATEWAY_ID = "default";
+
 function canManageLegacyConnectors(auth) {
   const orgRole = auth?.user?.organization_role;
   const workspaceRole = auth?.role;
@@ -39,7 +48,7 @@ function canManageLegacyConnectors(auth) {
   );
 }
 
-function LegacyFalconConnectorsBridgeContent() {
+function LegacyFalconConnectorsBridgeContent({ canAdd }) {
   const [expanded, setExpanded] = useState(false);
 
   const { data } = useQuery({
@@ -57,11 +66,17 @@ function LegacyFalconConnectorsBridgeContent() {
     );
   }, [data]);
 
-  if (legacyOnlyConnectors.length === 0) {
+  const count = legacyOnlyConnectors.length;
+  // With MCP off, the gateway page below offers no app to connect, so this is
+  // the only place to add the first Chat connector.
+  const mayAddFirst = Boolean(data) && count === 0 && canAdd;
+  const { data: mcpStatus } = useMCPStatus(mayAddFirst ? GATEWAY_ID : null);
+  const offerFirst = mayAddFirst && isMCPRuntimeOff(mcpStatus);
+
+  if (count === 0 && !offerFirst) {
     return null;
   }
 
-  const count = legacyOnlyConnectors.length;
   const previewNames = legacyOnlyConnectors
     .slice(0, 3)
     .map((c) => c.name || c.id)
@@ -72,6 +87,22 @@ function LegacyFalconConnectorsBridgeContent() {
     previewNames && extraCount > 0
       ? `${previewNames} (+${extraCount} more)`
       : previewNames;
+  const copy = offerFirst
+    ? {
+        open: "Add a Chat connector",
+        close: "Hide Chat connectors",
+        title: "Connect an MCP server to Chat",
+        body: "MCP is off in the gateway, so no app can be connected there. You can still add an MCP server for Chat. It applies to this workspace only.",
+      }
+    : {
+        open: "Manage legacy connectors",
+        close: "Hide legacy connectors",
+        title:
+          count === 1
+            ? "1 legacy Falcon connector found"
+            : `${count} legacy Falcon connectors found`,
+        body: `${nameSummary ? `${nameSummary}: ` : ""}These connectors exist only in legacy Falcon MCP settings and are not yet in the Gateway catalog. Open the legacy manager below to edit, authenticate, test, or remove them.`,
+      };
 
   return (
     <Box
@@ -87,21 +118,12 @@ function LegacyFalconConnectorsBridgeContent() {
             size="small"
             onClick={() => setExpanded((prev) => !prev)}
           >
-            {expanded ? "Hide legacy connectors" : "Manage legacy connectors"}
+            {expanded ? copy.close : copy.open}
           </Button>
         }
       >
-        <AlertTitle>
-          {count === 1
-            ? "1 legacy Falcon connector found"
-            : `${count} legacy Falcon connectors found`}
-        </AlertTitle>
-        <Typography variant="body2">
-          {nameSummary ? `${nameSummary}: ` : ""}
-          These connectors exist only in legacy Falcon MCP settings and are not
-          yet in the Gateway catalog. Open the legacy manager below to edit,
-          authenticate, test, or remove them.
-        </Typography>
+        <AlertTitle>{copy.title}</AlertTitle>
+        <Typography variant="body2">{copy.body}</Typography>
       </Alert>
 
       <Collapse in={expanded} unmountOnExit>
@@ -138,6 +160,10 @@ function LegacyFalconConnectorsBridgeContent() {
   );
 }
 
+LegacyFalconConnectorsBridgeContent.propTypes = {
+  canAdd: PropTypes.bool.isRequired,
+};
+
 export default function LegacyFalconConnectorsBridge() {
   const auth = useAuthContext();
   const canManage = canManageLegacyConnectors(auth);
@@ -154,5 +180,9 @@ export default function LegacyFalconConnectorsBridge() {
     return null;
   }
 
-  return <LegacyFalconConnectorsBridgeContent />;
+  return (
+    <LegacyFalconConnectorsBridgeContent
+      canAdd={CONNECTOR_ADD_ROLES.includes(auth?.user?.organization_role)}
+    />
+  );
 }
