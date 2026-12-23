@@ -241,10 +241,10 @@ export function useAgentDetail(agentId, { enabled = true } = {}) {
   });
 }
 
-// The connection's last recorded setup problem (`configuration_health` on the
-// observability provider), or null when imports are healthy or the field is not
-// served. Shape: { status, reason_code, first_failed_at, last_failed_at,
-// failure_count, next_retry_at }.
+// The connection's last recorded import problem (`sync_health` on the
+// observability provider when `status === "error"`), or null when imports are
+// healthy or the field is not served. Shape: { status, last_error_code,
+// last_error_at, consecutive_failures, next_retry_at }.
 export function useProviderConfigurationHealth(providerId) {
   return useQuery({
     queryKey: ["agents", "provider-health", providerId],
@@ -256,7 +256,7 @@ export function useProviderConfigurationHealth(providerId) {
           )
         ).data,
       ),
-    select: (d) => d?.configuration_health ?? null,
+    select: (d) => (d?.sync_health?.status === "error" ? d.sync_health : null),
     enabled: !!providerId,
     // A link to a deleted provider answers 400; the warning is optional, so
     // that is not worth an error toast on the agent page.
