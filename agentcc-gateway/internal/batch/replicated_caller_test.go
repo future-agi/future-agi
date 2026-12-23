@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -447,5 +448,61 @@ func TestReplicatedBatchRecordHoldsNoCredential(t *testing.T) {
 				t.Fatalf("the batch record or read holds %q", secret)
 			}
 		}
+	}
+}
+
+// A cancel of a batch that had finished with every item failed answers
+// failed, as a read does.
+func TestReplicatedCancelOfAFailedBatchAnswersFailed(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		keys, k := callerTestKeys()
+		p := fastReplica(t, errorHandler, store)
+		WithKeyStore(keys, true)(p)
+		b, err := p.SubmitWithKeyAs(context.Background(), apiKeyTestCaller(t, p, k), "failed", "", r7Requests(2), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := waitDoneFor(t, p, callerTestKeyOrg, b.ID).GetStatus(); got != "failed" {
+			t.Fatalf("read status %q; want failed", got)
+		}
+		cancelled, err := p.CancelByID(context.Background(), callerTestKeyOrg, b.ID)
+		if err != nil || cancelled.GetStatus() != "failed" {
+			t.Fatalf("cancel = %q, %v; want failed", cancelled.GetStatus(), err)
+		}
+	})
+}
+
+// An item that a cancel cut off says so, not that its provider could not be
+// reached; an answer the provider gave is kept.
+func TestReplicatedCancelNamesTheItemItCutOff(t *testing.T) {
+	refused := &models.APIError{Status: 400, Code: "bad", Message: "refused", ProviderStatus: 400}
+	for name, c := range map[string]struct{ err, want error }{
+		"cut off":  {models.ErrUpstreamProvider(0, "request canceled"), errors.New("cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown")},
+		"answered": {refused, refused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+				entered := make(chan struct{})
+				keys, k := callerTestKeys()
+				p := fastReplica(t, func(ctx context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+					close(entered)
+					<-ctx.Done()
+					return nil, nil, c.err
+				}, store)
+				WithKeyStore(keys, true)(p)
+				b, err := p.SubmitWithKeyAs(context.Background(), apiKeyTestCaller(t, p, k), "cut", "", r7Requests(1), 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitForBatchSignal(t, entered)
+				if _, err := p.CancelByID(context.Background(), callerTestKeyOrg, b.ID); err != nil {
+					t.Fatal(err)
+				}
+				r := waitDoneFor(t, p, callerTestKeyOrg, b.ID).GetResults()[0]
+				if r.Status != "error" || r.Error != c.want.Error() || r.CostKnown {
+					t.Fatalf("result = %+v; want error %q with an unknown cost", r, c.want)
+				}
+			})
+		})
 	}
 }

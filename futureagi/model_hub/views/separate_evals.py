@@ -9693,6 +9693,106 @@ class EvalPlayGroundAPIView(APIView):
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
 
+            from tracer.services.tool_call_loop_input import (
+                is_tool_call_loop_eval,
+                trace_tool_call_input,
+            )
+
+            if is_tool_call_loop_eval(eval_template) and _trace_id:
+                from tracer.models.project import Project
+                from tracer.models.trace import Trace
+                from tracer.services.clickhouse.v2 import get_reader
+                from tracer.services.clickhouse.v2.eval_loader import (
+                    EvalTelemetryReadError,
+                    eval_read_source,
+                    get_trace,
+                )
+
+                # Observe preview uses the same authoritative store as the
+                # trace-task engine, including traces that have no PG row.
+                try:
+                    with eval_read_source("clickhouse"):
+                        active_project_ids = [
+                            str(p)
+                            for p in Project.objects.filter(
+                                organization=org
+                            ).values_list("id", flat=True)
+                        ]
+                        loop_project_id = ""
+                        if active_project_ids:
+                            pg_pid = (
+                                Trace.objects.filter(
+                                    id=_trace_id,
+                                    project_id__in=active_project_ids,
+                                )
+                                .values_list("project_id", flat=True)
+                                .first()
+                            )
+                            if pg_pid:
+                                loop_project_id = str(pg_pid)
+                            else:
+                                with get_reader() as _loop_reader:
+                                    loop_project_id = (
+                                        _loop_reader.newest_trace_project(
+                                            str(_trace_id), active_project_ids
+                                        )
+                                        or ""
+                                    )
+                        if not loop_project_id:
+                            deleted_project_ids = [
+                                str(p)
+                                for p in Project.all_objects.filter(
+                                    organization=org, deleted=True
+                                ).values_list("id", flat=True)
+                            ]
+                            if deleted_project_ids:
+                                del_pg_pid = (
+                                    Trace.objects.filter(
+                                        id=_trace_id,
+                                        project_id__in=deleted_project_ids,
+                                    )
+                                    .values_list("project_id", flat=True)
+                                    .first()
+                                )
+                                if del_pg_pid:
+                                    loop_project_id = str(del_pg_pid)
+                                else:
+                                    with get_reader() as _loop_reader:
+                                        loop_project_id = (
+                                            _loop_reader.newest_trace_project(
+                                                str(_trace_id), deleted_project_ids
+                                            )
+                                            or ""
+                                        )
+                        loop_trace = get_trace(
+                            str(_trace_id), project_id=loop_project_id
+                        )
+                        if not Project.objects.filter(
+                            id=loop_trace.project_id, organization=org
+                        ).exists():
+                            return self._gm.bad_request(
+                                "The selected trace is unavailable."
+                            )
+                        mapping = trace_tool_call_input(
+                            loop_trace, eval_template, runtime_config
+                        )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
+                except (EvalTelemetryReadError, Trace.DoesNotExist):
+                    logger.warning("tool_call_loop_preview_telemetry_unavailable")
+                    return self._gm.bad_request(
+                        "Tool-call telemetry could not be loaded. Please retry."
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("tool_call_loop_preview_failed")
+                    return self._gm.bad_request(
+                        "Tool-call telemetry could not be loaded. Please retry."
+                    )
+            elif is_tool_call_loop_eval(eval_template) and "output" not in mapping:
+                return self._gm.bad_request(
+                    "Select a trace with recorded tool calls to run this evaluation."
+                )
+
             # Data Injection asks for trace or session context, but the row
             # under test sent only a span (or only a trace). Derive the
             # missing ids from the stored span/trace, inside the caller's
@@ -10041,7 +10141,22 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 )
 
                 recalc_org = organization
-                detect_uuid = bool(config.get("is_futureagi_eval", True))
+                # Only a deterministic evaluator reads a bare id in its inputs
+                # as a knowledge base. The template says which one runs again:
+                # the log's flag also covers another type, and can be missing.
+                template_config = None
+                if log.source_id:
+                    template_config = (
+                        EvalTemplate.no_workspace_objects.filter(id=log.source_id)
+                        .values_list("config", flat=True)
+                        .first()
+                    )
+                eval_type_id = (template_config or {}).get("eval_type_id")
+                detect_uuid = (
+                    eval_type_id == "DeterministicEvaluator"
+                    if eval_type_id
+                    else bool(config.get("is_futureagi_eval", True))
+                )
                 try:
                     validate_scoped_knowledge_bases(
                         config,
@@ -10056,18 +10171,29 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 except KnowledgeBaseUnavailable as exc:
                     return self._gm.bad_request(str(exc))
 
+            # The feedback belongs to the workspace of its run: that workspace
+            # lists it, and later runs there can use it as an example.
+            run_workspace = getattr(request, "workspace", None)
+            feedback_workspace_id = log.workspace_id or getattr(
+                run_workspace, "id", None
+            )
             try:
-                feedback = Feedback.objects.get(
+                # No workspace filter: the log is already checked, and feedback
+                # saved without a workspace would be missed and saved twice.
+                feedback = Feedback.no_workspace_objects.filter(
                     source_id=log_id,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
                     organization=organization,
-                )
+                ).latest("created_at")
                 feedback.value = value
                 if explanation:
                     feedback.explanation = explanation
                 if action_type:
                     feedback.action_type = action_type
-                feedback.save(update_fields=["value", "explanation", "action_type"])
+                feedback.workspace_id = feedback.workspace_id or feedback_workspace_id
+                feedback.save(
+                    update_fields=["value", "explanation", "action_type", "workspace"]
+                )
                 # print(f"[FEEDBACK] Updated existing feedback id={feedback.id} source_id={log_id} value='{value}' explanation='{explanation}' action_type='{action_type}'", flush=True)
 
             except Feedback.DoesNotExist:
@@ -10091,7 +10217,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                     explanation=explanation,
                     action_type=action_type,
                     organization=organization,
-                    workspace=None,
+                    workspace_id=feedback_workspace_id,
                 )
                 print(
                     f"[FEEDBACK] Created new feedback id={feedback.id} source_id={log_id} eval_template={eval_template.id if eval_template else None} value='{value}' explanation='{explanation}' action_type='{action_type}'",
@@ -10114,7 +10240,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                     inputs_formater=required_keys,
                     insert=True,
                     organization_id=org_for_embedding,
-                    workspace_id=None,
+                    workspace_id=feedback.workspace_id,
                 )
             except Exception:
                 import traceback

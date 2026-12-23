@@ -2074,6 +2074,14 @@ RL_READY_WITHHELD = [
 RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
 # BYO customer-bucket corpus registration (requires legal sign-off before enabling).
 RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
+# A build naming an agent version that has no version record yet (one made by the older
+# create or new-version forms) checks the version then and records it, so it builds.
+# Takes effect only while HARNESS_VERSIONING_ENABLED is on. Set to false to refuse those
+# builds as before; versions recorded meanwhile are refused again, and their keys are
+# read by no job, until it is back on.
+HARNESS_RECORD_VERSION_AT_BUILD = os.getenv(
+    "HARNESS_RECORD_VERSION_AT_BUILD", "true"
+).lower() in ("1", "true", "yes")
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -2598,6 +2606,43 @@ def _app_base_url(host, scheme, default_scheme):
 
 # Each region is its own deployment with its own APP_URL.
 APP_BASE_URL = _app_base_url(APP_URL, _APP_URL_SCHEME, _ssl)
+
+
+def _mcp_oauth_refresh_token_ttl(raw: str | None) -> int:
+    """MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS as a positive int of at most ten
+    years. Unset or blank means the default; a malformed, non-positive or
+    larger value logs a warning and falls back to the default instead of
+    crashing settings import (or, for huge values, every token request when
+    the expiry date overflows)."""
+    default = 30 * 24 * 3600
+    maximum = 10 * 365 * 24 * 3600
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = 0
+    if not 1 <= value <= maximum:
+        import logging
+
+        logging.getLogger("tfc.settings").warning(
+            "MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS=%r is not a whole number of "
+            "seconds between 1 and %d; using the default of %d",
+            raw,
+            maximum,
+            default,
+        )
+        return default
+    return value
+
+
+# MCP OAuth refresh-token lifetime in seconds (default 30 days). Refresh tokens
+# rotate on every use; an unused token stops working after this long.
+MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS = _mcp_oauth_refresh_token_ttl(
+    os.getenv("MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS")
+)
+
+
 # The UI that links leaving the app point at (emails, the MCP OAuth consent
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
@@ -2870,6 +2915,13 @@ SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
     "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
 ).strip().lower() in ("true", "1", "yes", "on")
 
+# Slice 1 has no bound-job admission path. Keep V1 off on every deployment.
+# TODO: Before enabling, on the non-production prompt-delivery staging
+# stack, verify the chosen deadline leaves headroom for Generate and Improve
+# queue-to-outcome p99 and longest successes, including retries and fallback.
+# Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
+PROMPT_JOB_DELIVERY_V1 = False
+
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
 # tfc/channel_layers.py explains how auto chooses.
@@ -3039,6 +3091,25 @@ def _clickhouse_v2_connection(env, legacy):
     }
 
 
+# Every query type with a v2 builder (``_REGISTRY`` in
+# tracer/services/clickhouse/v2/dispatch.py), as compose and Helm list them.
+_CH25_QUERY_TYPES = (
+    "span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,"
+    "eval_metrics,filter_builder,trace_detail,annotation_labels"
+)
+
+
+def _ch25_query_types_v2_only(env):
+    """``CH25_QUERY_TYPES_V2_ONLY`` as set. Unset, it is every query type when
+    the legacy CDC chain is dropped: the v1 builders read the tables that drop
+    removes, so a process started without the variable would find none."""
+    value = env.get("CH25_QUERY_TYPES_V2_ONLY")
+    if value:
+        return value
+    dropped = (env.get("CH25_DROP_LEGACY_CDC_CHAIN") or "").strip().lower()
+    return _CH25_QUERY_TYPES if dropped in ("1", "true", "yes", "on") else ""
+
+
 # ─── ClickHouse 25.3 (v2) span store ────────────────────────────────────────
 # The new spans cluster (typed Maps + typed JSON; PLAN_V2_NO_CDC). Falls back
 # to the legacy CLICKHOUSE dict above for connection details if not set
@@ -3060,7 +3131,7 @@ CLICKHOUSE_V2 = {
     # Comma-separated query type names. See tracer/services/clickhouse/v2/shadow.py
     # for RoutingMode definitions. Anything not listed defaults to V1_ONLY.
     "QUERY_TYPES_V2_PRIMARY": os.getenv("CH25_QUERY_TYPES_V2_PRIMARY", ""),
-    "QUERY_TYPES_V2_ONLY": os.getenv("CH25_QUERY_TYPES_V2_ONLY", ""),
+    "QUERY_TYPES_V2_ONLY": _ch25_query_types_v2_only(os.environ),
     "QUERY_TYPES_SHADOW": os.getenv("CH25_QUERY_TYPES_SHADOW", ""),
     "QUERY_TYPES_DISABLED": os.getenv("CH25_QUERY_TYPES_DISABLED", ""),
 }
@@ -3181,6 +3252,11 @@ FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
 # uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
 # names.
 FI_TRAJECTORY_SEEN_REDIS_DB = 0
+# The trajectory seen store's own Redis, when the collectors give it one
+# (their FI_TRAJECTORY_SEEN_REDIS_ADDR): a redis:// or rediss:// URL with its
+# database. Empty: the store shares the collectors' FI_AUTH_REDIS_ADDR Redis.
+# The dedup gate key stays on that shared Redis either way.
+FI_TRAJECTORY_SEEN_REDIS_URL = os.getenv("FI_TRAJECTORY_SEEN_REDIS_URL", "").strip()
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401

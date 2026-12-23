@@ -507,6 +507,47 @@ export interface PublicConfigResponseApi {
   result: PublicConfigResultApi;
 }
 
+export type CredentialSinceInviteApiKind =
+  (typeof CredentialSinceInviteApiKind)[keyof typeof CredentialSinceInviteApiKind];
+
+export const CredentialSinceInviteApiKind = {
+  api_key: "api_key",
+  mcp_grant: "mcp_grant",
+} as const;
+
+export interface CredentialSinceInviteApi {
+  id: string;
+  kind: CredentialSinceInviteApiKind;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  label: string;
+  created_at: string;
+}
+
+export interface CredentialsSinceInviteResponseApi {
+  since: string;
+  mailbox_confirmed: boolean;
+  items: CredentialSinceInviteApi[];
+}
+
+export interface CredentialRevokeResponseApi {
+  revoked: number;
+}
+
+export type CredentialRevokeRequestApiKind =
+  (typeof CredentialRevokeRequestApiKind)[keyof typeof CredentialRevokeRequestApiKind];
+
+export const CredentialRevokeRequestApiKind = {
+  api_key: "api_key",
+  mcp_grant: "mcp_grant",
+} as const;
+
+export interface CredentialRevokeRequestApi {
+  kind: CredentialRevokeRequestApiKind;
+  id: string;
+}
+
 export interface UserIdsRequestApi {
   user_ids: string[];
 }
@@ -3585,6 +3626,7 @@ export interface AgentccAPIKeyListItemApi {
   status: AgentccAPIKeyListItemApiStatus;
   allowed_models: string[];
   allowed_providers: string[];
+  allowed_ips: string[];
   metadata: AgentccAPIKeyListItemApiMetadata;
   metadata_enforcement: AgentccAPIKeyListItemApiMetadataEnforcement;
   last_used_at: string | null;
@@ -3647,6 +3689,7 @@ export interface AgentccAPIKeyApi {
   readonly status?: AgentccAPIKeyApiStatus;
   allowed_models?: AgentccAPIKeyApiAllowedModels;
   allowed_providers?: AgentccAPIKeyApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyApiMetadata;
   metadata_enforcement?: AgentccAPIKeyApiMetadataEnforcement;
   last_used_at?: string;
@@ -3698,6 +3741,7 @@ export interface APIKeyBulkItemApi {
   key_prefix: string;
   models: string[];
   providers: string[];
+  allowed_ips?: string[];
   metadata: APIKeyBulkItemApiMetadata;
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   created_at?: string;
@@ -3793,6 +3837,7 @@ export interface AgentccAPIKeyDetailApi {
   readonly status?: AgentccAPIKeyDetailApiStatus;
   allowed_models?: AgentccAPIKeyDetailApiAllowedModels;
   allowed_providers?: AgentccAPIKeyDetailApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyDetailApiMetadata;
   metadata_enforcement?: AgentccAPIKeyDetailApiMetadataEnforcement;
   last_used_at?: string;
@@ -3865,6 +3910,7 @@ export interface AgentccAPIKeyWithWarningApi {
   readonly status?: AgentccAPIKeyWithWarningApiStatus;
   allowed_models?: AgentccAPIKeyWithWarningApiAllowedModels;
   allowed_providers?: AgentccAPIKeyWithWarningApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyWithWarningApiMetadata;
   metadata_enforcement?: AgentccAPIKeyWithWarningApiMetadataEnforcement;
   last_used_at?: string;
@@ -3950,6 +3996,7 @@ export interface AgentccAPIKeyRotateSecretResultApi {
   readonly status?: AgentccAPIKeyRotateSecretResultApiStatus;
   allowed_models?: AgentccAPIKeyRotateSecretResultApiAllowedModels;
   allowed_providers?: AgentccAPIKeyRotateSecretResultApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyRotateSecretResultApiMetadata;
   metadata_enforcement?: AgentccAPIKeyRotateSecretResultApiMetadataEnforcement;
   last_used_at?: string;
@@ -89236,6 +89283,14 @@ export interface TraceObserveListMetadataApi {
   ordering_exact?: boolean;
 }
 
+export interface TraceListAggregatesApi {
+  total_traces: number;
+  total_cost: number;
+  avg_cost: number;
+  avg_tokens: number;
+  avg_latency: number;
+}
+
 export type TracePrototypeListResultApiTableItem = {
   [key: string]: JsonValueApi;
 };
@@ -89243,6 +89298,7 @@ export type TracePrototypeListResultApiTableItem = {
 export interface TracePrototypeListResultApi {
   column_config: TraceObserveColumnConfigApi[];
   metadata: TraceObserveListMetadataApi;
+  aggregates?: TraceListAggregatesApi;
   table: TracePrototypeListResultApiTableItem[];
 }
 

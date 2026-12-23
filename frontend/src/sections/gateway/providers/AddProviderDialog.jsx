@@ -36,7 +36,11 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
-import { FIELD_LABEL_OFFSET, atFieldSx } from "../components/frame/fieldRow";
+import {
+  FIELD_LABEL_OFFSET,
+  atFieldSx,
+  smallFieldSx,
+} from "../components/frame/fieldRow";
 import { maskedKey } from "./maskedKey";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -337,13 +341,30 @@ PresetNote.propTypes = {
 
 const EMPTY_PROVIDERS = Object.freeze({});
 
-const firstUnconnectedPreset = (connected) =>
-  Object.keys(PROVIDER_PRESETS).find(
-    (key) =>
-      key !== "custom" &&
-      key !== "custom-systemone" &&
-      !connected.includes(key),
-  ) ?? "custom";
+const findExistingProviderKey = (existingProviders, targetName) => {
+  if (!targetName || targetName === "custom") return null;
+  if (Object.hasOwn(existingProviders, targetName)) return targetName;
+  const lowered = String(targetName).trim().toLowerCase();
+  return (
+    Object.keys(existingProviders).find(
+      (key) => String(key).trim().toLowerCase() === lowered,
+    ) ?? null
+  );
+};
+
+const firstUnconnectedPreset = (connected) => {
+  const connectedLower = new Set(
+    connected.map((entry) => String(entry).trim().toLowerCase()),
+  );
+  return (
+    Object.keys(PROVIDER_PRESETS).find(
+      (key) =>
+        key !== "custom" &&
+        key !== "custom-systemone" &&
+        !connectedLower.has(key.toLowerCase()),
+    ) ?? "custom"
+  );
+};
 
 const AddProviderDialog = ({
   open,
@@ -374,25 +395,30 @@ const AddProviderDialog = ({
   const [name, setName] = useState(addDefaultName);
   // Keep the picker available when arriving from Add, but hydrate the actual
   // connection and label its action as an edit. No write occurs on selection.
+  const matchedExistingKey = findExistingProviderKey(existingProviders, name);
   const disabledExistingProvider =
     !editTarget &&
-    name !== "custom" &&
-    Object.hasOwn(existingProviders, name) &&
-    existingProviders[name]?.enabled === false;
+    Boolean(matchedExistingKey) &&
+    existingProviders[matchedExistingKey]?.enabled === false;
   const provider = useMemo(
     () =>
       editTarget ||
-      (name !== "custom" &&
-      Object.hasOwn(existingProviders, name) &&
-      existingProviders[name] &&
-      existingProviders[name].enabled !== false
-        ? { name, config: existingProviders[name] }
+      (matchedExistingKey &&
+      existingProviders[matchedExistingKey] &&
+      existingProviders[matchedExistingKey].enabled !== false
+        ? {
+            name: matchedExistingKey,
+            config: existingProviders[matchedExistingKey],
+          }
         : null),
-    [editTarget, existingProviders, name],
+    [editTarget, existingProviders, matchedExistingKey],
   );
   const isEditMode = Boolean(provider);
   const connectedNames = Array.from(
     new Set([...existingNames, ...Object.keys(existingProviders)]),
+  );
+  const connectedNamesLower = new Set(
+    connectedNames.map((entry) => String(entry).trim().toLowerCase()),
   );
   const missingConnectedConfig =
     !isEditMode &&
@@ -1584,7 +1610,7 @@ const AddProviderDialog = ({
         open={open}
         onClose={handleClose}
         maxWidth={false}
-        PaperProps={{ sx: { maxWidth: 720 } }}
+        PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
         fullWidth
       >
         {/* MUI names the dialog by this title; the Close button sits outside
@@ -1706,7 +1732,7 @@ const AddProviderDialog = ({
                   ...group.ids.map((id) => (
                     <MenuItem key={id} value={id}>
                       {PROVIDER_PRESETS[id].label}
-                      {id !== "custom" && connectedNames.includes(id) && (
+                      {id !== "custom" && connectedNamesLower.has(id.toLowerCase()) && (
                         <Typography
                           component="span"
                           variant="caption"

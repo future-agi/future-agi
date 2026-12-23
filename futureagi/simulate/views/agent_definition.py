@@ -77,6 +77,7 @@ from simulate.services.agent_overview import (
 )
 from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
+    connect_kind,
     connected_payload,
     document_prompt,
     endpoint_version,
@@ -265,13 +266,7 @@ def _endpoint_of(agent) -> tuple[str, str, str]:
 
 
 def _connected_kind(validated) -> str | None:
-    provider = _text(validated.get("provider"))
-    voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
-    if reads_at_connect(
-        provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
-    ):
-        return "retell_chat" if provider == "retell" and not voice else provider
-    connector = configured_connector(validated)
+    connector = connect_kind(validated)
     if connector:
         return connector
     if is_chat_endpoint(

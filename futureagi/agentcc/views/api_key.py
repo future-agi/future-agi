@@ -14,6 +14,7 @@ from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.permissions import (
     CanManageGatewayAPIKeys,
     GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
     is_gateway_admin,
 )
 from agentcc.serializers.api_key import (
@@ -33,6 +34,7 @@ from agentcc.services import auth_bridge, ee_agent_key_policy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.key_metadata import key_allowed_ips
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
@@ -48,8 +50,20 @@ logger = structlog.get_logger(__name__)
 # Fields that decide what a key may reach. Only an organization Owner or Admin
 # changes them, also on a key that belongs to the caller.
 ADMIN_ONLY_KEY_FIELDS = frozenset(
-    {"allowed_models", "allowed_providers", "metadata_enforcement", "expires_at"}
+    {
+        "allowed_models",
+        "allowed_providers",
+        "allowed_ips",
+        "metadata_enforcement",
+        "expires_at",
+    }
 )
+
+
+def _key_field_value(api_key, field):
+    if field == "allowed_ips":
+        return key_allowed_ips(api_key.metadata)
+    return getattr(api_key, field)
 
 
 class AgentccAPIKeyViewSet(
@@ -74,6 +88,8 @@ class AgentccAPIKeyViewSet(
             "sync",
         ):
             permissions.append(IsNotViewer())
+        if self.action == "sync":
+            permissions.append(IsOrgGatewayAdmin())
         if self.action in (
             "create",
             "update",
@@ -200,10 +216,22 @@ class AgentccAPIKeyViewSet(
                         source_key.allowed_providers or []
                     ):
                         changed_admin_fields.add("allowed_providers")
+                    if list(data.get("allowed_ips") or []) != list(
+                        key_allowed_ips(source_key.metadata)
+                    ):
+                        changed_admin_fields.add("allowed_ips")
                     if effective_metadata_enforcement != (
                         source_key.metadata_enforcement or "off"
                     ):
                         changed_admin_fields.add("metadata_enforcement")
+                    if source_key.expires_at is not None and (
+                        ("expires_at" in raw_input and effective_expires_at is None)
+                        or (
+                            effective_expires_at is not None
+                            and effective_expires_at > source_key.expires_at
+                        )
+                    ):
+                        changed_admin_fields.add("expires_at")
                     if refusal := self._refuse_key_change(
                         request, source_key, changed_admin_fields
                     ):
@@ -230,6 +258,7 @@ class AgentccAPIKeyViewSet(
                 "project": project,
                 "models": data.get("allowed_models"),
                 "providers": data.get("allowed_providers"),
+                "allowed_ips": data.get("allowed_ips"),
                 "metadata": self._fold_create_settings_into_metadata(data),
                 "metadata_enforcement": effective_metadata_enforcement,
                 "organization": org,
@@ -305,6 +334,7 @@ class AgentccAPIKeyViewSet(
                     target_id=source_key.id,
                     changes={"status": source_key.status},
                     metadata={
+                        "key_name": source_key.name,
                         "key_prefix": source_key.key_prefix,
                         "gateway_key_id": source_key.gateway_key_id,
                         "rotated_to_key_id": str(api_key.id),
@@ -398,10 +428,12 @@ class AgentccAPIKeyViewSet(
                 return refusal
 
             # Read first: update_key changes api_key in place.
-            before = {field: getattr(api_key, field) for field in data}
+            before = {field: _key_field_value(api_key, field) for field in data}
             api_key = auth_bridge.update_key(api_key, **data)
             changed = sorted(
-                field for field in data if getattr(api_key, field) != before[field]
+                field
+                for field in data
+                if _key_field_value(api_key, field) != before[field]
             )
             org = getattr(request, "organization", None) or api_key.organization
             if org is not None and changed:
