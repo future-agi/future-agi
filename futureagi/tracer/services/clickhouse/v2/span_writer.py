@@ -463,7 +463,10 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
         return True
     except Exception as exc:  # noqa: BLE001 - best-effort by design
         # Best-effort: PG keeps the spans. Nothing re-sends a batch that failed
-        # twice; an operator run of ch25_doctor --fix copies it again. The log
+        # twice. ch25_doctor --fix copies back spans ClickHouse lacks: it heals
+        # the days with fewer live spans than PG. It does not repair a failed
+        # update, whose old row stays until the span's next write, or an old
+        # key whose tombstone was in the batch, which stays live. The log
         # carries the row count and the error class, never the message: a
         # ClickHouse error or a traceback's frames can quote span content.
         log.warning(
