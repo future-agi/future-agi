@@ -3,7 +3,6 @@ package twelvelabs
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"unicode/utf8"
 
@@ -346,46 +345,20 @@ func truncateMessage(s string) string {
 	return s[:cut] + "..."
 }
 
-// parseError maps a TwelveLabs error envelope to an APIError. The envelope is
-// {"code": "...", "message": "..."}.
-// maxErrorCodeLen bounds upstream error codes forwarded to callers.
-const maxErrorCodeLen = 64
-
-// sanitizeErrorCode keeps a bounded identifier-like upstream code or falls back
-// to "invalid_request_error".
-func sanitizeErrorCode(code string) string {
-	if len(code) == 0 || len(code) > maxErrorCodeLen {
-		return "invalid_request_error"
-	}
-	for i := 0; i < len(code); i++ {
-		c := code[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-') {
-			return "invalid_request_error"
-		}
-	}
-	return code
-}
-
+// parseError maps a TwelveLabs error envelope to an upstream-provider APIError.
+// The envelope is {"code": "...", "message": "..."}.
 func parseError(status int, body []byte) *models.APIError {
 	var errResp struct {
-		Code    string `json:"code"`
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Message != "" {
-		errResp.Message = truncateMessage(errResp.Message)
-		switch {
-		case status == http.StatusUnauthorized:
-			return models.ErrUnauthorized("twelvelabs: " + errResp.Message)
-		case status == http.StatusTooManyRequests:
-			return models.ErrTooManyRequests("twelvelabs: " + errResp.Message)
-		case status >= 400 && status < 500:
-			code := sanitizeErrorCode(errResp.Code)
-			return models.ErrBadRequest(code, "twelvelabs: "+errResp.Message)
-		default:
-			return models.ErrUpstreamProvider(status, "twelvelabs: "+errResp.Message)
-		}
+		e := models.ErrUpstreamProvider(status, "twelvelabs: "+truncateMessage(errResp.Message))
+		e.ProviderStatus = status
+		return e
 	}
 
 	msg := truncateMessage(string(body))
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("twelvelabs error (HTTP %d): %s", status, msg))
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("twelvelabs error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status
+	return e
 }

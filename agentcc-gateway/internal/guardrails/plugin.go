@@ -813,6 +813,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 			afterReq, _ := json.Marshal(in.Request.Messages)
 			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeReq, afterReq)
 		}
+		if cr != nil && cr.InputRewritten && in != nil && !in.InspectionOnly && rc.Request != nil && !rc.GuardrailInspectionOnly && in.Request == rc.Request {
+			cr.WireRewritten = true
+		}
 		outcomes[i] = cr
 		if orgCheckBlocks(c, cr) {
 			blockIdx = i
