@@ -1466,12 +1466,20 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	}
 
 	// Fallback: use raw body as message.
-	// When the raw body will be cut at 500 bytes, withhold it if it contains a
-	// registered credential so cutting at byte 500 cannot leave an unmatched prefix.
-	if len(body) > 500 && models.ContainsRegisteredValue(body) {
-		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
-		e.ProviderStatus = status
-		return e
+	// When a non-JSON upstream error body quotes a registered or provider key
+	// (raw, escaped, or shortened across the 500-byte cut), withhold the body
+	// and answer with the fixed error while keeping the mapped HTTP status.
+	if nonJSONBodyContainsSecret(body, secrets...) {
+		return &models.APIError{
+			Status:          mapProviderStatus(status),
+			Type:            models.ErrTypeUpstream,
+			Code:            fmt.Sprintf("provider_%d", status),
+			SynthesizedType: true,
+			SynthesizedCode: true,
+			Message:         "The provider returned an error whose details are not shown.",
+			UpstreamStatus:  status,
+			ProviderStatus:  status,
+		}
 	}
 	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	fallbackMsg := fmt.Sprintf("provider error (HTTP %d): %s", status, msg)
@@ -1508,6 +1516,18 @@ func streamErrorChunk(chunk models.StreamChunk) bool {
 // so the caller's req.Model is already the upstream-native identifier.
 func resolveModelName(model string) string {
 	return model
+}
+
+func nonJSONBodyContainsSecret(body []byte, secrets ...string) bool {
+	if models.ContainsRegisteredValue(body) {
+		return true
+	}
+	for _, secret := range secrets {
+		if models.ContainsSecretValue(body, secret) {
+			return true
+		}
+	}
+	return false
 }
 
 func mapProviderStatus(status int) int {

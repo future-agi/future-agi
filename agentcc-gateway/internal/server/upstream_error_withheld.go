@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -79,11 +80,37 @@ func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byt
 // writer, in the route's own error format.
 func withheldProviderError(rc *models.RequestContext, statusCode int, err error) error {
 	var apiErr *models.APIError
-	if !errors.As(err, &apiErr) || !withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) {
+	if !errors.As(err, &apiErr) {
 		return err
+	}
+	if !withholdUpstreamError(rc, statusCode, []byte(apiErr.Message)) &&
+		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Type)) &&
+		!withholdUpstreamError(rc, statusCode, []byte(apiErr.Code)) {
+		return err
+	}
+	mappedStatus := statusCode
+	if mappedStatus == 0 {
+		mappedStatus = apiErr.ProviderStatus
+	}
+	if mappedStatus == 0 {
+		mappedStatus = apiErr.UpstreamStatus
 	}
 	withheld := *apiErr
 	withheld.Message = upstreamErrorWithheld
+	withheld.Type = models.ErrTypeUpstream
+	withheld.Code = fmt.Sprintf("provider_%d", mappedStatus)
+	withheld.SynthesizedType = true
+	withheld.SynthesizedCode = true
+	withheld.Param = nil
+	if meta := copyErrorMetadata(apiErr.Metadata); len(meta) > 0 {
+		delete(meta, "provider_type")
+		delete(meta, "provider_code")
+		if len(meta) > 0 {
+			withheld.Metadata = meta
+		} else {
+			withheld.Metadata = nil
+		}
+	}
 	return &withheld
 }
 
