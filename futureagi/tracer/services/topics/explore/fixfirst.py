@@ -10,7 +10,9 @@ too. The fields keep the name ``lost``.
 Everything unresolved holds the sessions in no topic too (unsorted, in a
 hidden topic, or in one still sorting): nothing here can fix them as a group,
 so they are never ranked, but a share of "everything unresolved" is a share of
-theirs as well, and they have a row of their own (``extra.other_lost``).
+theirs as well, and they have a row of their own (``extra.other_lost``). It
+holds the ones that ended unresolved: whether the agent has no tool is told of
+a topic, so none of their escalations counts, and ``extra.lost_note`` says so.
 
 Topics where handing over to a person is expected (``Topic.expected_handoff``)
 are never ranked and never count toward the total; they come back after the
@@ -51,6 +53,10 @@ NO_RUN_NOTE = "No finished report to rank"
 NOTHING = "Nothing unresolved in this window"
 LOST_NOTE = (
     "Unresolved here: ended unresolved, plus escalated where the agent has no tool"
+)
+# With a row of the sessions in no topic: none of those was escalated.
+LOST_NOTE_WITH_OTHER = (
+    f"{LOST_NOTE}. {analytics.OTHER_LABEL} holds only those that ended unresolved"
 )
 NOT_RANKED_REASON = "hand-off expected"
 # The top topic alone is named in the answer from this share up.
@@ -188,7 +194,7 @@ def rank(items: list[dict], other_lost: int = 0) -> tuple[list[dict], dict]:
         "top3_share": round(top3 / total, 4) if total else 0.0,
         "not_ranked": [{"topic_id": i["topic_id"], "name": i["name"]} for i in greyed],
         "not_ranked_note": not_ranked_note(greyed),
-        "lost_note": LOST_NOTE,
+        "lost_note": LOST_NOTE_WITH_OTHER if other_lost else LOST_NOTE,
     }
     return out, extra
 

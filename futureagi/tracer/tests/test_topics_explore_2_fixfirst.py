@@ -325,7 +325,10 @@ def test_compute_live(monkeypatch):
     # escalations on the no-tool topic.
     assert extra["total_unresolved"] == 5232 + 3920 + 2700 + 2400 + 2200 + 300
     assert extra["total_no_tool_escalated"] == 500
-    assert extra["lost_note"] == fixfirst.LOST_NOTE
+    assert extra["lost_note"] == (
+        "Unresolved here: ended unresolved, plus escalated where the agent has no"
+        " tool. Other holds only those that ended unresolved"
+    )
     assert extra["not_ranked"] == [{"topic_id": "h", "name": "Talk to a human"}]
     assert extra["not_ranked_note"] == "Not ranked: Talk to a human (hand-off expected)"
     assert extra["other_lost"] == 300
@@ -516,6 +519,8 @@ def test_everything_unresolved_holds_the_sessions_in_no_topic(observe_project):
     ):
         for outcome in outcomes:
             fact(project, owner, at, outcome=outcome)
+    for _ in range(2):
+        fact(project, None, at, outcome="escalated", no_tool=True)
 
     out = fixfirst.compute(
         project,
@@ -532,8 +537,10 @@ def test_everything_unresolved_holds_the_sessions_in_no_topic(observe_project):
     assert (item["name"], item["lost"]) == ("Refunds", 2)
     assert item["running_share"] == 0.2
     extra = out["extra"]
+    # Not the two handed over for want of a tool, as the note under it says.
     assert extra["other_lost"] == 8 and extra["total_lost"] == 10
+    assert extra["lost_note"] == fixfirst.LOST_NOTE_WITH_OTHER
     assert extra["top3_share"] == extra["rule_share"] == 0.2
-    assert extra["sessions"] == 23
+    assert extra["sessions"] == 25
     assert out["scope_tag"] == "What users want · 10 sessions unresolved"
     assert out["answer"]["text"] == "Top 3 · 20% of 10 unresolved"
