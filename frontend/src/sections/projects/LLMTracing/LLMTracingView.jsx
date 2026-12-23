@@ -5835,10 +5835,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // Only after a delete: a refused or failed one keeps the
                 // selection so it can be retried.
                 setDeleteTracesOpen(false);
-                refreshGridRef(primaryTraceGridRef, { purge: true });
+                // The grids keep the pages they have read; only this refresh
+                // makes them forget those, so the deleted rows leave at once.
+                refreshAll();
                 deselectGridRef(primaryTraceGridRef);
                 if (selectedGraph === "compare") {
-                  refreshGridRef(compareTraceGridRef, { purge: true });
                   deselectGridRef(compareTraceGridRef);
                 }
               }}
