@@ -84641,6 +84641,7 @@ export interface TopicChangesApi {
   /** @minLength 1 */
   hero_id: string;
   cards: TopicChangeCardApi[];
+  refreshing?: boolean;
 }
 
 export interface TopicChangesResponseApi {
@@ -86562,6 +86563,7 @@ export interface TopicsOrgOverviewResultApi {
   total: OrgTotalApi;
   shared_topics: OrgSharedTopicApi[];
   movers: OrgMoverApi[];
+  refreshing?: boolean;
 }
 
 export interface TopicsOrgOverviewResponseApi {
@@ -86748,6 +86750,7 @@ export interface TopicOverviewApi {
   filters_note: string;
   sorting: OverviewTopicSortingApi;
   updated_at: string;
+  refreshing?: boolean;
 }
 
 export interface TopicOverviewResponseApi {
@@ -88091,6 +88094,7 @@ export interface TopicDetailResultApi {
   errors?: number;
   route?: TopicRouteApi;
   partial?: boolean;
+  refreshing?: boolean;
 }
 
 export interface TopicDetailResponseApi {

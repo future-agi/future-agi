@@ -196367,6 +196367,7 @@ export const TracerTopicsChangesListResponse = zod.object({
         filtered_note: zod.string(),
       }),
     ),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -198566,6 +198567,7 @@ export const TracerTopicsOrgOverviewListResponse = zod.object({
         from: zod.number(),
       }),
     ),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -198775,6 +198777,7 @@ export const TracerTopicsOverviewListResponse = zod.object({
       pct: zod.number(),
     }),
     updated_at: zod.iso.datetime({ offset: true }),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -200005,6 +200008,7 @@ export const TracerTopicsReadResponse = zod.object({
       })
       .optional(),
     partial: zod.boolean().optional(),
+    refreshing: zod.boolean().optional(),
   }),
 });
 
@@ -208977,6 +208981,7 @@ export const TracerV1ProjectsTopicsListResponse = zod.object({
       pct: zod.number(),
     }),
     updated_at: zod.iso.datetime({ offset: true }),
+    refreshing: zod.boolean().optional(),
   }),
 });
 

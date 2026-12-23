@@ -391115,6 +391115,10 @@
                     "items": {
                         "$ref": "#/definitions/TopicChangeCard"
                     }
+                },
+                "refreshing": {
+                    "title": "Refreshing",
+                    "type": "boolean"
                 }
             }
         },
@@ -396344,6 +396348,10 @@
                     "items": {
                         "$ref": "#/definitions/OrgMover"
                     }
+                },
+                "refreshing": {
+                    "title": "Refreshing",
+                    "type": "boolean"
                 }
             }
         },
@@ -396973,6 +396981,10 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                },
+                "refreshing": {
+                    "title": "Refreshing",
+                    "type": "boolean"
                 }
             }
         },
@@ -400551,6 +400563,10 @@
                 },
                 "partial": {
                     "title": "Partial",
+                    "type": "boolean"
+                },
+                "refreshing": {
+                    "title": "Refreshing",
                     "type": "boolean"
                 }
             }
