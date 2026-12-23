@@ -948,6 +948,19 @@ describe("Worth your attention on live Topics", () => {
     );
   });
 
+  it("counts a new topic over the page's period where that is a long one", () => {
+    const month = { ...cancel, sessions: 7400, periodDays: 30 };
+    renderCards({ ranked: [refund, month, address] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Cancel subscription",
+    });
+    expect(within(card).getByText("7,400")).toBeInTheDocument();
+    expect(
+      within(card).getByText("sessions in this period"),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/sessions on |so far today/)).toBeNull();
+  });
+
   it("leads a new topic's card with its last whole day, not today", () => {
     const today = Date.parse(new Date().toISOString().slice(0, 10));
     const from = new Date(today - 3 * DAY).toISOString().slice(0, 10);

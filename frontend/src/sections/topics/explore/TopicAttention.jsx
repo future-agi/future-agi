@@ -1337,14 +1337,18 @@ function Side({
     );
   } else if (fresh) {
     const { last, days: seen, partial } = newTopicDays(days);
-    figure = last
-      ? [
-          formatCount(last.value),
-          partial
-            ? `${units.many} so far today`
-            : `${units.many} on ${shortDay(last.date)}`,
-        ]
-      : [formatCount(topic.sessions), units.many];
+    if (topic.periodDays > 14)
+      // Over a longer period than its two weeks of bars, one day's count
+      // says little of it: the period's own does.
+      figure = [formatCount(topic.sessions), `${units.many} in this period`];
+    else if (last)
+      figure = [
+        formatCount(last.value),
+        partial
+          ? `${units.many} so far today`
+          : `${units.many} on ${shortDay(last.date)}`,
+      ];
+    else figure = [formatCount(topic.sessions), units.many];
     chart = seen.length > 1 && (
       <DayBars
         days={seen}
