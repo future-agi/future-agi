@@ -1,0 +1,123 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
+import Button from "@mui/material/Button";
+
+import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
+
+import { relativeTime } from "../../lib/format";
+import { deleteFailureOf, holdOf } from "../../lib/holdState";
+import { manageAction } from "./manageActions";
+import ManageDialog from "./ManageDialog";
+
+const KEPT = "Its settings, revisions and stored runs are kept.";
+
+function wordsOf(hold, name) {
+  const since = hold.since ? ` ${relativeTime(hold.since)}` : "";
+  switch (hold.kind) {
+    case "paused":
+      return {
+        title: `${name} is paused`,
+        text: `It was shut down${since} and answers no calls. ${KEPT}`,
+        action: "start",
+      };
+    case "pausing":
+      return {
+        title: `${name} is being paused`,
+        text: `It stops answering calls in a moment. ${KEPT}`,
+      };
+    case "starting":
+      return {
+        title: `${name} is starting again`,
+        text: "It answers calls as soon as it is ready, usually in under a minute.",
+      };
+    case "stopped":
+      return {
+        title: `${name} is stopped`,
+        text: `It was stopped${since} through the API, and its public address refuses every call. ${KEPT}`,
+        reason: hold.reason,
+        action: "resume",
+      };
+    default:
+      return {
+        title: `${name} is being deleted`,
+        text: "It leaves the list once everything is removed.",
+      };
+  }
+}
+
+/**
+ * On every tab of a deployment that answers no calls although its last change
+ * succeeded: what happened, what is kept, and the button that undoes it. Also
+ * a delete that did not finish, which leaves the deployment in the list.
+ */
+export default function HoldNotice({ deployment, onDeleted }) {
+  const canManage = useCanManageDeployments();
+  const [kind, setKind] = useState(null);
+  const hold = holdOf(deployment);
+  const failure = deleteFailureOf(deployment);
+  const words = hold ? wordsOf(hold, deployment.name) : null;
+
+  const button = (name) => {
+    const action = manageAction(deployment, name);
+    if (!canManage || !action) return null;
+    return (
+      <Button
+        size="small"
+        color="inherit"
+        disabled={Boolean(action.reason)}
+        onClick={() => setKind(name)}
+        data-testid={`notice-${name}`}
+      >
+        {name === "delete" ? "Delete again" : action.label}
+      </Button>
+    );
+  };
+
+  if (!words && !failure) return null;
+  return (
+    <>
+      {words && (
+        <Alert
+          severity="info"
+          variant="outlined"
+          sx={{ mb: 2 }}
+          action={words.action ? button(words.action) : null}
+          data-testid="hold-notice"
+          data-hold={hold.kind}
+        >
+          <AlertTitle>{words.title}</AlertTitle>
+          {words.text}
+          {words.reason && ` Reason: ${words.reason}`}
+          {words.action &&
+            !canManage &&
+            ` Ask a workspace owner or admin to ${words.action === "start" ? "start it again" : "resume it"}.`}
+        </Alert>
+      )}
+      {failure && (
+        <Alert
+          severity="error"
+          variant="outlined"
+          sx={{ mb: 2 }}
+          action={button("delete")}
+          data-testid="delete-failed-notice"
+        >
+          <AlertTitle>{deployment.name} was not fully deleted</AlertTitle>
+          {failure}
+        </Alert>
+      )}
+      <ManageDialog
+        kind={kind}
+        deployment={deployment}
+        onClose={() => setKind(null)}
+        onDeleted={onDeleted}
+      />
+    </>
+  );
+}
+
+HoldNotice.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  onDeleted: PropTypes.func,
+};
