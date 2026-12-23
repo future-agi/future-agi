@@ -6,7 +6,7 @@ import { E2E } from '../../lib/env';
 import type { Page, Response, TestInfo } from '@playwright/test';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { POLL } from '../../lib/state-probe';
-import { awaitPageRead, isActivityRead, isRuntimeRead, pollRuntime } from '../../lib/skills-runtime-read';
+import { awaitPageRead, isActivityRead, isRuntimeRead, pollRuntime, UI_READY } from '../../lib/skills-runtime-read';
 // Each flow id is a whole quoted string literal, so `yarn catalog:check` and e2e-coverage
 // read the same ids from this file that Playwright lists (e2e/scripts/flow-ids.mjs).
 const FLOW_IDS: Record<number, string> = {
@@ -130,22 +130,26 @@ for (const [flow, language] of [[1, 'python'], [6, 'typescript']] as const) {
 test('SKILLS-E2E-104: F4 distinguish loaded and unread links', meta(4, 'See which linked skills the application actually loaded',
   ['Read two skills in a context with a third linked skill', 'Open its Runtime and Linked skills tabs'], ['The linked but unread skill stays out of the loaded rows']),
 async ({ scenario: s, page },info) => {
+  test.setTimeout(300000);
   s.emit('python', [s.agent('support', [s.refund, s.tone])]);
   // Wait for the ingested loads before the UI fixes its query window.
   await s.waitForTraces(1);
-  await page.goto(`/dashboard/skills/contexts/${s.context.id}?tab=runtime`);
+  const read = isRuntimeRead(s.context.id);
+  await awaitPageRead(page, read, 'skills-104.runtime',
+    () => page.goto(`/dashboard/skills/contexts/${s.context.id}?tab=runtime`));
   const table = page.getByRole('table', { name: 'Skills loaded at runtime' });
   await expect(table).toContainText(s.refund.name);
   await expect(table).toContainText(s.tone.name);
   await expect(table).not.toContainText(s.unread.name);
   await expect(page.getByText('Linked, no loads recorded', { exact: true })).toBeVisible();
   await expect(page.getByText(s.unread.name, { exact: true }).first()).toBeVisible();
-  await captureState(page,info,'context-runtime--populated',() => expect(table).toContainText(s.refund.name));
-  await page.getByRole('tab', { name: 'Linked skills' }).click();
+  await captureState(page,info,'context-runtime--populated',() => expect(table).toContainText(s.refund.name), read);
+  // The Loaded column comes from the tab's own read of the same route (ContextDetailView.jsx).
+  await awaitPageRead(page, read, 'skills-104.links', () => page.getByRole('tab', { name: 'Linked skills' }).click());
   for (const [skill,value] of [[s.refund,'1 trace'],[s.tone,'1 trace'],[s.unread,'No loads recorded']] as const) {
     await expect(page.getByRole('row').filter({hasText:skill.name}).locator('[data-extra-column]')).toContainText(value);
   }
-  await captureState(page,info,'context-linked-skills--loaded-column',() => expect(page.getByText('No loads recorded',{exact:true}).first()).toBeVisible());
+  await captureState(page,info,'context-linked-skills--loaded-column',() => expect(page.getByText('No loads recorded',{exact:true}).first()).toBeVisible(), read);
 });
 
 test('SKILLS-E2E-105: F5 tracing off retains the request without skill loads', meta(5, 'Understand missing loads for an opted-out application',
@@ -155,8 +159,9 @@ async ({ scenario: s, probe, page },info) => {
   await expect.poll(() => probe.ch<{name:string}>('SELECT name FROM spans FINAL WHERE trace_id={t:String} ORDER BY name', { t:id }), POLL.SPAN_VISIBLE)
     .toEqual([{name:'Python support request'}, {name:'prepare answer'}]);
   expect(await probe.pg('SELECT sdk_version,tracing_mode FROM model_hub_hubskillusagedaily WHERE skill_id=$1 AND channel=$2', [s.refund.id,'sdk'])).toEqual([{sdk_version:installedPythonSdkVersion(),tracing_mode:'off'}]);
-  await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
-  await captureState(page,info,'skill-runtime--tracing-off',() => expect(page.getByText(/ha(?:s|ve) tracing switched off/).first()).toBeVisible());
+  await awaitPageRead(page, isRuntimeRead(s.refund.id), 'skills-105.runtime',
+    () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
+  await captureState(page,info,'skill-runtime--tracing-off',() => expect(page.getByText(/ha(?:s|ve) tracing switched off/).first()).toBeVisible(), isRuntimeRead(s.refund.id));
 });
 
 test('SKILLS-E2E-107: F7 read files without OpenTelemetry', meta(7, 'Load a skill without installing a telemetry stack',
@@ -347,10 +352,13 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     if (flow !== 11) s.emit('python',[pinned, follower]);
     // Runtime pins its window at mount; wait for every post-move request first.
     await s.waitForTraces(flow === 11 ? 64 : 4);
-    await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
+    await awaitPageRead(page, isRuntimeRead(s.refund.id), `skills-${100 + flow}.runtime`,
+      () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
+    // The move card starts its own reads only after that one (ProductionMoveCard.jsx), so what it
+    // renders gets a first-paint budget too.
     if (flow === 11) {
-      await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible();
-      await expect(page.locator('[data-section="same-agents"]')).toBeVisible();
+      await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible({ timeout: UI_READY });
+      await expect(page.locator('[data-section="same-agents"]')).toBeVisible({ timeout: UI_READY });
       const listed = page.waitForResponse(r => r.url().includes('/tracer/trace/list_traces_of_session/') && r.request().method() !== 'OPTIONS', {timeout:60000});
       await page.getByRole('link',{name:'Review 32 failed requests'}).click();
       const listResponse = await listed;
@@ -383,13 +391,13 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
       await page.getByRole('button',{name:'Compare with v1 before the move'}).click();
       await expect.poll(() => new URL(page.url()).searchParams.get('observeLinkFilter')).not.toBe(params.get('observeLinkFilter'));
       await page.getByRole('link',{name:/back/i}).first().click();
-      await expect(page.locator('[data-section="same-agents"]')).toBeVisible();
+      await expect(page.locator('[data-section="same-agents"]')).toBeVisible({ timeout: UI_READY });
     } else if (flow === 16) {
       const reason = page.locator('[data-reason="waiting_for_context_release"]').filter({hasText:'follower'});
-      await expect(reason).toContainText(`Still on v1: waiting for a ${s.context.name} release`);
+      await expect(reason).toContainText(`Still on v1: waiting for a ${s.context.name} release`, { timeout: UI_READY });
       await expect(reason).not.toContainText('pinned in');
     } else {
-      await expect(page.getByText('Still on v1: the app asks for v1').first()).toBeVisible();
+      await expect(page.getByText('Still on v1: the app asks for v1').first()).toBeVisible({ timeout: UI_READY });
       for (const version of [1,2]) await expect(page.locator('tr[data-row="version"]').filter({hasText:`v${version}`})).toBeVisible();
       const [row] = await probe.ch<{count:number}>(`SELECT uniqExact(skill_version_id) AS count FROM ${verifiedLoads} WHERE skill_id={skill:String}`, {skill:s.refund.id});
       expect(Number(row.count)).toBe(2);
