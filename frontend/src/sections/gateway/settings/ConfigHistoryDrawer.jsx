@@ -32,6 +32,10 @@ import EmptyState from "src/components/empty-state";
 import StatusBadge from "src/components/status-badge";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import {
+  smallFieldSx,
+  transparentBackdropModalProps,
+} from "../components/frame/fieldRow";
 import { CopyButton, Glyph } from "./ui";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { maskSecrets } from "./maskSecrets";
@@ -185,6 +189,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
         onClose={onClose}
         anchor="right"
         sx={coveredDrawerSx(covered)}
+        ModalProps={transparentBackdropModalProps}
         PaperProps={{
           role: "dialog",
           "aria-labelledby": titleId,
@@ -194,6 +199,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
             display: "flex",
             flexDirection: "column",
             backgroundColor: "background.paper",
+            ...smallFieldSx,
           },
         }}
       >
