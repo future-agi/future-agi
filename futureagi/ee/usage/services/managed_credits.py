@@ -77,6 +77,11 @@ from ee.usage.services.gateway_push import (
 from ee.usage.services.gateway_push import (
     sweep_unacked_pushes as sweep_unacked_pushes,
 )
+from ee.usage.services.low_balance_alerts import (
+    alert_level_micros,
+    default_is_silent,
+    send_low_balance_alert,
+)
 from ee.usage.services.money_freeze import (  # re-exported: BL-STRIPE's interface
     DISPUTE_OPEN as DISPUTE_OPEN,
 )
@@ -1204,6 +1209,11 @@ def _write(
             account.granted_total_micros = _credit_total(org)
             changed += ["version", "granted_total_micros"]
             push = True
+            if kind == Kind.TOPUP or (
+                kind == Kind.GRANT and account.purchased_total_micros == 0
+            ):
+                account.last_credit_micros = amount_micros
+                changed.append("last_credit_micros")
             if kind == Kind.TOPUP:
                 account.purchased_total_micros += amount_micros
                 changed.append("purchased_total_micros")
@@ -1233,16 +1243,24 @@ def _write(
             ),
             robust=True,
         )
-        threshold = account.low_balance_threshold_micros
-        if threshold is not None and before.balance >= threshold > after.balance:
-            from ee.usage.services.low_balance_alerts import send_low_balance_alert
-
+        threshold = alert_level_micros(account)
+        if (
+            threshold is not None
+            and before.balance >= threshold > after.balance
+            and not default_is_silent(account)
+        ):
             # Publish the balance and request the gateway grant first: commit
             # callbacks run in order, and synchronous mail may block.
             # The account lock and unique ledger insert admit one callback per
             # crossing. Commit-only delivery excludes rollbacks and replays.
             transaction.on_commit(
-                partial(send_low_balance_alert, org, after.balance, threshold),
+                partial(
+                    send_low_balance_alert,
+                    org,
+                    after.balance,
+                    threshold,
+                    is_default=account.low_balance_threshold_micros is None,
+                ),
                 robust=True,
             )
     return entry, True

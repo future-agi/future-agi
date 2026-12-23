@@ -67,6 +67,10 @@ class ManagedCreditEntryQuerySet(models.QuerySet):
     delete.queryset_only = True  # type: ignore[attr-defined]
 
 
+# The default low-balance level is this part of ``last_credit_micros``: 20%.
+LOW_BALANCE_DEFAULT_DIVISOR = 5
+
+
 class ManagedCreditAccount(models.Model):
     """Running totals for one org: ``available = granted - spent - held``.
 
@@ -86,7 +90,13 @@ class ManagedCreditAccount(models.Model):
     version = models.BigIntegerField(default=0)
     gateway_acked_version = models.BigIntegerField(default=0)
 
+    # The level an admin set; null uses the default, 20% of the last credit.
     low_balance_threshold_micros = models.BigIntegerField(null=True, blank=True)
+    # db_default: pods still on the old code insert accounts without it.
+    low_balance_alert_enabled = models.BooleanField(default=True, db_default=True)
+    # The last top-up, or the last grant of an org that never topped up. The
+    # ledger write keeps it, so a debit needs no query to know the default.
+    last_credit_micros = models.BigIntegerField(null=True, blank=True)
     autoreload_enabled = models.BooleanField(default=False)
     autoreload_threshold_micros = models.BigIntegerField(null=True, blank=True)
     autoreload_amount_micros = models.BigIntegerField(null=True, blank=True)
@@ -155,6 +165,13 @@ class ManagedCreditAccount(models.Model):
                 name="managed_credit_account_billing_path",
             ),
         ]
+
+    @property
+    def low_balance_default_micros(self) -> int | None:
+        """The default low-balance level; None before the first credit."""
+        if self.last_credit_micros is None:
+            return None
+        return self.last_credit_micros // LOW_BALANCE_DEFAULT_DIVISOR
 
     def __str__(self):
         return (

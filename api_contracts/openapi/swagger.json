@@ -191274,6 +191274,8 @@
                 "pending_settlement_usd",
                 "min_topup_usd",
                 "low_balance_threshold_usd",
+                "low_balance_alert_enabled",
+                "low_balance_default_usd",
                 "auto_reload",
                 "last_reconciled_at",
                 "billing_available",
@@ -191364,6 +191366,19 @@
                 },
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level; null when it uses the default level or the alert is off.",
+                    "type": "number",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False when an admin turned the low-balance email off.",
+                    "type": "boolean"
+                },
+                "low_balance_default_usd": {
+                    "title": "Low balance default usd",
+                    "description": "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. It sends no email while automatic top-up runs.",
                     "type": "number",
                     "format": "decimal",
                     "x-nullable": true
@@ -192050,6 +192065,8 @@
         "ManagedCreditSettings": {
             "required": [
                 "low_balance_threshold_usd",
+                "low_balance_alert_enabled",
+                "low_balance_default_usd",
                 "auto_reload",
                 "min_topup_usd"
             ],
@@ -192057,6 +192074,19 @@
             "properties": {
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level; null when it uses the default level or the alert is off.",
+                    "type": "number",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False when an admin turned the low-balance email off.",
+                    "type": "boolean"
+                },
+                "low_balance_default_usd": {
+                    "title": "Low balance default usd",
+                    "description": "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. It sends no email while automatic top-up runs.",
                     "type": "number",
                     "format": "decimal",
                     "x-nullable": true
@@ -192131,11 +192161,17 @@
             "properties": {
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level. Null uses the default level.",
                     "type": "number",
                     "format": "decimal",
                     "maximum": 1000000000.0,
                     "minimum": 0.0,
                     "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False turns the low-balance email off, and then takes no level. When omitted, a level turns the email on and null keeps the saved choice.",
+                    "type": "boolean"
                 },
                 "auto_reload": {
                     "$ref": "#/definitions/ManagedCreditAutoReloadRequest"
