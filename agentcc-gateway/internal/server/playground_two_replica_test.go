@@ -129,7 +129,9 @@ func newPlaygroundReplica(t *testing.T, upstreamURL string, shared *memoryShared
 func TestPlaygroundKeyCreateAndChatAcrossTwoReplicas(t *testing.T) {
 	var providerCalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		providerCalls.Add(1)
+		if r.Method == http.MethodPost {
+			providerCalls.Add(1)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"id":"chatcmpl-1","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
