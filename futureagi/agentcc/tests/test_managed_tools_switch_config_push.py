@@ -1,0 +1,111 @@
+"""Tests for managed-tools switch storage, contract validation, and gateway push."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.test import TestCase
+
+from accounts.models import Organization, User, Workspace
+from agentcc.contracts.gateway_admin import OrgConfigPayload
+from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services.config_push import (
+    _tool_policy_payload,
+    _tools_payload,
+    validate_org_config,
+)
+from agentcc.services.managed_tool_usage import (
+    apply_settings_change,
+    settings_for,
+)
+
+
+class ManagedToolsSwitchConfigPushTests(TestCase):
+    def setUp(self) -> None:
+        self.org = Organization.objects.create(name="Managed Tools Org")
+        self.workspace = Workspace.objects.create(
+            name="Default",
+            organization=self.org,
+        )
+        self.user = User.objects.create(
+            email="admin@managed-tools.example",
+            organization=self.org,
+        )
+
+    def test_apply_settings_change_writes_tools_column_validates_and_pushes(
+        self,
+    ) -> None:
+        with (
+            patch("agentcc.services.managed_tool_usage.push_org_config") as mock_push,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            cfg = apply_settings_change(
+                self.org,
+                self.workspace,
+                {"enabled": False, "workspace_override": True},
+                self.user,
+            )
+
+        assert cfg.tools == {
+            "managed": {
+                "enabled": False,
+                "workspaces": {str(self.workspace.pk): True},
+            }
+        }
+        assert "managed" not in (cfg.tool_policy or {})
+        validate_org_config(cfg)
+        mock_push.assert_called_once_with(str(self.org.pk), cfg)
+
+        state = settings_for(self.org, self.workspace)
+        assert state["org_enabled"] is False
+        assert state["workspace_override"] is True
+        assert state["enabled"] is True
+
+    def test_apply_settings_change_migrates_legacy_tool_policy_managed(
+        self,
+    ) -> None:
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=self.org,
+            workspace=self.workspace,
+            version=1,
+            tool_policy={"managed": {"enabled": False}},
+            tools={},
+            is_active=True,
+        )
+        with (
+            patch("agentcc.services.managed_tool_usage.push_org_config"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            cfg = apply_settings_change(
+                self.org,
+                self.workspace,
+                {"enabled": True},
+                self.user,
+            )
+
+        assert "managed" not in (cfg.tool_policy or {})
+        assert cfg.tools == {"managed": {"enabled": True}}
+        validate_org_config(cfg)
+
+    def test_tools_payload_strips_legacy_tool_policy_managed_for_gateway(
+        self,
+    ) -> None:
+        legacy_cfg = SimpleNamespace(
+            tools={},
+            tool_policy={"managed": {"enabled": False}, "deny": ["shell"]},
+        )
+        cleaned_policy = _tool_policy_payload(legacy_cfg.tool_policy)
+        tools_payload = _tools_payload(legacy_cfg)
+        assert cleaned_policy == {"deny": ["shell"]}
+        assert tools_payload == {"managed": {"enabled": False}}
+
+        parsed = OrgConfigPayload.model_validate(
+            {
+                "tool_policy": cleaned_policy,
+                "tools": tools_payload,
+            }
+        )
+        assert parsed.tools is not None
+        assert parsed.tools.managed is not None
+        assert parsed.tools.managed.enabled is False
