@@ -1,5 +1,6 @@
 """Tests for tracer.utils.pii_settings."""
 
+import re
 from datetime import timedelta
 from unittest import mock
 
@@ -592,7 +593,11 @@ class TestProjectWritesClearTheCachedSetting:
             assert _setting("support", org_id, workspace_id) is False
 
         custom_rules = [{"name": "acct", "regex": r"ACCT-\d+", "replacement": "[ACCT]"}]
-        with django_capture_on_commit_callbacks(execute=True):
+        with (
+            mock.patch("tracer.utils.pii_custom_rules.RE2_AVAILABLE", True),
+            mock.patch("tracer.utils.pii_custom_rules._re2_compile", re.compile),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             response = auth_client.post(
                 "/tracer/project/update_project_name/",
                 {
@@ -670,11 +675,15 @@ class TestProjectWritesClearTheCachedSetting:
         project.metadata = dict(original_metadata)
         project.save(update_fields=["metadata"])
 
-        response = auth_client.post(
-            "/tracer/project/update_project_name/",
-            {"project_id": str(project.id), "name": "support", **invalid_fields},
-            format="json",
-        )
+        with (
+            mock.patch("tracer.utils.pii_custom_rules.RE2_AVAILABLE", True),
+            mock.patch("tracer.utils.pii_custom_rules._re2_compile", re.compile),
+        ):
+            response = auth_client.post(
+                "/tracer/project/update_project_name/",
+                {"project_id": str(project.id), "name": "support", **invalid_fields},
+                format="json",
+            )
 
         assert response.status_code == 400
         project.refresh_from_db()
