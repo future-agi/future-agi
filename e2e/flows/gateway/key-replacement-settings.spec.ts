@@ -31,7 +31,7 @@ test('GW-E2E-081: Replacing a gateway key keeps every setting of the old key', {
     ],
     browserChecks: [
       'the Rotate dialog says that a new key replaces the old one',
-      'the page shows the new key once',
+      'the page shows the new key once and no warning about its expiry',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -61,6 +61,7 @@ test('GW-E2E-081: Replacing a gateway key keeps every setting of the old key', {
     const fresh = ((await response.json()) as { result: Created }).result;
     expect(fresh.id).not.toBe(old.id);
     await expect(page.getByText('Copy your new key')).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByText("The old key's expiry could not be confirmed")).toHaveCount(0);
 
     const detail = (await actor.api.get<{ result: Key }>(`${KEYS}${fresh.id}/`)).result;
     expect(detail.allowed_models).toEqual(['gpt-4o-mini']);

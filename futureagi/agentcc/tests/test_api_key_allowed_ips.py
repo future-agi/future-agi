@@ -248,6 +248,7 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
 
         assert response.status_code == 201, response.json()
         assert response.json()["result"]["allowed_ips"] == ["203.0.113.0/24"]
+        assert response.json()["result"]["rotation"]["expiry_copied"] is True
         assert gateway.create_key.call_args.kwargs["allowed_ips"] == ["203.0.113.0/24"]
 
     def test_an_admin_can_replace_a_key_without_its_limit(

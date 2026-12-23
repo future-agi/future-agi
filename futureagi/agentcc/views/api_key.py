@@ -240,9 +240,10 @@ class AgentccAPIKeyViewSet(
                     ):
                         return refusal
 
-                if effective_expires_at is None and source_key.expires_at is not None:
+                if effective_expires_at is None:
                     effective_expires_at = source_key.expires_at
-                    expiry_copied = True
+                # True for a key without an expiry too: the new one has none.
+                expiry_copied = effective_expires_at == source_key.expires_at
 
             project = None
             if data.get("project_id"):
