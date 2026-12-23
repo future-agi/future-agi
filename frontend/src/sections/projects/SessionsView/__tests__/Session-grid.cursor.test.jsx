@@ -1593,8 +1593,33 @@ describe("SessionGrid opened from a topic", () => {
       sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }),
     );
     renderGrid();
-    await getRows(makeParams());
+    const params = makeParams();
+    await getRows(params);
     expect(getMock.mock.calls[0][1].params).not.toHaveProperty("topic");
     expect(useTopicFilterMeta.getState().sessions).toBeNull();
+    await act(async () =>
+      gridState.props.onRowClicked({
+        data: params.success.mock.calls[0][0].rowData[0],
+      }),
+    );
+    expect(gridState.drawer.navigationContext).not.toHaveProperty("topic");
+  });
+
+  it("carries topic in row navigation context when opened from a topic", async () => {
+    window.history.replaceState(null, "", `/?topic=${TOPIC}`);
+    getMock.mockResolvedValueOnce(
+      sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }),
+    );
+    renderGrid();
+    const params = makeParams();
+    await getRows(params);
+    await act(async () =>
+      gridState.props.onRowClicked({
+        data: params.success.mock.calls[0][0].rowData[0],
+      }),
+    );
+    expect(gridState.drawer.navigationContext).toMatchObject({
+      topic: TOPIC,
+    });
   });
 });

@@ -205,6 +205,85 @@ def _name(topic: Topic) -> str:
     )
 
 
+def _resolve_topic_ids(
+    project_id: str,
+    topic_param: str | None,
+    window=None,
+    limit: int | None = None,
+):
+    from tracer.models.topics import Topic
+    from tracer.services.topics import store
+
+    limit = limit or MAX_IDS
+    parsed = parse_topic_param(topic_param)
+    if parsed is None:
+        return None
+    lens, topic_id = parsed
+    topic = Topic.no_workspace_objects.filter(
+        project_id=project_id, id=topic_id, lens=lens
+    ).first()
+    if topic is None:
+        return None
+    resolved = store.resolve_topic(topic)
+    resolved_window = window or window_from_filters([])
+    narrowing = parse_topic_slice(topic_param)
+    in_topic = None
+    if narrowing:
+        # A slice of the topic: its units that ended that way, showed that
+        # behaviour or carried that attribute value.
+        in_topic = _narrowed(
+            store.assignments(
+                project_id,
+                lens,
+                window=resolved_window,
+                topic_ids=[str(resolved.pk)],
+                include_other=False,
+            ),
+            narrowing,
+        )
+        rows = list(
+            in_topic.order_by("-started_at", "unit_id").values_list(
+                "unit_id", flat=True
+            )[: limit + 1]
+        )
+        ids, truncated = rows[:limit], len(rows) > limit
+    else:
+        ids, truncated = store.unit_ids_for_topic(
+            project_id, lens, str(resolved.pk), window=resolved_window, limit=limit
+        )
+    return resolved, lens, resolved_window, narrowing, in_topic, ids, truncated, limit
+
+
+def _entry_for_ids(unit: str, ids) -> list[dict]:
+    column = "session_id" if unit == SESSIONS else "trace_id"
+    return [
+        {
+            "column_id": column,
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": list(ids) or [NIL_ID],
+            },
+        }
+    ]
+
+
+def topic_id_entries(
+    project_id: str,
+    topic_param: str | None,
+    unit: str,
+    window=None,
+    limit: int | None = None,
+) -> list[dict]:
+    """One ``in`` filter entry for a topic's units without list-chip metadata
+    counts (for follow-up navigation reads)."""
+    resolved_state = _resolve_topic_ids(project_id, topic_param, window, limit)
+    if resolved_state is None:
+        return []
+    _, _, _, _, _, ids, _, _ = resolved_state
+    return _entry_for_ids(unit, ids)
+
+
 def topic_filter_entries(
     project_id: str,
     topic_param: str | None,
@@ -219,57 +298,24 @@ def topic_filter_entries(
     share, total_sorted, unit_label}}``, with ``cap`` (how many units the
     list holds) when the topic has more. A subtopic id filters to the
     subtopic."""
-    from tracer.models.topics import Topic
     from tracer.services.topics import store
 
-    limit = limit or MAX_IDS
-    parsed = parse_topic_param(topic_param)
-    if parsed is None:
+    resolved_state = _resolve_topic_ids(project_id, topic_param, window, limit)
+    if resolved_state is None:
         return [], {}
-    lens, topic_id = parsed
-    topic = Topic.no_workspace_objects.filter(
-        project_id=project_id, id=topic_id, lens=lens
-    ).first()
-    if topic is None:
-        return [], {}
-    resolved = store.resolve_topic(topic)
-    window = window or window_from_filters([])
-    narrowing = parse_topic_slice(topic_param)
-    in_topic = store.assignments(
-        project_id,
-        lens,
-        window=window,
-        topic_ids=[str(resolved.pk)],
-        include_other=False,
-    )
-    if narrowing:
-        # A slice of the topic: its units that ended that way, showed that
-        # behaviour or carried that attribute value.
-        in_topic = _narrowed(in_topic, narrowing)
-        rows = list(
-            in_topic.order_by("-started_at", "unit_id").values_list(
-                "unit_id", flat=True
-            )[: limit + 1]
-        )
-        ids, truncated = rows[:limit], len(rows) > limit
-    else:
-        ids, truncated = store.unit_ids_for_topic(
-            project_id, lens, str(resolved.pk), window=window, limit=limit
+    resolved, lens, window, narrowing, in_topic, ids, truncated, limit = resolved_state
+    if in_topic is None:
+        in_topic = store.assignments(
+            project_id,
+            lens,
+            window=window,
+            topic_ids=[str(resolved.pk)],
+            include_other=False,
         )
     matched = in_topic.count()
     total_sorted = store.facts(project_id, unit=unit, window=window).count()
     config = store.config_for(project_id)
-    column = "session_id" if unit == SESSIONS else "trace_id"
-    entries = [
-        {
-            "column_id": column,
-            "filter_config": {
-                "filter_type": "text",
-                "filter_op": "in",
-                "filter_value": list(ids) or [NIL_ID],
-            },
-        }
-    ]
+    entries = _entry_for_ids(unit, ids)
     meta = {
         "topic_filter": {
             "topic_id": str(resolved.pk),
@@ -373,6 +419,39 @@ def _topic_of(request, data) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _topic_scope(request, project_id):
+    from tracer.models.topics import TopicConfig
+    from tracer.services.topics.gate import topics_enabled
+    from tracer.views.topics._common import scoped_project
+
+    if not topics_enabled(request):
+        return None
+    if not project_id:
+        return None
+    project = scoped_project(request, project_id)
+    if project is None:
+        return None
+    config = TopicConfig.no_workspace_objects.filter(project=project).first()
+    unit = getattr(config, "unit", None) or SESSIONS
+    return project, unit
+
+
+def topic_navigation_entries(request, project_id, param, filters) -> list[dict]:
+    """Resolve a topic parameter carried by a drawer navigation context into
+    its ``in`` filter entry, matching ``apply_topic_filter`` without chip
+    metadata counts."""
+    clean = param.strip() if isinstance(param, str) and param.strip() else None
+    if not clean:
+        return []
+    scope = _topic_scope(request, project_id)
+    if scope is None:
+        return []
+    project, unit = scope
+    return topic_id_entries(
+        str(project.pk), clean, unit, window_from_filters(list(filters or []))
+    )
+
+
 def _apply(request, project_from, limit: int | None = None) -> dict:
     """Appends the topic's id-list filter to the validated list query;
     returns the meta for the response ({} for none)."""
@@ -380,20 +459,10 @@ def _apply(request, project_from, limit: int | None = None) -> dict:
     param = _topic_of(request, data)
     if not param or not isinstance(data, dict):
         return {}
-    from tracer.models.topics import TopicConfig
-    from tracer.services.topics.gate import topics_enabled
-    from tracer.views.topics._common import scoped_project
-
-    if not topics_enabled(request):
+    scope = _topic_scope(request, project_from(request, data))
+    if scope is None:
         return {}
-    project_id = project_from(request, data)
-    if not project_id:
-        return {}
-    project = scoped_project(request, project_id)
-    if project is None:
-        return {}
-    config = TopicConfig.no_workspace_objects.filter(project=project).first()
-    unit = getattr(config, "unit", None) or SESSIONS
+    project, unit = scope
     filters = list(data.get("filters") or [])
     entries, meta = topic_filter_entries(
         str(project.pk), param, unit, window_from_filters(filters), limit
