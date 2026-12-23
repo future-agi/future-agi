@@ -34,7 +34,7 @@ const row = ({ version, status, yankedReason = null }) => ({
 const OWNER = { ...meUser, publishers: [{ handle: "future-agi" }] };
 
 // The entry with one approved version, or, after a yank, with none.
-function serve({ me = meUser, yanked = false, extra = [] } = {}) {
+function serve({ me = meUser, yanked = false, older = [], extra = [] } = {}) {
   const entry = structuredClone(official);
   const version = yanked ? YANKED : official.latest;
   respond([
@@ -45,7 +45,7 @@ function serve({ me = meUser, yanked = false, extra = [] } = {}) {
       ENTRY,
       { ...entry, latest: yanked ? null : entry.latest, latestVersion: null },
     ],
-    ["get", `${ENTRY}/versions`, [row(version)]],
+    ["get", `${ENTRY}/versions`, [row(version), ...older.map(row)]],
     ["get", `${ENTRY}/versions/1.0.0`, version],
     ["get", `${ENTRY}/remixes`, []],
     ["get", "/omega-hub/v1/me", me],
@@ -77,6 +77,15 @@ describe("an entry whose every version was yanked", () => {
     expect(notice).toHaveTextContent("Prints a key in its log.");
     expect(notice).toHaveTextContent("This entry has no other version to use.");
     expect(screen.queryByTestId("hub-loading")).toBeNull();
+  });
+
+  it("says that there is no other one, also with older yanked versions", async () => {
+    const older = [{ version: "0.9.0", status: "yanked" }];
+    serve({ yanked: true, older });
+    open();
+    expect(await screen.findByTestId("hub-yanked-notice")).toHaveTextContent(
+      "This entry has no other version to use.",
+    );
   });
 
   it("says so when there is no version at all", async () => {
@@ -142,6 +151,44 @@ describe("a publisher takes back what they published", () => {
     ]);
   });
 
+  it("still speaks of the yank while its box closes", async () => {
+    let yanked = false;
+    serve({
+      me: OWNER,
+      extra: [
+        [
+          "post",
+          `${ENTRY}/versions/1.0.0/yank`,
+          () => {
+            yanked = true;
+            return { status: "yanked" };
+          },
+        ],
+        ["get", ENTRY, () => (yanked ? { ...official, latest: null } : official)],
+      ],
+    });
+    open();
+    const dialog = await pick("Yank version 1.0.0");
+    const seen = new Set();
+    const watch = new MutationObserver(() => {
+      if (dialog.isConnected) seen.add(dialog.textContent);
+    });
+    watch.observe(dialog, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    fireEvent.change(within(dialog).getByLabelText("Public reason"), {
+      target: { value: "It holds a key." },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Yank" }));
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    watch.disconnect();
+    expect(dialog).toHaveTextContent("Yank version future-agi/first-agent@1.0.0?");
+    expect([...seen].filter((text) => /Unlist|undefined/.test(text))).toEqual([]);
+    expect(posts()).toHaveLength(1);
+  });
+
   it("unlists the entry, and keeps the box open when the server refuses", async () => {
     serve({
       me: OWNER,
@@ -153,6 +200,7 @@ describe("a publisher takes back what they published", () => {
     const dialog = await pick("Unlist this entry");
     expect(dialog).toHaveTextContent("Unlist future-agi/first-agent?");
     expect(dialog).toHaveTextContent("publishing a new version lists it again");
+    expect(dialog).toHaveTextContent("yank a bad version before you unlist");
     fireEvent.click(within(dialog).getByRole("button", { name: "Unlist" }));
     expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
     expect(posts().map((call) => call.path)).toEqual([`${ENTRY}/unlist`]);
@@ -181,6 +229,9 @@ describe("a maintainer undoes a yank", () => {
     await screen.findByTestId("hub-yanked-notice");
     const dialog = await pick("Undo the yank of 1.0.0");
     expect(screen.queryByRole("menuitem", { name: /Yank version/ })).toBeNull();
+    expect(dialog).toHaveTextContent(
+      "It was yanked for this reason: Prints a key in its log.",
+    );
     const button = within(dialog).getByRole("button", {
       name: "Undo the yank",
     });

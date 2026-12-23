@@ -119,7 +119,7 @@ export const OWNER_CONSEQUENCES = {
   yank_version:
     "This version is marked as yanked and is no longer the latest one. It can still be downloaded by its exact version, so replace any key it holds. Your reason is shown publicly. You cannot undo this yourself: publish a new version, or ask a Future AGI maintainer.",
   unlist_entry:
-    "The entry leaves the Hub: its page says so, and none of its versions can be downloaded. You cannot undo this yourself: publishing a new version lists it again, or ask a Future AGI maintainer.",
+    "The entry leaves the Hub: its page says so, and none of its versions can be downloaded. You cannot undo this yourself: publishing a new version lists it again, or ask a Future AGI maintainer. Its earlier versions come back with it, so yank a bad version before you unlist.",
 };
 // The public reason of a yank, as the server holds it (services/moderation.py).
 export const YANK_REASON = [4, 500];

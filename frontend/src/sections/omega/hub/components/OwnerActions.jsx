@@ -21,7 +21,10 @@ const [REASON_LOW, REASON_HIGH] = YANK_REASON;
 // its More menu under "Publisher"; `dialogs` holds the confirmation each one
 // opens, which says what it does and who can undo it.
 export function useOwnerActions({ entry, version, canYank }) {
-  const [action, setAction] = useState(null);
+  // The box keeps its action and version while it closes: a yank takes both
+  // away from the page behind it.
+  const [open, setOpen] = useState(false);
+  const [chosen, setChosen] = useState({ action: null, version: null });
   const [reason, setReason] = useState("");
   const publisher = entry.publisher?.handle;
   const ref = `${publisher}/${entry.name}`;
@@ -29,7 +32,7 @@ export function useOwnerActions({ entry, version, canYank }) {
   const unlist = useUnlistOwn(publisher, entry.name);
   const pending = yank.isPending || unlist.isPending;
   const error = yank.error || unlist.error;
-  const yanking = action === "yank";
+  const yanking = chosen.action === "yank";
   const length = reason.trim().length;
   const ready = !yanking || (length >= REASON_LOW && length <= REASON_HIGH);
 
@@ -37,14 +40,19 @@ export function useOwnerActions({ entry, version, canYank }) {
     yank.reset();
     unlist.reset();
     setReason("");
-    setAction(key);
+    setChosen({ action: key, version });
+    setOpen(true);
   };
   const submit = async () => {
-    if (pending || !ready) return;
+    if (!open || pending || !ready) return;
     try {
-      if (yanking) await yank.mutateAsync({ version, reason: reason.trim() });
-      else await unlist.mutateAsync();
-      setAction(null);
+      if (yanking) {
+        await yank.mutateAsync({
+          version: chosen.version,
+          reason: reason.trim(),
+        });
+      } else await unlist.mutateAsync();
+      setOpen(false);
     } catch {
       // The dialog shows the error and stays open.
     }
@@ -55,10 +63,12 @@ export function useOwnerActions({ entry, version, canYank }) {
   ];
   const dialogs = (
     <ConfirmDialog
-      open={Boolean(action)}
-      onClose={() => !pending && setAction(null)}
+      open={open}
+      onClose={() => !pending && setOpen(false)}
       closeDisabled={pending}
-      title={yanking ? `Yank version ${ref}@${version}?` : `Unlist ${ref}?`}
+      title={
+        yanking ? `Yank version ${ref}@${chosen.version}?` : `Unlist ${ref}?`
+      }
       content={
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <Typography typography="s2">
@@ -83,7 +93,7 @@ export function useOwnerActions({ entry, version, canYank }) {
         <Button
           variant="contained"
           color="error"
-          disabled={pending || !ready}
+          disabled={!open || pending || !ready}
           onClick={submit}
         >
           {yanking ? "Yank" : "Unlist"}

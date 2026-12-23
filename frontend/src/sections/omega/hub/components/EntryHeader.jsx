@@ -211,6 +211,7 @@ function MoreMenu({
   entry,
   version,
   versionStatus,
+  yankedReason,
   downloadHref,
   isMaintainer,
   isOwner,
@@ -219,7 +220,12 @@ function MoreMenu({
   const [anchor, setAnchor] = useState(null);
   const buttonId = useId();
   const menuId = useId();
-  const moderation = useModeration({ entry, version, versionStatus });
+  const moderation = useModeration({
+    entry,
+    version,
+    versionStatus,
+    yankedReason,
+  });
   // A maintainer yanks from their own group, so the item is not there twice.
   const owner = useOwnerActions({
     entry,
@@ -314,6 +320,7 @@ MoreMenu.propTypes = {
   entry: PropTypes.object.isRequired,
   version: PropTypes.string,
   versionStatus: PropTypes.string,
+  yankedReason: PropTypes.string,
   downloadHref: PropTypes.string,
   isMaintainer: PropTypes.bool,
   isOwner: PropTypes.bool,
@@ -591,6 +598,7 @@ export default function EntryHeader({
                 entry={entry}
                 version={version?.version}
                 versionStatus={version?.status}
+                yankedReason={version?.yankedReason}
                 downloadHref={downloadHref}
                 isMaintainer={isMaintainer}
                 isOwner={isOwner}

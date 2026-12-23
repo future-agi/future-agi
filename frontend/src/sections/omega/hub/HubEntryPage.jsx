@@ -433,7 +433,11 @@ export default function HubEntryPage() {
         )}
       </Box>
     );
-  } else if (nothingLive && !wanted && !versions.isLoading) {
+  } else if (
+    nothingLive &&
+    !wanted &&
+    (versions.isError || versions.isSuccess)
+  ) {
     // Nothing to show: the version list failed, or it is empty.
     panel = versions.isError ? (
       <HubError
@@ -672,7 +676,7 @@ export default function HubEntryPage() {
         <YankedNotice
           version={version.version}
           reason={version.yankedReason}
-          onlyVersion={nothingLive && versions.data?.length === 1}
+          onlyVersion={nothingLive}
         />
       )}
       {narrow ? (

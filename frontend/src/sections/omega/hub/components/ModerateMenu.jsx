@@ -67,7 +67,12 @@ const ACTIONS = {
 // "Maintainer"; ModerateMenu below offers them on a button of their own.
 // Each action needs a private note, except yank, whose reason is public and
 // emailed; every destructive one confirms with the entry's name.
-export function useModeration({ entry, version, versionStatus }) {
+export function useModeration({
+  entry,
+  version,
+  versionStatus,
+  yankedReason,
+}) {
   const [action, setAction] = useState(null);
   const [choice, setChoice] = useState("");
   const [note, setNote] = useState("");
@@ -143,6 +148,11 @@ export function useModeration({ entry, version, versionStatus }) {
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {spec?.consequence && (
               <Typography typography="s2">{spec.consequence}</Typography>
+            )}
+            {action === "unyank" && yankedReason && (
+              <Typography typography="s2">
+                {`It was yanked for this reason: ${yankedReason}`}
+              </Typography>
             )}
             {spec?.choice === "reason" || spec?.choice === "category" ? (
               <TextField
