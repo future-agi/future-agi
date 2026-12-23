@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -435,6 +435,7 @@ def _derive_splits_and_rl_access(
     can_run: bool,
     release_lock: Mapping[str, Any] | None = None,
     evaluation_only: bool = False,
+    trainer_ready: bool = False,
 ) -> tuple[list[str], dict[str, int], str]:
     """Read split counts from the sealed manifest, falling back to the published release lock."""
     metadata = manifest.get("metadata") or {}
@@ -450,7 +451,7 @@ def _derive_splits_and_rl_access(
         if can_run:
             rl_access = (
                 "rl_ready"
-                if "train" in split_counts and not evaluation_only
+                if trainer_ready and "train" in split_counts and not evaluation_only
                 else "eval_only"
             )
         else:
@@ -489,6 +490,7 @@ def _serialize_release_entry(
     interest_by_key: dict[str, tuple[int, bool]],
     catalog_by_name: dict[str, dict[str, Any]] | None = None,
     catalog_by_suite_digest: dict[str, dict[str, Any]] | None = None,
+    ready_suite_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     raw_name = str(release["name"])
     normalized = _normalize_name(raw_name)
@@ -638,11 +640,18 @@ def _serialize_release_entry(
         or benchmark_release.get("test_only")
     )
     release_lock = base_suite.get("lock") if base_suite is not None else None
+    base_suite_id = str(base_suite.get("id") or "") if base_suite is not None else ""
+    trainer_ready = bool(
+        base_suite_id
+        and ready_suite_ids is not None
+        and base_suite_id in ready_suite_ids
+    )
     splits, split_counts, rl_access = _derive_splits_and_rl_access(
         manifest,
         can_run=can_run,
         release_lock=release_lock,
         evaluation_only=evaluation_only,
+        trainer_ready=trainer_ready,
     )
 
     return {
@@ -762,9 +771,15 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
 
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
-    from simulate.services import rl_catalog_seed
+    from simulate.services import rl_catalog_seed, rl_corpora, rl_sessions
 
     catalog_by_name, catalog_by_suite_digest = rl_catalog_seed.catalog_metadata_index()
+    ready_suite_ids: set[str] = set()
+    if releases:
+        ready_suite_ids = {str(suite.id) for suite in rl_sessions.ready_suites()}
+        ready_suite_ids.update(
+            str(suite.id) for suite in rl_corpora.byo_corpus_suites(organization)
+        )
 
     entries: list[dict[str, Any]] = []
     for release in releases:
@@ -778,6 +793,7 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
                 interest_by_key=interest_by_key,
                 catalog_by_name=catalog_by_name,
                 catalog_by_suite_digest=catalog_by_suite_digest,
+                ready_suite_ids=ready_suite_ids,
             )
         )
 

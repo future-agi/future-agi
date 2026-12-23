@@ -524,9 +524,7 @@ def serialize_releases(
 
     locks = {
         lock.suite_id: lock_summary(lock)
-        for lock in HarnessReleaseLock._base_manager.filter(
-            suite__environment__in=envs, deleted=False
-        )
+        for lock in HarnessReleaseLock._base_manager.filter(suite__environment__in=envs)
     }
     from simulate.services.public_benchmarks import (
         benchmark_release_summary_for_release,
