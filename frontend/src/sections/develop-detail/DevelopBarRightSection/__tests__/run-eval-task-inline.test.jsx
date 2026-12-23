@@ -1,5 +1,6 @@
 // The dataset toolbar carries `Run eval task ▾` right after Run prompt,
-// in its own row; it used to sit alone in a bar under the toolbar.
+// in its own row; it used to sit alone in a bar under the toolbar. It is the
+// toolbar's one filled (primary) button; Add rows is a text action.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "src/utils/test-utils";
@@ -84,6 +85,7 @@ vi.mock("../../DataTab/DatasetEvalTaskBridge", () => ({
 
 import DevelopDataRightSection from "../DevelopDataRightSection";
 import { insertAfterRunPrompt } from "../../DataTab/datasetEvalTaskAction";
+import { fitActions } from "src/sections/common/ux/oneview/fitActions";
 
 const renderToolbar = (props = {}) => {
   const client = new QueryClient({
@@ -126,17 +128,45 @@ describe("Run eval task in the dataset toolbar", () => {
     expect(ids()[at + 1]).toBe("run-eval-task");
   });
 
-  it("is an inline menu action styled like Run prompt", () => {
+  it("is the toolbar's inline primary menu action", () => {
     renderToolbar();
     const a = evalTask();
     expect(a.label).toBe("Run eval task");
     expect(a.priority).toBe(2);
     expect(a.inMore).toBeFalsy();
-    expect(a.variant).toBeUndefined();
+    expect(a.variant).toBe("primary");
     expect(a.menu.map((m) => m.label)).toEqual([
       "New eval task for this dataset",
       "Attach & run existing task",
     ]);
+  });
+
+  it("is the only primary action in the toolbar", () => {
+    renderToolbar();
+    const primaries = h.actions.filter((a) => a.variant === "primary");
+    expect(primaries.map((a) => a.id)).toEqual(["run-eval-task"]);
+  });
+
+  it("renders Add rows as a text button, not filled", () => {
+    renderToolbar();
+    const addRow = h.actions.find((a) => a.id === "addRow");
+    expect(addRow.variant).toBeUndefined();
+    render(addRow.render());
+    const btn = screen.getByTestId("add-rows-button");
+    expect(btn).toHaveClass("MuiButton-text");
+    expect(btn).not.toHaveClass("MuiButton-contained");
+    expect(btn).toHaveAttribute("aria-haspopup", "dialog");
+    expect(btn).toHaveTextContent("Add rows");
+  });
+
+  it("stays inline when narrow while Run prompt folds into More", () => {
+    renderToolbar();
+    const widths = Object.fromEntries(
+      h.actions.map((a) => [a.id, { full: 100 }]),
+    );
+    const fit = fitActions(h.actions, widths, 330);
+    expect(fit.shown).toContain("run-eval-task");
+    expect(fit.overflow).toContain("run-prompt");
   });
 
   it("opens the attach dialog only once Attach is picked", () => {

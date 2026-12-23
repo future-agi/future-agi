@@ -362,9 +362,10 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
       <span>
         <Button
           size="small"
-          variant="contained"
-          color="primary"
-          disableElevation
+          // Run eval task ▾ is the toolbar's one filled button; Add rows
+          // reads like Run prompt (ActionBar's text action style).
+          variant="text"
+          color="inherit"
           disabled={writeOff}
           aria-haspopup="dialog"
           data-testid="add-rows-button"
@@ -374,7 +375,13 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
             trackEvent(Events.addRowsClicked, { [PropertyName.id]: dataset });
             setAddRowDrawerOpen(true);
           }}
-          sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+          sx={{
+            typography: "s2",
+            whiteSpace: "nowrap",
+            minWidth: 0,
+            flexShrink: 0,
+            color: "text.secondary",
+          }}
         >
           Add rows
         </Button>
