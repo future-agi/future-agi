@@ -95,7 +95,9 @@ def _failed(i: int) -> bool:
 def _content(i: int) -> str:
     agent = REFUSAL if _failed(i) else "All done for you."
     return (
-        f"[Turn 1] User: Please help me {WANTS[i % 4]} (case {i}).\nAssistant: {agent}"
+        f"[Turn 1] User: Please help me {WANTS[i % 4]} (case {i}).\n"
+        f"Assistant: {agent}\n\n"
+        f"[Turn 2] User: I am {FEELS[i % 3]}.\nAssistant: Noted."
     )
 
 
@@ -129,6 +131,8 @@ def _reply(i: int) -> dict:
         "signals": {},
         "no_tool": False,
         "silent_failure": False,
+        "feeling": ("satisfied", "frustrated", "confused")[i % 3],
+        "feeling_quote": f"I am {FEELS[i % 3]}.",
     }
 
 
@@ -371,7 +375,8 @@ class TestTopicsPerLens:
             if i != 1:
                 return _reply(i)
             # A refusal reading, quoting text this session does not hold.
-            out = {**_reply(5), "lenses": _reply(1)["lenses"]}
+            own = {k: _reply(1)[k] for k in ("lenses", "feeling", "feeling_quote")}
+            out = {**_reply(5), **own}
             out["lenses"]["short"] = {
                 "answer": f"Agent {SHORTS[0]} when asked (case 1)",
                 "label": SHORTS[0].capitalize(),

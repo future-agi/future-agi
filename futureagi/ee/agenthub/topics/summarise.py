@@ -36,8 +36,10 @@ MAP_ONLY = {
         "(for example: looked up the order and answered)"
     )
 }
-# How the user felt at the end, or "" when it can't be told.
+# How the user felt at the end, as their own words show it; "neutral" when
+# they wrote back and their words show nothing, "" when they never did.
 FEELINGS = ("satisfied", "neutral", "confused", "frustrated")
+NEUTRAL = "neutral"
 MODES = ("auto", "list")
 # What a list lens's label becomes when the answer is none of its labels.
 OTHER = "Other"
@@ -99,8 +101,17 @@ _SILENT_FAILURE_FIELD = (
     "is true (the agent had no tool or ability for it)"
 )
 _FEELING_FIELD = (
-    '"feeling": how the user felt at the end, exactly one of "satisfied", '
-    '"neutral", "confused", "frustrated", or "" when that is unclear'
+    '"feeling": how the user felt at the end, from their own words alone: '
+    '"satisfied" (thanks, praise, says it worked), "confused" (says they don\'t '
+    'follow, or why the answer makes no sense to them), "frustrated" '
+    "(complains, says it is wrong or still doesn't work, asks again in "
+    'annoyance), or "" when their words show none of these. Silence, a next '
+    'request, "continue" or a plain yes shows nothing, and how well the agent '
+    "did says nothing about it"
+)
+_FEELING_QUOTE_FIELD = (
+    '"feeling_quote": the user\'s words that show that feeling, copied exactly '
+    'from a User line (at most 200 characters), or ""'
 )
 _BROKE_TURN_FIELD = (
     '"broke_turn": the [Turn N] number where it first went wrong, or null'
@@ -250,6 +261,7 @@ def build_prompt(content: str, lenses: list[dict], description: str = "") -> str
         _NO_TOOL_FIELD,
         _SILENT_FAILURE_FIELD,
         _FEELING_FIELD,
+        _FEELING_QUOTE_FIELD,
         _BROKE_TURN_FIELD,
     ]
     about = ""
@@ -288,23 +300,64 @@ def _feeling(value) -> str:
     return text if text in FEELINGS else ""
 
 
+# A message of a unit's text: who wrote it and its words.
+_SAID = re.compile(r"^[ \t]*(?:\[Turn \d+\] )?(User|Assistant): (.*)$", re.MULTILINE)
+
+
+def _messages(content: str) -> list[tuple[str, str]]:
+    """Who wrote each message that holds words of its own, and the message."""
+    return [
+        (who, words)
+        for who, words in _SAID.findall(content)
+        if NOTE.sub("", words).strip()
+    ]
+
+
+def _felt(feeling: str, quote, content: str) -> str:
+    """How the user felt, held to their own words. A feeling stands only on
+    words quoted from one of their messages, and being satisfied only on one
+    written after the agent answered. With none, a user who wrote back after
+    an answer is "neutral", and one who never did is "": the same silence is
+    always recorded the same way, whatever the reply called it."""
+    first: list[str] = []
+    after: list[str] = []
+    answered = False
+    for who, message in _messages(content):
+        if who == "Assistant":
+            answered = True
+        else:
+            words = " ".join(message.split()).casefold()
+            (after if answered else first).append(words)
+    shown = _SAID.sub(r"\2", " ".join(str(quote or "").split())).casefold()
+    if feeling not in ("", NEUTRAL) and re.search(r"\w", shown):
+        where = after if feeling == "satisfied" else [*first, *after]
+        if any(shown in words for words in where):
+            return feeling
+    return NEUTRAL if after else ""
+
+
 def _settled(reading: dict, lenses: list[dict]) -> dict:
     """The reading with each thing it says said once: an answer that there is
     nothing to say is blank, and so is its label; Where AI falls short is
     blank exactly when no failure stands, which is what "No problem" counts
     (``tracer.services.topics.measures.no_problem_q``, which also counts the
-    'none' readings stored before this held). A list lens keeps the label it
-    was given."""
+    'none' readings stored before this held); and what shaped the user's
+    experience, and their sentiment, are kept only beside a feeling their
+    words show. A list lens keeps the label it was given."""
     for lens in lenses:
         said = reading["lenses"][lens["id"]]
         if lens["id"] == "short":
             said["answer"], said["label"] = facets.shortfall(reading, **said)
         elif lens["mode"] == "list":
             continue
+        elif lens["id"] == "feel" and reading["feeling"] in ("", NEUTRAL):
+            said.update(answer="", label="")
         elif said["answer"] and not facets.answered(
             said["answer"], BUILT_IN.get(lens["id"], "custom")
         ):
             said.update(answer="", label="")
+    if reading["feeling"] in ("", NEUTRAL):
+        reading["sentiment"] = None
     if not reading["failure_present"]:
         reading["broke_turn"] = None
     return reading
@@ -553,9 +606,10 @@ def summarise(
     are checked against the text as the model saw it, and their offsets index
     the text as sent (after redaction and clipping); ``key`` names the
     session in their evidence ids. A failure stands only on a quote that
-    shows it, as in Insights. A lens with nothing to say ('none', 'not
-    applicable') comes back blank, and so does the shortfall lens when no
-    failure stands (``_settled``). With no lens to read, or lenses
+    shows it, as in Insights, and a feeling only on the user's own words
+    (``_felt``). A lens with nothing to say ('none', 'not applicable') comes
+    back blank, and so does the shortfall lens when no failure stands
+    (``_settled``). With no lens to read, or lenses
     past their limits (``resolve_lenses``, LENS_CHARS together), nothing is
     sent and ValueError is raised."""
     resolved = resolve_lenses(lenses)
@@ -593,6 +647,7 @@ def summarise(
     reading["lens_answer"] = short.get("answer", "")
     shown, origin = _as_shown(text)
     reading = facets.backed(reading, raw, shown, key)
+    reading["feeling"] = _felt(reading["feeling"], raw.get("feeling_quote"), shown)
     reading = _settled(reading, resolved)
     for item in reading["evidence"]:
         start, end = origin[item["start"]], origin[item["end"] - 1] + 1

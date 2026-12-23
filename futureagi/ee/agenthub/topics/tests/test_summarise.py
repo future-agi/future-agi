@@ -79,6 +79,8 @@ REPLY = {
     "signals": {"reasked": 1, "corrected": "no", "left_mid": False},
     "no_tool": True,
     "silent_failure": "false",
+    "feeling": "frustrated",
+    "feeling_quote": "Can I talk to a person?",
 }
 
 
@@ -909,7 +911,8 @@ def _build_prompt_before(
         f'"lens_answer": "{lens_text}"',
         '"topic": "2-5 word label for the lens answer"',
         f'"outcome": one of {list(OUTCOMES)}',
-        '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very positive)',
+        '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very '
+        "positive) as their own words show it, or null when they show none",
         '"failure_present": true only if the content shows the agent made a '
         "mistake, broke a stated policy, ignored the user or failed to help; not "
         "for a matter of taste or a mistake you are not sure of",

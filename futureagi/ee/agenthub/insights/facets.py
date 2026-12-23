@@ -75,7 +75,10 @@ LENSES = {
         "What shapes the user's experience?",
         "What most shaped the user's experience, good or bad, as one sentence "
         "naming the cause, e.g. 'Frustrated because the agent kept asking for "
-        "the order number' or 'Pleased that the refund was quick'.",
+        "the order number' or 'Pleased that the refund was quick'. Take it only "
+        "from what the user's own words show; if they show no feeling about it, "
+        "answer exactly 'none'.",
+        exclude=("none",),
     ),
     "personas": Lens(
         "personas",
@@ -178,7 +181,8 @@ def shared_fields() -> list[str]:
     language and the quotes that show it."""
     return [
         f'"outcome": one of {list(OUTCOMES)}',
-        '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very positive)',
+        '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very '
+        "positive) as their own words show it, or null when they show none",
         '"failure_present": true only if the content shows the agent made a '
         "mistake, broke a stated policy, ignored the user or failed to help; not "
         "for a matter of taste or a mistake you are not sure of",

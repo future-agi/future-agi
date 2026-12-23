@@ -9,7 +9,7 @@ import copy
 
 import pytest
 
-from ee.agenthub.insights import llm
+from ee.agenthub.insights import llm, units
 from ee.agenthub.topics import summarise
 
 pytestmark = pytest.mark.unit
@@ -39,6 +39,7 @@ REPLY = {
     "no_tool": False,
     "silent_failure": False,
     "feeling": " Frustrated ",
+    "feeling_quote": "It is not in my account.",
     "broke_turn": "1",
 }
 
@@ -166,6 +167,62 @@ class TestFeelingAndBrokeTurn:
         _stub(monkeypatch, REPLY)
         reading = summarise.summarise(CONTENT, ["want"], key="s1")
         assert reading["broke_turn"] is None
+
+    ONCE = "[Turn 1] User: This is hopeless, fix my code.\nAssistant: Here it is."
+    BACK = f"{ONCE}\n\n[Turn 2] User: Thanks, now add a test.\nAssistant: Done."
+
+    @pytest.mark.parametrize(
+        ("content", "feeling", "quote", "expected"),
+        [
+            # The user's words after an answer show it.
+            (BACK, "satisfied", "Thanks", "satisfied"),
+            (BACK, "satisfied", "User: thanks, now add a test.", "satisfied"),
+            # What they came with can show trouble, never satisfaction.
+            (ONCE, "frustrated", "This is hopeless", "frustrated"),
+            (ONCE, "satisfied", "fix my code", ""),
+            # The agent's words, words nobody wrote, or none: no feeling.
+            (BACK, "satisfied", "Here it is.", "neutral"),
+            (BACK, "frustrated", "I am furious", "neutral"),
+            (BACK, "confused", "", "neutral"),
+            (BACK, "confused", None, "neutral"),
+            # Silence is one thing, whatever the reply calls it.
+            (ONCE, "neutral", "", ""),
+            (ONCE, "", "", ""),
+            (ONCE, "satisfied", "", ""),
+            (BACK, "neutral", "", "neutral"),
+            (BACK, "", "", "neutral"),
+            # An empty message, or one that only marks an image, is silence.
+            (f"{ONCE}\n\n[Turn 2] User: \nAssistant: Hello?", "neutral", "", ""),
+            (f"{ONCE}\n\n[Turn 2] User: {units.IMAGE_NOTE}", "neutral", "", ""),
+        ],
+    )
+    def test_a_feeling_stands_only_on_the_users_own_words(
+        self, monkeypatch, content, feeling, quote, expected
+    ):
+        reply = copy.deepcopy(REPLY)
+        reply.update(feeling=feeling, feeling_quote=quote, sentiment=1)
+        reply["lenses"]["feel"] = {
+            "answer": "Neutral, since the user did not react",
+            "label": "No visible reaction",
+        }
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(content, ["want", "feel"], key="s1")
+
+        assert reading["feeling"] == expected
+        # What shaped the experience, and the score, only beside a feeling.
+        felt = expected not in ("", "neutral")
+        assert bool(reading["lenses"]["feel"]["answer"]) is felt
+        assert bool(reading["lenses"]["feel"]["label"]) is felt
+        assert reading["sentiment"] == (1 if felt else None)
+
+    def test_a_feeling_whose_cause_is_none_has_no_cause(self, monkeypatch):
+        reply = copy.deepcopy(REPLY)
+        reply["lenses"]["feel"] = {"answer": "none", "label": "None"}
+        _stub(monkeypatch, reply)
+        reading = summarise.summarise(CONTENT, ["feel"], key="s1")
+        assert reading["feeling"] == "frustrated"
+        assert reading["lenses"]["feel"] == {"answer": "", "label": ""}
 
 
 class TestReadingModel:
