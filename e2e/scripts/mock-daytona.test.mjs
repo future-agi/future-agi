@@ -471,7 +471,29 @@ test('mock-daytona records redacted reading inspections, replays direct keys, an
   assert.equal(inspections[0].keyKind, 'run-token');
   assert.equal(inspections[0].directKeyKind, 'gateway-key');
   assert.equal(inspections[0].directLiveCall.status, 200);
+  const runTokenHash = createHash('sha256').update(runToken).digest('hex');
+  const directKeyHash = createHash('sha256').update(directKey).digest('hex');
+  assert.equal(inspections[0].runTokenHash, runTokenHash);
+  assert.equal(inspections[0].directKeyHash, directKeyHash);
+  assert.ok(inspections[0].uploadedValueHashes.includes(runTokenHash));
+  assert.ok(inspections[0].uploadedValueHashes.includes(directKeyHash));
   assert.ok(!inspections[0].uploadedValueHashes.includes(sharedHash));
+
+  // Positive leak-detection check: if the shared platform key is uploaded, its hash appears.
+  const leakBox = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-leak-check' } });
+  const leakForm = new FormData();
+  leakForm.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  leakForm.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken,
+    LEAKED_KEY: sharedKey,
+  })]), 'simulator-secrets.json');
+  await fetch(`${base}/toolbox/${leakBox.id}/files/bulk-upload`, { method: 'POST', body: leakForm });
+  await post(`/toolbox/${leakBox.id}/process/session`, { sessionId: 'agent-reading' });
+  await post(`/toolbox/${leakBox.id}/process/session/agent-reading/exec`, { command: daytonaCmd });
+  const { inspections: afterLeak } = await (await fetch(`${base}/reading-inspections`)).json();
+  const leakInspection = afterLeak.find((one) => one.sandboxId === leakBox.id);
+  assert.ok(leakInspection.uploadedValueHashes.includes(sharedHash));
 
   const replayDirect = await post('/model-calls/replay-direct', { sandboxId: box1.id });
   assert.equal(replayDirect.status, 401);
@@ -663,7 +685,10 @@ test('Daytona /reading-hold and /reading-route/hold stay isolated across sandbox
   const routeCmd = await post(`/toolbox/${routeBox.id}/process/session/agent-reading/exec`, { command: 'read' });
 
   // Calling /reading-route/release on the /reading-hold-only sandbox leaves it pending.
-  assert.deepEqual(await post('/reading-route/release', { sandboxId: verBox.id }), { released: false, sandboxId: verBox.id });
+  assert.deepEqual(
+    await post('/reading-route/release', { sandboxId: verBox.id }),
+    { released: false, sandboxId: verBox.id, holdTimedOut: false },
+  );
   assert.equal((await pollCommand(verBox.id, verCmd.cmdId)).exitCode, undefined);
   assert.equal((await pollCommand(routeBox.id, routeCmd.cmdId)).exitCode, undefined);
 
@@ -703,4 +728,81 @@ test('Daytona /reading-hold and /reading-route/hold stay isolated across sandbox
   assert.equal((await pollCommand(bothBox.id, bothCmd.cmdId)).exitCode, 0);
   assert.ok(routeDeletes.includes(routeBox.id));
   assert.ok(routeDeletes.includes(bothBox.id));
+});
+
+test('Daytona expired /reading-route/hold records timeout and exits non-zero (124)', async (t) => {
+  const http = await import('node:http');
+  const routeDeletes = [];
+  const readingRoute = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.method === 'POST' && req.url === '/sessions') {
+      const parsed = JSON.parse(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ sandboxId: parsed.sandboxId, ready: true, routeActive: true }));
+    }
+    if (req.method === 'DELETE' && req.url.startsWith('/sessions/')) {
+      routeDeletes.push(req.url.slice('/sessions/'.length));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ closed: true }));
+    }
+    res.writeHead(404);
+    res.end('{}');
+  });
+  readingRoute.listen(0, '127.0.0.1');
+  await once(readingRoute, 'listening');
+  t.after(() => readingRoute.close());
+
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url),
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      PORT: String(port),
+      READING_ROUTE_URL: `http://127.0.0.1:${readingRoute.address().port}`,
+      HOLD_TIMEOUT_MS: '80',
+    },
+  });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch { assert.ok(attempt < 100); await delay(25); }
+  }
+  const post = async (path, data) => {
+    const response = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+
+  await post('/reading-route/hold', { name: 'expiring-scan' });
+  const box = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-expire' } });
+  const form = new FormData();
+  form.append('files[0].path', '/work/job.json');
+  form.append('files[0].file', new Blob([JSON.stringify({ metadata: { name: 'expiring-scan' } })]), 'job.json');
+  await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form });
+  await post(`/toolbox/${box.id}/process/session`, { sessionId: 'agent-reading' });
+  const exec = await post(`/toolbox/${box.id}/process/session/agent-reading/exec`, { command: 'read' });
+
+  let status;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    status = await (await fetch(`${base}/toolbox/${box.id}/process/session/agent-reading/command/${exec.cmdId}`)).json();
+    if (status.exitCode !== undefined) break;
+    await delay(25);
+  }
+  assert.equal(status.exitCode, 124);
+  const { inspections } = await (await fetch(`${base}/reading-inspections`)).json();
+  const insp = inspections.find((one) => one.sandboxId === box.id);
+  assert.equal(insp.holdTimedOut, true);
+  assert.deepEqual(
+    await post('/reading-route/release', { sandboxId: box.id }),
+    { released: false, sandboxId: box.id, holdTimedOut: true },
+  );
+  assert.ok(routeDeletes.includes(box.id));
 });

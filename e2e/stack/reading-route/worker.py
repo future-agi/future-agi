@@ -1,7 +1,8 @@
 """Per-session worker for reading-route: runs the kit's real entry step and scripted calls.
 
 Each session runs in its own process so os.environ and temporary secrets files are
-isolated across concurrent tests. Never writes or prints any credential value.
+isolated across concurrent tests. Writes session secrets only to a 0600 file inside
+its per-session TemporaryDirectory; never prints or returns any credential value.
 """
 
 from __future__ import annotations

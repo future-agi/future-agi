@@ -182,9 +182,12 @@ interface ReadingInspection {
   commandContainsDirectKeyValue: boolean;
   keyKind: string;
   directKeyKind: string;
+  runTokenHash: string | null;
+  directKeyHash: string | null;
   uploadedValueHashes: string[];
   directLiveCall: { status: number | null; reply: string; error?: string } | null;
   held: boolean;
+  holdTimedOut: boolean;
   routeSession: RouteSessionMetadata | null;
 }
 
@@ -409,7 +412,10 @@ test(
         expect(directInspection.commandContainsDirectKeyValue).toBe(false);
         expect(directInspection.keyKind).toBe('run-token');
         expect(directInspection.directKeyKind).toBe('gateway-key');
-        expect(directInspection.uploadedValueHashes.length).toBeGreaterThan(0);
+        expect(directInspection.runTokenHash).toBeTruthy();
+        expect(directInspection.directKeyHash).toBeTruthy();
+        expect(directInspection.uploadedValueHashes).toContain(directInspection.runTokenHash);
+        expect(directInspection.uploadedValueHashes).toContain(directInspection.directKeyHash);
         expect(directInspection.uploadedValueHashes).not.toContain(sharedKeyHash);
         expect(directInspection.directLiveCall?.status, directInspection.directLiveCall?.reply).toBe(200);
         expect(JSON.parse(directInspection.directLiveCall?.reply || '{}').content)
@@ -481,7 +487,9 @@ test(
         expect(noKeyInspection.commandContainsDirectNames).toBe(false);
         expect(noKeyInspection.keyKind).toBe('run-token');
         expect(noKeyInspection.directKeyKind).toBe('none');
-        expect(noKeyInspection.uploadedValueHashes.length).toBeGreaterThan(0);
+        expect(noKeyInspection.runTokenHash).toBeTruthy();
+        expect(noKeyInspection.directKeyHash).toBeNull();
+        expect(noKeyInspection.uploadedValueHashes).toContain(noKeyInspection.runTokenHash);
         expect(noKeyInspection.uploadedValueHashes).not.toContain(sharedKeyHash);
 
         const callsRes = await request.get(MODEL_CALLS);
@@ -683,9 +691,19 @@ test(
         throw err;
       } finally {
         if (inspection?.sandboxId) {
-          await request.post(READING_ROUTE_RELEASE, {
-            data: { sandboxId: inspection.sandboxId },
-          }).catch(() => {});
+          if (bodyFailed) {
+            await request.post(READING_ROUTE_RELEASE, {
+              data: { sandboxId: inspection.sandboxId },
+            }).catch(() => {});
+          } else {
+            const rel = await request.post(READING_ROUTE_RELEASE, {
+              data: { sandboxId: inspection.sandboxId },
+            });
+            expect(rel.status(), await rel.text()).toBe(200);
+            const relBody = (await rel.json()) as { released: boolean; holdTimedOut?: boolean };
+            expect(relBody.released, JSON.stringify(relBody)).toBe(true);
+            expect(relBody.holdTimedOut ?? false, JSON.stringify(relBody)).toBe(false);
+          }
         }
         if (!bodyFailed) {
           await expect.poll(async () => {

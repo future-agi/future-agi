@@ -260,7 +260,7 @@ async function startReadingRouteSession(sandboxId, secrets, command, hold) {
   }
 }
 
-async function releaseHeldSandbox(sandboxId) {
+async function releaseHeldSandbox(sandboxId, { timedOut = false } = {}) {
   const held = heldCommands.get(sandboxId);
   if (held) {
     heldCommands.delete(sandboxId);
@@ -268,7 +268,11 @@ async function releaseHeldSandbox(sandboxId) {
     const list = sessions.get(held.sessionKey);
     const cmd = list?.find((one) => one.id === held.cmdId);
     const versionHeld = isReadingHeld(sandboxes.get(sandboxId)?.labels?.['futureagi.agent_version']);
-    if (cmd && cmd.exitCode === undefined && !versionHeld) cmd.exitCode = 0;
+    if (cmd && cmd.exitCode === undefined && !versionHeld) cmd.exitCode = timedOut ? 124 : 0;
+    if (timedOut) {
+      const insp = readingInspections.find((one) => one.sandboxId === sandboxId);
+      if (insp) insp.holdTimedOut = true;
+    }
   }
   if (READING_ROUTE_URL) {
     try {
@@ -567,8 +571,10 @@ const server = http.createServer(async (req, res) => {
   if (path === '/reading-route/release' && req.method === 'POST') {
     const { sandboxId } = JSON.parse((await readBody(req)).toString() || '{}');
     if (!sandboxId) return reply(res, 400, { message: 'sandboxId is required' });
-    const released = await releaseHeldSandbox(String(sandboxId));
-    return reply(res, 200, { released, sandboxId: String(sandboxId) });
+    const id = String(sandboxId);
+    const released = await releaseHeldSandbox(id);
+    const insp = readingInspections.find((one) => one.sandboxId === id);
+    return reply(res, 200, { released, sandboxId: id, holdTimedOut: Boolean(insp?.holdTimedOut) });
   }
   // Hold a specific agent version's reading command in flight while a flow inspects its live logs.
   if (path === '/reading-hold' && req.method === 'POST') {
@@ -660,9 +666,12 @@ const server = http.createServer(async (req, res) => {
             commandContainsDirectKeyValue: Boolean(directGrant?.token && rawCmd.includes(directGrant.token)),
             keyKind: grant?.token ? (grant.token.startsWith('fagi_ep_rd_') ? 'run-token' : 'other') : 'none',
             directKeyKind: directGrant?.token ? 'gateway-key' : 'none',
+            runTokenHash: grant?.token ? sha256(grant.token) : null,
+            directKeyHash: directGrant?.token ? sha256(directGrant.token) : null,
             uploadedValueHashes: [...(uploadedValueHashesBySandbox.get(sandboxId) ?? [])].sort(),
             directLiveCall: null,
             held: false,
+            holdTimedOut: false,
             routeSession: null,
           };
           if (!existingInspection) readingInspections.push(inspection);
@@ -674,7 +683,7 @@ const server = http.createServer(async (req, res) => {
             inspection.routeSession = await startReadingRouteSession(
               sandboxId, secrets, rawCmd, hold,
             );
-            const timer = setTimeout(() => { releaseHeldSandbox(sandboxId); }, HOLD_TIMEOUT_MS);
+            const timer = setTimeout(() => { releaseHeldSandbox(sandboxId, { timedOut: true }); }, HOLD_TIMEOUT_MS);
             timer.unref?.();
             heldCommands.set(sandboxId, { sessionKey: key, cmdId, timer });
           } else {

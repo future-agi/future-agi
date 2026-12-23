@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -613,3 +614,62 @@ def test_release_image_absence_check_runs_without_django_settings_and_detects_mo
     )
     assert 'find_spec("simulate.views.e2e_reading_route")' not in ci_text
     assert 'os.path.join(root, "simulate", "views", "e2e_reading_route")' in ci_text
+
+
+def test_reading_route_server_session_times_out_and_kills_hung_worker(tmp_path: Path):
+    server_mod = _load_module(
+        "reading_route_server_timeout_mod",
+        REPO_ROOT / "e2e" / "stack" / "reading-route" / "server.py",
+    )
+    hung_worker = tmp_path / "hung_worker.py"
+    hung_worker.write_text(
+        "import sys, time\nsys.stdin.readline()\ntime.sleep(30)\n",
+        encoding="utf-8",
+    )
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="timed out"):
+        server_mod._Session(
+            "sbx-hung",
+            {"op": "init"},
+            worker_path=str(hung_worker),
+            exchange_timeout=0.25,
+        )
+    elapsed = time.monotonic() - started
+    assert elapsed < 3.0
+
+
+def test_reading_route_server_session_drains_heavy_stderr_without_deadlock(
+    tmp_path: Path,
+):
+    server_mod = _load_module(
+        "reading_route_server_stderr_mod",
+        REPO_ROOT / "e2e" / "stack" / "reading-route" / "server.py",
+    )
+    noisy_worker = tmp_path / "noisy_worker.py"
+    noisy_worker.write_text(
+        "import json, sys\n"
+        "line = sys.stdin.readline()\n"
+        "for i in range(4096):\n"
+        "    sys.stderr.write(f'noise-{i:04d}-' + ('x' * 64) + '\\n')\n"
+        "sys.stderr.flush()\n"
+        "sys.stdout.write(json.dumps({'ready': True}) + '\\n')\n"
+        "sys.stdout.flush()\n"
+        "for raw in sys.stdin:\n"
+        "    req = json.loads(raw)\n"
+        "    if req.get('op') == 'close':\n"
+        "        break\n"
+        "    sys.stdout.write(json.dumps({'ok': True}) + '\\n')\n"
+        "    sys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    session = server_mod._Session(
+        "sbx-noisy",
+        {"op": "init"},
+        worker_path=str(noisy_worker),
+        exchange_timeout=5.0,
+    )
+    try:
+        assert session.metadata == {"ready": True}
+        assert session.status() == {"ok": True}
+    finally:
+        session.close()
