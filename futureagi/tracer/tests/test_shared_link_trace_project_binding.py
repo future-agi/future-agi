@@ -7,7 +7,8 @@ from unittest.mock import patch
 import pytest
 from rest_framework.test import APIClient
 
-from accounts.models import Organization, OrganizationMembership, User
+from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
