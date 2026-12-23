@@ -71,10 +71,10 @@ describe("a Categories question in the hub's composer", () => {
     fireEvent.keyDown(addBox, { key: "Enter" });
 
     expect(
-      screen.getByRole("textbox", { name: "Definition for constructor" }),
+      screen.getByRole("textbox", { name: "Definition of constructor" }),
     ).toHaveValue("");
     expect(
-      screen.getByRole("textbox", { name: "Definition for toString" }),
+      screen.getByRole("textbox", { name: "Definition of toString" }),
     ).toHaveValue("");
 
     unmount();
