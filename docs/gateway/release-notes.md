@@ -71,6 +71,10 @@ may use no target, the answer is the key's 403 in any order of the targets.
   repeat of the submit is refused.
 - An organization that denies `openai` can no longer list or delete the
   assistants, threads and vector stores it has there through the gateway.
+- `zdr`, `data_collection` and `allowed_regions` read the settings of the
+  organization's own provider. Video jobs run on the operator's account. An
+  organization that has one of these rules and no settings for the video
+  provider now gets the 403 for a video submit.
 
 Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestOrgRulesHoldOnToolSearchEmbeddings`,
@@ -80,6 +84,7 @@ Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestInternalDecisionIsHeldToTheRulesOfItsKeysOrg`,
 `TestVideoJobKeepsTheProviderItWasAcceptedFor`,
 `TestMirrorCopyIsHeldToTheOrgRules`,
+`TestMirrorCopyToAPreviewModelIsHeldToItsEnvironment`,
 `TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns`,
 `TestBatchLinesAreHeldToTheOrgRules`,
 `TestFailoverTargetsAreHeldToTheOrgRules`,
