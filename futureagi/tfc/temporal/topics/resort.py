@@ -812,24 +812,46 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
     unit = getattr(config, "unit", None) or "sessions"
     version, total = p.version, p.total
 
-    # Write the centroids under the current version; drop excluded ones.
+    # Write the centroids under the current version; drop excluded ones. The
+    # project is held for it, as a refit holds it to write a version: whichever
+    # comes second sees what the first one wrote.
     excluded = [str(topic.id) for topic in p.topics if _excluded(topic)]
-    TopicCentroid.no_workspace_objects.filter(
-        project=project, lens=lens, taxonomy_version=version, topic_id__in=excluded
-    ).delete()
-    for topic_id, vector in p.vectors.items():
-        TopicCentroid.no_workspace_objects.update_or_create(
-            project=project,
-            lens=lens,
-            taxonomy_version=version,
-            topic_id=topic_id,
-            defaults={
-                "vector": [float(x) for x in vector],
-                "member_count": 0,
-                "embed_model": p.model,
-                "frozen_at": p.now,
-            },
-        )
+    of_lens = TopicCentroid.no_workspace_objects.filter(project=project, lens=lens)
+    values = {
+        topic_id: {
+            "vector": [float(x) for x in vector],
+            "member_count": 0,
+            "embed_model": p.model,
+            "frozen_at": p.now,
+        }
+        for topic_id, vector in p.vectors.items()
+    }
+    with transaction.atomic():
+        store.lock_project(project)
+        if not p.final and _current_version(project, lens) != version:
+            return 0
+        of_lens.filter(taxonomy_version=version, topic_id__in=excluded).delete()
+        for topic_id, defaults in values.items():
+            TopicCentroid.no_workspace_objects.update_or_create(
+                project=project,
+                lens=lens,
+                taxonomy_version=version,
+                topic_id=topic_id,
+                defaults=defaults,
+            )
+        # New units go by the newest centroids. When a refit has written those
+        # since the final pass read the lens, they lack the topics it had not
+        # seen: only those are added, the rest stay as the refit made them.
+        newest, _ = store.active_centroids(project, lens)
+        if newest > version:
+            for topic_id, defaults in values.items():
+                TopicCentroid.no_workspace_objects.get_or_create(
+                    project=project,
+                    lens=lens,
+                    taxonomy_version=newest,
+                    topic_id=topic_id,
+                    defaults=defaults,
+                )
     rows = list(
         TopicCentroid.no_workspace_objects.filter(
             project=project,

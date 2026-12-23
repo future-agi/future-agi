@@ -500,6 +500,69 @@ def test_a_refit_leaves_a_topic_sorted_since_it_was_planned_to_the_next_one(
     assert active() == (version + 1, {refunds.pk, added.pk}, "m2")
 
 
+@pytest.mark.parametrize(
+    ("model", "passes"),
+    [("m1", 1), ("m2", 1), ("m1", 3)],
+    ids=["last-pass", "last-pass-new-model", "first-pass"],
+)
+def test_a_topic_being_sorted_is_not_lost_to_a_refit_that_lands_first(
+    observe_project, monkeypatch, model, passes
+):
+    """The re-sort has read the lens and not written its centroids yet, so
+    the refit can't know of the topic it sorts. New units go by the refit's
+    version: the topic is in it when the re-sort is done, on its last pass
+    too, and what the refit wrote is left alone."""
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    refunds = _sortable(observe_project, monkeypatch)
+    for unit_id in ("s1", "s2"):
+        _place(observe_project, _read(observe_project, unit_id))
+    seed = {"vector": VECTOR, "embed_model": "m1"}
+    added = topic(
+        observe_project,
+        "Late refunds",
+        origin="user",
+        origin_ref={"seed": seed},
+        sort_progress={"started_at": timezone.now().isoformat(), "finished_at": None},
+    )
+    moved_to = [0.6, 0.8]
+    monkeypatch.setattr(
+        refit.embed,
+        "embed_texts",
+        lambda texts, **_: ([moved_to for _ in texts], model),
+    )
+    if model == "m1":
+        # The topic drifted: its members' vectors are elsewhere by now.
+        monkeypatch.setattr(
+            refit, "_refreshed_vector", lambda *_: (refit._unit(moved_to), 9)
+        )
+    monkeypatch.setattr(resort, "MAX_PASSES", passes)
+    project_id = str(observe_project.id)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: refit.refit(observe_project.pk, LENS)) as refitted:
+            sorted_in, pid = second(
+                pool,
+                lambda: resort.run_resort(project_id, LENS, topic_ids=[str(added.id)]),
+            )
+            assert _table(Project) in blocked_query(pid)
+        assert sorted_in.result(timeout=10) == {"moved": 2}
+
+    assert refitted["version"] == 2
+    version, rows = store.active_centroids(observe_project, LENS)
+    active = {row.topic_id: (row.embed_model, row.vector) for row in rows}
+    assert version == 2 and set(active) == {refunds.pk, added.pk}
+    kept, where = active[refunds.pk]
+    assert kept == model and where == pytest.approx(moved_to)
+    added.refresh_from_db()
+    assert added.sort_progress["finished_at"] and "error" not in added.sort_progress
+    if model == "m2":
+        # Its centroid is of the old model until the next refit, which now
+        # finds the topic in the lens.
+        assert refit.refit(observe_project.pk, LENS)["topics"] == 2
+        _, rows = store.active_centroids(observe_project, LENS)
+        assert {row.embed_model for row in rows} == {"m2"}
+
+
 def _return_stranded(project, refunds):
     """A part taken out of a split gives its units back to the split topic."""
     split = topic(project, "All refunds")
