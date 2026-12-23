@@ -2,8 +2,6 @@ package server
 
 import (
 	"errors"
-	"net/http"
-	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -32,27 +30,37 @@ func requestFallbacksEnabled(orgCfg *tenant.OrgConfig) bool {
 	return orgCfg == nil || !orgCfg.Routing.FallbackSet() || orgCfg.Routing.FallbackOn()
 }
 
+// requestFallbackStatusCodes are the statuses that move a request that sent
+// models[]: the default failover list, a provider's 408 and every 5xx.
+var requestFallbackStatusCodes = func() []int {
+	codes := []int{401, 402, 403, 404, 408, 429}
+	for status := 500; status < 600; status++ {
+		codes = append(codes, status)
+	}
+	return codes
+}()
+
 // requestFallbackErr reports whether err moves a request that sent models[]
-// to its next model: a rate limit or an upstream failure, as OpenRouter
-// falls back, whatever failover the org configured.
+// to its next model: a provider that refuses the key, credit, access or
+// model, a rate limit or an upstream failure, whatever failover the org
+// configured. So does the gateway's own refusal of the model or its provider
+// (none serves it, or the key or the org's rules do not allow it): the caller
+// listed what to try instead, and each hop is judged for itself.
 // An explicit false on the effective org disables caller chains as well.
 func requestFallbackErr(rc *models.RequestContext, orgCfg *tenant.OrgConfig, err error) bool {
 	if !declaresFallbackPlan(rc) || !requestFallbacksEnabled(orgCfg) {
 		return false
 	}
-	var apiErr *models.APIError
-	if !errors.As(err, &apiErr) {
-		return false
-	}
-	if apiErr.Status == http.StatusTooManyRequests ||
-		(apiErr.Status == http.StatusForbidden && apiErr.Code != "content_blocked") ||
-		apiErr.Status >= 500 {
+	if routing.MatchesFailoverStatus(requestFallbackStatusCodes, err) {
 		return true
 	}
-	if apiErr.Status == http.StatusNotFound {
-		if apiErr.Code == "model_not_found" || strings.Contains(strings.ToLower(apiErr.Message), "no endpoints") {
-			return true
-		}
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr.ProviderStatus != 0 {
+		return false
+	}
+	switch apiErr.Code {
+	case "model_not_found", codeModelNotPermitted, "permission_denied":
+		return true
 	}
 	return false
 }
@@ -79,7 +87,7 @@ func requestFallbackDecision(rc *models.RequestContext, orgCfg *tenant.OrgConfig
 		return false, true
 	}
 	err = noRoomAs429(rc, err)
-	if p.StatusCodesSet && routing.MatchesStatusCode(p.OnStatusCodes, err) {
+	if p.StatusCodesSet && routing.MatchesFailoverStatus(p.OnStatusCodes, err) {
 		return true, true
 	}
 	if p.OnTimeout != nil && *p.OnTimeout && routing.IsProviderTimeout(err) {

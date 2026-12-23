@@ -136,7 +136,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	wasComplete := rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
 	// With no view of the body every check below would run on nil and several
 	// pass it. When a block check applies, refuse as key policies do instead.
-	if rc.EndpointType == "anthropic_messages" && rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && rc.PassThrough == nil && p.BlocksPreStage(rc) {
+	if rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && rc.PassThrough == nil && p.BlocksPreStage(rc) {
 		rc.Inspection.Require(models.InspectionInput)
 		rc.Flags.GuardrailTriggered = true
 		rc.Flags.GuardrailRefused = true
@@ -812,6 +812,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		if c.action == ActionRedact && cr != nil && in != nil && in.Request != nil {
 			afterReq, _ := json.Marshal(in.Request.Messages)
 			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeReq, afterReq)
+		}
+		if cr != nil && cr.InputRewritten && in != nil && !in.InspectionOnly && rc.Request != nil && !rc.GuardrailInspectionOnly && in.Request == rc.Request {
+			cr.WireRewritten = true
 		}
 		outcomes[i] = cr
 		if orgCheckBlocks(c, cr) {
@@ -1690,7 +1693,7 @@ func (p *GuardrailPlugin) InvalidateDynamicCache(orgID string) {
 
 // BlocksPreStage reports whether any active pre-stage rule or org check can block rc.
 func (p *GuardrailPlugin) BlocksPreStage(rc *models.RequestContext) bool {
-	if p.engine.PreCount() > 0 {
+	if p.engine != nil && p.engine.PreCount() > 0 {
 		kp, rp, err := p.resolvePolicy(rc)
 		if err == nil && rp != policy.RequestPolicyDisabled {
 			for _, r := range p.engine.preGuardrails {

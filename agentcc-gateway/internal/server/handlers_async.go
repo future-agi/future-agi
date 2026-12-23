@@ -160,6 +160,13 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	if err := h.asyncWorker.SubmitErr(job); err != nil {
 		if apiErr, ok := err.(*models.APIError); ok {
 			models.WriteError(w, apiErr)
+		} else if errors.Is(err, async.ErrPayloadTooLarge) {
+			models.WriteError(w, &models.APIError{
+				Status:  http.StatusRequestEntityTooLarge,
+				Type:    models.ErrTypeInvalidRequest,
+				Code:    "payload_too_large",
+				Message: async.ErrPayloadTooLarge.Error(),
+			})
 		} else {
 			writeStoreUnavailable(w, "async job", err)
 		}

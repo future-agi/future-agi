@@ -331,7 +331,9 @@ const MetaGatewayTimeoutMS = "gateway_timeout_ms"
 // cause, as a synchronous request does (models.EndedByCaller).
 func (w *Worker) jobContext(metadata map[string]string) (context.Context, context.CancelFunc) {
 	timeout := w.jobTimeout(metadata["timeout_ms"])
-	ctx := models.WithGatewayTimeout(context.Background())
+	// A job records whether it was sent to a model, as a request does.
+	scope, _ := models.WithRequestScope(context.Background(), "")
+	ctx := models.WithGatewayTimeout(scope)
 	var cause error
 	if ms, err := strconv.ParseInt(metadata[MetaGatewayTimeoutMS], 10, 64); err == nil && ms > 0 {
 		own := time.Duration(ms) * time.Millisecond

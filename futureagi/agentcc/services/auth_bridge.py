@@ -1,7 +1,7 @@
 import hashlib
 import re
 import secrets
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -1343,6 +1343,16 @@ def sync_keys(org=None):
                 # cannot tell: two secrets can share one. The push is
                 # additive and idempotent.
                 _push_rotated_key(client, local_key)
+            gw_expires_at = _gateway_expires_at(gk)
+            if (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and gw_expires_at is not None
+                and (
+                    local_key.expires_at is None or gw_expires_at < local_key.expires_at
+                )
+            ):
+                local_key.expires_at = gw_expires_at
+                local_key.save(update_fields=["expires_at", "updated_at"])
         elif any(
             (
                 org is not None
@@ -1420,6 +1430,9 @@ def _gateway_expires_at(gateway_key):
             "sync_keys_unreadable_expiry",
             gateway_key_id=gateway_key.get("id", ""),
         )
+        return None
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, UTC)
     return parsed
 
 

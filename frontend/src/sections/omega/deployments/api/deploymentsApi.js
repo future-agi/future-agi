@@ -41,6 +41,8 @@ export const deploymentRoutes = {
   },
   stop: (id) => `${ROOT}/${segment(id)}/stop`,
   resume: (id) => `${ROOT}/${segment(id)}/resume`,
+  suspend: (id) => `${ROOT}/${segment(id)}/suspend`,
+  unsuspend: (id) => `${ROOT}/${segment(id)}/unsuspend`,
   restart: (id) => `${ROOT}/${segment(id)}/restart`,
   redeploy: (id) => `${ROOT}/${segment(id)}/redeploy`,
   frameworks: () => `${ROOT}/frameworks`,
@@ -143,13 +145,17 @@ function serializeObserve(observe, tracing) {
  *   (no `tracing` root key) so revision 1 starts with the setting shown in Review.
  *   When tracing is enabled it also sets the `FI_*` OTLP env vars the relay leaves
  *   to the deployment (omitting `FI_PROJECT_NAME`, which the relay injects).
+ * - `keepEnv` names variables of an existing deployment that keep their value;
+ *   sent only to an engine that offers it (lib/redeploy.js), as is `size`.
  */
 export function createBody({
   name,
   bundle,
   env = {},
+  keepEnv,
   secretRefs = [],
   studio,
+  size,
   scale,
   scaling,
   observe,
@@ -179,10 +185,12 @@ export function createBody({
       data: toBase64(bundle.archive),
     },
     env: mergedEnv,
+    ...(keepEnv ? { keepEnv: [...keepEnv].sort() } : {}),
     secretRefs: [...secretRefs].sort(),
     serve: { studio: studio !== false },
     ...(normalizedObserve ? { observe: normalizedObserve } : {}),
     ...(normalizedScale ? { scale: normalizedScale } : {}),
+    ...(size ? { size } : {}),
   };
 }
 
@@ -293,14 +301,33 @@ export function createDeploymentsApi({
         headers: keyed(idempotencyKey),
       });
     },
-    /** -> detail (status "stopped", `stopped` {at, by, reason}) */
+    /**
+     * Shut the agent down and keep everything else: EE stops and removes every
+     * container (`suspended` {at}) and wakes none until `start`. This is what
+     * the page's Pause does. EE's `/stop` is a hold on calls and does not shut
+     * the agent down.
+     */
+    pause: (id, { expectedRevision }, { idempotencyKey }) =>
+      omegaJson(deploymentRoutes.suspend(id), {
+        method: "POST",
+        json: { expectedRevision },
+        headers: keyed(idempotencyKey),
+      }),
+    /** Start a paused agent again, on the revision it was paused on. */
+    start: (id, { expectedRevision }, { idempotencyKey }) =>
+      omegaJson(deploymentRoutes.unsuspend(id), {
+        method: "POST",
+        json: { expectedRevision },
+        headers: keyed(idempotencyKey),
+      }),
+    /** -> detail (`stopped` {at, reason}; the status stays as it was) */
     stop: (id, { reason } = {}, { idempotencyKey }) =>
       omegaJson(deploymentRoutes.stop(id), {
         method: "POST",
         json: reasonBody(reason),
         headers: keyed(idempotencyKey),
       }),
-    /** -> detail */
+    /** Lift a stop made through the API. -> detail */
     resume: (id, { reason } = {}, { idempotencyKey }) =>
       omegaJson(deploymentRoutes.resume(id), {
         method: "POST",
@@ -336,11 +363,16 @@ export function createDeploymentsApi({
         method: "POST",
         headers: keyed(idempotencyKey),
       }),
-    /** -> { id, name, containers, images, volume } */
-    remove: (id) =>
-      omegaJson(deploymentRoutes.one(id), { method: "DELETE" }).then(
-        (b) => b.deleted,
-      ),
+    /**
+     * Delete a deployment. EE answers after a few seconds, finished or not:
+     * `finished` is false while it is still removing things (the list already
+     * hides the deployment then, and shows it again if the delete fails).
+     */
+    remove: (id, { idempotencyKey } = {}) =>
+      omegaJson(deploymentRoutes.one(id), {
+        method: "DELETE",
+        ...(idempotencyKey ? { headers: keyed(idempotencyKey) } : {}),
+      }).then((body) => ({ finished: Boolean(body?.deleted) })),
     /** -> { health, liveRevision } */
     health: (id) => omegaJson(deploymentRoutes.health(id)),
     /**
