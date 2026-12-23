@@ -359,9 +359,16 @@ class TestReading:
         assert len(calls) == 2
         assert all(call["tier"] == llm.FAST for call in calls)
         assert all(call["attempts"] == 1 for call in calls)
-        # One lens gets what an Insights reading gets.
-        assert calls[0]["max_tokens"] == 900
-        assert 900 < calls[1]["max_tokens"] <= summarise.MAX_TOKENS
+        # One lens gets what an Insights reading gets, and room to think: a
+        # reply cut short is lost, as there is no second call.
+        thinking = summarise.THINKING_TOKENS
+        assert thinking >= 1500
+        assert calls[0]["max_tokens"] == 900 + thinking
+        assert (
+            900 + thinking
+            < calls[1]["max_tokens"]
+            <= summarise.MAX_TOKENS + thinking
+        )
         # Every lens the cap allows gets its full room.
         most = summarise.MAX_LENSES
         room = summarise.max_tokens_for(most) - summarise.max_tokens_for(most - 1)
