@@ -34,6 +34,23 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
 
+### Fair use limits on tool calls apply
+
+- `mcp.fair_use` (`org_rpm`, `key_rpm`, `max_concurrent`) was read and checked
+  at start, and no tool call was ever limited by it. The limits you set now
+  apply to every tool call. A call over one is refused with
+  `tool_rate_limited`, whose `metadata` names the limit and when to try again.
+- The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
+  you do not set is off, so a gateway without `mcp.fair_use` limits nothing, as
+  before.
+
+**Who notices:** a gateway whose config sets `mcp.fair_use`. **What to do:**
+check that the values are the ones you want, before you upgrade.
+
+Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
+`TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
+`TestFairUseLimitsWired`, `TestFairUseDefaults`
+
 ### Batches and the tool catalogue: answers that match what happened
 
 - An unknown batch on `/v1/batches` answers 404 with the `/v1` error object

@@ -159,11 +159,24 @@ mcp:
   egress:
     private_allow:
       - "10.0.0.0/8" # only for upstreams on your own network
+  # fair_use: # limits on tool calls; 0 or unset is no limit
+  #   org_rpm: 600
+  #   key_rpm: 300
+  #   max_concurrent: 32
 ```
 
 - **Organizations' servers** come from the platform: with a control plane
   set (`control_plane.url`), the gateway serves each organization the
   servers in the config the platform pushes for it.
+- **Fair use limits.** `mcp.fair_use` limits the tool calls of every
+  organization on the gateway: `org_rpm` is an organization's calls a minute,
+  `key_rpm` one key's calls a minute, and `max_concurrent` an organization's
+  calls running at once. Each is off at `0`, the default. A call over a limit
+  is refused with `tool_rate_limited` before it reaches the tool server. The
+  limits an organization sets on its own virtual servers apply as well, so it
+  can lower these limits and never raise them. With Redis the replicas share
+  the counters; without Redis, or while it does not answer, each replica
+  counts for itself.
 - **Upstream addresses.** An upstream on a loopback, private, link-local or
   cloud-metadata address is refused (`egress_refused`) unless
   `mcp.egress.private_allow` lists it. A cloud-metadata address is refused
