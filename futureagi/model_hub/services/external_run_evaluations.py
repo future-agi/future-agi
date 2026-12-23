@@ -7,6 +7,7 @@ from functools import partial
 from types import SimpleNamespace
 from uuid import UUID
 
+import structlog
 from django.db import transaction
 
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
@@ -40,6 +41,9 @@ from model_hub.services.experiment_run_writes import (
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.routers import force_primary
+from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+logger = structlog.get_logger(__name__)
 
 STORED_EVALUATION = "stored_evaluation"
 _VERSION_FIELDS = (
@@ -663,7 +667,19 @@ def process_stored_run_evaluation(run_id):
             item.input = deepcopy(source.input)
             item.expected = deepcopy(source.expected)
             item.save(update_fields=["input", "expected", "updated_at"])
-        ref = runner.evaluate(source)
+        try:
+            ref = runner.evaluate(source)
+        except Exception as exc:  # noqa: BLE001 - evaluator boundary; recorded as error
+            # The call ended in this process, so its outcome is known. Left running,
+            # the claim would stop every retry and the run would never finish.
+            logger.error(
+                "stored_evaluation_item_failed",
+                run_id=str(run.id),
+                item_id=str(item.id),
+                error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
+            )
+            ref = {**runner._pair, "status": "error"}
         with transaction.atomic():
             run = _load_run(run_id=run.id, **scope)
             # Cancellation prevents new claims, not results of calls already sent.

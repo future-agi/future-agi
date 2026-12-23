@@ -805,6 +805,16 @@ def process_evaluation_single_task(evaluation):
         finally:
             close_old_connections()
 
+    if evaluation.get("type") == "stored_run":
+        from model_hub.services.external_run_evaluations import (
+            process_stored_run_evaluation,
+        )
+
+        try:
+            return process_stored_run_evaluation(evaluation["run_id"])
+        finally:
+            close_old_connections()
+
     from evaluations.engine.version_switch import build_from_version_enabled
 
     # Only join pinned_version when building from saved versions is enabled so
