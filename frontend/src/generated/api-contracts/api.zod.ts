@@ -9274,6 +9274,7 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
         catalog: zod.boolean().optional(),
         credential_vault: zod.boolean().optional(),
         client_oauth: zod.boolean().optional(),
+        siem_export: zod.boolean().optional(),
       })
       .optional(),
   }),

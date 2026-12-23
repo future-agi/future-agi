@@ -790,6 +790,23 @@ Proof: `TestProviderPresetLoadBeforeValidation`,
 gateway's config and providers packages. Upstream request checks use synthetic local servers, not
 vendor APIs.
 
+### The console can tell whether SIEM export is on
+
+The MCP status answer (`GET /agentcc/gateways/{id}/mcp-status/`) now includes
+`features.siem_export`, the value of the platform's
+`AGENTCC_SIEM_EXPORT_ENABLED` switch. Before, the answer left it out, so the
+SIEM export card under Settings > General always said that the status could not
+be checked. The card now shows On or Off. The switch and its default (off) do not
+change.
+
+Proof: `test_mcp_status_reports_siem_export_feature_from_the_deployment_switch`
+covers the switch on, off and unset, with the gateway reachable and
+unreachable. It calls the view with a stubbed gateway probe.
+
+**Who notices:** anyone who opens Settings > General.
+**What to do:** nothing. On an install with the switch on, note that no schedule
+sends the queue: run `python manage.py agentcc_siem_deliver` regularly.
+
 ### Decision routes and checks on the request
 
 On `POST /v1/systemone` and `POST /v1/decisions`, a check on the request reads
