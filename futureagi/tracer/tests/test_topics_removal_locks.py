@@ -337,6 +337,30 @@ def test_a_suggestion_of_units_being_sorted_waits_for_the_whole_batch(
         assert fact.assignments.get(lens=LENS).topic_id == added.id
 
 
+def test_a_refit_takes_the_next_version_after_a_change_that_holds_the_project(
+    observe_project, monkeypatch
+):
+    """A person's change holds the project and then takes the lens's next
+    version: the nightly refit must not have taken that number meanwhile."""
+    from tracer.views.topics._common import next_version
+
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    refunds = _sortable(observe_project, monkeypatch)
+    # Another embedding model than the lens's: every centroid is rebuilt.
+    monkeypatch.setattr(
+        refit.embed, "embed_texts", lambda texts, **_: ([VECTOR for _ in texts], "m2")
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            refitted, pid = second(pool, lambda: refit.refit(observe_project.pk, LENS))
+            assert _table(Project) in blocked_query(pid)
+            assert next_version(observe_project, LENS) == 2
+        assert refitted.result(timeout=10)["version"] == 3
+
+    [centroid] = TopicCentroid.objects.filter(taxonomy_version__gt=1)
+    assert (centroid.taxonomy_version, centroid.topic_id) == (3, refunds.pk)
+
+
 def _return_stranded(project, refunds):
     """A part taken out of a split gives its units back to the split topic."""
     split = topic(project, "All refunds")
