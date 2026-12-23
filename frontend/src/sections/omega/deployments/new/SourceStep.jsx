@@ -15,6 +15,7 @@ import CopyField from "../components/CopyField";
 import DeployIcon from "../components/DeployIcon";
 import {
   BundleError,
+  MAY_HOLD_SECRETS,
   bundleFolder,
   formatBytes,
   readBundleArchive,
@@ -40,8 +41,15 @@ const OPTIONS = [
   },
 ];
 
+/** The first names of a list, and how many more there are. */
+const firstOf = (names) =>
+  names.slice(0, 6).join(", ") +
+  (names.length > 6 ? ` and ${names.length - 6} more` : "");
+
 function BundleSummary({ bundle }) {
-  const { manifest } = bundle;
+  const { manifest, files, excluded } = bundle;
+  const secrets = excluded.filter((item) => item.reason === MAY_HOLD_SECRETS);
+  const others = excluded.filter((item) => item.reason !== MAY_HOLD_SECRETS);
   return (
     <Box
       data-testid="bundle-summary"
@@ -72,27 +80,48 @@ function BundleSummary({ bundle }) {
         color="text.secondary"
         data-testid="bundle-facts"
       >
-        {bundle.files.length} {bundle.files.length === 1 ? "file" : "files"} ·{" "}
+        {files.length} {files.length === 1 ? "file" : "files"} ·{" "}
         {formatBytes(bundle.size)} compressed · sha256{" "}
         <Box component="span" sx={{ fontFamily: "monospace" }}>
           {shortDigest(bundle.sha256)}
         </Box>
       </Typography>
       <HubProvenance provenance={bundle.provenance} />
-      {bundle.excluded.length > 0 && (
+      {/* One text, so that a project of thousands of files stays quick. */}
+      <Box
+        role="region"
+        aria-label="Files in the bundle"
+        tabIndex={0}
+        data-testid="bundle-files"
+        sx={{
+          maxHeight: 160,
+          overflow: "auto",
+          whiteSpace: "pre",
+          typography: "s2",
+          fontFamily: "monospace",
+          color: "text.secondary",
+        }}
+      >
+        {files
+          .map(({ path, size }) => `${path}  ${formatBytes(size)}`)
+          .join("\n")}
+      </Box>
+      {secrets.length > 0 && (
+        <Typography typography="s2" data-testid="bundle-secrets">
+          Left out, because .env and key files may hold secrets:{" "}
+          {firstOf(secrets.map((item) => item.path))}. Add the values that your
+          project needs under Secrets in the next step; it gets them as
+          environment variables.
+        </Typography>
+      )}
+      {others.length > 0 && (
         <Typography
           typography="s2"
           color="text.secondary"
           data-testid="bundle-excluded"
         >
           Left out of the bundle:{" "}
-          {bundle.excluded
-            .slice(0, 6)
-            .map((item) => `${item.path} (${item.reason})`)
-            .join(", ")}
-          {bundle.excluded.length > 6
-            ? ` and ${bundle.excluded.length - 6} more`
-            : ""}
+          {firstOf(others.map((item) => `${item.path} (${item.reason})`))}
         </Typography>
       )}
     </Box>
