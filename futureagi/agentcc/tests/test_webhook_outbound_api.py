@@ -155,11 +155,33 @@ class TestAgentccWebhookTest:
 
         assert response.status_code == 200, response.json()
         assert response.json()["result"]["success"] is False
-        assert response.json()["result"]["error"] == "webhook_request_error"
+        assert response.json()["result"]["error"] == WEBHOOK_FAILED
 
         event = AgentccWebhookEvent.objects.get(webhook=webhook, event_type="test")
         assert event.status == AgentccWebhookEvent.FAILED
         assert event.last_error == "webhook_request_error"
+
+    @pytest.mark.parametrize(
+        ("error", "shown"),
+        [
+            (ConnectionError("synthetic-secret"), WEBHOOK_UNREACHABLE),
+            (ValueError("synthetic-secret"), WEBHOOK_FAILED),
+            (ValueError(WEBHOOK_PRIVATE_URL_ERROR), WEBHOOK_PRIVATE_URL_ERROR),
+            (RuntimeError("synthetic-secret"), WEBHOOK_FAILED),
+        ],
+    )
+    def test_a_test_send_refused_before_the_request_says_why(
+        self, auth_client, user, error, shown
+    ):
+        webhook = _make_webhook(user)
+
+        with patch(
+            "agentcc.views.webhook_outbound.ensure_public_http_url", side_effect=error
+        ):
+            response = auth_client.post(f"/agentcc/webhooks/{webhook.id}/test/")
+
+        assert response.status_code == 400
+        assert response.json()["message"] == shown
 
 
 @pytest.mark.integration

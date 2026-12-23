@@ -31,6 +31,7 @@ from agentcc.services.webhook_credential_storage import (
 from agentcc.services.webhook_delivery import (
     fixed_webhook_error,
     retry_webhook_event,
+    shown_delivery_error,
 )
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -218,16 +219,16 @@ class AgentccWebhookViewSet(
                     {
                         "status_code": None,
                         "success": False,
-                        "error": fixed_err,
+                        "error": shown_delivery_error(fixed_err),
                     }
                 )
             finally:
                 http.close()
         except (ConnectionError, ValueError) as e:
-            return self._gm.bad_request(fixed_webhook_error(e))
+            return self._gm.bad_request(shown_delivery_error(fixed_webhook_error(e)))
         except Exception as e:
             logger.exception("webhook_test_error", error=str(e))
-            return self._gm.bad_request(fixed_webhook_error(e))
+            return self._gm.bad_request(shown_delivery_error(fixed_webhook_error(e)))
 
 
 class AgentccWebhookEventViewSet(
