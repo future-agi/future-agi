@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -28,6 +30,7 @@ type responseContinuation struct {
 	store           bool
 	retriever       providers.ResponsesRetriever
 	providerSecrets []string
+	recordID        *sync.Once // a stream's ID is written to Redis once
 }
 
 // prepareResponseContinuation runs after pre-plugins and native admission, on
@@ -36,7 +39,7 @@ type responseContinuation struct {
 // the same upstream binding. Unknown, expired, deleted and foreign IDs all give
 // the same refusal, including when storage/binding support is unavailable.
 func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers.ResponsesProvider, body []byte, ownerOrgID string) (responseContinuation, *models.APIError) {
-	c := responseContinuation{store: true}
+	c := responseContinuation{store: true, recordID: new(sync.Once)}
 	if bound, ok := rp.(providers.ResponsesBindingProvider); ok {
 		c.binding = bound.ResponsesBinding(ctx)
 	}
@@ -74,6 +77,17 @@ func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers
 		}
 	}
 	return c, nil
+}
+
+// refuseContinuation is a refusal of prepareResponseContinuation as the error
+// of its dispatch. A shared store that does not answer is no provider's failure
+// and is the same for every target. Any other refusal is about this target:
+// another one may have made the response.
+func refuseContinuation(refusal *models.APIError) error {
+	if refusal.Status == http.StatusServiceUnavailable {
+		return routing.RejectDispatch(refusal)
+	}
+	return refusal
 }
 
 // storedRefresh returns the call that reads a stored response's answer from its
@@ -164,10 +178,12 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 	if json.Unmarshal(body, &parsed) != nil || parsed.ID == "" || (honorResponseOptOut && parsed.Store != nil && !*parsed.Store) {
 		return nil
 	}
-	var refresh func(context.Context) ([]byte, error)
 	if !readable {
-		body = nil
-	} else if c.retriever != nil && (parsed.Status == "queued" || parsed.Status == "in_progress") {
+		h.recordStreamID(parsed.ID, ownerOrgID, c)
+		return nil
+	}
+	var refresh func(context.Context) ([]byte, error)
+	if c.retriever != nil && (parsed.Status == "queued" || parsed.Status == "in_progress") {
 		refresh = h.responseRefresh(c, parsed.ID)
 	}
 
@@ -203,6 +219,22 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 	}
 	slog.Warn("responses: failed to persist response in store", "response_id", parsed.ID, "error", lastErr)
 	return lastErr
+}
+
+// recordStreamID lets a caller continue response id before, or without, a final
+// answer that is stored: right after the last event, and when the stream ended
+// incomplete or the caller left it. The stream does not wait for Redis.
+func (h *Handlers) recordStreamID(id, ownerOrgID string, c responseContinuation) {
+	put := func() {
+		if _, err := h.responsesStore.PutWithRefreshErr(id, ownerOrgID, c.binding, c.providerID, nil, nil); err != nil {
+			slog.Warn("responses: failed to record a stream's response id", "response_id", id, "error", err)
+		}
+	}
+	if !h.responsesStore.Shared() {
+		put()
+		return
+	}
+	c.recordID.Do(func() { go put() })
 }
 
 // echoKeptResponse makes body, an upstream's response, say store true when the

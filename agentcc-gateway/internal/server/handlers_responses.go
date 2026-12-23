@@ -428,7 +428,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		var contRefusal *models.APIError
 		continuation, contRefusal = h.prepareResponseContinuation(dispatchCtx, targetRP, nativeBody, ownerOrgID)
 		if contRefusal != nil {
-			return routing.RejectDispatch(contRefusal)
+			return refuseContinuation(contRefusal)
 		}
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
@@ -664,7 +664,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		}()
 		continuation, refusal = h.prepareResponseContinuation(dispatchCtx, targetRP, body, ownerOrgID)
 		if refusal != nil {
-			return routing.RejectDispatch(refusal)
+			return refuseContinuation(refusal)
 		}
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()

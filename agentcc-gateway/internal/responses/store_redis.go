@@ -13,10 +13,6 @@ import (
 
 const defaultRedisOpTimeout = 5 * time.Second
 
-// bodylessPutTimeout bounds the write that records a stream's response id
-// before the stream's first event is relayed, so a slow Redis cannot hold it.
-const bodylessPutTimeout = 250 * time.Millisecond
-
 // redisBackend stores Responses API records in Redis under {org_id:id}:resp
 // hashes with native TTL expiration so any gateway replica can read or delete
 // them while keeping identical upstream response IDs isolated per org.
@@ -25,9 +21,9 @@ const bodylessPutTimeout = 250 * time.Millisecond
 // one-way fingerprint of the upstream and its credential), provider, and
 // pending ("1" while a background answer is not final). A record written before
 // the last three existed is read as finished and cannot be continued. A deleted
-// record keeps the field deleted alone, which blocks a late write. A record
-// without a body (a stream that has not ended) has no org_id: gateways that
-// predate such records then answer a GET 404, not 200 with nothing.
+// record keeps the field deleted, which blocks a late write. That mark, and a
+// record without a body (a stream that has not ended), have expires_ns 1:
+// gateways that predate them then answer a GET 404, not 200 with nothing.
 type redisBackend struct {
 	client *redisstate.Client
 	prefix string
@@ -62,11 +58,13 @@ func (b *redisBackend) do(op string, fn func(rdb redis.UniversalClient) error) e
 }
 
 var (
+	// Sets every field a record has. HSET is the first write, so that Redis
+	// refuses it at its maxmemory cap: it does not refuse a script's later
+	// writes. A record without a body never replaces another.
 	respPutScript = redis.NewScript(`
 if redis.call('HEXISTS', KEYS[1], 'deleted') == 1 then return 0 end
-redis.call('DEL', KEYS[1])
-if ARGV[2] ~= '' then redis.call('HSET', KEYS[1], 'org_id', ARGV[1]) end
-redis.call('HSET', KEYS[1], 'body', ARGV[2], 'created_ns', ARGV[3], 'expires_ns', ARGV[4],
+if ARGV[2] == '' and redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+redis.call('HSET', KEYS[1], 'org_id', ARGV[1], 'body', ARGV[2], 'created_ns', ARGV[3], 'expires_ns', ARGV[4],
   'binding', ARGV[6], 'provider', ARGV[7], 'pending', ARGV[8])
 local ttl = tonumber(ARGV[5])
 if ttl > 0 then
@@ -83,12 +81,12 @@ return 1
 `)
 	respDeleteScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('HEXISTS', KEYS[1], 'deleted') == 1 then return 0 end
-local stored_org = redis.call('HGET', KEYS[1], 'org_id') or ARGV[1]
+local stored_org = redis.call('HGET', KEYS[1], 'org_id') or ''
 if stored_org ~= ARGV[1] then
   return 0
 end
 redis.call('DEL', KEYS[1])
-redis.call('HSET', KEYS[1], 'deleted', '1')
+redis.call('HSET', KEYS[1], 'deleted', '1', 'expires_ns', '1')
 redis.call('PEXPIRE', KEYS[1], ARGV[2])
 return 1
 `)
@@ -104,14 +102,16 @@ func pendingField(pending bool) string {
 	return "0"
 }
 
-// put reports false when the org has deleted the ID within the TTL.
+// put reports false when the org has deleted the ID within the TTL, and for a
+// record without a body when the ID has a record.
 func (b *redisBackend) put(rec *StoredResponse) (bool, error) {
-	timeout := defaultRedisOpTimeout
-	if len(rec.Body) == 0 {
-		timeout = bodylessPutTimeout
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
+
+	expiresNs := rec.ExpiresAt.UnixNano()
+	if len(rec.Body) == 0 {
+		expiresNs = 1
+	}
 
 	var stored bool
 	err := b.do("put", func(rdb redis.UniversalClient) error {
@@ -120,7 +120,7 @@ func (b *redisBackend) put(rec *StoredResponse) (bool, error) {
 			rec.OrgID,
 			rec.Body,
 			strconv.FormatInt(rec.CreatedAt.UnixNano(), 10),
-			strconv.FormatInt(rec.ExpiresAt.UnixNano(), 10),
+			strconv.FormatInt(expiresNs, 10),
 			b.ttlMs(),
 			rec.ContinuationBinding,
 			rec.ProviderID,

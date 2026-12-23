@@ -150,14 +150,23 @@ func TestRedisStore_ContinuationAndDeleteAreShared(t *testing.T) {
 	if !b.CanContinue("resp", "org-a", "binding-a") || b.Get("resp", "org-a") != nil {
 		t.Fatal("another replica must continue a streamed response, and must not read its unchecked answer")
 	}
-	if client.Redis().HExists(t.Context(), a.redis.respKey("org-a", "resp"), "org_id").Val() {
-		t.Error("an earlier gateway would serve the empty body")
+	expiresNs := func() string {
+		return client.Redis().HGet(t.Context(), a.redis.respKey("org-a", "resp"), "expires_ns").Val()
+	}
+	if got := expiresNs(); got != "1" {
+		t.Errorf("expires_ns %q: an earlier gateway would serve the empty body", got)
 	}
 	if !b.Delete("resp", "org-a") || a.CanContinue("resp", "org-a", "binding-a") {
 		t.Error("a streamed response cannot be deleted before it ends")
 	}
+	if got := expiresNs(); got != "1" {
+		t.Errorf("expires_ns %q: an earlier gateway would serve the mark of a deleted response", got)
+	}
 	client.Redis().Del(t.Context(), a.redis.respKey("org-a", "resp"))
 	a.PutBound("resp", "org-a", "binding-a", []byte(`{"id":"resp"}`))
+	if a.PutBound("resp", "org-a", "binding-late", nil) || b.Get("resp", "org-a") == nil {
+		t.Error("a late write of a stream's id replaced the answer")
+	}
 	for _, tc := range []struct{ id, org, binding string }{
 		{"resp", "org-b", "binding-a"}, {"resp", "", "binding-a"}, {"resp", "org-a", "binding-b"}, {"resp", "org-a", ""}, {"missing", "org-a", "binding-a"},
 	} {
