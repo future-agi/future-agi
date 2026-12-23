@@ -90551,6 +90551,55 @@ export interface UserAlertMonitorGraphResponseApi {
   result: UserAlertMonitorGraphResponseApiResult;
 }
 
+export type UserAlertMonitorThresholdPreviewPointApiStatus =
+  (typeof UserAlertMonitorThresholdPreviewPointApiStatus)[keyof typeof UserAlertMonitorThresholdPreviewPointApiStatus];
+
+export const UserAlertMonitorThresholdPreviewPointApiStatus = {
+  healthy: "healthy",
+  warning: "warning",
+  critical: "critical",
+  insufficient_data: "insufficient_data",
+} as const;
+
+export interface UserAlertMonitorThresholdPreviewPointApi {
+  timestamp: string;
+  end_timestamp: string;
+  value: number;
+  critical_threshold: number;
+  warning_threshold: number;
+  status: UserAlertMonitorThresholdPreviewPointApiStatus;
+}
+
+export type UserAlertMonitorThresholdPreviewResultApiReason =
+  (typeof UserAlertMonitorThresholdPreviewResultApiReason)[keyof typeof UserAlertMonitorThresholdPreviewResultApiReason];
+
+export const UserAlertMonitorThresholdPreviewResultApiReason = {
+  anomaly_not_supported: "anomaly_not_supported",
+  interval_exceeds_window: "interval_exceeds_window",
+} as const;
+
+export interface UserAlertMonitorThresholdPreviewResultApi {
+  series: UserAlertMonitorThresholdPreviewPointApi[];
+  fired_buckets: UserAlertMonitorThresholdPreviewPointApi[];
+  /** @minimum 0 */
+  fire_count: number;
+  /** @minimum 0 */
+  bucket_count: number;
+  /** @minimum 0 */
+  evaluated_count: number;
+  window_start: string;
+  window_end: string;
+  window_limited: boolean;
+  /** @minimum 5 */
+  interval_minutes: number;
+  reason?: UserAlertMonitorThresholdPreviewResultApiReason;
+}
+
+export interface UserAlertMonitorThresholdPreviewResponseApi {
+  status: boolean;
+  result: UserAlertMonitorThresholdPreviewResultApi;
+}
+
 export interface UsersTableRowApi {
   /** @minLength 1 */
   user_id?: string;
