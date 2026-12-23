@@ -374,7 +374,17 @@ class WorkspaceAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("name", "display_name", "description")}),
         ("Organization", {"fields": ("organization", "created_by")}),
-        ("Status", {"fields": ("is_active", "is_default")}),
+        (
+            "Status",
+            {
+                "fields": ("is_active", "is_default"),
+                "description": (
+                    "Where Omega is connected, switching a workspace off also erases "
+                    "its Omega data for good 30 minutes later. Switch it back on "
+                    "before then to keep that data."
+                ),
+            },
+        ),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
 

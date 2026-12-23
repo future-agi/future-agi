@@ -209,6 +209,16 @@ Do not start a Hugging Face import until every worker runs the new release. An
 import that a new backend pod queues can fail on a v1.68 or earlier worker and
 leave the dataset with empty rows. Repeat an import started during the rollout.
 
+### Omega data of a deleted workspace (`omega.enabled=true`)
+
+With Omega enabled, deleting or deactivating a workspace now also asks Omega EE to
+erase what it holds for that workspace. v1.68.0 and earlier never asked. The request
+is sent 30 minutes after the workspace is switched off, and erased data cannot be
+restored. To keep the data, make the workspace active again in Django admin within
+those 30 minutes; the next section says how to keep Django admin on. Deleting an
+organization sends the request at once. Installs with `omega.enabled=false`, the
+default, are unaffected.
+
 ### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
 
 `config.adminEnabled` now defaults to `false` (previously the application
