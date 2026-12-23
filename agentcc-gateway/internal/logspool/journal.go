@@ -96,17 +96,22 @@ func OpenJournal(share statedir.Share) (*Journal, error) {
 	return j, nil
 }
 
+// Recovered is what Recover did.
+type Recovered struct {
+	Logs int // moved to the spool
+	// The oldest batches that the spool dropped to make room, and their logs.
+	DroppedBatches, DroppedLogs int
+}
+
 // Recover moves the logs that an earlier gateway left in memory to spool,
-// sealed with key, and returns how many. A part stays until the spool has it.
-func (j *Journal) Recover(ctx context.Context, spool Spool, key []byte) (int, error) {
-	recovered := 0
+// sealed with key. A part stays until the spool has it.
+func (j *Journal) Recover(ctx context.Context, spool Spool, key []byte) (Recovered, error) {
+	var recovered Recovered
 	for len(j.left) > 0 {
 		part := j.left[0]
 		entries, unreadable := readJournalPart(part)
 		for _, chunk := range Split(entries) {
-			n, err := recoverChunk(ctx, spool, key, part, chunk)
-			recovered += n
-			if err != nil {
+			if err := recovered.add(ctx, spool, key, part, chunk); err != nil {
 				return recovered, err
 			}
 		}
@@ -131,14 +136,15 @@ func (j *Journal) Recover(ctx context.Context, spool Spool, key []byte) (int, er
 	return recovered, nil
 }
 
-// recoverChunk spools entries of a part and then marks them done in it. After
-// a kill between the two, the same batch comes again and replaces itself: its
-// id is made of the entries' ids.
-func recoverChunk(ctx context.Context, spool Spool, key []byte, part string, entries []json.RawMessage) (int, error) {
+// add spools entries of a part and then marks them done in it. After a kill
+// between the two, the same batch comes again and replaces itself: its id is
+// made of the entries' ids. The killed gateway may have been sending them.
+func (r *Recovered) add(ctx context.Context, spool Spool, key []byte, part string, entries []json.RawMessage) error {
 	batch, _, err := NewBatch(key, time.Now(), entries, nil)
 	if err != nil {
-		return 0, err
+		return err
 	}
+	batch.Unsure = true
 	ids := make([]string, 0, len(batch.Entries))
 	for _, e := range batch.Entries {
 		if line, _, err := parseSpend(e); err == nil {
@@ -146,25 +152,29 @@ func recoverChunk(ctx context.Context, spool Spool, key []byte, part string, ent
 		}
 	}
 	if len(ids) == 0 {
-		return 0, nil
+		return nil
 	}
 	batch.ID = statedir.Name(append([]string{filepath.Base(part)}, ids...)...)
 	batch.Seal(key)
-	if _, _, err := spool.Put(ctx, batch); err != nil {
-		return 0, err
+	batches, logs, err := spool.Put(ctx, batch)
+	r.DroppedBatches += batches
+	r.DroppedLogs += logs
+	if err != nil {
+		return err
 	}
+	r.Logs += len(ids)
 	raw, err := json.Marshal(journalLine{Done: ids})
 	if err != nil {
-		return len(ids), err
+		return err
 	}
 	f, err := os.OpenFile(part, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
-		return len(ids), err
+		return err
 	}
 	defer f.Close()
 	// On a line of its own: the last one may have been cut off by the kill.
 	_, err = f.Write(slices.Concat([]byte{'\n'}, raw, []byte{'\n'}))
-	return len(ids), err
+	return err
 }
 
 // readJournalPart returns what waits in a part, also when the error says that

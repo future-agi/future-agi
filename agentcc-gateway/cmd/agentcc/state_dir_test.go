@@ -163,7 +163,7 @@ func TestAStoppingGatewayKeepsItsStateFolderUntilItsLastLogs(t *testing.T) {
 	_ = g.cmd.Process.Kill()
 	<-g.exited
 	cfg := spoolConfig("http://127.0.0.1:1")
-	spool, _, _ := newLogSpool(cfg, nil, "", openRoot(t, folder))
+	spool, _, _, _ := newLogSpool(cfg, nil, "", openRoot(t, folder))
 	if st, err := spool.Stats(context.Background()); err != nil || st.Pending != 1 {
 		t.Fatalf("the next gateway finds %+v, %v; want the log of the call", st, err)
 	}

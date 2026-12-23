@@ -2,6 +2,7 @@ package logspool
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,11 +31,11 @@ func done(j *Journal, ids ...string) {
 
 func recoverTo(t *testing.T, j *Journal, s Spool) int {
 	t.Helper()
-	n, err := j.Recover(context.Background(), s, testKey)
+	recovered, err := j.Recover(context.Background(), s, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return n
+	return recovered.Logs
 }
 
 func add(j *Journal, ids ...string) {
@@ -251,4 +252,24 @@ func TestNoJournalIsNoCopy(t *testing.T) {
 	j.Add("req-1", nil)
 	j.Done([]string{"req-1"})
 	j.Flush(context.Background())
+}
+
+// The recovery says what it cost, as a batch that is spooled later does.
+func TestARecoveryThatMakesRoomSaysWhatItDropped(t *testing.T) {
+	path := t.TempDir()
+	s, _ := openSpool(t, t.TempDir(), 64<<10)
+	for i := 0; ; i++ {
+		b, _, err := NewBatch(testKey, time.Now(), []json.RawMessage{entry("org-b", fmt.Sprintf("old-%d-a", i), 1, time.Now()), entry("org-b", fmt.Sprintf("old-%d-b", i), 1, time.Now())}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if evicted, _ := putBatch(t, s, b); evicted > 0 {
+			break // it is full
+		}
+	}
+	add(openJournal(t, path, 1<<20), "req-1", "req-2", "req-3")
+	recovered, err := openJournal(t, path, 1<<20).Recover(context.Background(), s, testKey)
+	if err != nil || recovered.Logs != 3 || recovered.DroppedBatches == 0 || recovered.DroppedLogs != 2*recovered.DroppedBatches {
+		t.Fatalf("recovered %+v, %v; want 3 logs, and the batches that went for them", recovered, err)
+	}
 }

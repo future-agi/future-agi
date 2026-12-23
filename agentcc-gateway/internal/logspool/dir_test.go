@@ -508,3 +508,65 @@ func TestWhatWaitsAfterEachChange(t *testing.T) {
 		}
 	})
 }
+
+// Which batches the webhook may have, in the folder also after a restart.
+func TestUnsureBatches(t *testing.T) {
+	open := map[string]func(t *testing.T) (s Spool, restart func() Spool, marks bool){
+		"folder": func(t *testing.T) (Spool, func() Spool, bool) {
+			s, restart := openSpool(t, t.TempDir(), 1<<20)
+			return s, func() Spool { return restart() }, true
+		},
+		"Redis": func(t *testing.T) (Spool, func() Spool, bool) {
+			s, _ := testStore(t, "daily", DefaultMaxBytes)
+			return s, func() Spool { return s }, false
+		},
+	}
+	for name, open := range open {
+		t.Run(name, func(t *testing.T) {
+			s, restart, marks := open(t)
+			ids := map[string]string{}
+			for i, name := range []string{"sent in vain", "oldest never sent", "waits", "unanswered", "newest"} {
+				b, _, err := NewBatch(testKey, time.Now().Add(time.Duration(i)*time.Second), []json.RawMessage{entry("org-a", name, 1, time.Now())}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if name == "sent in vain" {
+					b.Attempts = 2
+				}
+				b.Unsure = name == "unanswered"
+				b.Seal(testKey)
+				putBatch(t, s, b)
+				ids[b.ID] = name
+			}
+			names := func(s Spool, n int, skip string) (got []string) {
+				t.Helper()
+				batches, err := s.Unsure(context.Background(), n, func(id string) bool { return ids[id] == skip })
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, st := range batches {
+					if !st.Batch.Verify(testKey) {
+						t.Errorf("%q fails its check", ids[st.ID])
+					}
+					got = append(got, ids[st.ID])
+				}
+				return got
+			}
+			want := []string{"sent in vain", "oldest never sent", "unanswered"}
+			if !marks {
+				want = want[:2]
+			}
+			for _, s := range []Spool{s, restart()} {
+				if got := names(s, 10, ""); !slices.Equal(got, want) {
+					t.Errorf("unsure are %q, want %q", got, want)
+				}
+				if got := names(s, 10, "sent in vain"); !slices.Equal(got, want[1:]) {
+					t.Errorf("without the first: %q, want %q", got, want[1:])
+				}
+				if got := names(s, 1, ""); !slices.Equal(got, want[:1]) {
+					t.Errorf("the first one: %q", got)
+				}
+			}
+		})
+	}
+}

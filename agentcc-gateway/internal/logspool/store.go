@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -408,6 +409,21 @@ func (s *Store) Oldest(ctx context.Context, n int) ([]Stored, error) {
 		return err
 	})
 	return out, err
+}
+
+// Unsure returns the batches, of the n oldest, that the webhook may have.
+func (s *Store) Unsure(ctx context.Context, n int, skip func(id string) bool) ([]Stored, error) {
+	oldest, err := s.Oldest(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	oldest = slices.DeleteFunc(oldest, func(st Stored) bool { return skip(st.ID) })
+	for i, st := range oldest {
+		if st.Batch != nil && st.Batch.Attempts == 0 {
+			return oldest[:i+1], nil
+		}
+	}
+	return oldest, nil
 }
 
 // Waiting names the batches that wait to be delivered, by id and spool time.

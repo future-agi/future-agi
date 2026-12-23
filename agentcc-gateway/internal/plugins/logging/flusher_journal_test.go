@@ -81,8 +81,8 @@ func TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext(t *testing.T) {
 	}
 
 	journal := openJournal(t, path)
-	if n, err := journal.Recover(context.Background(), store, spoolTestKey); n != 2 || err != nil {
-		t.Fatalf("recovered %d logs, %v; want the 2 that were not delivered", n, err)
+	if n, err := journal.Recover(context.Background(), store, spoolTestKey); n.Logs != 2 || err != nil {
+		t.Fatalf("recovered %+v, %v; want the 2 that were not delivered", n, err)
 	}
 	f := spooledFlusher(t, wh.URL, store, 100)
 	f.SetJournal(journal)
@@ -148,7 +148,7 @@ func TestADroppedLogHasNoCopy(t *testing.T) {
 		t.Fatalf("dropped %d logs, want 1", f.Dropped())
 	}
 	s := folderSpool(t)
-	if n, err := openJournal(t, path).Recover(context.Background(), s, spoolTestKey); n != 2 || err != nil {
-		t.Fatalf("recovered %d logs, %v; want the 2 that waited", n, err)
+	if n, err := openJournal(t, path).Recover(context.Background(), s, spoolTestKey); n.Logs != 2 || err != nil {
+		t.Fatalf("recovered %+v, %v; want the 2 that waited", n, err)
 	}
 }

@@ -234,7 +234,7 @@ func main() {
 	// The request-log spool keeps the batches the control plane could not take
 	// (logspool): in the gateway's Redis or its state folder, sealed with the
 	// spool key.
-	logSpool, logJournal, logSpoolKey := newLogSpool(cfg, redisClient, redisPrefix, stateRoot)
+	logSpool, logJournal, logRecovered, logSpoolKey := newLogSpool(cfg, redisClient, redisPrefix, stateRoot)
 
 	// Create the keystore even when request auth is disabled. Admin key
 	// lifecycle routes still need a store, while /v1 auth remains controlled
@@ -305,7 +305,6 @@ func main() {
 			// from zero: set before the first request can arrive.
 			budgetPlugin.RequireSpendSeed()
 			spendSeed = newSpendSeeder(cfg, tenantStore, budgetPlugin, budgetTracker, redisBudgetStore, logSpool, logSpoolKey).stopOn(syncCtxBg)
-			go spendSeed.run()
 		}
 	}
 
@@ -561,8 +560,10 @@ func main() {
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
 		logFlusher.SetSpool(logSpool, logSpoolKey)
 		logFlusher.SetJournal(logJournal)
+		logFlusher.CountRecovered(logRecovered)
 		if spendSeed != nil {
-			logFlusher.HoldDrain(spendSeed.logsMayGo, &spendSeed.waiting.drains)
+			logFlusher.HoldDrain(spendSeed.logsMayGo, &spendSeed.waiting.drains, spendSeed.letLogsGoSoon)
+			spendSeed.waiting.sendUnsure = logFlusher.SendUnsure
 		}
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
@@ -574,6 +575,9 @@ func main() {
 			"webhook_url", webhookURL,
 			"webhook_secret_set", cfg.ControlPlane.WebhookSecret != "",
 		)
+	}
+	if spendSeed != nil {
+		go spendSeed.run() // it first sends some of the waiting logs (waitingLogs.addTo)
 	}
 
 	// Create audit plugin.

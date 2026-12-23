@@ -44,6 +44,8 @@ type dirBatch struct {
 	ID        string    `json:"id"`
 	SpooledAt time.Time `json:"spooled_at"`
 	Records   int       `json:"records"`
+	Attempts  int       `json:"attempts,omitempty"`
+	Unsure    bool      `json:"unsure,omitempty"` // Batch.Unsure
 	ExpireAt  int64     `json:"expire_at"`
 	// Tomb is what the batch's spend becomes when it goes undelivered. It is
 	// on the disk only.
@@ -136,7 +138,7 @@ func run[T any](ctx context.Context, s *DirStore, work func() (T, error)) (T, er
 
 func (s *DirStore) encode(b *Batch) (entry dirBatch, header, body []byte, err error) {
 	m := metaOf(s.period, b)
-	entry = dirBatch{ID: b.ID, SpooledAt: b.SpooledAt, Records: len(b.Entries), ExpireAt: m.ExpireAt, Tomb: m.Tomb}
+	entry = dirBatch{ID: b.ID, SpooledAt: b.SpooledAt, Records: len(b.Entries), Attempts: b.Attempts, Unsure: b.Unsure, ExpireAt: m.ExpireAt, Tomb: m.Tomb}
 	if header, err = json.Marshal(entry); err != nil {
 		return entry, nil, nil, err
 	}
@@ -274,11 +276,32 @@ func (s *DirStore) saveNotes() error {
 // Oldest returns up to n batches, oldest first. One that the disk does not give
 // is passed over: the others do not wait for it.
 func (s *DirStore) Oldest(ctx context.Context, n int) ([]Stored, error) {
+	return s.first(ctx, n, func(dirBatch) bool { return true })
+}
+
+// Unsure returns up to n batches that the webhook may have.
+func (s *DirStore) Unsure(ctx context.Context, n int, skip func(id string) bool) ([]Stored, error) {
+	sent := true // the batches so far were all sent before
+	return s.first(ctx, n, func(b dirBatch) bool {
+		if skip(b.ID) {
+			return false
+		}
+		unsure := sent || b.Unsure
+		sent = sent && b.Attempts > 0
+		return unsure
+	})
+}
+
+// first reads the first n batches that want accepts.
+func (s *DirStore) first(ctx context.Context, n int, want func(dirBatch) bool) ([]Stored, error) {
 	return run(ctx, s, func() ([]Stored, error) {
 		var out []Stored
 		for _, b := range s.batches {
 			if len(out) == n || ctx.Err() != nil {
 				break
+			}
+			if !want(b) {
+				continue
 			}
 			if st, err := s.read(b); err != nil {
 				slog.Warn("log spool: a batch cannot be read now", "records", b.Records, "error", err)
@@ -300,6 +323,7 @@ func (s *DirStore) read(entry dirBatch) (Stored, error) {
 	if err := json.Unmarshal(body, &b); err != nil || b.ID != entry.ID {
 		st.Corrupt = true
 	} else {
+		b.Unsure = entry.Unsure
 		st.Batch = &b
 	}
 	return st, nil

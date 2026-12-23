@@ -36,8 +36,16 @@ type waitingLogs struct {
 	// Until that is answered the batch still waits, and may be in the recorded
 	// spend already.
 	drains atomic.Uint64
+	// sendUnsure sends those of the logs that the control plane may have
+	// already, and reports whether none of them is left
+	// (LogFlusher.SendUnsure). Nil when this gateway sends none.
+	sendUnsure func(context.Context) bool
 
 	mu sync.Mutex
+	// unsureSince is when the recorded spend was first read while such logs were
+	// left, zero when none were. unsureLogged is set once that was given up.
+	unsureSince  time.Time
+	unsureLogged bool
 	// last is the last full read. An org's own read is made for each org, and
 	// the logs can be many: they are read again only when others wait.
 	last   *logspool.Raw
@@ -48,12 +56,15 @@ type waitingLogs struct {
 // and adds what waits after it. Logs that were delivered meanwhile may be in the
 // answer or not, so the answer is then dropped and read again, until none were or
 // ctx ends. Logs that start to wait meanwhile do not matter: they are not in the
-// answer. When the waiting logs cannot be read, the answer is used without them.
+// answer. Before it reads, the logs that may be in the answer although they wait
+// are sent (sendUnsure). When the waiting logs cannot be read, the answer is used
+// without them.
 func (w *waitingLogs) addTo(ctx context.Context, period string, read func() (*tenant.SpendSummary, error)) (*tenant.SpendSummary, error) {
 	if w == nil || w.spool == nil {
 		return read()
 	}
 	for wait := firstRereadWait; ; wait = min(2*wait, seedMaxBackoff) {
+		sure := w.sendUnsure == nil || w.sendUnsure(ctx)
 		drains := w.drains.Load()
 		before, spoolErr := w.ids(ctx)
 		summary, err := read()
@@ -67,17 +78,42 @@ func (w *waitingLogs) addTo(ctx context.Context, period string, read func() (*te
 		case spoolErr != nil || err != nil:
 			w.unread(cmp.Or(spoolErr, err))
 			return summary, nil
+		case !w.mayAdd(sure):
 		case drains%2 == 0 && drains == w.drains.Load() && !now.Delivered(before):
 			start := logspool.SummaryPeriodStart(summary, period, time.Now())
 			return logspool.Merge(summary, now.Spend(period, start), period, start), nil
 		}
-		slog.Info("spend seed: waiting request logs were delivered during the read; reading again", "period", period, "wait", wait.String())
+		slog.Info("spend seed: waiting request logs were delivered during the read, or may be in it; reading again", "period", period, "wait", wait.String())
 		select {
 		case <-ctx.Done():
 			return nil, errLogsBeingDelivered
 		case <-time.After(wait):
 		}
 	}
+}
+
+// mayAdd reports whether the spend of the waiting logs can be added to what was
+// read: when no log is left that may be in both (sure), or when the control plane
+// did not take those for holdLogsFor although it answers. A budget must not wait
+// for that for good, and counts them twice at the worst.
+func (w *waitingLogs) mayAdd(sure bool) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case sure:
+		w.unsureSince, w.unsureLogged = time.Time{}, false
+		return true
+	case w.unsureSince.IsZero():
+		w.unsureSince = time.Now()
+	}
+	if time.Since(w.unsureSince) < holdLogsFor {
+		return false
+	}
+	if !w.unsureLogged {
+		slog.Warn("spend seed: the control plane does not take request logs that it may have already; their spend can count twice until the next restart")
+	}
+	w.unsureLogged = true
+	return true
 }
 
 func (w *waitingLogs) ids(ctx context.Context) ([]string, error) {
@@ -140,8 +176,8 @@ func (w *waitingLogs) unread(err error) {
 }
 
 // holdLogsFor is how long the waiting logs are still held at the most once the
-// control plane answers.
-const holdLogsFor = time.Minute
+// control plane answers a read or takes a log.
+var holdLogsFor = time.Minute
 
 // letLogsGo lets the logs that waited when the gateway started go to the control
 // plane. The seed calls it when it is over: a delivery during a read makes the
@@ -150,9 +186,9 @@ func (s *spendSeeder) letLogsGo() {
 	s.logsGo.Do(func() { close(s.logsMayGo) })
 }
 
-// letLogsGoSoon is for a seed that is not over although the control plane
-// answers, as with one period that it cannot tell. The logs do not wait for that
-// for good.
+// letLogsGoSoon is for a seed that is not over although the control plane is
+// there, as with one period that it cannot tell or that takes too long. The logs
+// do not wait for that for good.
 func (s *spendSeeder) letLogsGoSoon() {
 	s.logsGoLater.Do(func() { time.AfterFunc(holdLogsFor, s.letLogsGo) })
 }
