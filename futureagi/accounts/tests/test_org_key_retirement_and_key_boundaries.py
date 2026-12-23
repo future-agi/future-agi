@@ -22,6 +22,7 @@ from accounts.tests._api_key_tenant import add_user, make_key, make_organization
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.tests.sign_in import sign_in
 
 pytestmark = pytest.mark.django_db
 
@@ -94,8 +95,10 @@ class TestEnforcedOrgKeyRetirement:
             enabled=True,
         )
 
+        owner_session = sign_in(owner, workspace=ws)
+
         # Grace window (unset): legacy endpoint and system key still work.
-        grace_get = _session_client(owner).get(ORG_KEYS_URL)
+        grace_get = owner_session.get(ORG_KEYS_URL)
         assert grace_get.status_code == status.HTTP_200_OK
         grace_sys = _key_client(sys_key).get(LIST_KEYS_URL)
         assert grace_sys.status_code == status.HTTP_200_OK
@@ -105,17 +108,23 @@ class TestEnforcedOrgKeyRetirement:
         # 2) Authenticating with the legacy system key returns 401 api_key_retired.
         # 3) Personal user keys remain unaffected.
         with override_settings(ENFORCE_ORG_KEY_RETIREMENT=True):
-            enforced_get = _session_client(owner).get(ORG_KEYS_URL)
+            enforced_get = owner_session.get(ORG_KEYS_URL)
             assert enforced_get.status_code == status.HTTP_410_GONE
             get_body = enforced_get.json()
             assert get_body["code"] == "api_key_retired"
             assert get_body["create_url"] == PERSONAL_KEY_CREATE_URL
 
-            enforced_post = _session_client(owner).post(ORG_KEYS_URL, {}, format="json")
+            enforced_post = owner_session.post(ORG_KEYS_URL, {}, format="json")
             assert enforced_post.status_code == status.HTTP_410_GONE
             post_body = enforced_post.json()
             assert post_body["code"] == "api_key_retired"
             assert post_body["create_url"] == PERSONAL_KEY_CREATE_URL
+
+            # Non-browser API-key rotation requests still fail closed at permission check.
+            non_browser_post = _key_client(personal_key).post(
+                ORG_KEYS_URL, {}, format="json"
+            )
+            assert non_browser_post.status_code == status.HTTP_403_FORBIDDEN
 
             sys_key.refresh_from_db()
             assert sys_key.deleted is False
@@ -134,9 +143,9 @@ class TestEnforcedOrgKeyRetirement:
         monkeypatch.setenv("ENFORCE_ORG_KEY_RETIREMENT", "true")
         org = make_organization()
         admin = add_user(org, level=Level.ADMIN)
-        _make_workspace(org, admin, name="Default WS", is_default=True)
+        ws = _make_workspace(org, admin, name="Default WS", is_default=True)
 
-        resp = _session_client(admin).get(ORG_KEYS_URL)
+        resp = sign_in(admin, workspace=ws).get(ORG_KEYS_URL)
 
         assert resp.status_code == status.HTTP_410_GONE
         assert resp.json()["code"] == "api_key_retired"
