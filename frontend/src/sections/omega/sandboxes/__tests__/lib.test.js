@@ -225,7 +225,9 @@ describe("format and links (unit)", () => {
     expect(hibernatesIn("2026-10-13T12:28:00Z", now)).toBe("in 28 min");
     expect(hibernatesIn(undefined, now)).toBe("—");
     expect(verbLabel("sandbox.file.write")).toBe("Wrote a file");
-    expect(verbLabel("sandbox.file.write", false)).toBe("Tried to write a file");
+    expect(verbLabel("sandbox.file.write", false)).toBe(
+      "Tried to write a file",
+    );
     expect(verbLabel("sandbox.future")).toBe("Other activity");
     expect(verbLabel("constructor")).toBe("Other activity");
     expect(formatBytes(5 * 1024 ** 3)).toBe("5 GiB");
