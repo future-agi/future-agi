@@ -43,6 +43,7 @@ import ObserveTracingSection, {
 } from "../components/ObserveTracingSection";
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import { isBusy, relativeTime } from "../lib/format";
+import DeploymentSettingsSections from "./settings/DeploymentSettingsSections";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
@@ -1415,12 +1416,33 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const hasVaultSnapshot =
     vaultQuery.isSuccess && Array.isArray(vaultQuery.data);
 
+  const handleSettingsUpdated = async (updated) => {
+    if (updated?.id) {
+      queryClient.setQueryData(
+        deploymentKeys.one(scope, effectiveDeployment.id),
+        updated,
+      );
+      setRefreshedDeployment(updated);
+    }
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: deploymentKeys.one(scope, effectiveDeployment.id),
+      }),
+      queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
+    ]);
+  };
+
   return (
     <Box
       data-testid="deployment-env-pane"
       sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}
     >
-      {/* Live-editable Scaling & Observe Tracing cards */}
+      <DeploymentSettingsSections
+        deployment={effectiveDeployment}
+        onUpdated={handleSettingsUpdated}
+      >
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
+          {/* Live-editable Scaling & Observe Tracing cards */}
       <Box
         sx={{
           display: "grid",
@@ -1623,6 +1645,8 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           )}
         </Box>
       </Box>
+        </Box>
+      </DeploymentSettingsSections>
     </Box>
   );
 }

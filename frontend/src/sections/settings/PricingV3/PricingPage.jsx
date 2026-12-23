@@ -9,6 +9,7 @@
  * - Live cost calculator
  */
 
+import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
 import React, { useState, useCallback, useEffect } from "react";
 import PropTypes from "prop-types";
@@ -1296,7 +1297,9 @@ export default function PricingPage() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data, isLoading } = usePlansAndAddons();
+  const { data, isLoading, refetch, isRefetching } = usePlansAndAddons(true, {
+    errorHandled: true,
+  });
 
   const needsSpendLimitFallback = Boolean(
     addonDialog.open &&
@@ -1558,6 +1561,20 @@ export default function PricingPage() {
           <Skeleton variant="rounded" height={250} sx={{ flex: 1 }} />
           <Skeleton variant="rounded" height={250} sx={{ flex: 1 }} />
         </Stack>
+      </Box>
+    );
+  }
+
+  // Without the plan in force, any plan named or offered here could be wrong.
+  if (!data || data.plan_unavailable === true) {
+    return (
+      <Box>
+        <PageHeader title="Plans & Pricing" sx={{ mb: 3 }} />
+        <LoadFailedState
+          title="Plans couldn't be loaded"
+          onRetry={refetch}
+          retrying={isRefetching}
+        />
       </Box>
     );
   }

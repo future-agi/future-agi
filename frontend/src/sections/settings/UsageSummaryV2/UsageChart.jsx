@@ -10,6 +10,7 @@ import { useTheme } from "@mui/material/styles";
 import { Box, Typography, Skeleton, Stack } from "@mui/material";
 import ApexChart from "react-apexcharts";
 
+import LoadFailedState from "src/components/load-failed-state";
 import axios, { endpoints } from "src/utils/axios";
 
 UsageChart.propTypes = {
@@ -29,7 +30,13 @@ export default function UsageChart({
 }) {
   const theme = useTheme();
 
-  const { data: seriesData, isLoading } = useQuery({
+  const {
+    data: seriesData,
+    isLoading,
+    isError,
+    refetch,
+    isRefetching,
+  } = useQuery({
     queryKey: ["v2-usage-time-series", dimension, period, periodEnd],
     queryFn: () =>
       axios.get(endpoints.settings.v2.usageTimeSeries, {
@@ -41,6 +48,7 @@ export default function UsageChart({
       }),
     select: (res) => res.data?.result?.series || [],
     enabled: !!dimension,
+    meta: { errorHandled: true },
   });
 
   const maxUsage = useMemo(
@@ -153,6 +161,16 @@ export default function UsageChart({
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={250} />;
+  }
+
+  if (isError && !seriesData) {
+    return (
+      <LoadFailedState
+        title="The usage chart couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   if (!seriesData || seriesData.length === 0) {

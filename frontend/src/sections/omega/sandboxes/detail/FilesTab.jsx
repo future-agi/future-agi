@@ -566,16 +566,16 @@ export default function FilesTab({ sandbox }) {
   if (!live) {
     if (sandbox.state === "destroyed")
       return <DeletedPanel sandbox={sandbox} what="files" />;
-    // A hibernated sandbox's files can't be listed (a read never wakes it);
-    // the page header's Resume is the one Resume.
-    const hibernated = sandbox.state === "hibernated";
+    // A hibernated sandbox's files can't be listed (a read never wakes it), and
+    // a paused one's neither; the page header's Resume is the one Resume.
+    const hibernated = ["hibernated", "paused"].includes(sandbox.state);
     return (
       <StatePanel
         compact
         icon="folder"
         title={
           hibernated
-            ? "Files are kept while the sandbox is hibernated"
+            ? `Files are kept while the sandbox is ${sandbox.state}`
             : "This sandbox isn't running"
         }
         description={
