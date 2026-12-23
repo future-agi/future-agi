@@ -66,8 +66,8 @@ export function holdFailureOf(deployment) {
 /**
  * Why the last delete did not finish, or null. EE keeps that delete on the
  * record until the next one, so a change that started after it and did not fail
- * has brought the agent back. Only the detail says when a change started; the
- * list knows one that is still running.
+ * has brought the agent back. EE's list does not say when a change started, so
+ * the page reads that (api/queries.js, useLastChangeAfterDelete).
  */
 export function deleteFailureOf(deployment) {
   const { deletion, operation, status } = deployment ?? {};

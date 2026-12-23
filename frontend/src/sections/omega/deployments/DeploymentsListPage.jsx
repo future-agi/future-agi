@@ -14,7 +14,11 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import CodeButton from "../code/CodeButton";
 import { deploymentListRequests } from "../code/deploymentRequests";
-import { useCredentials, useDeploymentList } from "./api/queries";
+import {
+  useCredentials,
+  useDeploymentList,
+  useLastChangeAfterDelete,
+} from "./api/queries";
 import AccessTokenNotice from "./components/AccessTokenNotice";
 import DeployIcon from "./components/DeployIcon";
 import DeployInstrumentStrip from "./components/DeployInstrumentStrip";
@@ -41,6 +45,8 @@ const STATUS_OPTIONS = [
   { value: "stopped", label: "Stopped" },
   { value: "failed", label: "Failed" },
 ];
+
+const NONE = [];
 
 function effectiveStatus(deployment) {
   if (deleteFailureOf(deployment)) return UNDELETED;
@@ -115,7 +121,7 @@ function ListBody() {
   // The dialog of a row's action, kept here: its row leaves the list when the
   // action changes the status that is filtered on, or deletes the deployment.
   const [managing, setManaging] = useState(null);
-  const deployments = useMemo(() => list.data ?? [], [list.data]);
+  const deployments = useLastChangeAfterDelete(list.data ?? NONE);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();

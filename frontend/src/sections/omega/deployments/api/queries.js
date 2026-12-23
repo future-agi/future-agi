@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
@@ -6,6 +12,7 @@ import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 import { accessTokenSession, keepAccessToken } from "../lib/accessTokens";
 import { useTokenOwner } from "../lib/useAccessToken";
 import { isBusy } from "../lib/format";
+import { deleteFailureOf } from "../lib/holdState";
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import { useDeploymentsApi } from "./DeploymentsApiContext";
 
@@ -133,16 +140,16 @@ export function useDeploymentList(options = {}) {
   });
 }
 
-export function useDeployment(id, options = {}) {
+/** How one deployment is read: by its page, a dialog or a row of the list. */
+function useDetailQuery() {
   const api = useDeploymentsApi();
   const scope = useScope();
   const owner = useTokenOwner();
-  const valid = DEPLOYMENT_ID.test(id || "");
-  return useQuery({
+  return (id) => ({
     queryKey: deploymentKeys.one(scope, id),
     queryFn: () => {
       // A malformed id is simply not a deployment of this workspace.
-      if (!valid)
+      if (!DEPLOYMENT_ID.test(id || ""))
         throw new OmegaError({ state: OMEGA_STATE.NOT_FOUND, status: 404 });
       const session = accessTokenSession();
       return api
@@ -152,8 +159,38 @@ export function useDeployment(id, options = {}) {
     enabled: Boolean(id),
     refetchInterval: detailPollInterval,
     retry: retryRead,
-    ...options,
   });
+}
+
+export function useDeployment(id, options = {}) {
+  const detailQuery = useDetailQuery();
+  return useQuery({ ...detailQuery(id), ...options });
+}
+
+const lastChanges = (details) =>
+  details.map(({ data }) => (data ? [data.id, data.operation] : null));
+
+/**
+ * The rows of the list, where a delete that failed comes with the last change.
+ * A row does not say whether somebody has deployed the agent again since then,
+ * and must not call a working agent half deleted. So this rare row is read.
+ */
+export function useLastChangeAfterDelete(deployments) {
+  const detailQuery = useDetailQuery();
+  const changes = useQueries({
+    queries: deployments
+      .filter(deleteFailureOf)
+      .map(({ id }) => detailQuery(id)),
+    combine: lastChanges,
+  });
+  return useMemo(() => {
+    const operations = new Map(changes.filter(Boolean));
+    return deployments.map((row) =>
+      operations.has(row.id)
+        ? { ...row, operation: operations.get(row.id) }
+        : row,
+    );
+  }, [deployments, changes]);
 }
 
 export function useDeploymentHealth(id, enabled = true) {

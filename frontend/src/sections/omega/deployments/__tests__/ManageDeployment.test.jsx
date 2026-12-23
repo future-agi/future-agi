@@ -532,7 +532,11 @@ describe("Deployments list", () => {
   it("keeps a deployment whose delete failed, with the reason", async () => {
     const { api } = engine(
       detailView({
-        deletion: { status: "failed", error: "A data volume is in use." },
+        deletion: {
+          status: "failed",
+          completedAt: minutesAgo(1),
+          error: "A data volume is in use.",
+        },
       }),
     );
     renderDeployments(<DeploymentsListPage />, { api });
@@ -550,6 +554,44 @@ describe("Deployments list", () => {
       target: { value: "live" },
     });
     expect(screen.queryByTestId("deployment-row")).toBeNull();
+  });
+
+  it("does not call an agent half deleted that was deployed again", async () => {
+    const deletion = { status: "failed", completedAt: minutesAgo(10) };
+    const change = (startedAt) => ({
+      action: "deploy",
+      revision: 2,
+      status: "live",
+      startedAt,
+    });
+    const { api, state } = engine(
+      detailView({ deletion, operation: change(minutesAgo(5)) }),
+    );
+    const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
+    await waitFor(() =>
+      expect(screen.getByTestId("deployment-status")).toHaveTextContent(
+        /^Running on this host$/,
+      ),
+    );
+    expect(screen.getByTestId("deploy-instrument-strip")).toHaveTextContent(
+      /1 live · 0 rolling · 0 stopped(?! · 1 not fully deleted)/,
+    );
+    await userEvent.click(screen.getByTestId("manage-menu"));
+    expect(await screen.findByTestId("manage-pause")).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    // The change came before the delete: it is half deleted.
+    state.detail = detailView({ deletion, operation: change(minutesAgo(30)) });
+    await act(() => queryClient.refetchQueries());
+    await screen.findByTestId("delete-failed");
+  });
+
+  it("reads no single deployment for a list without a failed delete", async () => {
+    const { api } = engine(detailView());
+    const get = vi.spyOn(api, "get");
+    renderDeployments(<DeploymentsListPage />, { api });
+    await screen.findByTestId("deployment-row");
+    expect(get).not.toHaveBeenCalled();
   });
 
   it("says of a paused agent that its last change failed", async () => {
@@ -603,7 +645,7 @@ describe("Delete", () => {
     openDetail(api);
     const dialog = await choose("delete");
     expect(dialog).toHaveTextContent(
-      "deletes its revisions, settings, logs, stored runs and files for good, and the preview deployments, custom domains and access keys that belong to it",
+      "deletes its revisions, settings, logs, stored runs and files for good, and the preview deployments, hosted databases, custom domains and access keys that belong to it",
     );
     const confirm = within(dialog).getByTestId("confirm-delete");
     expect(confirm).toBeDisabled();
