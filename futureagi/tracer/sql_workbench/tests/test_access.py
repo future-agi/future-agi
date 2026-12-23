@@ -5,9 +5,9 @@ import pytest
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from tracer.sql_workbench import service
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tracer.sql_workbench import service
 from tracer.sql_workbench.access import (
     AccessDenied,
     authorization_fingerprint,
