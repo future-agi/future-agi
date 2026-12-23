@@ -12,66 +12,87 @@ const paste = (value) =>
 const tiles = () =>
   screen.getAllByTestId(/^framework-tile-/).map((tile) => tile.dataset.testid);
 
+const refusal = () => screen.queryByTestId("any-agent-detect-evidence");
+const info = () => screen.getByTestId("any-agent-detect-needs-info");
+const NEEDED =
+  "A project deploys when it has omega.studio.json, omega.workflow.json or omega.agent.json at its top level.";
+
 describe("AnyAgentFrameworkPanel offers what the engine builds", () => {
   it("shows Omega, and LangGraph (JS/TS) once it is released", () => {
-    const { rerender } = render(<AnyAgentFrameworkPanel />);
+    const { container, rerender } = render(<AnyAgentFrameworkPanel />);
     expect(tiles()).toEqual(["framework-tile-omega"]);
-    expect(screen.getByTestId("frameworks-not-yet")).toHaveTextContent(
-      "LangGraph (JS/TS)",
-    );
+    // A part that is not released is not mentioned, and not denied either.
     paste('{"graphs":{"agent":"./src/graph.ts:graph"}}');
-    expect(screen.getByTestId("any-agent-detect-evidence")).toHaveTextContent(
-      "LangGraph (JS/TS) can't be deployed here yet.",
-    );
+    expect(info()).toHaveTextContent(NEEDED);
+    expect(container).not.toHaveTextContent(/LangGraph|langgraph\.json/);
 
     rerender(<AnyAgentFrameworkPanel langgraphReleased />);
     expect(tiles()).toEqual([
       "framework-tile-omega",
       "framework-tile-langgraph-js",
     ]);
-    expect(screen.getByTestId("frameworks-not-yet")).not.toHaveTextContent(
-      "LangGraph (JS/TS)",
+    expect(refusal()).toHaveTextContent(
+      "LangGraph (JS/TS): you can deploy this.",
     );
   });
 
-  it("names the rest as not yet", () => {
-    render(<AnyAgentFrameworkPanel langgraphReleased />);
+  it("names no project that it cannot deploy", () => {
+    const { container } = render(<AnyAgentFrameworkPanel langgraphReleased />);
+    expect(container).not.toHaveTextContent(
+      /not yet|Python|CrewAI|Mastra|AutoGen|MCP|Docker|Agents? SDK/i,
+    );
+  });
 
-    const notYet = screen.getByTestId("frameworks-not-yet");
-    expect(notYet).toHaveTextContent(/^Not yet: /);
-    for (const name of [
-      "LangGraph (Python)",
-      "CrewAI",
-      "Mastra",
-      "MCP Server",
-      "Custom HTTP / Docker",
-      "OpenAI Agents SDK",
-    ]) {
-      expect(notYet).toHaveTextContent(name);
-    }
+  it("refuses only a project file that settles it, as a plain fact", () => {
+    const python = '{"graphs":{"agent":"./agent.py:graph"}}';
+    const { rerender } = render(<AnyAgentFrameworkPanel />);
+    paste(python);
+    expect(refusal()).toHaveTextContent(
+      /^This server builds Omega projects only\.$/,
+    );
+    rerender(<AnyAgentFrameworkPanel langgraphReleased />);
+    expect(refusal()).toHaveTextContent(
+      "LangGraph (Python): this server builds JavaScript and TypeScript graphs only.",
+    );
   });
 
   it.each([
-    ['{"dependencies":{"@mastra/core":"1.0.0"}}', "Mastra"],
-    ["crewai==0.100.0", "CrewAI"],
-    ["FROM python:3.12 # Dockerfile", "Custom HTTP / Docker"],
-    ['{"graphs":{"agent":"./agent.py:graph"}}', "LangGraph (Python)"],
-  ])("says that %s does not deploy yet", (text, name) => {
+    [
+      "a package.json that depends on another SDK",
+      '{"name":"shop","dependencies":{"@omega/core":"1.9.0","@modelcontextprotocol/sdk":"1.12.1"}}',
+    ],
+    [
+      "a script with a well-known word in its name",
+      '{"name":"shop","scripts":{"autogenerate":"node gen.js"}}',
+    ],
+    ["a requirements file", "crewai==0.100.0"],
+    ["any other JSON", '{"entries":[]}'],
+  ])("does not refuse %s, and says what decides", (_what, text) => {
     render(<AnyAgentFrameworkPanel />);
     paste(text);
-    expect(screen.getByTestId("any-agent-detect-evidence")).toHaveTextContent(
-      `${name} can't be deployed here yet.`,
+    expect(refusal()).toBeNull();
+    expect(info()).toHaveTextContent(NEEDED);
+  });
+
+  it("says that a Dockerfile is not used", () => {
+    render(<AnyAgentFrameworkPanel langgraphReleased />);
+    paste(
+      "# syntax=docker/dockerfile:1\nARG V=22\nFROM node:22-slim\nCOPY . .",
+    );
+    expect(info()).toHaveTextContent(
+      "A Dockerfile is not used here. A project deploys when it has omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its top level.",
     );
   });
 
   it.each([
-    ['{"graphs":{"agent":"./src/graph.ts:graph"}}', "LangGraph (JS/TS)"],
-    ["omega.studio.json", "Omega"],
-  ])("says that %s deploys", (text, name) => {
-    render(<AnyAgentFrameworkPanel langgraphReleased />);
+    [
+      "the contents of omega.studio.json",
+      '{"name":"shop","entries":[{"id":"greet","module":"./greet.ts"}]}',
+    ],
+    ["the name of a project file", "omega.agent.json"],
+  ])("knows %s", (_what, text) => {
+    render(<AnyAgentFrameworkPanel />);
     paste(text);
-    expect(screen.getByTestId("any-agent-detect-evidence")).toHaveTextContent(
-      `${name}: you can deploy this.`,
-    );
+    expect(refusal()).toHaveTextContent("Omega: you can deploy this.");
   });
 });

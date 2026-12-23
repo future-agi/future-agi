@@ -152,9 +152,11 @@ function readPax(data) {
  *
  * Common tools add members that carry no project content, which the control
  * plane refuses: `tar -C project .` starts with the folder "./" itself, macOS
- * tar and `git archive` write pax headers, and GNU tar writes long names as
- * members. Those are read here and `plain` is false, so the caller packs the
- * files again (writeTar) instead of sending the archive as it came.
+ * tar and `git archive` write pax headers, and GNU tar writes long names and
+ * long link targets as members. Those are read here and `plain` is false, so
+ * the caller packs the files again (writeTar) instead of sending the archive as
+ * it came. A file stored with holes in it is refused by its own name: its member
+ * holds a map and the pieces, not the file.
  *
  * `leaveOut(path)` gives the reason a path does not belong in a bundle; the
  * member then carries it as `reason`, and may be a link (node_modules/.bin).
@@ -163,6 +165,7 @@ export function readTar(tar, leaveOut = () => undefined) {
   const files = [];
   let plain = true;
   let longName = null;
+  let holes = false;
   let offset = 0;
   while (offset + BLOCK <= tar.length) {
     const block = tar.subarray(offset, offset + BLOCK);
@@ -183,15 +186,24 @@ export function readTar(tar, leaveOut = () => undefined) {
         `The archive member ${JSON.stringify(path)} is truncated.`,
       );
     const next = start + Math.ceil(size / BLOCK) * BLOCK;
-    if (type === "x" || type === "g" || type === "L") {
+    if (["x", "g", "L", "K"].includes(type)) {
       const data = tar.subarray(start, start + size);
-      if (type === "x") longName = readPax(data).path ?? null;
+      if (type === "x") {
+        const records = readPax(data);
+        longName = records["GNU.sparse.name"] ?? records.path ?? null;
+        holes = Object.keys(records).some((key) =>
+          key.startsWith("GNU.sparse."),
+        );
+      }
+      // "K" is a long link target. It stands before or after the name ("L").
       if (type === "L") longName = readText(data, 0, data.length);
       plain = false;
       offset = next;
       continue;
     }
+    const withHoles = holes || type === "S";
     longName = null;
+    holes = false;
     if (type === "5" && /^\.\/*$/.test(path)) {
       plain = false;
       offset = next;
@@ -211,6 +223,10 @@ export function readTar(tar, leaveOut = () => undefined) {
       );
     }
     const reason = leaveOut(trimmed);
+    if (withHoles && !reason)
+      throw new TarError(
+        `${JSON.stringify(trimmed)} is stored in this archive as a file with holes (sparse), which can't be read here. Choose the project folder instead of an archive.`,
+      );
     if (type === "0" || type === "\0") {
       files.push({
         path: trimmed,

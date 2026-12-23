@@ -11,21 +11,19 @@ import Typography from "@mui/material/Typography";
 import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
 
 /**
- * `deploys` is true only for what the engine builds: a project with
- * omega.studio.json, omega.workflow.json or omega.agent.json, and a
- * langgraph.json whose graphs are JS or TS (EE pipeline/bundle.ts and
- * pipeline/langgraph-project.ts). It refuses every other project by name.
- * LangGraph counts only once its part is released (shell/rollout.js), as in the
- * page's own description.
+ * What the engine builds: a project with omega.studio.json, omega.workflow.json
+ * or omega.agent.json, and a langgraph.json whose graphs are JS or TS (EE
+ * pipeline/bundle.ts and pipeline/langgraph-project.ts). It refuses every other
+ * project, so the page offers no other. LangGraph shows only once its part is
+ * released (shell/rollout.js), as in the page's own description.
  */
-const FRAMEWORKS = [
+const PROJECTS = [
   {
     id: "omega",
     label: "Omega",
     runtime: "Node 22",
     badge: "OM",
     file: "omega.studio.json",
-    deploys: true,
   },
   {
     id: "langgraph-js",
@@ -33,19 +31,7 @@ const FRAMEWORKS = [
     runtime: "Node 22",
     badge: "LG",
     file: "langgraph.json",
-    deploys: true,
   },
-  { id: "langgraph-py", label: "LangGraph (Python)" },
-  { id: "crewai", label: "CrewAI" },
-  { id: "openai-agents", label: "OpenAI Agents SDK" },
-  { id: "claude-agent-sdk", label: "Anthropic Agent SDK" },
-  { id: "mastra", label: "Mastra" },
-  { id: "pydantic-ai", label: "PydanticAI" },
-  { id: "google-adk", label: "Google ADK" },
-  { id: "autogen-agentchat", label: "AutoGen" },
-  { id: "strands-agents", label: "Strands Agents" },
-  { id: "mcp-server", label: "MCP Server" },
-  { id: "custom-http", label: "Custom HTTP / Docker" },
 ];
 
 const TIER_ORDER = ["developer", "team", "business", "enterprise"];
@@ -71,6 +57,25 @@ export const TIER_ROWS = Object.freeze(
   }),
 );
 
+const parsed = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+const isStudioProject = (text) =>
+  /omega\.(?:studio|workflow|agent)\.json/.test(text) ||
+  parsed(text)?.entries?.[0]?.id !== undefined;
+
+const isDockerfile = (text) =>
+  /^(?:(?:#|ARG\s)[^\n]*\n\s*)*FROM\s+\S/i.test(text);
+
+/**
+ * What a pasted text says about the project, or null for no text. Only a
+ * project file settles it: a package that a project depends on does not.
+ */
 export function detectFromInput(text) {
   const trimmed = String(text || "").trim();
   if (!trimmed) return null;
@@ -79,48 +84,66 @@ export function detectFromInput(text) {
     const hasJsEntry = /\.(?:m?js|cjs|m?ts|cts)(?:["':\s,}\]]|$)/.test(lower);
     const hasPyEntry = /\.py(?:["':\s,}\]]|$)/.test(lower);
     if (hasJsEntry && !hasPyEntry) {
-      return { id: "langgraph-js", evidence: "langgraph.json JS/TS graph entry" };
+      return {
+        id: "langgraph-js",
+        evidence: "langgraph.json JS/TS graph entry",
+      };
     }
     if (hasPyEntry && !hasJsEntry) {
-      return { id: "langgraph-py", evidence: "langgraph.json Python graph entry" };
+      return {
+        id: "langgraph-py",
+        evidence: "langgraph.json Python graph entry",
+      };
     }
     return {
       id: null,
       needsMoreInfo: true,
       evidence:
         hasPyEntry && hasJsEntry
-          ? "Mixed Python and JS/TS graphs in langgraph.json: a project with Python graphs can't be deployed yet"
-          : "Need more info: paste the graph entries too (.py or .ts/.js)",
+          ? "Mixed Python and JS/TS graphs in langgraph.json: only JavaScript and TypeScript graphs are built."
+          : "Need more info: paste the graph entries too (.py or .ts/.js).",
     };
   }
-  if (lower.includes("crewai")) return { id: "crewai", evidence: "crewai package dependency" };
-  if (lower.includes("openai-agents")) return { id: "openai-agents", evidence: "openai-agents dependency" };
-  if (lower.includes("@mastra/core")) return { id: "mastra", evidence: "@mastra/core dependency" };
-  if (lower.includes("pydantic-ai")) return { id: "pydantic-ai", evidence: "pydantic-ai dependency" };
-  if (lower.includes("google-adk")) return { id: "google-adk", evidence: "google-adk dependency" };
-  if (lower.includes("autogen")) return { id: "autogen-agentchat", evidence: "autogen-agentchat dependency" };
-  if (lower.includes("@modelcontextprotocol/sdk") || lower.includes("fastmcp")) {
-    return { id: "mcp-server", evidence: "MCP server SDK detected" };
-  }
-  if (lower.includes("from ") && lower.includes("dockerfile")) {
-    return { id: "custom-http", evidence: "Dockerfile container build" };
-  }
-  if (lower.includes("omega.studio.json")) return { id: "omega", evidence: "omega.studio.json manifest" };
-  if (/^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s#?]+/i.test(trimmed)) {
+  if (isStudioProject(trimmed))
+    return { id: "omega", evidence: "omega.studio.json manifest" };
+  if (/^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s#?]+/i.test(trimmed))
     return {
       id: null,
       needsMoreInfo: true,
-      evidence:
-        "Need more info: paste the contents of langgraph.json, pyproject.toml, package.json or Dockerfile",
+      evidence: "Need more info: paste the contents of the project file.",
     };
-  }
-  return null;
+  return {
+    id: null,
+    evidence: isDockerfile(trimmed) ? "A Dockerfile is not used here." : null,
+  };
 }
 
-/**
- * What can be deployed: the projects the engine builds today, those it does not
- * build yet, and a box that says which of the two a pasted project file is.
- */
+/** The answer to a pasted text, as plain facts: { severity, text }. */
+function answerTo(detected, offered, langgraphReleased) {
+  const project = offered.find(({ id }) => id === detected.id);
+  if (project)
+    return {
+      severity: "success",
+      text: `${project.label}: you can deploy this. Found: ${detected.evidence}.`,
+    };
+  if (detected.id === "langgraph-py")
+    return {
+      severity: "warning",
+      text: langgraphReleased
+        ? "LangGraph (Python): this server builds JavaScript and TypeScript graphs only."
+        : "This server builds Omega projects only.",
+    };
+  if (detected.needsMoreInfo)
+    return { severity: "info", text: detected.evidence };
+  const files = langgraphReleased
+    ? "omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json"
+    : "omega.studio.json, omega.workflow.json or omega.agent.json";
+  const needed = `A project deploys when it has ${files} at its top level.`;
+  const first = detected.id === null ? detected.evidence : null;
+  return { severity: "info", text: first ? `${first} ${needed}` : needed };
+}
+
+/** What can be deployed, and a box that checks a pasted project file. */
 export default function AnyAgentFrameworkPanel({
   tracingEnabled: controlledTracing,
   onToggleTracing,
@@ -136,9 +159,10 @@ export default function AnyAgentFrameworkPanel({
       : internalTracing;
 
   const detected = useMemo(() => detectFromInput(detectInput), [detectInput]);
-  const framework = FRAMEWORKS.find((fw) => fw.id === detected?.id);
-  const deploys = (fw) =>
-    fw.deploys === true && (fw.id !== "langgraph-js" || langgraphReleased);
+  const offered = PROJECTS.filter(
+    ({ id }) => id !== "langgraph-js" || langgraphReleased,
+  );
+  const answer = detected && answerTo(detected, offered, langgraphReleased);
 
   const handleTracingChange = (checked) => {
     setInternalTracing(checked);
@@ -198,8 +222,10 @@ export default function AnyAgentFrameworkPanel({
 
         <TextField
           fullWidth
+          multiline
+          maxRows={6}
           size="small"
-          placeholder="Paste langgraph.json, package.json, pyproject.toml or a Dockerfile"
+          placeholder={`Paste ${offered.map(({ file }) => file).join(" or ")}`}
           value={detectInput}
           onChange={(e) => setDetectInput(e.target.value)}
           inputProps={{
@@ -208,20 +234,16 @@ export default function AnyAgentFrameworkPanel({
           }}
         />
 
-        {detected?.needsMoreInfo && (
-          <Alert severity="info" data-testid="any-agent-detect-needs-info">
-            {detected.evidence}
-          </Alert>
-        )}
-        {framework && (
+        {answer && (
           <Alert
-            severity={deploys(framework) ? "success" : "warning"}
-            data-testid="any-agent-detect-evidence"
+            severity={answer.severity}
+            data-testid={
+              answer.severity === "info"
+                ? "any-agent-detect-needs-info"
+                : "any-agent-detect-evidence"
+            }
           >
-            {deploys(framework)
-              ? `${framework.label}: you can deploy this.`
-              : `${framework.label} can't be deployed here yet.`}{" "}
-            Found: {detected.evidence}.
+            {answer.text}
           </Alert>
         )}
       </Box>
@@ -246,7 +268,7 @@ export default function AnyAgentFrameworkPanel({
             gap: 1,
           }}
         >
-          {FRAMEWORKS.filter(deploys).map((fw) => (
+          {offered.map((fw) => (
             <Box
               key={fw.id}
               data-testid={`framework-tile-${fw.id}`}
@@ -295,17 +317,6 @@ export default function AnyAgentFrameworkPanel({
             </Box>
           ))}
         </Box>
-        <Typography
-          typography="s2"
-          color="text.secondary"
-          data-testid="frameworks-not-yet"
-        >
-          Not yet:{" "}
-          {FRAMEWORKS.filter((fw) => !deploys(fw))
-            .map((fw) => fw.label)
-            .join(", ")}
-          .
-        </Typography>
       </Box>
 
       <Box sx={{ p: 2 }}>
@@ -363,10 +374,18 @@ export default function AnyAgentFrameworkPanel({
                 borderColor: "divider",
               }}
             >
-              <Typography typography="s3" fontWeight={600}>Tier</Typography>
-              <Typography typography="s3" fontWeight={600}>Max run</Typography>
-              <Typography typography="s3" fontWeight={600}>Concurrency</Typography>
-              <Typography typography="s3" fontWeight={600}>Replicas</Typography>
+              <Typography typography="s3" fontWeight={600}>
+                Tier
+              </Typography>
+              <Typography typography="s3" fontWeight={600}>
+                Max run
+              </Typography>
+              <Typography typography="s3" fontWeight={600}>
+                Concurrency
+              </Typography>
+              <Typography typography="s3" fontWeight={600}>
+                Replicas
+              </Typography>
             </Box>
             {TIER_ROWS.map((row, idx) => (
               <Box
@@ -377,12 +396,15 @@ export default function AnyAgentFrameworkPanel({
                   minWidth: 380,
                   px: 1.5,
                   py: 0.75,
-                  borderBottom: idx < TIER_ROWS.length - 1 ? "1px solid" : "none",
+                  borderBottom:
+                    idx < TIER_ROWS.length - 1 ? "1px solid" : "none",
                   borderColor: "divider",
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                <Typography typography="s3" fontWeight={600}>{row.tier}</Typography>
+                <Typography typography="s3" fontWeight={600}>
+                  {row.tier}
+                </Typography>
                 <Typography typography="s3">{row.runMax}</Typography>
                 <Typography typography="s3">{row.conc}</Typography>
                 <Typography typography="s3">{row.replicas}</Typography>

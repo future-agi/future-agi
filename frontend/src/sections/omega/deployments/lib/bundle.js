@@ -353,7 +353,7 @@ export async function readBundleArchive(file) {
   if (!file) throw new BundleError("Choose a .tar.gz bundle.");
   if (file.size > MAX_BUNDLE_BYTES) {
     throw new BundleError(
-      `The bundle is ${formatBytes(file.size)}; a deployment accepts at most ${formatBytes(MAX_BUNDLE_BYTES)}.`,
+      `The bundle is ${formatBytes(file.size)}; a deployment accepts at most ${formatBytes(MAX_BUNDLE_BYTES)}. Dependencies are not needed in it: pack it with tar --exclude=node_modules --exclude=.git, or choose the project folder.`,
     );
   }
   let archive = await readBytes(file);
@@ -372,7 +372,9 @@ export async function readBundleArchive(file) {
       excluded = members
         .filter((member) => member.reason)
         .map(({ path, reason }) => ({ path, reason }));
-      members = members.filter((member) => !member.reason);
+      members = members
+        .filter((member) => !member.reason)
+        .sort((a, b) => compareBundlePaths(a.path, b.path));
       tar = writeTar(members);
       archive = await gzip(tar);
     }

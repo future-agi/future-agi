@@ -443,6 +443,76 @@ describe("archives of other tools", () => {
     }
   });
 
+  it("reads the long link targets GNU tar writes for a linked node_modules", async () => {
+    const link = "node_modules/.pnpm/node_modules/a";
+    const target = `../${"deep/".repeat(30)}a\0`;
+    const long = `${"deep/".repeat(30)}file.ts`;
+    const bundle = await readBundleArchive(
+      await pack(
+        member("././@LongLink", "K", target),
+        member(link, "2"),
+        // Both long: the target comes before the name, and does not replace it.
+        member("././@LongLink", "K", target),
+        member("././@LongLink", "L", `node_modules/${long}\0`),
+        member("node_modules/cut-off", "2"),
+        member("././@LongLink", "L", `${long}\0`),
+        member("././@LongLink", "K", target),
+        member("cut-off", "0", "x"),
+        ...project(),
+      ),
+    );
+    expect(bundle.files.map((file) => file.path)).toEqual([
+      long,
+      "omega.studio.json",
+      "run.sh",
+    ]);
+  });
+
+  it("refuses a file stored with holes by its own name, unless it is left out", async () => {
+    const sparse = (name) => [
+      member(
+        "PaxHeader/index.bin",
+        "x",
+        pax("GNU.sparse.major", "1") +
+          pax("GNU.sparse.name", name) +
+          pax("GNU.sparse.realsize", "41943045"),
+      ),
+      member("./data/GNUSparseFile.0/index.bin", "0", "a map and the pieces"),
+    ];
+    await expect(
+      readBundleArchive(
+        await pack(...project("./"), ...sparse("./data/index.bin")),
+      ),
+    ).rejects.toThrow(
+      new BundleError(
+        '"data/index.bin" is stored in this archive as a file with holes (sparse), which can\'t be read here. Choose the project folder instead of an archive.',
+      ),
+    );
+
+    const bundle = await readBundleArchive(
+      await pack(
+        ...sparse("./node_modules/a/index.bin"),
+        ...project("./"),
+        member("./src.ts", "0", "x"),
+      ),
+    );
+    expect(bundle.files.map((file) => file.path)).toEqual([
+      "omega.studio.json",
+      "run.sh",
+      "src.ts",
+    ]);
+    expect(bundle.excluded).toEqual([
+      { path: "node_modules/a/index.bin", reason: "dependencies" },
+    ]);
+  });
+
+  it("packs the files in the order of a picked folder, whatever the archive had", async () => {
+    const bundle = await readBundleArchive(
+      await pack(member("./", "5"), ...project("./").reverse()),
+    );
+    expect(await gunzip(bundle.archive)).toEqual(await clean());
+  });
+
   it("still refuses a path that leaves the project, also from a long-name header", async () => {
     await expect(
       readBundleArchive(await pack(...project(), member("../x", "0", "x"))),

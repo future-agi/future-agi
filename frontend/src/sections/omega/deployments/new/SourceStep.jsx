@@ -146,7 +146,7 @@ function Picker({ kind, onPicked, busy }) {
       <Typography typography="s2" color="text.secondary">
         {folder
           ? "The folder that holds omega.studio.json (or the omega.agent.json that omega init writes). It is bundled here, in your browser."
-          : "A .tar.gz with omega.studio.json, omega.workflow.json or omega.agent.json at its top level, holding only files and folders, made with tar -czf project.tar.gz -C project ."}
+          : "A .tar.gz with omega.studio.json, omega.workflow.json or omega.agent.json at its top level, holding only files and folders, made with tar --exclude=node_modules --exclude=.git -czf project.tar.gz -C project ."}
       </Typography>
     </Box>
   );
