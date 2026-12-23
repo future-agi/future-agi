@@ -936,7 +936,8 @@ def _whole_sort(rows, project, unit: str, scope: list, end, rate: float) -> int 
         counted = rows.count_population(str(project.id), unit, [*scope, window])
     except rows.PopulationUnavailable:
         return None
-    return min(round(counted.count * rate), BACKFILL_MAX_UNITS)
+    units: int = min(round(counted.count * rate), BACKFILL_MAX_UNITS)
+    return units
 
 
 def _lens_page(

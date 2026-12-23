@@ -155,7 +155,7 @@ def _runs(totals: dict, counts: dict) -> dict[str, list[tuple]]:
     the share it held in the day before; a key under MIN_SHARE of that day
     never stops. The last run has stopped when the hours after it say so."""
     hours = sorted(totals)
-    upto = [0, *accumulate(totals[hour] for hour in hours)]
+    upto: list[int] = [0, *accumulate(totals[hour] for hour in hours)]
 
     def between(after, until) -> int:
         """The rows of the hours after ``after`` and before ``until``."""
