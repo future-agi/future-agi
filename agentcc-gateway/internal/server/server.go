@@ -949,8 +949,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// through this server's own chain under an in-process delegated person:
 	// its own request id, the batch trace, org config, providers, guardrails,
 	// budgets, credits and request log. No key is minted or forwarded. A
-	// cluster node with Redis keeps its batches there.
-	s.batchProcessor = s.newBatchProcessor(redisClient)
+	// cluster node with Redis keeps its batches there, on the state stores'
+	// own circuit breaker so large batch traffic cannot trip the main breaker.
+	s.batchProcessor = s.newBatchProcessor(stateRedis)
 	s.registerInternalInspection("internal.batch", "batch executor has no authenticated inspection context")
 	adminRouter.Handle("POST", "/-/delegated/v1/chat/completions", s.delegatedChatHandler)
 	adminRouter.Handle("POST", "/-/batches", s.submitBatchHandler)
