@@ -15,6 +15,7 @@ func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, mode
 	var envelope struct {
 		Error *struct {
 			Message string          `json:"message"`
+			Type    json.RawMessage `json:"type"`
 			Code    json.RawMessage `json:"code"`
 		} `json:"error"`
 		Usage    *models.Usage `json:"usage"`
@@ -30,12 +31,15 @@ func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, mode
 	if json.Unmarshal(envelope.Error.Code, &code) == nil && code >= 400 && code <= 599 {
 		status = code
 	}
-	message := common.RedactProviderText(envelope.Error.Message, secrets...)
+	message := withoutFailedGeneration(common.RedactProviderText(envelope.Error.Message, secrets...))
 	if message == "" {
 		message = "upstream stream failed"
 	}
 	chunk := models.StreamChunk{ID: envelope.ID, Model: envelope.Model, Usage: envelope.Usage, UpstreamProvider: envelope.Provider}
-	err := models.ErrUpstreamProvider(status, message)
+	err := common.StreamBadRequest(message, envelope.Error.Type, envelope.Error.Code, secrets...)
+	if err == nil {
+		err = models.ErrUpstreamProvider(status, message)
+	}
 	err.ProviderRejected = true
 	err.BillingEvidence = &models.ProviderBillingEvidence{Generation: models.GenerationFromResponse(&chunk), Usage: envelope.Usage}
 	return err, chunk

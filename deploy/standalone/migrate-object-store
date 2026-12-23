@@ -216,6 +216,59 @@ check_idle() {
   exit "$code"
 }
 
+# The running app container's ID (empty if stopped or absent).
+running_app_container() {
+  compose ps --status running -q app 2>/dev/null | head -n 1 || true
+}
+
+# Quote an argument for copy-pasting into POSIX shells when needed.
+shell_quote() {
+  local value=$1
+  if [[ "$value" =~ ^[A-Za-z0-9_./:@+-]+$ ]]; then
+    printf '%s' "$value"
+  else
+    printf "'%s'" "${value//\'/\'\\\'\'}"
+  fi
+}
+
+# The exact command with --latest-only, preserving this invocation's flags.
+latest_only_command() {
+  local cmd
+  cmd="$(shell_quote "$0") --to-image $(shell_quote "$to_image")"
+  [ -z "$from_image" ] || cmd="$cmd --from-image $(shell_quote "$from_image")"
+  if [ -n "${DEFAULT_PROJECT_DIR:-}" ] && [ "$project_dir" != "$DEFAULT_PROJECT_DIR" ]; then
+    cmd="$cmd --project-dir $(shell_quote "$project_dir")"
+  fi
+  printf '%s --latest-only\n' "$cmd"
+}
+
+# Read-only pre-check against a running app container's bundled MinIO on
+# 127.0.0.1:9005 BEFORE stopping the app. Checks bucket versioning (refusing
+# only when older versions or delete markers actually exist), encryption,
+# POSIX path conflicts, and translatable bucket policies while the app stays up.
+# If :9005 is not answering (e.g. the container already runs the new release
+# with object storage off), returns 0 so the post-stop scan checks the volume.
+precheck_running_app() {
+  local app_cid=$1 retry_cmd=$2 rc=0
+  if ! docker run --rm --network "container:$app_cid" --label "$LABEL=probe" \
+    --entrypoint python "$to_image" -I -c \
+    'import sys, urllib.request; opener = urllib.request.build_opener(urllib.request.ProxyHandler({})); r = opener.open("http://127.0.0.1:9005/minio/health/live", timeout=5); sys.exit(0 if r.status == 200 else 1)' \
+    >/dev/null 2>&1; then
+    say "the running app container's object store on :9005 is not answering; continuing with the offline check"
+    return 0
+  fi
+  say "checking buckets and object versions on the running store before stopping the app"
+  docker run --rm --name "$SCAN" --label "$LABEL=scan" --label "$LABEL.volume=$VOLUME" \
+    --network "container:$app_cid" --env-file "$WORK/store.env" \
+    --entrypoint python "$to_image" -I "$COPIER" scan --check-only --src 127.0.0.1:9005 \
+    --health-timeout 5 --retry-command "$retry_cmd" ${latest_only:+--latest-only} || rc=$?
+  if [ "$rc" -eq 3 ]; then
+    refuse "nothing was changed and the app container is still running."
+  elif [ "$rc" -ne 0 ]; then
+    fail "checking the running object store did not finish; nothing was changed and the app container is still running."
+  fi
+}
+
 stop_app() {
   say "stopping the app container (docker compose stop app); it stays stopped until the migration is done"
   compose stop app >/dev/null
@@ -364,7 +417,7 @@ migrate() {
   # Read-only first, so nothing to do and a refusal write nothing; then again
   # under the lock, which another run may have held meanwhile.
   read_preflight
-  if [ "$status" != nothing ] && [ "$status" != done ]; then
+  if [ "$status" != nothing ] && [ "$status" != "done" ]; then
     take_lock "$to_image"
     read_preflight
   fi
@@ -380,6 +433,7 @@ migrate() {
     swap)
       say "a swap stopped part way: finishing it"
       stop_app
+      swap_reached=1
       tool "$to_image" rw swap --data /data --run "$RUN_ID" || exit $?
       finish
       return 0
@@ -388,8 +442,17 @@ migrate() {
     *) fail "unexpected preflight answer: ${status:-none}" ;;
   esac
   say "objects: $used bytes on disk; free on the volume: $free bytes; the copy needs $needed"
+  local retry_cmd app_cid
+  retry_cmd=$(latest_only_command)
+  app_cid=$(running_app_container)
+  if [ -n "$app_cid" ]; then
+    precheck_running_app "$app_cid" "$retry_cmd"
+  fi
   pick_source
   stop_app
+  if [ -n "$app_cid" ]; then
+    app_stopped_by_us=1
+  fi
 
   docker network create --internal --label "$LABEL=network" "$NET" >/dev/null
   network_made=1
@@ -409,9 +472,9 @@ migrate() {
   docker run --rm --name "$SCAN" --label "$LABEL=scan" --label "$LABEL.volume=$VOLUME" \
     --network "$NET" --env-file "$WORK/store.env" -v "$VOLUME:/data" \
     --entrypoint python "$to_image" -I "$COPIER" scan --data /data --src minio:9000 \
-    --run "$RUN_ID" ${latest_only:+--latest-only} || rc=$?
+    --run "$RUN_ID" --retry-command "$retry_cmd" ${latest_only:+--latest-only} || rc=$?
   if [ "$rc" -eq 3 ]; then
-    refuse "nothing was copied and /data/objects holds the same objects; nothing else under /data was changed. The app container is stopped: docker compose start app starts it again."
+    refuse "nothing was copied and /data/objects holds the same objects; nothing else under /data was changed."
   elif [ "$rc" -ne 0 ]; then
     show_logs "$SOURCE"
     stopped_note
@@ -439,6 +502,7 @@ migrate() {
   docker stop -t 30 "$SOURCE" "$TARGET" >/dev/null
   docker rm -f "$SOURCE" "$TARGET" >/dev/null
   check_idle "before the swap" 3 "The copy is not swapped in and /data/objects is unchanged. Stop them and run this command again: it checks every object of the old store again before the swap."
+  swap_reached=1
   tool "$to_image" rw swap --data /data --run "$RUN_ID" || exit $?
   finish
 }
@@ -493,7 +557,8 @@ to_image=""
 from_image=""
 tool_image=""
 latest_only=""
-project_dir=$(cd -P -- "$SCRIPT_DIR/../.." && pwd)
+DEFAULT_PROJECT_DIR=$(cd -P -- "$SCRIPT_DIR/../.." && pwd)
+project_dir="$DEFAULT_PROJECT_DIR"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --to-image | --from-image | --image | --project-dir)
@@ -536,12 +601,21 @@ NET="$RUN"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/migrate-object-store.XXXXXX")
 chmod 700 "$WORK"
 network_made=""
+app_stopped_by_us=""
+swap_reached=""
 cleanup() {
   docker rm -f "$SOURCE" "$TARGET" "$SCAN" "$COPY" >/dev/null 2>&1 || true
   if [ -n "$network_made" ]; then
     docker network rm "$NET" >/dev/null 2>&1 || true
   fi
   release_lock || true
+  if [ -n "$app_stopped_by_us" ] && [ -z "$swap_reached" ]; then
+    if compose start app >/dev/null 2>&1; then
+      say "restarted the app container because the migration stopped before the swap; /data/objects is unchanged."
+    else
+      say "could not restart the app container automatically; run 'docker compose start app' to resume the previous release."
+    fi
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT

@@ -12461,6 +12461,8 @@ class TestHostedChatTargetKeyResolution:
             description="d",
             organization=organization,
             workspace=workspace,
+            # The endpoint the target is built for; the key is only sent there.
+            websocket_url=_CHAT_TARGET_URL,
         )
         return ProviderCredentials.objects.create(
             agent_definition=agent,

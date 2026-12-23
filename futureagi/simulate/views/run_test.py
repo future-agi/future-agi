@@ -189,6 +189,7 @@ from simulate.services.agent_definition import resolve_api_key_for_version
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
+    public_provider_call_data,
 )
 from simulate.services.call_rerun import (
     EVAL_ONLY_CLAIM_KEY,
@@ -701,6 +702,14 @@ def _bounded_run_test_list_read(view_method):
             )
 
     return wrapped
+
+
+def _skipped_dataset_row_count(execution_metadata) -> int:
+    """How many saved dataset rows a run skipped when it started, else 0."""
+    count = (execution_metadata or {}).get("skipped_dataset_row_count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return 0
+    return count
 
 
 def _empty_call_log_summary(reason: str) -> dict:
@@ -1518,6 +1527,9 @@ class RunTestExecutionView(APIView):
                         "status": result["status"],
                         "total_scenarios": result["total_scenarios"],
                         "total_calls": result.get("total_calls", 0),
+                        "skipped_dataset_row_count": result.get(
+                            "skipped_dataset_row_count", 0
+                        ),
                         "scenario_ids": [
                             str(scenario_id) for scenario_id in final_scenario_ids
                         ],
@@ -1564,6 +1576,28 @@ class RunTestExecutionView(APIView):
 
         test_execution = None
         try:
+            from simulate.services.test_executor import (
+                SAVED_ROWS_NONE_LEFT,
+                TestExecutor,
+            )
+
+            selected_row_ids, skipped_row_count = TestExecutor(
+                initialize_voice_service=False
+            )._saved_row_selection(run_test)
+            if skipped_row_count:
+                logger.warning(
+                    "saved_dataset_rows_skipped",
+                    run_test_id=str(run_test.id),
+                    skipped_row_count=skipped_row_count,
+                    remaining_row_count=len(selected_row_ids),
+                )
+                if not selected_row_ids:
+                    return {
+                        "success": False,
+                        "error": SAVED_ROWS_NONE_LEFT,
+                        "run_test_id": str(run_test.id),
+                    }
+
             # Get simulator agent if provided
             simulator_agent = None
             if simulator_id:
@@ -1583,6 +1617,8 @@ class RunTestExecutionView(APIView):
                 {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
                 NATIVE_TEMPORAL_RESULT_SINK,
             )
+            if selected_row_ids:
+                exec_metadata["skipped_dataset_row_count"] = skipped_row_count
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
@@ -1628,6 +1664,7 @@ class RunTestExecutionView(APIView):
                 "status": "started",
                 "total_scenarios": len(scenario_ids),
                 "total_calls": 0,  # Will be set by workflow after setup
+                "skipped_dataset_row_count": skipped_row_count,
             }
 
         except Exception as e:
@@ -2896,6 +2933,9 @@ class RunTestKPIsView(APIView):
                     else None
                 ),
                 "total_duration": total_duration,
+                "skipped_dataset_row_count": _skipped_dataset_row_count(
+                    test_executor.execution_metadata
+                ),
             }
 
             # Add evaluation averages to response
@@ -3492,6 +3532,14 @@ class TestExecutionDetailView(APIView):
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
+            # A soft-deleted template still backs this run's column, and an
+            # Admin/Owner on a non-default workspace still reads the
+            # organization's legacy no-workspace templates; other workspaces'
+            # and organizations' templates stay hidden.
+            has_global_access = bool(
+                hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(user_organization)
+            )
             visible_template_ids = visible_eval_template_ids(
                 [
                     config.eval_template_id
@@ -3500,9 +3548,9 @@ class TestExecutionDetailView(APIView):
                 ],
                 user_organization.id,
                 getattr(request, "workspace", None),
-                has_global_workspace_access=bool(
-                    getattr(request, "has_global_workspace_access", False)
-                ),
+                has_global_workspace_access=has_global_access,
+                include_deleted=True,
+                include_legacy_org_level=True,
             )
             # The live-only view. The list builds a fresh column order; the map
             # is only what grouping is handed, an argument it accepts and never
@@ -4506,7 +4554,7 @@ class CallExecutionDetailView(APIView):
             # collapsed raw_log tree. `include_call_logs=False` skips the
             # blocking GET against `artifact.logUrl`; CallExecutionLogsView
             # handles that asynchronously via the ingest task.
-            pcd = call_execution.provider_call_data or {}
+            pcd = public_provider_call_data(call_execution.provider_call_data or {})
             vapi_data = pcd.get("vapi") if isinstance(pcd.get("vapi"), dict) else None
             if vapi_data:
                 from tracer.utils.vapi import _extract_eval_attributes

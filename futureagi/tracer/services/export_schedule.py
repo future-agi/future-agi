@@ -208,7 +208,7 @@ def dispatch_due_exports(*, now=None):
     """
     now = now or timezone.now()
     queued = []
-    due = ExportSchedule.objects.filter(enabled=True).filter(
+    due = ExportSchedule.objects.filter(enabled=True, project__deleted=False).filter(
         Q(interval="hourly", last_run_at__lte=now - INTERVALS["hourly"])
         | Q(
             interval="hourly",
@@ -226,7 +226,7 @@ def dispatch_due_exports(*, now=None):
         with transaction.atomic():
             schedule = (
                 ExportSchedule.objects.select_for_update()
-                .filter(pk=schedule_id, enabled=True)
+                .filter(pk=schedule_id, enabled=True, project__deleted=False)
                 .first()
             )
             if schedule is None:

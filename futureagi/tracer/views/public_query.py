@@ -285,6 +285,32 @@ class _PublicQueryView(APIView):
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST, str(exc), code=exc.code
             )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        if isinstance(exc, TrajectoryHydrationUnavailable):
+            logger.warning(
+                "public_query_trajectory_unavailable",
+                resource=self.resource,
+                error_code=exc.code,
+                retryable=exc.retryable,
+            )
+            if not exc.retryable:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "This trace content read is not supported in this scope. "
+                    "Retrying will not help.",
+                    code="trace_content_unsupported",
+                )
+            response = self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Observe data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+            if exc.retry_after_s is not None:
+                response["Retry-After"] = str(exc.retry_after_s)
+            return response
         if is_clickhouse_api_read_unavailable_error(exc):
             logger.warning(
                 "public_query_read_unavailable",

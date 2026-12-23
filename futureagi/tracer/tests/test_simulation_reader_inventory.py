@@ -1330,8 +1330,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.cluster_rca_spans": {
         "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
-        "_RCA_LOGICAL_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
+        "_RCA_SCOPED_ROWS": _ROOT_CAUSE_AGENT_READ,
         "_latest_spans": _ROOT_CAUSE_AGENT_READ,
+        "_rca_text_search": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
         "aggregate_trace_field": _ROOT_CAUSE_AGENT_READ,
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,
@@ -1764,6 +1765,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "TraceListQueryBuilder._build_global_typed_map_witness_probe": _CANDIDATE_PROBE,
         "TraceListQueryBuilder._latest_physical_root_fragment": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build": _LEGACY_PAGE_STATEMENT,
+        "TraceListQueryBuilder.build_aggregate_query": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_annotation_query": _ANNOTATION_CELLS,
         "TraceListQueryBuilder.build_content_query": _STATEMENT_BY_IDS,
         "TraceListQueryBuilder.build_count_query": _LEGACY_PAGE_STATEMENT,
@@ -2549,6 +2551,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.prev_next_span_by_start_time": _DEAD_SPAN_READER,
         "CHSpanReader.prev_next_trace_by_start_time": _DEAD_SPAN_READER,
         "CHSpanReader.recent_root_trace_ids_by_project": _PROJECT_WIDE_READ,
+        "CHSpanReader.recent_tool_spans": filed(
+            BY_ID_ALONE,
+            why="latest tool spans of the trace id it is given; the project only narrows the read",
+        ),
         "CHSpanReader.root_ids_by_project": _PROJECT_WIDE_READ,
         "CHSpanReader.root_ids_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.root_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
@@ -3924,6 +3930,10 @@ BY_ID_WITHOUT_AN_ID = {
         "wraps the root-cause agent's reads, which name the trace ids or the "
         "session they were given in the where clause the caller passes"
     ),
+    "tracer.services.clickhouse.cluster_rca_spans:_rca_text_search": (
+        "builds the root-cause agent's text search SQL and readers, whose "
+        "callers bind the trace ids they were given via %(tids)s"
+    ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "
         "identity_query returned for the trace ids it was given"
@@ -5091,6 +5101,9 @@ ROW_TYPES = {
     # reorder view that will (#3285) takes the project from the caller's scoped
     # project queryset, like SavedView.
     "tracer.SavedViewTabOrder.project": USER_MADE,
+    # Span notes are created only by user annotation/queue/score views on spans
+    # resolved through the caller's scoped project queryset.
+    "tracer.SpanNotes.project": USER_MADE,
     # Topics settings are made only by the enable and settings views, which take
     # the project from project_queryset_for_request; edits only by the edit,
     # review and track views, from that same queryset. The seed command writes
