@@ -52,7 +52,7 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
 from simulate.tests.test_call_recording_read_paths import _own, _voice_run
 from simulate.utils import recording_visibility
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
 from tracer.services.simulation_recordings import span_call_links
 from tracer.services.simulation_visibility import (
@@ -100,6 +100,25 @@ def _docs_row():
         "metadata": {"help": DOCS_URL, "note": "kept"},
         "input": {"transcript": "hello", "page": DOCS_URL},
         "output": f"done, see {DOCS_URL}",
+    }
+
+
+def _plain_row():
+    """A trace row holding no URL or attachment reference."""
+    return {
+        "metadata": {"note": "kept", "recording_enabled": True},
+        "input": {"transcript": "hello"},
+        "output": json.dumps({"summary": "done"}),
+    }
+
+
+def _looked_up_trace_ids(store):
+    """Every trace id sent in any ClickHouse statement to ``store``."""
+    return {
+        trace_id
+        for sent in store.calls
+        for _project_id, trace_id in sent["params"]["ev_pairs"]
+        if trace_id
     }
 
 
@@ -532,6 +551,162 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
     assert store.statements() == ["probe", "evidence"]
 
 
+def test_the_trace_row_list_skips_the_read_for_rows_without_urls(
+    auth_client, observe_project, organization, workspace, store
+):
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    _add_trace(
+        observe_project,
+        store,
+        "linked-plain",
+        [linked_attributes(withheld.id)],
+        row=_plain_row(),
+    )
+    _add_trace(
+        observe_project,
+        store,
+        "other-plain",
+        [linked_attributes(None)],
+        row=_plain_row(),
+    )
+    _add_trace(observe_project, store, "no-span-plain", [], row=_plain_row())
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    for name in ("linked-plain", "other-plain", "no-span-plain"):
+        assert_served_as_stored(rows[name], _plain_row())
+    assert store.calls == []
+    assert store.statements() == []
+
+
+def test_the_trace_row_list_reads_only_rows_with_urls_on_a_mixed_page(
+    auth_client, observe_project, organization, workspace, store
+):
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    kept = _call_with_own_urls(organization, workspace, "full")
+    plain_id = _add_trace(
+        observe_project,
+        store,
+        "plain",
+        [linked_attributes(withheld.id)],
+        row=_plain_row(),
+    )
+    withheld_id = _add_trace(
+        observe_project,
+        store,
+        "withheld",
+        [linked_attributes(withheld.id)],
+        row=_trace_row(),
+    )
+    kept_id = _add_trace(
+        observe_project,
+        store,
+        "kept",
+        [linked_attributes(kept.id)],
+        row=_trace_row(),
+    )
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_served_as_stored(rows["plain"], _plain_row())
+    assert_no_recording(rows["withheld"])
+    _assert_no_url(rows["withheld"])
+    assert_served_as_stored(rows["kept"])
+    assert store.statements() == ["probe", "evidence"]
+    looked_up = _looked_up_trace_ids(store)
+    assert looked_up == {withheld_id, kept_id}
+    assert plain_id not in looked_up
+
+
+def test_the_trace_row_list_is_unavailable_on_a_mixed_page_when_read_fails(
+    auth_client, observe_project, organization, workspace, store
+):
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    _add_trace(
+        observe_project,
+        store,
+        "plain",
+        [linked_attributes(withheld.id)],
+        row=_plain_row(),
+    )
+    _add_trace(
+        observe_project,
+        store,
+        "with-url",
+        [linked_attributes(withheld.id)],
+        row=_trace_row(),
+    )
+    store.error = ReadDeadlineExceeded("read deadline")
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_unavailable(response)
+
+
+def test_withhold_trace_headers_handles_deep_nesting_and_non_url_strict_changes():
+    project_id = str(uuid.uuid4())
+    calls: list[dict[str, Any]] = []
+
+    def execute(sql, params, settings, timeout_ms):
+        calls.append({"sql": sql, "params": params})
+        return []
+
+    def nested(leaf, depth=2_000):
+        value = leaf
+        for _ in range(depth):
+            value = {"nested": value}
+        return value
+
+    def leaf_of(value, depth=2_000):
+        current = value
+        for _ in range(depth):
+            current = current["nested"]
+        return current
+
+    deep_plain = {
+        "id": str(uuid.uuid4()),
+        "project": project_id,
+        "metadata": nested("kept"),
+    }
+    simulation_recordings.withhold_trace_headers(
+        None, [deep_plain], execute, deadline=ReadDeadline.start(60_000)
+    )
+    assert calls == []
+    assert leaf_of(deep_plain["metadata"]) == "kept"
+
+    deep_url = {
+        "id": str(uuid.uuid4()),
+        "project": project_id,
+        "metadata": nested(DOCS_URL),
+    }
+    recording_flag = {
+        "id": str(uuid.uuid4()),
+        "project": project_id,
+        "recording_available": True,
+    }
+    escaped_url = {
+        "id": str(uuid.uuid4()),
+        "project": project_id,
+        "metadata": {"raw": "https:\\/\\/recordings.example.test\\/escaped.wav"},
+    }
+    simulation_recordings.withhold_trace_headers(
+        None,
+        [deep_url, recording_flag, escaped_url],
+        execute,
+        deadline=ReadDeadline.start(60_000),
+    )
+    queried = {
+        trace_id
+        for sent in calls
+        for _project_id, trace_id in sent["params"]["ev_pairs"]
+        if trace_id
+    }
+    assert queried == {deep_url["id"], recording_flag["id"], escaped_url["id"]}
+    assert leaf_of(deep_url["metadata"]) == ""
+    assert recording_flag["recording_available"] is False
+    assert "recordings.example.test" not in json.dumps(escaped_url)
+
+
 # --- Trace comparison ------------------------------------------------------------
 
 
@@ -594,6 +769,80 @@ def test_the_trace_comparison_is_unavailable_where_its_trace_read_fails(
     response = _compare(auth_client, [first, second])
 
     assert_unavailable(response)
+
+
+def test_the_trace_comparison_skips_the_read_for_rows_without_urls(
+    auth_client, project, project_version, organization, workspace, store
+):
+    from tracer.models.project_version import ProjectVersion
+
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    second = ProjectVersion.objects.create(
+        project=project, name="Second Run", version="v2", metadata={}
+    )
+    for version in (project_version, second):
+        _add_trace(
+            project,
+            store,
+            f"plain-{version.version}",
+            [linked_attributes(withheld.id)],
+            row=_plain_row(),
+            project_version=version,
+        )
+
+    response = _compare(auth_client, [project_version, second])
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    comparison = response.json()["result"]["trace_comparison"]
+    assert_served_as_stored(comparison[str(project_version.id)], _plain_row())
+    assert_served_as_stored(comparison[str(second.id)], _plain_row())
+    assert store.calls == []
+    assert store.statements() == []
+
+
+def test_the_trace_comparison_reads_only_rows_with_urls_on_a_mixed_comparison(
+    auth_client, project, project_version, organization, workspace, store
+):
+    from tracer.models.project_version import ProjectVersion
+
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    second = ProjectVersion.objects.create(
+        project=project, name="Second Run", version="v2", metadata={}
+    )
+    plain_row = _plain_row()
+    url_row = {**_trace_row(), "input": plain_row["input"]}
+    plain_id = _add_trace(
+        project,
+        store,
+        "plain-v1",
+        [linked_attributes(withheld.id)],
+        row=plain_row,
+        project_version=project_version,
+    )
+    url_id = _add_trace(
+        project,
+        store,
+        "url-v2",
+        [linked_attributes(withheld.id)],
+        row=url_row,
+        project_version=second,
+    )
+
+    response = _compare(auth_client, [project_version, second])
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    comparison = response.json()["result"]["trace_comparison"]
+    assert_served_as_stored(comparison[str(project_version.id)], plain_row)
+    assert_no_recording(comparison[str(second.id)])
+    _assert_no_url(comparison[str(second.id)])
+    assert store.statements() == ["probe", "evidence"]
+    looked_up = _looked_up_trace_ids(store)
+    assert looked_up == {url_id}
+    assert plain_id not in looked_up
+
+    store.error = ReadDeadlineExceeded("read deadline")
+    failed = _compare(auth_client, [project_version, second])
+    assert_unavailable(failed)
 
 
 # --- Trace detail ----------------------------------------------------------------

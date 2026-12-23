@@ -2924,6 +2924,40 @@ def withhold_trace_spans(
     return trace_urls
 
 
+def _payloads_equal(left: Any, right: Any) -> bool:
+    """Iterative structural equality with strict bool-vs-int comparison.
+
+    Avoids recursion on deeply nested payloads while matching ``dict``/``list``
+    subclasses (such as DRF ``ReturnDict``/``ReturnList``) against plain ones.
+    """
+    stack: list[tuple[Any, Any]] = [(left, right)]
+    while stack:
+        first, second = stack.pop()
+        if first is second:
+            continue
+        if isinstance(first, dict) and isinstance(second, dict):
+            if len(first) != len(second):
+                return False
+            for key, value in first.items():
+                if key not in second:
+                    return False
+                stack.append((value, second[key]))
+        elif isinstance(first, list) and isinstance(second, list):
+            if len(first) != len(second):
+                return False
+            stack.extend(zip(first, second, strict=True))
+        elif isinstance(first, bool) or isinstance(second, bool):
+            return False
+        elif first != second:
+            return False
+    return True
+
+
+def _strict_mode_changes_row(row: dict) -> bool:
+    """Whether ``strict_mode_payload`` changes ``row`` at all."""
+    return not _payloads_equal(row, strict_mode_payload(dict(row)))
+
+
 def withhold_trace_headers(
     organization,
     headers: Iterable[Any],
@@ -2936,21 +2970,28 @@ def withhold_trace_headers(
     withheld, as the trace detail serves its header.
 
     ``headers`` are serialized trace rows (``id``, ``project``, ``metadata``,
-    ``input``, ``output``). A row's trace is decided by every physical row of
-    it, read once for the page with ``execute`` under ``deadline``
-    (``read_trace_evidence``), and by a link or a mark its own metadata holds
-    (``TracePageRecordingGate``). The trace is read only where the
-    organization has any simulation run, or is unknown, or a row's metadata
-    names a call or a simulation mark (``spans_may_link_a_call``), or a span
-    of one of the page's traces has a resource mark path
-    (``read_resource_marked_traces``, one bounded probe asked only where the
-    others do not start the read); elsewhere each row is gated by its own
-    links. Where it is read, a row whose trace has no row in the trace store
-    is served in strict mode. A withheld row is served with no URL at all
-    (``strict_mode_payload``). A read or a probe that fails raises
-    ``TraceEvidenceUnavailable``. Changes the rows in place.
+    ``input``, ``output``). A row that strict mode (``strict_mode_payload``)
+    leaves unchanged is skipped before any read or lookup: the gate cannot
+    change it, whatever its trace holds. Each remaining row's trace is decided
+    by every physical row of it, read once for the page with ``execute`` under
+    ``deadline`` (``read_trace_evidence``), and by a link or a mark its own
+    metadata holds (``TracePageRecordingGate``). The trace is read only where
+    the organization has any simulation run, or is unknown, or a remaining
+    row's metadata names a call or a simulation mark
+    (``spans_may_link_a_call``), or a span of one of the remaining rows'
+    traces has a resource mark path (``read_resource_marked_traces``, one
+    bounded probe asked only where the others do not start the read);
+    elsewhere each row is gated by its own links. Where it is read, a row
+    whose trace has no row in the trace store is served in strict mode. A
+    withheld row is served with no URL at all (``strict_mode_payload``). A
+    read or a probe that fails raises ``TraceEvidenceUnavailable``. Changes
+    the rows in place.
     """
-    rows = [row for row in headers or () if isinstance(row, dict)]
+    rows = [
+        row
+        for row in headers or ()
+        if isinstance(row, dict) and _strict_mode_changes_row(row)
+    ]
     if not rows:
         return
     keys = [
