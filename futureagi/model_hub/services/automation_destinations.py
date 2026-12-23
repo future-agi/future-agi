@@ -132,9 +132,13 @@ def source_project_q(project) -> Q:
         Q(queue__is_default=True) | Q(queue__project_id__isnull=True)
     )
     from_queue = bound_queue | (open_queue & (via_scope | via_queue))
-    return (Q(destination="queue") & from_queue) | (
-        ~Q(destination="queue")
-        & (Q(project_id=pid) | (Q(project__isnull=True) & from_queue))
+    return cast(
+        Q,
+        (Q(destination="queue") & from_queue)
+        | (
+            ~Q(destination="queue")
+            & (Q(project_id=pid) | (Q(project__isnull=True) & from_queue))
+        ),
     )
 
 
