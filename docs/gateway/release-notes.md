@@ -447,6 +447,8 @@ Proof: `futureagi/agentcc/tests/test_read_time_limit.py`.
   line, which a JSON reader refuses. The fields of a row are the same. The rows
   are still streamed. If the export stops before the end, the array stays open,
   so a JSON reader refuses the file.
+- The export of MCP tool calls keeps one object on each line, and its file name
+  now says so: `mcp-tool-calls.ndjson`, before `mcp-tool-calls.json`.
 - A tool call's error message longer than 512 characters now ends with "…". It
   still fits in 512 characters. Before, the cut had no sign. Calls that are
   already stored keep their text.
