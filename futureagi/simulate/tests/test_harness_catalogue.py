@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.models import Organization
+from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace
 from accounts.tests.test_rbac_regressions import _member_client
 from simulate.models import (
@@ -22,10 +23,12 @@ from simulate.models import (
     HarnessAgentBinding,
     HarnessCatalogueExternalEntry,
     HarnessCatalogueInterest,
+    HarnessCorpusSource,
     HarnessEnvironmentRelease,
     HarnessReleaseLock,
     HarnessSuiteRelease,
     RlCatalogEntry,
+    RlSession,
 )
 from simulate.serializers.harness_release import (
     HarnessCatalogueAddLinkResponseSerializer,
@@ -1034,9 +1037,11 @@ class TestCatalogueReleaseLockSplits:
         self, organization, workspace
     ):
         client = _member_client(organization, workspace)
-        _create_release("retail", title="Retail", scenario_count=40)
+        # Unlocked release below MIN_TEST_TASKS has no lock and is not trainer-ready.
+        _create_release("retail", title="Retail", scenario_count=8)
 
-        _, hr_suite = _create_release("hr", title="HR", scenario_count=30)
+        # Test-only lock (train=0) on a non-trainable suite keeps test split and stays eval_only.
+        _, hr_suite = _create_release("hr", title="HR", scenario_count=8)
         assert hr_suite is not None
         _create_release_lock(hr_suite, train=0, test=30)
 
@@ -1053,7 +1058,7 @@ class TestCatalogueReleaseLockSplits:
         assert response.status_code == status.HTTP_200_OK, response.data
         by_key = {item["entry_key"]: item for item in response.data["results"]}
 
-        # Unlocked ready release stays eval_only with no fabricated splits.
+        # Non-trainable unlocked release stays eval_only with no fabricated splits.
         retail = by_key["futureagi:retail"]
         assert retail["splits"] == []
         assert retail["split_counts"] == {}
@@ -1105,21 +1110,7 @@ class TestCatalogueReleaseLockSplits:
     def test_evaluation_only_entry_never_reports_rl_ready(
         self, organization, workspace
     ):
-        # Direct helper check: evaluation_only prevents rl_ready even when trainer_ready and train > 0.
-        splits, split_counts, rl_access = (
-            harness_catalogue._derive_splits_and_rl_access(
-                {},
-                can_run=True,
-                release_lock={"train": 10, "test": 30},
-                evaluation_only=True,
-                trainer_ready=True,
-            )
-        )
-        assert splits == ["train", "test"]
-        assert split_counts == {"train": 10, "test": 30}
-        assert rl_access == "eval_only"
-
-        # End-to-end catalogue check with RlCatalogEntry(evaluation_only=True).
+        # End-to-end check across both /catalogue/ and /rl-access/ready/<id>/ with RlCatalogEntry(evaluation_only=True).
         client = _member_client(organization, workspace)
         _, suite = _create_release(
             "eval_only_corpus",
@@ -1152,6 +1143,10 @@ class TestCatalogueReleaseLockSplits:
         assert entry["rl_access"] == "eval_only"
         assert entry["rl_access_label"] == "Eval only"
 
+        access = client.get(f"/simulate/api/rl-access/ready/{suite.id}/")
+        assert access.status_code == status.HTTP_200_OK, access.data
+        assert access.data["train_tasks"] == 0
+
     def test_latest_base_suite_revision_determines_lock_splits_matching_build_drawer(
         self, organization, workspace
     ):
@@ -1159,14 +1154,14 @@ class TestCatalogueReleaseLockSplits:
         older_ts = timezone.now() - timedelta(minutes=5)
         newer_ts = timezone.now()
 
-        # Case A: older locked revision followed by newer unlocked revision.
+        # Case A: older locked trainable revision followed by newer small unlocked revision (< MIN_TEST_TASKS).
         banking, old_banking_suite = _create_release(
-            "banking", title="Retail Banking", scenario_count=20
+            "banking", title="Retail Banking", scenario_count=100
         )
         assert old_banking_suite is not None
-        _create_release_lock(old_banking_suite, train=14, test=6)
+        _create_release_lock(old_banking_suite, train=70, test=30)
         new_banking_suite = _create_suite(
-            banking, name="banking_base", scenario_count=100, origin="base"
+            banking, name="banking_base", scenario_count=8, origin="base"
         )
         HarnessSuiteRelease.no_workspace_objects.filter(id=old_banking_suite.id).update(
             created_at=older_ts
@@ -1175,9 +1170,9 @@ class TestCatalogueReleaseLockSplits:
             created_at=newer_ts
         )
 
-        # Case B: older unlocked revision followed by newer locked revision.
+        # Case B: older small unlocked revision followed by newer locked trainable revision.
         retail, old_retail_suite = _create_release(
-            "retail", title="Retail", scenario_count=20
+            "retail", title="Retail", scenario_count=8
         )
         assert old_retail_suite is not None
         new_retail_suite = _create_suite(
@@ -1196,7 +1191,7 @@ class TestCatalogueReleaseLockSplits:
         by_key = {item["entry_key"]: item for item in response.data["results"]}
 
         banking_entry = by_key["futureagi:banking"]
-        assert banking_entry["tasks_count"] == 100
+        assert banking_entry["tasks_count"] == 8
         assert banking_entry["splits"] == []
         assert banking_entry["split_counts"] == {}
         assert banking_entry["rl_access"] == "eval_only"
@@ -1250,11 +1245,11 @@ class TestCatalogueReleaseLockSplits:
         ]
         assert len(lock_queries) == 1
 
-    def test_rl_access_agrees_with_trainer_ready_suites(
+    def test_catalogue_rl_access_agrees_with_ready_rl_access_endpoint(
         self, organization, workspace, settings
     ):
         client = _member_client(organization, workspace)
-        settings.RL_READY_WITHHELD = ("withheld_ready",)
+        settings.RL_READY_WITHHELD = ("withheld_idle", "withheld_live")
 
         normal_env, normal_suite = _create_release(
             "normal_ready", title="Normal Ready", scenario_count=100
@@ -1262,11 +1257,51 @@ class TestCatalogueReleaseLockSplits:
         assert normal_suite is not None
         _create_release_lock(normal_suite, train=70, test=30)
 
-        _, withheld_suite = _create_release(
-            "withheld_ready", title="Withheld Ready", scenario_count=100
+        # Unlocked system release with 20 scenarios (roster 14/6, served by trainer).
+        _, unlocked_trainable_suite = _create_release(
+            "unlocked_trainable", title="Unlocked Trainable", scenario_count=20
         )
-        assert withheld_suite is not None
-        _create_release_lock(withheld_suite, train=70, test=30)
+        assert unlocked_trainable_suite is not None
+
+        # Unlocked system release below MIN_TEST_TASKS (8 scenarios, refused by trainer).
+        _, unlocked_small_suite = _create_release(
+            "unlocked_small", title="Unlocked Small", scenario_count=8
+        )
+        assert unlocked_small_suite is not None
+
+        _, withheld_idle_suite = _create_release(
+            "withheld_idle", title="Withheld Idle", scenario_count=100
+        )
+        assert withheld_idle_suite is not None
+        _create_release_lock(withheld_idle_suite, train=70, test=30)
+
+        withheld_live_env, withheld_live_suite = _create_release(
+            "withheld_live", title="Withheld Live", scenario_count=100
+        )
+        assert withheld_live_suite is not None
+        _create_release_lock(withheld_live_suite, train=70, test=30)
+        api_key = OrgApiKey.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            user=None,
+            minted_by=workspace.created_by,
+            name="withheld-live-key",
+            type="rl_trainer",
+        )
+        now = timezone.now()
+        RlSession.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment_release=withheld_live_env,
+            suite_release=withheld_live_suite,
+            api_key=api_key,
+            sandbox_token=f"tok-{uuid.uuid4().hex[:8]}",
+            last_seen_at=now,
+            expires_at=now + timedelta(hours=1),
+            task="case_0",
+            split="train",
+            state=RlSession.State.READY,
+        )
 
         _, child_suite = _create_release(
             "child_ready", title="Child Ready", scenario_count=100, parent=normal_env
@@ -1279,20 +1314,6 @@ class TestCatalogueReleaseLockSplits:
         )
         assert tiny_suite is not None
         _create_release_lock(tiny_suite, train=5, test=3)
-
-        org_env, org_suite = _create_release(
-            "org_locked",
-            organization=organization,
-            title="Org Locked",
-            scenario_count=100,
-        )
-        assert org_suite is not None
-        _create_release_lock(org_suite, train=70, test=30)
-
-        _, unlocked_suite = _create_release(
-            "unlocked_ready", title="Unlocked Ready", scenario_count=100
-        )
-        assert unlocked_suite is not None
 
         _, eval_only_suite = _create_release(
             "eval_only_ready", title="Eval Only Ready", scenario_count=30
@@ -1310,47 +1331,165 @@ class TestCatalogueReleaseLockSplits:
             suite=eval_only_suite,
         )
 
-        trainer_ready_ids = {str(suite.id) for suite in rl_sessions.ready_suites()}
-        assert str(normal_suite.id) in trainer_ready_ids
-        assert str(withheld_suite.id) not in trainer_ready_ids
-        assert str(child_suite.id) not in trainer_ready_ids
-        assert str(tiny_suite.id) not in trainer_ready_ids
-        assert str(org_suite.id) not in trainer_ready_ids
+        org_env, org_suite = _create_release(
+            "org_locked",
+            organization=organization,
+            title="Org Locked",
+            scenario_count=100,
+        )
+        assert org_suite is not None
+        _create_release_lock(org_suite, train=70, test=30)
+
+        # Org-owned BYO corpus release (no lock possible on org suites).
+        byo_env, _ = _create_release(
+            "byo_corpus",
+            organization=organization,
+            title="BYO Corpus",
+            scenario_count=None,
+        )
+        byo_digest = _digest(f"byo-suite:{byo_env.digest}")
+        byo_suite = HarnessSuiteRelease.no_workspace_objects.create(
+            organization=organization,
+            environment=byo_env,
+            name="byo_corpus_base",
+            digest=byo_digest,
+            object_key="harness-releases/test/byo_corpus.tar.gz",
+            manifest={
+                "schema_version": "futureagi.suite-release.v1",
+                "name": "byo_corpus_base",
+                "source": "corpus",
+                "corpus": {
+                    "snapshot": "sha256:" + "a" * 64,
+                    "groups": [
+                        {"key": "g0", "split": "train", "count": 12},
+                        {"key": "g1", "split": "test", "count": 6},
+                    ],
+                    "blind": [f"{'a' * 12}.test.g1.{i}" for i in range(6)],
+                    "license": {"spdx": "CC-BY-NC-4.0", "commercial_use": False},
+                },
+            },
+            personas=[],
+        )
+        HarnessCorpusSource.no_workspace_objects.create(
+            organization=organization,
+            suite=byo_suite,
+            provider=HarnessCorpusSource.Provider.S3,
+            bucket="b-byo-corpus",
+            license_spdx="CC-BY-NC-4.0",
+            commercial_use=False,
+            license_sha256="a" * 64,
+            acknowledged_by=workspace.created_by,
+            acknowledged_at=now,
+        )
+
+        cases = [
+            ("futureagi:normal_ready", normal_suite, True),
+            ("futureagi:unlocked_trainable", unlocked_trainable_suite, True),
+            ("futureagi:unlocked_small", unlocked_small_suite, False),
+            ("futureagi:withheld_idle", withheld_idle_suite, False),
+            ("futureagi:withheld_live", withheld_live_suite, True),
+            ("futureagi:child_ready", child_suite, False),
+            ("futureagi:tiny_ready", tiny_suite, False),
+            ("futureagi:eval_only_ready", eval_only_suite, False),
+            (f"release:{org_env.digest}", org_suite, False),
+        ]
+
+        for byo_enabled in (False, True):
+            settings.RL_BYO_CORPORA = byo_enabled
+            cat_resp = client.get(CATALOGUE_URL)
+            assert cat_resp.status_code == status.HTTP_200_OK, cat_resp.data
+            by_key = {item["entry_key"]: item for item in cat_resp.data["results"]}
+
+            all_cases = cases + [(f"release:{byo_env.digest}", byo_suite, byo_enabled)]
+            for entry_key, suite, expected_trainable in all_cases:
+                entry = by_key[entry_key]
+                access_resp = client.get(f"/simulate/api/rl-access/ready/{suite.id}/")
+                tab_shows_rl = bool(
+                    access_resp.status_code == status.HTTP_200_OK
+                    and access_resp.data.get("ready")
+                    and access_resp.data.get("train_tasks", 0) > 0
+                )
+                assert tab_shows_rl is expected_trainable, (
+                    byo_enabled,
+                    entry_key,
+                    access_resp.status_code,
+                    access_resp.data,
+                )
+                assert (entry["rl_access"] == "rl_ready") == tab_shows_rl, (
+                    byo_enabled,
+                    entry_key,
+                    entry["rl_access"],
+                    access_resp.status_code,
+                    access_resp.data,
+                )
+                if tab_shows_rl:
+                    assert entry["split_counts"] == {
+                        "train": access_resp.data["train_tasks"],
+                        "test": access_resp.data["test_tasks"],
+                    }, (byo_enabled, entry_key, entry["split_counts"], access_resp.data)
+
+    def test_catalogue_fails_soft_when_rl_ready_lookup_raises(
+        self, organization, workspace, monkeypatch
+    ):
+        client = _member_client(organization, workspace)
+        _, suite = _create_release(
+            "banking", title="Retail Banking", scenario_count=100
+        )
+        assert suite is not None
+        _create_release_lock(suite, train=70, test=30)
+
+        def _boom(**kwargs):
+            raise RuntimeError("rl eligibility unavailable")
+
+        monkeypatch.setattr(rl_sessions, "ready_suites", _boom)
 
         response = client.get(CATALOGUE_URL)
         assert response.status_code == status.HTTP_200_OK, response.data
-        by_key = {item["entry_key"]: item for item in response.data["results"]}
-
-        # Every locked, runnable, non-evaluation-only release agrees 100% with ready_suites().
-        locked_cases = [
-            ("futureagi:normal_ready", str(normal_suite.id), "rl_ready"),
-            ("futureagi:withheld_ready", str(withheld_suite.id), "eval_only"),
-            ("futureagi:child_ready", str(child_suite.id), "eval_only"),
-            ("futureagi:tiny_ready", str(tiny_suite.id), "eval_only"),
-            (f"release:{org_env.digest}", str(org_suite.id), "eval_only"),
-        ]
-        for entry_key, suite_id, expected_access in locked_cases:
-            entry = by_key[entry_key]
-            assert entry["rl_access"] == expected_access, (entry_key, entry)
-            assert (entry["rl_access"] == "rl_ready") == (
-                suite_id in trainer_ready_ids
-            ), entry_key
-
-        # Unlocked release does not fabricate splits and stays eval_only.
-        unlocked = by_key["futureagi:unlocked_ready"]
-        assert unlocked["splits"] == []
-        assert unlocked["split_counts"] == {}
-        assert unlocked["rl_access"] == "eval_only"
-
-        # evaluation_only release stays eval_only.
-        eval_only = by_key["futureagi:eval_only_ready"]
-        assert eval_only["rl_access"] == "eval_only"
-        assert eval_only["splits"] == ["test"]
-
-        # Only normal_ready has rl_access == "rl_ready" across the whole catalogue.
-        rl_ready_keys = {
-            item["entry_key"]
+        entry = next(
+            item
             for item in response.data["results"]
-            if item["rl_access"] == "rl_ready"
-        }
-        assert rl_ready_keys == {"futureagi:normal_ready"}
+            if item["entry_key"] == "futureagi:banking"
+        )
+        # Fails closed to eval_only while preserving lock splits and never 500ing.
+        assert entry["split_counts"] == {"train": 70, "test": 30}
+        assert entry["rl_access"] == "eval_only"
+
+    def test_catalogue_bounds_ready_suites_scan_to_shown_base_suites(
+        self, organization, workspace
+    ):
+        user = workspace.created_by
+        older_ts = timezone.now() - timedelta(minutes=10)
+        newer_ts = timezone.now()
+
+        banking, old_base = _create_release(
+            "banking", title="Retail Banking", scenario_count=100
+        )
+        assert old_base is not None
+        latest_base = _create_suite(
+            banking, name="banking_base", scenario_count=100, origin="base"
+        )
+        custom_suite = _create_suite(
+            banking, name="banking_custom", scenario_count=100, origin="custom"
+        )
+        HarnessSuiteRelease.no_workspace_objects.filter(id=old_base.id).update(
+            created_at=older_ts
+        )
+        HarnessSuiteRelease.no_workspace_objects.filter(id=latest_base.id).update(
+            created_at=newer_ts
+        )
+
+        with CaptureQueriesContext(connection) as captured:
+            result = harness_catalogue.list_catalogue(organization, workspace, user)
+
+        assert len(result["results"]) == 1
+        assert result["results"][0]["rl_access"] == "rl_ready"
+        ready_queries = [
+            q["sql"]
+            for q in captured
+            if "simulate_harness_suite_release" in q["sql"] and "jsonb_agg" in q["sql"]
+        ]
+        assert len(ready_queries) == 1
+        sql = ready_queries[0]
+        assert latest_base.id.hex in sql.replace("-", "")
+        assert old_base.id.hex not in sql.replace("-", "")
+        assert custom_suite.id.hex not in sql.replace("-", "")

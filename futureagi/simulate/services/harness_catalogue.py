@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+import structlog
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 
@@ -31,6 +32,8 @@ from simulate.services.harness_releases import (
     list_releases,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+
+logger = structlog.get_logger(__name__)
 
 SOURCE_LABELS: dict[str, str] = {
     "futureagi": "Future AGI",
@@ -435,30 +438,30 @@ def _derive_splits_and_rl_access(
     can_run: bool,
     release_lock: Mapping[str, Any] | None = None,
     evaluation_only: bool = False,
-    trainer_ready: bool = False,
+    trainer_splits: Mapping[str, Any] | None = None,
 ) -> tuple[list[str], dict[str, int], str]:
-    """Read split counts from the sealed manifest, falling back to the published release lock."""
+    """Read split counts from manifest, trainer-ready splits, or release lock, and derive RL access."""
     metadata = manifest.get("metadata") or {}
     catalogue = metadata.get("catalogue") or {}
     raw_split_counts = catalogue.get("split_counts") or metadata.get("split_counts")
 
+    parsed_trainer_splits = _parse_split_counts(trainer_splits)
     split_counts = _parse_split_counts(raw_split_counts)
+    if not split_counts and parsed_trainer_splits:
+        split_counts = parsed_trainer_splits
     if not split_counts and isinstance(release_lock, Mapping):
         split_counts = _parse_split_counts(release_lock)
 
-    if split_counts:
-        splits = list(split_counts.keys())
-        if can_run:
-            rl_access = (
-                "rl_ready"
-                if trainer_ready and "train" in split_counts and not evaluation_only
-                else "eval_only"
-            )
-        else:
-            rl_access = "not_runnable"
-        return splits, split_counts, rl_access
+    splits = list(split_counts.keys())
+    if not can_run:
+        return splits, split_counts, "not_runnable"
 
-    return [], {}, ("eval_only" if can_run else "not_runnable")
+    rl_access = (
+        "rl_ready"
+        if parsed_trainer_splits.get("train", 0) > 0 and not evaluation_only
+        else "eval_only"
+    )
+    return splits, split_counts, rl_access
 
 
 def _safe_https_url(raw: Any) -> str | None:
@@ -490,7 +493,7 @@ def _serialize_release_entry(
     interest_by_key: dict[str, tuple[int, bool]],
     catalog_by_name: dict[str, dict[str, Any]] | None = None,
     catalog_by_suite_digest: dict[str, dict[str, Any]] | None = None,
-    ready_suite_ids: Collection[str] | None = None,
+    trainable_splits_by_suite_id: Mapping[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     raw_name = str(release["name"])
     normalized = _normalize_name(raw_name)
@@ -641,17 +644,17 @@ def _serialize_release_entry(
     )
     release_lock = base_suite.get("lock") if base_suite is not None else None
     base_suite_id = str(base_suite.get("id") or "") if base_suite is not None else ""
-    trainer_ready = bool(
-        base_suite_id
-        and ready_suite_ids is not None
-        and base_suite_id in ready_suite_ids
+    trainer_splits = (
+        trainable_splits_by_suite_id.get(base_suite_id)
+        if base_suite_id and trainable_splits_by_suite_id is not None
+        else None
     )
     splits, split_counts, rl_access = _derive_splits_and_rl_access(
         manifest,
         can_run=can_run,
         release_lock=release_lock,
         evaluation_only=evaluation_only,
-        trainer_ready=trainer_ready,
+        trainer_splits=trainer_splits,
     )
 
     return {
@@ -759,6 +762,36 @@ def _serialize_external_entry(
     }
 
 
+def _safe_trainable_ready_splits(
+    organization,
+    workspace,
+    *,
+    suite_ids: Collection[str],
+    catalog_by_name: Mapping[str, dict[str, Any]],
+    catalog_by_suite_digest: Mapping[str, dict[str, Any]],
+) -> dict[str, dict[str, int]]:
+    """Resolve trainer-ready split counts fail-soft so RL errors never 500 the catalogue."""
+    if not suite_ids:
+        return {}
+    from simulate.selectors import rl_ready
+
+    try:
+        return rl_ready.trainable_ready_splits(
+            organization,
+            workspace,
+            suite_ids=suite_ids,
+            catalog_by_name=catalog_by_name,
+            catalog_by_suite_digest=catalog_by_suite_digest,
+        )
+    except Exception:
+        logger.exception(
+            "catalogue_ready_suites_failed",
+            organization_id=str(getattr(organization, "id", "") or ""),
+            suite_count=len(suite_ids),
+        )
+        return {}
+
+
 def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
     releases = list_releases(organization, workspace)
     release_ids = [item["id"] for item in releases]
@@ -771,15 +804,22 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
 
     usage_by_digest = _usage_counts_by_digest(organization)
     interest_by_key = _interest_summary_by_key(organization, user)
-    from simulate.services import rl_catalog_seed, rl_corpora, rl_sessions
+    from simulate.services import rl_catalog_seed
 
     catalog_by_name, catalog_by_suite_digest = rl_catalog_seed.catalog_metadata_index()
-    ready_suite_ids: set[str] = set()
-    if releases:
-        ready_suite_ids = {str(suite.id) for suite in rl_sessions.ready_suites()}
-        ready_suite_ids.update(
-            str(suite.id) for suite in rl_corpora.byo_corpus_suites(organization)
-        )
+    base_suite_ids = [
+        str(base["id"])
+        for release in releases
+        if (base := _base_suite_of(release.get("suites") or [])) is not None
+        and base.get("id")
+    ]
+    trainable_splits_by_suite_id = _safe_trainable_ready_splits(
+        organization,
+        workspace,
+        suite_ids=base_suite_ids,
+        catalog_by_name=catalog_by_name,
+        catalog_by_suite_digest=catalog_by_suite_digest,
+    )
 
     entries: list[dict[str, Any]] = []
     for release in releases:
@@ -793,7 +833,7 @@ def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
                 interest_by_key=interest_by_key,
                 catalog_by_name=catalog_by_name,
                 catalog_by_suite_digest=catalog_by_suite_digest,
-                ready_suite_ids=ready_suite_ids,
+                trainable_splits_by_suite_id=trainable_splits_by_suite_id,
             )
         )
 

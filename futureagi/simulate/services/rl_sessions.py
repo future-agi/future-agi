@@ -40,6 +40,7 @@ import uuid
 from collections.abc import (
     AsyncIterator,
     Callable,
+    Collection,
     Iterable,
     Iterator,
     Mapping,
@@ -734,6 +735,7 @@ def ready_suites(
     *,
     environment_name_filter: str | None = None,
     suite_name_filter: str | None = None,
+    suite_ids: Collection[Any] | None = None,
     include_withheld: bool = False,
 ):
     """The ready (system) suite releases any allowed organization may train on straight from
@@ -753,6 +755,11 @@ def ready_suites(
         filters["environment__name"] = environment_name_filter
     if suite_name_filter is not None:
         filters["name"] = suite_name_filter
+    if suite_ids is not None:
+        wanted = list(suite_ids)
+        if not wanted:
+            return
+        filters["id__in"] = wanted
 
     suites = (
         HarnessSuiteRelease.no_workspace_objects.filter(**filters)
