@@ -16,6 +16,10 @@ no test is not listed here as a feature.
 - A not-found answer suggests only models that the key may call.
 - A server tool that the route cannot run answers 400 `server_tool_unsupported`,
   not 403 `model_not_permitted` (C11).
+- With a tool policy on, the older `functions` and `function_call` fields follow
+  it as `tools` does, and the name that the policy checks is the name that is
+  sent. A malformed value in either field answers 400 `invalid_functions` or
+  `invalid_function_call`.
 - OCR or image generation on an OpenAI-compatible provider without that
   endpoint, such as Groq, answers 400 `route_not_supported_upstream`, not 404
   or 502. So does an Assistants or Threads call that OpenAI answers with 404.
@@ -29,6 +33,8 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 `TestDXOtherLetterCaseMovesToTheCallersFallbacks`, `TestWebSearchNeverToBedrock`,
 `TestAssistantsOn404NamesTheRetiredAPIForOpenAIOnly`,
 `TestGroqCompletionsNonStreamAndMetadataStripping`, `TestClassifyErrorTable`,
+`TestLegacyFunctionNameCheckedIsTheNameSent`,
+`TestLegacyFunctionsCombinedMaxToolsAndMalformedPayloads`,
 `TestFastestStrategyWarnsThatItDoesNotRace`.
 
 **Who notices:** a client that matches the old status or code. **What to do:**
