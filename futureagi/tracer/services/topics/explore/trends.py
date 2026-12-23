@@ -371,10 +371,14 @@ def result(
 # --------------------------------------------------------------------------
 
 
-def trend_kind(this_week: int, last_week: int, is_new: bool = False) -> str:
-    """new | grow | fade | steady."""
-    if is_new or not last_week:
+def trend_kind(this_week: int, last_week: int, is_new: bool | None = None) -> str:
+    """new | grow | fade | steady. ``is_new`` None: when the topic was first
+    seen is not known, so one with nothing last week is taken for new."""
+    if is_new or (is_new is None and not last_week):
         return "new"
+    if not last_week:
+        # Seen before, quiet last week: back rather than new.
+        return "grow" if this_week >= MOVE_FLOOR else "steady"
     change = (this_week - last_week) / last_week
     floor = max(MOVE_FLOOR, 2 * math.sqrt(last_week))
     if change >= MOVE_SHARE and this_week - last_week >= floor:
@@ -392,13 +396,17 @@ def shape_trends(
     lens_label: str,
     *,
     new_since: datetime | None = None,
+    comparable: bool = True,
     sample: dict | None = None,
 ) -> dict:
     """The trends result from per-topic daily counts (14 ints, oldest first)
     and the topics to list ({id: {name, first_seen_at}}). Pure.
 
-    With no volume at all in the first 7 days (a report sample of one week)
-    there is no last week to compare, so no topic is called new or moving."""
+    A topic first seen from ``new_since`` on is new; one whose first session is
+    not known is new when it has none last week. With no volume at all in the
+    first 7 days (a report sample of one week) there is no last week to
+    compare, so no topic is called new or moving; with too little of that week
+    (``comparable`` False), none is called new."""
     short = row_lens_id == SHORT
     has_before = any(sum((d or [])[:WEEK]) for d in per_topic_daily.values())
     items: list[dict[str, Any]] = []
@@ -410,10 +418,8 @@ def shape_trends(
             continue
         first_seen = as_utc(topic.get("first_seen_at"))
         if has_before:
-            is_new = last_week == 0 or bool(
-                new_since and first_seen and first_seen >= new_since
-            )
-            kind = trend_kind(this_week, last_week, is_new)
+            is_new = first_seen >= new_since if new_since and first_seen else None
+            kind = trend_kind(this_week, last_week, is_new if comparable else False)
         else:
             kind = "steady"
         items.append(
@@ -481,7 +487,11 @@ def shape_trends(
         bits.append([strong(by_kind["new"][0]["name"]), " new"])
     grower = by_kind["grow"][0] if by_kind["grow"] else None
     if grower:
-        change = f"+{round_half(grower['pct_change'] * 100)}%"
+        change = (
+            "is back"
+            if grower["pct_change"] is None
+            else f"+{round_half(grower['pct_change'] * 100)}%"
+        )
         bits.append(
             [strong(grower["name"]), " ", strong(change, "bad" if short else None)]
         )
@@ -594,7 +604,7 @@ def compute(
     from django.db.models import Count, F
     from django.db.models.functions import TruncDate
 
-    from tracer.services.topics import store
+    from tracer.services.topics import first_seen, store
 
     shift, keys, days = window_buckets(window)
     # window_buckets has already read window[1] as a date or datetime.
@@ -621,6 +631,14 @@ def compute(
     only = narrow_topic(index, topic_id)
     if only:
         topics = {tid: row for tid, row in topics.items() if tid == only}
+    week = (end - timedelta(days=WEEK), end)
+    seen = first_seen.read(project, rl, topics)
     return shape_trends(
-        daily, topics, days, rl, lens_label, new_since=end - timedelta(days=WEEK)
+        daily,
+        {tid: {**row, "first_seen_at": seen.of(tid)} for tid, row in topics.items()},
+        days,
+        rl,
+        lens_label,
+        new_since=week[0],
+        comparable=seen.comparable(week),
     )

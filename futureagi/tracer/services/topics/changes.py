@@ -31,7 +31,14 @@ from django.core.cache import cache
 from django.db.models import Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 
-from tracer.services.topics import analytics, freshness, measures, pg_memory, stats
+from tracer.services.topics import (
+    analytics,
+    first_seen,
+    freshness,
+    measures,
+    pg_memory,
+    stats,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -865,6 +872,7 @@ def _cards_body(
     if not rows:
         return {"hero_id": None, "cards": []}
     now, prev = context["now"], context["prev"]
+    seen = context["seen"]
     compared = context["compare"]
     agg_measure = context["agg_measure"]
     this_period, period_before = _period_words(window, compared)
@@ -1120,9 +1128,8 @@ def _cards_body(
 
     # New topics.
     for tid, row in by_id.items():
-        topic = topics.get(tid)
-        first = getattr(topic, "first_seen_at", None)
-        if first is None or first < start or n_of(tid) < MIN_N:
+        first = seen.of(tid)
+        if first is None or not seen.new(tid, window) or n_of(tid) < MIN_N:
             continue
         unresolved = share(tid, "o_unresolved")
         add(
@@ -1476,7 +1483,7 @@ def _cards_body(
                 )
             take(kind)
     else:
-        _mix_changed(candidates, project, lens, start, want_reads)
+        _mix_changed(candidates, project, lens, window, want_reads)
         read_drops_ahead(GENERIC_DROPS)
         take("regression", GENERIC_DROPS)
         peaks()
@@ -1660,7 +1667,7 @@ def _concentration_cards(
         )
 
 
-def _mix_changed(candidates, project, lens, start, want_reads: _WantReads):
+def _mix_changed(candidates, project, lens, window, want_reads: _WantReads):
     """Generic drops caused by a new request joining the topic: a want topic
     first seen in the window that is 10%+ of the topic's units."""
     drops = candidates.get("regression") or []
@@ -1668,15 +1675,18 @@ def _mix_changed(candidates, project, lens, start, want_reads: _WantReads):
         return
     from tracer.models.topics import Topic
 
-    new_want = {
-        str(t.id): t.name
-        for t in Topic.objects.filter(
+    # First seen when its first session started: never after the topic was
+    # stored, so one stored before the window is no candidate.
+    found = list(
+        Topic.objects.filter(
             project=project,
             lens="want",
-            first_seen_at__gte=start,
+            first_seen_at__gte=window[0],
             status__in=("active", "candidate"),
         )
-    }
+    )
+    seen = first_seen.read(project, "want", [t.id for t in found])
+    new_want = {str(t.id): t.name for t in found if seen.new(t.id, window)}
     if not new_want:
         return
     cross = want_reads.cross()

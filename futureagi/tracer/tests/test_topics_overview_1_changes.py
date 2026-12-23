@@ -116,6 +116,12 @@ def fact(project, owner, *, lens="want", started_at=THIS_WEEK, **fields):
     return made
 
 
+def weeks_ago(project, owner=None):
+    """A session three weeks old (of ``owner``), so that a topic first seen this
+    week is one What users want did not see before."""
+    return fact(project, owner, started_at=NOW - timedelta(days=21))
+
+
 def many(
     project,
     owner,
@@ -418,6 +424,7 @@ def test_the_catch_all_other_is_never_concentrated_or_the_hero(
 
 def test_a_new_topic_card(observe_project):
     live(observe_project)
+    weeks_ago(observe_project)
     fresh = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=2))
     many(observe_project, fresh, 40, 30)
     card = by_topic(cards(observe_project))[str(fresh.id)]
@@ -625,6 +632,7 @@ def test_the_cheaper_route_comes_before_worst_on_cards(observe_project, monkeypa
         many(observe_project, worse, 100, resolved)
         many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
     status = topic(observe_project, "Order status")
+    weeks_ago(observe_project, status)
     many(
         observe_project,
         status,
@@ -673,6 +681,7 @@ def test_the_coding_overview_reads_a_drop_a_new_topic_and_the_cost_card(
         many(observe_project, worse, 100, resolved)
         many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
     explain = topic(observe_project, "Explain this code")
+    weeks_ago(observe_project, explain)
     many(
         observe_project,
         explain,
@@ -744,6 +753,7 @@ def test_the_custom_lens_generator(observe_project):
     drop = topic(observe_project, "Late refund", lens="reason")
     peak = topic(observe_project, "Card declined", lens="reason")
     grew = topic(observe_project, "Bigger", lens="reason")
+    weeks_ago(observe_project)
     gift = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=1))
     billing = topic(observe_project, "Billing")
 

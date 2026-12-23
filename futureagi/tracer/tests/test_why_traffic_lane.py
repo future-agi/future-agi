@@ -151,12 +151,14 @@ def test_a_repeat_read_keeps_the_day_counts_and_reads_names_fresh(
     sessions(observe_project, per_day)
     first = collect(observe_project)
     # A rename shows at once; the sessions' day counts, the lane's slowest
-    # read, come from the first read.
+    # read, come from the first read. (When each stored topic was first seen is
+    # one probe of its sessions' index, read with the names.)
     refund.name = "Refund timing"
     refund.save(update_fields=["name"])
     with CaptureQueriesContext(connection) as seen:
         again = collect(observe_project)
-    assert not [q for q in seen.captured_queries if "topic_assignment" in q["sql"]]
+    read = [q["sql"] for q in seen.captured_queries if "topic_assignment" in q["sql"]]
+    assert not [sql for sql in read if "COUNT(" in sql]
     assert [event["label"] for event in first[1]] == ["Refund status share 13% → 40%"]
     assert [event["label"] for event in again[1]] == ["Refund timing share 13% → 40%"]
     # Another window reads its own counts.

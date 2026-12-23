@@ -82,6 +82,12 @@ def many(project, owner, n, resolved, *, started_at=THIS_WEEK, **fields):
     ]
 
 
+def weeks_ago(project, lens="want"):
+    """A session three weeks old, so that a topic first seen this week is one
+    the lens did not see before."""
+    return fact(project, None, lens=lens, started_at=NOW - timedelta(days=21))
+
+
 def rows_by_id(project, lens="want", **kwargs):
     kwargs.setdefault("window", WINDOW)
     kwargs.setdefault("compare", "prev7")
@@ -384,12 +390,16 @@ def test_merged_topics_fold_into_their_target(observe_project):
 
 def test_at_most_two_chips_in_priority_order(observe_project):
     live(observe_project)
-    fresh = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=1))
-    many(observe_project, fresh, 60, 20, no_tool=True)
-    many(observe_project, fresh, 60, 58, started_at=LAST_WEEK, no_tool=True)
-    row = rows_by_id(observe_project)[str(fresh.id)]
-    # new, got_worse and no_tool all hold; only the first two show.
-    assert row["chips"] == ["new", "got_worse"]
+    weeks_ago(observe_project)
+    fresh = topic(observe_project, "Gift cards")
+    many(observe_project, fresh, 60, 20, no_tool=True, metrics={"cost_usd": 1.0})
+    old = topic(observe_project, "Refunds")
+    many(observe_project, old, 60, 20, no_tool=True)
+    many(observe_project, old, 40, 38, started_at=LAST_WEEK, no_tool=True)
+    rows = rows_by_id(observe_project)
+    # new, no_tool and costs_most all hold; only the first two show.
+    assert rows[str(fresh.id)]["chips"] == ["new", "no_tool"]
+    assert rows[str(old.id)]["chips"] == ["got_worse", "no_tool"]
 
 
 def test_a_sorting_topic_shows_sorting_first(observe_project):

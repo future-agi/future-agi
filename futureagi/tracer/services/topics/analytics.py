@@ -32,7 +32,14 @@ from django.core.cache import cache
 from django.db.models import Count, F, Max, Min, Q, Sum
 from django.db.models.functions import TruncDate
 
-from tracer.services.topics import freshness, hour_counts, measures, pg_memory, stats
+from tracer.services.topics import (
+    first_seen,
+    freshness,
+    hour_counts,
+    measures,
+    pg_memory,
+    stats,
+)
 
 # Kept here for the callers that read them from the analytics.
 short_of_memory = pg_memory.short_of_memory
@@ -1863,7 +1870,7 @@ def is_worse(delta, hib: bool) -> bool:
 def _chips(
     topic,
     *,
-    start,
+    new: bool,
     now_group,
     prev_group,
     change,
@@ -1872,7 +1879,8 @@ def _chips(
     costs_most,
     scale: float = 1.0,
 ) -> list:
-    """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``scale`` sets the
+    """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``new``: the topic was
+    first seen in the window (``first_seen.Seen.new``). ``scale`` sets the
     compare window's count against the window's (a week against the 30 days
     before it) for Grew and Fewer."""
     n = int(now_group.get("n") or 0) if now_group else 0
@@ -1881,8 +1889,7 @@ def _chips(
         found.add("sorting")
     elif _unsorted(topic):
         found.add("unsorted")
-    first_seen = getattr(topic, "first_seen_at", None)
-    if first_seen is not None and first_seen >= start:
+    if new:
         found.add("new")
     if change["significant"] and is_worse(change["delta"], hib):
         found.add("got_worse")
@@ -2030,7 +2037,7 @@ def topic_rows(
     from tracer.models.topics import Topic
 
     config = (_context or {}).get("config") or _config(project)
-    start, end = window
+    end = window[1]
     measure_id = measures.parse_id(measure_id)
     agg_measure = resolved_measure(project, measure_id, window)
     hib = measures.higher_is_better(measure_id)
@@ -2157,6 +2164,7 @@ def topic_rows(
     q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
 
     series = read_series()
+    seen = first_seen.read(project, lens, ids)
     parents = {
         str(p)
         for p in Topic.objects.filter(
@@ -2214,7 +2222,7 @@ def topic_rows(
                 ),
                 "chips": _chips(
                     topic,
-                    start=start,
+                    new=seen.new(tid, window),
                     now_group=now_group,
                     prev_group=prev_group,
                     change=change,
@@ -2232,7 +2240,7 @@ def topic_rows(
                 # The row's name tooltip ("<description> · 7% of all
                 # sessions") and its New chip ("First seen Nov 26").
                 "description": getattr(topic, "description", "") or "",
-                "first_seen_at": _iso(getattr(topic, "first_seen_at", None)),
+                "first_seen_at": _iso(seen.of(tid)),
             }
         )
     _keep_split_counts(rows, topics, now, matched)
@@ -2249,6 +2257,7 @@ def topic_rows(
                 "agg_measure": agg_measure,
                 "matched": matched,
                 "series": series if with_measure else None,
+                "seen": seen,
             }
         )
     return rows

@@ -1353,12 +1353,10 @@ function ScopedTopic({
     subject: { topic: true, name: topic.name, lens },
     ...(cohort && filters?.length ? { filters } : {}),
   };
-  // A topic first seen in this time range has nothing before it to compare.
-  const firstSeen = Date.parse(topic.first_seen_at);
-  const fresh =
-    compare !== "none" &&
-    ((topic.chips ?? []).includes("new") ||
-      (Number.isFinite(firstSeen) && firstSeen >= Date.parse(range.start)));
+  // A new topic has nothing before it to compare. The server says which is:
+  // where the project's own sessions start in this time range too, a topic
+  // first seen in it is only as old as they are.
+  const fresh = compare !== "none" && (topic.chips ?? []).includes("new");
   const strip = (data.metrics ?? []).map((cell) => {
     const change = changeOf(cell, against, fresh);
     // Under filters a saved explanation opens unfiltered, and says so.

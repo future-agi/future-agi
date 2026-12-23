@@ -1329,6 +1329,14 @@ def _analytics_row(ctx):
     return None
 
 
+def _seen_at(topic) -> str | None:
+    """When the topic was first seen: when its first session started."""
+    from tracer.services.topics import first_seen
+
+    at = first_seen.read(topic.project_id, topic.lens, [topic.id]).of(topic.id)
+    return None if at is None else at.isoformat()
+
+
 def _topic_row(ctx) -> dict:
     # A topic being split reads its own and its parts' units (``member_ids``):
     # its row is built from those, as the list's one-topic read would see
@@ -1341,7 +1349,7 @@ def _topic_row(ctx) -> dict:
     root_cause = getattr(ctx.topic, "root_cause", None) or None
     row.update(
         description=ctx.topic.description or "",
-        first_seen_at=_iso(ctx.topic.first_seen_at),
+        first_seen_at=row.get("first_seen_at") or _seen_at(ctx.topic),
         origin_ref=_shown_ref(ctx.topic),
         merged_into=None,
         hidden=ctx.topic.status == TopicStatus.HIDDEN,
@@ -1387,7 +1395,7 @@ def _bare_row(topic, *, merged_into=None) -> dict:
         "sorting": None,
         "why": None,
         "description": topic.description or "",
-        "first_seen_at": _iso(topic.first_seen_at),
+        "first_seen_at": _seen_at(topic),
         "origin_ref": _shown_ref(topic),
         "merged_into": merged_into,
         "hidden": False,

@@ -54,7 +54,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5, Cast, RowNumber
 from django.utils import timezone
 
-from tracer.services.topics import pg_memory
+from tracer.services.topics import first_seen, pg_memory
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -2535,7 +2535,7 @@ def _build(
         sizes_this,
         sizes_last,
         total,
-        this_start,
+        first_seen.read(project, lens, [t.id for t in (*tops, *merged)]),
         day0,
         meta["days"],
     )
@@ -2690,21 +2690,18 @@ def _date_of(at) -> str | None:
     return at.astimezone(UTC).date().isoformat()
 
 
-def _cluster(
-    cid, kind, topic, name, size, prev, total, mix, no_tool, this_start, day0, days
-):
-    first_seen = _aware(getattr(topic, "first_seen_at", None)) if topic else None
+def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0, days):
+    """``seen``: when the lens's topics were first seen (``first_seen.Seen``)."""
+    week = (day0 + timedelta(days=DAYS - WEEK), day0 + timedelta(days=DAYS))
     sorting = _sorting(topic) if topic else False
     status = getattr(topic, "status", "") if topic else ""
-    new = bool(first_seen and first_seen >= this_start)
+    new = bool(topic) and seen.new(topic.id, week)
     ref = getattr(topic, "origin_ref", None) if topic else None
     ref = ref if isinstance(ref, dict) else {}
     # A short name given when the group was named ("Said done, was pending"),
     # else the name cut at a word.
     shortened = str(ref.get("short_name") or "").strip() or short_name(name)
-    since = None
-    if new and first_seen is not None:
-        since = since_label(first_seen, day0, days)
+    since = since_label(seen.of(topic.id), day0, days) if new else None
     return {
         "id": cid,
         "kind": kind,
@@ -2751,7 +2748,7 @@ def _clusters(
     sizes_this,
     sizes_last,
     total,
-    this_start,
+    seen,
     day0,
     days=None,
 ):
@@ -2776,7 +2773,7 @@ def _clusters(
             total,
             empty_mix if island else entry["mix"],
             entry["no_tool"],
-            this_start,
+            seen,
             day0,
             days,
         )
@@ -2805,7 +2802,7 @@ def _clusters(
             total,
             empty_mix,
             0,
-            this_start,
+            seen,
             day0,
             days,
         )
@@ -2826,7 +2823,7 @@ def _clusters(
                 total,
                 entry["mix"],
                 entry["no_tool"],
-                this_start,
+                seen,
                 day0,
                 days,
             )
@@ -2864,7 +2861,7 @@ def _clusters(
             total,
             empty_mix,
             0,
-            this_start,
+            seen,
             day0,
             days,
         )

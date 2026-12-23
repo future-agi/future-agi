@@ -275,13 +275,14 @@ def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
     info = {
         str(t["id"]): t
         for t in Topic.objects.filter(project=project, id__in=ids).values(
-            "id", "expected_handoff", "first_seen_at"
+            "id", "expected_handoff"
         )
     }
+    seen = context.get("seen")
     for r in rows:
         t: Mapping[str, Any] = info.get(str(r["id"])) or {}
         r["expected_handoff"] = bool(t.get("expected_handoff"))
-        r["first_seen_at"] = t.get("first_seen_at")
+        r["first_seen_at"] = seen.of(r["id"]) if seen else None
     unit = getattr(config, "unit", None) or "sessions"
     project_value = measures.value(
         m, store.facts(project, unit=unit, window=window, unit_ids=unit_ids)

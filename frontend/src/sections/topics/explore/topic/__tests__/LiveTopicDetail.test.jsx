@@ -1756,6 +1756,21 @@ describe("a new topic's metric strip", () => {
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).queryByText("New")).toBeNull();
   });
+
+  // Where the project's own sessions start this week, every topic was first
+  // seen this week: the server calls none of them new.
+  it("says nothing of New where only the project is", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { chips: [], first_seen_at: "2026-11-26T00:00:00+00:00" },
+        metrics: nothingBefore,
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).queryByText("New")).toBeNull();
+    expect(screen.getByText("Since Nov 26")).toBeVisible();
+  });
 });
 
 describe("live topic metric strip", () => {
