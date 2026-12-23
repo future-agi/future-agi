@@ -173,7 +173,10 @@ describe("NG-16 / NG-17: tabs", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const [url, body] = post.mock.calls[0];
     expect(url).toBe("/agentcc/gateways/gw-1/update-config/");
-    expect(body).toEqual({ rate_limiting: { global_rpm: 120 } });
+    expect(body).toEqual({
+      rate_limiting: { global_rpm: 120 },
+      expected_version: 4,
+    });
     for (const section of ["cache", "audit", "a2a", "mcp"])
       expect(body).not.toHaveProperty(section);
     expect(JSON.stringify(STORED)).toBe(snapshot);
@@ -354,7 +357,10 @@ describe("NG-15: the Cache tab", () => {
         screen.getByRole("button", { name: "Save and activate" }),
       );
       await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-      expect(post.mock.calls[0][1]).toEqual({ cache: { enabled: true } });
+      expect(post.mock.calls[0][1]).toEqual({
+        cache: { enabled: true },
+        expected_version: 4,
+      });
     },
   );
   it("keeps Enabled and Default TTL and nothing the gateway does not read", async () => {
@@ -418,7 +424,10 @@ describe("NG-15: the Cache tab", () => {
       );
       await waitFor(() => expect(onClose).toHaveBeenCalled());
       expect(post).toHaveBeenCalledTimes(1);
-      expect(post.mock.calls[0][1]).toEqual({ cache: { default_ttl: "1h" } });
+      expect(post.mock.calls[0][1]).toEqual({
+        cache: { default_ttl: "1h" },
+        expected_version: 4,
+      });
     },
   );
 
@@ -455,7 +464,10 @@ describe("NG-15: the Cache tab", () => {
     );
     await user.click(screen.getByRole("button", { name: "Save and activate" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ cache: { enabled: false } });
+    expect(post.mock.calls[0][1]).toEqual({
+      cache: { enabled: false },
+      expected_version: 4,
+    });
     expect(JSON.stringify(STORED)).toBe(snapshot);
   });
 
@@ -480,7 +492,10 @@ describe("NG-15: the Cache tab", () => {
     await waitFor(() => expect(first.onClose).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(1);
     const patch = post.mock.calls[0][1];
-    expect(patch).toEqual({ cache: { enabled: true, default_ttl: "1h" } });
+    expect(patch).toEqual({
+      cache: { enabled: true, default_ttl: "1h" },
+      expected_version: 4,
+    });
     expect(JSON.stringify(initialConfig)).toBe(snapshot);
     first.unmount();
 
@@ -533,7 +548,10 @@ describe("NG-15: the Cache tab", () => {
     expect(screen.getByLabelText(/Default TTL/)).toHaveValue("1h");
     fireEvent.click(screen.getByRole("button", { name: "Save and activate" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({ cache: { default_ttl: "1h" } });
+    expect(post.mock.calls[0][1]).toEqual({
+      cache: { default_ttl: "1h" },
+      expected_version: 4,
+    });
   });
 
   it("can create Cache settings while off with an empty stored section", async () => {

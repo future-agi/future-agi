@@ -49,6 +49,7 @@ func TestClassifyErrorTable(t *testing.T) {
 		{"context length by code", apiErr(400, "invalid_request_error", "context_length_exceeded", "too long"), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"context length by message", apiErr(400, "invalid_request_error", "", "This model's maximum context length is 8192 tokens"), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"anthropic prompt too long", apiErr(400, "invalid_request_error", "", "prompt is too long: 210000 tokens > 200000 maximum"), 0, models.ErrClassContextLength, models.OriginUpstream},
+		{"groq prompt too long", apiErr(400, "invalid_request_error", "", "Please reduce the length of the messages or completion."), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"content filter by code", apiErr(400, "invalid_request_error", "content_filter", "blocked"), 0, models.ErrClassContentFilter, models.OriginUpstream},
 		{"content policy by code", apiErr(400, "invalid_request_error", "content_policy_violation", "blocked"), 0, models.ErrClassContentFilter, models.OriginUpstream},
 		{"context canceled", context.Canceled, 0, models.ErrClassCancelled, models.OriginClient},

@@ -53,6 +53,7 @@ func isZeroCostCacheHit(rc *models.RequestContext) bool {
 }
 
 func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
+	delete(rc.Metadata, MetadataFallback)
 	rc.Billing.InclusiveOutcomes = nil
 	rc.Billing.Charge = models.ChargeEvidence{}
 	if isZeroCostCacheHit(rc) {
@@ -80,6 +81,9 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 		attempts = []models.Attempt{implicitAttempt(rc)}
 	}
 	serving := servingIndex(rc, attempts)
+	if recorded {
+		markFallbackHops(rc, attempts, serving)
+	}
 	if serving < 0 && served(rc) {
 		// Every recorded attempt was skipped, so the one that served is not
 		// among them: price the request as the one attempt it made, as when
@@ -159,8 +163,12 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 
 	var usd float64
 	var ok, modality bool
+	// listSource is the source of the org's own price or the price list's:
+	// unpriced when neither has one, "" when they were not asked.
+	var listSource models.CostSource
 	if serving {
 		usd, c.source, ok, modality = p.priceEndpoint(rc, a)
+		listSource = c.source
 	}
 	switch {
 	case modality:
@@ -184,39 +192,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 			p.applyVendorCost(rc, a, usage)
 			_, reported = reportedCost(usage)
 		}
-		card, source := p.cardFor(rc, a, serving, c.managed, usage)
-		var got string
-		skipFallback := false
-		if !c.managed && !reported && rc.EndpointType != "decision" && rc.EndpointType != "embedding" {
-			if usd, priced, handled := p.priceBYOKModelDBOrOrg(rc, a, usage, card, source); handled {
-				skipFallback = true
-				if priced {
-					c.upstream = usdToMicros(usd)
-					c.billed, c.landed = billedAndLanded(c.upstream, false, p.markupBps, c.upstreamFeeBps, c.processingFeeBps)
-					if source == "" || source == models.CostSourceUnpriced {
-						c.source = models.CostSourceModelDB
-					} else {
-						c.source = source
-					}
-					ok = true
-				}
-			}
-		}
-		if !ok && !skipFallback {
-			c.upstream, c.billed, c.landed, got, ok = PriceAttempt(&priced, usage, card, p.markupBps, c.upstreamFeeBps)
-			c.source = source
-			if got == string(models.CostSourceProviderReported) {
-				c.source = models.CostSourceProviderReported
-				c.reportedUSD, _ = reportedCost(usage)
-			} else if !ok && !c.managed && source == models.CostSourceOrgCustom && usage != nil && validZeroOrgCard(card) {
-				// Any valid finite non-negative org custom rate (including explicit zero)
-				// is recorded as org_custom whenever the response carries usage.
-				c.upstream, c.billed, c.landed = 0, 0, 0
-				c.source = models.CostSourceOrgCustom
-				ok = true
-			}
-		}
-		p.addServerToolFees(rc, &priced, usage, card, ok, &c)
+		var card models.PriceCard
+		card, listSource = p.cardFor(rc, a, serving, c.managed, usage)
+		ok = p.priceTokens(rc, &priced, usage, card, listSource, reported, &c)
 	}
 	if c.priced = ok; !ok {
 		c.upstream, c.billed, c.landed, c.source = 0, 0, 0, models.CostSourceUnpriced
@@ -241,6 +219,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 			c.source = models.CostSourceModelDB
 			return c
 		}
+		if !c.managed && !prepaidKey(rc) && p.priceAfterMiss(rc, &priced, usage, listSource, serving, modality, orgPricingSnapshot, &c) {
+			return c
+		}
 		if c.managed {
 			countUnpricedManaged()
 			slog.Warn("managed attempt has no price; it was not billed",
@@ -253,6 +234,45 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 	}
 	p.nativeHoldFloor(a, usage, serving, modality, &c)
 	return c
+}
+
+// priceTokens prices usage on card, the card of source that cardFor found for
+// a, into c. reported is whether usage carried an upstream's stated cost
+// before cardFor read it. It returns false when nothing prices a.
+func (p *Plugin) priceTokens(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource, reported bool, c *attemptCost) bool {
+	var got string
+	ok, skipFallback := false, false
+	if !c.managed && !reported && rc.EndpointType != "decision" && rc.EndpointType != "embedding" {
+		if usd, priced, handled := p.priceBYOKModelDBOrOrg(rc, a, usage, card, source); handled {
+			skipFallback = true
+			if priced {
+				c.upstream = usdToMicros(usd)
+				c.billed, c.landed = billedAndLanded(c.upstream, false, p.markupBps, c.upstreamFeeBps, c.processingFeeBps)
+				if source == "" || source == models.CostSourceUnpriced {
+					c.source = models.CostSourceModelDB
+				} else {
+					c.source = source
+				}
+				ok = true
+			}
+		}
+	}
+	if !ok && !skipFallback {
+		c.upstream, c.billed, c.landed, got, ok = PriceAttempt(a, usage, card, p.markupBps, c.upstreamFeeBps)
+		c.source = source
+		if got == string(models.CostSourceProviderReported) {
+			c.source = models.CostSourceProviderReported
+			c.reportedUSD, _ = reportedCost(usage)
+		} else if !ok && !c.managed && source == models.CostSourceOrgCustom && usage != nil && validZeroOrgCard(card) {
+			// Any valid finite non-negative org custom rate (including explicit zero)
+			// is recorded as org_custom whenever the response carries usage.
+			c.upstream, c.billed, c.landed = 0, 0, 0
+			c.source = models.CostSourceOrgCustom
+			ok = true
+		}
+	}
+	p.addServerToolFees(rc, a, usage, card, ok, c)
+	return ok
 }
 
 // attemptUsage is the usage a is priced on, as its own copy: the response's
@@ -274,13 +294,18 @@ func attemptUsage(rc *models.RequestContext, a *models.Attempt, serving bool) *m
 	case rc.EndpointType == "embedding":
 		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
 			u = embeddingUsage(rc.EmbeddingResponse.Usage)
+		} else if acc := rc.UsageForAccounting(); acc != nil {
+			cp := *acc
+			u = &cp
 		}
 	case rc.Response != nil && rc.Response.Usage != nil:
 		cp := *rc.Response.Usage
 		u = &cp
-	case rc.WithheldUsage != nil:
-		cp := *rc.WithheldUsage
-		u = &cp
+	default:
+		if acc := rc.UsageForAccounting(); acc != nil {
+			cp := *acc
+			u = &cp
+		}
 	}
 	if u != nil && rc.Metadata["cache_status"] == "hit" {
 		u.ParseDetails()
@@ -291,6 +316,15 @@ func attemptUsage(rc *models.RequestContext, a *models.Attempt, serving bool) *m
 		u.PromptTokensDetails = nil
 	}
 	return u
+}
+
+// catalogueNames are the names the BYOK attempt a's model is looked up under,
+// for its recorded cost and for the price a budget holds it at.
+func catalogueNames(rc *models.RequestContext, a *models.Attempt) []string {
+	if movesDownModelChain(a.Kind) {
+		return []string{a.Model}
+	}
+	return modelCandidates(rc, a.Model)
 }
 
 func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
@@ -316,10 +350,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 	}
 	table := p.priceTableName(rc, a.Provider)
-	candidates := modelCandidates(rc, a.Model)
-	if movesDownModelChain(a.Kind) {
-		candidates = []string{a.Model}
-	}
+	candidates := catalogueNames(rc, a)
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
@@ -377,7 +408,10 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 			return false
 		}
 		if wire == "" || a.Provider == "" {
-			return db.StatedFree(alias, a.Provider, table)
+			if freeKey, ok := db.StatedFreeKey(alias, a.Provider, table); ok {
+				return orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil
+			}
+			return false
 		}
 		if db.StatedNonzero(alias, a.Provider, table) {
 			return false
@@ -389,13 +423,33 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 				return false
 			}
 		}
-		return db.StatedFree(alias, a.Provider, table) || db.StatedFree(wire, a.Provider, wireTable)
+		if freeKey, ok := db.StatedFreeKey(alias, a.Provider, table); ok {
+			if orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil {
+				return true
+			}
+		}
+		var freeKey string
+		var ok bool
+		if wireTable == "azure" || a.Provider == "azure" {
+			freeKey, ok = db.StatedFreeForProvider(wire, a.Provider, wireTable)
+		} else {
+			freeKey, ok = db.StatedFreeKey(wire, a.Provider, wireTable)
+		}
+		if !ok {
+			return false
+		}
+		return orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil
 	}
-	if rc.EndpointType != "" && rc.EndpointType != "chat" && rc.EndpointType != "responses" && rc.EndpointType != "messages" && rc.EndpointType != "completion" && rc.EndpointType != "completions" {
+	switch rc.EndpointType {
+	case "", "chat", "responses", "messages", "completion", "completions", "anthropic_messages", "genai_generate", "genai_stream":
+	default:
 		return false
 	}
 	if db.StatedFree(a.Model, a.Provider, table) {
 		return true
+	}
+	if movesDownModelChain(a.Kind) {
+		return false // rc.Model is a model that failed, not the one that served
 	}
 	if rc.ResolvedModel != "" && rc.Model != "" && rc.Model != a.Model && db.StatedFree(rc.Model, a.Provider, table) {
 		return true
@@ -461,7 +515,7 @@ func servingIndex(rc *models.RequestContext, attempts []models.Attempt) int {
 func served(rc *models.RequestContext) bool {
 	switch rc.EndpointType {
 	case "embedding":
-		return rc.EmbeddingResponse != nil
+		return rc.EmbeddingResponse != nil || rc.ProviderUsage != nil
 	case "image":
 		return rc.ImageResponse != nil
 	case "speech", "speech_stream", "speech_relay", "genai_embed":
@@ -479,7 +533,7 @@ func served(rc *models.RequestContext) bool {
 	case "search":
 		return rc.SearchRequest != nil && rc.SearchResponse != nil
 	default:
-		return rc.Response != nil || rc.WithheldUsage != nil
+		return rc.Response != nil || rc.WithheldUsage != nil || rc.ProviderUsage != nil
 	}
 }
 

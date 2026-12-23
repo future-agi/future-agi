@@ -23,7 +23,12 @@ func setChargeEvidenceHeaders(w http.ResponseWriter, rc *models.RequestContext) 
 	known := evidence.Finalized && evidence.Known && evidence.Micros >= 0
 	header := w.Header()
 	header.Set("x-agentcc-charge-known", strconv.FormatBool(known))
-	header.Set("x-agentcc-charge-billable", strconv.FormatBool(evidence.Finalized && evidence.Billable))
+	// A stream sends its headers before its charge is final. Until then whether
+	// it is billable is unknown, and "false" would be read as free.
+	header.Del("x-agentcc-charge-billable")
+	if evidence.Finalized {
+		header.Set("x-agentcc-charge-billable", strconv.FormatBool(evidence.Billable))
+	}
 	header.Del("x-agentcc-charge")
 	if known {
 		header.Set("x-agentcc-charge", strconv.FormatFloat(float64(evidence.Micros)/1e6, 'f', 6, 64))

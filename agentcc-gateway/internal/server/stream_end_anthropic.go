@@ -32,6 +32,8 @@ import (
 // other end.
 func anthropicStreamEndError(ctx context.Context, err error) *models.APIError {
 	switch {
+	case isServerShutdown(ctx):
+		return errServerShutdownAPI()
 	case errors.Is(ctx.Err(), context.Canceled):
 		return nil
 	case ctx.Err() != nil:

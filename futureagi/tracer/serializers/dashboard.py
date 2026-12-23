@@ -1458,6 +1458,9 @@ class DashboardFilterValueOptionSerializer(serializers.Serializer):
     name = serializers.CharField(required=False)
     email = serializers.CharField(required=False)
     description = serializers.CharField(required=False)
+    # Additive: the sessions that carried a System field's value over the
+    # read's 7-day window (a trace with no session counts as one).
+    count = serializers.IntegerField(required=False, min_value=0)
 
 
 class DashboardFilterValuesResultSerializer(serializers.Serializer):

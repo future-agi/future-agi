@@ -20,6 +20,7 @@ import { useRef } from "react";
 import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 import axiosInstance, { endpoints } from "src/utils/axios";
 import { LOGIN_ERROR_CODES } from "src/utils/constants";
+import { loginFailure } from "src/utils/authOutcomeEvents";
 import { useSnackbar } from "src/components/snackbar";
 import { useMutation } from "@tanstack/react-query";
 import { useParams } from "src/routes/hooks";
@@ -348,6 +349,10 @@ export default function JwtLoginView() {
     try {
       token = await getRecaptchaToken("login");
     } catch (err) {
+      trackEvent(Events.loginFailed, {
+        reason_code: "recaptcha_not_ready",
+        status_code: 0,
+      });
       setRecaptchaFailed(true);
       return;
     }
@@ -402,6 +407,7 @@ export default function JwtLoginView() {
       }
     } catch (error) {
       clearPendingAuthMethod();
+      trackEvent(Events.loginFailed, loginFailure(error));
       const errorCode = error?.result?.error_code || error?.error_code;
       if (errorCode) {
         switch (errorCode) {

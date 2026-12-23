@@ -1314,6 +1314,65 @@ export default function AlertSettingsForm({
                   />
                 </Stack>
               </ShowComponent>
+              <ShowComponent
+                condition={selectedNotificationMethod === "pagerduty"}
+              >
+                <Stack
+                  sx={{
+                    padding: 3,
+                    gap: 3,
+                  }}
+                >
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    fieldType="password"
+                    placeholder={
+                      defaultValues?.notification?.pagerduty?.configured
+                        ? "Saved routing key (leave unchanged or enter a new key)"
+                        : "Enter PagerDuty Events API v2 routing key"
+                    }
+                    fieldName="notification.pagerduty.routingKey"
+                    label="PagerDuty Routing Key"
+                    size="small"
+                    fullWidth
+                  />
+                </Stack>
+              </ShowComponent>
+              <ShowComponent
+                condition={selectedNotificationMethod === "dynatrace"}
+              >
+                <Stack
+                  sx={{
+                    padding: 3,
+                    gap: 3,
+                  }}
+                >
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    placeholder="Enter Dynatrace environment URL (e.g. https://abc12345.live.dynatrace.com)"
+                    fieldName="notification.dynatrace.environmentUrl"
+                    label="Dynatrace Environment URL"
+                    size="small"
+                    fullWidth
+                  />
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    fieldType="password"
+                    placeholder={
+                      defaultValues?.notification?.dynatrace?.configured
+                        ? "Saved API token (leave unchanged or enter a new token)"
+                        : "Enter Dynatrace API token (events.ingest scope)"
+                    }
+                    fieldName="notification.dynatrace.apiToken"
+                    label="Dynatrace API Token"
+                    size="small"
+                    fullWidth
+                  />
+                </Stack>
+              </ShowComponent>
             </Box>
           </CardWrapper>
           {submitError && (

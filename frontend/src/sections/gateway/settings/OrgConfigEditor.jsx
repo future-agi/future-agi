@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useEffect, useId, useMemo, useRef } from "react";
-import { isEqual } from "lodash";
+import { useQueryClient } from "@tanstack/react-query";
+import { isEqual, pickBy } from "lodash";
 import {
   Alert,
   DialogTitle,
@@ -33,6 +34,8 @@ import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import {
   buildConfigPatch,
   guardrailsForSave,
+  isConfigConflict,
+  ORG_CONFIG_QUERY_KEY,
   useConfigPatch,
 } from "../hooks/useConfigPatch";
 import {
@@ -214,7 +217,11 @@ const ScopedOrgConfigEditor = ({
   const alertErrorId = useId();
   const [applyBusy, setApplyBusy] = useState(false);
   const [receipt, setReceipt] = useState(savedReceipt);
+  const queryClient = useQueryClient();
   const [savedVersion, setSavedVersion] = useState(null);
+  // Sections whose values here are from an older version than savedVersion,
+  // each with that version.
+  const [olderBases, setOlderBases] = useState({});
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
   const [changeNote, setChangeNote] = useState("");
   const savedSnapshot = useRef(null);
@@ -285,6 +292,7 @@ const ScopedOrgConfigEditor = ({
             ? initialConfig?.version
             : null,
       );
+      setOlderBases(useRetained ? retained.olderBases : {});
       setTab(editorTabId(defaultTab));
     }
 
@@ -346,6 +354,48 @@ const ScopedOrgConfigEditor = ({
     applyBusy ||
     JSON.stringify(budgetsForSave) !== JSON.stringify(saved.budgets) ||
     JSON.stringify(draft.routing) !== JSON.stringify(saved.routing);
+  // After a write of `written` made `version`, those sections are based on it.
+  // Another section is too when `config`, the read of that version, still holds
+  // what the draft was opened from. If not, someone else changed it: it keeps
+  // its older version, so a save of it is refused instead of undoing that.
+  const moveBase = (version, written, config) => {
+    const read =
+      version != null && config?.version === version
+        ? readSections(config)
+        : null;
+    const older = Object.fromEntries(
+      SECTION_KEYS.filter(
+        (key) =>
+          !written.includes(key) && !(read && isEqual(read[key], saved[key])),
+      ).map((key) => [key, olderBases[key] ?? savedVersion]),
+    );
+    setOlderBases(older);
+    setSavedVersion(version);
+    return older;
+  };
+  // After a refused save: a section that changed since it was read here takes
+  // its newest values, and its edits go. The other edits stay. A failed read
+  // changes nothing.
+  const loadChangedSections = () => {
+    const query = queryClient.getQueryState([ORG_CONFIG_QUERY_KEY]);
+    const config = query?.data;
+    if (
+      !config ||
+      query.isInvalidated ||
+      (config.organization &&
+        String(config.organization) !== String(currentOrganizationId))
+    )
+      return;
+    const read = readSections(config);
+    const changed = pickBy(read, (value, key) => !isEqual(value, saved[key]));
+    setSaved(read);
+    setDraft((current) => ({ ...current, ...changed }));
+    if (changed.budgets) setAlertEntry(null);
+    if (changed.cache) setCacheThresholdEntry(null);
+    setSavedVersion(config.version ?? null);
+    setOlderBases({});
+    savedSnapshot.current = null;
+  };
   const admissionApplied = (config) => {
     const current = readSections(config);
     const rebase = (value) => ({
@@ -356,7 +406,7 @@ const ScopedOrgConfigEditor = ({
     setSaved(rebase);
     setDraft(rebase);
     setAlertEntry(null);
-    setSavedVersion(config?.version ?? null);
+    moveBase(config?.version ?? null, ["budgets", "routing"], config);
     savedSnapshot.current = null;
     // Newer than the page read current now (not when the change started),
     // and outranked by the page's next read.
@@ -415,8 +465,21 @@ const ScopedOrgConfigEditor = ({
       return;
     setSaveUnconfirmed(false);
     const submittedDraft = draft;
+    // One version goes with the patch. Of several bases the lowest is sent. It
+    // is the oldest one, unless a rollback made a lower version active since.
+    const bases = Object.keys(patch)
+      .map((key) => olderBases[key])
+      .filter(Boolean);
     saveConfig.mutate(
-      { gatewayId, patch, saved, changeDescription: changeNote },
+      {
+        gatewayId,
+        patch,
+        saved: {
+          ...saved,
+          version: bases.length ? Math.min(...bases) : savedVersion,
+        },
+        changeDescription: changeNote,
+      },
       {
         onSuccess: (result) => {
           if (!active.current) return;
@@ -463,9 +526,14 @@ const ScopedOrgConfigEditor = ({
           const remaining = rebaseDraft(latestDraft.current);
           setSaved(stored);
           setDraft(rebaseDraft);
-          setSavedVersion(version);
+          const older = moveBase(
+            version,
+            Object.keys(patch),
+            queryClient.getQueryData([ORG_CONFIG_QUERY_KEY]),
+          );
           savedSnapshot.current = {
             version,
+            olderBases: older,
             sections: stored,
             baseConfig: initialConfig,
             baseReadAt: initialConfigUpdatedAt,
@@ -491,6 +559,8 @@ const ScopedOrgConfigEditor = ({
           )
             onClose();
         },
+        onError: (err) =>
+          active.current && isConfigConflict(err) && loadChangedSections(),
       },
     );
   };
@@ -755,6 +825,7 @@ const ScopedOrgConfigEditor = ({
                 }}
               >
                 <AdmissionCapEditor
+                  gatewayId={gatewayId}
                   panelRef={admissionPanelRef}
                   headingRef={admissionHeadingRef}
                   blocked={admissionBlocked}

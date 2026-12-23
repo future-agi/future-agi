@@ -1,12 +1,15 @@
 import contextlib
 import contextvars
 import copy
+import ipaddress
 import re
 import secrets
+import string
 import time
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+from functools import lru_cache
 from typing import Any, NamedTuple, TypeVar
 
 from django.db.models import Q
@@ -21,8 +24,10 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     canonical_check_name,
     check_collision_error,
+    go_pattern_error,
     guardrail_check_collisions,
     guardrail_check_config_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     mask_guardrail_config_secrets,
     redact_action_error,
@@ -35,6 +40,7 @@ from agentcc.guardrail_settings import (
 from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.org_config_defaults import (
+    cache_default_ttl_error,
     cache_semantic_threshold_error,
     default_cache_config,
     default_cost_tracking_config,
@@ -44,7 +50,9 @@ from agentcc.org_config_defaults import (
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
+    active_org_keys,
     budget_keys_validation_error,
+    budget_limits_error,
     match_budget_keys,
 )
 from agentcc.services.config_push import (
@@ -97,6 +105,88 @@ def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None
                 f"mcp.servers.{server_id}: "
                 f"a server id must match {_MCP_SERVER_ID.pattern}"
             )
+    return None
+
+
+def privacy_patterns_error(
+    privacy: object, *, remedy: str = "Correct it or remove it."
+) -> str | None:
+    """Return an error naming the first redaction pattern the gateway cannot run.
+
+    Checked only while the patterns are in use, so redaction with a bad pattern
+    stored can still be turned off or moved to another mode.
+    """
+    if not isinstance(privacy, dict):
+        return None
+    try:
+        enabled = _ENABLED.validate_python(privacy.get("enabled"))
+    except ValueError:
+        # Null is off; the gateway contract refuses any other value.
+        enabled = False
+    if not enabled or privacy.get("mode") not in (None, "", "patterns"):
+        return None
+    for key in ("redact_patterns", "redactPatterns"):
+        entries = privacy.get(key)
+        if not isinstance(entries, list):
+            continue
+        for number, entry in enumerate(entries, 1):
+            pattern = entry.get("pattern") if isinstance(entry, dict) else None
+            if not isinstance(pattern, str):
+                continue
+            if reason := go_pattern_error(pattern):
+                name = entry.get("name")
+                label = f"'{str(name)[:64]}'" if name else f"number {number}"
+                return (
+                    f"Redaction pattern {label} cannot run on the gateway: "
+                    f"{reason}. {remedy}"
+                )
+    return None
+
+
+def _gateway_reads_ip(entry: object) -> bool:
+    """Whether the gateway's IP list parser (ipacl.go parseCIDROrIP) reads ``entry``."""
+    if not isinstance(entry, str):
+        return False
+    address, slash, prefix = entry.strip(string.whitespace).partition("/")
+    # Python also reads an IPv6 zone and a netmask after the slash; Go does not.
+    if "%" in address or (slash and not (prefix.isascii() and prefix.isdigit())):
+        return False
+    try:
+        ipaddress.ip_network(f"{address}{slash}{prefix}", strict=False)
+    except ValueError:
+        return False
+    return True
+
+
+def ip_acl_error(
+    ip_acl: object,
+    *,
+    remedy: str = "Remove it, or enter it like 203.0.113.7 or 203.0.113.0/24.",
+) -> str | None:
+    """Return an error naming the first entry the gateway cannot use.
+
+    A list that is turned off is not checked: it blocks nothing, and one stored
+    with a bad entry must stay possible to turn off.
+    """
+    if not isinstance(ip_acl, dict):
+        return None
+    try:
+        enabled = _ENABLED.validate_python(ip_acl.get("enabled"))
+    except ValueError:
+        # Null is off; the gateway contract refuses any other value.
+        enabled = False
+    if not enabled:
+        return None
+    for key in ("allow", "deny"):
+        entries = ip_acl.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not _gateway_reads_ip(entry):
+                return (
+                    f"The IP {key} list has an entry that is not an IP address or "
+                    f"CIDR range: '{str(entry)[:64]}'. {remedy}"
+                )
     return None
 
 
@@ -909,6 +999,11 @@ def prepare_global_policy_eval_ids(
 
 
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # A list of versions reads the organization's keys once.
+        self._keys_of = lru_cache(maxsize=None)(active_org_keys)
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["cost_tracking"] = normalize_cost_tracking_config(
@@ -964,6 +1059,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["budget_key_matches"] = match_budget_keys(
             getattr(instance, "organization", None),
             data.get("budgets"),
+            self._keys_of,
         )
         return data
 
@@ -1008,6 +1104,42 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         ]
 
 
+ORG_CONFIG_LIST_MAX_PAGE_SIZE = 100
+
+
+class OrgConfigListQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=ORG_CONFIG_LIST_MAX_PAGE_SIZE,
+        help_text="Most versions to return in one page, newest first. Without "
+        "it, every version is returned in one answer.",
+    )
+    before_version = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        help_text="Return the versions older than this one: the "
+        "next_before_version of the page before. Needs limit.",
+    )
+
+    def validate(self, attrs):
+        if "before_version" in attrs and "limit" not in attrs:
+            raise serializers.ValidationError(
+                {"limit": "limit is required with before_version."}
+            )
+        return attrs
+
+
+class OrgConfigListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccOrgConfigSerializer(many=True)
+    next_before_version = serializers.IntegerField(
+        required=False,
+        help_text="The before_version of the next page. Sent only with limit, "
+        "while older versions remain.",
+    )
+
+
 class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     """Serializer for creating a new org config version."""
 
@@ -1046,6 +1178,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
+        if reason := guardrails_empty_pattern_error(value):
+            raise serializers.ValidationError(reason)
         validate_inline_key_policies(
             value, organization=self.context.get("organization"), lookups=lookups
         )
@@ -1076,6 +1210,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "cache.semantic.enabled must be a boolean"
             )
+        if reason := cache_default_ttl_error(value):
+            raise serializers.ValidationError(reason)
         if reason := cache_semantic_threshold_error(value):
             raise serializers.ValidationError(reason)
         return normalize_cache_config(value)
@@ -1132,6 +1268,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                             raise serializers.ValidationError(
                                 f"budgets.{level_key}.{name}.per_model.{model_name} must be a number"
                             ) from None
+        if reason := budget_limits_error(value):
+            raise serializers.ValidationError(reason)
         org = self.context.get("organization")
         if org is not None:
             key_error = budget_keys_validation_error(org, value)
@@ -1147,6 +1285,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_ip_acl(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("ip_acl must be a JSON object")
+        if reason := ip_acl_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_alerting(self, value):
@@ -1162,6 +1302,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_privacy(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("privacy must be a JSON object")
+        if reason := privacy_patterns_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_tool_policy(self, value):

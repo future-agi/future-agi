@@ -1,0 +1,163 @@
+// Where a question came from, kept with its run (the start's `origin`, the
+// summary's `scope.origin`): its way back, the split by version a change
+// explanation asks for, what it checks (a "did it resolve?" question is
+// compared with Topics' resolution rate) and its problem answer.
+
+const VIEW_WORDS = /^From (Traces|Spans|Sessions|Users)$/;
+// The explanation's own lanes, as the summary's split names them.
+const SPLIT_BY = { prompt: "prompt_version", model: "model" };
+
+/**
+ * Whether a link leads to a page of this app. Browsers read "\" as "/" and
+ * drop tabs and line breaks, so "/\host" or "/<tab>/host" would leave the
+ * app just as "//host" does.
+ */
+export const inAppHref = (href) =>
+  typeof href === "string" &&
+  href.startsWith("/") &&
+  !href.startsWith("//") &&
+  ![...href].some((char) => char === "\\" || char < " ");
+
+const inApp = inAppHref;
+
+const text = (value, max) =>
+  typeof value === "string" && value.trim()
+    ? value.trim().slice(0, max)
+    : undefined;
+
+/**
+ * The split a hand-over asks for: a change explanation's version or model
+ * (`split: {lane, value, label}`), else the time of the change
+ * (`windows.after`). Undefined without either.
+ */
+export function seedSplit(seed) {
+  const split = seed?.split;
+  const by = SPLIT_BY[split?.lane];
+  if (by && text(split.value, 255))
+    return {
+      by,
+      value: text(split.value, 255),
+      ...(text(split.label, 200) ? { label: text(split.label, 200) } : {}),
+    };
+  const at = seed?.windows?.after?.[0];
+  if (at && seed?.windows?.before)
+    return { by: "window", at: String(at), label: "After the change" };
+  return undefined;
+}
+
+/**
+ * A topic's names for its question's Yes and No conversations (Track as
+ * topic's), while the one question asked is still the one it was handed
+ * over with: an edited question, or another beside it, is not what they
+ * name.
+ */
+function trackNames(seed, asked) {
+  const names = seed?.trackNames;
+  if (!Array.isArray(names) || names.length !== 2) return undefined;
+  const kept = names.map((name) => text(name, 60));
+  if (!kept.every(Boolean) || asked?.length !== 1) return undefined;
+  const handed = text(seed.questions?.[0]?.question, 2000);
+  const same = handed && text(asked[0]?.question, 2000) === handed;
+  return same ? kept : undefined;
+}
+
+/**
+ * The origin a start keeps, from the hand-over the composer opened with:
+ * a topic, a change explanation or an Observe view (its way back, as
+ * `seed.back` names it), what it checks and its split. Null when the
+ * question started here. `asked`: the questions started, so a topic's
+ * Track names go only with the question they name.
+ */
+export function originFromSeed(seed, asked = []) {
+  if (!seed) return null;
+  const back = inApp(seed.back?.href) ? seed.back : null;
+  const topic = seed.topic;
+  const fromWhy = seed.source === "Change explanation";
+  let kind = null;
+  let label;
+  if (topic) {
+    kind = "topic";
+    label = text(topic.name, 200) || text(seed.label, 200);
+  } else if (fromWhy) {
+    kind = "why";
+    label = "The explanation";
+  } else if (back && VIEW_WORDS.test(back.from || "")) {
+    kind = "view";
+    label = back.from.replace(/^From /, "");
+  } else if (seed.origin?.kind === "ask") {
+    kind = "ask";
+    label = text(seed.origin.label, 200);
+  }
+  const check =
+    seed.check === "resolution" || seed.writtenFrom === "resolution"
+      ? "resolution"
+      : undefined;
+  const split = seedSplit(seed);
+  const problem = text(seed.problem, 100);
+  const track = topic ? trackNames(seed, asked) : undefined;
+  const href = back?.href || (inApp(seed.origin?.href) && seed.origin.href);
+  if (!kind && !check && !split) return null;
+  return {
+    kind: kind || "ask",
+    ...(label ? { label } : {}),
+    ...(href ? { href } : {}),
+    ...(check ? { check } : {}),
+    ...(split ? { split } : {}),
+    ...(problem ? { problem } : {}),
+    ...(track ? { track } : {}),
+  };
+}
+
+/** The summary's `split` parameter for an origin's split, or null. */
+export function splitParam(origin) {
+  const split = origin?.split;
+  if (!split?.by) return null;
+  const { by, value, at } = split;
+  return JSON.stringify({
+    by,
+    ...(value ? { value } : {}),
+    ...(at ? { at } : {}),
+  });
+}
+
+/** A run's way back inside the hub, `{label, href}`, or null for Ask's. */
+export function originBack(origin) {
+  if (!origin || !inApp(origin.href) || !text(origin.label, 200)) return null;
+  return { label: text(origin.label, 200), href: origin.href };
+}
+
+/**
+ * A run's way back inside the hub: where it came from, else, for a run
+ * scoped to a topic that kept no origin (a seeded or older run), that
+ * topic's page, named for the topic. Null for Ask's own way back.
+ * `topicHref(lens, topicId)` builds the topic page's link.
+ */
+export function runBack(origin, topic, topicHref) {
+  const kept = originBack(origin);
+  if (kept) return kept;
+  const name = text(topic?.name, 200);
+  if (!name || !topic?.topic_id || !topic?.lens || !topicHref) return null;
+  const href = topicHref(topic.lens, String(topic.topic_id));
+  return inApp(href) ? { label: name, href } : null;
+}
+
+/** The answer that means something went wrong: "No" unless it says. */
+export const originProblem = (origin) => text(origin?.problem, 100) || "No";
+
+/** How a split's two sides are named: "Prompt v2.4" against the rest. */
+export function splitSides(split, noun) {
+  const named = split?.label || split?.value || "";
+  if (split?.by === "window")
+    return { with: "After the change", without: "Before the change" };
+  if (split?.by === "model")
+    return { with: `${named} ${noun}`.trim(), without: "Other models" };
+  return { with: `${named} ${noun}`.trim(), without: "Earlier versions" };
+}
+
+/** "Split by prompt version", "Split by model", "Split by the change". */
+export const splitTitle = (split) =>
+  split?.by === "model"
+    ? "Split by model"
+    : split?.by === "window"
+      ? "Split by the change"
+      : "Split by prompt version";

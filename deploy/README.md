@@ -303,8 +303,14 @@ notice. This does not disable actual filtering over the source records.
 `query_complete: true` means the requested index page was read successfully, not
 that all retained history has been indexed. The API keeps `query_exact: false`;
 an empty page or exhausted cursor is not backfill-completion evidence. Pickers
-do not probe source spans, infer coverage from the oldest observation, or require
+read source spans only to decide whether an indexed value may be shown, so a value
+held by deleted spans alone is left out for text, numbers and models. They do not
+search spans for values, infer coverage from the oldest observation, or require
 an arrival-time index. Actual catalog read failures still return errors.
+
+Deleting a trace or span does not remove its values from the indexes, so they can
+still be suggested. A value that holds a URL is checked against the stored spans
+each time it is read, and is left out once the spans that hold it are deleted.
 
 Run the span backfill for each project over your retention window before you rely
 on the new pickers.
@@ -358,7 +364,13 @@ publication receipts deliberately report `consumer_visibility_verified: false`.
 Resuming with the same `--checkpoint` is safe; a checkpoint written by an older
 oldest-first build is rejected rather than resumed in the wrong direction.
 
-A fresh install needs none of this: there is no history to recover.
+A fresh install needs none of this for spans sent to the collector: there is no
+history to recover. Spans the backend stores itself, created through the REST span
+endpoints (one by one or in bulk) or sent to the Langfuse-compatible ingestion
+endpoint, do not pass through the collector, so the indexes never see them. They
+can be filtered as usual. To have their attributes suggested, run the same
+backfill for those projects, and run it again, with a new checkpoint file, for the
+time range of later spans.
 
 ### Saved tags (041, off by default)
 
@@ -899,11 +911,13 @@ The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
 `8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets
 `FI_UI_BIND` and `FI_GATEWAY_BIND`; releases up to v1.68.0 listened on every
 interface. `./bin/update --production apply --stage` keeps an install that
-listened on every interface as it was (it writes `0.0.0.0` and says so), but
-this manual upgrade and `deploy/setup.sh` do not. The manual upgrade says
-nothing; `deploy/setup.sh`, on an existing file, prints a notice naming
-whichever of the two variables the file leaves unset, and writes neither (set
-it to `127.0.0.1` to keep the default and silence the notice).
+listened on every interface as it was: it writes the variables with an empty
+value, which means every IPv4 and IPv6 interface (`0.0.0.0` or `::` when the
+port was published on IPv4 only or IPv6 only), and says so. This manual
+upgrade and `deploy/setup.sh` do not. The manual upgrade says nothing;
+`deploy/setup.sh`, on an existing file, prints a notice naming whichever of the
+two variables the file leaves unset, and writes neither (set it to `127.0.0.1`
+to keep the default and silence the notice).
 
 - **Not affected:** a TLS proxy on the same host that forwards to
   `localhost:3000` or `127.0.0.1:3000`, as in the Caddy and nginx examples
@@ -921,12 +935,13 @@ FI_UI_BIND=0.0.0.0
 FI_GATEWAY_BIND=0.0.0.0   # only if callers on other machines use :8090
 ```
 
-Both ports serve plain HTTP, and `0.0.0.0` publishes them on every interface
-of the host. Docker's published ports bypass host firewalls such as `ufw`, so
-restrict them to the proxy's address with your cloud firewall, security group
-or the `DOCKER-USER` chain, and keep them off the internet (the pre-flight
-checklist below: the frontend is not exposed publicly on port 3000). Leave
-both unset (or `127.0.0.1`) when the proxy runs on the host.
+Both ports serve plain HTTP, and `0.0.0.0` or an empty value publishes them on
+every interface of the host. Docker's published ports bypass host firewalls
+such as `ufw`, so restrict them to the proxy's address with your cloud
+firewall, security group or the `DOCKER-USER` chain, and keep them off the
+internet (the pre-flight checklist below: the frontend is not exposed publicly
+on port 3000). Leave both unset (or `127.0.0.1`) when the proxy runs on the
+host.
 
 ```bash
 COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \

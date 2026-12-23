@@ -36,7 +36,11 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
-import { FIELD_LABEL_OFFSET, atFieldSx } from "../components/frame/fieldRow";
+import {
+  FIELD_LABEL_OFFSET,
+  atFieldSx,
+  smallFieldSx,
+} from "../components/frame/fieldRow";
 import { maskedKey } from "./maskedKey";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -144,7 +148,7 @@ const AWS_REGIONS = [
 
 // A custom provider's name is its ID: model IDs are prefixed with it, keys
 // allow it by name, and saving under a name that exists replaces that provider.
-const customNameError = (value, existingNames) => {
+const customNameError = (value, existingNames, existingProviders = EMPTY_PROVIDERS) => {
   if (!value) return "Name is required";
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value)) {
     return "Use lowercase letters, digits, - and _, starting with a letter or digit";
@@ -152,7 +156,14 @@ const customNameError = (value, existingNames) => {
   if (value !== "custom" && Object.hasOwn(PROVIDER_PRESETS, value)) {
     return `"${value}" is a built-in provider. Choose it from the Provider list, or use another name`;
   }
-  if (existingNames.includes(value)) {
+  const lowered = value.toLowerCase();
+  const matchedName = existingNames.find(
+    (entry) => String(entry).toLowerCase() === lowered,
+  );
+  if (matchedName) {
+    if (existingProviders[matchedName]?.enabled === false) {
+      return `A turned-off provider named "${value}" already exists. Use another name to avoid overwriting its saved key`;
+    }
     return `A provider named "${value}" already exists. Use another name, or edit that provider`;
   }
   return "";
@@ -330,13 +341,30 @@ PresetNote.propTypes = {
 
 const EMPTY_PROVIDERS = Object.freeze({});
 
-const firstUnconnectedPreset = (connected) =>
-  Object.keys(PROVIDER_PRESETS).find(
-    (key) =>
-      key !== "custom" &&
-      key !== "custom-systemone" &&
-      !connected.includes(key),
-  ) ?? "custom";
+const findExistingProviderKey = (existingProviders, targetName) => {
+  if (!targetName || targetName === "custom") return null;
+  if (Object.hasOwn(existingProviders, targetName)) return targetName;
+  const lowered = String(targetName).trim().toLowerCase();
+  return (
+    Object.keys(existingProviders).find(
+      (key) => String(key).trim().toLowerCase() === lowered,
+    ) ?? null
+  );
+};
+
+const firstUnconnectedPreset = (connected) => {
+  const connectedLower = new Set(
+    connected.map((entry) => String(entry).trim().toLowerCase()),
+  );
+  return (
+    Object.keys(PROVIDER_PRESETS).find(
+      (key) =>
+        key !== "custom" &&
+        key !== "custom-systemone" &&
+        !connectedLower.has(key.toLowerCase()),
+    ) ?? "custom"
+  );
+};
 
 const AddProviderDialog = ({
   open,
@@ -367,22 +395,36 @@ const AddProviderDialog = ({
   const [name, setName] = useState(addDefaultName);
   // Keep the picker available when arriving from Add, but hydrate the actual
   // connection and label its action as an edit. No write occurs on selection.
+  const matchedExistingKey = findExistingProviderKey(existingProviders, name);
+  const disabledExistingProvider =
+    !editTarget &&
+    Boolean(matchedExistingKey) &&
+    existingProviders[matchedExistingKey]?.enabled === false;
   const provider = useMemo(
     () =>
       editTarget ||
-      (name !== "custom" &&
-      Object.hasOwn(existingProviders, name) &&
-      existingProviders[name]
-        ? { name, config: existingProviders[name] }
+      (matchedExistingKey &&
+      existingProviders[matchedExistingKey] &&
+      existingProviders[matchedExistingKey].enabled !== false
+        ? {
+            name: matchedExistingKey,
+            config: existingProviders[matchedExistingKey],
+          }
         : null),
-    [editTarget, existingProviders, name],
+    [editTarget, existingProviders, matchedExistingKey],
   );
   const isEditMode = Boolean(provider);
   const connectedNames = Array.from(
     new Set([...existingNames, ...Object.keys(existingProviders)]),
   );
+  const connectedNamesLower = new Set(
+    connectedNames.map((entry) => String(entry).trim().toLowerCase()),
+  );
   const missingConnectedConfig =
-    !isEditMode && name !== "custom" && connectedNames.includes(name);
+    !isEditMode &&
+    !disabledExistingProvider &&
+    name !== "custom" &&
+    connectedNames.some((entry) => String(entry).toLowerCase() === name.toLowerCase());
   const [modelInput, setModelInput] = useState("");
   const [pickedDuringInput, setPickedDuringInput] = useState(false);
   const [showAllModelChips, setShowAllModelChips] = useState(false);
@@ -707,9 +749,41 @@ const AddProviderDialog = ({
   // Reset on close as well as an initial Add. Switching presets resets in its
   // handler, not an isEditMode effect that would put the picker back on OpenAI.
   useEffect(() => {
-    if (!open || !editTarget) resetForm();
+    if (!open || (!editTarget && (!initialPreset || !isEditMode))) resetForm();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialPreset]);
+
+  // Clear a previous mutation error once the user edits any form input.
+  const prevInputKeyRef = useRef(null);
+  const inputSignature = JSON.stringify([
+    name,
+    customName,
+    baseUrl,
+    apiKey,
+    apiFormat,
+    apiPathPrefix,
+    models,
+    timeoutVal,
+    maxConcurrent,
+    awsAccessKeyId,
+    awsSecretAccessKey,
+    awsRegion,
+    awsSessionToken,
+    gcpProject,
+    gcpLocation,
+    serviceAccountJSON,
+  ]);
+  useEffect(() => {
+    if (
+      prevInputKeyRef.current !== null &&
+      prevInputKeyRef.current !== inputSignature &&
+      updateProvider.isError
+    ) {
+      updateProvider.reset?.();
+    }
+    prevInputKeyRef.current = inputSignature;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inputSignature]);
 
   const isAwsAuth = PROVIDER_PRESETS[name]?.authType === "aws";
   const isVertexAuth = PROVIDER_PRESETS[name]?.authType === "gcp";
@@ -920,6 +994,7 @@ const AddProviderDialog = ({
     setServiceAccountJSON("");
     setErrors({});
     setSummaryDismissed(false);
+    updateProvider.reset?.();
     setAdvancedExpanded(false);
     setAdvancedFocus(null);
     offeredModels.current = new Set();
@@ -1129,7 +1204,11 @@ const AddProviderDialog = ({
       newErrors.name = "Provider name is required";
     }
     if (!isEditMode && name === "custom") {
-      const nameError = customNameError(customName.trim(), connectedNames);
+      const nameError = customNameError(
+        customName.trim(),
+        connectedNames,
+        existingProviders,
+      );
       if (nameError) newErrors.customName = nameError;
     }
 
@@ -1253,7 +1332,12 @@ const AddProviderDialog = ({
   };
 
   const handleSave = () => {
-    if (missingConnectedConfig || savedModelsPending || savedModelsFailed)
+    if (
+      disabledExistingProvider ||
+      missingConnectedConfig ||
+      savedModelsPending ||
+      savedModelsFailed
+    )
       return;
     const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
     if (!validate(timeoutSeconds)) {
@@ -1298,6 +1382,13 @@ const AddProviderDialog = ({
         savedConnPool > 0
       )
         config.conn_pool_size = saved.conn_pool_size;
+      const savedWeight = Number(saved.weight);
+      if (
+        saved.weight != null &&
+        Number.isFinite(savedWeight) &&
+        savedWeight > 0
+      )
+        config.weight = saved.weight;
     }
     // Commit a typed unlisted model ID (e.g. a fine-tune or deployment alias)
     // when the user clicks Save without pressing Enter, while ignoring exact
@@ -1519,7 +1610,7 @@ const AddProviderDialog = ({
         open={open}
         onClose={handleClose}
         maxWidth={false}
-        PaperProps={{ sx: { maxWidth: 720 } }}
+        PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
         fullWidth
       >
         {/* MUI names the dialog by this title; the Close button sits outside
@@ -1582,6 +1673,14 @@ const AddProviderDialog = ({
               </Alert>
             )}
 
+            {!editTarget && disabledExistingProvider && (
+              <Alert severity="warning" data-testid="disabled-provider-collision-alert">
+                A turned-off provider named &ldquo;{name}&rdquo; already exists
+                with saved settings. Choose another provider or edit the
+                existing entry from the list instead of overwriting its key.
+              </Alert>
+            )}
+
             {!editTarget && (isEditMode || missingConnectedConfig) && (
               <Alert severity="info">
                 {isEditMode
@@ -1633,7 +1732,7 @@ const AddProviderDialog = ({
                   ...group.ids.map((id) => (
                     <MenuItem key={id} value={id}>
                       {PROVIDER_PRESETS[id].label}
-                      {id !== "custom" && connectedNames.includes(id) && (
+                      {id !== "custom" && connectedNamesLower.has(id.toLowerCase()) && (
                         <Typography
                           component="span"
                           variant="caption"
@@ -2466,6 +2565,7 @@ const AddProviderDialog = ({
             onClick={handleSave}
             disabled={
               !name.trim() ||
+              disabledExistingProvider ||
               missingConnectedConfig ||
               (isAwsAuth && !awsRegion) ||
               updateProvider.isPending ||

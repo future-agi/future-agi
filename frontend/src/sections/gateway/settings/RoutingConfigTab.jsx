@@ -952,7 +952,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   value={
                     circuitBreaker.success_threshold ??
                     circuitBreaker.successThreshold ??
-                    3
+                    2
                   }
                   onChange={(e) =>
                     handleNestedChange(
