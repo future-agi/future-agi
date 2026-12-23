@@ -6,6 +6,7 @@ import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import { useWorkspaceRuns } from "src/api/rl-training/trainingRuns";
 import EmptyState from "src/sections/simulate/environments/components/EmptyState";
+import { workspaceRunsPollMs } from "src/sections/simulate/environments/workspace/rl/rlPolling";
 import RlTrainingTable, { RlTrainingTableSkeleton } from "./RlTrainingTable";
 import {
   RL_TRAINING_COPY,
@@ -28,7 +29,11 @@ export default function RlTrainingPage() {
   const pageSize = PAGE_SIZES.includes(sizeParam)
     ? sizeParam
     : RL_TRAINING_PAGE_SIZE;
-  const runs = useWorkspaceRuns({ page, pageSize });
+  const runs = useWorkspaceRuns({
+    page,
+    pageSize,
+    refetchInterval: ({ state }) => workspaceRunsPollMs(state.data),
+  });
   const { data } = runs;
 
   // One write for both, since a second setParams in the same handler reads stale params.

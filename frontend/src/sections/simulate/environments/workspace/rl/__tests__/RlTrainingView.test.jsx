@@ -166,18 +166,22 @@ describe("RlTrainingView", () => {
   });
 
   it.each([
-    ["listening with no runs", { count: 0 }, true, false, 3000],
-    ["listening with a run", { count: 1, results: [{}] }, true, false, false],
+    ["listening with no runs", { count: 0 }, true, 3000],
+    ["no run is live", { count: 1, results: [{}] }, true, 60000],
     [
-      "a held-out test running",
-      { count: 1, results: [{ held_out: { state: "running" } }] },
-      false,
+      "a run is training",
+      { count: 1, results: [{ state: "running" }] },
       false,
       30000,
     ],
-    ["a run or comparison open", { count: 0 }, true, true, false],
-  ])("polls runs/ while %s", (_, body, listening, inPlace, ms) => {
-    expect(runsPollMs(body, { listening, inPlace })).toBe(ms);
+    [
+      "a held-out test is running",
+      { count: 1, results: [{ held_out: { state: "running" } }] },
+      false,
+      30000,
+    ],
+  ])("polls runs/ while %s", (_, body, listening, ms) => {
+    expect(runsPollMs(body, { listening })).toBe(ms);
   });
 
   it("holds the compare line hidden with one named run, so nothing moves", () => {

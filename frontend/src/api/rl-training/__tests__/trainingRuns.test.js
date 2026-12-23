@@ -9,8 +9,20 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 }));
 
 const { default: axios } = await import("src/utils/axios");
-const { compareFromApi, runDetailFromApi, runsFromApi, useTrainingRuns } =
-  await import("../trainingRuns");
+const {
+  compareFromApi,
+  runDetailFromApi,
+  runsFromApi,
+  useTrainingRuns,
+  useWorkspaceRuns,
+} = await import("../trainingRuns");
+
+const queryWrapper = () => {
+  const client = new QueryClient();
+  const wrapper = ({ children }) =>
+    createElement(QueryClientProvider, { client }, children);
+  return wrapper;
+};
 
 describe("training runs adapters", () => {
   it("keeps the untagged bucket as a row, and unpriced credits and a missing held-out null", () => {
@@ -146,13 +158,10 @@ describe("training runs adapters", () => {
 
   it("keeps a page on screen while the next loads, never another lock's runs", async () => {
     axios.get.mockResolvedValue({ data: { count: 12, results: [] } });
-    const client = new QueryClient();
-    const wrapper = ({ children }) =>
-      createElement(QueryClientProvider, { client }, children);
     const { result, rerender } = renderHook(
       ({ lockId, page }) =>
         useTrainingRuns("env-1", { lockId, page, keepPage: true }),
-      { wrapper, initialProps: { lockId: "lock-1", page: 1 } },
+      { wrapper: queryWrapper(), initialProps: { lockId: "lock-1", page: 1 } },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     axios.get.mockReturnValue(new Promise(() => {}));
@@ -160,5 +169,16 @@ describe("training runs adapters", () => {
     expect(result.current.isPlaceholderData).toBe(true);
     rerender({ lockId: "lock-2", page: 2 });
     expect(result.current.data).toBeUndefined();
+  });
+
+  it("shows a workspace run that arrives after the first read", async () => {
+    const page = (results) => ({ data: { count: results.length, results } });
+    const row = { environment_id: "env-1", run: { run_ref: "run-1" } };
+    axios.get.mockResolvedValue(page([row])).mockResolvedValueOnce(page([]));
+    const { result } = renderHook(
+      () => useWorkspaceRuns({ refetchInterval: 10 }),
+      { wrapper: queryWrapper() },
+    );
+    await waitFor(() => expect(result.current.data?.count).toBe(1));
   });
 });

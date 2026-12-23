@@ -22,6 +22,11 @@ vi.mock("src/api/rl-training/trainingRuns", async (importOriginal) => ({
 
 const { default: RlTrainingPage } = await import("../RlTrainingPage");
 
+const pollMs = (results) =>
+  read.args.at(-1).refetchInterval({
+    state: { data: { count: results.length, results } },
+  });
+
 const ok = (rows, count = rows.length) => ({
   data: workspaceRunsFromApi({ count, page: 1, page_size: 10, results: rows }),
   isError: false,
@@ -61,6 +66,12 @@ beforeEach(() => {
 });
 
 describe("RlTrainingPage", () => {
+  it("re-reads sooner while any environment's run is live", () => {
+    renderPage();
+    expect(pollMs([{ run: null }, { run: { state: "running" } }])).toBe(30000);
+    expect(pollMs([{ run: null }, { run: { state: "finished" } }])).toBe(60000);
+  });
+
   it("groups runs by environment and folds a group", async () => {
     renderPage();
     const name = screen.getByRole("link", {
@@ -140,7 +151,7 @@ describe("RlTrainingPage", () => {
       screen.getByRole("combobox", { name: "Rows per page" }),
       "25",
     );
-    expect(read.args.at(-1)).toEqual({ page: 1, pageSize: 25 });
+    expect(read.args.at(-1)).toMatchObject({ page: 1, pageSize: 25 });
     expect(screen.getByRole("status")).toHaveTextContent("?pageSize=25");
   });
 });
