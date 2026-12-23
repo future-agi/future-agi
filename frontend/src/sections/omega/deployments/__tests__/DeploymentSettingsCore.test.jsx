@@ -139,7 +139,19 @@ afterEach(() => {
 describe("Deployment settings core sections (General, Environment & Groups, Domains & Network, Access & API)", () => {
   it("saves general metadata, tags, Studio toggle, and enforces member read-only state", async () => {
     const dep = detailView({ metadataVersion: 2, displayName: "Old Name", tags: { env: "dev" } });
-    const api = settingsFakeApi();
+    const api = settingsFakeApi({
+      updateMetadata: vi.fn(async (_id, body) => ({
+        ...dep,
+        displayName: body.displayName ?? dep.displayName,
+        description: body.description ?? dep.description,
+        metadataVersion: 3,
+      })),
+      updateTags: vi.fn(async (_id, body) => ({
+        ...dep,
+        tags: body.tags,
+        metadataVersion: 4,
+      })),
+    });
 
     renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
       api,
@@ -155,6 +167,7 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     await userEvent.click(screen.getByTestId("general-details-save"));
 
     await waitFor(() => expect(api.updateMetadata).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("general-details-notice")).toBeInTheDocument();
     expect(api.updateMetadata.mock.calls[0][1]).toMatchObject({
       expectedVersion: 2,
       displayName: "Customer Support Agent",
@@ -167,7 +180,7 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
 
     await waitFor(() => expect(api.updateTags).toHaveBeenCalledTimes(1));
     expect(api.updateTags.mock.calls[0][1]).toEqual({
-      expectedVersion: 2,
+      expectedVersion: 3,
       tags: { env: "dev", tier: "gold" },
     });
 

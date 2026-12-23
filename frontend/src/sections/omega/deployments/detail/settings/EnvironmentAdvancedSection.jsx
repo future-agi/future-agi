@@ -268,7 +268,7 @@ function SecretRefsEditorCard({ deployment, canManage, onUpdated }) {
   return (
     <SettingsCard
       title="Edit bound vault secrets"
-      description="Attach or detach workspace vault credentials for this deployment. Secret values never leave the control plane."
+      description="Attach or detach workspace vault credentials for this deployment. Secret values never leave the deployment service."
       testId="settings-secret-refs-editor"
     >
       {!live ? (

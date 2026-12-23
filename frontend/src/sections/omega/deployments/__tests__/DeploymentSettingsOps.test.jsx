@@ -256,7 +256,9 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await waitFor(() => expect(api.runCronJob).toHaveBeenCalledWith(ID, "cron-1"));
 
     await userEvent.click(screen.getByTestId("cron-runs-btn-cron-1"));
-    expect(await screen.findByText(/HTTP 200/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/manual · ok \(HTTP 200\) · 142ms/),
+    ).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("cron-create-btn"));
     await waitFor(() => expect(api.createCronJob).toHaveBeenCalledTimes(1));

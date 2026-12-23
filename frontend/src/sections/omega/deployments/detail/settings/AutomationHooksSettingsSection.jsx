@@ -461,7 +461,7 @@ function DeployHooksCard({ deployment, canManage }) {
       ) : null}
       {unavailable ? (
         <Typography typography="s2" color="text.secondary">
-          Deploy hooks are not enabled on this control plane.
+          Deploy hooks are not enabled for this workspace.
         </Typography>
       ) : (
         <>

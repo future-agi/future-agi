@@ -605,7 +605,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     >
       {unavailable ? (
         <Typography typography="s2" color="text.secondary">
-          GitHub auto-deploy is not configured on this control plane.
+          GitHub auto-deploy is not configured for this workspace.
         </Typography>
       ) : loading ? (
         <Typography typography="s2" color="text.secondary">

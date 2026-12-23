@@ -520,7 +520,7 @@ function MetricsPushCard({ deployment, canManage }) {
     >
       {unavailable ? (
         <Typography typography="s2" color="text.secondary">
-          Metrics push is not available on this control plane.
+          Metrics push is not available for this workspace.
         </Typography>
       ) : (
         <>

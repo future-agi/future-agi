@@ -127,7 +127,7 @@ function CustomDomainsCard({ deployment, canManage }) {
       ) : null}
       {unavailable ? (
         <Typography typography="s2" color="text.secondary">
-          Custom domains are not enabled on this control plane.
+          Custom domains are not enabled for this workspace.
         </Typography>
       ) : loading ? (
         <Typography typography="s2" color="text.secondary">

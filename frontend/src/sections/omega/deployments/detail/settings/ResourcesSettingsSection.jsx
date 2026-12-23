@@ -92,7 +92,7 @@ function ComputeSizeCard({ deployment, canManage, onUpdated }) {
     >
       {unavailable ? (
         <Typography typography="s2" color="text.secondary">
-          Custom compute sizes are not enabled on this control plane.
+          Custom compute sizes are not enabled for this workspace.
         </Typography>
       ) : sizes.length === 0 ? (
         <Typography typography="s2" color="text.secondary">
@@ -232,7 +232,7 @@ function PersistentVolumesCard({ deployment, canManage }) {
     >
       {unavailable ? (
         <Typography typography="s2" color="text.secondary">
-          Persistent volumes are not configured on this control plane.
+          Persistent volumes are not configured for this workspace.
         </Typography>
       ) : (
         <>
