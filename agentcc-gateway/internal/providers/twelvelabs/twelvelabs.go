@@ -36,8 +36,8 @@ import (
 // defaultBaseURL is the TwelveLabs REST API root. Override via provider config.
 const defaultBaseURL = "https://api.twelvelabs.io/v1.3"
 
-// defaultPegasusModel / defaultMarengoModel are used when the requested model
-// does not map to a known TwelveLabs model name.
+// defaultPegasusModel / defaultMarengoModel are used when no model name is
+// provided on the request.
 const (
 	defaultPegasusModel = "pegasus1.5"
 	defaultMarengoModel = "marengo3.0"
@@ -271,8 +271,10 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	model := resolveModelName(req.Model)
-	if model == "" || !strings.HasPrefix(model, "marengo") {
+	if model == "" {
 		model = defaultMarengoModel
+	} else if !strings.HasPrefix(model, "marengo") {
+		return nil, models.ErrBadRequest("invalid_request_error", "twelvelabs: unsupported embedding model; expected a marengo model")
 	}
 
 	resp := &models.EmbeddingResponse{Object: "list", Model: model}

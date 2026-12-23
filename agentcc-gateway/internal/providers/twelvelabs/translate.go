@@ -63,8 +63,10 @@ func translateAnalyzeRequest(req *models.ChatCompletionRequest) (*analyzeRequest
 	}
 
 	model := resolveModelName(req.Model)
-	if model == "" || !strings.HasPrefix(model, "pegasus") {
+	if model == "" {
 		model = defaultPegasusModel
+	} else if !strings.HasPrefix(model, "pegasus") {
+		return nil, models.ErrBadRequest("invalid_request_error", "twelvelabs: unsupported chat model; expected a pegasus model")
 	}
 
 	video, prompt, err := extractVideoAndPrompt(req.Messages)
