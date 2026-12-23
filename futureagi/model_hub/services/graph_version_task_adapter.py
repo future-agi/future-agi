@@ -123,6 +123,9 @@ def _default_executor(
 
 
 def _validate_version(run: ExperimentRun, organization_id: UUID | str) -> GraphVersion:
+    agent_version_id = run.agent_version_id
+    if agent_version_id is None:
+        raise RunWriteError("pinned graph version was not found in this tenant")
     dataset = run.dataset_version.dataset
     workspace_scope = Q(graph__workspace_id=dataset.workspace_id)
     if (
@@ -134,7 +137,7 @@ def _validate_version(run: ExperimentRun, organization_id: UUID | str) -> GraphV
     version: GraphVersion | None = (
         GraphVersion.no_workspace_objects.filter(
             workspace_scope,
-            id=run.agent_version_id,
+            id=agent_version_id,
             deleted=False,
             status__in=(GraphVersionStatus.ACTIVE, GraphVersionStatus.INACTIVE),
             graph__deleted=False,

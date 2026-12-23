@@ -355,6 +355,7 @@ def run_python_experiment(
     if not isinstance(resolved_tracer, Tracer):
         raise TypeError("tracer must be an OpenTelemetry Tracer")
     run_id_str = _uuid(run_id)
+    run_uuid = UUID(run_id_str)
     run = _load_run(run_id_str, organization_id, workspace_id)
     if run.task_kind != ExperimentRun.TaskKind.EXTERNAL:
         raise RunWriteError("Python task adapter requires an external run")
@@ -408,7 +409,7 @@ def run_python_experiment(
             return latest
         existing: ExperimentRunItem | None = (
             ExperimentRunItem.no_workspace_objects.filter(
-                run_id=run_id_str,
+                run_id=run_uuid,
                 example_id=example_id,
                 trial_number=trial,
                 deleted=False,
@@ -423,7 +424,7 @@ def run_python_experiment(
         if (
             existing is None
             and ExperimentRunItem.all_objects.filter(
-                run_id=run_id_str,
+                run_id=run_uuid,
                 example_id=example_id,
                 trial_number=trial,
                 deleted=True,
