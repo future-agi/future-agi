@@ -401,24 +401,28 @@ export default function CreateQueueDrawer({
                   )}
                 />
 
-                <Controller
-                  name="mode"
-                  control={control}
-                  render={({ field }) => (
-                    <TextField
-                      {...field}
-                      select
-                      label="Queue mode"
-                      size="small"
-                      fullWidth
-                      disabled={!!isEdit}
-                      helperText="Mode cannot be changed after creation. Pairwise compares two sources without labels."
-                    >
-                      <MenuItem value="standard">Standard</MenuItem>
-                      <MenuItem value="pairwise">Pairwise</MenuItem>
-                    </TextField>
-                  )}
-                />
+                {/* The app cannot add pairs or take votes yet: show the mode
+                    only for a queue that already has it. */}
+                {editQueue?.mode === "pairwise" && (
+                  <Controller
+                    name="mode"
+                    control={control}
+                    render={({ field }) => (
+                      <TextField
+                        {...field}
+                        select
+                        label="Queue mode"
+                        size="small"
+                        fullWidth
+                        disabled={!!isEdit}
+                        helperText="Mode cannot be changed after creation. Pairwise compares two sources without labels."
+                      >
+                        <MenuItem value="standard">Standard</MenuItem>
+                        <MenuItem value="pairwise">Pairwise</MenuItem>
+                      </TextField>
+                    )}
+                  />
+                )}
 
                 {isEdit && (
                   <Controller

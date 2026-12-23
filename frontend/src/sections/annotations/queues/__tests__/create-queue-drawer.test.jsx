@@ -44,15 +44,65 @@ vi.mock("../components/annotator-picker", () => ({
   default: () => <div data-testid="annotator-picker" />,
 }));
 
+// A row of the queue list, as AnnotationQueueSerializer returns it
+// (model_hub/serializers/annotation_queues.py). A label row's own `id` is not
+// the label's: that one is `label_id`.
 const ACTIVE_QUEUE = {
   id: "queue-1",
   name: "Hallucination QA",
   description: "",
+  instructions: "",
+  mode: "standard",
   status: "active",
+  assignment_strategy: "manual",
   annotations_required: 1,
+  reservation_timeout_minutes: 60,
+  requires_review: false,
+  auto_assign: false,
+  organization: "org-1",
+  project: null,
+  dataset: null,
+  agent_definition: null,
+  is_default: false,
+  labels: [
+    {
+      id: "queue-label-1",
+      label_id: "label-1",
+      name: "Sentiment",
+      type: "categorical",
+      required: true,
+      order: 0,
+    },
+  ],
   annotators: [],
-  labels: [{ id: "label-1", name: "Sentiment" }],
+  label_count: 1,
+  annotator_count: 0,
+  item_count: 0,
+  completed_count: 0,
+  created_by: "user-1",
+  created_by_name: "Avery",
+  viewer_role: "manager",
+  viewer_roles: ["manager"],
+  deleted: false,
+  created_at: "2026-01-05T09:00:00Z",
 };
+
+const PAIRWISE_QUEUE = {
+  ...ACTIVE_QUEUE,
+  mode: "pairwise",
+  labels: [],
+  label_count: 0,
+};
+
+// The same fields annotation-queues-view.jsx sets when a queue is duplicated.
+const duplicateOf = (queue) => ({
+  ...queue,
+  id: undefined,
+  name: `Copy of ${queue.name}`,
+  status: "draft",
+  _isDuplicate: true,
+  _sourceQueueId: queue.id,
+});
 
 describe("CreateQueueDrawer status update", () => {
   beforeEach(() => {
@@ -121,17 +171,58 @@ describe("CreateQueueDrawer status update", () => {
 describe("CreateQueueDrawer pairwise mode", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("creates a draft pairwise queue without labels", async () => {
-    const user = userEvent.setup();
+  it("does not offer the pairwise mode for a new queue", () => {
     render(<CreateQueueDrawer open onClose={vi.fn()} />);
-    await user.type(screen.getByLabelText(/queue name/i), "Response comparison");
-    await user.click(screen.getByRole("combobox", { name: /queue mode/i }));
-    await user.click(screen.getByRole("option", { name: "Pairwise" }));
-    await user.click(screen.getByRole("button", { name: /create annotation queue/i }));
+
+    expect(screen.getByLabelText(/queue name/i)).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /queue mode/i })).toBeNull();
+    expect(screen.queryByText(/pairwise/i)).toBeNull();
+    expect(screen.getByText("Annotation Labels")).toBeInTheDocument();
+  });
+
+  it("creates a standard queue from a copy of a standard one", async () => {
+    const user = userEvent.setup();
+    render(
+      <CreateQueueDrawer
+        open
+        onClose={vi.fn()}
+        editQueue={duplicateOf(ACTIVE_QUEUE)}
+      />,
+    );
+    expect(screen.queryByRole("combobox", { name: /queue mode/i })).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", { name: /create annotation queue/i }),
+    );
 
     await waitFor(() => expect(mockCreateQueue).toHaveBeenCalledOnce());
     expect(mockCreateQueue.mock.calls[0][0]).toMatchObject({
-      name: "Response comparison",
+      name: "Copy of Hallucination QA",
+      mode: "standard",
+      label_ids: ["label-1"],
+    });
+  });
+
+  it("still shows the mode in a copy of a pairwise queue", async () => {
+    const user = userEvent.setup();
+    render(
+      <CreateQueueDrawer
+        open
+        onClose={vi.fn()}
+        editQueue={duplicateOf(PAIRWISE_QUEUE)}
+      />,
+    );
+    expect(
+      screen.getByRole("combobox", { name: /queue mode/i }),
+    ).toHaveTextContent("Pairwise");
+
+    await user.click(
+      screen.getByRole("button", { name: /create annotation queue/i }),
+    );
+
+    await waitFor(() => expect(mockCreateQueue).toHaveBeenCalledOnce());
+    expect(mockCreateQueue.mock.calls[0][0]).toMatchObject({
+      name: "Copy of Hallucination QA",
       mode: "pairwise",
     });
     expect(mockCreateQueue.mock.calls[0][0]).not.toHaveProperty("label_ids");
@@ -141,10 +232,12 @@ describe("CreateQueueDrawer pairwise mode", () => {
 
   it("keeps pairwise mode immutable when editing and does not require labels", async () => {
     const user = userEvent.setup();
-    render(<CreateQueueDrawer open onClose={vi.fn()} editQueue={{
-      ...ACTIVE_QUEUE, mode: "pairwise", labels: [],
-    }} />);
-    expect(screen.getByRole("combobox", { name: /queue mode/i })).toHaveAttribute("aria-disabled", "true");
+    render(
+      <CreateQueueDrawer open onClose={vi.fn()} editQueue={PAIRWISE_QUEUE} />,
+    );
+    const modeField = screen.getByRole("combobox", { name: /queue mode/i });
+    expect(modeField).toHaveTextContent("Pairwise");
+    expect(modeField).toHaveAttribute("aria-disabled", "true");
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(mockUpdateQueue).toHaveBeenCalledOnce());
     expect(mockUpdateQueue.mock.calls[0][0]).not.toHaveProperty("mode");

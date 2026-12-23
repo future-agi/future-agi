@@ -690,6 +690,8 @@ def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch)
 
 
 def test_public_queue_add_names_missing_and_unfinished_traces(monkeypatch):
+    from django.utils import timezone
+
     from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
     from model_hub.utils.annotation_queue_helpers import (
         TRACE_IN_PROGRESS_ADD_ERROR,
@@ -716,6 +718,9 @@ def test_public_queue_add_names_missing_and_unfinished_traces(monkeypatch):
                 output="",
                 latency_ms=1,
                 status=span_status,
+                start_time=timezone.now(),
+                # Neither root has an end, so only the status tells them apart.
+                end_time=None,
                 project_id=project.id,
             ),
         )

@@ -104,13 +104,20 @@ TRACE_IN_PROGRESS_ADD_ERROR = (
     "Trace is still in progress and can't be added to an annotation queue yet."
 )
 
-# A trace's root span is terminal (the trace is complete and addable) once its
-# status reaches OK / ERROR; any other value (e.g. UNSET) means still in progress.
+# Statuses that by themselves say a trace's root span has finished.
 _TERMINAL_SPAN_STATUSES = frozenset({"OK", "ERROR"})
 
 
-def _is_terminal_span_status(status):
-    return (status or "").upper() in _TERMINAL_SPAN_STATUSES
+def _is_finished_root_span(root_span):
+    """Whether a trace's root span has finished (the trace is complete, addable)."""
+    status = getattr(root_span, "status", None)
+    if (status or "").upper() in _TERMINAL_SPAN_STATUSES:
+        return True
+    # UNSET is the OpenTelemetry default, so a finished span may keep it. A span
+    # sent without an end can be stored as ending in 1970: compare with the start.
+    start_time = getattr(root_span, "start_time", None)
+    end_time = getattr(root_span, "end_time", None)
+    return bool(start_time and end_time and end_time > start_time)
 
 
 def _automation_rule_filter_error_message(exc):
@@ -188,8 +195,8 @@ def _trace_project_workspace_filter(workspace):
 def is_source_available_for_annotation(source_type, source_obj):
     """Return ``(is_available, reason)`` for a single queue add-item.
 
-    CH-native: a trace is in progress while its CH root span has not reached a
-    terminal status (OK / ERROR); otherwise it's addable. ``source_obj`` is the
+    CH-native: a trace is in progress until its CH root span has finished (see
+    :func:`_is_finished_root_span`); then it's addable. ``source_obj`` is the
     duck-typed :class:`_CHTraceSource` the resolver already built, so its
     ``root_span`` is in hand — no extra CH read. A source with no resolvable root
     never reaches here (the resolver returns ``None`` first); defensively, a
@@ -198,9 +205,7 @@ def is_source_available_for_annotation(source_type, source_obj):
     if source_type != QueueItemSourceType.TRACE.value:
         return True, None
     root_span = getattr(source_obj, "root_span", None)
-    if root_span is None or _is_terminal_span_status(
-        getattr(root_span, "status", None)
-    ):
+    if root_span is None or _is_finished_root_span(root_span):
         return True, None
     return False, TRACE_IN_PROGRESS_ADD_ERROR
 
@@ -217,7 +222,7 @@ def filter_available_source_ids_for_annotation(
     """Split resolved filter-mode trace IDs into available / unavailable.
 
     CH-native mirror of :func:`is_source_available_for_annotation` for the bulk
-    filter path: a trace is in progress while its CH root span is not terminal.
+    filter path: a trace is in progress until its CH root span has finished.
     Reads the roots LEAN in one batched call (OOM-safe) via
     :func:`_batch_ch_trace_roots`, scoped by ``project_id`` (the filter selection is
     per-project). A trace with no CH root reads as available (it was never resolvable
@@ -247,8 +252,8 @@ def filter_available_source_ids_for_annotation(
     def _available(trace_id):
         root = roots_by_trace.get(trace_id)
         # No CH root → available (matches the single-add no-root branch); else
-        # addable only once the root span reaches a terminal status.
-        return root is None or _is_terminal_span_status(getattr(root, "status", None))
+        # addable only once the root span has finished.
+        return root is None or _is_finished_root_span(root)
 
     available_ids = [sid for sid in ordered_ids if _available(sid)]
     previews_by_id = {}
@@ -1279,8 +1284,8 @@ class _CHTraceSource:
     Exposes the soft id the add path stores (``.id`` / ``.pk`` = trace_id), the
     ``.project_id``, and the resolved ``.root_span`` (:class:`CHSpan`). Mirrors how a
     collector observation_span is duck-typed as a bare CHSpan. The in-progress guard
-    reads ``.root_span.status`` (terminal = addable) — the trace already resolved
-    from its CH root, so no extra read is needed.
+    reads the status and times of ``.root_span`` (finished = addable) — the trace
+    already resolved from its CH root, so no extra read is needed.
     """
 
     def __init__(self, trace_id, root_span):

@@ -275,6 +275,60 @@ class TestVoiceAnnotationRegressionE2E:
         assert item.observation_span_id is None
         assert item.observation_span_id != root_conversation_span.id
 
+    def test_enumerated_add_accepts_finished_trace_with_unset_root_status(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        observe_project,
+    ):
+        queue = _queue(
+            "finished unset trace queue",
+            organization,
+            workspace,
+            user,
+            project=observe_project,
+        )
+        finished_trace = Trace.objects.create(
+            project=observe_project,
+            name="Finished trace without a status",
+        )
+        finished_span = ObservationSpan.objects.create(
+            id=f"unset_finished_{uuid.uuid4().hex[:16]}",
+            project=observe_project,
+            trace=finished_trace,
+            name="Finished root without a status",
+            observation_type="agent",
+            start_time=timezone.now() - timedelta(seconds=10),
+            end_time=timezone.now(),
+            parent_span_id=None,
+            status="UNSET",
+        )
+        seed_ch_span(finished_span)
+
+        resp = auth_client.post(
+            _add_items_url(queue),
+            {
+                "items": [
+                    {
+                        "source_type": QueueItemSourceType.TRACE.value,
+                        "source_id": str(finished_trace.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["result"]["added"] == 1
+        assert resp.data["result"]["errors"] == []
+        assert QueueItem.objects.filter(
+            queue=queue,
+            trace=finished_trace,
+            deleted=False,
+        ).exists()
+
     def test_th5175_enumerated_add_rejects_in_progress_trace(
         self,
         auth_client,
@@ -301,6 +355,7 @@ class TestVoiceAnnotationRegressionE2E:
             name="In-progress voice root",
             observation_type="conversation",
             start_time=timezone.now(),
+            end_time=None,
             parent_span_id=None,
             status="UNSET",
         )
@@ -358,6 +413,7 @@ class TestVoiceAnnotationRegressionE2E:
             name="In-progress voice root",
             observation_type="conversation",
             start_time=timezone.now(),
+            end_time=None,
             parent_span_id=None,
             status="UNSET",
         )
