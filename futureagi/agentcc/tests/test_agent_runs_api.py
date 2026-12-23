@@ -188,7 +188,7 @@ class TestAgentRunList:
         assert _ids(response.json()) == ["recent"]
 
     @pytest.mark.parametrize(
-        "text", ["RUN-7", "checkout", "nightly", "summar", "claude"]
+        "text", ["RUN-7", "checkout", "nightly", "summar", "gemini"]
     )
     def test_search_finds_a_run_by_any_call_and_keeps_its_totals(
         self, auth_client, organization, text
@@ -201,7 +201,7 @@ class TestAgentRunList:
             seconds=9,
             agent_workflow="nightly",
             agent_step="summarize",
-            model="claude-haiku",
+            model="gemini-flash",
         )
         body = _runs(auth_client, search=text)
         assert body["count"] == 1
