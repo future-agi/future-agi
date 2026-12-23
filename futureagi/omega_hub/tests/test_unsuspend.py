@@ -93,26 +93,91 @@ def test_without_the_choice_the_entries_stay_removed_and_the_email_says_so(world
     assert event.data["entriesRemoved"] == 2 and event.data["entriesRestored"] == 0
 
 
-def test_a_suspension_from_before_the_state_was_written_down(world, monkeypatch):
-    _three_entries(world)
+@pytest.fixture
+def before_the_marks(monkeypatch):
+    """The audit log as it was before a removal wrote down the state and the suspension."""
     record = moderation.audit.record
 
-    def without_state(action, **fields):
-        (fields.get("data") or {}).pop("was", None)
+    def without_marks(action, **fields):
+        for mark in ("was", "suspended"):
+            (fields.get("data") or {}).pop(mark, None)
         return record(action, **fields)
 
-    monkeypatch.setattr(moderation.audit, "record", without_state)
+    monkeypatch.setattr(moderation.audit, "record", without_marks)
+
+
+def test_a_suspension_from_before_the_state_was_written_down(world, before_the_marks):
+    _three_entries(world)
     _act(world, "suspend")
     _act(world, "unsuspend", restoreEntries=True)
     assert _states()["first-agent"] == "listed"
     assert _states()["notes-plugin"] == "unlisted"
 
 
-def test_entries_whose_files_may_be_gone_are_not_offered(world):
+def _unlisted_and_listed_again(world) -> None:
+    """One that a new version lists again, and one that a maintainer restores."""
+    for name in ("first-agent", "notes-plugin"):
+        publish(world, name, token=world.token_c, publisher="c-test")
+        unlist = f"/omega-hub/v1/entries/c-test/{name}/unlist"
+        assert world.c.post(unlist, {}, format="json").status_code == 200
+    publish(
+        world,
+        "first-agent",
+        token=world.token_c,
+        publisher="c-test",
+        manifest={"version": "1.1.0"},
+    )
+    restore = "/omega-hub/v1/review/entries/c-test/notes-plugin/restore"
+    assert world.b.post(restore, NOTE, format="json").status_code == 200
+    assert set(_states().values()) == {"listed"}
+
+
+def test_an_entry_that_was_listed_again_comes_back_listed(world):
+    _unlisted_and_listed_again(world)
+    _act(world, "suspend")
+    _act(world, "unsuspend", restoreEntries=True)
+    assert _states() == {"first-agent": "listed", "notes-plugin": "listed"}
+
+
+def test_the_same_for_a_suspension_from_before_the_marks(world, before_the_marks):
+    _unlisted_and_listed_again(world)
+    _act(world, "suspend")
+    _act(world, "unsuspend", restoreEntries=True)
+    assert _states() == {"first-agent": "listed", "notes-plugin": "listed"}
+
+
+def _removed_for_its_own_reason_stays(world) -> None:
+    _three_entries(world)
+    _act(world, "suspend")
+    # The time of the removal alone does not make it part of the suspension.
+    Entry.objects.filter(name="engineering-team").update(removed_at=timezone.now())
+    assert _row(world)["removedBySuspension"] == ["first-agent", "notes-plugin"]
+    _act(world, "unsuspend", restoreEntries=True)
+    assert _states()["engineering-team"] == "removed"
+    assert _states()["first-agent"] == "listed"
+
+
+def test_an_entry_removed_for_its_own_reason_stays_removed(world):
+    _removed_for_its_own_reason_stays(world)
+
+
+def test_also_for_a_suspension_from_before_the_marks(world, before_the_marks):
+    _removed_for_its_own_reason_stays(world)
+
+
+def test_entries_whose_files_may_be_gone_are_named_and_stay_removed(world):
     _three_entries(world)
     _act(world, "suspend")
     long_ago = timezone.now() - timedelta(days=moderation.REMOVED_DAYS)
     Publisher.objects.filter(handle="c-test").update(suspended_at=long_ago)
-    assert _row(world)["removedBySuspension"] == []
+    row = _row(world)
+    assert row["removedBySuspension"] == []
+    assert row["tooLateToBringBack"] == ["first-agent", "notes-plugin"]
     _act(world, "unsuspend", restoreEntries=True)
     assert set(_states().values()) == {"removed"}
+    body = EmailOutbox.objects.get(template="unsuspended").body
+    gone = body.split("their files may be deleted")[1]
+    assert "c-test/first-agent" in gone and "c-test/notes-plugin" in gone
+    assert "engineering-team" not in body and "still removed" not in body
+    data = AuditEvent.objects.get(action="publisher.unsuspended").data
+    assert (data["entriesRemoved"], data["entriesRestored"]) == (2, 0)

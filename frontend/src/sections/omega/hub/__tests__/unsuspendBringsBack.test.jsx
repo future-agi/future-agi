@@ -13,17 +13,18 @@ vi.mock("src/utils/axios", () => import("./mockAxios"));
 // the names, and never done without saying so.
 
 const BASE = "/omega-hub/v1/review/publishers";
-const maker = (removedBySuspension) => ({
+const maker = (removedBySuspension, tooLateToBringBack = []) => ({
   handle: "maker",
   displayName: "Maker",
   tier: "community",
   suspended: true,
   removedBySuspension,
+  tooLateToBringBack,
 });
 const posted = () => calls.find((call) => call.method === "post")?.data;
 
-async function pressUnsuspend(names) {
-  let current = maker(names);
+async function pressUnsuspend(names, tooLate) {
+  let current = maker(names, tooLate);
   respond([
     ["get", "/omega-hub/v1/me", me],
     ["get", BASE, () => [current]],
@@ -85,6 +86,21 @@ describe("Unsuspend", () => {
       expect(posted()).toEqual({ note: "The wrong publisher." }),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says which entries it is too late for", async () => {
+    await pressUnsuspend([], ["first-agent", "notes-plugin"]);
+    const box = await screen.findByRole("dialog");
+    expect(box).toHaveTextContent(
+      "the files of the 2 entries that it removed may be deleted. They stay removed: first-agent, notes-plugin",
+    );
+    expect(within(box).queryByRole("checkbox")).toBeNull();
+    fireEvent.click(
+      within(box).getByRole("button", { name: "Unsuspend publisher" }),
+    );
+    await waitFor(() =>
+      expect(posted()).toEqual({ note: "The wrong publisher." }),
+    );
   });
 
   it("shortens a long list of names", async () => {

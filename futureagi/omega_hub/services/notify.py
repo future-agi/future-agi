@@ -134,12 +134,20 @@ def moderation(
     )
 
 
-def unsuspended(publisher, *, restored: list[str], removed: list[str]) -> None:
-    """The suspension ended: which entries are back, and which are still removed."""
+def unsuspended(
+    publisher, *, restored: list[str], removed: list[str], gone: list[str]
+) -> None:
+    """The suspension ended: which entries are back, which are still removed, and which stay so
+    because their files may be deleted."""
     _send(
         "unsuspended",
         publisher_emails(publisher),
-        {"handle": publisher.handle, "restored": restored, "removed": removed},
+        {
+            "handle": publisher.handle,
+            "restored": restored,
+            "removed": removed,
+            "gone": gone,
+        },
     )
 
 

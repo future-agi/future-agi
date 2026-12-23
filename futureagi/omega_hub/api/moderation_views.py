@@ -265,19 +265,19 @@ class ReviewPublishersView(MaintainerView):
         rows = Publisher.objects.all()
         if request.query_params.get("verification") == "requested":
             rows = rows.filter(verification_request__isnull=False)
-        return Response(
-            [
-                {
-                    **owned(p),
-                    "verificationRequest": p.verification_request,
-                    # What an unsuspend can bring back.
-                    "removedBySuspension": [
-                        entry.name for entry in moderation.removed_by_suspension(p)
-                    ],
-                }
-                for p in rows
-            ]
-        )
+        return Response([self._row(p) for p in rows])
+
+    @staticmethod
+    def _row(publisher) -> dict:
+        names = [entry.name for entry in moderation.removed_by_suspension(publisher)]
+        gone = moderation.files_may_be_gone(publisher)
+        return {
+            **owned(publisher),
+            "verificationRequest": publisher.verification_request,
+            # What an unsuspend can bring back, and what it no longer can.
+            "removedBySuspension": [] if gone else names,
+            "tooLateToBringBack": names if gone else [],
+        }
 
 
 @workspace_read_only

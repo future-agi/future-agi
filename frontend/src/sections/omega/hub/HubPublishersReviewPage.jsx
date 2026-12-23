@@ -28,6 +28,8 @@ import TierBadge from "./components/TierBadge";
 
 // The most entries the box names one by one.
 const NAMED = 8;
+const named = (names) =>
+  `${names.slice(0, NAMED).join(", ")}${names.length > NAMED ? ` and ${names.length - NAMED} more` : ""}`;
 
 // The dialog in front of each action that cannot be undone with one click.
 const CONFIRM = {
@@ -58,6 +60,7 @@ function Actions({ publisher }) {
   const [confirming, setConfirming] = useState(null);
   const [bringBack, setBringBack] = useState(true);
   const removed = publisher.removedBySuspension || [];
+  const tooLate = publisher.tooLateToBringBack || [];
   const box = CONFIRM[confirming];
   const disabled = !note.trim() || act.isPending;
   const verificationDisabled = !message.trim() || act.isPending;
@@ -158,7 +161,7 @@ function Actions({ publisher }) {
               variant="outlined"
               disabled={disabled}
               onClick={() => {
-                if (!removed.length) {
+                if (!removed.length && !tooLate.length) {
                   run("unsuspend");
                   return;
                 }
@@ -194,9 +197,18 @@ function Actions({ publisher }) {
         content={
           <>
             <Typography typography="s2">{box?.text}</Typography>
-            {confirming === "unsuspend" && (
+            {confirming === "unsuspend" && tooLate.length > 0 && (
+              <Typography
+                typography="s2"
+                sx={{ mt: 1, overflowWrap: "anywhere" }}
+              >
+                {`The suspension lasted more than 90 days, so the files of ${tooLate.length === 1 ? "the entry" : `the ${tooLate.length} entries`} that it removed may be deleted. ${tooLate.length === 1 ? "It stays" : "They stay"} removed: ${named(tooLate)}`}
+              </Typography>
+            )}
+            {confirming === "unsuspend" && removed.length > 0 && (
               <Box sx={{ mt: 1 }}>
                 <FormControlLabel
+                  sx={{ ml: 0 }}
                   control={
                     <Checkbox
                       size="small"
@@ -211,7 +223,7 @@ function Actions({ publisher }) {
                   color="text.secondary"
                   sx={{ overflowWrap: "anywhere" }}
                 >
-                  {`${removed.slice(0, NAMED).join(", ")}${removed.length > NAMED ? ` and ${removed.length - NAMED} more` : ""}`}
+                  {named(removed)}
                 </Typography>
               </Box>
             )}
