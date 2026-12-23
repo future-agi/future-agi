@@ -14463,6 +14463,11 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
 
     from simulate.services import harness_usage, voice_billing
 
+    # The start of a run checks the usage with the installed billing modules,
+    # so it comes before the fakes, which hold only the prices.
+    _, call_ids = _start_and_batch(auth_client, run_test)
+    call_id = call_ids[0]
+
     retired_cat = SimpleNamespace(
         usage_rates={
             "rl_environment_model_usd": SimpleNamespace(
@@ -14489,9 +14494,6 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
 
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
-
-    _, call_ids = _start_and_batch(auth_client, run_test)
-    call_id = call_ids[0]
 
     resp = auth_client.patch(
         f"{ALK_BASE}/call-executions/{call_id}/result/",
