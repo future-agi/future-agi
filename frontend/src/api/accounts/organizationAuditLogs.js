@@ -329,6 +329,8 @@ export async function fetchOrganizationAuditLogs(params = {}) {
   });
   const response = await axiosInstance.get(ORGANIZATION_AUDIT_LOGS_URL, {
     params: cleanParams,
+    // The page says when the plan has no audit logs; no error toast as well.
+    upgradeRefusalHandled: true,
   });
   const payload = response?.data?.result ?? response?.data ?? {};
   return {
@@ -372,5 +374,7 @@ export function useOrganizationAuditLogPages(
     getNextPageParam: nextOrganizationAuditOffset,
     enabled,
     staleTime: 30_000,
+    // The panel shows every failure of this read itself.
+    meta: { errorHandled: true },
   });
 }
