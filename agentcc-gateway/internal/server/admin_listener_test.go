@@ -236,6 +236,7 @@ func TestDedicatedAdminListenerServesRouteStubAdminRoutes(t *testing.T) {
 		{http.MethodGet, "/-/orgs/org-1/catalog/access", http.StatusOK},
 		{http.MethodGet, "/-/orgs/org-1/caps/daily", http.StatusBadRequest},
 		{http.MethodPost, "/-/orgs/org-1/alerting/channels/test", http.StatusBadRequest},
+		{http.MethodDelete, "/-/orgs/org-1/stored-content", http.StatusOK},
 	} {
 		code, body := doAdminTestRequest(t, tc.method, adminURL+tc.path, srv.cfg.Admin.Token)
 		if code != tc.wantStatus {

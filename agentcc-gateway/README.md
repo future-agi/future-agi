@@ -376,13 +376,7 @@ state_dir:
 - One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
 - With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
 - Files and responses belong to the organization: every key of it can list, read and delete them, whatever its workspace.
-- The app's `hard_erase_organization` command does not reach this folder. To remove one organization's files and responses, run this in the folder (Standalone: `/data/gateway`) with the organization's id, delete the two `unreadable` folders, then restart the gateway:
-
-  ```bash
-  for f in files/*.rec responses/*.rec; do
-    head -n 1 "$f" | grep -qF '"org_id":"ORGANIZATION_ID"' && rm "$f"
-  done
-  ```
+- `DELETE /-/orgs/{org_id}/stored-content` (the admin token) removes one organization's files and responses, and takes no new ones from it for an hour. It answers 200 with their numbers only when none is left; after another answer, call it again. `damaged_left` counts the damaged records that do not say whose they are. With Redis it removes the files; the responses expire within 24 hours. The app calls it when it erases an organization (`hard_erase_organization`, or the delete in its admin site), and erases nothing unless the gateway confirms.
 - A record that is damaged is never given out. The gateway moves it to `files/unreadable` or `responses/unreadable` at the next start and logs one line. Those take no part in the limits; delete them when you do not need them.
 - On Windows a state folder is not supported: the gateway says so and keeps this state in memory.
 - Only the gateway's user can read the folder. It holds uploads and answers as they are, so protect its backups.
@@ -620,7 +614,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 </tr>
 <tr>
 <td><b>Admin — keys, orgs, config</b></td>
-<td><code>/-/keys</code> · <code>/-/orgs/{id}/config</code> · <code>/-/orgs/{id}/alerting/channels/test</code> · <code>/-/keys/{id}/credits</code> · <code>/-/reload</code> · <code>/-/config</code></td>
+<td><code>/-/keys</code> · <code>/-/orgs/{id}/config</code> · <code>/-/orgs/{id}/alerting/channels/test</code> · <code>/-/orgs/{id}/stored-content</code> · <code>/-/keys/{id}/credits</code> · <code>/-/reload</code> · <code>/-/config</code></td>
 <td>Virtual-key CRUD · per-org config · a test send of one org alert channel · live reload without restart · this gateway's settings (no secret) and the org config sections it enforces (<code>org_sections_enforced</code>)</td>
 </tr>
 <tr>

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -27,6 +29,13 @@ const (
 	BlockBytes = 4 << 10
 	// maxHeaderBytes bounds the header line that Load reads into memory.
 	maxHeaderBytes = 1 << 20
+	// refuseRemovedFor is how long a Dir takes no record of an owner that
+	// RemoveOwner removed: longer than the gateway goes on accepting a key that
+	// was deleted.
+	refuseRemovedFor = time.Hour
+	// loadReaders is how many records Load reads at a time. Most of that time is
+	// waiting for the disk.
+	loadReaders = 8
 )
 
 var (
@@ -44,6 +53,10 @@ var (
 	// ErrDiskFull is returned when the disk itself has no room, whatever the
 	// limits say.
 	ErrDiskFull = errors.New("the disk of the state folder is full")
+
+	// ErrOwnerRemoved is returned for a record of an owner that RemoveOwner
+	// removed.
+	ErrOwnerRemoved = errors.New("the owner was removed from the state folder")
 
 	// errDamaged is why Load sets a record aside.
 	errDamaged = errors.New("the record is cut off or damaged")
@@ -106,6 +119,7 @@ func (r *Root) Dir(name string, percent int64) (*Dir, error) {
 		maxBytes: r.maxBytes * percent / 100,
 		records:  make(map[string]record),
 		owners:   make(map[string]usage),
+		removed:  make(map[string]time.Time),
 	}
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
 		return nil, fmt.Errorf("create the state folder %s: %w", name, err)
@@ -151,6 +165,7 @@ type Dir struct {
 	owners          map[string]usage
 	maxOwnerBytes   int64
 	maxOwnerRecords int
+	removed         map[string]time.Time // when RemoveOwner removed an owner
 }
 
 // record is what a Dir knows of one of its files.
@@ -226,6 +241,9 @@ func (d *Dir) PutFor(owner, name string, header, body []byte) error {
 	temp, err := d.writeTemp(line, body)
 
 	d.mu.Lock()
+	if err == nil && d.isRemoved(owner) {
+		err = ErrOwnerRemoved
+	}
 	if err == nil {
 		err = os.Rename(temp, d.file(name))
 	}
@@ -260,6 +278,8 @@ func (d *Dir) reserve(name string, added record) error {
 		owner.records--
 	}
 	switch {
+	case d.isRemoved(added.owner):
+		return ErrOwnerRemoved
 	case d.maxOwnerRecords > 0 && owner.records >= d.maxOwnerRecords:
 		return ErrOwnerRecords
 	case d.maxOwnerBytes > 0 && owner.bytes+added.size > d.maxOwnerBytes:
@@ -408,6 +428,89 @@ func (d *Dir) forget(name string) {
 	}
 }
 
+// RemoveOwner removes every record of owner, also one that is being written,
+// and takes no new one for an hour. It also removes the records that Load set
+// aside and that name owner in their first line; others is how many it left,
+// because whose they are cannot be told. After an error call it again.
+func (d *Dir) RemoveOwner(owner string) (removed, others int, err error) {
+	d.mu.Lock()
+	d.removed[owner] = time.Now()
+	var names []string
+	for name, r := range d.records {
+		if r.owned && r.owner == owner {
+			names = append(names, name)
+		}
+	}
+	d.mu.Unlock()
+	for _, name := range names {
+		if removeErr := d.Remove(name); removeErr != nil {
+			err = removeErr
+			continue
+		}
+		removed++
+	}
+	aside, others, asideErr := d.removeSetAside(owner)
+	return removed + aside, others, errors.Join(err, asideErr, d.Sync())
+}
+
+// isRemoved reports whether RemoveOwner removed owner lately. The caller holds
+// mu.
+func (d *Dir) isRemoved(owner string) bool {
+	at, ok := d.removed[owner]
+	if ok && time.Since(at) > refuseRemovedFor {
+		delete(d.removed, owner)
+		return false
+	}
+	return ok
+}
+
+func (d *Dir) removeSetAside(owner string) (removed, others int, err error) {
+	name, err := json.Marshal(owner)
+	if err != nil {
+		return 0, 0, err
+	}
+	folder := filepath.Join(d.path, unreadableDir)
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, e := range entries {
+		path := filepath.Join(folder, e.Name())
+		line, readErr := firstLine(path)
+		if readErr != nil {
+			others++ // a disk error, or gone meanwhile
+			continue
+		}
+		if !bytes.Contains(line, name) {
+			others++
+			continue
+		}
+		if removeErr := os.Remove(path); removeErr != nil {
+			err = removeErr
+			continue
+		}
+		removed++
+	}
+	return removed, others, err
+}
+
+// firstLine returns the start of a file up to its first line break.
+func firstLine(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	line, err := bufio.NewReader(io.LimitReader(f, maxHeaderBytes)).ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return line, nil
+}
+
 // Load calls read with every record's header and counts the record for the
 // owner it returns. A damaged record, or one that read returns an error for,
 // is moved to a subfolder: it is never given out and takes no share. A record
@@ -422,21 +525,19 @@ func (d *Dir) Load(read func(name string, header []byte) (owner string, err erro
 
 	aside, failed := 0, 0
 	var asideErr, failedErr error
-	for _, name := range names {
-		header, body, err := d.Open(name)
-		var owner string
+	for r := range d.readHeaders(names) {
+		owner, err := "", r.err
 		if err == nil {
-			body.Close()
-			owner, err = read(name, header)
+			owner, err = read(r.name, r.header)
 		} else if !errors.Is(err, errDamaged) {
 			failed, failedErr = failed+1, err
 			continue
 		}
 		if err == nil {
-			d.setOwner(name, owner)
+			d.setOwner(r.name, owner)
 			continue
 		}
-		if moveErr := d.setAside(name); moveErr != nil {
+		if moveErr := d.setAside(r.name); moveErr != nil {
 			failed, failedErr = failed+1, moveErr
 			continue
 		}
@@ -452,6 +553,40 @@ func (d *Dir) Load(read func(name string, header []byte) (owner string, err erro
 	if failedErr != nil {
 		slog.Error("records of the state folder cannot be read now", "folder", d.path, "records", failed, "last_error", failedErr)
 	}
+}
+
+// readRecord is one record as Load sees it.
+type readRecord struct {
+	name   string
+	header []byte
+	err    error
+}
+
+// readHeaders reads the headers of names with several readers, in any order.
+// The caller must read the channel to its end.
+func (d *Dir) readHeaders(names []string) <-chan readRecord {
+	next, read := make(chan string), make(chan readRecord)
+	var readers sync.WaitGroup
+	for range min(loadReaders, len(names)) {
+		readers.Go(func() {
+			for name := range next {
+				header, body, err := d.Open(name)
+				if err == nil {
+					body.Close()
+				}
+				read <- readRecord{name, header, err}
+			}
+		})
+	}
+	go func() {
+		for _, name := range names {
+			next <- name
+		}
+		close(next)
+		readers.Wait()
+		close(read)
+	}()
+	return read
 }
 
 func (d *Dir) setOwner(name, owner string) {

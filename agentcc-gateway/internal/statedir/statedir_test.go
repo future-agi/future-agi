@@ -3,6 +3,7 @@ package statedir
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -346,6 +348,41 @@ func TestADamagedRecordIsNeverGivenOutAndIsSetAside(t *testing.T) {
 	}
 }
 
+func TestLoadGivesEveryRecordOnceAndOneAtATime(t *testing.T) {
+	path := t.TempDir()
+	before := openDir(t, path, 1<<30)
+	const records = 300
+	for i := range records {
+		owner := strconv.Itoa(i % 3)
+		if err := before.PutFor(owner, Name(owner, strconv.Itoa(i)), []byte(owner), []byte("body")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := before.root.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	after := openDir(t, path, 1<<30)
+	seen := make(map[string]int) // without a lock: the race detector sees two calls at a time
+	after.Load(func(name string, header []byte) (string, error) {
+		seen[name]++
+		return string(header), nil
+	})
+	if len(seen) != records {
+		t.Errorf("%d of %d records were given", len(seen), records)
+	}
+	for name, times := range seen {
+		if times != 1 {
+			t.Errorf("record %s was given %d times", name, times)
+		}
+	}
+	for owner, use := range after.owners {
+		if use.records != records/3 {
+			t.Errorf("owner %s has %d records, want %d", owner, use.records, records/3)
+		}
+	}
+}
+
 func TestARecordTheDiskDoesNotGiveNowStays(t *testing.T) {
 	path := t.TempDir()
 	d := openDir(t, path, 1<<20)
@@ -428,5 +465,79 @@ func TestNamesKeepIDsApartAndOutOfPaths(t *testing.T) {
 	}
 	if name := Name("../../etc", "x"); filepath.Base(name) != name || len(name) != 64 {
 		t.Fatalf("name %q", name)
+	}
+}
+
+func TestRemoveOwnerLeavesNothingOfItAndEverythingOfTheOthers(t *testing.T) {
+	path := t.TempDir()
+	d := openDir(t, path, 1<<20)
+	for _, name := range []string{"a1", "a2", "b1"} {
+		owner := map[byte]string{'a': "alpha", 'b': "beta"}[name[0]]
+		if err := d.PutFor(owner, name, []byte(`{"org_id":"`+owner+`"}`), []byte("body")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two that a start set aside: one says whose it was.
+	aside := filepath.Join(d.path, unreadableDir)
+	if err := os.Mkdir(aside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"cut": "9 {\"org_id\":\"alpha\"}\nbod", "beta": "9 {\"org_id\":\"beta\"}\nalpha", "empty": ""} {
+		if err := os.WriteFile(filepath.Join(aside, name+recordSuffix), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	removed, others, err := d.RemoveOwner("alpha")
+	if removed != 3 || others != 2 || err != nil {
+		t.Fatalf("removed %d, left %d, %v; want 3, 2", removed, others, err)
+	}
+	if d.Size("a1")+d.Size("a2") != 0 || d.Size("b1") == 0 {
+		t.Fatalf("records after the removal: %v", d.records)
+	}
+	wantOnDisk(t, d)
+	if left, _ := filepath.Glob(filepath.Join(aside, "*")); len(left) != 2 {
+		t.Fatalf("set aside after the removal: %v", left)
+	}
+	if err := d.PutFor("alpha", "a3", nil, nil); !errors.Is(err, ErrOwnerRemoved) {
+		t.Fatalf("a new record of the removed owner: %v", err)
+	}
+	if err := d.PutFor("beta", "b2", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if removed, _, err := d.RemoveOwner("alpha"); removed != 0 || err != nil {
+		t.Fatalf("the second time: %d, %v", removed, err)
+	}
+	d.removed["alpha"] = time.Now().Add(-refuseRemovedFor - time.Second)
+	if err := d.PutFor("alpha", "a3", nil, nil); err != nil {
+		t.Fatalf("after the hour: %v", err)
+	}
+}
+
+func TestRemoveOwnerMissesNoRecordThatIsBeingWritten(t *testing.T) {
+	d := openDir(t, t.TempDir(), 1<<30)
+	var writers sync.WaitGroup
+	for w := range 8 {
+		writers.Go(func() {
+			for i := 0; ; i++ {
+				err := d.PutFor("alpha", fmt.Sprintf("a-%d-%d", w, i), nil, []byte("body"))
+				if errors.Is(err, ErrOwnerRemoved) {
+					return
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	time.Sleep(20 * time.Millisecond)
+	removed, _, err := d.RemoveOwner("alpha")
+	writers.Wait()
+	if removed == 0 || err != nil {
+		t.Fatalf("removed %d, %v", removed, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(d.path, "*")); len(left) != 0 || len(d.records) != 0 || d.used != 0 {
+		t.Fatalf("left after the removal: %v, %d bytes counted", left, d.used)
 	}
 }

@@ -56,8 +56,18 @@ match the new ones.
   is kept in memory, as before.
 - With Redis the folder is not used. A move to Redis does not take its files
   and responses along.
-- Erasing an organization in the app does not remove its files and responses
-  from the folder. The gateway's README, State without Redis, says how to.
+- Erasing an organization in the app (`hard_erase_organization`, or the delete
+  in its admin site) removes its files and responses from the gateway too. When
+  the gateway does not confirm that, nothing is erased, and the command says so:
+  run it again when the gateway is up. `--skip-gateway` is for an install that
+  has no gateway. The gateway's admin route for it is
+  `DELETE /-/orgs/{org_id}/stored-content`. On a Standalone install the command is:
+
+  ```bash
+  docker compose exec --user 10001 --workdir /app/backend \
+    -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+    app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
+  ```
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -73,7 +83,9 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
 `TestStateDirDownloadIsNotReadIntoMemory`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
-`TestARunningGatewayKeepsItsStateFolderToItself`.
+`TestARunningGatewayKeepsItsStateFolderToItself`,
+`TestRemoveStoredContentOfOneOrganization`,
+`test_hard_erase_organization_needs_the_gateway`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.

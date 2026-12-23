@@ -3,6 +3,7 @@ admin DELETE /-/keys/{key_id}
 admin DELETE /-/orgs/{orgId}/agents/{agentId}/triggers/{id}
 admin DELETE /-/orgs/{org_id}/config
 admin DELETE /-/orgs/{org_id}/credits/pause
+admin DELETE /-/orgs/{org_id}/stored-content
 unsupported DELETE /cap-mcp
 unsupported DELETE /cap-mcp/v/{vs_id}
 unsupported DELETE /v1/assistants/{assistant_id}

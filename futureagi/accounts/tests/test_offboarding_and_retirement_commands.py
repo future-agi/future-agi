@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import uuid
+from unittest.mock import patch
 
 import pytest
 from django.apps import apps
@@ -15,6 +16,7 @@ from django.core.management import CommandError, call_command
 from django.test import RequestFactory, override_settings
 from rest_framework.exceptions import AuthenticationFailed
 
+from accounts.admin import OrganizationAdmin
 from accounts.api_key_policy import (
     APIKeyRetired,
     authenticate_api_key,
@@ -27,13 +29,15 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.hard_erase import _GUARD_STATE
+from accounts.services.hard_erase import _GUARD_STATE, HardEraseRefused
 from accounts.services.hard_erase_admin import HardEraseAdminMixin
 from accounts.services.service_grants import issue_person_grant
+from agentcc.services.gateway_client import GatewayClientError
 from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
+REMOVE_STORED_CONTENT = "agentcc.services.gateway_admin.stored_content.remove"
 TEST_SECRET = hashlib.sha256(b"commands-e2e-test-fixture-key").hexdigest()
 
 
@@ -388,10 +392,72 @@ class TestShippedRetireAndHardEraseCommands:
             models=["gpt-4o"],
         )
         org_out = io.StringIO()
-        call_command(
-            "hard_erase_organization", organization_id=str(org.pk), stdout=org_out
-        )
+        removed = {"files": 2, "responses": 1, "damaged_left": 0}
+        with patch(REMOVE_STORED_CONTENT, return_value=removed) as remove:
+            call_command(
+                "hard_erase_organization", organization_id=str(org.pk), stdout=org_out
+            )
+        remove.assert_called_once_with(str(org.pk))
         assert json.loads(org_out.getvalue())["erased"] is True
+        assert json.loads(org_out.getvalue())["gateway"] == removed
         assert not Organization.objects.filter(pk=org.pk).exists()
         owner_grant.refresh_from_db()
         assert owner_grant.revoked_at is not None
+
+    @pytest.mark.parametrize(
+        ("error", "reason"),
+        [
+            (GatewayClientError("no connection"), "it did not answer"),
+            (GatewayClientError("not complete", status_code=503), "it answered 503"),
+            (GatewayClientError("no such route", status_code=404), "it answered 404"),
+        ],
+        ids=["down", "not-complete", "older-gateway"],
+    )
+    def test_hard_erase_organization_needs_the_gateway(self, error, reason):
+        org, _ws, owner, _member = _make_org_with_owner_and_member(uuid.uuid4().hex[:8])
+        out = io.StringIO()
+        with patch(REMOVE_STORED_CONTENT, side_effect=error):
+            with pytest.raises(CommandError, match=reason):
+                call_command(
+                    "hard_erase_organization", organization_id=str(org.pk), stdout=out
+                )
+        assert out.getvalue() == ""
+        assert Organization.objects.filter(pk=org.pk).exists()
+        assert User.objects.filter(pk=owner.pk).exists()
+
+        with patch(REMOVE_STORED_CONTENT) as remove:
+            call_command(
+                "hard_erase_organization",
+                organization_id=str(org.pk),
+                skip_gateway=True,
+                stdout=out,
+            )
+        remove.assert_not_called()
+        assert json.loads(out.getvalue())["gateway"] == "skipped"
+        assert not Organization.objects.filter(pk=org.pk).exists()
+
+    def test_the_admin_site_erases_an_organization_only_with_the_gateway(self):
+        first, _ws, _owner, _member = _make_org_with_owner_and_member(
+            uuid.uuid4().hex[:8]
+        )
+        second, _ws, _owner, _member = _make_org_with_owner_and_member(
+            uuid.uuid4().hex[:8]
+        )
+        site = OrganizationAdmin(Organization, admin.site)
+        down = GatewayClientError("no connection")
+        with patch(REMOVE_STORED_CONTENT, side_effect=down):
+            with pytest.raises(HardEraseRefused):
+                site.delete_model(None, Organization.objects.get(pk=first.pk))
+            with pytest.raises(HardEraseRefused):
+                site.delete_queryset(None, Organization.objects.filter(pk=second.pk))
+        ids = {first.pk, second.pk}
+        assert Organization.objects.filter(pk__in=ids).count() == 2
+
+        with patch(REMOVE_STORED_CONTENT, return_value={}) as remove:
+            site.delete_model(None, Organization.objects.get(pk=first.pk))
+            site.delete_queryset(None, Organization.objects.filter(pk=second.pk))
+        assert [call.args for call in remove.call_args_list] == [
+            (str(first.pk),),
+            (str(second.pk),),
+        ]
+        assert not Organization.objects.filter(pk__in=ids).exists()

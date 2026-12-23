@@ -341,6 +341,42 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
+// RemoveOrg removes every file of orgID. In a folder it also takes no new ones
+// from it for an hour. others is the number of damaged records in the folder
+// that may be orgID's.
+func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
+	if s.redis != nil {
+		files, err := s.redis.list(orgID, "")
+		for _, f := range files {
+			ok, deleteErr := s.redis.delete(f.ID, orgID)
+			if deleteErr != nil {
+				return removed, 0, deleteErr
+			}
+			if ok {
+				removed++
+			}
+		}
+		return removed, 0, err
+	}
+	if s.dir != nil {
+		if removed, others, err = s.dir.RemoveOwner(orgID); err != nil {
+			return removed, others, fmt.Errorf("file store remove: %w", err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, f := range s.files {
+		if f.OrgID != orgID {
+			continue
+		}
+		delete(s.files, id)
+		if s.dir == nil {
+			removed++
+		}
+	}
+	return removed, others, nil
+}
+
 // Count returns the number of files in the store.
 func (s *Store) Count() int {
 	if s.redis != nil {

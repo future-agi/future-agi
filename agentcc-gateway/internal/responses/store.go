@@ -318,6 +318,32 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
+// RemoveOrg removes every response of orgID. In a folder it also takes no new
+// ones from it for an hour. others is the number of damaged records in the
+// folder that may be orgID's. In Redis the responses stay until they expire.
+func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
+	if s.redis != nil {
+		return 0, 0, nil
+	}
+	if s.dir != nil {
+		if removed, others, err = s.dir.dir.RemoveOwner(orgID); err != nil {
+			return removed, others, fmt.Errorf("responses store remove: %w", err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, r := range s.responses {
+		if key.orgID != orgID {
+			continue
+		}
+		delete(s.responses, key)
+		if !r.deleted && (s.dir == nil || !r.bodyOnDisk) {
+			removed++ // it was in memory only
+		}
+	}
+	return removed, others, nil
+}
+
 // KeepClean calls CleanExpired at every interval until ctx ends.
 func (s *Store) KeepClean(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)

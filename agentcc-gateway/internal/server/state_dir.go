@@ -18,7 +18,7 @@ const (
 	responsesStatePercent = 20
 )
 
-// cleanResponsesEvery is how often expired responses are removed.
+// cleanResponsesEvery is how often a server removes expired responses.
 const cleanResponsesEvery = time.Minute
 
 // UseStateDir keeps uploaded files and stored responses in root, so that they
@@ -61,9 +61,10 @@ func (s *Server) startCleaningResponses() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stopCleaning, s.cleaningDone = cancel, make(chan struct{})
+	every := s.cleanEvery
 	go func() {
 		defer close(s.cleaningDone)
-		store.KeepClean(ctx, cleanResponsesEvery)
+		store.KeepClean(ctx, every)
 	}()
 }
 
