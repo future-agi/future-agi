@@ -2670,6 +2670,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     setups = ["D", "H"]
     text = "Redis the LLM gateway keeps rate limits, budgets and other shared state in, as `host:port`; needed as soon as it runs more than one replica. No TLS. Helm: `agentccGateway.redis` (on by default with more than one replica, database 4); with `redis.external.tls`, a Redis without TLS set here through `agentccGateway.extraEnv`."
 
+    [[part.section.row]]
+    keys = ["AGENTCC_QUOTA_REDIS_URL"]
+    default = "unset: the Redis of `AGENTCC_REDIS_ADDRESS`"
+    setups = ["D", "H"]
+    text = "Only for installs that run the billing service. The backend's Redis, a `redis://` or `rediss://` URL with its database: the LLM gateway reads there whether an organization's usage is paused and how much of its free requests is left. Set it when the backend's `REDIS_URL` names another server or database than `AGENTCC_REDIS_ADDRESS` and `AGENTCC_REDIS_DB`; otherwise a paused organization is still served. While that Redis does not answer, the gateway refuses requests with 503. Helm sets it with `config.usageEvents`."
+
   [[part.section]]
   heading = "Application behaviour"
 

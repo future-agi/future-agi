@@ -53,6 +53,17 @@ def _env_map(docs: list[dict], component_name: str) -> dict[str, str]:
     raise AssertionError(f"Deployment for component {component_name!r} not found")
 
 
+def _env_names(docs: list[dict], component_name: str) -> list[str]:
+    return [
+        item["name"]
+        for doc in docs
+        if doc.get("kind") == "Deployment"
+        and doc["metadata"]["labels"].get("app.kubernetes.io/component")
+        == component_name
+        for item in doc["spec"]["template"]["spec"]["containers"][0]["env"]
+    ]
+
+
 def _all_worker_redis_dbs(docs: list[dict]) -> dict[str, str]:
     dbs: dict[str, str] = {}
     for doc in docs:
@@ -200,6 +211,55 @@ def test_helm_collector_redis_db_emitted_under_external_redis_tls():
     assert collector_env["FI_AUTH_REDIS_DB"] == "5"
     assert worker_dbs
     assert all(db == "5" for db in worker_dbs.values()), worker_dbs
+
+
+def _render_with_values(values: dict, base_values: str) -> list[dict]:
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml") as tmp:
+        yaml.safe_dump(values, tmp)
+        tmp.flush()
+        return _helm_render("-f", tmp.name, base_values=base_values)
+
+
+@pytest.mark.parametrize(
+    ("base_values", "values"),
+    [
+        ("bundled.yaml", {}),
+        (
+            "bundled.yaml",
+            {"config": {"extraEnv": {"REDIS_URL": "redis://redis.internal:6379/6"}}},
+        ),
+        (
+            "external.yaml",
+            {
+                "redis": {
+                    "mode": "external",
+                    "external": {"host": "redis-tls.internal", "tls": True},
+                }
+            },
+        ),
+    ],
+    ids=["bundled", "own-redis-url", "external-tls"],
+)
+def test_helm_gateway_reads_usage_pauses_from_the_backends_redis(base_values, values):
+    """The backend writes usage pauses to its REDIS_URL; the gateway's own state
+    is in another database (4)."""
+    config = {**values.get("config", {}), "usageEvents": True}
+    docs = _render_with_values({**values, "config": config}, base_values)
+    backend_env = _env_map(docs, "backend")
+    gateway_env = _env_map(docs, "agentcc-gateway")
+
+    assert gateway_env["AGENTCC_QUOTA_REDIS_URL"] == backend_env["REDIS_URL"]
+    if "$(REDIS_PASSWORD)" in backend_env["REDIS_URL"]:
+        names = _env_names(docs, "agentcc-gateway")
+        # Kubernetes expands $(NAME) only from entries earlier in the list.
+        assert names.index("REDIS_PASSWORD") < names.index("AGENTCC_QUOTA_REDIS_URL")
+
+
+def test_helm_gateway_keeps_its_own_redis_without_billing_events():
+    names = _env_names(_helm_render(), "agentcc-gateway")
+    assert "AGENTCC_REDIS_DB" in names
+    assert "AGENTCC_QUOTA_REDIS_URL" not in names
+    assert "REDIS_PASSWORD" not in names
 
 
 def test_compose_collector_redis_db_matches_backend_redis_url():

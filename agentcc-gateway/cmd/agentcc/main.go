@@ -63,7 +63,6 @@ import (
 	loggingplugin "github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	otelplugin "github.com/futureagi/agentcc-gateway/internal/plugins/otel"
 	promplugin "github.com/futureagi/agentcc-gateway/internal/plugins/prometheus"
-	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	rbacplugin "github.com/futureagi/agentcc-gateway/internal/plugins/rbac"
 	toolpolicyplugin "github.com/futureagi/agentcc-gateway/internal/plugins/toolpolicy"
@@ -300,10 +299,15 @@ func main() {
 		}
 	}
 
-	// Create quota enforcement plugin (free tier gateway request limits).
-	if redisClient != nil {
-		plugins = append(plugins, quotaplugin.New(redisClient.Redis(), true))
-		slog.Info("quota enforcement enabled")
+	// Create quota enforcement plugin (usage pauses and free tier gateway
+	// request limits).
+	quotaPlugin, err := newQuotaPlugin(cfg, redisClient)
+	if err != nil {
+		slog.Error("quota enforcement initialization failed", "error", err)
+		os.Exit(1)
+	}
+	if quotaPlugin != nil {
+		plugins = append(plugins, quotaPlugin)
 	}
 
 	// Create guardrail plugin.

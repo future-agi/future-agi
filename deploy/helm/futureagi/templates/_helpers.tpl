@@ -353,6 +353,17 @@ REDIS_PASSWORD variable defined earlier in the same env list. */}}
 {{- printf "%s://%s%s:%s/%d" $scheme $auth (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root) (int .db) -}}
 {{- end -}}
 
+{{/* The Redis URL of usage events, counters and pauses: the REDIS_URL that the
+workers and the backend run with. fi-collector and the gateway follow it. */}}
+{{- define "futureagi.redis.usageUrl" -}}
+{{- $v := .Values -}}
+{{- $url := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
+{{- if not $url }}{{- $url = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
+{{- if not $url }}{{- $url = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
+{{- if not $url }}{{- $url = include "futureagi.redis.url" (dict "root" . "db" 0) -}}{{- end -}}
+{{- $url -}}
+{{- end -}}
+
 {{- define "futureagi.temporal.address" -}}
 {{- if eq .Values.temporal.mode "bundled" -}}
 {{- printf "%s:7233" (include "futureagi.component" (dict "root" . "component" "temporal")) -}}
