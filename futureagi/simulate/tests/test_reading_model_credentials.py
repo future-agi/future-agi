@@ -809,6 +809,19 @@ class TestModelEndpoint:
         assert await sync_to_async(_spent)(token) == 80_000
         assert await sync_to_async(_in_flight)(token) == 0
 
+    async def test_without_the_harness_key_nothing_goes_out_on_the_internal_key(
+        self, async_client, gateway, monkeypatch
+    ):
+        token = await sync_to_async(_mint)()
+        monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
+
+        response = await _post(async_client, "messages", _MESSAGES, token=token)
+
+        assert response.status_code == 503
+        assert json.loads(response.content)["error"] == "agentcc_not_configured"
+        assert gateway.requests == []
+        assert await sync_to_async(_spent)(token) == 0
+
     async def test_an_unreachable_gateway_charges_nothing(self, async_client, gateway):
         token = await sync_to_async(_mint)()
         gateway.error = httpx.ConnectError("refused")

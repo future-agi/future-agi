@@ -929,7 +929,7 @@ async def fetch_and_persist_call_result(
                 "Skipping fetch_and_persist_call_result for eval-only child %s",
                 input.call_id,
             )
-            return FetchAndPersistCallResultOutput(success=True)
+            return FetchAndPersistCallResultOutput(success=True, result_id_checked=True)
 
     from tfc.temporal.common.heartbeat import Heartbeater
 
@@ -1441,6 +1441,7 @@ async def fetch_and_persist_call_result(
             has_agent_message=has_agent_message,
             has_customer_message=has_customer_message,
             verified_provider_call_id=verified_provider_call_id,
+            result_id_checked=True,
         )
 
     except CallExecution.DoesNotExist:

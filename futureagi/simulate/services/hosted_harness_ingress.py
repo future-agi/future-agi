@@ -214,7 +214,9 @@ def _simulator_model_configured() -> bool:
         return str(os.environ.get(name) or getattr(settings, name, "") or "").strip()
 
     gateway_url = _val("ALK_HOSTED_AGENTCC_BASE_URL") or _val("AGENTCC_BASE_URL")
-    gateway_key = _val("AGENTCC_HARNESS_API_KEY")
+    # The worker launches the sandbox and refuses without the harness key. This
+    # check runs in the API process, which may hold only the internal key.
+    gateway_key = _val("AGENTCC_HARNESS_API_KEY") or _val("AGENTCC_INTERNAL_API_KEY")
     if gateway_url and gateway_key:
         return True
 

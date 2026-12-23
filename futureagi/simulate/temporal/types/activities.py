@@ -887,6 +887,9 @@ class FetchAndPersistCallResultOutput:
     # The requested provider call id, set only when this attempt read that call
     # by its id and stored it. Anything else leaves it unset.
     verified_provider_call_id: str | None = None
+    # Set by a worker that checks the id for every provider. A worker of an
+    # earlier version checks it for Vapi only and does not send this field.
+    result_id_checked: bool = False
 
 
 @dataclass

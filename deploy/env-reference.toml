@@ -556,6 +556,12 @@ which Standalone's app image leaves out; see
     setups = ["S", "D", "H"]
     text = "Speech providers for voice simulations."
 
+    [[part.section.row]]
+    keys = ["COLLECTOR_SERVICE_GRANTS_ENABLED"]
+    default = "unset: call import cannot be turned on for an agent, and agents that already import calls continue"
+    setups = ["S", "D", "H"]
+    text = "Set it to `true` to let people turn on observability for a Vapi, Retell or Bland agent, which imports its calls into Observe. `false` stops all call import, also for agents that already have it on. Set the same value on the backend and the workers, then restart them."
+
   [[part.section]]
   heading = "Enterprise Edition"
 
@@ -831,9 +837,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["AGENTCC_HARNESS_API_KEY"]
-    default = "empty (falls back to `AGENTCC_INTERNAL_API_KEY`)"
+    default = "empty"
     setups = ["S", "D", "H"]
-    text = "Platform-owned gateway key for sandbox authoring."
+    text = "Platform-owned gateway key for hosted sandboxes, scoped to the harness's models. Set it on the backend and the simulation-runner worker. The worker refuses hosted runs without it, and the backend sends the model calls of agent readings and the reviewed scenario writer to the gateway with it. Neither falls back to `AGENTCC_INTERNAL_API_KEY`."
 
     [[part.section.row]]
     keys = ["AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY"]

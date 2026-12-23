@@ -34,6 +34,12 @@ vi.mock("src/auth/hooks", async (actual) => ({
   useAuthContext: () => ({ role: "Member" }),
 }));
 
+// Vapi's form asks whether this deployment can import calls.
+vi.mock("src/hooks/useCapabilities", async (actual) => ({
+  ...(await actual()),
+  useCapabilities: () => ({ data: { voice_provider_import_enabled: true } }),
+}));
+
 // The drawer's agent list, version and fit; their own tests cover them.
 vi.mock("src/api/agents/agentDetail", () => ({
   useAgentDetail: () => ({ data: undefined }),

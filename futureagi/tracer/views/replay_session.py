@@ -373,9 +373,12 @@ class ReplaySessionView(ViewSet):
         try:
             project = project_queryset_for_request(request).get(id=project_id)
 
+            # Creating the simulation refuses a deleted template, so an eval
+            # that still points at one is not offered.
             custom_eval_configs = CustomEvalConfig.no_workspace_objects.filter(
                 project=project,
                 project__deleted=False,
+                eval_template__deleted=False,
             ).select_related("eval_template")
 
             eval_configs_data = []

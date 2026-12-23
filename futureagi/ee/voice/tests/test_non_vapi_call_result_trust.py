@@ -616,7 +616,8 @@ async def test_fetch_verified_client_call_data_accepts_verified_livekit_primary(
         mock_find.assert_called_once()
 
 
-async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
+async def _run_livekit_call_whose_read_returns_no_id(**result_fields):
+    """Run one LiveKit call; return its result and the activities it ran."""
     scheduled: list[str] = []
 
     @activity.defn(name="prepare_call")
@@ -695,6 +696,7 @@ async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
             has_agent_message=True,
             has_customer_message=True,
             verified_provider_call_id=None,
+            **result_fields,
         )
 
     @activity.defn(name="deduct_call_cost")
@@ -710,6 +712,11 @@ async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
     @activity.defn(name="run_simulate_evaluations")
     async def run_simulate_evaluations(_arg):
         scheduled.append("run_simulate_evaluations")
+        return {"success": True}
+
+    @activity.defn(name="run_tool_call_evaluation")
+    async def run_tool_call_evaluation(_arg):
+        scheduled.append("run_tool_call_evaluation")
         return {"success": True}
 
     @activity.defn(name="calculate_voice_csat_score")
@@ -745,6 +752,7 @@ async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
         deduct_call_cost,
         calculate_conversation_metrics,
         run_simulate_evaluations,
+        run_tool_call_evaluation,
         calculate_voice_csat_score,
         persist_skipped_evaluations,
         signal_call_completed,
@@ -775,12 +783,33 @@ async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
             )
             result = await handle.result()
 
+    return result, scheduled
+
+
+async def test_workflow_unverified_non_vapi_result_bills_and_derives_nothing():
+    result, scheduled = await _run_livekit_call_whose_read_returns_no_id(
+        result_id_checked=True
+    )
+
     assert result.status == "failed"
     assert result.error == RESULT_UNVERIFIED_REASON
     assert "deduct_call_cost" in scheduled
     assert "calculate_conversation_metrics" not in scheduled
     assert "run_simulate_evaluations" not in scheduled
     assert "calculate_voice_csat_score" not in scheduled
+
+
+async def test_workflow_evaluates_a_non_vapi_result_an_earlier_worker_stored():
+    # An earlier worker checks the id for Vapi only and does not send
+    # result_id_checked, so no id says nothing about this LiveKit result.
+    result, scheduled = await _run_livekit_call_whose_read_returns_no_id()
+
+    assert result.status == "completed"
+    assert scheduled.count("deduct_call_cost") == 1
+    assert "calculate_conversation_metrics" in scheduled
+    assert "run_simulate_evaluations" in scheduled
+    assert "run_tool_call_evaluation" in scheduled
+    assert "calculate_voice_csat_score" in scheduled
 
 
 def test_call_data_fetch_error_hierarchy():

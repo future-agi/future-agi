@@ -244,6 +244,18 @@ def test_ephemeral_sandbox_key_requirement_is_documented() -> None:
     assert "AGENTCC_HARNESS_API_KEY" in row["text"]
 
 
+def test_call_import_setting_is_documented() -> None:
+    [row] = [
+        row
+        for row in env_reference.rows(reference())
+        if "COLLECTOR_SERVICE_GRANTS_ENABLED" in row["keys"]
+    ]
+    assert row["default"].startswith("unset: call import cannot be turned on")
+    assert set(row["setups"]) == {"S", "D", "H"}
+    assert "`true`" in row["text"]
+    assert "`false` stops all call import" in row["text"]
+
+
 def test_admin_token_reference_covers_configuration_and_retirement() -> None:
     row = next(
         row

@@ -3671,6 +3671,8 @@ class TestVapiCleanupRead:
 
         assert result.success, result.error
         assert result.verified_provider_call_id is None
+        # This version says it checked, so the missing id counts as unverified.
+        assert result.result_id_checked is True
         rehost.assert_not_awaited()
         emit.assert_not_called()
         await call_execution.arefresh_from_db()
@@ -7421,6 +7423,7 @@ async def test_fetch_and_persist_call_result_noops_for_eval_only_child(
         )
 
     assert result.success is True
+    assert result.result_id_checked is True
     vsm.assert_not_called()
 
     await sync_to_async(call_execution.refresh_from_db)()

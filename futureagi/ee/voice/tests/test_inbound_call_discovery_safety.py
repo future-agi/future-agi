@@ -522,6 +522,137 @@ def test_ambiguous_tied_distinct_candidates_are_refused():
     assert matched is None
 
 
+def _make_livekit_call() -> FAGICallData:
+    """An inbound call a LiveKit simulator placed: it knows no own number."""
+    ours = _make_our_call(system_phone="", raw_phone=None)
+    ours.raw_log = {ProviderChoices.LIVEKIT.value: {"room_name": "call_lk_1"}}
+    return ours
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("candidates", "claimed", "expected"),
+    [
+        pytest.param([_make_candidate("leg-1")], set(), "leg-1", id="only-call"),
+        pytest.param(
+            [_make_candidate("leg-1", customer_number=None)],
+            set(),
+            "leg-1",
+            id="caller-number-withheld",
+        ),
+        pytest.param(
+            [_make_candidate("leg-1", phone_number="+15558888888")],
+            set(),
+            None,
+            id="another-agent-number",
+        ),
+        pytest.param(
+            [_make_candidate("leg-1", phone_number=None)],
+            set(),
+            None,
+            id="no-agent-number",
+        ),
+        pytest.param(
+            [_make_candidate("leg-1"), _make_candidate("leg-2")],
+            set(),
+            None,
+            id="two-calls",
+        ),
+        pytest.param(
+            [_make_candidate("leg-1"), _make_candidate("leg-2")],
+            {"leg-1"},
+            None,
+            id="two-calls-one-claimed",
+        ),
+        pytest.param([_make_candidate("leg-1")], {"leg-1"}, None, id="claimed"),
+    ],
+)
+@patch("ee.voice.services.vapi_service.send_critical_slack_notification")
+def test_livekit_primary_attaches_only_the_sole_call_to_the_agents_number(
+    mock_slack, candidates, claimed, expected
+):
+    service = _make_vapi_service()
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=candidates),
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key",
+            "customer-assistant",
+            _make_livekit_call(),
+            claimed_call_ids_lookup=lambda ids: claimed.intersection(ids),
+        )
+
+    assert matched == expected
+    mock_slack.assert_not_called()
+
+
+@pytest.mark.unit
+def test_livekit_primary_without_the_agents_number_is_refused():
+    service = _make_vapi_service()
+    ours = _make_livekit_call()
+    ours.customer_phone_number = ""
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls") as list_calls,
+    ):
+        matched = service._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+    assert matched is None
+    list_calls.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_livekit_simulator_stores_the_customers_vapi_call(make_call_execution):
+    _, create_async = make_call_execution
+    call = await create_async(primary_call_id="call_lk_1")
+    call.provider_call_data = {"livekit": {"room_name": "call_lk_1"}}
+    call.started_at = datetime.fromisoformat(STARTED_AT.replace("Z", "+00:00"))
+    await call.asave(update_fields=["provider_call_data", "started_at"])
+
+    def _fake_send(_adapter, request, **_kwargs):
+        return _vapi_json_response(200, _customer_leg_payload("leg-1"), request)
+
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch(
+            "requests.adapters.HTTPAdapter.send",
+            autospec=True,
+            side_effect=_fake_send,
+        ),
+        patch.object(
+            VapiService, "list_calls", return_value=[_make_candidate("leg-1")]
+        ),
+    ):
+        result = await _activity_env().run(
+            fetch_verified_client_call_data,
+            FetchClientCallInput(
+                call_id=str(call.pk),
+                call_type=CallType.INBOUND.value,
+                client_provider="vapi",
+                client_api_key="customer-key",
+                client_assistant_id="customer-assistant",
+                system_phone_number=None,
+                customer_phone_number=CUSTOMER_NUMBER,
+                expected_provider_call_id="call_lk_1",
+            ),
+        )
+
+    assert result.success, result.error
+    await call.arefresh_from_db()
+    # Tool evaluation reads the customer's call by this id.
+    assert call.customer_call_id == "leg-1"
+    assert call.provider_call_data["livekit"] == {"room_name": "call_lk_1"}
+    assert call.provider_call_data["vapi"]["id"] == "leg-1"
+
+
 @pytest.mark.integration
 @pytest.mark.requires_ee
 @pytest.mark.django_db(transaction=True)
