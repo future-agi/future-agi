@@ -683,6 +683,12 @@ class SubmitFeedbackActionTypeSerializer(serializers.Serializer):
     )
     custom_eval_config_id = serializers.UUIDField(required=True)
     feedback_id = serializers.UUIDField(required=True)
+    value = serializers.CharField(required=False)
+    # The person's note; stored in Feedback.feedback_improvement, as
+    # submit_feedback does. Feedback.explanation keeps the eval's explanation.
+    explanation = serializers.CharField(
+        required=False, max_length=5000, allow_blank=True
+    )
 
 
 class SubmitFeedbackSerializer(serializers.Serializer):

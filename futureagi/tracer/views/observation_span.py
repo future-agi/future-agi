@@ -1244,7 +1244,7 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
 
 def _record_action_type(feedback, action_type) -> None:
     feedback.action_type = action_type
-    feedback.save(update_fields=["action_type"])
+    feedback.save(update_fields=["action_type", "value", "feedback_improvement"])
 
 
 def _accepted(feedback, action_type, properties) -> None:
@@ -3274,10 +3274,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
             except Feedback.DoesNotExist:
                 raise Exception("Feedback not found")  # noqa: B904
-            if action_type != "recalculate":
-                # A Recalculate records it once it is accepted: a refused
-                # duplicate must not overwrite what the winning request wrote.
-                _record_action_type(feedback, action_type)
 
             try:
                 observation_span = ObservationSpan.objects.get(
@@ -3296,6 +3292,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
             except CustomEvalConfig.DoesNotExist:
                 raise Exception("Custom eval config not found")  # noqa: B904
+
+            if "value" in validated_data:
+                feedback.value = validated_data["value"]
+            if "explanation" in validated_data:
+                feedback.feedback_improvement = validated_data["explanation"]
+            if action_type != "recalculate":
+                # A Recalculate records it once it is accepted: a refused
+                # duplicate must not overwrite what the winning request wrote.
+                _record_action_type(feedback, action_type)
 
             if action_type == "retune":
                 pass  ### This is coz we are using mapping_fields fxn in utils
