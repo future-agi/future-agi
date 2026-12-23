@@ -291,18 +291,44 @@ def _direction(metric, delta):
     return "regression" if hib == (delta < 0) else "improvement"
 
 
+def _rows_in(points) -> int:
+    return sum(int(p.get("n") or 0) for p in points)
+
+
+def _nearest(left, right):
+    """The buckets either side of a boundary whose records one read covers:
+    all of them, or those nearest it that hold at most ROW_LIMIT together, a
+    side that needs less than half leaving the rest to the other. None when
+    even the two at the boundary hold more."""
+    if _rows_in(left) + _rows_in(right) <= ROW_LIMIT:
+        return left, right
+
+    def within(points, room):
+        kept, held = [], 0
+        for point in points:
+            held += _rows_in([point])
+            if held > room:
+                break
+            kept.append(point)
+        return kept
+
+    half = ROW_LIMIT // 2
+    before = within(reversed(left), max(half, ROW_LIMIT - _rows_in(right)))[::-1]
+    after = within(right, max(half, ROW_LIMIT - _rows_in(left)))
+    return (before, after) if before and after else None
+
+
 def _evidence(explanation, periods):
-    """One bounded projection, shared by onset and return if available."""
+    """One bounded projection, cut into the periods given."""
     metric = explanation.request["metric"]
     if metric["type"] == series.ASK_ANSWER:
         return [], "no_exposure"
-    if sum(p["n"] for p in periods) > ROW_LIMIT:
-        return [], "too_large"
     try:
         # Optional evidence must not invalidate the saved chart. A SQL error
         # is isolated from the caller's enclosing transaction as well.
+        start = min(p["start"] for p in periods)
         with transaction.atomic():
-            rows = _records(explanation, periods[0]["start"], periods[-1]["end"])
+            rows = _records(explanation, start, max(p["end"] for p in periods))
         if len(rows) > ROW_LIMIT:
             return [], "too_large"
         sections = [
@@ -314,6 +340,33 @@ def _evidence(explanation, periods):
     except Exception as exc:  # noqa: BLE001 - preserve the primary investigation
         logger.warning("why_version_read_unavailable", error=type(exc).__name__)
         return [], "unavailable"
+
+
+def _sections(explanation, sides, bucket):
+    """What each transition compares, ``(before rows, after rows, quality)``
+    for each pair of ``sides`` (their buckets). One read serves them all when
+    it can; else each reads the buckets nearest its own boundary."""
+    whole = {id(block): block for pair in sides for block in pair}
+    # A bucket of the first level is in what came after the change as well.
+    buckets = {_utc(p["t"]): p for block in whole.values() for p in block}
+    if _rows_in(buckets.values()) <= ROW_LIMIT:
+        periods = {key: _period(block, bucket) for key, block in whole.items()}
+        found, quality = _evidence(explanation, list(periods.values()))
+        rows = dict(zip(periods, found, strict=False))
+        return [
+            (rows.get(id(left), []), rows.get(id(right), []), quality)
+            for left, right in sides
+        ]
+    out: list[tuple[list, list, str]] = []
+    for left, right in sides:
+        near = _nearest(left, right)
+        if near is None:
+            out.append(([], [], "too_large"))
+            continue
+        found, quality = _evidence(explanation, [_period(b, bucket) for b in near])
+        old, new = found or ([], [])
+        out.append((old, new, quality))
+    return out
 
 
 def build(explanation, points, recovered_at=None, *, follow_up=False):
@@ -344,37 +397,50 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
         if t < start and t + DURATION[bucket] > start:
             continue
         blocks[0 if t < start else 2 if cut and t >= cut else 1].append(point)
-    if follow_up:
-        blocks = blocks[1:]
-    elif not cut:
-        blocks = blocks[:2]
-    if any(not block for block in blocks):
+    before, since, returned = blocks
+    if not since or (cut and not returned) or not (before or follow_up):
         return None
-    periods = [_period(block, bucket) for block in blocks]
-    sections, quality = _evidence(explanation, periods)
+    sides = [] if follow_up else [(before, _first_level(change, since))]
+    if cut:
+        sides.append((since, returned))
     kind = _direction(request["metric"], float(onset["delta"]))
     transitions = []
-    for i in range(len(periods) - 1):
-        left, right = periods[i : i + 2]
-        evidence = (
-            differences(sections[i], sections[i + 1], bucket)
-            if sections
-            else {"changes": [], "stable": []}
-        )
-        transitions.append(
-            {
-                "kind": ("recovery" if kind == "regression" else "return")
-                if (follow_up or i)
-                else kind,
-                "at": right["start"] if (follow_up or i) else start,
-                "before": left,
-                "after": right,
-                "quality": quality,
-                "symptoms": _symptoms(sections[i], sections[i + 1]) if sections else [],
-                **evidence,
-            }
-        )
+    read = _sections(explanation, sides, bucket)
+    for i, ((left, right), (old, new, quality)) in enumerate(
+        zip(sides, read, strict=True)
+    ):
+        came_back = follow_up or i > 0
+        after = _period(right, bucket)
+        step = {
+            "kind": ("recovery" if kind == "regression" else "return")
+            if came_back
+            else kind,
+            "at": after["start"] if came_back else start,
+            "before": _period(left, bucket),
+            "after": after,
+            "quality": quality,
+            "symptoms": _symptoms(old, new) if old and new else [],
+            **(
+                differences(old, new, bucket)
+                if old and new
+                else {"changes": [], "stable": []}
+            ),
+        }
+        if old and new and len(old) + len(new) < step["before"]["n"] + after["n"]:
+            # The records nearest the boundary stand in for all of them.
+            step["read"] = {"before": len(old), "after": len(new)}
+        transitions.append(step)
     return {"transitions": transitions, "bucket": bucket}
+
+
+def _first_level(change, since):
+    """The buckets of the level the number moved to, as the detector split it:
+    the one its page is titled with, not the mean of every level since."""
+    segments = change.get("segments") or []
+    if len(segments) < 2 or not segments[1].get("end"):
+        return since
+    end = _utc(segments[1]["end"])
+    return [point for point in since if _utc(point["t"]) <= end] or since
 
 
 def _marker_url(value):

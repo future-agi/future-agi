@@ -127,7 +127,59 @@ describe("Failure and recovery", () => {
   it("reports incomplete data rather than guessing a cause", () => {
     view([{ ...loss, changes: [], stable: [], quality: "too_large" }]);
     expect(screen.getByText(/Too many records/)).toBeVisible();
+    // The page has no control that narrows a saved explanation's days.
+    expect(screen.queryByText(/narrower/)).toBeNull();
     expect(screen.queryByText("What changed at recovery")).toBeNull();
+  });
+  it("says when the versions were read from the records nearest the change", () => {
+    view([{ ...loss, read: { before: 180, after: 120 } }]);
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(screen.getByTestId("why-journey-nearest")).toHaveTextContent(
+      "Versions read from the 300 records nearest the change.",
+    );
+    // The symptoms are counted in those records, not in every one.
+    expect(panel).toHaveTextContent("6 / 180 → 126 / 120");
+  });
+  it("says nothing of it when every record was read", () => {
+    view([loss]);
+    expect(screen.queryByTestId("why-journey-nearest")).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Failure and recovery" }),
+    ).toHaveTextContent("6 / 300 → 126 / 300");
+  });
+  it("gives an older snapshot's change the level its title names", () => {
+    // Saved when the period after the change ran on to the recovery: 58 is
+    // the mean of all of it, 41 the level the number moved to first.
+    const at = (day) => `2026-11-${day}T00:00:00Z`;
+    view([loss, gain], {
+      result: {
+        series: {
+          unit: "%",
+          points: [
+            { t: at(15), value: 98, n: 40 },
+            { t: at(16), value: 40, n: 30 },
+            { t: at(17), value: 42, n: 20 },
+            { t: at(18), value: 66, n: 70 },
+          ],
+        },
+        change: {
+          segments: [
+            { start: at(10), end: at(15), mean: 98 },
+            { start: at(16), end: at(17), mean: 41 },
+            { start: at(18), end: at(21), mean: 66 },
+          ],
+        },
+        change_journey: {
+          transitions: [
+            { ...loss, after: { ...incident, end: at(22) } },
+            { ...gain, before: { ...incident, end: at(22) } },
+          ],
+        },
+      },
+    });
+    expect(screen.getByText("41%")).toBeVisible();
+    expect(screen.queryByText("58%")).toBeNull();
+    expect(screen.getByText("96%")).toBeVisible();
   });
   it("does not doubt a cause the same-days check compared", () => {
     // The verdict's cause passed the same-days check; the journey's own

@@ -43,8 +43,10 @@ const symptomNames = {
   partially_resolved: "Partly resolved",
 };
 const missing = {
-  too_large:
-    "Too many records for a full version comparison. Choose a narrower time window.",
+  // The server compares the records nearest the change when there are more
+  // than it reads: this is one hour or day with more on its own, or a
+  // snapshot from before it did. Nothing on the page can narrow the window.
+  too_large: "Too many records to compare versions around this change.",
   population_changed:
     "The source records changed or are incomplete. Version comparisons are unavailable.",
   no_versions: "No version identifiers were recorded in this selection.",
@@ -102,8 +104,29 @@ function safeURL(raw) {
     return null;
   }
 }
+const bucketMs = (hour) => (hour ? 3600000 : 86400000);
+
+/**
+ * The level the number moved to, as the title gives it: the change's own
+ * second stretch. A snapshot saved before the server ended this period there
+ * averages every level since, the ones it came back to included.
+ */
+function movedTo(result, period, hour) {
+  const level = result?.change?.segments?.[1];
+  const end = Date.parse(level?.end) + bucketMs(hour);
+  if (!Number.isFinite(level?.mean) || !(end < Date.parse(period.end))) {
+    return period;
+  }
+  const points = result.series?.points ?? [];
+  const n = points
+    .filter((p) => Date.parse(p?.t) >= Date.parse(period.start))
+    .filter((p) => Date.parse(p.t) < end)
+    .reduce((sum, p) => sum + (Number(p.n) || 0), 0);
+  return { ...period, value: level.mean, end: new Date(end).toISOString(), n };
+}
+
 function Phase({ name, period, unit, tone, hour }) {
-  const last = Date.parse(period.end) - (hour ? 3600000 : 86400000);
+  const last = Date.parse(period.end) - bucketMs(hour);
   const showRange = Number.isFinite(last) && last > Date.parse(period.start);
   const count = period.n;
 
@@ -385,6 +408,9 @@ export default function ChangeJourney({
   const step = steps[selected];
   const changes = Array.isArray(step.changes) ? step.changes : [];
   const stable = Array.isArray(step.stable) ? step.stable : [];
+  // The records the versions were read from: every one of both periods, or
+  // those nearest the change when there were more than one read takes.
+  const read = step.read ?? { before: step.before.n, after: step.after.n };
   const notes = (
     Array.isArray(explanation.change_context) ? explanation.change_context : []
   )
@@ -476,7 +502,7 @@ export default function ChangeJourney({
               : "Observed window"}{" "}
           · UTC
         </Box>
-        <Tooltip title="Averages of closed time buckets; n counts readings. Recovered: three readings back past the change's midpoint.">
+        <Tooltip title="Averages of closed time buckets; n counts readings. Recovered: the level is back past the change's midpoint, from the first bucket shown.">
           <IconButton
             size="small"
             aria-label="How recovery is measured"
@@ -500,7 +526,7 @@ export default function ChangeJourney({
           hour={hour}
         />
         <Phase
-          period={steps[0].after}
+          period={movedTo(explanation.result, steps[0].after, hour)}
           unit={unit}
           name={bad ? "Regression" : improved ? "Improved" : "After"}
           tone={firstTone}
@@ -592,8 +618,8 @@ export default function ChangeJourney({
                     component="span"
                     sx={{ color: "text.primary", fontWeight: 500 }}
                   >
-                    {num(r.before)} / {num(step.before.n)} → {num(r.after)} /{" "}
-                    {num(step.after.n)}
+                    {num(r.before)} / {num(read.before)} → {num(r.after)} /{" "}
+                    {num(read.after)}
                   </Box>
                 </Stack>
               ))}
@@ -611,7 +637,14 @@ export default function ChangeJourney({
           )}
           <Box sx={small}>{note}</Box>
         </Stack>
-        <Changes items={changes} quality={step.quality} compared={compared} />
+        <Stack gap={0.5} sx={{ minWidth: 0 }}>
+          <Changes items={changes} quality={step.quality} compared={compared} />
+          {step.read && !compared && (
+            <Box sx={fine} data-testid="why-journey-nearest">
+              {`Versions read from the ${num(read.before + read.after)} records nearest the change.`}
+            </Box>
+          )}
+        </Stack>
       </Box>
       <Stack {...inline}>
         <Box
