@@ -23,7 +23,7 @@
 
 import EmptyState from "src/components/empty-state";
 import PropTypes from "prop-types";
-import React, { useState, useCallback, useId } from "react";
+import React, { useState, useCallback, useId, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -244,7 +244,7 @@ export default function BudgetManager() {
   // is let go only once the dialog has gone (see its onExited).
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [newBudget, setNewBudget] = useState(EMPTY_BUDGET);
+  const [draft, setNewBudget] = useState(EMPTY_BUDGET);
 
   const queryClient = useQueryClient();
 
@@ -261,6 +261,10 @@ export default function BudgetManager() {
   });
   const budgets = reply && (reply.budgets || []);
   const scopes = reply?.scopes?.length ? reply.scopes : SCOPE_OPTIONS;
+  const newBudget = useMemo(
+    () => ({ ...draft, scope: draft.scope || scopes[0].value }),
+    [draft, scopes],
+  );
 
   // The probe useDeploymentMode reads also says whether the installed billing
   // package acts on total-spend budgets and sends budget e-mails. A budget
@@ -383,7 +387,7 @@ export default function BudgetManager() {
     Boolean(thresholdNormalized) &&
     !thresholdIsInvalid;
 
-  const scope = scopeOption(scopes, newBudget.scope || scopes[0].value);
+  const scope = scopeOption(scopes, newBudget.scope);
   // A saved budget keeps its scope, also one that is not offered any more.
   const scopeChoices = scopes.some((s) => s.value === scope.value)
     ? scopes
@@ -393,7 +397,6 @@ export default function BudgetManager() {
     if (!canEdit || !canSubmit) return;
     const payload = {
       ...newBudget,
-      scope: scope.value,
       name: trimmedName,
       threshold_value: thresholdNormalized,
     };
@@ -407,7 +410,6 @@ export default function BudgetManager() {
     canSubmit,
     editingId,
     newBudget,
-    scope.value,
     trimmedName,
     thresholdNormalized,
     updateMutation,
@@ -416,7 +418,7 @@ export default function BudgetManager() {
   // The Threshold input is described by its error while it shows and, for
   // a total-spend budget, by the line that says what total spend counts.
   // Any other valid or empty Threshold has no description.
-  const isTotalSpend = scope.value === "total_spend";
+  const isTotalSpend = newBudget.scope === "total_spend";
   const thresholdDescribedBy =
     [thresholdIsInvalid && thresholdErrorId, isTotalSpend && totalSpendCountsId]
       .filter(Boolean)
@@ -706,7 +708,7 @@ export default function BudgetManager() {
             <FormControl fullWidth size="small">
               <InputLabel>Scope</InputLabel>
               <Select
-                value={scope.value}
+                value={newBudget.scope}
                 label="Scope"
                 onChange={(e) => {
                   const next = scopeOption(scopes, e.target.value);
