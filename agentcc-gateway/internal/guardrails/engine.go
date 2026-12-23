@@ -215,7 +215,7 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		case ActionWarn:
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", rule.guardrail.Name(), checkResult.Message))
 		case ActionRedact:
-			slog.Info("guardrail triggered (redact mode)",
+			logDiagnostic(input, slog.LevelInfo, "guardrail triggered (redact mode)",
 				"guardrail", rule.guardrail.Name(),
 				"score", checkResult.Score,
 				"threshold", effectiveThreshold,
@@ -223,7 +223,7 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 				"message", checkResult.Message,
 			)
 		case ActionLog:
-			slog.Info("guardrail triggered (log mode)",
+			logDiagnostic(input, slog.LevelInfo, "guardrail triggered (log mode)",
 				"guardrail", rule.guardrail.Name(),
 				"score", checkResult.Score,
 				"threshold", effectiveThreshold,
@@ -413,7 +413,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("guardrail panicked",
+				logDiagnostic(input, slog.LevelError, "guardrail panicked",
 					"guardrail", rule.guardrail.Name(),
 					"panic", r,
 				)
@@ -428,7 +428,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	select {
 	case res = <-ch:
 	case <-checkCtx.Done():
-		slog.Warn("guardrail timed out",
+		logDiagnostic(input, slog.LevelWarn, "guardrail timed out",
 			"guardrail", rule.guardrail.Name(),
 			"timeout", rule.timeout,
 			"fail_open", e.failOpen,
@@ -443,18 +443,18 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		if commit != nil {
 			return nil, fmt.Sprintf("it did not finish rewriting the request within its timeout (%s), so its rewrite was not applied", rule.timeout)
 		}
-		return e.handleError(ctx, rule, checkCtx.Err()), ""
+		return e.handleError(ctx, rule, checkCtx.Err(), input), ""
 	}
 	if res.err == nil {
 		res.err = checkResultError(res.cr)
 	}
 	if res.err != nil {
 		if commit != nil {
-			slog.Error("guardrail that rewrites the request failed; its rewrite is not applied",
+			logDiagnostic(input, slog.LevelError, "guardrail that rewrites the request failed; its rewrite is not applied",
 				"guardrail", rule.guardrail.Name(), "error", loggedGuardrailError(ctx, res.err))
 			return nil, "it failed before it finished rewriting the request (" + loggedGuardrailError(ctx, res.err) + "), so its rewrite was not applied"
 		}
-		return e.handleError(ctx, rule, res.err), ""
+		return e.handleError(ctx, rule, res.err, input), ""
 	}
 	if commit != nil {
 		if mutates && res.cr != nil && checkInput != nil && checkInput.Request != nil {
@@ -507,7 +507,7 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 	select {
 	case e.asyncSem <- struct{}{}:
 	default:
-		slog.Warn("async guardrail dropped, concurrency limit reached",
+		logDiagnostic(input, slog.LevelWarn, "async guardrail dropped, concurrency limit reached",
 			"guardrail", rule.guardrail.Name(),
 			"limit", maxAsyncGuardrails,
 		)
@@ -520,7 +520,7 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 		defer func() { <-e.asyncSem }()
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("async guardrail panicked",
+				logDiagnostic(input, slog.LevelError, "async guardrail panicked",
 					"guardrail", rule.guardrail.Name(),
 					"panic", r,
 				)
@@ -535,7 +535,7 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 
 		cr := rule.guardrail.Check(asyncCtx, input)
 		if cr != nil && !cr.Pass {
-			slog.Info("async guardrail triggered",
+			logDiagnostic(input, slog.LevelInfo, "async guardrail triggered",
 				"guardrail", rule.guardrail.Name(),
 				"score", cr.Score,
 				"message", models.RedactSecrets(cr.Message, asyncSecrets...),
@@ -555,8 +555,8 @@ func loggedGuardrailError(ctx context.Context, err error) string {
 	return models.RedactForContext(ctx, err.Error())
 }
 
-func (e *Engine) handleError(ctx context.Context, rule resolvedRule, err error) *CheckResult {
-	slog.Error("guardrail error",
+func (e *Engine) handleError(ctx context.Context, rule resolvedRule, err error, input *CheckInput) *CheckResult {
+	logDiagnostic(input, slog.LevelError, "guardrail error",
 		"guardrail", rule.guardrail.Name(),
 		"error", loggedGuardrailError(ctx, err),
 		"fail_open", e.failOpen,

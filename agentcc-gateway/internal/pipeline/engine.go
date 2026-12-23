@@ -624,6 +624,7 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		rc.CaptureProviderUsage()
 	}
 	var blocked *models.APIError
+	var finalizers []func(bool)
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
 	for _, p := range e.postSequential {
@@ -636,6 +637,9 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		start := time.Now()
 		result := p.ProcessResponse(ctx, rc)
 		rc.RecordTiming("post_"+p.Name(), time.Since(start))
+		if result.FinalizeResponse != nil {
+			finalizers = append(finalizers, result.FinalizeResponse)
+		}
 
 		if result.Error != nil {
 			slog.Warn("post-plugin error",
@@ -657,7 +661,15 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	if commit != nil && blocked == nil && len(rc.Errors) == 0 {
 		blocked = commitResponse(ctx, rc, commit)
 	}
-	if blocked == nil && len(rc.Errors) == 0 {
+	accepted := blocked == nil && len(rc.Errors) == 0
+	for i := range finalizers {
+		idx := i
+		if !accepted {
+			idx = len(finalizers) - 1 - i
+		}
+		finalizers[idx](accepted)
+	}
+	if accepted {
 		blocked = e.publish(ctx, rc, isCacheHit)
 	}
 
