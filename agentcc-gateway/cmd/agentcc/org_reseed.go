@@ -27,7 +27,8 @@ const orgReseedMaxBackoff = 5 * time.Minute
 // It runs in the background, one run per org. Unlike the start-up seed it
 // holds no call: until the spend is read, a budget is checked against what the
 // gateway itself has counted, and a failed read leaves those counters as they
-// are. It tries again, with growing waits, until every budget period of the org
+// are. While the start-up seed still holds the org, a read that succeeds ends
+// that hold (Plugin.ReseedOrg). It tries again, with growing waits, until every budget period of the org
 // is read, the org has no budget left or the gateway shuts down. Only a control
 // plane that cannot be asked for one org is not asked again
 // (tenant.ErrOrgSpendUnsupported).
@@ -36,7 +37,10 @@ type orgReseeder struct {
 	url    string
 	token  string
 	plugin *budgetplugin.Plugin
-	reads  chan struct{}
+	// waiting are the request logs whose spend the control plane does not have
+	// yet; nil adds none.
+	waiting *waitingLogs
+	reads   chan struct{}
 
 	mu sync.Mutex
 	// running holds the orgs with a run, each with the mark that its config
@@ -123,14 +127,25 @@ func (r *orgReseeder) seed(orgID string, changed <-chan struct{}, logged map[str
 	}
 }
 
+// read is the org's spend in the current period, that of the waiting request logs
+// included: it ends the start-up seed's hold of the org's budgets of that period,
+// so it must be all of it.
 func (r *orgReseeder) read(orgID, period string) (*tenant.SpendSummary, error) {
-	select {
-	case r.reads <- struct{}{}:
-		defer func() { <-r.reads }()
-	case <-r.ctx.Done():
-		return nil, r.ctx.Err()
+	ctx, cancel := context.WithTimeout(r.ctx, seedAttemptTimeout)
+	defer cancel()
+	summary, err := r.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
+		select {
+		case r.reads <- struct{}{}:
+			defer func() { <-r.reads }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return tenant.SyncOrgSpendFromControlPlane(ctx, r.url, r.token, period, orgID)
+	})
+	if err == nil && summary != nil && !summary.CurrentAt(time.Now()) {
+		return nil, errSpendOfAnotherPeriod
 	}
-	return tenant.SyncOrgSpendFromControlPlane(r.ctx, r.url, r.token, period, orgID)
+	return summary, err
 }
 
 // finish ends the org's run, unless its config changed since the run last

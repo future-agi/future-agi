@@ -208,10 +208,12 @@ def test_platform_key_logs_persisted_with_metadata_and_zero_double_charge():
 
 
 def test_is_gateway_policy_refusal_never_maps_org_mismatch_to_guardrail():
-    def _err(status_code, err_type="", err_code=""):
+    def _err(status_code, err_type="", err_code="", reason=None):
         exc = RuntimeError("gateway error")
         exc.status_code = status_code
         exc.body = {"error": {"type": err_type, "code": err_code}}
+        if reason:
+            exc.body["error"]["metadata"] = {"reason": reason, "remedy_hint": "retry"}
         return exc
 
     # Genuine guardrail, budget, and fail-closed policy refusals propagate.
@@ -230,9 +232,19 @@ def test_is_gateway_policy_refusal_never_maps_org_mismatch_to_guardrail():
         is True
     )
     assert (
-        is_gateway_policy_refusal(_err(503, "server_error", "budget_state_unavailable"))
+        is_gateway_policy_refusal(
+            _err(503, "server_error", "budget_state_unavailable", "spend_not_read")
+        )
         is True
     )
+    # The same code from a gateway that cannot reach its Redis holds no budget.
+    for reason in (None, "redis_unavailable"):
+        assert (
+            is_gateway_policy_refusal(
+                _err(503, "server_error", "budget_state_unavailable", reason)
+            )
+            is False
+        )
     assert (
         is_gateway_policy_refusal(
             _err(402, "invalid_request_error", "call_cap_unenforceable")

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -596,8 +595,9 @@ func main() {
 	if budgetPlugin != nil {
 		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
 		if cfg.ControlPlane.URL != "" {
-			orgInvalidators = append(orgInvalidators,
-				newOrgReseeder(syncCtxBg, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, budgetPlugin).orgChanged)
+			reseeder := newOrgReseeder(syncCtxBg, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, budgetPlugin)
+			reseeder.waiting = spendSeed.waiting
+			orgInvalidators = append(orgInvalidators, reseeder.orgChanged)
 		}
 	}
 	if ipaclPlugin != nil {
@@ -1094,18 +1094,27 @@ type spendSeeder struct {
 	budgetPlugin     *budgetplugin.Plugin
 	tracker          *budgetpkg.Tracker
 	redisBudgetStore *redisstate.BudgetStore
-	spool            *logspool.Store
-	spoolKey         []byte
-	// wake cuts the wait before the next attempt short (Reseed).
-	wake chan struct{}
-	ctx  context.Context
+	waiting          *waitingLogs
+	ctx              context.Context
 	// background counts the goroutines run started (goBackground).
 	background sync.WaitGroup
+	// reading holds the periods whose read has started. Only look uses it.
+	reading map[string]bool
+
+	mu sync.Mutex
+	// wake is closed, and made anew, to cut every wait before a next attempt
+	// short (Reseed).
+	wake chan struct{}
+	// late are the orgs that HoldLateOrg holds; ended is set once the seed is
+	// over, from when on nothing may be held anew.
+	late  map[string]*lateOrg
+	ended bool
 }
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
-		redisBudgetStore: redisBudgetStore, spool: spool, spoolKey: spoolKey, wake: make(chan struct{}, 1), ctx: context.Background()}
+		redisBudgetStore: redisBudgetStore, waiting: &waitingLogs{spool: spool, key: spoolKey}, ctx: context.Background(),
+		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{}}
 }
 
 // stopOn makes the seed stop when ctx ends (the server's shutdown): an
@@ -1147,22 +1156,34 @@ func (s *spendSeeder) Reseed() bool {
 	if held, _ := s.budgetPlugin.SpendSeedHold(); !held {
 		return false
 	}
-	select {
-	case s.wake <- struct{}{}:
-	default: // a re-seed is already pending
-	}
+	s.mu.Lock()
+	close(s.wake)
+	s.wake = make(chan struct{})
+	s.mu.Unlock()
 	slog.Info("spend seed: re-seed requested; the next attempt runs now")
 	return true
 }
 
-// sleep waits d before the next attempt, or less if Reseed is called or
-// the seed's shutdown comes.
-func (s *spendSeeder) sleep(d time.Duration) {
+// awake is closed by the next Reseed. An attempt asks for it when it starts, so
+// that a Reseed during the attempt counts for the wait after it.
+func (s *spendSeeder) awake() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wake
+}
+
+// sleep waits d before the period's next attempt, or less if Reseed is called,
+// or was during the last attempt, or the seed's shutdown comes.
+func (s *spendSeeder) sleep(d time.Duration, l *seedRetryLog) {
+	wake := l.wake
+	if wake == nil {
+		wake = s.awake()
+	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-t.C:
-	case <-s.wake:
+	case <-wake:
 	case <-s.ctx.Done():
 	}
 }
@@ -1171,24 +1192,48 @@ func (s *spendSeeder) sleep(d time.Duration) {
 // reason class in the plugin's hold status and failure metric.
 func (s *spendSeeder) failed(retryLog *seedRetryLog, attempt int, next time.Duration, err error) {
 	if s.budgetPlugin != nil {
-		s.budgetPlugin.NoteSpendSeedFailure(seedFailureReason(err))
+		s.budgetPlugin.NoteSpendSeedFailure(retryLog.period, seedFailureReason(err))
 	}
 	retryLog.failed(attempt, next, err)
 }
 
-// readSummary is one attempt to read the spend summary, opened by its INFO
-// "spend seed started (attempt N)". Each page of it has its own timeout
-// (tenant.SpendSummaryPageTimeout); seedAttemptTimeout bounds the whole read,
-// and the seed's shutdown cuts it off.
-func (s *spendSeeder) readSummary(period string, attempt int, retryLog *seedRetryLog) (*tenant.SpendSummary, error) {
-	retryLog.attemptStarted(attempt)
-	return s.fetch(period)
+// seedPeriod is one attempt to read the recorded spend of a period and to seed
+// it, opened by its INFO "spend seed started (attempt N)". Then the hold of the
+// budgets of that period ends, but for the orgs whose settings are not here yet.
+func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
+	l.wake = s.awake()
+	l.attemptStarted(attempt)
+	period := l.period
+	summary, err := s.fetch(period)
+	if err != nil {
+		return err
+	}
+	if s.tracker == nil {
+		// Only orgs whose config enables budgets are seeded, so wait (bounded)
+		// for the org configs: the spend summary can arrive before the
+		// control plane's first org config sync has loaded them.
+		waitForOrgConfigs(s.tenantStore, 2*time.Minute)
+	}
+	// After the wait: the day, week or month can have ended since the read.
+	if summary == nil || summary.Period != period || !summary.CurrentAt(time.Now()) {
+		return errSpendOfAnotherPeriod
+	}
+	late := seedSummary(s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore, period, summary)
+	s.periodSeeded(period, summary, late)
+	l.succeeded(attempt, len(summary.Orgs))
+	return nil
 }
 
+// fetch reads the spend the control plane recorded in a period, with that of the
+// request logs that wait to be delivered to it. Each page has its own timeout
+// (tenant.SpendSummaryPageTimeout); seedAttemptTimeout bounds the whole read,
+// and the seed's shutdown cuts it off.
 func (s *spendSeeder) fetch(period string) (*tenant.SpendSummary, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
 	defer cancel()
-	return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
+	return s.waiting.addTo(ctx, period, func() (*tenant.SpendSummary, error) {
+		return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
+	})
 }
 
 // seedAttemptTimeout bounds one attempt to read the spend summary, all its
@@ -1217,87 +1262,67 @@ const seedAttemptTimeout = 10 * time.Minute
 // fail closed: no attempt count or hold time ever lifts the hold, only a
 // summary read; Reseed runs the next attempt at once. The seed's shutdown
 // (stopOn) stops it, the hold still on.
+//
+// All of that holds for each period that a budget counts over. The periods are
+// read side by side, so one that cannot be read holds only its own budgets (look,
+// readOtherPeriod); run returns once each one it knows of was tried.
 func (s *spendSeeder) run() {
-	cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, spool, spoolKey := s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore, s.spool, s.spoolKey
-	if budgetPlugin != nil {
-		budgetPlugin.RequireSpendSeed()
+	if s.cfg.ControlPlane.URL == "" {
+		// No control plane to read: nothing was recorded to seed.
+		markSpendSeeded(s.budgetPlugin, 0, 1)
+		return
 	}
-	// The first period read is the one seedSummary seeds (Plugin.seedPeriod):
-	// the default of the node's own budgets, or monthly when it has none.
-	period := cfg.Budgets.DefaultPeriod
-	if period == "" || tracker == nil {
-		period = "monthly"
+	s.budgetPlugin.RequireSpendSeed()
+	// The default period is read whatever the budgets are, as every org's spend
+	// is counted in it (Plugin.seedPeriod): the default of the node's own
+	// budgets, or monthly when it has none.
+	period := "monthly"
+	if s.tracker != nil {
+		period = budgetpkg.CanonicalPeriod(s.cfg.Budgets.DefaultPeriod)
 	}
-
-	// The spend still in the request-log spool (X), read BEFORE the summary
-	// (S): a batch delivered between the two reads is then counted twice,
-	// never not at all.
-	var spooled *logspool.Raw
-	if spool != nil {
-		ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
-		raw, err := spool.Snapshot(ctx, spoolKey)
-		cancel()
-		if err != nil {
-			slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", err)
-		} else {
-			spooled = raw
+	s.reading[period] = true
+	tried, _ := s.look()
+	s.goBackground(s.keepLooking)
+	defer func() {
+		for _, first := range tried {
+			<-first
 		}
-	}
+	}()
 
-	var summary *tenant.SpendSummary
 	backoff := seedFirstBackoff
 	retryLog := newSeedRetryLog(time.Now)
-	if budgetPlugin != nil {
-		s.goBackground(func() { s.alarm(retryLog) })
-	}
-	attempt := 1
-	for ; attempt <= seedQuickAttempts; attempt++ {
+	retryLog.about(period, false, s.budgetPlugin)
+	s.goBackground(func() { s.alarm(retryLog) })
+	for attempt := 1; ; attempt++ {
 		if s.stopped() {
 			return
 		}
-		var err error
-		summary, err = s.readSummary(period, attempt, retryLog)
-		if err == nil {
-			break
-		}
-		if s.stopped() {
+		err := s.seedPeriod(attempt, retryLog)
+		if err == nil || s.stopped() {
 			return
 		}
 		if attempt == seedQuickAttempts {
 			// The background retry waits one step longer first.
-			s.failed(retryLog, attempt, nextSeedBackoff(backoff), err)
-		} else {
+			backoff = nextSeedBackoff(backoff)
 			s.failed(retryLog, attempt, backoff, err)
-		}
-		if attempt == seedQuickAttempts {
-			if !spooledSpend(spooled, period).Empty() {
-				// Seed what the spool holds now, and the full S + X once the
+			if waiting := s.waiting.alone(s.ctx, period); waiting != nil {
+				// Seed what the spool holds now, and the full spend once the
 				// control plane answers: the plugin keeps the larger of a
-				// counter and its seed, and S + X is never less than X.
+				// counter and its seed, and the full spend is never less.
 				slog.Info("spend seed still failing: seeding the spooled spend alone, retrying the summary in the background; org budgets fail closed until it succeeds")
 				// Not into Redis: a Redis counter is set only when missing, so
-				// X there would hold back the full S + X seed that follows.
-				seedSummary(cfg, tenantStore, budgetPlugin, tracker, nil, period,
-					logspool.Merge(nil, spooledSpend(spooled, period), period, logspool.PeriodStart(period, time.Now())))
+				// this would hold back the full seed that follows.
+				seedSummary(s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, nil, period, waiting)
 			} else {
 				slog.Info("spend seed still failing: retrying in the background; org budgets fail closed until it succeeds")
 			}
-			s.goBackground(func() { s.retrySeedSummary(period, spooled, nextSeedBackoff(backoff), attempt+1, retryLog) })
+			s.goBackground(func() { s.retrySeedSummary(backoff, attempt+1, retryLog) })
 			return
 		}
-		s.sleep(backoff)
+		s.failed(retryLog, attempt, backoff, err)
+		s.sleep(backoff, retryLog)
 		backoff = nextSeedBackoff(backoff)
 	}
-
-	if summary == nil {
-		// No control plane to read: nothing was recorded to seed.
-		markSpendSeeded(budgetPlugin, 0, attempt)
-		return
-	}
-	start := logspool.SummaryPeriodStart(summary, period, time.Now())
-	summary = logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start)
-	seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period, summary)
-	s.defaultPeriodSeeded(period, spooled, len(summary.Orgs), attempt, retryLog)
 }
 
 // The start-up spend seed's retry schedule: seedQuickAttempts attempts in the
@@ -1333,46 +1358,57 @@ const seedNotReadYet = "summary not read yet"
 // seedFailureReason), the other failures at INFO, each naming the attempt and
 // the wait before the next. A line is value-free: the reason, the error's
 // class and the control plane's HTTP status only, never its response body.
-// One seed's attempts share one seedRetryLog (not concurrently); make it with
-// newSeedRetryLog when the seed starts.
+// Each period has a seedRetryLog of its own, which its attempts share (not
+// concurrently); make it with newSeedRetryLog when the period's seed starts.
 type seedRetryLog struct {
-	now func() time.Time
+	now     func() time.Time
+	period  string      // the budgets it is about
+	budgets string      // their name in the log
+	blocks  func() bool // whether a call can be held for them; nil is yes
+	// wake ends the wait after the running attempt (spendSeeder.awake).
+	wake <-chan struct{}
 
 	mu       sync.Mutex // the seed and its alarm (spendSeeder.alarm) both log
 	started  time.Time  // when the seed started: the alarm counts from it
 	warned   bool       // an ERROR has been logged, last at lastWarn
 	lastWarn time.Time
 	reason   string // the last failure's reason class; "" before the first
-	budgets  string // the budgets it is about, once the default period is seeded
+	over     bool   // the period is seeded
 	// attempt is the attempt running since attemptAt; 0 between attempts.
 	attempt   int
 	attemptAt time.Time
 }
 
 func newSeedRetryLog(now func() time.Time) *seedRetryLog {
-	return &seedRetryLog{now: now, started: now()}
+	return &seedRetryLog{now: now, started: now(), period: "monthly", budgets: "org budgets"}
 }
 
-// otherPeriods makes the log about the budgets of the given periods, which are
-// read after the default one. The first time it starts anew: the next failure
-// is an ERROR, and the alarm counts from now.
-func (l *seedRetryLog) otherPeriods(periods []string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.budgets == "" {
-		l.started, l.warned, l.reason = l.now(), false, ""
+// about makes the log about the budgets of a period, named by it when it is not
+// the default one. Its failures are errors only while a call can be held for it.
+func (l *seedRetryLog) about(period string, named bool, p *budgetplugin.Plugin) {
+	l.period = period
+	if named {
+		l.budgets = period + " budgets"
 	}
-	l.budgets = strings.Join(periods, ", ") + " budgets"
+	l.blocks = func() bool { return p.SpendSeedHolds(period) }
 }
 
-func (l *seedRetryLog) held() string { return cmp.Or(l.budgets, "org budgets") }
+func (l *seedRetryLog) blocking() bool { return l.blocks == nil || l.blocks() }
+
+// succeeded logs that the period is seeded, with counts only, never spend.
+func (l *seedRetryLog) succeeded(attempts, orgs int) {
+	l.mu.Lock()
+	l.over = true
+	l.mu.Unlock()
+	logSpendSeeded(l.budgets, orgs, attempts)
+}
 
 // attemptStarted logs "spend seed started (attempt N)" at INFO.
 func (l *seedRetryLog) attemptStarted(attempt int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.attempt, l.attemptAt = attempt, l.now()
-	slog.Info(fmt.Sprintf("spend seed started (attempt %d)", attempt), "attempt", attempt, "budgets", l.held())
+	slog.Info(fmt.Sprintf("spend seed started (attempt %d)", attempt), "attempt", attempt, "budgets", l.budgets)
 }
 
 // seedAlarmTick is how often spendSeeder.alarm looks whether an ERROR is due.
@@ -1392,19 +1428,27 @@ func (s *spendSeeder) alarm(l *seedRetryLog) {
 			return
 		case <-t.C:
 		}
-		if !s.budgetPlugin.SpendSeeding() {
+		if l.done() || !s.budgetPlugin.SpendSeeding() {
 			return
 		}
-		if held, _ := s.budgetPlugin.SpendSeedHold(); held {
-			l.stillFailing()
-		}
+		l.stillFailing()
 	}
+}
+
+func (l *seedRetryLog) done() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.over
 }
 
 // stillFailing logs "spend seed failed: <reason>" at ERROR when no ERROR has
 // been logged for seedWarnEvery (since the seed started, when none has):
-// the last failure's reason, or seedNotReadYet while the first attempt runs.
+// the last failure's reason, or seedNotReadYet while the first attempt runs. It
+// logs nothing while no call can be held for the period.
 func (l *seedRetryLog) stillFailing() {
+	if !l.blocking() {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -1426,11 +1470,12 @@ func (l *seedRetryLog) stillFailing() {
 	}
 	slog.Log(context.Background(), slog.LevelError, fmt.Sprintf(
 		"spend seed failed: %s; %s fail closed until it succeeds (held for %s%s; POST /-/admin/budgets/reseed retries now)",
-		reason, l.held(), now.Sub(l.started).Round(time.Second), running),
+		reason, l.budgets, now.Sub(l.started).Round(time.Second), running),
 		"reason", strings.NewReplacer(" ", "_", "-", "_").Replace(reason))
 }
 
 func (l *seedRetryLog) failed(attempt int, next time.Duration, err error) {
+	blocking := l.blocking()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	reason := seedFailureReason(err)
@@ -1441,28 +1486,38 @@ func (l *seedRetryLog) failed(attempt int, next time.Duration, err error) {
 	if status != 0 {
 		attrs = append(attrs, "status", status)
 	}
+	if !blocking {
+		slog.Info(fmt.Sprintf("spend seed failed, retrying; no blocking budget waits for the %s spend (attempt %d, next retry in %s)", l.period, attempt, next), attrs...)
+		return
+	}
 	if now := l.now(); first || !l.warned || now.Sub(l.lastWarn) >= seedWarnEvery {
 		l.warned, l.lastWarn = true, now
 		slog.Log(context.Background(), slog.LevelError, fmt.Sprintf(
-			"spend seed failed: %s; %s fail closed until it succeeds (attempt %d, next retry in %s; POST /-/admin/budgets/reseed retries now)", reason, l.held(), attempt, next), attrs...)
+			"spend seed failed: %s; %s fail closed until it succeeds (attempt %d, next retry in %s; POST /-/admin/budgets/reseed retries now)", reason, l.budgets, attempt, next), attrs...)
 		return
 	}
 	slog.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
-		"spend seed failed, retrying; %s fail closed until it succeeds (attempt %d, next retry in %s)", l.held(), attempt, next), attrs...)
+		"spend seed failed, retrying; %s fail closed until it succeeds (attempt %d, next retry in %s)", l.budgets, attempt, next), attrs...)
 }
 
 // seedFailureReason names why a spend summary read failed, without its
 // values: "summary timeout", "summary too large" (one response over the
 // 10 MiB bound: a control plane that does not page), "control-plane auth
 // refused" (401/403: the admin token), "control plane unreachable" (no
-// answer, or 502/503/504) or "bad response" (any other answer the gateway
-// cannot use).
+// answer, or 502/503/504), "summary of another period" (its day, week or month
+// ended during the read), "request logs being delivered" (during every read, so
+// it is not known which of them the answer counts) or "bad response" (any other
+// answer the gateway cannot use).
 func seedFailureReason(err error) string {
 	var statusErr *tenant.SpendSyncStatusError
 	var timeout interface{ Timeout() bool }
 	switch {
 	case errors.Is(err, tenant.ErrSpendSummaryTooLarge):
 		return "summary too large"
+	case errors.Is(err, errSpendOfAnotherPeriod):
+		return "summary of another period"
+	case errors.Is(err, errLogsBeingDelivered):
+		return "request logs being delivered"
 	case errors.As(err, &statusErr):
 		switch statusErr.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
@@ -1500,63 +1555,37 @@ func seedErrorClass(err error) (class string, status int) {
 	}
 }
 
-// markSpendSeeded lifts the fail-closed hold on org and node budgets once the
-// spend summary has been seeded on the given attempt. It logs counts only,
-// never spend.
+// markSpendSeeded lifts the fail-closed hold on org and node budgets when there
+// is no spend to read. It logs counts only, never spend.
 func markSpendSeeded(budgetPlugin *budgetplugin.Plugin, orgs, attempts int) {
 	if budgetPlugin != nil {
 		budgetPlugin.MarkSpendSeeded()
 	}
-	logSpendSeeded(orgs, attempts)
+	logSpendSeeded("org budgets", orgs, attempts)
 }
 
-func logSpendSeeded(orgs, attempts int) {
+func logSpendSeeded(budgets string, orgs, attempts int) {
 	if attempts > 1 {
-		slog.Info(fmt.Sprintf("spend seed succeeded after %d attempts", attempts), "attempts", attempts, "orgs", orgs)
+		slog.Info(fmt.Sprintf("spend seed succeeded after %d attempts", attempts), "attempts", attempts, "orgs", orgs, "budgets", budgets)
 		return
 	}
-	slog.Info("spend seed succeeded; org budgets are checked against the recorded spend", "orgs", orgs)
+	slog.Info("spend seed succeeded; "+budgets+" are checked against the recorded spend", "orgs", orgs)
 }
 
-// spooledRaw is raw, or an empty read when the spool is off or unread.
-func spooledRaw(raw *logspool.Raw) *logspool.Raw {
-	if raw == nil {
-		return &logspool.Raw{}
-	}
-	return raw
-}
-
-// spooledSpend is the spool's spend for the period that holds now.
-func spooledSpend(raw *logspool.Raw, period string) *logspool.Spend {
-	return spooledRaw(raw).Spend(period, logspool.PeriodStart(period, time.Now()))
-}
-
-// retrySeedSummary reads the spend summary until it answers, then seeds
-// S + X and lifts the org budgets' fail-closed hold. Used when the start-up
-// seed's foreground attempts all failed; the wait starts at backoff and grows
-// to seedMaxBackoff, cut short by Reseed. It returns when the seed's
-// shutdown comes, the hold still on.
-func (s *spendSeeder) retrySeedSummary(period string, spooled *logspool.Raw, backoff time.Duration, attempt int, retryLog *seedRetryLog) {
-	cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore := s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore
+// retrySeedSummary tries a period again until its spend is read and seeded,
+// which lifts the hold of its budgets; for the default period, once the start-up
+// seed's foreground attempts all failed. The wait starts at backoff and grows
+// to seedMaxBackoff, cut short by Reseed. It returns when the seed's shutdown
+// comes, the hold still on, or when nothing is left to seed: each org's spend
+// was then read on its own.
+func (s *spendSeeder) retrySeedSummary(backoff time.Duration, attempt int, retryLog *seedRetryLog) {
 	for ; ; attempt++ {
-		s.sleep(backoff)
-		if s.stopped() {
+		s.sleep(backoff, retryLog)
+		if s.stopped() || !s.budgetPlugin.SpendSeeding() {
 			return
 		}
-		summary, err := s.readSummary(period, attempt, retryLog)
-		if err != nil && s.stopped() {
-			return
-		}
-		if err == nil && summary != nil {
-			start := logspool.SummaryPeriodStart(summary, period, time.Now())
-			seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period,
-				logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start))
-			s.defaultPeriodSeeded(period, spooled, len(summary.Orgs), attempt, retryLog)
-			return
-		}
-		if err == nil {
-			// No control plane to read: nothing was recorded to seed.
-			markSpendSeeded(budgetPlugin, 0, attempt)
+		err := s.seedPeriod(attempt, retryLog)
+		if err == nil || s.stopped() {
 			return
 		}
 		backoff = nextSeedBackoff(backoff)
@@ -1567,43 +1596,35 @@ func (s *spendSeeder) retrySeedSummary(period string, spooled *logspool.Raw, bac
 // seedSummary seeds the budget counters from summary: the plugin's, the
 // node tracker's and, when Redis holds the counters, Redis (which sets a
 // counter only when it does not exist, so a counter real traffic already
-// moved is never changed, and nothing is ever added to it). An org whose
-// config arrives later is seeded again when it does (seedLateOrgConfigs).
-func seedSummary(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, period string, summary *tenant.SpendSummary) {
-	if tracker == nil {
-		// Only orgs whose config enables budgets are seeded, so wait (bounded)
-		// for the org configs: the spend summary can arrive before the
-		// control plane's first org config sync has loaded them.
-		waitForOrgConfigs(tenantStore, 2*time.Minute)
-	}
-	// An org's key, user, team and tag levels are seeded from its config, so
-	// an org whose config has not arrived yet is seeded again once it does.
-	var late []string
-	for orgID, orgSpend := range summary.Orgs {
+// moved is never changed, and nothing is ever added to it). It returns the orgs
+// whose config has not arrived: an org's key, user, team and tag levels are
+// seeded from it, so they are seeded again once it does (seedLateOrgs).
+func seedSummary(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, period string, summary *tenant.SpendSummary) (late []string) {
+	for orgID := range summary.Orgs {
 		if tenantStore.Get(orgID) == nil {
 			late = append(late, orgID)
 		}
 		if tracker == nil && !orgBudgetsEnabled(tenantStore, orgID) {
 			continue
 		}
-		seedOrgSpend(budgetPlugin, redisBudgetStore, period, orgID, orgSpend)
+		seedOrgSpend(budgetPlugin, redisBudgetStore, period, orgID, summary)
 	}
 	if tracker != nil {
 		seedNodeTracker(tracker, period, summary)
 	}
-	if len(late) > 0 {
-		// Each late org stays held (fail closed) until its own seed, after
-		// the summary's hold lifts.
-		for _, orgID := range late {
-			budgetPlugin.HoldLateOrg(orgID)
-		}
-		go seedLateOrgConfigs(tenantStore, budgetPlugin, redisBudgetStore, period, summary, late, tracker != nil, lateOrgConfigWindow)
-	}
+	return late
 }
 
 // seedOrgSpend seeds one org's counters from its summary: the plugin's and,
 // when Redis holds the counters, Redis, under the keys the requests count by.
-func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstate.BudgetStore, period, orgID string, orgSpend tenant.OrgSpendSummary) {
+// The default period's spend is the one every org is counted in, with a budget or
+// without; another period's is seeded where the org has a budget of that period.
+func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstate.BudgetStore, period, orgID string, summary *tenant.SpendSummary) {
+	if !budgetPlugin.SeedsEveryOrgIn(period) {
+		budgetPlugin.SeedOrgFromSummary(orgID, summary)
+		return
+	}
+	orgSpend := summary.Orgs[orgID]
 	budgetPlugin.SeedOrgSpend(orgID, budgetplugin.OrgSpendSummary{
 		TotalSpend: orgSpend.TotalSpend,
 		PerKey:     orgSpend.PerKey,
@@ -1622,67 +1643,6 @@ func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstat
 				redisBudgetStore.SeedSpend(orgID, lv.level, budgetplugin.RedisLevelKey(name), period, spend, nil)
 			}
 		}
-	}
-}
-
-// lateOrgConfigWindow is how long the start-up seed keeps seeding an org
-// whose config had not arrived; lateOrgConfigPoll is how often it looks.
-const (
-	lateOrgConfigWindow = 2 * time.Minute
-	lateOrgConfigPoll   = 250 * time.Millisecond
-)
-
-// orgNotSeededWarning is logged once, when the seed's window ends, for each org
-// in the spend summary that the window did not seed: its org id, the budget
-// levels left unseeded and the reason.
-const orgNotSeededWarning = "budget seed: an organization in the spend summary was not seeded at these budget levels"
-
-const (
-	notSeededNoSettings = "its settings did not arrive within the seed window"
-	notSeededBudgetsOff = "its settings do not enable budgets"
-)
-
-// seedLateOrgConfigs seeds each org in late from summary once its config
-// arrives, for up to within: with the node's budgets on (anyOrg) every such org,
-// otherwise each whose config enables budgets. A seed never lowers a counter
-// and never adds to one, so a level seeded before, or counted since, is
-// neither lowered nor counted twice. When within ends it logs
-// orgNotSeededWarning for each org in late it did not seed.
-func seedLateOrgConfigs(tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstate.BudgetStore, period string, summary *tenant.SpendSummary, late []string, anyOrg bool, within time.Duration) {
-	notSeeded := map[string]string{}
-	for deadline := time.Now().Add(within); len(late) > 0 && time.Now().Before(deadline); {
-		time.Sleep(lateOrgConfigPoll)
-		waiting := late[:0]
-		for _, orgID := range late {
-			if tenantStore.Get(orgID) == nil {
-				waiting = append(waiting, orgID)
-				continue
-			}
-			if anyOrg || orgBudgetsEnabled(tenantStore, orgID) {
-				seedOrgSpend(budgetPlugin, redisBudgetStore, period, orgID, summary.Orgs[orgID])
-			} else {
-				notSeeded[orgID] = notSeededBudgetsOff
-			}
-			budgetPlugin.ReleaseLateOrg(orgID)
-		}
-		late = waiting
-	}
-	for _, orgID := range late {
-		notSeeded[orgID] = notSeededNoSettings
-		budgetPlugin.ReleaseLateOrg(orgID)
-	}
-	// With the node's budgets on, the org level is seeded without a config.
-	levels := "org,key,user,team,tag"
-	if anyOrg {
-		levels = "key,user,team,tag"
-	}
-	orgIDs := make([]string, 0, len(notSeeded))
-	for orgID := range notSeeded {
-		orgIDs = append(orgIDs, orgID)
-	}
-	sort.Strings(orgIDs)
-	for _, orgID := range orgIDs {
-		slog.Warn(orgNotSeededWarning, "org_id", orgID, "levels", levels, "reason", notSeeded[orgID], "window", within.String())
 	}
 }
 

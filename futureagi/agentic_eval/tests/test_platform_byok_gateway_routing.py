@@ -455,6 +455,8 @@ def test_fail_closed_gateway_policy_refusals_do_not_fall_back(
     err = RuntimeError(f"fail-closed {err_code}")
     err.status_code = status_code
     err.body = {"error": {"type": err_type, "code": err_code}}
+    if err_code == "budget_state_unavailable":
+        err.body["error"]["metadata"] = {"reason": "spend_not_read"}
 
     gw_client = MagicMock()
     gw_client.chat.completions.create.side_effect = err

@@ -62,11 +62,11 @@ type Plugin struct {
 
 	// seedHold is set from RequireSpendSeed until MarkSpendSeeded: the
 	// start-up spend seed has not read the recorded spend of every budget
-	// period yet, so the blocking org budget levels of the periods it has not
-	// read, and those levels of the node's own budgets (nodeSeedHold), fail
-	// closed. lateOrgs holds the orgs in the spend summary whose
-	// config had not arrived when it was seeded (HoldLateOrg), until their own
-	// seed (ReleaseLateOrg).
+	// yet, so the blocking org budget levels whose spend it has not read, and
+	// those levels of the node's own budgets (nodeSeedHold), fail closed.
+	// lateOrgs holds the orgs in the spend summary whose config had not
+	// arrived when it was seeded (HoldLateOrg), until their own seed
+	// (ReleaseLateOrg).
 	seedHold atomic.Pointer[seedHold]
 	lateOrgs sync.Map // orgID -> struct{}
 	// seedStatus is what the hold reports (SpendSeedHold, SpendSeedMetrics):
@@ -74,20 +74,22 @@ type Plugin struct {
 	seedStatus spendSeedStatus
 }
 
-// HoldLateOrg keeps RequireSpendSeed's hold on one org after MarkSpendSeeded:
-// the org has recorded spend but its config had not arrived when the summary
-// was seeded, so its levels are seeded later. ReleaseLateOrg lifts it.
+// HoldLateOrg keeps an org held after SpendSeedRead and MarkSpendSeeded: the
+// org has recorded spend but its config had not arrived when the summary was
+// seeded, so its levels are seeded later. ReleaseLateOrg lifts it. Budgets
+// whose spend was read for the org on its own are not held.
 func (p *Plugin) HoldLateOrg(orgID string) { p.lateOrgs.Store(orgID, struct{}{}) }
 
 // ReleaseLateOrg lifts HoldLateOrg once the org is seeded or given up on.
 func (p *Plugin) ReleaseLateOrg(orgID string) { p.lateOrgs.Delete(orgID) }
 
 func (p *Plugin) seedHeld(orgID, period string) bool {
-	if p.seedHold.Load().unread(period) {
+	h := p.seedHold.Load()
+	if h.unread(orgID, period) {
 		return true
 	}
-	_, held := p.lateOrgs.Load(orgID)
-	return held
+	_, late := p.lateOrgs.Load(orgID)
+	return late && !h.ownRead(orgID, period)
 }
 
 // unseededBudget is the refusal of a call held to an org budget level that
@@ -125,7 +127,7 @@ func (p *Plugin) nodeSeedHold(rc *models.RequestContext, id identity) *models.AP
 			return nil
 		}
 	}
-	level, key, held := p.tracker.SeedHeldLevel(hold.unread, id.team, id.users, id.keyName, []string{id.model, rc.Model}, id.tags)
+	level, key, held := p.tracker.SeedHeldLevel(func(period string) bool { return hold.unread("", period) }, id.team, id.users, id.keyName, []string{id.model, rc.Model}, id.tags)
 	if !held {
 		return nil
 	}
@@ -135,7 +137,8 @@ func (p *Plugin) nodeSeedHold(rc *models.RequestContext, id identity) *models.AP
 // seedHoldRefusal is the 503 budget_state_unavailable of a budget level held
 // until the spend seed succeeds. The message names the level only, never
 // spend; the metadata asks for a retry, as the other transient
-// budget_state_unavailable refusals do.
+// budget_state_unavailable refusals do, under a reason of its own: the budget
+// is there and will be checked (the app sends no such call another way).
 func seedHoldRefusal(level, key string) *models.APIError {
 	name := "org budget"
 	if level != "org" {
@@ -143,7 +146,7 @@ func seedHoldRefusal(level, key string) *models.APIError {
 	}
 	return models.ErrLimit(http.StatusServiceUnavailable, models.ErrTypeServer, "budget_state_unavailable",
 		"The "+name+" cannot be checked right now: this gateway has not yet read the spend recorded this period. Retry shortly.",
-		models.PaymentMeta{RemedyHint: "retry", Reason: models.ReasonRedisUnavailable, RetryAfterSec: 5})
+		models.PaymentMeta{RemedyHint: "retry", Reason: models.ReasonSpendNotRead, RetryAfterSec: 5})
 }
 
 // maxUnpricedWarnings bounds each warn-once set so a caller cycling through

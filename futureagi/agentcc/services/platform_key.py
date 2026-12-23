@@ -336,15 +336,20 @@ def _extract_gateway_error_fields(err: BaseException) -> tuple[int | None, str, 
     return (status if isinstance(status, int) else None), err_type, err_code
 
 
+def _refusal_reason(err: BaseException) -> str:
+    """The reason the gateway names in a refusal's metadata, else ""."""
+    metadata = _gateway_error_detail(err).get("metadata")
+    reason = metadata.get("reason") if isinstance(metadata, dict) else None
+    return reason if isinstance(reason, str) else ""
+
+
 def is_org_rule_refusal(err: BaseException) -> bool:
     """Whether the gateway refused the call by the organization's provider lock
     or data policy. Such a call must not be sent to a provider another way."""
     status, _, err_code = _extract_gateway_error_fields(err)
     if status != 403 or err_code != "model_not_permitted":
         return False
-    metadata = _gateway_error_detail(err).get("metadata")
-    reason = metadata.get("reason") if isinstance(metadata, dict) else None
-    return isinstance(reason, str) and reason in _ORG_RULE_REFUSAL_REASONS
+    return _refusal_reason(err) in _ORG_RULE_REFUSAL_REASONS
 
 
 def is_gateway_policy_refusal(err: BaseException) -> bool:
@@ -353,7 +358,8 @@ def is_gateway_policy_refusal(err: BaseException) -> bool:
     Includes the organization's provider lock and data policy (403), guardrail
     refusals (403), budget/rate-limit refusals (429), and
     fail-closed gateway policy refusals (``503 guardrail_unavailable``,
-    ``503 budget_state_unavailable``, ``402 call_cap_unenforceable``).
+    ``402 call_cap_unenforceable``, and ``503 budget_state_unavailable`` of a
+    budget whose spend the gateway has not read yet).
 
     Never treats ``403 org_mismatch``, ``403 provider_key_header_not_allowed``,
     ``403 key_scope_denied``, or generic permission/upstream errors as policy
@@ -379,8 +385,12 @@ def is_gateway_policy_refusal(err: BaseException) -> bool:
             "rate_limit_error",
         )
     if status == 503:
-        # Sent another way, a call that a budget holds would not count in it.
-        return err_code in ("guardrail_unavailable", "budget_state_unavailable")
+        # Sent another way, a call that a budget holds would not count in it. The
+        # same code under another reason is a gateway without its Redis.
+        return err_code == "guardrail_unavailable" or (
+            err_code == "budget_state_unavailable"
+            and _refusal_reason(err) == "spend_not_read"
+        )
     if status == 402:
         return err_code == "call_cap_unenforceable"
     return False

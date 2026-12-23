@@ -12,30 +12,52 @@ no test is not listed here as a feature.
 - At start the gateway reads what was already spent, so that a used-up budget
   stays used up. It did so with retries for its default budget period only. The
   spend of another period, such as a daily budget next to a monthly default, was
-  read once: when that failed, the gateway's own budgets of that period counted
-  from zero until the period ended, and an organization's until a later read.
-- Each period is now read until its spend is known. Until then a call held to a
-  blocking budget of that period answers 503 `budget_state_unavailable`
-  ("Retry shortly"), as one of the default period does. A period that cannot be
-  read does not hold the others.
-- An organization with `budgets.fail_mode: open` and budgets that only warn or
-  throttle are not held, as before.
+  read once. When that failed, the gateway's own budgets of that period counted
+  from zero until the period ended. An organization's did so when the read of its
+  own spend failed too, until a later one worked.
+- Each period is now read until its spend is known, side by side with the others.
+  Until then a call held to a blocking budget of that period answers 503
+  `budget_state_unavailable` ("Retry shortly"), as one of the default period does.
+  A period that cannot be read does not hold the others, and an organization's
+  budgets stop waiting as soon as its own spend is read.
+- The reason in the metadata of that answer is now `spend_not_read`. It was
+  `redis_unavailable`, which still means that the gateway has lost its Redis.
+- With Redis, request logs that wait to be sent to the control plane count as
+  spent. They were counted twice when they were sent while the gateway was still
+  reading the spend. That is cured for every period, the default one too.
 - A spend summary of the day, week or month before, as when the period ends
-  during the read, is read again and no longer counted in the new period.
+  during the read, is read again and not counted in the new period. This too
+  holds for every period.
+- An organization with `budgets.fail_mode: open` and budgets that only warn or
+  throttle are not held, as before. A period that only they use is not reported
+  as held, and its failed reads are not logged as errors.
 - The app no longer sends its own model calls (prompt runs, evaluations) to the
-  provider directly when a budget holds them: they fail, and can be run again.
-- `/readyz`, `/-/health` and the log name the periods that are held.
+  provider directly when a budget holds them for this reason: they fail, and can
+  be run again.
+- `/readyz`, `/-/health` and the log name the periods that are held. `/readyz`
+  stays 200.
+- Not changed: the control plane sends no spend by team or tag. Such a budget
+  waits like the others, and then counts from zero after a restart without Redis.
 
 Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
+`TestAPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
 `TestAPeriodThatCannotBeReadDoesNotHoldTheOthers`,
-`TestNodeBudgetAndLateOrgConfigOfAnotherPeriodAreHeldUntilRead`,
-`TestSpendOfAnotherDayIsReadAgain`,
-`TestDefaultPeriodOfANodeWithoutBudgetsHidesNoSpend`,
+`TestAHangingReadDelaysNoOtherPeriod`,
+`TestAnOrgsOwnReadEndsTheHoldForItAlone`,
+`TestLateOrgWithABudgetOfAnotherPeriodIsHeldUntilItsSpendIsRead`,
+`TestTheSeedDoesNotEndBeforeTheFullListOfSettings`,
+`TestNodeBudgetOfAnotherPeriodIsHeldUntilRead`,
+`TestWaitingLogsAreCountedOnceInEveryPeriod`,
+`TestSpendOfThePeriodBeforeIsReadAgain`,
+`TestAPeriodOfBudgetsThatOnlyWarnIsNotReportedAsHeld`,
 `test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
 
 **Who notices:** callers with a blocking daily, weekly or total budget, in the
 first moments after a gateway starts, and for as long as the control plane does
-not answer. **What to do:** nothing in the usual case. Alert on
+not answer. This is so with Redis too: its counters survive the restart, and the
+budgets still wait for the read. A client that matches the reason
+`redis_unavailable` for such a call. **What to do:** nothing in the usual case.
+Match `spend_not_read` where you matched the old reason. Alert on
 `agentcc_budget_held_seconds`, and see the "Budget spend seed runbook" in the
 gateway README when it stays above zero.
 
@@ -5116,14 +5138,14 @@ neither served nor named is dropped, as before.
 - **The gateway checks a budget against its own count of the spend.** The
   Budgets page's bars read the request logs; the gateway counts spend as it
   answers, and when it starts it reads this period's spend from the request
-  logs for each period that a budget uses. Its count can be lower than the bar in these cases (the
-  page says it can be lower after a restart or a change of period):
-  - After a restart: the logs count
-    spend by key id and by the body's user or the key's owner; key budgets
-    count by key name and user budgets by the request's user (C54), so a
-    key budget, and a user budget for a user named only in
-    `x-agentcc-user-id`, is not seeded. The organization level is
-    seeded for every organization, its budgets on or off.
+  logs for each period that a budget uses. Its count can be lower than the bar
+  in these cases (the page says it can be lower after a restart or a change of
+  period):
+  - After a restart: the logs count spend by key id and by the body's user or
+    the key's owner; key budgets count by key name and user budgets by the
+    request's user (C54), so a key budget, and a user budget for a user named
+    only in `x-agentcc-user-id`, is not seeded. Nor is a team or tag budget. The
+    organization level is seeded for every organization, its budgets on or off.
   - A budget whose period changes can count less than the new period's
     spend until that period next starts: the gateway counts the
     organization level in its current period only.

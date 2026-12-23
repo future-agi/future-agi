@@ -33,16 +33,26 @@ func TestSeedHoldEndsPeriodByPeriod(t *testing.T) {
 	}
 	p.RequireSpendSeed()
 	want("before the seed", true, true)
-	p.SpendSeedRead([]string{"daily"}, []string{"monthly", "weekly"})
+	p.SpendSeedRead("", "daily")
 	want("daily read", true, true)
-	p.SpendSeedRead([]string{"daily", "monthly"}, []string{"weekly"})
+	p.SpendSeedRead("", "monthly")
+	p.RequireSpendSeed() // changes nothing while the seed runs
 	want("daily and monthly read", true, false)
-	p.SpendSeedRead([]string{"daily", "monthly", "weekly"}, nil)
+	p.SpendSeedRead("another org", "weekly")
+	want("weekly read for another org", true, false)
+	p.SpendSeedRead("org", "weekly")
+	want("weekly read for the org itself", false, false)
+	p.HoldLateOrg("org")
+	want("its settings came late, so its daily budget waits", true, true)
+	p.SpendSeedRead("org", "daily")
+	want("daily read for the org itself", false, true)
+	p.ReleaseLateOrg("org")
 	want("all read", false, false)
 	if held, _ := p.SpendSeedHold(); held || !p.SpendSeeding() {
 		t.Error("with nothing left, the seed holds nothing but has not ended")
 	}
 	p.MarkSpendSeeded()
+	p.SpendSeedRead("org", "weekly") // a read that ends after the seed
 	want("after the seed", false, false)
 	if p.SpendSeeding() {
 		t.Error("the seed has not ended")

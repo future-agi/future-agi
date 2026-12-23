@@ -45,8 +45,8 @@ func TestOME1159SeedHoldRefusesOnlyBlockingLevelsUntilSeeded(t *testing.T) {
 		if err == nil || err.Status != http.StatusServiceUnavailable || err.Code != "budget_state_unavailable" {
 			t.Fatalf("%s before the seed: %+v, want 503 budget_state_unavailable", tc.org, err)
 		}
-		if meta, ok := err.Metadata.(models.PaymentMeta); !ok || meta.RemedyHint != "retry" || meta.Reason != models.ReasonRedisUnavailable {
-			t.Fatalf("%s refusal metadata %+v, want remedy_hint retry and reason redis_unavailable (the Console's retry guidance)", tc.org, err.Metadata)
+		if meta, ok := err.Metadata.(models.PaymentMeta); !ok || meta.RemedyHint != "retry" || meta.Reason != models.ReasonSpendNotRead {
+			t.Fatalf("%s refusal metadata %+v, want remedy_hint retry and reason spend_not_read (the Console's retry guidance)", tc.org, err.Metadata)
 		}
 		if !strings.Contains(err.Message, "The "+tc.name+" cannot be checked right now") || !strings.HasSuffix(err.Message, "Retry shortly.") || err.RetryAfterSec <= 0 {
 			t.Fatalf("%s refusal %q (Retry-After %d)", tc.org, err.Message, err.RetryAfterSec)

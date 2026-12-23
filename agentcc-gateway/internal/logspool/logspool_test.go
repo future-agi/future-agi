@@ -319,7 +319,7 @@ func TestKeyNamesHoldNoIDs(t *testing.T) {
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("keys = %v, %v", keys, err)
 	}
-	fixed := regexp.MustCompile(`^` + regexp.QuoteMeta(s.prefix) + `(b|t|d|s|bytes|lease|tomb:(\d+|total))$`)
+	fixed := regexp.MustCompile(`^` + regexp.QuoteMeta(s.prefix) + `(b|t|d|s|bytes|lease|tomb:(\d+|total|ids))$`)
 	for _, k := range keys {
 		if !fixed.MatchString(k) {
 			t.Errorf("key %q is not a fixed name", k)

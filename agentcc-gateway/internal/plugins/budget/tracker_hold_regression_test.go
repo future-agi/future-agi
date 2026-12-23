@@ -52,8 +52,8 @@ func ome1159WantSeedHold(t *testing.T, what string, err *models.APIError, name s
 	if err.Status != http.StatusServiceUnavailable || err.Code != "budget_state_unavailable" {
 		t.Fatalf("%s: %d %s %q, want 503 budget_state_unavailable", what, err.Status, err.Code, err.Message)
 	}
-	if meta, ok := err.Metadata.(models.PaymentMeta); !ok || meta.RemedyHint != "retry" || meta.Reason != models.ReasonRedisUnavailable {
-		t.Fatalf("%s: refusal metadata %+v, want remedy_hint retry and reason redis_unavailable", what, err.Metadata)
+	if meta, ok := err.Metadata.(models.PaymentMeta); !ok || meta.RemedyHint != "retry" || meta.Reason != models.ReasonSpendNotRead {
+		t.Fatalf("%s: refusal metadata %+v, want remedy_hint retry and reason spend_not_read", what, err.Metadata)
 	}
 	if !strings.HasPrefix(err.Message, "The "+name+" cannot be checked right now") || !strings.HasSuffix(err.Message, "Retry shortly.") || err.RetryAfterSec <= 0 {
 		t.Fatalf("%s: refusal %q (Retry-After %d), want it to name the %s", what, err.Message, err.RetryAfterSec, name)
@@ -102,9 +102,9 @@ func TestNodeTrackerHoldsALevelOfAnotherPeriod(t *testing.T) {
 		Org: &config.BudgetLevelConfig{Limit: 5, Period: "daily"}}, nil)
 	p.RequireSpendSeed()
 	ome1159WantSeedHold(t, "daily node level", ome1159TrackerReq(p, "", ""), "org budget")
-	p.SpendSeedRead([]string{"monthly"}, []string{"daily"})
+	p.SpendSeedRead("", "monthly")
 	ome1159WantSeedHold(t, "daily node level, monthly read", ome1159TrackerReq(p, "", ""), "org budget")
-	p.SpendSeedRead([]string{"monthly", "daily"}, nil)
+	p.SpendSeedRead("", "daily")
 	if err := ome1159TrackerReq(p, "", ""); err != nil {
 		t.Fatalf("once the daily spend is read: %d %s", err.Status, err.Code)
 	}
