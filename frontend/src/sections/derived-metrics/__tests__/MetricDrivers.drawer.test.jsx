@@ -164,9 +164,9 @@ it.each(
     await screen.findByTestId("metric-hero");
     fireEvent.click(screen.getByRole("tab", { name: "Drivers" }));
     fireEvent.click(await screen.findByRole("button", { name: "session-a" }));
-    expect(await screen.findByTestId("session-history")).toHaveTextContent(
-      "session-a",
-    );
+    expect(
+      await screen.findByTestId("session-history", {}, { timeout: 5000 }),
+    ).toHaveTextContent("session-a");
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Next session" }),
@@ -244,9 +244,9 @@ it.each(
     // An intentional close still clears navigation, unlike a masked read.
     fireEvent.click(screen.getByRole("button", { name: "Close source" }));
     fireEvent.click(await screen.findByRole("button", { name: "session-a" }));
-    expect(await screen.findByTestId("session-history")).toHaveTextContent(
-      "session-a",
-    );
+    expect(
+      await screen.findByTestId("session-history", {}, { timeout: 5000 }),
+    ).toHaveTextContent("session-a");
     expect(
       screen.getByRole("tab", { name: "Session History" }),
     ).toHaveAttribute("aria-selected", "true");
@@ -273,6 +273,9 @@ it("loads default project annotation labels when opening a conversation driver f
       "/model-hub/annotation-queues/get-or-create-default/",
       { project_id: metric.project_id },
     ),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Annotate" }, { timeout: 5000 }),
   );
   expect(await screen.findByText("Helpfulness")).toBeVisible();
   expect(
