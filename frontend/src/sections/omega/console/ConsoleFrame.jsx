@@ -15,6 +15,7 @@ import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
 import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import {
   badgeText,
+  keepConsoleInbox,
   readConsoleInbox,
   reportConsoleInbox,
   useConsoleInbox,
@@ -131,6 +132,8 @@ export default function ConsoleFrame({
     setFrameShown(connected);
   }, [connected, setFrameShown]);
   useEffect(() => () => setFrameShown(false), [setFrameShown]);
+  // The count in the tab's title holds for as long as the Console is open.
+  useEffect(() => (connected ? keepConsoleInbox() : undefined), [connected]);
 
   // The exchange refused a viewer or a member without a workspace seat:
   // swap out the frame so the iframe never sits on a generic "Future AGI is unavailable" error.

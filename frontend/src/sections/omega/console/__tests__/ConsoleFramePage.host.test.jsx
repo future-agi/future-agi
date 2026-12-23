@@ -5,6 +5,7 @@ import React from "react";
 import { Buffer } from "node:buffer";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -18,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMBED_STATUS } from "src/sections/omega/embed";
 import {
+  STALE_AFTER_MS,
   readConsoleInbox,
   resetConsoleInboxForTests,
 } from "src/sections/omega/shell/console-inbox";
@@ -169,6 +171,30 @@ describe("Console page: health reports and the Inbox (CP P8, P15)", () => {
     await waitFor(() => expect(document.title).toBe("(2) Omega Console"));
     await post({ type: "embed.badge", inbox: 0 });
     await waitFor(() => expect(document.title).toBe("Omega Console"));
+  });
+
+  it("keeps the count in the title while the Console is open, and counts the ten minutes from leaving it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderPage();
+      spyOnFrame();
+      await post(HELLO);
+      await post({ type: "embed.gate", state: "ready", doc: DOC });
+      // One request waits, and nothing changes for an hour: one report.
+      await post({ type: "embed.badge", inbox: 1 });
+      await waitFor(() => expect(document.title).toBe("(1) Omega Console"));
+      act(() => vi.advanceTimersByTime(6 * STALE_AFTER_MS));
+      expect(readConsoleInbox()).toBe(1);
+      await waitFor(() => expect(document.title).toBe("(1) Omega Console"));
+
+      cleanup();
+      act(() => vi.advanceTimersByTime(STALE_AFTER_MS - 1000));
+      expect(readConsoleInbox()).toBe(1);
+      act(() => vi.advanceTimersByTime(1000));
+      expect(readConsoleInbox()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -4,15 +4,19 @@
 // count follows the event stream). This store holds the last report, in
 // memory only, and the product switcher shows it in both navs. It is honest
 // about its limits: the count moves only while the Console page is open,
-// because only the frame reports it. Back on a Future AGI page the switcher
-// shows the last report from this tab, and drops it after STALE_AFTER_MS
-// without a new one rather than show a number nobody is keeping current.
+// because only the frame reports it. While the Console is connected, its last
+// report is the current count: it reports changes only, so a request that
+// waits for an hour is one report. Back on a Future AGI page the switcher
+// shows the last report from this tab, and drops it STALE_AFTER_MS after the
+// Console was left rather than show a number nobody is keeping current.
 import { useSyncExternalStore } from "react";
 
 export const STALE_AFTER_MS = 10 * 60 * 1000;
 
 let current = null; // { inbox, at }
 let staleTimer = null;
+// Connected Console frames; while there is one, the count does not go stale.
+const keepers = new Set();
 const listeners = new Set();
 const notify = () => listeners.forEach((listener) => listener());
 
@@ -21,22 +25,41 @@ function clearStaleTimer() {
   staleTimer = null;
 }
 
-/** A count from the Console: 0-9999 (the bridge has checked it). */
-export function reportConsoleInbox(inbox, now = Date.now()) {
-  if (!Number.isInteger(inbox) || inbox < 0) return;
-  const previous = current?.inbox ?? null;
-  current = { inbox, at: now };
+function startStaleTimer() {
   clearStaleTimer();
+  if (keepers.size > 0 || !current) return;
   staleTimer = setTimeout(() => {
     current = null;
     staleTimer = null;
     notify();
   }, STALE_AFTER_MS);
+}
+
+/**
+ * A connected Console keeps the count current.
+ * @returns {() => void} call it when the Console is left or disconnects
+ */
+export function keepConsoleInbox() {
+  const keeper = {};
+  keepers.add(keeper);
+  clearStaleTimer();
+  return () => {
+    if (keepers.delete(keeper)) startStaleTimer();
+  };
+}
+
+/** A count from the Console: 0-9999 (the bridge has checked it). */
+export function reportConsoleInbox(inbox, now = Date.now()) {
+  if (!Number.isInteger(inbox) || inbox < 0) return;
+  const previous = current?.inbox ?? null;
+  current = { inbox, at: now };
+  startStaleTimer();
   if (previous !== inbox) notify();
 }
 
 export function resetConsoleInboxForTests() {
   clearStaleTimer();
+  keepers.clear();
   current = null;
   notify();
 }
