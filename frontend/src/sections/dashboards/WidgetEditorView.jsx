@@ -103,6 +103,7 @@ import {
 } from "src/sections/projects/LLMTracing/useCursorAttributeInventory";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import WIDGET_TEMPLATES from "./widgetTemplates";
+import { buildSimAgentObsMap } from "./simAgentObsMap";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
 import { seriesColors } from "src/theme/data-colors";
 import {
@@ -2684,19 +2685,10 @@ function WidgetEditorBody() {
   const [previewFailed, setPreviewFailed] = useState(false);
 
   // Build a map: agent_definition_id → observability project for cross-source correlation
-  const simAgentObsMap = useMemo(() => {
-    const map = {};
-    simulationAgents.forEach((a) => {
-      if (a.observabilityProjectId) {
-        map[a.id] = {
-          projectId: a.observabilityProjectId,
-          projectName: a.observabilityProjectName,
-          agentName: a.name,
-        };
-      }
-    });
-    return map;
-  }, [simulationAgents]);
+  const simAgentObsMap = useMemo(
+    () => buildSimAgentObsMap(simulationAgents),
+    [simulationAgents],
+  );
 
   // Form state
   const [chartName, setChartName] = useState("");
