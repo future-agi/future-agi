@@ -552,20 +552,19 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	// The response is stored for retrieval only once the response-side checks
 	// have accepted it, and before it is exported to the observers, so what a
 	// later GET returns is what this caller was given.
-	committed, stored := false, false
+	committed, stored, backgroundFallback := false, false, false
 	commit := func(context.Context, *models.RequestContext) *models.APIError {
 		committed = true
-		// Refuse an upstream that silently ignored background=true and ran
-		// synchronously (it echoes background=false): nothing publishes it.
+		// If an unknown upstream silently ignored background=true and ran
+		// synchronously (echoing background=false), the upstream call already
+		// completed and will be billed: deliver the completed response with a
+		// fallback header instead of withholding it behind a 400.
 		if background {
 			var bgCheck struct {
 				Background *bool `json:"background"`
 			}
 			if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
-				return models.ErrBadRequest(
-					"background_not_supported",
-					fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
-				)
+				backgroundFallback = true
 			}
 		}
 		// A failed response's error is the upstream's text, and a 200 body
@@ -610,6 +609,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
+	}
+	if backgroundFallback {
+		w.Header().Set("X-AgentCC-Background-Fallback", "synchronous")
 	}
 
 	h.setAgentccHeaders(w, rc)
