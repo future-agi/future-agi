@@ -312,21 +312,31 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 	if routed != nil {
 		routedID = routed.ID
 	}
-	failure := readPoolTestFailure(lastError, time.Now())
-	slog.Info("accountpool.test_probe",
+	failed := execErr != nil || resp == nil
+	// lastError is also set when another account then answered.
+	var failure poolTestFailure
+	if failed {
+		failure = readPoolTestFailure(lastError, time.Now())
+	}
+	fields := []any{
 		"workspace_id", caller.WorkspaceID,
 		"user_id", caller.UserID,
 		"model", req.Model,
 		"routed_account_id", routedID,
 		"latency_ms", latency,
 		"attempts", attempts,
-		"ok", execErr == nil && resp != nil,
-		"upstream_status", failure.status,
-		"provider_error_type", failure.errorType,
-		"retry_after_seconds", failure.retryAfter,
-	)
+		"ok", !failed,
+	}
+	if failed {
+		fields = append(fields,
+			"upstream_status", failure.status,
+			"provider_error_type", failure.errorType,
+			"retry_after_seconds", failure.retryAfter,
+		)
+	}
+	slog.Info("accountpool.test_probe", fields...)
 
-	if execErr != nil || resp == nil {
+	if failed {
 		switch {
 		case errors.Is(execErr, accountpool.ErrUnauthenticated):
 			writePoolTestError(w, http.StatusUnauthorized, "unauthorized", "Authentication required", nil)
@@ -354,8 +364,8 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 				writePoolTestError(w, http.StatusBadGateway, "upstream_error", poolTestNoAnswerMessage(res.StatusCode), extra)
 				return
 			}
-			// The failed test rests the account, so a retry before the rest ends
-			// is refused here whatever time the provider gave.
+			// When the tracker rests the account after this failure, a test before
+			// the rest ends is refused here, whatever time the provider gave.
 			providerGaveTime := failure.retryAfter > 0
 			if sel != nil && sel.Account != nil {
 				if until := s.accountPoolMgr.Quota().Snapshot(sel.Account).CooldownUntil; until != nil {
@@ -486,7 +496,7 @@ func poolTestErrorStatus(err error) int {
 // poolTestFailure is what a test run may tell about a provider's error answer.
 // It never holds the provider's own text, which can quote key fragments.
 type poolTestFailure struct {
-	status     int    // the provider's own HTTP status, 0 when it gave none
+	status     int    // the provider's own HTTP error status, 0 when it gave none
 	errorType  string // one of poolTestErrorTypes, or ""
 	retryAfter int    // seconds from the provider's Retry-After, or 0
 }
@@ -527,6 +537,10 @@ var poolTestErrorTypes = map[string]bool{
 	"UNAVAILABLE":         true,
 }
 
+// poolTestMaxRetryAfter is the longest retry time taken from a provider. A
+// longer one is no real answer, and near the integer limits it overflows.
+const poolTestMaxRetryAfter = 30 * 24 * time.Hour
+
 func readPoolTestFailure(err error, now time.Time) poolTestFailure {
 	var apiErr *models.APIError
 	if !errors.As(err, &apiErr) || apiErr == nil {
@@ -535,6 +549,10 @@ func readPoolTestFailure(err error, now time.Time) poolTestFailure {
 	f := poolTestFailure{status: apiErr.ProviderStatus}
 	if f.status == 0 {
 		f.status = apiErr.UpstreamStatus
+	}
+	if f.status < http.StatusBadRequest {
+		// The provider did not refuse: its answer could not be read.
+		return poolTestFailure{}
 	}
 	// Only an error parsed from the provider's answer carries its type. The
 	// Anthropic and Gemini adapters keep it in Code, as "provider_<type>".
@@ -546,9 +564,9 @@ func readPoolTestFailure(err error, now time.Time) poolTestFailure {
 		}
 	}
 	raw := sanitizeRetryAfter(apiErr.RetryAfter)
-	if sec, err := strconv.Atoi(raw); err == nil {
+	if sec, err := strconv.Atoi(raw); err == nil && sec <= int(poolTestMaxRetryAfter/time.Second) {
 		f.retryAfter = sec
-	} else if at, err := http.ParseTime(raw); err == nil {
+	} else if at, err := http.ParseTime(raw); err == nil && at.Sub(now) <= poolTestMaxRetryAfter {
 		f.retryAfter = wholeSeconds(at.Sub(now))
 	}
 	return f
@@ -562,31 +580,30 @@ func wholeSeconds(d time.Duration) int {
 	return int((d + time.Second - 1) / time.Second)
 }
 
-// message says what the provider answered. The account's own rest is never
-// presented as the provider's time: the refusal can last much longer.
+// message says what the provider answered, and no cause that it did not give.
+// With several accounts, the answer and the time are those of the last one. The
+// account's own rest is never presented as a time at which the provider accepts.
 func (f poolTestFailure) message(attempts int, providerGaveTime bool) string {
 	msg := fmt.Sprintf("The provider answered %d", f.status)
 	if f.errorType != "" {
 		msg += " (" + f.errorType + ")"
 	}
-	msg += "."
 	if attempts > 1 {
-		msg += fmt.Sprintf(" %d connected accounts were tried.", attempts)
+		msg += fmt.Sprintf(" for the last of the %d connected accounts tried", attempts)
 	}
-	switch f.status {
-	case http.StatusUnauthorized, http.StatusForbidden:
+	msg += "."
+	switch {
+	case f.status == http.StatusUnauthorized:
 		msg += " It rejected this connected account's credentials. Reconnect the account and try again."
-	case http.StatusNotFound:
+	case f.status == http.StatusNotFound && (f.errorType == "not_found_error" || f.errorType == "model_not_found"):
 		msg += " This model is not available on the connected account."
-	case http.StatusBadRequest:
-		msg += " The model may not support chat completions."
+	case f.retryAfter == 0:
+	case attempts > 1:
+		msg += " This account can be tested again in " + waitText(f.retryAfter) + "."
+	case providerGaveTime:
+		msg += " Try again in " + waitText(f.retryAfter) + "."
 	default:
-		switch {
-		case providerGaveTime:
-			msg += " Try again in " + waitText(f.retryAfter) + "."
-		case f.retryAfter > 0:
-			msg += " It gave no retry time. The next test of this account can run in " + waitText(f.retryAfter) + "."
-		}
+		msg += " The next test of this account can run in " + waitText(f.retryAfter) + "."
 	}
 	return msg
 }
@@ -605,8 +622,11 @@ func waitText(seconds int) string {
 	}
 }
 
-// poolTestNoAnswerMessage is for a failure with no status from the provider.
+// poolTestNoAnswerMessage is for a failure with no error status of the provider.
 func poolTestNoAnswerMessage(status int) string {
+	if status > 0 && status < http.StatusBadRequest {
+		return "The gateway could not read the provider's answer."
+	}
 	if status > 0 {
 		return fmt.Sprintf("The provider returned an error (HTTP %d).", status)
 	}

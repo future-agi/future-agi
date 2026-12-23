@@ -61,20 +61,26 @@ func newPoolProbe(t *testing.T, answer func(w http.ResponseWriter)) *poolProbe {
 	p.srv.handlers.allowConfigBaseURLForOAuth = true
 
 	_, p.key = p.srv.keyStore.Create("probe", "bob", nil, nil, map[string]string{"org_id": "org-probe", "user_id": "bob"})
-	w := p.do("/v1/account-pools", `{"provider":"anthropic","label":"Claude","auth_type":"oauth2","scope":"personal",`+
-		`"oauth_access_token":"sk-ant-oat01-probe-secret","models":["claude-haiku-5-5","claude-haiku-4-5","claude-sonnet-5-5"]}`)
+	p.accountID = p.connect(t, "first")
+
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(p.logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return p
+}
+
+// connect adds a Claude account to the workspace and returns its ID.
+func (p *poolProbe) connect(t *testing.T, label string) string {
+	t.Helper()
+	w := p.do("/v1/account-pools", `{"provider":"anthropic","label":"`+label+`","auth_type":"oauth2","scope":"personal",`+
+		`"oauth_access_token":"sk-ant-oat01-probe-secret-`+label+`","models":["claude-haiku-5-5","claude-haiku-4-5","claude-sonnet-5-5"]}`)
 	var created struct {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.ID == "" {
 		t.Fatalf("create account = %d; body=%s", w.Code, w.Body.String())
 	}
-	p.accountID = created.ID
-
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(p.logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-	return p
+	return created.ID
 }
 
 func (p *poolProbe) do(path, body string) *httptest.ResponseRecorder {
@@ -148,8 +154,10 @@ func TestAccountPoolTestNamesTheProvidersReason(t *testing.T) {
 		// The account rests 15 seconds after a failed test: a retry before that is refused.
 		{name: "a time shorter than the account's rest", status: 429, errType: "rate_limit_error", retryAfter: "2", wantType: "rate_limit_error", wantMin: 10, wantMax: 15},
 		{name: "no time", status: 429, errType: "rate_limit_error", wantType: "rate_limit_error", wantMin: 10, wantMax: 15,
-			wantPart: "(rate_limit_error). It gave no retry time. The next test of this account can run in 1"},
+			wantPart: "(rate_limit_error). The next test of this account can run in 1"},
 		{name: "a time that is not one", status: 429, errType: "rate_limit_error", retryAfter: keyLike, wantType: "rate_limit_error", wantMin: 10, wantMax: 15},
+		{name: "the last date there is", status: 429, errType: "rate_limit_error", retryAfter: "Fri, 31 Dec 9999 23:59:59 GMT", wantType: "rate_limit_error", wantMin: 10, wantMax: 15},
+		{name: "the largest integer", status: 429, errType: "rate_limit_error", retryAfter: "9223372036854775807", wantType: "rate_limit_error", wantMin: 10, wantMax: 15},
 		{name: "a type that looks like a key", status: 429, errType: keyLike, retryAfter: "40",
 			wantMin: 40, wantMax: 40, wantText: "The provider answered 429. Try again in 40 seconds."},
 		{name: "an overloaded provider", status: 529, errType: "overloaded_error", wantType: "overloaded_error", wantMin: 10, wantMax: 15},
@@ -157,8 +165,13 @@ func TestAccountPoolTestNamesTheProvidersReason(t *testing.T) {
 			wantText: "The provider answered 401 (authentication_error). It rejected this connected account's credentials. Reconnect the account and try again."},
 		{name: "an unknown model", status: 404, errType: "not_found_error", wantType: "not_found_error",
 			wantText: "The provider answered 404 (not_found_error). This model is not available on the connected account."},
+		// The tracker still gets a 502 for a type that the adapter does not know, and rests the account.
+		{name: "a 404 that names no model", status: 404, errType: keyLike, wantMin: 10, wantMax: 15,
+			wantPart: "The provider answered 404. The next test of this account can run in 1"},
+		{name: "a refused permission", status: 403, errType: "permission_error", wantType: "permission_error",
+			wantText: "The provider answered 403 (permission_error)."},
 		{name: "a refused request", status: 400, errType: "invalid_request_error", wantType: "invalid_request_error",
-			wantText: "The provider answered 400 (invalid_request_error). The model may not support chat completions."},
+			wantText: "The provider answered 400 (invalid_request_error)."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPoolProbe(t, providerError(tc.status, tc.errType, tc.retryAfter))
@@ -186,6 +199,62 @@ func TestAccountPoolTestNamesTheProvidersReason(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// inTurn answers each request with the next answer.
+func inTurn(answers ...func(http.ResponseWriter)) func(http.ResponseWriter) {
+	next := 0
+	return func(w http.ResponseWriter) {
+		answers[next](w)
+		next++
+	}
+}
+
+func TestAccountPoolTestGivesTheTimeOfTheLastAccountTried(t *testing.T) {
+	p := newPoolProbe(t, inTurn(
+		providerError(http.StatusTooManyRequests, "rate_limit_error", ""),
+		providerError(http.StatusTooManyRequests, "rate_limit_error", "10800"),
+	))
+	p.connect(t, "second")
+	out := p.run(t, "claude-haiku-5-5")
+
+	want := "The provider answered 429 (rate_limit_error) for the last of the 2 connected accounts tried. " +
+		"This account can be tested again in 3 hours."
+	if out.Error.Message != want || out.RetryAfterSeconds != 10800 {
+		t.Fatalf("answer = %q, %d seconds, want %q, 10800 seconds", out.Error.Message, out.RetryAfterSeconds, want)
+	}
+}
+
+func TestAccountPoolTestLogsNoFailureWhenAnotherAccountAnswers(t *testing.T) {
+	p := newPoolProbe(t, inTurn(
+		providerError(http.StatusTooManyRequests, "rate_limit_error", "40"),
+		func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"id":"msg","type":"message","model":"claude-haiku-5-5","role":"assistant",` +
+				`"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
+		},
+	))
+	p.connect(t, "second")
+	if w := p.do("/v1/account-pools/test", `{"model":"claude-haiku-5-5","provider":"anthropic"}`); w.Code != http.StatusOK {
+		t.Fatalf("test run = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+
+	line := p.logLine(t)
+	if line["ok"] != true || line["attempts"] != float64(2) {
+		t.Fatalf("log line = %v, want ok after 2 attempts", line)
+	}
+	for _, field := range []string{"upstream_status", "provider_error_type", "retry_after_seconds"} {
+		if v, ok := line[field]; ok {
+			t.Errorf("log line has %s = %v after a success", field, v)
+		}
+	}
+}
+
+func TestAccountPoolTestDoesNotCallAnUnreadableAnswerARefusal(t *testing.T) {
+	p := newPoolProbe(t, func(w http.ResponseWriter) { _, _ = w.Write([]byte("not json")) })
+	out := p.run(t, "claude-haiku-5-5")
+	if want := "The gateway could not read the provider's answer."; out.Error.Message != want {
+		t.Fatalf("message = %q, want %q", out.Error.Message, want)
 	}
 }
 

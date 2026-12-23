@@ -91,15 +91,20 @@ target's model to one of the key's groups.
   example "The provider answered 429 (rate_limit_error). Try again in 40
   seconds."
 - `retry_after_seconds` is the provider's time, or the account's own rest after
-  the failed test when that is longer.
+  the failed test when that is longer. When several accounts were tried, the
+  answer is that of the last one.
 - The error type is one of a fixed list. The provider's own text is still never
   in the answer.
-- `upstream_status` was 502 for some answers of Anthropic and Gemini, such as a 529.
-- The log line `accountpool.test_probe` has the provider's status, error type and
-  retry time.
+- `upstream_status` was 502 for some answers of Anthropic and Gemini, such as a
+  529 or a 503.
+- The log line `accountpool.test_probe` of a failed test has `upstream_status`,
+  `provider_error_type` and `retry_after_seconds`. There, the last one is the
+  provider's time only.
 
 Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 `TestAccountPoolTestReadsAnErrorWithNoProviderType`,
+`TestAccountPoolTestGivesTheTimeOfTheLastAccountTried`,
+`TestAccountPoolTestLogsNoFailureWhenAnotherAccountAnswers`,
 `TestAccountPoolTestDoesNotRestTheAccountForTheProvidersTime`.
 
 **Who notices:** people who test a connected account, and a client that matches
