@@ -15,7 +15,7 @@ import structlog
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import Error as DjangoDbError
 from django.db import close_old_connections, models, transaction
-from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import APIException
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -70,6 +70,7 @@ from model_hub.serializers.contracts import (
     DatasetEvalStatsResponseSerializer,
     ModelHubStringResultResponseSerializer,
 )
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.develop_optimisation import UserEvalMetricSerializer
 from model_hub.serializers.eval_runner import (
     CustomEvalTemplateCreateSerializer,
@@ -77,6 +78,7 @@ from model_hub.serializers.eval_runner import (
     EvalUserTemplateSerializer,
 )
 from model_hub.services import eval_template_audit
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.http_evaluation_fence import (  # noqa: E402
     fence_http_evaluation_write,
@@ -6040,8 +6042,12 @@ class DatasetEvalStatsView(APIView):
             )
         ]
 
-    @swagger_auto_schema(
-        responses={200: DatasetEvalStatsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
+        responses={
+            200: DatasetEvalStatsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -6051,6 +6057,10 @@ class DatasetEvalStatsView(APIView):
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if dataset is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            # None covers every live row; a list (possibly empty) is the
+            # union of the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Get all evaluation columns for this dataset
             organization_id = dataset.organization_id
@@ -6100,6 +6110,7 @@ class DatasetEvalStatsView(APIView):
                             template,
                             str(dataset.id),
                             user_eval_metric_ids,
+                            row_ids=row_ids,
                             organization_id=organization_id,
                         ),
                         templates,
@@ -6115,6 +6126,10 @@ class DatasetEvalStatsView(APIView):
 
             return self._gm.success_response(final_data)
 
+        except APIException as e:
+            # Scope refusals: an unknown split or version, or a saved version
+            # whose historical results are not kept.
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
         except (ValidationError, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

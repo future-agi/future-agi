@@ -16893,6 +16893,7 @@ class CompareDatasetsStatsView(APIView):
                 row_ids_set = row_ids_by_value[str(cell.value)]
                 row_ids.extend(list(row_ids_set))
 
+            # With no matched rows the stats cover every row (None, not []).
             match stat_type:
                 case "evaluation":
                     template_ids = UserEvalMetric.objects.filter(
@@ -16916,7 +16917,7 @@ class CompareDatasetsStatsView(APIView):
                                             template,
                                             dataset_id,
                                             None,
-                                            row_ids,  # noqa: B023
+                                            row_ids or None,  # noqa: B023
                                         )
                                     ),
                                     templates,
@@ -16935,7 +16936,9 @@ class CompareDatasetsStatsView(APIView):
 
                     response = {}
                     for id in dataset_ids:
-                        final_data = get_prompt_stats(run_prompters, id, row_ids)
+                        final_data = get_prompt_stats(
+                            run_prompters, id, row_ids or None
+                        )
                         response[id] = final_data
 
                     return self._gm.success_response(response)
