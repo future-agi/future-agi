@@ -310,6 +310,22 @@ def _members_with_occurrence_time() -> QuerySet:
     )
 
 
+def _member_units(qs: QuerySet) -> QuerySet:
+    """One row per legacy/eval member (a trace, or a session), newest first.
+
+    A trace member groups as (trace_id, trace_id); a session member as
+    (session_id, None). Provenance-only rows (no target) are dropped.
+    """
+    return (
+        qs.annotate(unit=Coalesce("trace_id", "trace_session_id"))
+        .filter(unit__isnull=False)
+        .order_by()
+        .values("unit", "trace_id")
+        .annotate(latest=Max("occurrence_at"))
+        .order_by("-latest", "unit")
+    )
+
+
 def _is_omega_group(cluster_id: str, project_id: str) -> bool:
     return TraceErrorGroup.objects.filter(
         cluster_id=cluster_id,
@@ -3335,11 +3351,10 @@ def _fetch_representative_traces(
         ordered_ids = [str(row["trace_id"]) for row in distinct_traces]
     else:
         # Preserve session/span eval representation and ordering.
-        ect_rows = list(qs[: limit * 3] if limit else qs)
+        units = _member_units(qs)
+        unit_rows = list(units[:limit] if limit else units)
         member_session_ids = [
-            str(e.trace_session_id)
-            for e in ect_rows
-            if e.trace_session_id and not e.trace_id
+            str(u["unit"]) for u in unit_rows if u["trace_id"] is None
         ]
         # A session is represented by its latest trace
         # (``_session_rep_trace_map``); all its traces are kept for the
@@ -3348,22 +3363,18 @@ def _fetch_representative_traces(
         rep_map = {sid: tids[0] for sid, tids in session_traces.items()}
         ordered_ids = []
         seen_ids: set = set()
-        for ect in ect_rows:
-            if ect.trace_id:
-                tid = str(ect.trace_id)
-            elif ect.trace_session_id:
-                tid = rep_map.get(str(ect.trace_session_id))
+        for u in unit_rows:
+            if u["trace_id"] is not None:
+                tid = str(u["trace_id"])
+            else:
+                tid = rep_map.get(str(u["unit"]))
                 if not tid:
                     continue
-                session_by_trace[tid] = str(ect.trace_session_id)
-            else:
-                continue
+                session_by_trace[tid] = str(u["unit"])
             if tid in seen_ids:
                 continue
             seen_ids.add(tid)
             ordered_ids.append(tid)
-            if limit and len(ordered_ids) >= limit:
-                break
 
     # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
     traces_by_id = _resolve_member_traces(
@@ -3660,35 +3671,28 @@ def _fetch_trace_rows(
             str(row["trace_id"]) for row in distinct_traces[offset : offset + limit]
         ]
     else:
-        # Keep the legacy session/span unit; only Omega has finding fan-out.
-        total = base.aggregate(
-            c=Count(Coalesce("trace_id", "trace_session_id"), distinct=True)
-        )["c"]
-        page_ects = list(base[offset : offset + limit * 3])
+        # Legacy/eval unit: a trace, or a session shown by its latest trace.
+        units = _member_units(base)
+        total = units.count()
+        page_units = list(units[offset : offset + limit])
         page_session_ids = [
-            str(e.trace_session_id)
-            for e in page_ects
-            if e.trace_session_id and not e.trace_id
+            str(u["unit"]) for u in page_units if u["trace_id"] is None
         ]
         rep_map = _session_rep_trace_map(page_session_ids, project_id)
         page_trace_ids = []
         seen: set = set()
-        for ect in page_ects:
-            if ect.trace_id:
-                tid = str(ect.trace_id)
-            elif ect.trace_session_id:
-                tid = rep_map.get(str(ect.trace_session_id))
+        for u in page_units:
+            if u["trace_id"] is not None:
+                tid = str(u["trace_id"])
+            else:
+                tid = rep_map.get(str(u["unit"]))
                 if not tid:
                     continue
-                session_by_trace[tid] = str(ect.trace_session_id)
-            else:
-                continue
+                session_by_trace[tid] = str(u["unit"])
             if tid in seen:
                 continue
             seen.add(tid)
             page_trace_ids.append(tid)
-            if len(page_trace_ids) >= limit:
-                break
 
     # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
     traces_by_id = _resolve_member_traces(
