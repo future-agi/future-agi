@@ -385,12 +385,21 @@ schedules.
 - Each webhook still gets its events one at a time, the oldest first.
 - One run has at most 12 requests open, and at most 4 of one organization.
   An event that becomes due while it waits for a slow URL is sent in the same
-  run.
+  run, however many events wait for that URL.
+- One run sends at most 500 events of one webhook. Before, the 500 were for all
+  webhooks together.
+- When the process stops or the database connection is lost in the middle of a
+  run, the run still stores the answers to the requests it has open, so those
+  events are not sent again.
 
 Proof: `test_webhooks_are_sent_side_by_side`,
 `test_one_webhook_has_one_post_open_at_a_time`,
 `test_the_slow_webhooks_of_one_organization_leave_room_for_another`,
-`test_an_event_that_becomes_due_during_a_slow_post_goes_out_in_the_same_run`
+`test_an_event_that_becomes_due_during_a_slow_post_goes_out_in_the_same_run`,
+`test_a_long_queue_of_a_slow_webhook_does_not_hold_up_another`,
+`test_a_busy_webhook_at_its_limit_leaves_the_run_to_the_others`,
+`test_a_stop_during_a_run_keeps_the_answers_and_starts_nothing_more`,
+`test_a_lost_database_connection_during_a_run_keeps_the_answers`
 in `agentcc/tests/test_webhook_delivery_claims.py`.
 
 **Who notices:** an organization with several webhooks on one server: up to 4
