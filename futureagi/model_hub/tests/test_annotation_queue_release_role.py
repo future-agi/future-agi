@@ -15,9 +15,11 @@ from model_hub.models.annotation_queues import (
     AnnotationQueueAnnotator,
     AnnotatorRole,
     QueueItem,
-    QueueStatus,
 )
-from model_hub.models.choices import QueueItemSourceType
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    QueueItemSourceType,
+)
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -89,11 +91,11 @@ def test_release_requires_queue_role_for_non_member_viewer_and_allows_queue_anno
         prefix="annotator",
     )
 
-    queue = AnnotationQueue.no_workspace_objects.create(
+    queue = AnnotationQueue.objects.create(
         name="Release Role Queue",
         organization=org,
         workspace=ws,
-        status=QueueStatus.ACTIVE.value,
+        status=AnnotationQueueStatusChoices.ACTIVE.value,
         is_default=False,
         created_by=owner,
     )
@@ -101,14 +103,17 @@ def test_release_requires_queue_role_for_non_member_viewer_and_allows_queue_anno
         queue=queue,
         user=annotator,
         role=AnnotatorRole.ANNOTATOR.value,
-        organization=org,
+        roles=[AnnotatorRole.ANNOTATOR.value],
     )
-    item = QueueItem.no_workspace_objects.create(
+    item = QueueItem.objects.create(
         queue=queue,
         organization=org,
         workspace=ws,
         source_type=QueueItemSourceType.TRACE.value,
-        source_id=str(uuid.uuid4()),
+        source_a={
+            "source_type": QueueItemSourceType.TRACE.value,
+            "source_id": str(uuid.uuid4()),
+        },
     )
 
     release_url = f"/model-hub/annotation-queues/{queue.id}/items/{item.id}/release/"

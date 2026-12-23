@@ -5346,7 +5346,7 @@ class TestReleaseReservation:
             queue_id=queue_id,
             user=second_user,
             role=AnnotatorRole.ANNOTATOR.value,
-            organization=workspace.organization,
+            roles=[AnnotatorRole.ANNOTATOR.value],
         )
         auth_client.get(annotate_detail_url(queue_id, item_ids[0]), {"reserve": "true"})
 
