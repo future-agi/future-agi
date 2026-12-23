@@ -614,6 +614,78 @@ describe("PrimaryGraph", () => {
     );
   });
 
+  it("formats tooltip series titles as plain text while keeping the colon suffix", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 12, 3),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    const titleFormatter =
+      apexChart.props?.options?.tooltip?.y?.title?.formatter;
+    expect(typeof titleFormatter).toBe("function");
+    expect(titleFormatter(`<tag attr="v" data='1 & 2'>label</tag>`)).toBe(
+      "&lt;tag attr=&quot;v&quot; data=&#039;1 &amp; 2&#039;&gt;label&lt;/tag&gt;: ",
+    );
+    expect(titleFormatter("Latency (ms)")).toBe("Latency (ms): ");
+    expect(titleFormatter(0)).toBe("0: ");
+    expect(titleFormatter("")).toBe("");
+    expect(titleFormatter(null)).toBe("");
+  });
+
+  it("keeps raw annotation display names for axis binding while formatting tooltip titles as plain text", async () => {
+    const rawLabel = `<tag attr="v" data='1 & 2'>label</tag>`;
+    axios.get.mockResolvedValue({
+      data: {
+        result: {
+          metrics: [
+            {
+              category: "system_metric",
+              name: "latency",
+              display_name: "Latency",
+              source: "traces",
+              property_id: "system_attribute:traces:latency",
+              type: "number",
+            },
+            {
+              category: "annotation_metric",
+              name: "annotation-1",
+              display_name: rawLabel,
+              source: "traces",
+              property_id: "annotation:annotation-1",
+              output_type: "numeric",
+            },
+          ],
+        },
+      },
+    });
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 4, 2),
+      latencyBucket("2026-09-02T00:00:00Z", 5, 3),
+    ]);
+
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" />,
+    );
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByText("Latency"));
+    fireEvent.click(await screen.findByText(rawLabel));
+
+    await waitFor(() =>
+      expect(apexChart.props?.series?.[0]?.name).toBe(rawLabel),
+    );
+    expect(apexChart.props?.options?.yaxis?.[0]?.seriesName).toBe(rawLabel);
+    const formattedTitle =
+      apexChart.props?.options?.tooltip?.y?.title?.formatter(rawLabel);
+    expect(formattedTitle).toBe(
+      "&lt;tag attr=&quot;v&quot; data=&#039;1 &amp; 2&#039;&gt;label&lt;/tag&gt;: ",
+    );
+    expect(formattedTitle).not.toContain("<");
+  });
+
   it("loads legacy metric pages after bounded scroll gestures when responses omit page", async () => {
     const intersection = installIntersectionObserver();
     const secondPage = deferred();

@@ -35,6 +35,7 @@ import {
   useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import BoundedCursorPaginationControl from "src/components/BoundedCursorPaginationControl";
 import ReactApexChart from "react-apexcharts";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -1164,6 +1165,12 @@ const PrimaryGraph = ({
         theme: theme.palette.mode,
         x: { format: "dd MMM yyyy HH:mm" },
         y: {
+          title: {
+            formatter: (name) =>
+              name != null && String(name) !== ""
+                ? `${escapeHtml(String(name))}: `
+                : "",
+          },
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;
             if (seriesIndex === 0 && isIncompleteCost(coverage))
