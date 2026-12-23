@@ -407,8 +407,9 @@ def finish(
 ) -> None:
     """Records what discovery found (``ee.agenthub.topics.discover``). A
     preview that expired, or already ended, is left as it is. ``judged``
-    False: the sample was read without a model, which only sees a step that
-    failed, so how its sessions ended is not known."""
+    False, or a sample that says it was (``reading_mode``): it was read
+    without a model, which only sees a step that failed, so how its sessions
+    ended is not known."""
     entry = get(preview_id)
     if entry is None or entry["status"] != RUNNING:
         return
@@ -427,7 +428,9 @@ def finish(
         sampled=int(found.get("sampled") or 0),
         sessions_per_month=sessions_per_month,
         topics=topics,
-        judged=judged and _outcomes_judged(topics),
+        judged=judged
+        and found.get("reading_mode") != "basic"
+        and _outcomes_judged(topics),
     )
     cache.set(_key(preview_id), entry, TTL_S)
     _note_found(entry)

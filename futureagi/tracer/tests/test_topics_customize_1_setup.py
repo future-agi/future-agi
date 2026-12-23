@@ -366,14 +366,15 @@ def test_the_preview_says_whether_a_model_read_it(
 
     monkeypatch.setattr(activities, "require_license", lambda organization_id: None)
     want = {"lens": "want", "name": "Refunds", "sessions": 4}
-    topics = [{**want, "outcomes": {"unresolved": 4}}]
+    found = {
+        "population": 4,
+        "sampled": 4,
+        "summarised": 4,
+        "topics": [{**want, "outcomes": {"unresolved": 4}}],
+        "reading_mode": "model",
+    }
     library = SimpleNamespace(
-        discover=lambda *a, **k: {
-            "population": 4,
-            "sampled": 4,
-            "summarised": 4,
-            "topics": topics,
-        },
+        discover=lambda *a, **k: found,
         scope_with_window=lambda scope, window: [*scope, "window"],
         EmbeddingsUnavailable=type("EmbeddingsUnavailable", (Exception,), {}),
     )
@@ -396,3 +397,6 @@ def test_the_preview_says_whether_a_model_read_it(
     assert previewed() is False
     TopicConfig.objects.create(project=observe_project, basic_only=False)
     assert previewed() is True
+    # Set up to read with one, which refused: its units were read without.
+    found["reading_mode"] = "basic"
+    assert previewed() is False
