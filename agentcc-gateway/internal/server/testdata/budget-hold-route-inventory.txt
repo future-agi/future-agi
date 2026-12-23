@@ -89,9 +89,13 @@ no-hold:switched-off POST /v1/scheduled
 # Open to internal and licence keys only, and relayed with no budget.
 no-hold:internal-keys GET /v1/realtime
 
+# Sends one small call to test a provider key, outside the pipeline.
+no-hold:probe POST /-/admin/providers/{id}/rotate/promote
+no-hold:probe POST /agentcc/account-pools/test
+no-hold:probe POST /v1/account-pools/test
+
 # Starts no model call: stored objects, tools, account settings, feedback, and
 # the reads and cancels of jobs.
-no-hold:no-model-call POST /-/admin/providers/{id}/rotate/promote
 no-hold:no-model-call POST /-/admin/video/jobs/{id}/attach
 no-hold:no-model-call POST /-/catalog/refresh
 no-hold:no-model-call POST /-/mcp/probe
@@ -113,7 +117,6 @@ no-hold:no-model-call POST /agentcc/account-pools/oauth/exchange
 no-hold:no-model-call POST /agentcc/account-pools/oauth/start
 no-hold:no-model-call GET /agentcc/account-pools/policy
 no-hold:no-model-call POST /agentcc/account-pools/policy
-no-hold:no-model-call POST /agentcc/account-pools/test
 no-hold:no-model-call DELETE /agentcc/account-pools/{id}
 no-hold:no-model-call PATCH /agentcc/account-pools/{id}
 no-hold:no-model-call POST /agentcc/account-pools/{id}/oauth/refresh
@@ -136,7 +139,6 @@ no-hold:no-model-call POST /v1/account-pools/oauth/exchange
 no-hold:no-model-call POST /v1/account-pools/oauth/start
 no-hold:no-model-call GET /v1/account-pools/policy
 no-hold:no-model-call POST /v1/account-pools/policy
-no-hold:no-model-call POST /v1/account-pools/test
 no-hold:no-model-call DELETE /v1/account-pools/{id}
 no-hold:no-model-call PATCH /v1/account-pools/{id}
 no-hold:no-model-call POST /v1/account-pools/{id}/oauth/refresh

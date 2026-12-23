@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,9 @@ type budgetRoute struct {
 	// another; targets are those providers, nil for two that serve it.
 	failover func(t *testing.T, srv *Server) string
 	targets  []orgPolicyTarget
+	// fallback says that the model fallback is tried after targets with no
+	// room. A stream and Responses end there.
+	fallback bool
 }
 
 // budgetGateway is a gateway that serves the call: calls counts what its
@@ -34,7 +38,7 @@ type budgetGateway struct {
 	org    string
 	calls  func() int
 	send   func() string
-	plugin []pipeline.Plugin // the call needs these too
+	plugin []pipeline.Plugin // runs beside auth and the budget
 }
 
 func budgetAnswer(w *httptest.ResponseRecorder) string {
@@ -57,7 +61,7 @@ func budgetRoutes() []budgetRoute {
 		{"responses", "/v1/responses", `"input":"hi"`, ""},
 	} {
 		rows = append(rows,
-			budgetRoute{name: e.name, route: "POST " + e.path, errors: e.errors, failover: post(e.path, m+e.body+`}`)},
+			budgetRoute{name: e.name, route: "POST " + e.path, errors: e.errors, fallback: e.name != "responses", failover: post(e.path, m+e.body+`}`)},
 			budgetRoute{name: e.name + "_stream", route: "POST " + e.path, errors: e.errors, failover: post(e.path, m+e.body+`,"stream":true}`)})
 	}
 	const chatBody = m + `"messages":[{"role":"user","content":"hi"}]}`
@@ -68,7 +72,7 @@ func budgetRoutes() []budgetRoute {
 			failover: post("/v1/responses", m+`"input":"hi","background":true}`)},
 		budgetRoute{name: "responses_background_stream", route: "POST /v1/responses", targets: withoutBackground,
 			failover: post("/v1/responses", m+`"input":"hi","background":true,"stream":true}`)},
-		budgetRoute{name: "async_job", route: "POST /v1/chat/completions", errors: "stored", failover: func(t *testing.T, srv *Server) string {
+		budgetRoute{name: "async_job", route: "POST /v1/chat/completions", errors: "stored", fallback: true, failover: func(t *testing.T, srv *Server) string {
 			w := objCall(t, srv, http.MethodPost, "/v1/chat/completions", orgPolicyKey, chatBody, map[string]string{"x-agentcc-async": "true"})
 			if w.Code != http.StatusAccepted {
 				return budgetAnswer(w)
@@ -76,7 +80,7 @@ func budgetRoutes() []budgetRoute {
 			job := waitAsyncJob(t, srv, orgPolicyKey, mediaDecode(t, w)["job_id"].(string))
 			return fmt.Sprint(job["status"], " ", job["error"])
 		}},
-		budgetRoute{name: "batch_line", route: "POST /v1/batches", errors: "stored", failover: func(t *testing.T, srv *Server) string {
+		budgetRoute{name: "batch_line", route: "POST /v1/batches", errors: "stored", fallback: true, failover: func(t *testing.T, srv *Server) string {
 			w := callerAPIReq(t, srv, http.MethodPost, "/v1/batches", orgPolicyKey, `{"requests":[`+chatBody+`]}`)
 			if w.Code != http.StatusAccepted {
 				return budgetAnswer(w)
@@ -86,7 +90,7 @@ func budgetRoutes() []budgetRoute {
 			line := mediaDecode(t, callerAPIReq(t, srv, http.MethodGet, "/v1/batches/"+id, orgPolicyKey, nil))["results"].([]any)[0].(map[string]any)
 			return fmt.Sprint(line["status"], " ", line["error"])
 		}},
-		budgetRoute{name: "a2a_task", route: "POST /v1/a2a", errors: "stored", failover: func(t *testing.T, srv *Server) string {
+		budgetRoute{name: "a2a_task", route: "POST /v1/a2a", errors: "stored", fallback: true, failover: func(t *testing.T, srv *Server) string {
 			reply, err := sendA2ATask(srv, orgPolicyKey, orgPolicyModel, "")
 			if err != nil {
 				return err.Error()
@@ -153,7 +157,7 @@ func budgetRoutes() []budgetRoute {
 // While the calls in flight hold what is left of a budget, every route that
 // holds budget answers with the budget's 429 in its own error format, or
 // stores it as the job's result, and sends nothing. That is so when the call
-// finds no room at admission, and when no provider it may go to has room.
+// finds no room at admission, and when no target or model fallback has room.
 func TestNoBudgetRoomIsTheAnswerOnEveryRoute(t *testing.T) {
 	http429 := "429 Retry-After=1 "
 	wants := map[string][]string{
@@ -162,7 +166,7 @@ func TestNoBudgetRoomIsTheAnswerOnEveryRoute(t *testing.T) {
 		"google":    {http429, `"status":"RESOURCE_EXHAUSTED"`},
 		"stored":    {"budget_throttled"},
 	}
-	run := func(t *testing.T, row budgetRoute, g budgetGateway, dear func(a budgetplugin.Attempt) bool) {
+	run := func(t *testing.T, row budgetRoute, g budgetGateway, dear func(a budgetplugin.Attempt) bool, refused func(t *testing.T)) {
 		budget := hopBudget(g.org, func(a budgetplugin.Attempt) float64 {
 			switch {
 			case a.Model == "beside":
@@ -185,6 +189,9 @@ func TestNoBudgetRoomIsTheAnswerOnEveryRoute(t *testing.T) {
 		if n := g.calls(); n != 0 {
 			t.Errorf("%d provider calls, want none", n)
 		}
+		if refused != nil {
+			refused(t)
+		}
 		end()
 		got = g.send()
 		if strings.Contains(got, "budget") || g.calls() == 0 {
@@ -195,7 +202,7 @@ func TestNoBudgetRoomIsTheAnswerOnEveryRoute(t *testing.T) {
 	for _, row := range budgetRoutes() {
 		t.Run(row.name, func(t *testing.T) {
 			if row.open != nil {
-				run(t, row, row.open(t), always)
+				run(t, row, row.open(t), always, nil)
 				return
 			}
 			atATarget := func(a budgetplugin.Attempt) bool {
@@ -205,22 +212,49 @@ func TestNoBudgetRoomIsTheAnswerOnEveryRoute(t *testing.T) {
 			if targets == nil {
 				targets = []orgPolicyTarget{{"allowed-a", http.StatusOK}, {"allowed-b", http.StatusOK}}
 			}
-			for name, tc := range map[string]struct {
+			for _, tc := range []struct {
+				name       string
 				dear       func(budgetplugin.Attempt) bool
 				fallbackOf string
 			}{
-				"at_admission":              {always, ""},
-				"at_any_target":             {atATarget, ""},
-				"at_any_target_or_fallback": {atATarget, "allowed-fallback"},
+				{"at_admission", always, ""},
+				{"at_any_target", atATarget, ""},
+				{"at_any_target_or_fallback", atATarget, "allowed-fallback"},
 			} {
-				t.Run(name, func(t *testing.T) {
-					srv, hosts, _ := newOrgPolicyFailoverGateway(t, nil, targets, tc.fallbackOf)
-					run(t, row, budgetGateway{srv: srv, org: orgPolicyOrg, send: func() string { return row.failover(t, srv) }, calls: func() (n int) {
+				if tc.fallbackOf != "" && !row.fallback {
+					continue
+				}
+				t.Run(tc.name, func(t *testing.T) {
+					srv, hosts, probe := newOrgPolicyFailoverGateway(t, nil, targets, tc.fallbackOf)
+					g := budgetGateway{srv: srv, org: orgPolicyOrg, plugin: []pipeline.Plugin{probe}, send: func() string { return row.failover(t, srv) }, calls: func() (n int) {
 						for _, host := range hosts {
 							n += len(host.calls())
 						}
 						return n
-					}}, tc.dear)
+					}}
+					// The providers the budget had no room for, by the call's attempts.
+					var want []string
+					if tc.name != "at_admission" {
+						for _, target := range targets {
+							if strings.HasPrefix(target.provider, "allowed-") {
+								want = append(want, target.provider)
+							}
+						}
+					}
+					if tc.fallbackOf != "" {
+						want = append(want, tc.fallbackOf)
+					}
+					run(t, row, g, tc.dear, func(t *testing.T) {
+						var got []string
+						for _, attempt := range probe.seen() {
+							if provider, _, _ := strings.Cut(attempt, " "); strings.HasSuffix(attempt, " skipped skipped_budget") {
+								got = append(got, provider)
+							}
+						}
+						if !slices.Equal(got, want) {
+							t.Errorf("no room at %q, want %q", got, want)
+						}
+					})
 				})
 			}
 		})
