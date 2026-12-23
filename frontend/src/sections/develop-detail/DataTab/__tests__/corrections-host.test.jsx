@@ -60,6 +60,15 @@ const mount = () =>
     </MemoryRouter>,
   );
 
+describe("dataset Data tab", () => {
+  it("does not offer to run an eval task on the dataset", () => {
+    mount();
+    expect(screen.getAllByRole("grid")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Run Eval Task" })).toBeNull();
+    expect(screen.queryByTestId("dataset-eval-task-bridge-bar")).toBeNull();
+  });
+});
+
 describe("dataset corrections host", () => {
   it("keeps the grid but does not mount unclaimed corrections even with all surfaces shown", () => {
     mount();

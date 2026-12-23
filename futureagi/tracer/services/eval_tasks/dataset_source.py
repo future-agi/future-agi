@@ -629,6 +629,20 @@ def dataset_task_progress(
     }
 
 
+def ensure_dataset_task(task: Any) -> DatasetSourceConfig:
+    """Refuse tasks that dataset scoring must not touch."""
+    from tracer.models.eval_task import RunType
+
+    config = extract_dataset_source(task)
+    if config is None:
+        raise DatasetSourceError("Evaluation task does not have a dataset source.")
+    if getattr(task, "run_type", None) == RunType.CONTINUOUS:
+        raise DatasetSourceError(
+            "A continuous Observe eval task cannot be run on a dataset."
+        )
+    return config
+
+
 def _default_row_scorer(
     *,
     task: Any,

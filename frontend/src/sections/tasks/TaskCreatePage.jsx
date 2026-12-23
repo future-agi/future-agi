@@ -25,10 +25,7 @@ import { z } from "zod";
 import { NewTaskValidationSchema } from "./schema";
 import { useTaskDraft } from "./hooks/useTaskDraft";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
-import {
-  EVAL_TASK_DATASET_SOURCE_URL,
-  parseDatasetSourceParams,
-} from "./datasetSourceApi";
+import { EVAL_TASK_DATASET_SOURCE_URL } from "./datasetSourceApi";
 
 const DatasetSourceTaskValidationSchema = z
   .object({
@@ -53,8 +50,6 @@ const TaskCreatePage = () => {
   const canCreateTask =
     RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role];
   const [searchParams] = useSearchParams();
-  const datasetSourceParams = parseDatasetSourceParams(searchParams);
-  const isDatasetPrefill = datasetSourceParams.sourceType === "dataset";
   const preselectedProject = searchParams.get("project") || "";
   const preselectedFilters = (() => {
     try {
@@ -95,13 +90,13 @@ const TaskCreatePage = () => {
 
   const baseDefaults = {
     name: "",
-    sourceType: datasetSourceParams.sourceType,
-    datasetId: datasetSourceParams.datasetId,
-    datasetName: datasetSourceParams.datasetName,
-    datasetVersionId: datasetSourceParams.datasetVersionId,
-    rowIds: datasetSourceParams.rowIds,
+    sourceType: "trace",
+    datasetId: "",
+    datasetName: "",
+    datasetVersionId: "",
+    rowIds: null,
     columnMapping: {},
-    project: isDatasetPrefill ? "" : preselectedProject,
+    project: preselectedProject,
     rowType: "spans",
     filters: Array.isArray(preselectedFilters) ? preselectedFilters : [],
     spansLimit: 100000,
@@ -129,42 +124,12 @@ const TaskCreatePage = () => {
         }
       : draftValues || {};
 
-  // Explicit dataset-source URL prefill must open in dataset mode with the
-  // requested dataset/version/rowIds instead of falling back to an unrelated
-  // live-trace draft.
-  const urlDatasetOverrides = isDatasetPrefill
-    ? {
-        sourceType: "dataset",
-        project: "",
-        ...(datasetSourceParams.datasetId
-          ? { datasetId: datasetSourceParams.datasetId }
-          : {}),
-        ...(datasetSourceParams.datasetName
-          ? { datasetName: datasetSourceParams.datasetName }
-          : {}),
-        ...(datasetSourceParams.datasetVersionId
-          ? { datasetVersionId: datasetSourceParams.datasetVersionId }
-          : {}),
-        ...(datasetSourceParams.rowIds
-          ? { rowIds: datasetSourceParams.rowIds }
-          : {}),
-      }
-    : {};
-
-  const initialFormValues = {
-    ...baseDefaults,
-    ...draft,
-    ...urlDatasetOverrides,
-  };
-  if (initialFormValues.sourceType === "dataset") {
-    initialFormValues.project = "";
-  }
-
   const { control, handleSubmit, getValues, setValue, watch } = useForm({
     // Spread saved draft values OVER the defaults so any new fields
-    // we add later still get their defaults when an old draft loads, while
-    // explicit dataset prefill params take precedence on entry.
-    defaultValues: initialFormValues,
+    // we add later still get their defaults when an old draft loads.
+    // A new task cannot evaluate dataset rows yet, so a link or an old draft
+    // that asks for a dataset source opens the live-trace form.
+    defaultValues: { ...baseDefaults, ...draft, sourceType: "trace" },
     resolver: buildTaskCreateResolver(),
   });
 

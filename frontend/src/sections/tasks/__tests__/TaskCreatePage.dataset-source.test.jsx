@@ -126,40 +126,28 @@ describe("TaskCreatePage dataset source prefill", () => {
     harness.draft = null;
   });
 
-  it("consumes source, datasetId, datasetVersionId and rowIds from URL and submits dataset payload", async () => {
+  it("opens a dataset source link as a live-trace task and never submits a dataset payload", async () => {
     harness.searchParams = new URLSearchParams({
       source: "dataset",
       datasetId: DATASET_UUID,
       datasetName: "Support Golden Set",
       datasetVersionId: VERSION_UUID,
       rowIds: "row-1,row-2,row-3",
+      project: "proj-live-1",
       returnTo: `/dashboard/develop/${DATASET_UUID}`,
     });
-    harness.draft = {
-      sourceType: "trace",
-      project: "stale-proj",
-      rowType: "spans",
-    };
     axios.post.mockResolvedValue({
       data: { status: true, result: { id: TASK_UUID } },
     });
 
     renderCreate();
 
-    expect(screen.getByTestId("form-source-type")).toHaveTextContent("dataset");
-    expect(screen.getByTestId("form-dataset-id")).toHaveTextContent(
-      DATASET_UUID,
-    );
-    expect(screen.getByTestId("form-dataset-name")).toHaveTextContent(
-      "Support Golden Set",
-    );
-    expect(screen.getByTestId("form-dataset-version")).toHaveTextContent(
-      VERSION_UUID,
-    );
-    expect(screen.getByTestId("form-row-ids")).toHaveTextContent(
-      "row-1,row-2,row-3",
-    );
-    expect(screen.getByTestId("form-project")).toHaveTextContent("");
+    expect(screen.getByTestId("form-source-type")).toHaveTextContent("trace");
+    expect(screen.getByTestId("form-dataset-id")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("form-dataset-name")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("form-dataset-version")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("form-row-ids")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("form-project")).toHaveTextContent("proj-live-1");
 
     const user = userEvent.setup();
     await user.click(screen.getByTestId("fill-name"));
@@ -167,19 +155,38 @@ describe("TaskCreatePage dataset source prefill", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
     const [url, payload] = axios.post.mock.calls[0];
-    expect(url).toBe(EVAL_TASK_DATASET_SOURCE_URL);
+    expect(url).toBe("/tracer/eval-task/");
     expect(payload).toMatchObject({
       name: "Dataset Eval Task",
-      dataset_id: DATASET_UUID,
-      dataset_name: "Support Golden Set",
-      dataset_version_id: VERSION_UUID,
-      row_ids: ["row-1", "row-2", "row-3"],
-      run_immediately: true,
+      project: "proj-live-1",
+      run_type: "historical",
     });
-    expect(payload).not.toHaveProperty("project");
+    expect(payload).not.toHaveProperty("dataset_id");
+    expect(payload).not.toHaveProperty("row_ids");
     expect(harness.navigate).toHaveBeenCalledWith(
       `/dashboard/tasks/${TASK_UUID}`,
     );
+  });
+
+  it("opens the live-trace form for a link that only names a dataset", () => {
+    harness.searchParams = new URLSearchParams({ datasetId: DATASET_UUID });
+
+    renderCreate();
+
+    expect(screen.getByTestId("form-source-type")).toHaveTextContent("trace");
+  });
+
+  it("opens the live-trace form for a saved dataset draft", () => {
+    harness.draft = {
+      name: "Saved draft",
+      sourceType: "dataset",
+      datasetId: DATASET_UUID,
+      project: "",
+    };
+
+    renderCreate();
+
+    expect(screen.getByTestId("form-source-type")).toHaveTextContent("trace");
   });
 
   it("preserves existing live-trace prefill and submission behavior", async () => {
