@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0214_harness_versioning_backfill_state"),
+        ("simulate", "0216_hostedharnessjob_recorded_build"),
     ]
 
     operations = [

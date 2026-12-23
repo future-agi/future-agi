@@ -297,6 +297,8 @@ describe.each([
       closed_at: null,
       queued_behind_input: false,
       can_stop: false,
+      asks_change_kind: false,
+      change_kind: null,
       replaced_by: null,
       card_message_id: null,
       answered_by: null,

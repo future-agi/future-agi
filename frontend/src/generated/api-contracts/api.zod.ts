@@ -122600,9 +122600,12 @@ export const SimulateApiHarnessEnvironmentsNudgesResponseItem = zod.object({
     .describe(
       "Whether the card asks if the changed rules are a fix or a policy change.",
     ),
-  change_kind: zod
-    .enum(["fix", "policy"])
-    .describe("What the trigger version's changed rules were recorded as."),
+  change_kind: zod.union([
+    zod
+      .enum(["fix", "policy"])
+      .describe("What the trigger version's changed rules were recorded as."),
+    zod.null(),
+  ]),
   replaced_by: zod
     .object({
       id: zod.guid(),
@@ -122859,9 +122862,12 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
       .describe(
         "Whether the card asks if the changed rules are a fix or a policy change.",
       ),
-    change_kind: zod
-      .enum(["fix", "policy"])
-      .describe("What the trigger version's changed rules were recorded as."),
+    change_kind: zod.union([
+      zod
+        .enum(["fix", "policy"])
+        .describe("What the trigger version's changed rules were recorded as."),
+      zod.null(),
+    ]),
     replaced_by: zod
       .object({
         id: zod.guid(),
@@ -123107,9 +123113,12 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
       .describe(
         "Whether the card asks if the changed rules are a fix or a policy change.",
       ),
-    change_kind: zod
-      .enum(["fix", "policy"])
-      .describe("What the trigger version's changed rules were recorded as."),
+    change_kind: zod.union([
+      zod
+        .enum(["fix", "policy"])
+        .describe("What the trigger version's changed rules were recorded as."),
+      zod.null(),
+    ]),
     replaced_by: zod
       .object({
         id: zod.guid(),

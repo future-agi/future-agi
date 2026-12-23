@@ -56720,17 +56720,6 @@ export const HarnessNudgeApiState = {
 
 export type HarnessNudgeApiSummary = { [key: string]: unknown };
 
-/**
- * What the trigger version's changed rules were recorded as.
- */
-export type HarnessNudgeApiChangeKind =
-  (typeof HarnessNudgeApiChangeKind)[keyof typeof HarnessNudgeApiChangeKind];
-
-export const HarnessNudgeApiChangeKind = {
-  fix: "fix",
-  policy: "policy",
-} as const;
-
 export type HarnessNudgeFileApiStatus =
   (typeof HarnessNudgeFileApiStatus)[keyof typeof HarnessNudgeFileApiStatus];
 
@@ -56901,8 +56890,7 @@ export interface HarnessNudgeApi {
   can_stop: boolean;
   /** Whether the card asks if the changed rules are a fix or a policy change. */
   asks_change_kind: boolean;
-  /** What the trigger version's changed rules were recorded as. */
-  change_kind: HarnessNudgeApiChangeKind;
+  change_kind: "fix" | "policy" | null;
   replaced_by: HarnessNudgeReplacementApi | null;
   /** The nudge's card in the environment's chat. */
   card_message_id: string | null;
