@@ -27,9 +27,10 @@ from omega_hub.services import counts
 SORTS = ("trending", "new", "likes", "installs")
 KINDS = ("app", "agent", "team", "skill", "plugin", "mcp", "workflow")
 
-NEWEST = ("-latest_version__approved_at", "pk")
+PUBLISHED = (F("first_published_at").desc(nulls_last=True), "pk")
+NEWEST = ("-latest_version__approved_at", *PUBLISHED)
 ORDERS = {
-    "new": (F("first_published_at").desc(nulls_last=True), "pk"),
+    "new": PUBLISHED,
     "likes": ("-like_count", *NEWEST),
     "installs": ("-score", *NEWEST),
     "trending": ("-score", *NEWEST),
