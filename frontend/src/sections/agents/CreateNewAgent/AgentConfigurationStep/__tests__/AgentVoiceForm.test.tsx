@@ -38,13 +38,13 @@ const VERIFY_KEY_URL = `*${endpoints.agentDefinitions.verifyApiKey}`;
 const VERIFY_ASSISTANT_URL = `*${endpoints.agentDefinitions.verifyAssistantId}`;
 const FETCH_ASSISTANT_URL = `*${endpoints.agentDefinitions.fetchAssistantFromProvider}`;
 
-const LIVEKIT: Partial<AgentFormValues> = {
+const LIVEKIT = {
   provider: "livekit_bridge",
   livekitUrl: "wss://project.example.test",
   livekitApiKey: "first-key",
   livekitApiSecret: "first-secret",
   livekitAgentName: "support-agent",
-};
+} satisfies Partial<AgentFormValues>;
 
 const NO_SOURCE = { available: false, reason: "Off" };
 const CAPABILITIES: CapabilitiesResponseApi = {
@@ -406,6 +406,30 @@ describe("the LiveKit connection check", () => {
 
     expect(screen.queryByText("Connection successful")).toBeNull();
     await waitFor(() => expect(button("Next")).toBeDisabled());
+  });
+
+  it("remembers a passed check while another provider is picked", async () => {
+    const bodies = serveCheck("first-key");
+    openStep(LIVEKIT);
+    await userEvent.click(button("Test Connection"));
+    await screen.findByText("Connection successful");
+
+    await pick(PROVIDER, "Vapi");
+    await pick(PROVIDER, "LiveKit");
+    expect(button("Next")).toBeDisabled();
+    await userEvent.type(field(/^LiveKit Server URL/), LIVEKIT.livekitUrl);
+    await userEvent.type(field(LIVEKIT_KEY), LIVEKIT.livekitApiKey);
+    await userEvent.type(
+      field(/^LiveKit API Secret/),
+      LIVEKIT.livekitApiSecret,
+    );
+    await userEvent.type(field(/^Agent Name/), LIVEKIT.livekitAgentName);
+
+    expect(screen.getByText("Connection successful")).toBeInTheDocument();
+    expect(button("Next")).toBeEnabled();
+    // Longer than the pause before the step checks by itself.
+    await new Promise((resolve) => setTimeout(resolve, 1700));
+    expect(bodies).toHaveLength(1);
   });
 
   it("ignores the answer for a key that was replaced while it was checked", async () => {
