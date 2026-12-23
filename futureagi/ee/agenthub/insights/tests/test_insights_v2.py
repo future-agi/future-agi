@@ -776,6 +776,23 @@ def test_a_long_units_text_says_what_the_analyst_does_not_see():
     assert short["content"] == "User: hi"
 
 
+@pytest.mark.parametrize(
+    "lead",
+    ["[Turn 2] User: ", "Assistant: ", "Tool search {} -> ", "  -> "],
+)
+def test_a_text_cut_in_the_middle_still_says_who_wrote_its_end(lead):
+    first = "[Turn 1] User: " + "my order is late, " * 300
+    last = lead + "and it can't be refunded, " * 300 + "sorry."
+    text = f"{first.rstrip()}\nAssistant: Let me look.\n\n{last}"
+    start, note, end = unit_texts.shortened(text, 3000).split("\n")
+    assert first.startswith(start) and unit_texts.CUT_NOTE.fullmatch(note)
+    who = " ".join(["Tool search", ""]) if lead.startswith("Tool") else lead
+    assert end.startswith(who) and last.endswith(end[len(who) :].lstrip())
+    # An end that starts with a line of its own is left as it is.
+    even = f"{first.rstrip()}\n\nAssistant: " + "x" * 988
+    assert unit_texts.shortened(even, 3000).endswith("\nAssistant: " + "x" * 988)
+
+
 class TestReportV2:
     def test_the_payload_carries_receipts_and_a_capability_never_text(self):
         run = make_run()

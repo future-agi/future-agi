@@ -188,13 +188,24 @@ def _message(text: str, limit: int | None, clear: bool = False) -> str:
 def shortened(content: str, limit: int) -> str:
     """A unit's text for a step that takes less of it than the reading was
     given: whole, or, when it is longer than ``limit``, its first two thirds
-    of ``limit`` and its end, with a cut's note between them."""
+    of ``limit`` and its end, with a cut's note between them. Unless both are
+    of one line, the note is on a line of its own and the end starts with who
+    said it, so no one's words read as someone else's."""
     if len(content) <= limit + CUT_NOTE_CHARS:
         return content
     head = limit * 2 // 3
     start, end = content[:head].rstrip(), content[head - limit :].lstrip()
+    # The line the end starts in, and the words that open it.
+    line = content.rfind("\n", 0, len(content) - len(end)) + 1
+    who, gap = "", " "
+    if line > len(start):
+        gap = "\n"
+        leads = (p.match(content, line) for p in (_SPEAKS, _RETURNED, _CALL))
+        if lead := next((m for m in leads if m), None):
+            end = content[max(len(content) - len(end), lead.end()) :].lstrip()
+            who = f"{lead.group().rstrip()} "
     left_out = len(content) - len(start) - len(end)
-    return f"{start} {_cut_note(left_out)} {end}"
+    return f"{start}{gap}{_cut_note(left_out)}{gap}{who}{end}"
 
 
 def _message_limit(lengths: list[int], room: int, least: int) -> int:
