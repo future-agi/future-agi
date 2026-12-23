@@ -204,6 +204,14 @@ class AgentccAPIKeyViewSet(
                         source_key.metadata_enforcement or "off"
                     ):
                         changed_admin_fields.add("metadata_enforcement")
+                    if source_key.expires_at is not None and (
+                        ("expires_at" in raw_input and effective_expires_at is None)
+                        or (
+                            effective_expires_at is not None
+                            and effective_expires_at > source_key.expires_at
+                        )
+                    ):
+                        changed_admin_fields.add("expires_at")
                     if refusal := self._refuse_key_change(
                         request, source_key, changed_admin_fields
                     ):
@@ -305,6 +313,7 @@ class AgentccAPIKeyViewSet(
                     target_id=source_key.id,
                     changes={"status": source_key.status},
                     metadata={
+                        "key_name": source_key.name,
                         "key_prefix": source_key.key_prefix,
                         "gateway_key_id": source_key.gateway_key_id,
                         "rotated_to_key_id": str(api_key.id),
