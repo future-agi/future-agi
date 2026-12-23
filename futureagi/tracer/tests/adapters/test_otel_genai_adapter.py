@@ -155,3 +155,22 @@ def test_set_tool_io_with_nan(bad):
     assert isinstance(scalar_attrs["input.value"], float)
     assert not math.isfinite(scalar_attrs["input.value"])
     assert scalar_attrs["input.mime_type"] == "text/plain"
+
+
+def test_native_input_malformed_tool_call_function():
+    attrs = OtelGenAIAdapter().normalize(
+        {
+            "fi.normalization.profile": "anthropic-csharp-native-12.56-13.3",
+            "gen_ai.operation.name": "chat",
+            "gen_ai.input.messages": (
+                '[{"role": "assistant", '
+                '"tool_calls": [{"id": "c1", "function": "lookup"}]}]'
+            ),
+        }
+    )
+
+    assert attrs["llm.input_messages.0.message.tool_calls.0.tool_call.id"] == "c1"
+    assert (
+        "llm.input_messages.0.message.tool_calls.0.tool_call.function.name"
+        not in attrs
+    )

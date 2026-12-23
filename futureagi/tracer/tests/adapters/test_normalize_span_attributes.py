@@ -81,6 +81,38 @@ class TestNormalizeSpanAttributes:
         normalize_span_attributes(otel_data_list)
         assert attrs["gen_ai.trace.source"] == "traceai"  # Same object was mutated
 
+    def test_malformed_tool_call_function_does_not_break_batch(self):
+        chain_span = {
+            "attributes": {
+                "fi.span.kind": "CHAIN",
+                "input.value": "hi",
+            }
+        }
+        gen_span = {
+            "attributes": {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.model.name": "gpt-4o",
+                "langfuse.observation.input": (
+                    '[{"role":"assistant","content":"",'
+                    '"tool_calls":[{"id":"c1","function":"lookup"}]}]'
+                ),
+            }
+        }
+        otel_data_list = [chain_span, gen_span]
+        normalize_span_attributes(otel_data_list)
+
+        assert chain_span["attributes"]["fi.span.kind"] == "CHAIN"
+        assert chain_span["attributes"]["input.value"] == "hi"
+        gen_attrs = gen_span["attributes"]
+        assert gen_attrs["fi.span.kind"] == "LLM"
+        assert (
+            gen_attrs["llm.input_messages.0.message.tool_calls.0.tool_call.id"] == "c1"
+        )
+        assert (
+            "llm.input_messages.0.message.tool_calls.0.tool_call.function.name"
+            not in gen_attrs
+        )
+
 
 @pytest.mark.unit
 class TestPropagateToSpanData:
