@@ -172,6 +172,29 @@ describe("buildExperimentRow", () => {
     ]);
   });
 
+  it("keeps an agent's steps in the API's order", () => {
+    const ga = { id: "ga", origin: "Experiment", name: "agent" };
+    const step = (id, name, extra = {}) => ({
+      ...setupCol(id, name, "da"),
+      group: ga,
+      is_agent: true,
+      ...extra,
+    });
+    const cols = [
+      step("s1", "retrieve"),
+      step("s2", "draft"),
+      step("s3", "answer", { is_final: true }),
+    ];
+    const { setups } = buildExperimentRow(cols);
+    expect(setups).toHaveLength(1);
+    expect(setups[0].col.name).toBe("answer");
+    expect(setups[0].col.agentGroupedColumns.map((c) => c.name)).toEqual([
+      "retrieve",
+      "draft",
+      "answer",
+    ]);
+  });
+
   it("previews diff arrays as their kept text", () => {
     expect(
       previewText({
@@ -248,17 +271,50 @@ describe.each([
     expect(screen.getByTestId("experiment-row-detail")).toBeInTheDocument();
   });
 
-  it("opens a long input in place with Show all", () => {
-    const long = "word ".repeat(80).trim();
-    renderDrawer({ row: { ...row, i1: { cell_value: long } } });
-    fireEvent.click(screen.getByTestId("experiment-row-inputs-toggle"));
-    const more = screen.getByTestId("experiment-row-input-more");
-    expect(more).toHaveTextContent("Show all");
-    fireEvent.click(more);
-    expect(more).toHaveTextContent("Show less");
-    expect(more).toHaveAttribute("aria-expanded", "true");
-    // Short inputs have no toggle.
-    expect(screen.getAllByTestId("experiment-row-input-more")).toHaveLength(1);
+  // jsdom has no layout: fake one where only the listed texts overflow.
+  const withLayout = (overflowing, fn) => {
+    const proto = HTMLElement.prototype;
+    const saved = ["scrollHeight", "clientHeight"].map((k) => [
+      k,
+      Object.getOwnPropertyDescriptor(proto, k),
+    ]);
+    Object.defineProperty(proto, "clientHeight", {
+      configurable: true,
+      get: () => 60,
+    });
+    Object.defineProperty(proto, "scrollHeight", {
+      configurable: true,
+      get() {
+        return overflowing.includes(this.textContent) ? 120 : 60;
+      },
+    });
+    try {
+      fn();
+    } finally {
+      for (const [k, d] of saved) {
+        if (d) Object.defineProperty(proto, k, d);
+        else delete proto[k];
+      }
+    }
+  };
+
+  it("offers Show all only when an input is actually cut off", () => {
+    // Short in characters but cut at three lines (e.g. Chinese text).
+    const cut = "汉".repeat(228);
+    // Long in characters but fits.
+    const fits = "word ".repeat(52).trim();
+    withLayout([cut], () => {
+      renderDrawer({
+        row: { ...row, i1: { cell_value: cut }, i2: { cell_value: fits } },
+      });
+      fireEvent.click(screen.getByTestId("experiment-row-inputs-toggle"));
+      const more = screen.getAllByTestId("experiment-row-input-more");
+      expect(more).toHaveLength(1);
+      expect(more[0]).toHaveTextContent("Show all");
+      fireEvent.click(more[0]);
+      expect(more[0]).toHaveTextContent("Show less");
+      expect(more[0]).toHaveAttribute("aria-expanded", "true");
+    });
   });
 
   it("opens an eval's details from its score, without expanding", () => {

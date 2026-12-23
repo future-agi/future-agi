@@ -49,9 +49,13 @@ export function buildExperimentRow(columnConfig = []) {
   const setups = [];
   for (const unsorted of groups.values()) {
     // The grid lists a group's columns by name and letters them from A.
-    const members = [...unsorted].sort((a, b) =>
-      String(a?.name ?? "").localeCompare(String(b?.name ?? "")),
-    );
+    // Agent steps keep the API's order: it is the flow's step order.
+    const groupIsAgent = Boolean(unsorted[0]?.is_agent || unsorted[0]?.isAgent);
+    const members = groupIsAgent
+      ? unsorted
+      : [...unsorted].sort((a, b) =>
+          String(a?.name ?? "").localeCompare(String(b?.name ?? "")),
+        );
     let letterIndex = 0;
     const first = members[0];
     const isBase = members.length === 1 && Boolean(first?.is_base_column);
@@ -60,8 +64,7 @@ export function buildExperimentRow(columnConfig = []) {
       continue;
     }
     // Agent groups compare on their final output, carrying the whole flow.
-    const isAgent = first?.is_agent || first?.isAgent;
-    const shown = isAgent
+    const shown = groupIsAgent
       ? [
           {
             ...(members.find((c) => c?.is_final || c?.isFinal) ?? first),

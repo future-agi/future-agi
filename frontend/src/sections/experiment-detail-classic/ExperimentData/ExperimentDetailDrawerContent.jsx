@@ -38,12 +38,12 @@ import DocumentDatapointCard from "src/sections/common/DocumentDatapointCard";
 import AgentFlowRenderer from "./AgentFlowRenderer";
 import { useParams } from "react-router";
 import ExperimentFeedbackDialog from "../ExperimentFeedbackDialog";
+import ClampedInputText from "./ClampedInputText";
 
 // The drawer is a side panel over the grid, like the dataset row panel.
 const PANEL_WIDTH = "min(880px, 100vw)";
 
 // Inputs longer than this fold to three lines with a "Show all" toggle.
-const LONG_INPUT_CHARS = 240;
 
 /** Whether an open MUI modal sits above (was opened after) `el`'s own. */
 const overlayAbove = (el) => {
@@ -708,8 +708,6 @@ export default function ExperimentDetailDrawerContent({
                 >
                   {inputs.map((col) => {
                     const text = previewText(row?.[col.id]);
-                    const isLong = text.length > LONG_INPUT_CHARS;
-                    const inputOpen = openInputs.includes(col.id);
                     return (
                       <React.Fragment key={col.id}>
                         <Typography
@@ -725,37 +723,11 @@ export default function ExperimentDetailDrawerContent({
                         ) ? (
                           <Box>{renderDatapoint(col, row)}</Box>
                         ) : (
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography
-                              typography="s2"
-                              color={text ? "text.primary" : "text.disabled"}
-                              title={isLong && !inputOpen ? text : undefined}
-                              sx={{
-                                display: "-webkit-box",
-                                WebkitLineClamp: inputOpen ? "unset" : 3,
-                                WebkitBoxOrient: "vertical",
-                                overflow: "hidden",
-                                wordBreak: "break-word",
-                              }}
-                            >
-                              {text || "—"}
-                            </Typography>
-                            {isLong && (
-                              <ButtonBase
-                                onClick={() => toggleInput(col.id)}
-                                aria-expanded={inputOpen}
-                                data-testid="experiment-row-input-more"
-                                sx={{
-                                  mt: 0.25,
-                                  typography: "s3",
-                                  color: "primary.main",
-                                  borderRadius: 0.5,
-                                }}
-                              >
-                                {inputOpen ? "Show less" : "Show all"}
-                              </ButtonBase>
-                            )}
-                          </Box>
+                          <ClampedInputText
+                            text={text}
+                            open={openInputs.includes(col.id)}
+                            onToggle={() => toggleInput(col.id)}
+                          />
                         )}
                       </React.Fragment>
                     );
