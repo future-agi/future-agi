@@ -203,6 +203,26 @@ class WithOmegaTests(unittest.TestCase):
             self.assertIn(name, self.output)
         self.assertEqual(self.env_file.read_bytes(), before)
 
+    def test_addresses_the_gateway_would_refuse_are_named(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        lan = "http://192.0.2.10:3000"
+        for lines, said in (
+            ("OMEGA_ALLOWED_ORIGINS=futureagi.example.com", "has to be an address"),
+            (f"OMEGA_ALLOWED_ORIGINS={lan}", "add 192.0.2.10 to OMEGA_GATEWAY_LOCAL"),
+            ("OMEGA_REMOTE_BASE_URL=http://192.0.2.10:8787", "add 192.0.2.10 to"),
+            ("OMEGA_ALLOWED_ORIGINS=http://localhost:3100,https://ai.example.com", ""),
+            ("OMEGA_REMOTE_BASE_URL=https://omega.example.com:8443", ""),
+            (
+                f"OMEGA_ALLOWED_ORIGINS={lan}\nOMEGA_GATEWAY_LOCAL_HOSTS=a, 192.0.2.10",
+                "",
+            ),
+        ):
+            with self.subTest(lines=lines):
+                self.env_file.write_text(f"{lines}\n")
+                result = self.install("--no-up", images=images)
+                self.assertEqual(result.returncode != 0, bool(said), self.output)
+                self.assertIn(said, self.output)
+
     def test_half_a_key_pair_is_refused(self) -> None:
         key = self.checkout / "own.json"
         key.write_text("{}")

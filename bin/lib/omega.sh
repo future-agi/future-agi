@@ -99,6 +99,22 @@ omega_check_file() { # VAR
   fi
 }
 
+# Addresses the gateway does not start with: one without http(s)://, or plain
+# http to another machine nobody listed.
+omega_check_address() { # VAR
+  local address host listed
+  listed=",localhost,127.0.0.1,host.docker.internal,omega-ee,$(compose_env_value OMEGA_GATEWAY_LOCAL_HOSTS ""),"
+  for address in $(compose_env_value "$1" "" | tr ',' ' '); do
+    host=${address#*://}
+    host=${host%%[/:]*}
+    if [[ "$address" != http://?* && "$address" != https://?* ]]; then
+      omega_lacks "$1 has to be an address such as https://futureagi.example.com, and is $address"
+    elif [[ "$address" == http://* && "${listed// /}" != *",$host,"* ]]; then
+      omega_lacks "$1=$address is plain http to another machine. Use https, or add $host to OMEGA_GATEWAY_LOCAL_HOSTS in .env"
+    fi
+  done
+}
+
 # The private key and the public keys belong together: the installer makes
 # both or neither.
 omega_keys_have_to_be_made() {
@@ -145,6 +161,8 @@ omega_check() {
   elif [[ -z "$public" && -n "$private" ]]; then
     omega_lacks "OMEGA_ASSERTION_JWKS_FILE is empty. Set it to the public keys (JWKS) of the key in OMEGA_ISSUER_PRIVATE_KEY_PATH, or empty both and the installer makes a pair"
   fi
+  omega_check_address OMEGA_ALLOWED_ORIGINS
+  omega_check_address OMEGA_REMOTE_BASE_URL
   issuer=$(compose_env_value OMEGA_ASSERTION_ISSUER "https://localhost/omega")
   if [[ "$issuer" != https://?* ]]; then
     omega_lacks "OMEGA_ASSERTION_ISSUER has to start with https://, and is $issuer"

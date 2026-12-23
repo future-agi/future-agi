@@ -1130,7 +1130,9 @@ server to a new install or to one that runs already, Standalone or Distributed.
    ```
 3. **Address.** If people open Future AGI on anything but
    `http://localhost:3000`, set `OMEGA_ALLOWED_ORIGINS` to that address, for
-   example `https://futureagi.example.com`.
+   example `https://futureagi.example.com`. For a plain `http` address of this
+   machine, such as `http://192.0.2.10:3000`, also set
+   `OMEGA_GATEWAY_LOCAL_HOSTS=192.0.2.10`.
 4. **Install:** `./bin/install --with-omega` (add `--distributed` for a new
    Distributed install).
 
