@@ -533,5 +533,15 @@ describe("Agents list page", () => {
       expect(within(cards[0]).getByText("Runs (24 h)")).toBeInTheDocument();
       expect(within(cards[0]).getByText("1,240")).toBeInTheDocument();
     });
+
+    it("has no spend line on the card of an agent that cannot report one", async () => {
+      renderAgents(<AgentsListPage />, {
+        hosted: fakeHosted({ list: vi.fn(async () => [invoiceReader]) }),
+        local: fakeLocal({ list: vi.fn(async () => []) }),
+      });
+      const card = await screen.findByTestId("agent-card");
+      expect(card).toHaveTextContent("Runs (24 h)");
+      expect(card).not.toHaveTextContent(/spend/i);
+    });
   });
 });

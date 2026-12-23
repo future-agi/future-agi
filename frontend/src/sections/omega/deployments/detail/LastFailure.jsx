@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -6,7 +6,7 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
-import { lastFailureOf, servingRevision } from "../lib/deploymentStatus";
+import { deriveDeploymentStatus, lastFailureOf } from "../lib/deploymentStatus";
 import { relativeTime } from "../lib/format";
 import { useLogStream } from "../lib/useLogStream";
 
@@ -29,21 +29,50 @@ BuildLog.propTypes = {
 };
 
 /**
- * Why the last deploy (or rollback, or restart) failed, in the server's own
- * words, what serves meanwhile, and that revision's build log on request.
- * Nothing while the last operation is fine.
+ * What serves now, and whether calls are answered. The live revision alone
+ * does not say: the server keeps it while the deployment is stopped or paused.
  */
-export default function LastFailure({ deployment }) {
+function servingNow({ hold, isLive, servingRevision, replicas, health }) {
+  if (hold)
+    return {
+      text: `Nothing is serving: this deployment is ${hold}.`,
+      serves: false,
+    };
+  if (!isLive) return { text: "Nothing is serving.", serves: false };
+  const live = `Revision ${servingRevision} is still the live one`;
+  if (replicas.asleep) return { text: `${live}. It is asleep.`, serves: true };
+  if (
+    health.state === "unreachable" ||
+    (replicas.known && replicas.ready === 0 && replicas.total > 0)
+  )
+    return { text: `${live}, but it does not answer.`, serves: false };
+  if (health.state === "unhealthy")
+    return { text: `${live}, but it is not healthy.`, serves: false };
+  return health.state === "healthy"
+    ? { text: `Revision ${servingRevision} keeps serving.`, serves: true }
+    : { text: `${live}.`, serves: true };
+}
+
+/**
+ * Why the last deploy (or rollback, or restart) failed or was cancelled, in
+ * the server's own words, what serves meanwhile, and that revision's build log
+ * on request. Nothing while the last operation is fine.
+ */
+export default function LastFailure({ deployment, healthProbe = null }) {
   const [logOpen, setLogOpen] = useState(false);
+  const logId = useId();
   const failure = lastFailureOf(deployment);
   if (!failure) return null;
-  const { word, revision, reason, at } = failure;
-  const live = servingRevision(deployment);
+  const { outcome, word, revision, reason, at } = failure;
+  const cancelled = outcome === "cancelled";
+  const status = deriveDeploymentStatus(deployment, healthProbe);
+  const { text, serves } = servingNow(status);
+  const severity = serves ? "warning" : "error";
   const canReadLog = Number.isSafeInteger(revision) && revision >= 1;
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       <Alert
-        severity={live === null ? "error" : "warning"}
+        severity={cancelled ? "info" : severity}
         data-testid="deployment-last-failure"
         action={
           canReadLog ? (
@@ -52,6 +81,7 @@ export default function LastFailure({ deployment }) {
               color="inherit"
               onClick={() => setLogOpen((open) => !open)}
               aria-expanded={logOpen}
+              aria-controls={logId}
               data-testid="failure-log-toggle"
               sx={{ whiteSpace: "nowrap" }}
             >
@@ -61,23 +91,29 @@ export default function LastFailure({ deployment }) {
         }
       >
         <Typography typography="s1" fontWeight="fontWeightMedium">
-          {`The last ${word}${canReadLog ? ` (revision ${revision})` : ""} failed${at ? ` ${relativeTime(at)}` : ""}.`}{" "}
-          {live === null
-            ? "Nothing is serving."
-            : `Revision ${live} keeps serving.`}
+          {`The last ${word}${canReadLog ? ` (revision ${revision})` : ""} ${cancelled ? "was cancelled" : "failed"}${at ? ` ${relativeTime(at)}` : ""}.`}{" "}
+          {text}
         </Typography>
         <Typography
           typography="s2"
           sx={{ mt: 0.5, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
         >
+          {/* The reason was written when it failed. Once the deployment is
+              held, a "revision 1 is still live" in it is no longer so. */}
+          {status.hold && reason ? "Reason at that time: " : ""}
           {reason || "The server gave no reason."}
         </Typography>
       </Alert>
-      {logOpen && canReadLog && (
-        <BuildLog id={deployment.id} revision={revision} />
-      )}
+      <Box id={logId} hidden={!logOpen}>
+        {logOpen && canReadLog && (
+          <BuildLog id={deployment.id} revision={revision} />
+        )}
+      </Box>
     </Box>
   );
 }
 
-LastFailure.propTypes = { deployment: PropTypes.object.isRequired };
+LastFailure.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  healthProbe: PropTypes.object,
+};

@@ -15,6 +15,9 @@ import { TRACING, tracingStateOf } from "../lib/observeState";
 // Answers recorded from a real server: ids, hosts and digests replaced, and
 // the blocks no page reads (build facts, vulnerability policy) left out.
 import answers from "./fixtures/engineAnswers.json";
+// The same for a stop, a start that failed, and cancelled deploys: answers of
+// the server's own routes, with a stand-in for the containers.
+import states from "./fixtures/engineStates.json";
 import { fakeApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
@@ -27,12 +30,19 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 }));
 
 const { live, updateFailed, firstDeployFailed, asleep } = answers;
+const { cancelledFirst, cancelledUpdate, startAgainFailed, asleepBuilding } =
+  states;
+// A stop adds this record and changes nothing else in the answer.
+const stoppedAfterFailure = { ...updateFailed, stopped: states.stopped };
+/** The list sends no operation, revisions or history. */
+const listRow = ({ operation, revisions, history, ...detail }) => detail;
+const healthOf = ({ health, liveRevision }) => ({ health, liveRevision });
 
 async function openPage(detail, { tab, health = answers.health, ...api } = {}) {
   const view = renderDeployments(<DeploymentDetailPage />, {
     api: fakeApi({
       get: vi.fn(async () => detail),
-      health: vi.fn(async () => health),
+      health: typeof health === "function" ? health : vi.fn(async () => health),
       ...api,
     }),
     route: `/dashboard/deployments/${detail.id}${tab ? `/${tab}` : ""}`,
@@ -91,8 +101,7 @@ describe("Deployment page read from a real server's answers", () => {
   });
 
   it("never says Live or Serving when no revision is live", async () => {
-    const metrics = vi.fn();
-    await openPage(firstDeployFailed, { tab: "revisions", metrics });
+    await openPage(firstDeployFailed, { tab: "revisions" });
     expect(header()).toHaveTextContent("Failed");
     expect(screen.getByTestId("live-revision")).toHaveTextContent(
       "No live revision",
@@ -104,7 +113,16 @@ describe("Deployment page read from a real server's answers", () => {
     expect(screen.getByTestId("panel-revisions")).not.toHaveTextContent(
       /Live|Serving|100%/,
     );
+  });
+
+  it("asks for call figures only while a revision is live", async () => {
+    const metrics = vi.fn(async () => answers.metrics);
+    const { unmount } = await openPage(firstDeployFailed, { metrics });
+    expect(screen.getByTestId("panel-overview")).toBeInTheDocument();
     expect(metrics).not.toHaveBeenCalled();
+    unmount();
+    await openPage(live, { metrics });
+    await waitFor(() => expect(metrics).toHaveBeenCalledWith(live.id));
   });
 
   it("offers a rollback only to a revision that once served", async () => {
@@ -132,7 +150,16 @@ describe("Deployment page read from a real server's answers", () => {
     await waitFor(() => expect(grid).toHaveTextContent("Calls (last hour)31"));
     expect(grid).toHaveTextContent("313 ms / 612 ms");
     expect(grid).toHaveTextContent("11 (35.5%)");
-    expect(grid).toHaveTextContent("No restarts");
+    // The server counted no restart here, and leaves out a full one.
+    expect(grid).not.toHaveTextContent(/restart/i);
+  });
+
+  it("shows the restarts the server counted", async () => {
+    const restarts = { count: 2, lastAt: live.updatedAt, lastReason: "exit" };
+    await openPage(live, {
+      metrics: vi.fn(async () => ({ ...answers.metrics, restarts })),
+    });
+    expect(await screen.findByText("Restarted 2 times")).toBeInTheDocument();
   });
 
   it("says that calls are not counted instead of claiming there were none", async () => {
@@ -167,6 +194,163 @@ describe("Deployment page read from a real server's answers", () => {
     expect(
       screen.getByTestId("deployment-test-endpoint-panel"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("What the page says serves after a stop, a pause or a cancel", () => {
+  const notice = () => screen.getByTestId("deployment-last-failure");
+  const revisionWords = () =>
+    screen
+      .getAllByTestId("revision-status")
+      .map((chip) => chip.textContent.trim());
+  const outcomes = () =>
+    screen.getAllByTestId("history-outcome").map((item) => item.textContent);
+
+  it.each([
+    ["stopped", "Stopped", stoppedAfterFailure],
+    ["paused", "Paused", startAgainFailed],
+  ])(
+    "says that nothing serves while the deployment is %s",
+    async (word, label, detail) => {
+      expect(detail.liveRevision).toBe(1);
+      await openPage(detail, { health: healthOf(detail) });
+      expect(header()).toHaveTextContent(label);
+      expect(notice()).toHaveTextContent(
+        `Nothing is serving: this deployment is ${word}.`,
+      );
+      expect(notice()).not.toHaveTextContent(/keeps serving|still the live/);
+      expect(screen.getByTestId("live-revision")).toHaveTextContent(
+        "No live revision",
+      );
+    },
+  );
+
+  it.each([
+    ["Stopped", stoppedAfterFailure, ["Failed", "Stopped"]],
+    ["Paused", startAgainFailed, ["Paused"]],
+  ])("calls no revision live while it is %s", async (_, detail, words) => {
+    await openPage(detail, { tab: "revisions" });
+    expect(revisionWords()).toEqual(words);
+  });
+
+  it("does not say that a pause went live", async () => {
+    await openPage(startAgainFailed, { tab: "revisions" });
+    expect(startAgainFailed.history[1]).toMatchObject({
+      action: "suspend",
+      outcome: "live",
+    });
+    // Newest first: the start that failed, the pause, the deploy.
+    expect(outcomes()).toEqual(["failed", "done", "live"]);
+    const [start, pause] = screen.getAllByTestId("history-entry");
+    expect(start).toHaveTextContent("Start again: revision 1");
+    expect(pause).toHaveTextContent("Pause: revision 1");
+  });
+
+  it("calls a cancelled first deploy cancelled, never live or failed", async () => {
+    const { unmount } = await openPage(cancelledFirst, { tab: "revisions" });
+    expect(header()).toHaveTextContent("Cancelled");
+    expect(revisionWords()).toEqual(["Cancelled"]);
+    expect(outcomes()).toEqual(["cancelled"]);
+    expect(screen.getByTestId("panel-revisions")).not.toHaveTextContent(
+      /live|failed|unknown/i,
+    );
+    unmount();
+    await openPage(cancelledFirst);
+    expect(notice()).toHaveTextContent(
+      /The last deploy \(revision 1\) was cancelled .*Nothing is serving\./,
+    );
+  });
+
+  it("says that the older revision keeps serving after a cancelled update", async () => {
+    const { unmount } = await openPage(cancelledUpdate, {
+      health: healthOf(cancelledUpdate),
+    });
+    expect(header()).toHaveTextContent("Live, last deploy cancelled");
+    expect(notice()).toHaveTextContent(
+      /\(revision 2\) was cancelled .*Revision 1 keeps serving\./,
+    );
+    unmount();
+    await openPage(cancelledUpdate, { tab: "revisions" });
+    expect(revisionWords()).toEqual(["Cancelled", "Live"]);
+    expect(outcomes()).toEqual(["cancelled", "live"]);
+  });
+
+  it("prints an outcome it does not know as the server sends it", async () => {
+    const [first] = live.history;
+    await openPage(
+      { ...live, history: [{ ...first, outcome: "staged" }] },
+      { tab: "revisions" },
+    );
+    expect(outcomes()).toEqual(["staged"]);
+  });
+
+  it("does not repeat an old live word of a revision that no longer serves", async () => {
+    const [newer, older] = updateFailed.revisions;
+    await openPage(
+      {
+        ...updateFailed,
+        liveRevision: 2,
+        revisions: [newer, { ...older, status: "live" }],
+      },
+      { tab: "revisions" },
+    );
+    expect(revisionWords()).toEqual(["Live", "Superseded"]);
+  });
+
+  it("does not say that a revision keeps serving when it does not answer", async () => {
+    await openPage(updateFailed, {
+      health: { health: { status: "unreachable" }, liveRevision: 1 },
+    });
+    await waitFor(() =>
+      expect(header()).toHaveTextContent(
+        "Live · Unreachable, last deploy failed",
+      ),
+    );
+    expect(notice()).toHaveTextContent(
+      "Revision 1 is still the live one, but it does not answer.",
+    );
+  });
+
+  it("asks for the health again when a change ends", async () => {
+    const restarting = {
+      ...live,
+      status: "deploying",
+      operation: { ...live.operation, action: "restart", status: "deploying" },
+    };
+    const get = vi.fn(async () => restarting);
+    const health = vi.fn(async () => ({ health: { status: "unreachable" } }));
+    const { queryClient } = await openPage(restarting, { get, health });
+    await waitFor(() => expect(health).toHaveBeenCalledTimes(1));
+
+    get.mockImplementation(async () => live);
+    health.mockImplementation(async () => answers.health);
+    await queryClient.refetchQueries({
+      predicate: ({ queryKey }) => queryKey.at(-1) === live.id,
+    });
+    await waitFor(() => expect(header()).toHaveTextContent("Live · Healthy"));
+    expect(health).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that a new version builds while the deployment is asleep", async () => {
+    await openPage(asleepBuilding, { health: healthOf(asleepBuilding) });
+    expect(header()).toHaveTextContent("Asleep · Update building");
+    expect(listStatusOf(listRow(asleepBuilding)).label).toBe(
+      "Asleep · Update building",
+    );
+  });
+
+  it("says that tracing is off when it was turned off, also after it was linked", async () => {
+    const observe = { link: "linked", projectId: "p", projectName: "Traces" };
+    const { unmount } = await openPage({
+      ...live,
+      observe: { ...observe, enabled: false },
+    });
+    expect(screen.getByTestId("observe-card")).toHaveTextContent(
+      "Tracing is off for this deployment",
+    );
+    unmount();
+    await openPage({ ...live, observe: { ...observe, enabled: true } });
+    expect(screen.getByTestId("open-in-observe")).toBeInTheDocument();
   });
 });
 
@@ -254,6 +438,36 @@ describe("Deployments list read from a real server's answers", () => {
       firstDeployFailed.id,
     ]);
   });
+
+  it("does not count a cancelled deploy as failed, or a stopped one as live", async () => {
+    renderDeployments(<DeploymentsListPage />, {
+      api: fakeApi({
+        list: vi.fn(async () =>
+          [cancelledUpdate, cancelledFirst, stoppedAfterFailure].map(listRow),
+        ),
+      }),
+    });
+    await screen.findAllByTestId("deployment-row");
+    const chips = screen
+      .getAllByTestId("deployment-status")
+      .map((chip) => chip.textContent);
+    expect(chips).toEqual([
+      "Live, last deploy cancelled",
+      "Cancelled",
+      "Stopped",
+    ]);
+    // Only the stopped one failed; only the first one serves.
+    const strip = screen.getByTestId("deploy-instrument-strip");
+    expect(strip).toHaveTextContent("1 live · 0 rolling · 1 stopped");
+    expect(strip).toHaveTextContent("Last change failed1");
+    expect(rows()[2]).not.toHaveTextContent("Revision 1");
+
+    await filterBy("Cancelled");
+    expect(rows().map((item) => item.dataset.deploymentId)).toEqual([
+      cancelledUpdate.id,
+      cancelledFirst.id,
+    ]);
+  });
 });
 
 describe("Status words", () => {
@@ -268,7 +482,8 @@ describe("Status words", () => {
 
   it.each([
     [{ min: 0, max: 2 }, ["serving", "stopped"], "1/1 ready"],
-    [{ min: 0, max: 2 }, ["cold"], "Asleep"],
+    // Idle, but its container still runs and answers.
+    [{ min: 0, max: 2 }, ["cold"], "1/1 ready"],
     [{ min: 0, max: 2 }, ["draining", "stopped"], "Asleep"],
     [{ min: 0, max: 2 }, ["starting"], "0/1 ready"],
     [{ min: 1, max: 1 }, ["failed"], "0/1 ready"],
@@ -305,12 +520,17 @@ describe("Status words", () => {
   });
 
   it("names a failed deploy in a list row, which carries no operation", () => {
-    const row = ({ operation, ...detail }) => ({ ...detail });
-    expect(listStatusOf(row(updateFailed)).label).toBe(
+    expect(listStatusOf(listRow(updateFailed)).label).toBe(
       "Live, last deploy failed",
     );
-    const restarted = { ...row(live), status: "failed" };
+    const restarted = { ...listRow(live), status: "failed" };
     expect(listStatusOf(restarted).label).toBe("Live, last change failed");
+  });
+
+  it("says in the list that no replica is ready", () => {
+    const down = withReplicas({ min: 1, max: 1 }, "failed");
+    expect(listStatusOf(listRow(down)).label).toBe("Live · 0/1 ready");
+    expect(listStatusOf(listRow(live))).toBeNull();
   });
 
   it("says Paused for a paused deployment, whatever its last status", () => {

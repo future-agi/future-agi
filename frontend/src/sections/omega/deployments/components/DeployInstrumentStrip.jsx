@@ -36,7 +36,9 @@ export default function DeployInstrumentStrip({
   const liveCount = statuses.filter((status) => status.isLive).length;
   const buildingCount = list.filter((d) => isBusy(d.status)).length;
   const stoppedCount = statuses.filter((status) => status.isStopped).length;
-  const failedCount = list.filter((d) => lastFailureOf(d)).length;
+  const failedCount = list.filter(
+    (d) => lastFailureOf(d)?.outcome === "failed",
+  ).length;
 
   const readyReplicas = statuses.reduce(
     (sum, { isLive, replicas }) => sum + (isLive ? replicas.ready || 0 : 0),

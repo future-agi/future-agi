@@ -160,11 +160,15 @@ export function useDeployment(id) {
   });
 }
 
-export function useDeploymentHealth(id, enabled = true) {
+/**
+ * `phase` names the change the answer belongs to. A new one asks again at once:
+ * an answer from the middle of a restart says nothing about its end.
+ */
+export function useDeploymentHealth(id, enabled = true, phase = null) {
   const api = useDeploymentsApi();
   const scope = useScope();
   return useQuery({
-    queryKey: deploymentKeys.health(scope, id),
+    queryKey: [...deploymentKeys.health(scope, id), phase],
     queryFn: () => api.health(id),
     enabled: Boolean(id) && enabled,
     refetchInterval: healthPollInterval,
