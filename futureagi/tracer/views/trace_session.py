@@ -1512,7 +1512,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         the task queued by its delete was lost, the session stays there, and
         deleting it again is what a person does next. Only a deletion marker
         in the caller's projects counts; ``False`` means there is none. With
-        no live span left, the task has nothing to do.
+        no live span left, the task only has the eval results swept again.
         """
         from tracer.models.trace_session import TraceSessionOverlay
         from tracer.services.clickhouse.v2 import span_writer
@@ -1602,9 +1602,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             # The session list, count and export aggregate live spans, so the
             # session only leaves them once its spans are tombstoned, as the
             # public thread delete does. Queued on commit; the task widens the
-            # survivor id to its remap group. Only the PG overlay marker and
-            # these ClickHouse tombstones are written: PG Trace rows stamped
-            # with this session id (if any) are not soft-deleted here.
+            # survivor id to its remap group, and has the eval results of the
+            # session and of its traces removed after them. PG Trace rows
+            # stamped with this session id (if any) are not soft-deleted.
             from tracer.services.clickhouse.v2 import span_writer
 
             span_writer.retire_session_spans_on_commit(

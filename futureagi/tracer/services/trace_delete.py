@@ -250,22 +250,23 @@ def _sweep_results_alone(project_id, of: Q, *, cutoff: datetime) -> None:
 
 
 @primary_required
-def retire_results_of_sessions(project_id, session_ids) -> None:
+def retire_results_of_sessions(project_id, session_ids, *, cutoff: datetime) -> None:
     """Soft-delete the eval results of sessions the app deleted that have no
     Postgres row, and of their traces, once no span of theirs is live
     (``span_writer.tombstone_session_spans``), as the Postgres session delete
     does in its own transaction.
 
     The delete has fenced the project and ended the Ask runs that read them,
-    so nothing is fenced again and the work begun since goes on. The traces
-    are read back from their tombstones: a job that stopped after writing some
-    of them finds those traces again when it is retried. Every failure raises.
+    so nothing is fenced again and the work begun since goes on. ``cutoff`` is
+    when the spans were gone: what was stored of a session since is of one
+    sent again. The traces are read back from their tombstones, however many
+    were written before this runs. Every failure raises, and a repeat finds
+    what is left.
     """
     from tracer.services.analysis_retention import _uuids, equivalent_session_ids
 
     ids = _uuids(equivalent_session_ids(session_ids))
-    of_sessions = Q(trace_session_id__in=ids)
-    _sweep_results_alone(project_id, of_sessions, cutoff=timezone.now())
+    _sweep_results_alone(project_id, Q(trace_session_id__in=ids), cutoff=cutoff)
     page: list[str] = []
     while True:
         # Before the read: a trace sent again since can be scored again, and

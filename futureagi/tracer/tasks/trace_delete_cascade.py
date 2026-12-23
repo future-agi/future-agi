@@ -123,3 +123,22 @@ def retire_thread_results_task(project_id: str, session_id: str, cutoff: str):
     if project is None:
         return
     retire_results_of_thread(project, session_id, cutoff=datetime.fromisoformat(cutoff))
+
+
+@temporal_activity(
+    max_retries=_OUTLAST_CLICKHOUSE, retry_delay=60, time_limit=3600, queue="tasks_s"
+)
+def retire_session_results_task(project_id: str, session_ids: list[str], cutoff: str):
+    """Remove the eval results stored on sessions the app deleted that have no
+    Postgres row, and on their traces. Queued by
+    ``tombstone_session_spans_task`` once the tombstones of their spans are
+    written: ``cutoff`` (ISO 8601) is that moment, and what was stored of a
+    session since is of one sent again, and is kept. A failure raises so the
+    activity is retried, and a repeat finds what is left."""
+    from datetime import datetime
+
+    from tracer.services.trace_delete import retire_results_of_sessions
+
+    retire_results_of_sessions(
+        project_id, session_ids, cutoff=datetime.fromisoformat(cutoff)
+    )

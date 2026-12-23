@@ -387,6 +387,7 @@ WAITS_FOR_CLICKHOUSE = (
     trace_delete_cascade.retire_ch_only_session_copies_task,
     trace_delete_cascade.retire_merged_session_copies_task,
     trace_delete_cascade.retire_thread_results_task,
+    trace_delete_cascade.retire_session_results_task,
 )
 RETRIES = (trace_delete_cascade.retire_ch_only_dependents_task, *WAITS_FOR_CLICKHOUSE)
 
@@ -995,13 +996,20 @@ def _asked_of(project, unit) -> EvalTask:
 
 @pytest.fixture
 def delete_in_app(
-    observe_project, auth_client, monkeypatch, django_capture_on_commit_callbacks
+    observe_project,
+    auth_client,
+    monkeypatch,
+    queued,
+    django_capture_on_commit_callbacks,
 ):
-    """Delete a session no Postgres row knows in the app. Returns the job it
-    queued for its spans, a call that runs it once as the worker does."""
+    """Delete a session no Postgres row knows in the app, which queues the job
+    for its spans."""
     task = span_tombstones.tombstone_session_spans_task
-    queued = []
-    monkeypatch.setattr(task, "apply_async", lambda args, **_: queued.append(args))
+
+    def apply_async(args, **options):
+        queued.append(lambda: task._original_func(*args))
+
+    monkeypatch.setattr(task, "apply_async", apply_async)
 
     def run(session_id):
         row = SimpleNamespace(project_id=observe_project.id, id=session_id, name="s")
@@ -1009,10 +1017,22 @@ def delete_in_app(
         with django_capture_on_commit_callbacks(execute=True):
             response = auth_client.delete(f"/tracer/trace-session/{session_id}/")
         assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
-        (args,) = queued
-        return lambda: task._original_func(*args)
+        assert len(queued) == 1
 
     return run
+
+
+def _work(queued) -> None:
+    """Run every queued job once, and those they queue. A job that fails stays
+    queued, since the worker runs it again."""
+    failed = []
+    while queued:
+        job = queued.pop(0)
+        try:
+            job()
+        except (ConnectionError, RuntimeError):
+            failed.append(job)
+    queued.extend(failed)
 
 
 @pytest.mark.parametrize("stored_by", [_task, _asked_of], ids=["eval-task", "ask-run"])
@@ -1022,12 +1042,13 @@ def test_a_session_deleted_in_the_app_leaves_no_result_on_it_or_on_its_traces(
     user,
     custom_eval_config,
     delete_in_app,
+    queued,
     monkeypatch,
     stored_by,
 ):
-    """The job that takes its spans takes what was scored of them, however
-    many pages of traces there are, and nothing of another session or of a
-    project that uses the same ids. It ends no work begun since the delete."""
+    """Once its spans are gone, what was scored of them goes, however many
+    pages of traces there are, and nothing of another session or of a project
+    that uses the same ids. It ends no work begun since the delete."""
     monkeypatch.setattr(trace_delete, "_RESULTS_TRACES", 2)
     session_id, other_id = str(uuid.uuid4()), str(uuid.uuid4())
     trace_ids = [_trace(observe_project, session_id) for _ in range(5)]
@@ -1049,18 +1070,33 @@ def test_a_session_deleted_in_the_app_leaves_no_result_on_it_or_on_its_traces(
         scored(foreign, session_id=session_id),
     ]
 
-    job = delete_in_app(session_id)
+    delete_in_app(session_id)
     fenced = _generation(observe_project)
-    job()
+    _work(queued)
 
+    assert queued == []
     assert _gone(results) == {True}
     assert _gone(others) == {False}
     assert _generation(observe_project) == fenced
 
 
-@pytest.mark.parametrize("step", ["live_span_counts", "deleted_traces_of_sessions"])
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [
+        (collector_tombstones, "live_span_counts"),
+        (trace_delete_cascade.retire_session_results_task, "delay"),
+        (collector_tombstones, "deleted_traces_of_sessions"),
+    ],
+    ids=["spans-recounted", "results-queued", "results-swept"],
+)
 def test_a_session_job_that_stops_after_its_tombstones_is_finished_by_its_retry(
-    observe_project, custom_eval_config, delete_in_app, monkeypatch, step
+    observe_project,
+    custom_eval_config,
+    delete_in_app,
+    queued,
+    monkeypatch,
+    module,
+    step,
 ):
     """The traces are no longer part of the session once their spans are
     tombstones, so the retry finds them by those."""
@@ -1068,19 +1104,52 @@ def test_a_session_job_that_stops_after_its_tombstones_is_finished_by_its_retry(
     trace_id = _trace(observe_project, session_id)
     task = _task(observe_project, "traces")
     result = _scored(task, custom_eval_config, trace_id=trace_id)
-    job = delete_in_app(session_id)
+    delete_in_app(session_id)
 
-    with (
-        _down(monkeypatch, collector_tombstones, step),
-        pytest.raises((ConnectionError, RuntimeError)),
-    ):
-        job()
+    with _down(monkeypatch, module, step):
+        _work(queued)
     live_now = collector_tombstones.live_span_counts(observe_project.id, [trace_id])
     assert live_now == {}
     assert _gone([result]) == {False}
+    assert len(queued) == 1
 
-    job()
+    _work(queued)
+    assert queued == []
     assert _gone([result]) == {True}
+
+
+def test_results_left_for_a_retry_go_without_what_was_sent_since_the_delete(
+    observe_project, custom_eval_config, delete_in_app, queued, monkeypatch
+):
+    """The customer's agent goes on under the same session id while the
+    session's old results wait to be removed. The job for the spans takes
+    whatever the session holds, so it is not run again for them, and what was
+    scored since stays, of the new trace and of the session."""
+    session_id = str(uuid.uuid4())
+    of_traces, of_sessions = (
+        _task(observe_project, unit) for unit in ("traces", "sessions")
+    )
+
+    def scored():
+        trace_id = _trace(observe_project, session_id)
+        return trace_id, [
+            _scored(of_traces, custom_eval_config, trace_id=trace_id),
+            _scored(of_sessions, custom_eval_config, session_id=session_id),
+        ]
+
+    _, old = scored()
+    delete_in_app(session_id)
+    with _down(monkeypatch, collector_tombstones, "deleted_traces_of_sessions"):
+        _work(queued)
+    sent_since, since = scored()
+
+    _work(queued)
+
+    assert queued == []
+    assert _gone(old) == {True}
+    live_now = collector_tombstones.live_span_counts(observe_project.id, [sent_since])
+    assert live_now == {sent_since: 1}
+    assert _gone(since) == {False}
 
 
 @pytest.mark.parametrize("where", ["clickhouse", "postgres"])
