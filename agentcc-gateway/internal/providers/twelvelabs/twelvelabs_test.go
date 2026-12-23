@@ -167,13 +167,125 @@ func TestEmbedResponse_FirstFloatVector(t *testing.T) {
 }
 
 func TestParseError(t *testing.T) {
-	apiErr := parseError(http.StatusUnauthorized, []byte(`{"code":"api_key_invalid","message":"bad key"}`))
-	if apiErr.Status != http.StatusUnauthorized {
-		t.Errorf("status = %d", apiErr.Status)
+	cases := []struct {
+		name       string
+		status     int
+		body       string
+		wantCode   string
+		wantMsgSub string
+	}{
+		{
+			name:       "upstream 401 maps to upstream provider error",
+			status:     http.StatusUnauthorized,
+			body:       `{"code":"api_key_invalid","message":"bad key"}`,
+			wantCode:   "provider_401",
+			wantMsgSub: "twelvelabs: bad key",
+		},
+		{
+			name:       "upstream 400 maps to upstream provider error",
+			status:     http.StatusBadRequest,
+			body:       `{"code":"parameter_invalid","message":"bad param"}`,
+			wantCode:   "provider_400",
+			wantMsgSub: "twelvelabs: bad param",
+		},
+		{
+			name:       "upstream 403 maps to upstream provider error",
+			status:     http.StatusForbidden,
+			body:       `{"code":"forbidden","message":"access denied"}`,
+			wantCode:   "provider_403",
+			wantMsgSub: "twelvelabs: access denied",
+		},
+		{
+			name:       "upstream 429 maps to upstream provider error",
+			status:     http.StatusTooManyRequests,
+			body:       `{"code":"rate_limit_exceeded","message":"slow down"}`,
+			wantCode:   "provider_429",
+			wantMsgSub: "twelvelabs: slow down",
+		},
+		{
+			name:       "upstream 503 non-json maps to upstream provider error",
+			status:     http.StatusServiceUnavailable,
+			body:       "temporarily unavailable",
+			wantCode:   "provider_503",
+			wantMsgSub: "twelvelabs error (HTTP 503): temporarily unavailable",
+		},
 	}
-	apiErr = parseError(http.StatusBadRequest, []byte(`{"code":"parameter_invalid","message":"bad param"}`))
-	if apiErr.Status != http.StatusBadRequest || apiErr.Code != "parameter_invalid" {
-		t.Errorf("got %+v", apiErr)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			apiErr := parseError(tc.status, []byte(tc.body))
+			if apiErr.Status != http.StatusBadGateway {
+				t.Errorf("status = %d, want %d", apiErr.Status, http.StatusBadGateway)
+			}
+			if apiErr.Type != models.ErrTypeUpstream {
+				t.Errorf("type = %q, want %q", apiErr.Type, models.ErrTypeUpstream)
+			}
+			if apiErr.Code != tc.wantCode {
+				t.Errorf("code = %q, want %q", apiErr.Code, tc.wantCode)
+			}
+			if apiErr.UpstreamStatus != tc.status {
+				t.Errorf("upstream status = %d, want %d", apiErr.UpstreamStatus, tc.status)
+			}
+			if apiErr.ProviderStatus != tc.status {
+				t.Errorf("provider status = %d, want %d", apiErr.ProviderStatus, tc.status)
+			}
+			if apiErr.Message != tc.wantMsgSub {
+				t.Errorf("message = %q, want %q", apiErr.Message, tc.wantMsgSub)
+			}
+		})
+	}
+}
+
+func TestChatCompletion_Upstream4xxReturnsUpstreamProviderError(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		wantCode string
+	}{
+		{
+			name:     "401 provider key rejected",
+			status:   http.StatusUnauthorized,
+			body:     `{"code":"api_key_invalid","message":"invalid api key"}`,
+			wantCode: "provider_401",
+		},
+		{
+			name:     "400 upstream bad request",
+			status:   http.StatusBadRequest,
+			body:     `{"code":"parameter_invalid","message":"unsupported video format"}`,
+			wantCode: "provider_400",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			p := newTestProvider(t, srv.URL)
+			_, err := p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{
+				Model: "pegasus1.5",
+				Messages: []models.Message{userMessage(t, []map[string]any{
+					{"type": "text", "text": "Describe."},
+					{"type": "video_url", "video_url": map[string]string{"url": "https://e.com/v.mp4"}},
+				})},
+			})
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			apiErr, ok := err.(*models.APIError)
+			if !ok {
+				t.Fatalf("error type = %T, want *models.APIError", err)
+			}
+			if apiErr.Status != http.StatusBadGateway || apiErr.Type != models.ErrTypeUpstream || apiErr.Code != tc.wantCode {
+				t.Errorf("got status=%d type=%q code=%q, want 502 %q %q", apiErr.Status, apiErr.Type, apiErr.Code, models.ErrTypeUpstream, tc.wantCode)
+			}
+			if apiErr.UpstreamStatus != tc.status || apiErr.ProviderStatus != tc.status {
+				t.Errorf("got upstream=%d provider=%d, want %d", apiErr.UpstreamStatus, apiErr.ProviderStatus, tc.status)
+			}
+		})
 	}
 }
 
