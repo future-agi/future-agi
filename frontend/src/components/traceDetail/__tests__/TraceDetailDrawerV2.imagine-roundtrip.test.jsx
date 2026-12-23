@@ -121,7 +121,6 @@ describe("TraceDetailDrawerV2 Imagine round-trip state preservation", () => {
 
   afterEach(() => {
     axios.post.mockRestore?.();
-    vi.restoreAllMocks();
     localStorage.removeItem(STORAGE_KEY);
   });
 
@@ -171,27 +170,38 @@ describe("TraceDetailDrawerV2 Imagine round-trip state preservation", () => {
   });
 
   it("falls back to in-memory Trace state across Imagine -> Trace when localStorage throws", () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("storage disabled");
-    });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("storage disabled");
-    });
+    const getSpy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("storage disabled");
+      });
+    const setSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("storage disabled");
+      });
 
-    renderDrawer();
+    try {
+      renderDrawer();
 
-    const appliedFilters = [{ field: "name", operator: "contains", value: "llm" }];
-    act(() => {
-      display().onViewModeChange("timeline");
-      display().onSpanTypeFilterChange("tool");
-      filterPanel().onApply(appliedFilters);
-    });
+      const appliedFilters = [
+        { field: "name", operator: "contains", value: "llm" },
+      ];
+      act(() => {
+        display().onViewModeChange("timeline");
+        display().onSpanTypeFilterChange("tool");
+        filterPanel().onApply(appliedFilters);
+      });
 
-    act(() => toolbar().onCreateImagineTab());
-    act(() => toolbar().onTabChange("trace"));
+      act(() => toolbar().onCreateImagineTab());
+      act(() => toolbar().onTabChange("trace"));
 
-    expect(display().viewMode).toBe("timeline");
-    expect(display().spanTypeFilter).toBe("tool");
-    expect(filterPanel().currentFilters).toEqual(appliedFilters);
+      expect(display().viewMode).toBe("timeline");
+      expect(display().spanTypeFilter).toBe("tool");
+      expect(filterPanel().currentFilters).toEqual(appliedFilters);
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+    }
   });
 });
