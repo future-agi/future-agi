@@ -17,6 +17,7 @@ import {
   TextField,
   MenuItem,
 } from "@mui/material";
+import { LoadingButton } from "@mui/lab";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -129,7 +130,9 @@ const PHONE_TOUCH_SX = (theme) => ({
   [theme.breakpoints.down("sm")]: { minHeight: 44 },
 });
 
-const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
+// `activeConfig` is the config in use as the settings page reads it. After a
+// rollback it can be older than every version loaded here.
+const ConfigHistoryDrawer = ({ open, onClose, onActivated, activeConfig }) => {
   const queryClient = useQueryClient();
   const {
     data: history,
@@ -139,8 +142,12 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
     isError,
     error,
     refetch,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
   } = useOrgConfigHistory();
-  const readFailed = isError || Boolean(error);
+  const readFailed = (isError || Boolean(error)) && !isFetchNextPageError;
   const hasHistory = Array.isArray(history);
   const loading = isLoading || isPending || (!hasHistory && !readFailed);
   const activateMutation = useActivateOrgConfig();
@@ -156,7 +163,11 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
     return [...arr].sort((a, b) => (b.version || 0) - (a.version || 0));
   }, [history]);
 
-  const activeVersion = versions.find((cfg) => cfg.is_active) || null;
+  const activeVersion =
+    activeConfig || versions.find((cfg) => cfg.is_active) || null;
+  const isActive = (cfg) => cfg.id === activeVersion?.id;
+  const activeIsOlder =
+    versions.length > 0 && activeVersion?.version < versions.at(-1).version;
   // Daily caps can't be turned on in this release: over caps off, a version
   // with caps on is restored with caps off (the server saves it as a new
   // version), by the person's explicit choice here.
@@ -242,6 +253,16 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                 " Showing the last loaded versions; this history may be stale."}
             </Alert>
           )}
+          {activeIsOlder && (
+            <Typography
+              typography="s1"
+              color="text.secondary"
+              sx={{ px: 1.5, pb: 1 }}
+            >
+              v{activeVersion.version} is active. It is older than the versions
+              shown here.
+            </Typography>
+          )}
           {loading && !hasHistory ? (
             <Stack spacing={1} role="status" aria-label="Loading history">
               {[...Array(5)].map((_, i) => (
@@ -278,7 +299,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                       <Typography typography="s1" fontWeight={500}>
                         v{cfg.version}
                       </Typography>
-                      {cfg.is_active && (
+                      {isActive(cfg) && (
                         <StatusBadge status="active" size="sm" />
                       )}
                     </Stack>
@@ -308,7 +329,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                     >
                       View
                     </Button>
-                    {!cfg.is_active && (
+                    {!isActive(cfg) && (
                       <GatewayAdminOnly allowed={canEdit}>
                         <Button
                           size="small"
@@ -325,6 +346,44 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                 </ListItem>
               ))}
             </List>
+          )}
+          {versions.length > 0 && (
+            <Box sx={{ pt: 2, textAlign: "center" }}>
+              {isFetchNextPageError ? (
+                <Alert
+                  severity="warning"
+                  sx={{ textAlign: "left" }}
+                  action={
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={() => fetchNextPage()}
+                      disabled={isFetching}
+                    >
+                      Try again
+                    </Button>
+                  }
+                >
+                  Could not load older versions.
+                </Alert>
+              ) : hasNextPage ? (
+                <LoadingButton
+                  variant="outlined"
+                  size="small"
+                  onClick={() => fetchNextPage()}
+                  loading={isFetchingNextPage}
+                  // A page asked for during a refresh would cancel it.
+                  disabled={isFetching}
+                  sx={PHONE_TOUCH_SX}
+                >
+                  Load older versions
+                </LoadingButton>
+              ) : (
+                <Typography variant="caption" color="text.secondary">
+                  No older versions
+                </Typography>
+              )}
+            </Box>
           )}
         </Box>
       </Drawer>
