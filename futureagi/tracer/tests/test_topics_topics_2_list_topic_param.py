@@ -236,6 +236,100 @@ def test_the_session_list_filters_to_the_topic_and_says_so(observe_project, post
     assert meta["name"] == "Refunds" and meta["matched"] == 2
 
 
+# ─── The chart over the session list ─────────────────────────────────────────
+@pytest.fixture
+def session_chart(auth_client, observe_project):
+    """Posts the chart's request; returns the filters it was read with."""
+
+    def post(topics_on=True, **body):
+        graph = {
+            "metric_name": "session_count",
+            "data": [],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+        with (
+            mock.patch(
+                "tracer.views.trace_session.fetch_session_graph_ch", return_value=graph
+            ) as read,
+            mock.patch(
+                "tracer.services.topics.gate.topics_enabled", return_value=topics_on
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/trace-session/get_session_graph_data/",
+                {
+                    "project_id": str(observe_project.id),
+                    "interval": "day",
+                    "req_data_config": {"id": "session_count", "type": "SYSTEM_METRIC"},
+                    "filters": [],
+                    **body,
+                },
+                format="json",
+            )
+        assert response.status_code == 200, response.data
+        return read.call_args.kwargs["filters"]
+
+    return post
+
+
+@pytest.mark.django_db
+def test_the_session_chart_is_narrowed_to_the_topic_of_its_list(
+    observe_project, session_chart
+):
+    refunds = _sorted(observe_project, 70)
+    param = f"want:{refunds.id};outcome=unresolved"
+
+    window, narrowed = session_chart(topic=param)
+
+    # The topic itself, whatever its size: the reader puts its units there.
+    assert window["column_id"] == "created_at"
+    assert narrowed["filter_config"]["filter_value"] == param
+    units = observe_filter.with_topic_units(
+        str(observe_project.id), session_chart(topic=f"want:{refunds.id}")
+    )
+    assert units[-1]["column_id"] == "session_id"
+    assert units[-1]["filter_config"]["filter_value"] == [f"s{n}" for n in range(70)]
+
+
+@pytest.mark.django_db
+def test_a_session_chart_filter_never_names_a_topic(auth_client, observe_project):
+    """Only ``topic`` does, which asks whether the caller has Topics."""
+    refunds = _sorted(observe_project, 1)
+    response = auth_client.post(
+        "/tracer/trace-session/get_session_graph_data/",
+        {
+            "project_id": str(observe_project.id),
+            "interval": "day",
+            "req_data_config": {"id": "session_count", "type": "SYSTEM_METRIC"},
+            "filters": [
+                {
+                    "column_id": "insights_topic",
+                    "filter_config": {
+                        "filter_type": "text",
+                        "filter_op": "equals",
+                        "filter_value": f"want:{refunds.id}",
+                    },
+                }
+            ],
+        },
+        format="json",
+    )
+    assert response.status_code == 400, response.data
+
+
+@pytest.mark.django_db
+def test_the_session_chart_shows_every_session_where_its_list_does(
+    observe_project, session_chart
+):
+    refunds = _sorted(observe_project, 1)
+    assert len(session_chart()) == 1
+    assert len(session_chart(topic="")) == 1
+    assert len(session_chart(topic=f"want:{TOPIC}")) == 1
+    assert len(session_chart(topics_on=False, topic=f"want:{refunds.id}")) == 1
+
+
 @pytest.mark.django_db
 def test_an_unknown_read_post_field_is_still_refused(observe_project):
     from tracer.views.trace_session import TraceSessionView

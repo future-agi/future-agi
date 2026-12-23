@@ -514,6 +514,29 @@ describe("PrimaryGraph", () => {
     );
   });
 
+  it("asks for the topic its list is narrowed to, and again without it", async () => {
+    const chart = (topic) => (
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        graphEndpoint="/tracer/trace-session/get_session_graph_data/"
+        trafficLabel="sessions"
+        topic={topic}
+      />
+    );
+    const { unmount } = renderWithQueryClient(
+      chart("want:t1;outcome=unresolved"),
+    );
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls.at(-1)[1].topic).toBe(
+      "want:t1;outcome=unresolved",
+    );
+    unmount();
+    axios.post.mockClear();
+    renderWithQueryClient(chart());
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("topic");
+  });
+
   it("preserves the users namespace while using the session transport", async () => {
     renderWithQueryClient(
       <PrimaryGraph
