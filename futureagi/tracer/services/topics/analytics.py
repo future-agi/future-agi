@@ -72,8 +72,9 @@ OVERVIEW_CACHE_PREFIX = "topics-ov:v4"
 # The grouped reads a page's reads share (``shared_read``): the Topics list
 # and its change cards read the same lens over the same window, and a new
 # measure, compare or order reads only what it changes. The version moves with
-# the counts a kept row holds: one missing from an older copy would read as 0.
-SHARED_CACHE_PREFIX = "topics-shared:v3"
+# the counts a kept row holds (one missing from an older copy would read as 0)
+# and with what a copy is kept under.
+SHARED_CACHE_PREFIX = "topics-shared:v4"
 # A read that finds the same read already running waits for its copy this
 # long (polling every SHARED_POLL_S) before reading by itself.
 SHARED_WAIT_S = 30.0
@@ -89,8 +90,10 @@ STALE_MAX_S = freshness.MAX_AGE_S
 # A last build begun less than this long ago is the page as it is: no other is
 # built for a batch read since. A page asked for again every few seconds while
 # its project's sessions are read all the time would else be built all the
-# time, on connections its first reads need.
+# time, on connections its first reads need. Nor is one that failed, or came
+# back short of a part, tried again sooner (``note_tried``).
 REBUILD_EVERY_S = 60
+TRIED_PREFIX = "topics-tried:v1"
 # What a job that moved sessions leaves for the copies kept under no lens's
 # stamp (``note_moved``): longer than any copy made before the move is kept.
 MOVED_PREFIX = "topics-moved:v1"
@@ -454,11 +457,15 @@ def serve_last(
     (``_rebuild_later``): marked by ``behind``, so that the page can say so
     and be asked for again. A last build begun within REBUILD_EVERY_S is
     answered as it is, unmarked, and nothing is built: a page is rebuilt that
-    often at most, however fast its sessions are read. One build of a page
-    runs at a time: a read that finds a build under way and no last build
-    waits for that build (``_await_build``). Inside a transaction (a test, a
-    write), whose rows another connection could not see, or where no thread
-    can read, the page is built here at once, as it was before.
+    often at most, however fast its sessions are read, and while its rebuilds
+    fail or come back short of a part (``tried_lately``), when the last build
+    is answered marked. One build of a page runs at a time: a read that finds
+    a build under way and no last build waits for that build
+    (``_await_build``). Inside a transaction (a test, a write), whose rows
+    another connection could not see, or where no thread can read, the page is
+    built here at once, as it was before; the reads that find it being built
+    so get the last build, marked, and so does the one that built it when it
+    came back short.
 
     A read ahead (``freshness.fresh``) is not answered with a build before
     it: it leaves this read's own copy in the cache, building it here once a
@@ -475,11 +482,12 @@ def serve_last(
     fresh = freshness.wanted()
     kept = None if fresh else _last_build(last)
     if kept is not None:
-        recent = time.time() - float(kept.get("began") or 0) < REBUILD_EVERY_S
-        if recent or _rebuild_later(lock, lambda: build_and_keep(last, build)):
-            freshness.note_kept(kept, STALE_MAX_S)
-            value = cast(_T, kept["value"])
-            return value if recent or behind is None else behind(value)
+        if time.time() - float(kept.get("began") or 0) < REBUILD_EVERY_S:
+            return _shown(kept)
+        if tried_lately(last) or _rebuild_later(
+            lock, lambda: build_and_keep(last, build)
+        ):
+            return _shown(kept, behind)
     # Every read of the page waits on one build, whatever each one's own
     # copy is keyed by: the newest read moves while a page builds, and reads
     # that waited for a copy of their own each built the page again.
@@ -496,15 +504,28 @@ def serve_last(
             if found is not None:
                 return found
             continue
-        kept = _await_build(last, lock, deadline)
         if kept is not None:
-            freshness.note_kept(kept, STALE_MAX_S)
-            return cast(_T, kept["value"])
+            # Another read builds it here and now, as no thread can: the build
+            # before it meanwhile, as beside one in the background.
+            return _shown(kept, behind)
+        made = _await_build(last, lock, deadline)
+        if made is not None:
+            return _shown(made)
         # That build failed, or its process died (its lock is then free within
         # LOCK_LIFE_S): the reads that waited for it take turns, one building
         # while the others wait for it.
     with _held(lock, token, REBUILD_LOCK_S) if mine else nullcontext():
-        return build_and_keep(last, build)
+        value, whole = _build_now(last, build)
+    kept = None if whole or kept is None else _last_build(last)
+    return value if kept is None else _shown(kept, behind)
+
+
+def _shown(kept: dict, behind: Callable[[_T], _T] | None = None) -> _T:
+    """The page of a build kept before, marked by ``behind`` when there is to
+    be a newer one (``serve_last``)."""
+    freshness.note_kept(kept, STALE_MAX_S)
+    value = cast(_T, kept["value"])
+    return value if behind is None else behind(value)
 
 
 def refreshing(page: dict) -> dict:
@@ -559,15 +580,51 @@ def build_and_keep(last: str, build: Callable[[], tuple[_T, bool]]) -> _T:
     another read may find (``mark_degraded``) never takes the last build's
     place: it is only handed to the reads waiting for it. It says when it was
     begun too: the oldest of what it read may be a copy read long before."""
+    return _build_now(last, build)[0]
+
+
+def _build_now(last: str, build: Callable[[], tuple[_T, bool]]) -> tuple[_T, bool]:
+    """``build_and_keep``, and whether the build was kept: that one was not,
+    or failed, is noted (``note_tried``)."""
     began = time.time()
-    with freshness.building() as made_of:
-        value, keep = build()
+    try:
+        with freshness.building() as made_of:
+            value, keep = build()
+    except Exception:
+        note_tried(last)
+        raise
+    whole = keep and not made_of.degraded
     made = made_of.entry(value=value, began=began)
-    if keep and not made_of.degraded:
+    if whole:
         _cache_call("set", last, made, freshness.left(made_of.since))
     else:
         _cache_call("set", f"{last}:handed", made, HANDOVER_S)
-    return value
+        note_tried(last)
+    return value, whole
+
+
+def note_tried(page: str) -> None:
+    """A build of ``page`` (the key its builds are kept under) failed just
+    now, or came back short of a part. Its reads are answered with the build
+    before it meanwhile, and none of them begins another for REBUILD_EVERY_S
+    (``tried_lately``): asked for again every few seconds, the page was else
+    built without a pause for as long as a part of it could not be read."""
+    _cache_call("set", f"{TRIED_PREFIX}:{page}", time.time(), REBUILD_EVERY_S)
+
+
+def tried_lately(page: str) -> bool:
+    """Whether a build of ``page`` failed, or came back short, less than
+    REBUILD_EVERY_S ago (``note_tried``)."""
+    at = _cache_call("get", f"{TRIED_PREFIX}:{page}")
+    return isinstance(at, int | float) and time.time() - at < REBUILD_EVERY_S
+
+
+def short_of_last(last: str | None) -> bool:
+    """Whether the build under way is short of a part (``mark_degraded``)
+    while the page's last build, which never is, may still be shown. It is
+    then not kept as the page's own copy either: that is found before the last
+    build (``serve_last``), and every read would lose the part."""
+    return last is not None and freshness.short() and _last_build(last) is not None
 
 
 def _rebuild_later(lock: str, rebuild: Callable[[], object]) -> bool:
@@ -1352,7 +1409,7 @@ def topic_users(
 
     if stamp is None:
         return users()
-    request = _aggregate_request(window, None, ids)
+    request = _aggregate_request(window, None, ids or None)
     return shared_read("users", project, lens, request, users, stamp=stamp)
 
 
@@ -1574,11 +1631,13 @@ def _facts_of(qs, unit_ids, *, joined: bool = True):
 
 
 def _aggregate_request(window, unit_ids, topic_ids) -> dict:
-    """What a grouped read's copy is kept under, besides its measure."""
+    """What a grouped read's copy is kept under, besides its measure. No
+    ``topic_ids`` (None) is every topic of the lens; an empty list is none of
+    them, and its copy, which holds nothing, is not the whole lens's."""
     return {
         "window": [_iso(window[0]), _iso(window[1])],
         "ids": ids_digest(unit_ids),
-        "topics": sorted(str(t) for t in topic_ids) if topic_ids else None,
+        "topics": None if topic_ids is None else sorted(str(t) for t in topic_ids),
     }
 
 
@@ -2052,6 +2111,9 @@ def topic_rows(
     else:
         query = _open_topics(project, lens)
     topics = list(query)
+    if topic_ids and not topics:
+        # None of those asked for is open (a hidden topic's page).
+        return []
     ids = [str(t.id) for t in topics]
     # A caller that keys its own copy on the lens's data stamp passes it, so
     # the grouped reads are shared with the other reads of the same lens.
@@ -2791,6 +2853,8 @@ def overview(
             stamp=data_stamp(last_sorted_at, version, topics),
         )
         built = freshness.entry(result=result, order=order)
+        if short_of_last(last):
+            return built, True
         try:
             cache.set(key, built, freshness.life(OVERVIEW_CACHE_S))
         except Exception:  # noqa: BLE001 - a cache outage only costs a read
@@ -2800,12 +2864,8 @@ def overview(
     # A new batch of reads (the newest read moved) serves the build before
     # it while the next is read; a topic, taxonomy or settings change does
     # not (its stamp is in the request), so it reads again at once.
-    cached = serve_last(
-        last_key("overview", project.id, {"lens": lens, **request}),
-        current,
-        build,
-        refreshing_result,
-    )
+    last = last_key("overview", project.id, {"lens": lens, **request})
+    cached = serve_last(last, current, build, refreshing_result)
     result = cast(dict, cached["result"])
     result["topics"] = sort_rows(
         result["topics"], sort, measures.higher_is_better(measure_id)

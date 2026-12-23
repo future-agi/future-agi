@@ -637,6 +637,67 @@ def test_the_first_read_is_the_same_after_a_prefetch(world):
     assert overview(world) == first
 
 
+def test_no_topic_asked_for_is_kept_apart_from_every_topic(world):
+    """The change cards, too, ask for the topics that qualify, which may be
+    none: that copy holds nothing, and is not the whole lens's."""
+    refunds = str(world["refunds"].id)
+
+    def read(**kwargs):
+        return analytics.topic_aggregates(
+            world["project"],
+            "want",
+            window=WINDOW,
+            unit_ids=None,
+            measure_id="resolution_rate",
+            _stamp="stamp",
+            **kwargs,
+        )
+
+    assert read(topic_ids=[]) == {}
+    every = read()
+    assert (every[refunds]["n"], every[refunds]["users"]) == (6, 3)
+    assert read(topic_ids=[]) == {}
+
+
+def test_only_topics_that_are_not_open_have_no_rows_and_no_reads(world, monkeypatch):
+    hidden = Topic.objects.get(project=world["project"], name="Hidden")
+    monkeypatch.setattr(analytics, "shared_read", None)
+    rows = analytics.topic_rows(
+        world["project"],
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_ids=[str(hidden.id)],
+        _context={"stamp": "stamp"},
+    )
+    assert rows == []
+
+
+def test_the_other_topics_users_are_the_whole_lenss_copy(world, monkeypatch):
+    """Its page's number strip counts them from the read its row made, which
+    takes the hidden and unsorted units too, so reads every topic."""
+    project = world["project"]
+    other = topic(project, "Other", first_seen_at=at(days=30))
+    fact(project, other, at(hours=6), user="u9")
+    counted = []
+    real = analytics._users_by_topic
+
+    def users(*args):
+        counted.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(analytics, "_users_by_topic", users)
+    every = analytics.shared_users(
+        project, "want", window=WINDOW, unit_ids=None, stamp="stamp"
+    )
+    strip = analytics.topic_users(
+        project, "want", str(other.id), window=WINDOW, stamp="stamp"
+    )
+    assert strip == every and counted == [1]
+
+
 def test_which_rates_are_read_off_the_shared_counts():
     assert analytics.derived_parts("resolution_rate") == ("o_resolved",)
     assert analytics.derived_parts("ended_badly") == ("o_escalated", "o_unresolved")

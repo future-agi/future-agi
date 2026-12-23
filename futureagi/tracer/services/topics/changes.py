@@ -652,11 +652,13 @@ def cards(
             stamp=stamp,
         )
         made = freshness.entry(result=result, why_rows=why_rows)
+        built.append(made)
+        if analytics.short_of_last(last):
+            return made, True
         try:
             cache.set(key, made, freshness.life(CARDS_CACHE_S))
         except Exception:  # noqa: BLE001 - a cache outage only costs a read
             logger.warning("topics_changes_cache_unwritable", exc_info=True)
-        built.append(made)
         return made, True
 
     # A new batch of reads serves the cards built before it while the next
