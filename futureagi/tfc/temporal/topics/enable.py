@@ -633,6 +633,7 @@ def run_enable_discover(input: dict) -> dict:
                 *environment_scope(config.environment),
             ],
             window=window,
+            agent_description=config.agent_description,
             redact_pii=bool(config.redact_pii),
             naming_language=config.naming_language or "",
             sample_size=SAMPLE_SIZE,
@@ -1131,7 +1132,7 @@ def run_fail(input: dict) -> dict:
         else:
             config.status = TopicConfigStatus.OFF
             config.enabled = False
-            config.backfill_progress = {}
+            config.backfill_progress = config.new_progress()
             fields = ["status", "enabled", "backfill_progress", "updated_at"]
             # Why, for the setup page (a new start clears it).
             if hasattr(config, "paused_reason"):
@@ -1184,6 +1185,7 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
             lenses=[lens],
             scope_filters=list(config.scope_filters or []) if config else [],
             window=_window(),
+            agent_description=config.agent_description if config else "",
             redact_pii=bool(config and config.redact_pii),
             naming_language=config.naming_language if config else "",
             sample_size=input.sample_size,

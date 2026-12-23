@@ -91,6 +91,8 @@ class TopicConfigV2Serializer(TopicConfigSerializer):
     environment = serializers.CharField(allow_blank=True)
     reading_model = serializers.ChoiceField(choices=READING_MODELS)
     reading_mode = serializers.ChoiceField(choices=READING_MODES)
+    # What the project says its agent does; empty when it was not said.
+    agent_description = serializers.CharField(allow_blank=True)
     backfill = TopicBackfillSerializer(allow_null=True)
     topics_per_lens = serializers.DictField(child=serializers.IntegerField())
     pipeline = TopicPipelineSerializer()
@@ -131,6 +133,11 @@ class TopicConfigUpdateV2Serializer(TopicConfigUpdateSerializer):
     environment = serializers.CharField(max_length=32, required=False, allow_blank=True)
     reading_model = serializers.ChoiceField(choices=READING_MODELS, required=False)
     reading_mode = serializers.ChoiceField(choices=READING_MODES, required=False)
+    # What the agent does, as long as a report's: given with each session the
+    # model reads. Empty: not said.
+    agent_description = serializers.CharField(
+        max_length=500, required=False, allow_blank=True
+    )
     # Monthly Topics credits for this project; null: no Topics-only cap.
     credit_cap = serializers.FloatField(required=False, allow_null=True, min_value=0)
 

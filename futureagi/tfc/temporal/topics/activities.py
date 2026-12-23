@@ -163,6 +163,7 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
             lenses=(config.lenses if config else None) or list(BUILTIN_LENSES),
             scope_filters=scope,
             window=window,
+            agent_description=config.agent_description if config else "",
             redact_pii=bool(config and config.redact_pii),
             naming_language=config.naming_language if config else "",
             sample_size=input.sample_size,

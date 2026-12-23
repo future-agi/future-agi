@@ -36,12 +36,13 @@ import {
 } from "../../api/alertsApi";
 import { useLiveRead } from "../liveApi";
 import CustomizeDrawer from "./CustomizeDrawer";
-import { CountBars, InfoTip } from "./customizeParts";
+import { AgentDescription, CountBars, InfoTip } from "./customizeParts";
 import {
   LANGUAGES,
   NO_WEBHOOK,
   READING_MODELS,
   alertChanges,
+  describedBody,
   environmentChoices,
   lensesBody,
   lensesChanged,
@@ -136,6 +137,7 @@ export default function TopicsSettingsDrawer({
   const savedRate = config.coverage_rate ?? 1;
   const [mode, setMode] = useState(config.reading_mode ?? "basic");
   const [model, setModel] = useState(config.reading_model || "fast");
+  const [about, setAbout] = useState(config.agent_description ?? "");
   const [all, setAll] = useState(savedRate >= 1);
   const [sample, setSample] = useState(
     String(savedRate < 1 ? Math.round(savedRate * 100) : 20),
@@ -257,6 +259,7 @@ export default function TopicsSettingsDrawer({
         project_id: projectId,
         reading_mode: mode,
         ...(!basic ? { reading_model: model } : {}),
+        ...describedBody(config, about, basic),
         coverage_rate: rate,
         readiness_s: Number(wait) * 60,
         redact_pii: redact,
@@ -454,6 +457,11 @@ export default function TopicsSettingsDrawer({
                   </MenuItem>
                 ))}
               </TextField>
+              <AgentDescription
+                value={about}
+                onChange={setAbout}
+                one={units.one}
+              />
               {billed && perWeek != null && (
                 <Box>
                   <Typography variant="s3" color="text.secondary">

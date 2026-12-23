@@ -8,6 +8,15 @@ export const READING_MODELS = [
   { id: "balanced", label: "Balanced", note: "Better with long conversations" },
   { id: "thorough", label: "Thorough", note: "Best names for subtle topics" },
 ];
+/** What the agent does, as a save sends it: only for a model that reads it,
+    and only when it was changed. */
+export const describedBody = (config, value, basic) => {
+  const said = value.trim();
+  return basic || said === (config.agent_description ?? "")
+    ? {}
+    : { agent_description: said };
+};
+
 // "" lets the names follow the language most conversations are in.
 export const LANGUAGES = [
   { id: "", label: "Same as most conversations" },

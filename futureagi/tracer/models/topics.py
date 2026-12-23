@@ -195,6 +195,11 @@ def _require_live_projects(project_ids: Iterable[Any], using: str) -> None:
         raise ProjectDeleted("Topics are not written to a deleted project.")
 
 
+# Where ``TopicConfig.backfill_progress`` keeps what the project says its
+# agent does.
+AGENT_DESCRIPTION = "agent_description"
+
+
 class TopicConfig(BaseModel):
     """A project's Topics settings: whether sessions are sorted into topics,
     through which lenses, over which sessions, and how far the sorting got.
@@ -235,6 +240,9 @@ class TopicConfig(BaseModel):
     naming_language = models.CharField(max_length=32, blank=True, default="")
     # The newest session end already read.
     last_swept_at = models.DateTimeField(null=True, blank=True)
+    # How far the first sort and each new lens's sort got, and what the project
+    # says its agent does (``agent_description``). A new sort starts from
+    # ``new_progress``, which keeps the latter.
     backfill_progress = models.JSONField(default=dict, blank=True)
     # What one reading covers (CONTRACT C2); set on the first enable.
     unit = models.CharField(
@@ -278,6 +286,29 @@ class TopicConfig(BaseModel):
 
     def __str__(self):
         return f"Topics config for {self.project_id} ({self.status})"
+
+    @property
+    def agent_description(self) -> str:
+        """What the project says its agent does, in its own words: given with
+        each session the model reads, so what the agent should have done is
+        known. Empty when it was not said."""
+        return str((self.backfill_progress or {}).get(AGENT_DESCRIPTION) or "")
+
+    @agent_description.setter
+    def agent_description(self, value) -> None:
+        # A new dict, never the one shared with another reader of the row.
+        progress = dict(self.backfill_progress or {})
+        progress.pop(AGENT_DESCRIPTION, None)
+        text = str(value or "").strip()
+        if text:
+            progress[AGENT_DESCRIPTION] = text
+        self.backfill_progress = progress
+
+    def new_progress(self, **progress) -> dict:
+        """The ``backfill_progress`` a sort starts or ends on: ``progress``
+        alone, with what the project says its agent does kept."""
+        said = self.agent_description
+        return {**progress, **({AGENT_DESCRIPTION: said} if said else {})}
 
 
 class TopicTaxonomyVersion(BaseModel):

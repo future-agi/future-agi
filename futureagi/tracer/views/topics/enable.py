@@ -277,11 +277,9 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
             total = round(month * float(config.coverage_rate or 0))
             config.enabled = True
             config.status = TopicConfigStatus.BACKFILLING
-            config.backfill_progress = {
-                "done": 0,
-                "total": total,
-                "started_at": now.isoformat(),
-            }
+            config.backfill_progress = config.new_progress(
+                done=0, total=total, started_at=now.isoformat()
+            )
             fields = ["enabled", "status", "backfill_progress", "updated_at"]
             if _has_field("paused_reason"):
                 config.paused_reason = ""
@@ -298,7 +296,7 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
             TopicConfig._base_manager.filter(pk=config.pk).update(
                 enabled=False,
                 status=TopicConfigStatus.OFF,
-                backfill_progress={},
+                backfill_progress=config.new_progress(),
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, NOT_TURNED_ON

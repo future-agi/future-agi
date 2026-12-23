@@ -204,6 +204,8 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
 
     found = FakeDiscover()
     monkeypatch.setattr(enable, "_discover", lambda: found)
+    config.agent_description = "Answers questions about parcels."
+    config.save(update_fields=["backfill_progress"])
 
     result = enable.run_enable_discover(
         {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
@@ -211,6 +213,7 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
 
     assert result == {"topics": 2, "sampled": 2}
     assert found.calls[0]["keep"] is True
+    assert found.calls[0]["agent_description"] == "Answers questions about parcels."
     assert found.calls[0]["unit"] == "sessions"
     version = TopicTaxonomyVersion.objects.get(project=observe_project, lens="want")
     assert version.version == 1

@@ -36,7 +36,14 @@ import {
 } from "../../api/configApi";
 import OutcomeBar, { OutcomeLegend } from "../../OutcomeBars";
 import { compactCount } from "../liveModel";
-import { CountBars, DailyBars, InfoTip, StepHeading } from "./customizeParts";
+import {
+  AgentDescription,
+  CountBars,
+  DailyBars,
+  InfoTip,
+  StepHeading,
+} from "./customizeParts";
+import { describedBody } from "./settingsModel";
 import {
   PREVIEW_PATIENCE_MS,
   previewJudged,
@@ -306,6 +313,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // turned off and on again was AI-assisted); a new one starts on Basic.
   const savedMode = config.reading_mode;
   const [mode, setMode] = useState(savedMode === "model" ? "model" : "basic");
+  const [about, setAbout] = useState(config.agent_description ?? "");
   const [consent, setConsent] = useState(false);
   // Consent is asked once, when AI-assisted is newly picked.
   const needsConsent = mode === "model" && savedMode !== "model";
@@ -415,6 +423,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
       const saved = await save.mutateAsync({
         project_id: projectId,
         reading_mode: readingMode,
+        ...describedBody(config, about, readingMode === "basic"),
       });
       if (saved?.reading_mode && saved.reading_mode !== readingMode)
         throw new Error("Reading mode was not confirmed. Refresh and retry.");
@@ -760,6 +769,13 @@ export default function SetupTopics({ projectId, config, canWrite }) {
               label="AI-assisted"
             />
           </RadioGroup>
+          {mode === "model" && (
+            <AgentDescription
+              value={about}
+              onChange={setAbout}
+              one={units.one}
+            />
+          )}
           {needsConsent && (
             <FormControlLabel
               control={

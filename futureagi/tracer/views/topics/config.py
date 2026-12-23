@@ -446,6 +446,7 @@ def _config_item(
         "naming_language": config.naming_language,
         "reading_model": getattr(config, "reading_model", "") or "fast",
         "reading_mode": getattr(config, "reading_mode", "") or "model",
+        "agent_description": config.agent_description,
         "coverage": _coverage(project),
         "backfill": _backfill(config),
         "taxonomy_versions": _taxonomy_versions(config.project_id),
@@ -603,6 +604,9 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     resumed = _resumed_sorts(config, stored)
                 if resumed:
                     fields.add("backfill_progress")
+            if "agent_description" in data:
+                config.agent_description = data["agent_description"]
+                fields.add("backfill_progress")
             for key in SETTINGS:
                 if key in data and (key in SETTINGS[:5] or _has_field(key)):
                     setattr(config, key, data[key])
