@@ -570,7 +570,8 @@ settled as before, and respect `max_cost_usd_per_call`.
 ### The managed tools switch and the saved tools settings reach the gateway
 
 - `PUT /agentcc/managed-tools/settings/` turns managed tools on or off on the
-  gateway. No release had this switch; builds from dev had it without effect.
+  gateway. No release had this switch. In builds from dev it had no effect, and
+  the gateway stopped getting config updates of an organization that had used it.
 - The gateway now gets the whole stored `tools` section, so
   `tools.capabilities` and `tools.policy` too. No API or page saves these two
   yet: the config API leaves `tools` out of what it stores.
@@ -586,9 +587,9 @@ settled as before, and respect `max_cost_usd_per_call`.
 Proof: `agentcc/tests/test_managed_tools_switch.py`,
 `agentcc/tests/test_managed_tools_switch_config_push.py`.
 
-**Who notices:** nobody who upgrades from a release. **What to do:** nothing. If
-you used the switch in a build from dev, read it once with
-`GET /agentcc/managed-tools/settings/` and check that it is what you want.
+**Who notices:** an organization that used the switch in a build from dev.
+**What to do:** read the switch once with `GET /agentcc/managed-tools/settings/`
+and check that it is what you want.
 
 ### Scoped allow for the connectors runtime
 
