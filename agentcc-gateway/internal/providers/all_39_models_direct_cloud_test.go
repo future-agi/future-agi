@@ -78,7 +78,7 @@ var canonical39Catalog = []canonical39Model{
 	{"llama-4-maverick", "groq", "groq", 0.20, 0.60, true},
 	{"llama-4-scout", "groq", "groq", 0.11, 0.34, true},
 	{"llama-3.3-70b", "groq", "groq", 0.59, 0.79, true},
-	{"mistral-large", "mistral", "mistral", 2.00, 6.00, true},
+	{"mistral-large", "mistral", "mistral", 0.70, 2.10, true},
 	{"codestral", "mistral", "mistral", 0.30, 0.90, true},
 	{"qwen3-235b", "together", "together", 0.20, 0.60, true},
 	{"qwen3-coder", "together", "together", 0.22, 0.95, true},

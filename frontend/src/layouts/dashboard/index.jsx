@@ -43,6 +43,7 @@ import { isPrototypeMode } from "src/utils/prototype";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
 import NoWorkspaceAccessBanner from "src/components/no-workspace-access/NoWorkspaceAccessBanner";
 import HostUpdateNotice from "src/components/host-update-status/HostUpdateNotice";
+import PaymentNotice from "src/components/payment-notice/PaymentNotice";
 import OmegaMobileBar from "src/sections/omega/shell/OmegaMobileBar";
 import { ShowComponent } from "../../components/show";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
@@ -211,6 +212,7 @@ export default function DashboardLayout({ children }) {
         sx={{ height: 0, flexShrink: 0, outline: "none" }}
       />
       <HostUpdateNotice />
+      <PaymentNotice />
       {children}
     </Main>
   );
