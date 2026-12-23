@@ -33,7 +33,10 @@ describe("run detail reads", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
         "/simulate/api/rl-ui/env-1/attempts/",
-        { params: { run: "tr_1", page: 1, page_size: 50, result: "failed" } },
+        {
+          params: { run: "tr_1", page: 1, page_size: 50, result: "failed" },
+          signal: expect.any(AbortSignal),
+        },
       ),
     );
   });

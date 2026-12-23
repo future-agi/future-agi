@@ -184,11 +184,12 @@ export const useTrainingRuns = (
   const lock = lockId ?? activeLock;
   return useQuery({
     queryKey: rlTrainingKeys.runs(envId, page, lock, pageSize),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       lock === null
         ? NO_RUNS
         : (
             await axios.get(endpoints.rlTraining.runs(envId), {
+              signal,
               params: {
                 page,
                 page_size: pageSize,
@@ -214,8 +215,9 @@ export const useTrainingRuns = (
 export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.run(envId, runRef),
-    queryFn: async () =>
-      (await axios.get(endpoints.rlTraining.run(envId, runRef))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(endpoints.rlTraining.run(envId, runRef), { signal }))
+        .data,
     select: runDetailFromApi,
     enabled: Boolean(envId && runRef) && enabled,
     meta: { errorHandled: true },
@@ -224,9 +226,10 @@ export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
 export const useWorkspaceRuns = ({ page = 1, pageSize, enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.workspaceRuns(page, pageSize),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(endpoints.rlTraining.workspaceRuns, {
+          signal,
           params: { page, page_size: pageSize },
         })
       ).data,
@@ -241,9 +244,10 @@ export const useWorkspaceRuns = ({ page = 1, pageSize, enabled = true } = {}) =>
 export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.compare(envId, refs),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(endpoints.rlTraining.compare(envId), {
+          signal,
           params: { runs: refs.join(",") },
         })
       ).data,

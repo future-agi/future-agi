@@ -7,12 +7,12 @@ import {
   envStatusFor,
   isStaleInProgress,
   STALE_IN_PROGRESS_MS,
-} from "../harnessJobToRow";
+} from "src/api/simulate-environments/harnessJobToRow";
 import {
   ENV_STATUS,
   BUILD_STATUS,
   NOT_PROVIDED,
-} from "../../myEnvironments.constants";
+} from "../environmentStatus";
 
 const item = ({
   stage,

@@ -33,7 +33,7 @@ import {
   runGroupCandidatesKey,
   useCreateRunGroup,
 } from "src/api/simulate-environments/runGroups";
-import { harnessEnvToRow } from "../../helpers/harnessJobToRow";
+import { harnessEnvToRow } from "src/api/simulate-environments/harnessJobToRow";
 import { STATUS_META as ENV_STATUS_META } from "../../myEnvironments.constants";
 import {
   RUN_GROUP_COPY,

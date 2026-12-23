@@ -21,7 +21,7 @@ import {
   formatInspectDate,
   shortImageDigest,
 } from "src/api/simulate-environments/containerImageWorlds";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
+import { BUILD_TONES } from "src/api/simulate-environments/_fixtures/buildTones";
 import { OUTLINED_BTN_SX, ROW_BOX_SX, T12, T13 } from "../drawerStyles";
 import { Field, MONO } from "../forms/formBits";
 import { QuietTag, StartCard } from "./startBits";

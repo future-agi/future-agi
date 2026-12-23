@@ -1,4 +1,4 @@
-import { ORIGIN_ID } from "../../buildEnvironment/provenance.constants";
+import { ORIGIN_ID } from "src/api/simulate-environments/originIds";
 import { ruleRowsFor } from "./overview.constants";
 
 // Copy for the source→sandbox map: the reviewability record of how each derived

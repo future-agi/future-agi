@@ -40,7 +40,7 @@ import {
   useStopReplacedScan,
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
+import { parseGitHubInput } from "src/utils/githubRepository";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";

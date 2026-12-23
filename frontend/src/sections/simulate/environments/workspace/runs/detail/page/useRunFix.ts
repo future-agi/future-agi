@@ -12,7 +12,7 @@ import type { AgentFixLaunchOptionsApi } from "src/generated/api-contracts/api.s
 import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
-} from "src/sections/test-detail/debugFailuresRule";
+} from "src/api/simulate-environments/debugFailuresRule";
 import { isCodeSource } from "../../../overview/agentLine";
 import { debugFailuresTooltip } from "../debugCostTooltip";
 import type { RunIdentity, RunPageEnv, RunStats } from "./runPage.types";

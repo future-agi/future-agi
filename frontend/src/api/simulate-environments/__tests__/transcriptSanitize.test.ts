@@ -4,7 +4,7 @@ import {
   sanitizeTranscriptContent,
   sanitizeTranscriptDetailed,
   stripLeakedSignatures,
-} from "../transcriptSanitize";
+} from "src/api/simulate-environments/transcriptSanitize";
 import {
   callTranscript,
   mapCallDetail,

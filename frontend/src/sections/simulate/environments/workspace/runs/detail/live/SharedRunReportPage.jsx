@@ -37,7 +37,8 @@ import {
   toValidDate,
 } from "src/utils/format-time";
 import { dataColor } from "../../runs.constants";
-import { stopChipOf, stopLiveLineOf, stopNoteOf } from "../../runStop";
+import { stopLiveLineOf, stopNoteOf } from "../../runStop";
+import { stopChipOf } from "src/api/simulate-environments/runLifecycle";
 import {
   RUN_SHARE_COPY,
   SHARED_RUN_STATUS_META,

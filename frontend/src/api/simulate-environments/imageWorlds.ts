@@ -8,7 +8,7 @@ export const imageWorldKey = (id: string | null) =>
 export function useImageWorldToResume(id: string | null) {
   return useQuery({
     queryKey: imageWorldKey(id),
-    queryFn: () => getImageWorld(id),
+    queryFn: ({ signal }) => getImageWorld(id, { signal }),
     enabled: Boolean(id),
     retry: false,
     staleTime: Infinity,

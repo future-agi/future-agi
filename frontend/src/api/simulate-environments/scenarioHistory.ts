@@ -187,6 +187,7 @@ export const scenarioRunsKey = (
 export async function fetchScenarioHistory(
   environmentId: string,
   params: ScenarioHistoryQueryParams = {},
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<ScenarioHistoryResponse> {
   const queryParams: Record<string, unknown> = {};
   if (params.limit !== undefined) queryParams.limit = params.limit;
@@ -199,6 +200,7 @@ export async function fetchScenarioHistory(
     {
       params: queryParams,
       paramsSerializer: serializeQueryParams,
+      signal,
     },
   );
   return response.data;
@@ -213,12 +215,16 @@ export function useInfiniteScenarioHistory(
   return useInfiniteQuery({
     queryKey: [...scenarioHistoryKey(environmentId, params), "infinite"],
     initialPageParam: null as ScenarioHistoryCursor | null,
-    queryFn: ({ pageParam }) =>
-      fetchScenarioHistory(environmentId as string, {
-        ...params,
-        before: pageParam?.before ?? null,
-        before_id: pageParam?.before_id ?? null,
-      }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchScenarioHistory(
+        environmentId as string,
+        {
+          ...params,
+          before: pageParam?.before ?? null,
+          before_id: pageParam?.before_id ?? null,
+        },
+        { signal },
+      ),
     getNextPageParam: (lastPage): ScenarioHistoryCursor | undefined =>
       lastPage.has_more && lastPage.next_before
         ? {
@@ -236,10 +242,11 @@ export async function fetchScenarioRuns(
   environmentId: string,
   scenarioKey: string,
   limit = SCENARIO_RUNS_DEFAULT_LIMIT,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<ScenarioRunsResponse> {
   const response = await axios.get<ScenarioRunsResponse>(
     scenarioRunsPath(environmentId, scenarioKey),
-    { params: { limit } },
+    { params: { limit }, signal },
   );
   return response.data;
 }
@@ -256,8 +263,10 @@ export function useScenarioRuns(
     (options.enabled ?? true);
   return useQuery({
     queryKey: scenarioRunsKey(environmentId, scenarioKey, limit),
-    queryFn: () =>
-      fetchScenarioRuns(environmentId as string, scenarioKey as string, limit),
+    queryFn: ({ signal }) =>
+      fetchScenarioRuns(environmentId as string, scenarioKey as string, limit, {
+        signal,
+      }),
     enabled,
     retry: false,
     meta: { errorHandled: true },

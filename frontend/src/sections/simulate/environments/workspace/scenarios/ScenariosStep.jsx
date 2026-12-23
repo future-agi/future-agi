@@ -2,10 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Box, Button, ClickAwayListener } from "@mui/material";
 import PropTypes from "prop-types";
 
-import {
-  resolveScenarioSelection,
-  runnableScenarioKey,
-} from "src/api/simulate-environments/scenarioSelection";
+import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
 import {
   useAmendScenarios,
   useHarnessScenarios,
@@ -27,6 +24,7 @@ import { ENV_SHAPE, ENV_STATE_SHAPE } from "./scenarios.shapes";
 import { isBeingValidated } from "./lifecycleView";
 import { groupScenariosByBatch } from "./scenarioBatchUtils";
 import useScenarioPage, { PAGE_SIZE } from "./useScenarioPage";
+import resolveScenarioSelection from "./resolveScenarioSelection";
 import usePlanSelectionSync from "./usePlanSelectionSync";
 import useSelection from "./useSelection";
 import AddScenariosButton from "./step/AddScenariosButton";

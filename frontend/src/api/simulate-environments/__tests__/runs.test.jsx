@@ -548,7 +548,7 @@ describe("useEnvironmentRuns", () => {
     expect(axios.get).toHaveBeenCalledTimes(1);
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runTests.detailExecutions("rt1"),
-      { params: { page: 1, limit: 10 } },
+      { params: { page: 1, limit: 10 }, signal: expect.any(AbortSignal) },
     );
 
     const [first, second, third] = result.current.runs;
@@ -695,6 +695,7 @@ describe("useEnvironmentRuns", () => {
     await waitFor(() => expect(result.current.runs.length).toBe(2));
     expect(axios.get).toHaveBeenCalledWith(expect.any(String), {
       params: { page: 2, limit: 10 },
+      signal: expect.any(AbortSignal),
     });
     expect(result.current.runs.map((run) => run.label)).toEqual([
       "Run 2",
@@ -813,7 +814,10 @@ describe("useEnvironmentRuns", () => {
     await waitFor(() => expect(result.current.runs).toHaveLength(1));
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runTests.detailExecutions("rt1"),
-      { params: { page: 1, limit: 2, ids: "ex-3" } },
+      {
+        params: { page: 1, limit: 2, ids: "ex-3" },
+        signal: expect.any(AbortSignal),
+      },
     );
     expect(result.current.count).toBe(3);
     expect(result.current.runs[0].label).toBe("Run 7");

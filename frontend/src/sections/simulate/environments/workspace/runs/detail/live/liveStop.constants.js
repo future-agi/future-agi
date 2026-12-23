@@ -4,18 +4,10 @@ import {
   isTerminalLiveRunStatus,
 } from "src/api/simulate-environments/liveRun.constants";
 import {
+  RUN_STOP_STATUS,
   stopChipOf,
-  stopLiveLineOf,
-  stopNoteOf,
-  stopTipOf,
-} from "../../runStop";
-
-export const RUN_STOP_STATUS = Object.freeze({
-  REQUESTED: "requested",
-  CONFIRMED: "confirmed",
-  UNCONFIRMED: "unconfirmed",
-  CLEANUP_FAILED: "cleanup_failed",
-});
+} from "src/api/simulate-environments/runLifecycle";
+import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../../runStop";
 
 export const RUN_STOP_KIND = Object.freeze({
   SANDBOX: "sandbox",

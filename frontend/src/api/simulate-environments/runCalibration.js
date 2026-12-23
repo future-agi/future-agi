@@ -41,16 +41,17 @@ export const VERDICT_OPTIONS = [
   { value: "na", label: "N/A" },
 ];
 
-export const getVerdictOverrides = async (executionId) =>
-  (await axios.get(overridesPath(executionId))).data?.overrides ?? [];
+export const getVerdictOverrides = async (executionId, { signal } = {}) =>
+  (await axios.get(overridesPath(executionId), { signal })).data?.overrides ??
+  [];
 
-export const getGraderAgreement = async (executionId) =>
-  (await axios.get(agreementPath(executionId))).data?.graders ?? [];
+export const getGraderAgreement = async (executionId, { signal } = {}) =>
+  (await axios.get(agreementPath(executionId), { signal })).data?.graders ?? [];
 
 export function useVerdictOverrides(executionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: verdictOverridesKey(executionId),
-    queryFn: () => getVerdictOverrides(executionId),
+    queryFn: ({ signal }) => getVerdictOverrides(executionId, { signal }),
     enabled: Boolean(executionId) && enabled,
     meta: { errorHandled: true },
   });
@@ -59,7 +60,7 @@ export function useVerdictOverrides(executionId, { enabled = true } = {}) {
 export function useGraderAgreement(executionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: graderAgreementKey(executionId),
-    queryFn: () => getGraderAgreement(executionId),
+    queryFn: ({ signal }) => getGraderAgreement(executionId, { signal }),
     enabled: Boolean(executionId) && enabled,
     meta: { errorHandled: true },
   });

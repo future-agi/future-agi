@@ -17,11 +17,8 @@ import {
   LIVE_VIEW_IDS,
 } from "src/api/simulate-environments/__mocks__/liveView";
 import { RUN_COST_STATE } from "src/api/simulate-environments/runCost";
-import {
-  RUN_STOP_CONFIRMED_BY,
-  RUN_STOP_KIND,
-  RUN_STOP_STATUS,
-} from "../liveStop.constants";
+import { RUN_STOP_CONFIRMED_BY, RUN_STOP_KIND } from "../liveStop.constants";
+import { RUN_STOP_STATUS } from "src/api/simulate-environments/runLifecycle";
 import RunResultsHeader from "../RunResultsHeader";
 
 vi.mock("src/utils/axios", async (importOriginal) => {

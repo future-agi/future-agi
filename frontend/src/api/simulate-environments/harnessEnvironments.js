@@ -49,15 +49,12 @@ const environmentEvaluationPath = (id, evalConfigId) =>
  *   agentType?: string | null,
  *   agentDefinitionId?: string | null,
  * }} [filters]
+ * @param {{ signal?: AbortSignal }} [options]
  */
-export const listHarnessEnvironments = async ({
-  page,
-  limit,
-  search,
-  status,
-  agentType,
-  agentDefinitionId,
-} = {}) => {
+export const listHarnessEnvironments = async (
+  { page, limit, search, status, agentType, agentDefinitionId } = {},
+  { signal } = {},
+) => {
   const params = {};
   if (page != null) params.page = page;
   if (limit != null) params.limit = limit;
@@ -65,7 +62,7 @@ export const listHarnessEnvironments = async ({
   if (status) params.status = status;
   if (agentType) params.agent_type = agentType;
   if (agentDefinitionId) params.agent_definition_id = agentDefinitionId;
-  return (await axios.get(environmentsPath(), { params })).data;
+  return (await axios.get(environmentsPath(), { params, signal })).data;
 };
 
 export const deleteHarnessEnvironment = async (id) =>
@@ -74,8 +71,8 @@ export const deleteHarnessEnvironment = async (id) =>
 // Detail: the full environment (overview / contract / world / scenarios /
 // evaluations / settings). Sections are null until the stage that produces them
 // finishes, so every consumer must be null-tolerant.
-export const getHarnessEnvironment = async (id) =>
-  (await axios.get(environmentPath(id))).data;
+export const getHarnessEnvironment = async (id, { signal } = {}) =>
+  (await axios.get(environmentPath(id), { signal })).data;
 
 // `picks` ({agent, environment, suite} → version id) carries only the pieces
 // the user changed; the rest run the environment's defaults. A `split` of the

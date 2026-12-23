@@ -176,6 +176,7 @@ describe("fetchRunResumePlan and useRunResumePlan", () => {
 
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/v3/test-executions/${LIVE_VIEW_IDS.testExecutionId}/resume-plan/`,
+      { signal: undefined },
     );
     expect(plan).toEqual(LIVE_VIEW_FIXTURES.resumePlan);
   });

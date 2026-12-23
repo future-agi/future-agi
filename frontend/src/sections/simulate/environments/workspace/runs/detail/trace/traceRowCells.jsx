@@ -36,13 +36,15 @@ import {
   UnscoredEval,
 } from "./traceCells";
 import {
-  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_TOOLTIP_COPY,
+  formatSubGoalEvidence,
+} from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_VERDICT,
   findMatchingSubGoal,
-  formatSubGoalEvidence,
   resolveSubGoalVerdict,
-} from "./subGoalTooltip.constants";
+} from "src/api/simulate-environments/subGoals";
 import TraceCheckLines from "./TraceCheckLines";
 import TrialChips from "./TrialChips";
 

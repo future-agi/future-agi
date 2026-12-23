@@ -13,7 +13,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { getApiErrorData, getApiErrorStatus } from "src/utils/apiError";
 
 import { fetchRunCalls, mapCallRow } from "./runCalls";
-import { isDesignEnvId } from "./designEnvironment";
+import { isDesignEnvId } from "./designDrafts";
 import { invalidateCodingAgentBrief } from "./codingAgentBriefKey";
 import { environmentVersionsKey } from "./versions";
 
@@ -95,10 +95,14 @@ export const fixPollInterval = (fix, { socketConnected = false } = {}) =>
       : FIX_POLL_DISCONNECTED_MS
     : false;
 
-// One server page, 1-based, as { results, count }; with states, only the fixes
-// in them, counted alone. Without envId, the epochs of every environment in the
-// workspace (or of `agentDefinitionId` alone); `search` matches an environment's
-// or an agent's name.
+/**
+ * One server page, 1-based, as { results, count }; with states, only the fixes
+ * in them, counted alone. Without envId, the epochs of every environment in the
+ * workspace (or of `agentDefinitionId` alone); `search` matches an environment's
+ * or an agent's name.
+ * @param {string | null | undefined} envId
+ * @param {{ page?: number, limit?: number, states?: readonly string[], search?: string, agentDefinitionId?: string, signal?: AbortSignal }} [options]
+ */
 export async function listFixRuns(
   envId,
   {
@@ -107,6 +111,7 @@ export async function listFixRuns(
     states = [],
     search = "",
     agentDefinitionId = "",
+    signal,
   } = {},
 ) {
   // A design's environment has no fixes; it isn't on the server yet.
@@ -116,12 +121,17 @@ export async function listFixRuns(
   if (agentDefinitionId) params.agent_definition_id = agentDefinitionId;
   if (states.length) params.state = states.join(",");
   if (search) params.search = search;
-  const res = await axios.get(endpoints.agentFixRuns.list(), { params });
+  const res = await axios.get(endpoints.agentFixRuns.list(), {
+    params,
+    signal,
+  });
   return res.data;
 }
 
-export async function getFixRun(fixId) {
-  const res = await axios.get(endpoints.agentFixRuns.detail(fixId));
+export async function getFixRun(fixId, { signal } = {}) {
+  const res = await axios.get(endpoints.agentFixRuns.detail(fixId), {
+    signal,
+  });
   return res.data;
 }
 
@@ -283,13 +293,14 @@ function useFixRunsList({
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: key,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       listFixRuns(envId, {
         page: page + 1,
         limit: pageSize,
         states,
         search,
         agentDefinitionId,
+        signal,
       }),
     enabled: allowed && enabled,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
@@ -398,7 +409,7 @@ export function useFixRun(fixId) {
 
   const { data, isLoading, error } = useQuery({
     queryKey: fixRunKey(fixId),
-    queryFn: () => getFixRun(fixId),
+    queryFn: ({ signal }) => getFixRun(fixId, { signal }),
     enabled: !!fixId,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
@@ -684,9 +695,13 @@ export async function collectAllCalls(fetchPage, pageSize = CALLS_PAGE_SIZE) {
 }
 
 // One check run's per-call results, mapped the way the run page maps them.
-export async function fetchCheckRunTasks(testExecutionId) {
+export async function fetchCheckRunTasks(testExecutionId, { signal } = {}) {
   const rows = await collectAllCalls((page, pageSize) =>
-    fetchRunCalls(testExecutionId, { page, page_size: pageSize }),
+    fetchRunCalls(
+      testExecutionId,
+      { page, page_size: pageSize },
+      { signal },
+    ),
   );
   return rows.map((row) => mapCallRow(row));
 }
@@ -733,7 +748,8 @@ export function useFixScenarioRows(fix, candidateId) {
   const results = useQueries({
     queries: runs.map((run) => ({
       queryKey: ["agent-fix-run-check-tasks", run.test_execution_id],
-      queryFn: () => fetchCheckRunTasks(run.test_execution_id),
+      queryFn: ({ signal }) =>
+        fetchCheckRunTasks(run.test_execution_id, { signal }),
       enabled: !!run.test_execution_id,
       staleTime: 1000 * 60 * 5,
     })),
@@ -757,8 +773,9 @@ export const fixLaunchOptionsKey = (sourceRunId) => [
   sourceRunId,
 ];
 
-export async function getLaunchOptions(sourceRunId) {
+export async function getLaunchOptions(sourceRunId, { signal } = {}) {
   const res = await axios.get(endpoints.agentFixRuns.launchOptions(), {
+    signal,
     params: { source_run_id: sourceRunId },
   });
   return res.data;
@@ -796,7 +813,7 @@ export const epochTargetsNote = ({ imported, added }) => {
 export function useFixLaunchOptions(sourceRunId, { enabled = true } = {}) {
   const { data, isLoading, error } = useQuery({
     queryKey: fixLaunchOptionsKey(sourceRunId),
-    queryFn: () => getLaunchOptions(sourceRunId),
+    queryFn: ({ signal }) => getLaunchOptions(sourceRunId, { signal }),
     enabled: enabled && !!sourceRunId,
   });
   return { options: data, isLoading, error };

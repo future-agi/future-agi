@@ -1,7 +1,7 @@
-import { snakeCaseToTitleCase } from "../../../utils/utils";
+export { getLabel } from "src/api/simulate-environments/runKpis";
 
 // Keys are snake_case — the canonical form used by KPI responses and
-// by `AGENT_METRICS` / `IGNORED_KEYS` in `test-detail/common.js`.
+// by `AGENT_METRICS` / `IGNORED_KEYS` in `api/simulate-environments/runKpis.ts`.
 // `extractKpis` copies keys one by one so downstream objects only carry
 // the canonical form.
 const timeSystemMetrics = [
@@ -11,20 +11,6 @@ const timeSystemMetrics = [
 ];
 
 const percentageSystemMetrics = ["calls_connected_percentage"];
-
-const LABEL_MAP = {
-  total_calls: "Total Calls",
-  connected_calls: "Connected",
-  failed_calls: "Failed",
-  avg_agent_latency: "Agent Latency",
-  avg_bot_wpm: "Agent WPM",
-  agent_talk_percentage: "Agent Talk Percentage",
-  customer_talk_percentage: "Customer Talk Percentage",
-  avg_stop_time_after_interruption: "Agent Stop Latency",
-  avg_toxicity: "Average Toxicity",
-  avg_score: "Avg CSAT Score",
-  calls_connected_percentage: "Calls Connected(%)",
-};
 
 const SUBTEXT_MAP = {
   talk_ratio: "agent/customer",
@@ -107,21 +93,6 @@ const TOOLTIP_MAP = {
 
 export const getTooltipMessage = (key) => {
   return TOOLTIP_MAP[key] || "";
-};
-
-// The KPI API keeps a colliding evaluation as "<name>__<binding id>", plus
-// trailing "_" when that key is also taken.
-const EVAL_ALIAS_RE =
-  /^(.+)__[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{7}([0-9a-f]{5})_*$/i;
-
-export const getLabel = (key) => {
-  const alias = typeof key === "string" ? key.match(EVAL_ALIAS_RE) : null;
-  // Name the evaluation, not the binding ID; the ID's last characters tell
-  // two evaluations with the same name apart.
-  const label = alias
-    ? `${snakeCaseToTitleCase(alias[1]).trim()} (...${alias[2].toLowerCase()})`
-    : LABEL_MAP[key] || snakeCaseToTitleCase(key);
-  return label.replace(/\bai\b/gi, "AI");
 };
 
 export const getSuffix = (key) => {

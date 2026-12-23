@@ -6,7 +6,7 @@ import {
   TOO_FEW_CALLS_REASON,
   debugFailuresBlockedReason,
   debugFailuresRefusalReason,
-} from "../debugFailuresRule";
+} from "src/api/simulate-environments/debugFailuresRule";
 
 describe("debugFailuresBlockedReason", () => {
   it.each([

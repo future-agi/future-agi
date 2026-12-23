@@ -12,11 +12,7 @@ import {
   parseTraceObserveListResponse,
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
-import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
-import type {
-  ObserveKind,
-  ObserveSelection as PanelSelection,
-} from "src/sections/simulate/environments/evidence/sourcePanel";
+import { isSideUnavailable } from "src/utils/contentUnavailable";
 import type {
   AgentFixIssueDefaultsApi,
   EvidenceEpochApi,
@@ -26,6 +22,7 @@ import type {
   EvidencePeekApi,
   EvidenceProgressApi,
   EvidenceReviewCaseApi,
+  EvidenceSelectionApi,
   EvidenceSelectionApiFilterItem,
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
@@ -42,7 +39,7 @@ import {
   refreshReviews,
 } from "./evidenceImports";
 
-export type { ObserveKind };
+export type ObserveKind = "session" | "call" | "trace";
 export { REVIEW_POLL_MS };
 
 // The drafting and review of an evidence import, read light: a progress count
@@ -386,7 +383,7 @@ export function useLinkedEnvironments(
 // selection the annotation queues already send (model_hub SelectionSerializer).
 // Calls are traces of a voice project, Simulator calls included unless the
 // grid's "exclude simulation calls" is on, so the import matches the grid.
-export interface ObserveSelection extends PanelSelection {
+export interface ObserveSelection extends EvidenceSelectionApi {
   mode: "filter";
   source_type: "trace_session" | "trace";
   project_id: string;

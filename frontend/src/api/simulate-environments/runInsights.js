@@ -2,12 +2,12 @@ import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints, readQuery } from "src/utils/axios";
 import {
+  buildConfig,
   creditsFrom,
-  fetchUnits,
-} from "src/sections/projects/Insights/insightsApi";
-import { isRunActive } from "src/sections/projects/Insights/insightsLenses";
-import { buildConfig } from "src/sections/projects/Insights/insightsScope";
-import { MAX_REPORT_CALLS } from "./runInsightsSource";
+  fetchReportUnits,
+  isRunActive,
+} from "src/api/project/insightReports";
+import { MAX_REPORT_CALLS } from "./runReportLimits";
 
 /*
   The run's Insights requests, all on the run's own routes
@@ -203,11 +203,10 @@ export async function collectRunReportUnits(executionId, runId, signal) {
   const units = [];
   for (let offset = 0; ; offset += UNITS_MAX_PAGE) {
     // eslint-disable-next-line no-await-in-loop
-    const page = await fetchUnits(
-      runId,
+    const page = await fetchReportUnits(
+      url,
       { offset, limit: UNITS_MAX_PAGE },
       signal,
-      url,
     );
     units.push(...(page.units || []));
     if (!page.units?.length || units.length >= (page.total || 0)) break;

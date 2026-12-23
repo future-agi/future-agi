@@ -94,7 +94,7 @@ export const useRlAccess = (
 ) =>
   useQuery({
     queryKey: rlTrainingKeys.access(envId),
-    queryFn: () => getRlAccess(envId),
+    queryFn: ({ signal }) => getRlAccess(envId, { signal }),
     select: accessFromApi,
     enabled: Boolean(envId) && enabled,
     refetchInterval,

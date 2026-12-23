@@ -10,10 +10,7 @@ import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { getRunByIdempotencyKey } from "src/api/simulate-environments/harnessEnvironments";
 import { environmentVersionsKey } from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
-import {
-  resolveScenarioSelection,
-  runnableScenarioKey,
-} from "src/api/simulate-environments/scenarioSelection";
+import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
 import type { HarnessRunSubmitResponseApi } from "src/generated/api-contracts/api.schemas";
 
 import {
@@ -27,6 +24,7 @@ import {
   isSameUnconfirmedSubmissionScope,
   subscribeUnconfirmedSubmissionStore,
 } from "../run/unconfirmedSubmissionStore";
+import resolveScenarioSelection from "../scenarios/resolveScenarioSelection";
 import {
   clearSubmissionInFlight,
   clearUnconfirmedSubmission,

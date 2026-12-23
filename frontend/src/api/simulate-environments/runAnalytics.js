@@ -38,9 +38,9 @@ export function mapReliability(reliability) {
 export function useRunAnalytics(executionId) {
   return useQuery({
     queryKey: ["simulation-run-analytics-v3", executionId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.runResultsV3.analytics(executionId))
+        .get(endpoints.runResultsV3.analytics(executionId), { signal })
         .then((response) =>
           response.data?.reliability
             ? {
@@ -59,9 +59,9 @@ export function useRunAnalytics(executionId) {
 export function useRunReliability(executionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["simulation-run-analytics-v3", executionId, "reliability"],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.runResultsV3.reliability(executionId))
+        .get(endpoints.runResultsV3.reliability(executionId), { signal })
         .then((response) => mapReliability(response.data)),
     enabled: !!executionId && enabled,
     staleTime: 1000 * 60 * 5,

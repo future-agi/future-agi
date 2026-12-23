@@ -5,6 +5,7 @@ import { designOf } from "src/api/simulate-environments/environment";
 import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import { designReviewKey } from "src/api/simulate-environments/designReview";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 
 import {
   DESIGN_STATE,
@@ -112,7 +113,7 @@ export default function useSourceReviewStage({
       (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen));
   const queryClient = useQueryClient();
   const refreshAfterSourceSettle = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+    queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
     queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
   }, [queryClient, envId]);
   const approvedSourceStateRef = useRef(approvedSourceReview?.state);

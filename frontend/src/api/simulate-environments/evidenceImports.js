@@ -11,7 +11,10 @@ import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsMax,
 } from "src/generated/api-contracts/api.zod";
 import { refreshDrafts, refreshFollowers } from "./versions";
-import { designNotSaved, isDesignEnvId } from "./designEnvironment";
+import {
+  designNotSaved,
+  isDesignEnvId,
+} from "src/api/simulate-environments/designDrafts";
 import {
   ENVIRONMENT_LIST_STALE_TIME_MS,
   ENVIRONMENT_UPDATE_RESOURCE,

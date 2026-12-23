@@ -12,10 +12,12 @@ import SubGoalTooltip from "./SubGoalTooltip";
 import {
   FOCUS_RING_SX,
   SUB_GOAL_TOOLTIP_COPY,
-  SUB_GOAL_VERDICT,
-  resolveSubGoalVerdict,
   subGoalTooltipAccessibleLabel,
 } from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_VERDICT,
+  resolveSubGoalVerdict,
+} from "src/api/simulate-environments/subGoals";
 import { isBad } from "./traceTable.constants";
 
 // MUI's wave shimmer: one 2s cycle, counted from when each bar mounts.

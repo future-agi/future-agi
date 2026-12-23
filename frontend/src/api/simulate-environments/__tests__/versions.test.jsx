@@ -267,6 +267,7 @@ describe("useEnvironmentVersions", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/versions/",
+      { signal: expect.any(AbortSignal) },
     );
     expect(result.current.data.environment.map((v) => v.label)).toEqual([
       "v2",
@@ -314,6 +315,7 @@ describe("useLockPreview", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/versions/lock-preview/",
+      { signal: expect.any(AbortSignal) },
     );
     expect(result.current.data).toEqual({
       environmentVersionId: "e2",
@@ -431,7 +433,7 @@ describe("useVersionDiff", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/versions/environment/e2/diff/",
-      { params: undefined },
+      { params: undefined, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -445,7 +447,7 @@ describe("useVersionDiff", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/versions/suite/s3/diff/",
-      { params: { against: "s1" } },
+      { params: { against: "s1" }, signal: expect.any(AbortSignal) },
     );
     expect(versionDiffKey("env-1", "suite", "s3", "s1")).toEqual([
       "harness-env-versions",
@@ -496,6 +498,7 @@ describe("useSuiteMembers", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/versions/suite/s3/members/",
+      { signal: expect.any(AbortSignal) },
     );
     expect(result.current.data).toEqual(members);
     expect(suiteMembersKey("env-1", "s3")).toEqual([
@@ -566,7 +569,10 @@ describe("useRunPlan", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
-      { params: { environment_version_id: "e1" } },
+      {
+        params: { environment_version_id: "e1" },
+        signal: expect.any(AbortSignal),
+      },
     );
     expect(result.current.data).toEqual(PLAN);
     expect(runPlanKey("env-1", { environment: "e1" })).toEqual([
@@ -593,7 +599,7 @@ describe("useRunPlan", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
-      { params: { scenario_keys: "k1,k2" } },
+      { params: { scenario_keys: "k1,k2" }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -606,7 +612,10 @@ describe("useRunPlan", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
-      { params: { scenario_keys: "k1", trials: 3 } },
+      {
+        params: { scenario_keys: "k1", trials: 3 },
+        signal: expect.any(AbortSignal),
+      },
     );
   });
 
@@ -619,7 +628,7 @@ describe("useRunPlan", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
-      { params: { split: "test" } },
+      { params: { split: "test" }, signal: expect.any(AbortSignal) },
     );
     expect(runPlanKey("env-1", {}, null, "test")).not.toEqual(
       runPlanKey("env-1", {}, null),
@@ -635,7 +644,7 @@ describe("useRunPlan", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
-      { params: { trials: 3 } },
+      { params: { trials: 3 }, signal: expect.any(AbortSignal) },
     );
     expect(runPlanKey("env-1", {}, null, null, null, 3)).not.toEqual(
       runPlanKey("env-1", {}, null, null, null, 1),
@@ -648,7 +657,7 @@ describe("useRunPlan", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
-      { params: {} },
+      { params: {}, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -1492,7 +1501,9 @@ describe("nudges", () => {
     axios.get.mockResolvedValue({ data: [NUDGE, SUITE] });
     const { result } = renderHook(() => useNudges("env-1"), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenCalledWith(PATH);
+    expect(axios.get).toHaveBeenCalledWith(PATH, {
+      signal: expect.any(AbortSignal),
+    });
     expect(result.current.data.list.map((one) => one.id)).toEqual(["n1", "n2"]);
     expect(result.current.data.byId.n2.target).toBe("suite");
     expect(result.current.data.pendingEnvironment.id).toBe("n1");

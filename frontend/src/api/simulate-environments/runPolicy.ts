@@ -7,9 +7,10 @@ const runPolicyPath = () => apiPath("/simulate/api/run-policy/");
 
 export const runPolicyKey = ["simulate-run-policy"] as const;
 
-export const getSimulationRunPolicy =
-  async (): Promise<SimulationRunPolicyApi> =>
-    (await axios.get<SimulationRunPolicyApi>(runPolicyPath())).data;
+export const getSimulationRunPolicy = async ({
+  signal,
+}: { signal?: AbortSignal } = {}): Promise<SimulationRunPolicyApi> =>
+  (await axios.get<SimulationRunPolicyApi>(runPolicyPath(), { signal })).data;
 
 export const updateSimulationRunPolicy = async (
   maxRunCredits: number | null,
@@ -23,7 +24,7 @@ export const updateSimulationRunPolicy = async (
 export function useSimulationRunPolicy({ enabled = true } = {}) {
   return useQuery<SimulationRunPolicyApi>({
     queryKey: runPolicyKey,
-    queryFn: getSimulationRunPolicy,
+    queryFn: ({ signal }) => getSimulationRunPolicy({ signal }),
     enabled,
     retry: false,
     meta: { errorHandled: true },

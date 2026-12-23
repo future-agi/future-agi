@@ -25,7 +25,7 @@ import ToolCheckWarningNote from "./ToolCheckWarningNote";
 import {
   DEBUG_FAILURES_REFUSALS,
   debugFailuresRefusalReason,
-} from "src/sections/test-detail/debugFailuresRule";
+} from "src/api/simulate-environments/debugFailuresRule";
 
 /**
  * Fix my agent — the Debug-failures drawer.

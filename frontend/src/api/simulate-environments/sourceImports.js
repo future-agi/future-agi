@@ -37,7 +37,8 @@ export const sourceCapabilitiesKey = (envId) => [
 export const useEnvironmentSources = (envId) =>
   useQuery({
     queryKey: sourceSummaryKey(envId),
-    queryFn: async () => (await axios.get(sourcesPath(envId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(sourcesPath(envId), { signal })).data,
     enabled: Boolean(envId),
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -46,7 +47,8 @@ export const useEnvironmentSources = (envId) =>
 export const useSourceCapabilities = (envId) =>
   useQuery({
     queryKey: sourceCapabilitiesKey(envId),
-    queryFn: async () => (await axios.get(capabilitiesPath(envId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(capabilitiesPath(envId), { signal })).data,
     enabled: Boolean(envId),
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -90,12 +92,13 @@ export function useEnvironmentSourceReview(reviewId) {
 
   return useQuery({
     queryKey: sourceReviewKey(reviewId),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(
           apiPath("/simulate/api/harness-source-reviews/{id}/", {
             id: reviewId,
           }),
+          { signal },
         )
       ).data,
     enabled: isEnabled,
@@ -131,7 +134,7 @@ export function useEnvironmentSourceGeneration(reviewId, initial) {
 
   return useQuery({
     queryKey,
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(
           apiPath(
@@ -140,6 +143,7 @@ export function useEnvironmentSourceGeneration(reviewId, initial) {
               id: reviewId,
             },
           ),
+          { signal },
         )
       ).data,
     enabled: isEnabled,

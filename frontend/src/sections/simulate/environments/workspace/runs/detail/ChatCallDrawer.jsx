@@ -50,11 +50,8 @@ import {
 import TrialChangesPanel, { TrialChangesSkeleton } from "./TrialChangesPanel";
 import { SideNote } from "./SimulatorNote";
 import { sideNoteOf } from "./sideNotes";
-import {
-  TRIAL_CHANGES_COPY,
-  TRIAL_UNDER_WAY,
-  hasSharedRecords,
-} from "./trialChanges.constants";
+import { TRIAL_CHANGES_COPY, hasSharedRecords } from "./trialChanges.constants";
+import { TRIAL_UNDER_WAY } from "src/api/simulate-environments/runLifecycle";
 import { Meta, Cell, Attr, OutcomeReason } from "./chatDrawerCells";
 import { TranscriptSkeleton } from "../compare/CompareColumnSkeleton";
 import { openingTab } from "./participants/stepLink";

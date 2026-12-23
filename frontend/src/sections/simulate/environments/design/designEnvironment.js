@@ -1,21 +1,17 @@
-import { designSummary } from "src/sections/simulate/environments/design/design";
-import { turnsOf } from "src/sections/simulate/environments/design/designTurns";
-import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
 import {
   BUILD_STATUS,
   ENV_STATUS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
+import { designSummary } from "./design";
 import { designBuildOf } from "./designBuild";
+import { turnsOf } from "./designTurns";
+import { useDesignDraftStore } from "./useDesignDraftStore";
 
 // Stub of the environment an approved design builds, until the design job
 // creates a real one: the workspace opens a draft's id as an
-// environment, read from the design draft store in this browser. The fetchers
-// in versions.js and draftReview.js answer from here for these ids, so nothing
-// is sent. See UI_ONLY_FEATURES.designBuild and connectAgent.
-
-/** Whether an environment id is a design draft's, not a real environment. */
-export const isDesignEnvId = (id) =>
-  typeof id === "string" && id.startsWith("design-");
+// environment, read from the design draft store in this browser. The hooks in
+// versions.js, scenariosHooks.js and draftReview.js serve designAnswersOf for
+// these ids, so nothing is sent. See UI_ONLY_FEATURES.designBuild and connectAgent.
 
 const draftOf = (envId) => useDesignDraftStore.getState().drafts[envId];
 
@@ -41,13 +37,15 @@ const scenarioRowsOf = (draft, scenarios) =>
 
 /**
  * The workspace's view of a design draft at `now`: { env, envState, build },
- * or null for an unknown draft. Each part appears as its build stage finishes;
+ * with `build` the one already read, if any, or null for an unknown draft. Each part appears as its build stage finishes;
  * envState is null until the scenarios are written, since the workspace takes
  * it once.
  */
-export function designEnvironmentOf(draft, now = Date.now()) {
+export function designEnvironmentOf(
+  draft,
+  { now = Date.now(), build = designBuildOf(draft, now) } = {},
+) {
   if (!draft) return null;
-  const build = designBuildOf(draft, now);
   const summary = designSummary({ ...draft, readUntil: 0 }, now);
   const done = (part) =>
     build?.stages.find((s) => s.id === PART_STAGE[part])?.status === "done";
@@ -296,18 +294,16 @@ export function designReviewOf(envId) {
   };
 }
 
-// Writes a design's environment can't take until it's on the server.
-export const designNotSaved = () =>
-  Object.assign(
-    new Error("UI only: this environment isn't on the server yet."),
-    {
-      statusCode: 409,
-      error: "design_not_on_server",
-    },
-  );
+/** What the environment's reads answer for a design, for the API hooks to serve. */
+export const designAnswersOf = (envId) => ({
+  versions: designVersionsOf(envId),
+  drafts: designDraftsOf(envId),
+  review: designReviewOf(envId),
+  scenarioRows: designScenarioRowsOf(envId),
+});
 
-/** Save (POST .../drafts/save/): the build becomes v1. Answers like the API. */
+/** Save (POST .../drafts/save/): the build becomes v1. Returns the reads' new answers. */
 export function saveDesignDrafts(envId, name = "") {
   useDesignDraftStore.getState().saveDesignRelease(envId, name);
-  return { versions: designVersionsOf(envId) };
+  return designAnswersOf(envId);
 }

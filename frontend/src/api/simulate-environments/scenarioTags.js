@@ -34,8 +34,8 @@ const unwrap = (data) => data?.result ?? data;
 export function useEnvironmentTags(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: environmentTagsKey(envId),
-    queryFn: async () =>
-      unwrap((await axios.get(tagsPath(envId))).data)?.tags ?? [],
+    queryFn: async ({ signal }) =>
+      unwrap((await axios.get(tagsPath(envId), { signal })).data)?.tags ?? [],
     enabled: Boolean(envId) && enabled,
     staleTime: 30_000,
     retry: false,

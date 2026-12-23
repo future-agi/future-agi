@@ -18,6 +18,10 @@ import {
   restoreScenario,
   getSourceChanges,
 } from "src/api/simulate-environments/scenarios";
+import {
+  isDesignEnvId,
+  readDesignAnswers,
+} from "src/api/simulate-environments/designDrafts";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
 import {
   environmentVersionsKey,
@@ -28,6 +32,11 @@ import {
   ENVIRONMENT_UPDATE_RESOURCE,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
+
+const designRowsOf = (queryClient, envId) =>
+  isDesignEnvId(envId)
+    ? { designRows: readDesignAnswers(queryClient, envId).scenarioRows }
+    : {};
 
 /**
  * The scenarios list read path, mirroring useMyEnvironments: 0-indexed page in
@@ -115,15 +124,19 @@ export function useHarnessScenarios({
       ordering,
       filters,
     }),
-    queryFn: () =>
-      listScenarios(jobId, {
-        page: page + 1,
-        limit: pageSize,
-        search,
-        group_by: groupBy,
-        ordering,
-        ...filters,
-      }),
+    queryFn: ({ signal }) =>
+      listScenarios(
+        jobId,
+        {
+          page: page + 1,
+          limit: pageSize,
+          search,
+          group_by: groupBy,
+          ordering,
+          ...filters,
+        },
+        { signal, ...designRowsOf(queryClient, jobId) },
+      ),
     select: toPage,
     placeholderData: keepPreviousData,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
@@ -152,6 +165,7 @@ export function useScenarioCoverage(
   jobId,
   { search = "", filters = {}, rowAxis, colAxis } = {},
 ) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: harnessScenarioCoverageKey(jobId, {
       search,
@@ -159,15 +173,19 @@ export function useScenarioCoverage(
       rowAxis,
       colAxis,
     }),
-    queryFn: () =>
-      scenarioCoverage(jobId, {
-        search,
-        // Send an axis only when the user picked one, so the server default
-        // (task × overlay) stands until then.
-        ...(rowAxis ? { row_axis: rowAxis } : {}),
-        ...(colAxis ? { col_axis: colAxis } : {}),
-        ...filters,
-      }),
+    queryFn: ({ signal }) =>
+      scenarioCoverage(
+        jobId,
+        {
+          search,
+          // Send an axis only when the user picked one, so the server default
+          // (task × overlay) stands until then.
+          ...(rowAxis ? { row_axis: rowAxis } : {}),
+          ...(colAxis ? { col_axis: colAxis } : {}),
+          ...filters,
+        },
+        { signal, ...designRowsOf(queryClient, jobId) },
+      ),
     placeholderData: keepPreviousData,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -233,7 +251,7 @@ export function useRunningScenarioValidation(envId) {
   });
   const query = useQuery({
     queryKey: runningValidationKey(envId),
-    queryFn: () => getRunningScenarioValidation(envId),
+    queryFn: ({ signal }) => getRunningScenarioValidation(envId, { signal }),
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
@@ -295,8 +313,10 @@ export function useScenarioValidation(envId, validationJobId) {
   return useQuery({
     // Outside the list prefix: a key under it would be refetched by the invalidate below, forever.
     queryKey,
-    queryFn: async () => {
-      const status = await getScenarioValidation(envId, validationJobId);
+    queryFn: async ({ signal }) => {
+      const status = await getScenarioValidation(envId, validationJobId, {
+        signal,
+      });
       if (status.state !== "validating") {
         queryClient.invalidateQueries({
           queryKey: harnessScenariosListKey(envId),
@@ -355,7 +375,7 @@ export function useBulkArchiveScenarios(envId) {
 export function useSourceChanges(envId, versionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: [...harnessScenariosListKey(envId), "source-changes", versionId],
-    queryFn: () => getSourceChanges(envId, versionId),
+    queryFn: ({ signal }) => getSourceChanges(envId, versionId, { signal }),
     meta: { errorHandled: true },
     enabled: Boolean(enabled && envId && versionId),
   });

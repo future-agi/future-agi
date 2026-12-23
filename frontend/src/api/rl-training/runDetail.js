@@ -139,7 +139,8 @@ export const attemptLogFromApi = (data) =>
 const useRunPart = (envId, runRef, part, path, params, select, enabled) =>
   useQuery({
     queryKey: rlTrainingKeys.runPart(envId, runRef, part, params),
-    queryFn: async () => (await axios.get(path, { params })).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(path, { params, signal })).data,
     select,
     enabled: Boolean(envId && runRef) && enabled,
     // The last page or filter stays while the next loads; never another run's rows.
@@ -223,8 +224,9 @@ export const useRunLogs = (
 export const useAttempt = (envId, ref, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.attempt(envId, ref),
-    queryFn: async () =>
-      (await axios.get(endpoints.rlTraining.attempt(envId, ref))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(endpoints.rlTraining.attempt(envId, ref), { signal }))
+        .data,
     select: attemptFromApi,
     enabled: Boolean(envId && ref) && enabled,
     meta: { errorHandled: true },
@@ -238,10 +240,13 @@ const isLogNotKept = (error) =>
 export const useAttemptLog = (envId, ref, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.attemptLog(envId, ref),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
-        return (await axios.get(endpoints.rlTraining.attemptLog(envId, ref)))
-          .data;
+        return (
+          await axios.get(endpoints.rlTraining.attemptLog(envId, ref), {
+            signal,
+          })
+        ).data;
       } catch (error) {
         if (isLogNotKept(error)) return null;
         throw error;

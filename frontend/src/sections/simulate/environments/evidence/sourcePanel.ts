@@ -4,6 +4,7 @@
 // Error Feed issues, and Run results).
 // The create body's own types come from the generated contract.
 
+import type { ObserveKind } from "src/api/simulate-environments/evidenceReview";
 import type {
   EvidenceDatasetColumnsApiRoles,
   EvidenceErrorFeedPickApi,
@@ -15,7 +16,7 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 
 export type ImportKind = EvidenceImportCreateApiSourceKind;
-export type ObserveKind = "session" | "call" | "trace";
+export type { ObserveKind };
 
 // The tiles of the drawer, by id.
 export type SourceId =

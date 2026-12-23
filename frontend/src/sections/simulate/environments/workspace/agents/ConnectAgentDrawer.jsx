@@ -39,6 +39,7 @@ import UiOnlyFlag from "../../components/UiOnlyFlag";
 import { uiOnlyText } from "../../uiOnlyText";
 import SyncVersionButton from "./SyncVersionButton";
 import { useConnectedAgentsInfinite } from "src/api/agents/connectedAgents";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { useInView } from "src/hooks/use-in-view";
 import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
@@ -770,7 +771,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
   };
   const onConnected = useCallback(() => {
     refreshFollowers(queryClient, env.id);
-    queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+    queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
     enqueueSnackbar(`${connection?.agent.name} is connected to ${env.name}.`, {
       variant: "success",
     });

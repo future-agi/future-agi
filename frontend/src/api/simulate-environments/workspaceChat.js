@@ -19,11 +19,7 @@ import {
   sendHarnessConversationMessage,
   harnessIdempotencyKey,
 } from "src/api/harness/harness";
-import { getBuilderMode } from "src/sections/simulate/environments/buildEnvironment/console/builderModeBus";
-import {
-  getScenarioSelection,
-  clearScenarioSelection,
-} from "src/sections/simulate/environments/buildEnvironment/console/scenarioSelectionBus";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { useChatRead, useOpenChatAt } from "./chatHistory";
 import { useHarnessJob } from "./environment";
 import {
@@ -146,7 +142,11 @@ function isBuildInProgressError(err) {
 const jobIdFor = (env, source) =>
   source === "harness" || env?.origin === "harness" ? env?.id : null;
 
-export function useWorkspaceChat(env, { source } = {}) {
+// The three readers must be stable functions, or `send` changes on every render.
+export function useWorkspaceChat(
+  env,
+  { source, getBuilderMode, getScenarioSelection, clearScenarioSelection },
+) {
   const jobId = jobIdFor(env, source);
   const queryClient = useQueryClient();
 
@@ -182,7 +182,7 @@ export function useWorkspaceChat(env, { source } = {}) {
       // Key off the job that SUBMITTED this send, not the currently-mounted one:
       // if the workspace navigated to another env mid-flight, `jobIdRef.current`
       // now points at it and we'd write this conversation into the wrong cache.
-      const key = ["harness-job", id];
+      const key = harnessJobKeys.detail(id);
       await queryClient.cancelQueries({ queryKey: key });
       queryClient.setQueryData(key, (prev) =>
         prev ? { ...prev, conversation: value } : prev,
@@ -290,7 +290,7 @@ export function useWorkspaceChat(env, { source } = {}) {
       ]);
       mutate(variables);
     },
-    [mutate],
+    [mutate, getBuilderMode, getScenarioSelection, clearScenarioSelection],
   );
 
   const olderEvents = useChatRead("events", jobId, conversation);
@@ -383,7 +383,9 @@ export function useWorkspaceChat(env, { source } = {}) {
       const id = jobIdRef.current;
       if (!id || !questionId) return null;
       const result = await answerBuildQuestionSecret(id, questionId, value);
-      await queryClient.invalidateQueries({ queryKey: ["harness-job", id] });
+      await queryClient.invalidateQueries({
+        queryKey: harnessJobKeys.detail(id),
+      });
       return result;
     },
     [queryClient],
@@ -431,7 +433,7 @@ export function useWorkspaceChat(env, { source } = {}) {
     // A state change moves what follows the defaults and the drafts too.
     if (moved) refreshFollowers(queryClient, jobId);
     else if (refetchJob) {
-      queryClient.invalidateQueries({ queryKey: ["harness-job", jobId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(jobId) });
     }
   }, [nudges, conversation, jobId, queryClient]);
 

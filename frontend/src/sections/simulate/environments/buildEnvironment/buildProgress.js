@@ -5,12 +5,12 @@
 // this hook's return shape so nothing downstream changes.
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useHarnessJob } from "src/api/simulate-environments/environment";
-import { jobToBuildProgress } from "src/sections/simulate/environments/buildEnvironment/buildPipeline.constants";
 import {
   ASK_FALLBACK,
   ASK_REPLIES,
   NARRATION_STAGES,
-} from "./_fixtures/builderNarration";
+} from "src/api/simulate-environments/_fixtures/builderNarration";
+import { jobToBuildProgress } from "./buildPipeline.constants";
 
 export const STEP_MS = 380;
 export const STAGE_GAP_MS = 500;

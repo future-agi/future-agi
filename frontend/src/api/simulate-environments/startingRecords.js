@@ -29,8 +29,8 @@ const reworkPath = (envId, scenarioKey) =>
 export const REWORK_POLL_MS = 10000;
 
 /** @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessStartingRecordsApi>} */
-export const getStartingRecords = async (envId, scenarioKey) =>
-  (await axios.get(startingRecordsPath(envId, scenarioKey))).data;
+export const getStartingRecords = async (envId, scenarioKey, { signal } = {}) =>
+  (await axios.get(startingRecordsPath(envId, scenarioKey), { signal })).data;
 
 export const reworkStartingRecord = async (
   envId,
@@ -64,7 +64,7 @@ export function useStartingRecords(envId, scenarioKey) {
 
   return useQuery({
     queryKey,
-    queryFn: () => getStartingRecords(envId, scenarioKey),
+    queryFn: ({ signal }) => getStartingRecords(envId, scenarioKey, { signal }),
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,

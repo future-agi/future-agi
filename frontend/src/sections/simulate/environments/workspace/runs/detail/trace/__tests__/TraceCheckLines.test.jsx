@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TraceCheckLines from "../TraceCheckLines";
 import StatusFilterChips from "../StatusFilterChips";
-import { SUB_GOAL_VERDICT } from "../subGoalTooltip.constants";
+import { SUB_GOAL_VERDICT } from "src/api/simulate-environments/subGoals";
 
 const goals = (verdicts) =>
   verdicts.map((passed, index) => ({ name: `goal_${index + 1}`, passed }));

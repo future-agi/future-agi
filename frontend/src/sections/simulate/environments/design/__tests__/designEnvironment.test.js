@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
+import { DraftReviewSchema } from "src/api/simulate-environments/draftReview.contract";
 import { STAGE_MS, VALIDATE_MS } from "../designBuild";
-import { DraftReviewSchema } from "../draftReview.contract";
 import {
   designDraftsOf,
   designEnvironmentOf,
@@ -9,6 +8,7 @@ import {
   designVersionsOf,
   saveDesignDrafts,
 } from "../designEnvironment";
+import { useDesignDraftStore } from "../useDesignDraftStore";
 
 const store = () => useDesignDraftStore.getState();
 

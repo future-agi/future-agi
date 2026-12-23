@@ -13,7 +13,7 @@ import {
   isValidWebhookPath,
   normalizeSubfolder,
 } from "src/api/simulate-environments/preflightPayload";
-import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
+import { parseGitHubInput } from "src/utils/githubRepository";
 import { useConnectedAgent } from "src/api/agents/agentConnect";
 import { useDebounce } from "src/hooks/use-debounce";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";

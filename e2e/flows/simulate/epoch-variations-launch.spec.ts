@@ -79,7 +79,7 @@ function runCalls(executionId: string, connectedCalls: number): Json {
   };
 }
 
-// Debug failures' reason below 15 connected calls (frontend/src/sections/test-detail/debugFailuresRule.ts).
+// Debug failures' reason below 15 connected calls (frontend/src/api/simulate-environments/debugFailuresRule.ts).
 const TOO_FEW_CALLS = 'You need at least 15 connected calls to debug failures.';
 
 // GET/POST /simulate/test-executions/<id>/debug-analysis/: a finished diagnosis,

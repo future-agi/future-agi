@@ -15,6 +15,7 @@ import {
   useSourceCapabilities,
 } from "src/api/simulate-environments/sourceImports";
 import { draftsKey } from "src/api/simulate-environments/versions";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
 import Iconify from "src/components/iconify";
 import ShimmerText from "../../components/ShimmerText";
@@ -106,7 +107,7 @@ export default function SourceBuilderConsole({
       });
       setReviewId(batch.reviewId);
       showOnRead.current = batch.reviewId;
-      client.invalidateQueries({ queryKey: ["harness-job", envId] });
+      client.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
       pending.current = null;
       setState(null);
     } catch (err) {

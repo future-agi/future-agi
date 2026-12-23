@@ -18,14 +18,18 @@ export const askEvaluationsKey = (executionId) => [
 const QUIET = { errorHandled: true };
 
 /** The ask's listing for this run: `{ evaluations, unavailable }`. */
-export const getAskEvaluations = async (executionId) =>
-  (await axios.get(endpoints.runResultsV3.askEvaluations(executionId))).data;
+export const getAskEvaluations = async (executionId, { signal } = {}) =>
+  (
+    await axios.get(endpoints.runResultsV3.askEvaluations(executionId), {
+      signal,
+    })
+  ).data;
 
 /** The evaluations an ask about this run can use, read once for the composer. */
 export function useAskEvaluations(executionId, { enabled = true } = {}) {
   const query = useQuery({
     queryKey: askEvaluationsKey(executionId),
-    queryFn: () => getAskEvaluations(executionId),
+    queryFn: ({ signal }) => getAskEvaluations(executionId, { signal }),
     enabled: !!executionId && enabled,
     meta: QUIET,
   });

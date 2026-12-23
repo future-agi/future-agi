@@ -113,9 +113,11 @@ export const suiteScheduleHistoryKey = (
 
 export async function listSuiteSchedules(
   environmentId: string,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<SuiteSchedule[]> {
   const response = await axios.get<{ schedules: SuiteSchedule[] }>(
     suiteSchedulesPath(environmentId),
+    { signal },
   );
   return response.data.schedules;
 }
@@ -123,9 +125,11 @@ export async function listSuiteSchedules(
 export async function getSuiteScheduleHistory(
   environmentId: string,
   scheduleId: string,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<SuiteScheduleHistory> {
   const response = await axios.get<SuiteScheduleHistory>(
     schedulePath(environmentId, scheduleId, "history/"),
+    { signal },
   );
   return response.data;
 }
@@ -137,7 +141,8 @@ export function useSuiteSchedules(
   const { enabled = true } = options;
   return useQuery({
     queryKey: suiteSchedulesKey(environmentId ?? ""),
-    queryFn: () => listSuiteSchedules(environmentId as string),
+    queryFn: ({ signal }) =>
+      listSuiteSchedules(environmentId as string, { signal }),
     enabled: Boolean(environmentId) && enabled,
     staleTime: 30_000,
     retry: false,
@@ -151,7 +156,8 @@ export function useSuiteScheduleHistory(
 ) {
   return useQuery({
     queryKey: suiteScheduleHistoryKey(environmentId, scheduleId ?? ""),
-    queryFn: () => getSuiteScheduleHistory(environmentId, scheduleId as string),
+    queryFn: ({ signal }) =>
+      getSuiteScheduleHistory(environmentId, scheduleId as string, { signal }),
     enabled: Boolean(environmentId && scheduleId),
     retry: false,
     meta: { errorHandled: true },

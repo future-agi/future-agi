@@ -9,23 +9,23 @@ import {
   simulateV3CallExecutionWorkers,
   simulateV3TestExecutionTrialRoutes,
 } from "src/generated/api-contracts/api";
-import { MIN_CONNECTED_CALLS } from "src/sections/test-detail/debugFailuresRule";
+import { MIN_CONNECTED_CALLS } from "src/api/simulate-environments/debugFailuresRule";
 import useKpis from "src/hooks/useKpis";
-import { extractKpis } from "src/sections/test-detail/common";
-import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
+import { extractKpis } from "src/api/simulate-environments/runKpis";
+import { normalizeEvalResult } from "src/utils/evalResult";
 import {
   ACTIVE_EXECUTION_STATUSES,
+  RUN_STOP_STATUS,
   SCORING_STATUS,
   STOPPABLE_EXECUTION_STATUSES,
+  TRIAL_UNDER_WAY,
   runColor,
   runStateFor,
-} from "src/sections/simulate/environments/workspace/runs/runs.constants";
-import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
-import { RUN_STOP_STATUS } from "src/sections/simulate/environments/workspace/runs/detail/live/liveStop.constants";
+} from "src/api/simulate-environments/runLifecycle";
 import {
   sanitizeToolPayload,
   sanitizeTranscriptDetailed,
-} from "src/sections/simulate/environments/workspace/runs/detail/transcriptSanitize";
+} from "src/api/simulate-environments/transcriptSanitize";
 import {
   fetchRunCalls,
   refetchWaitingRunOnMount,
@@ -224,8 +224,12 @@ export function useRunDetail(
   });
   const query = useQuery({
     queryKey: runSummaryKey(executionId),
-    queryFn: async () => {
-      const data = await fetchRunCalls(executionId, { page: 1, page_size: 1 });
+    queryFn: async ({ signal }) => {
+      const data = await fetchRunCalls(
+        executionId,
+        { page: 1, page_size: 1 },
+        { signal },
+      );
       // A later request's snapshot landed while this one was in flight.
       const current = queryClient.getQueryData(runSummaryKey(executionId));
       return current?.requestedAt > data.requestedAt ? current : data;
@@ -1041,9 +1045,9 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
   return useQuery({
     ...options,
     queryKey: ["simulation-call-detail-v3", callExecId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.runResultsV3.callDetail(callExecId))
+        .get(endpoints.runResultsV3.callDetail(callExecId), { signal })
         .then((response) => response.data),
     enabled: isEnabled,
     staleTime: 1000 * 60 * 5,
@@ -1108,7 +1112,7 @@ export function useTrialRoutes(
       toolCalls,
       compare,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const response = await simulateV3TestExecutionTrialRoutes(
         testExecutionId,
         {
@@ -1116,6 +1120,7 @@ export function useTrialRoutes(
           tool_calls: toolCalls,
           ...(compare ? { compare: compare.join(",") } : {}),
         },
+        { signal },
       );
       return response.data;
     },
@@ -1174,11 +1179,12 @@ export function useCallWorkers(
       callStatus,
       attempt,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       // An earlier attempt's record, as the rerun kept it, when one is picked.
       const response = await simulateV3CallExecutionWorkers(
         callExecutionId,
         attempt ? { attempt } : undefined,
+        { signal },
       );
       const record = response.status === 200 ? response.data : null;
       return {
@@ -1238,10 +1244,10 @@ export function useCallTraces(executionId, callExecutionId) {
   const suppressRetryForRef = useRef(null);
   const query = useQuery({
     queryKey: ["simulation-call-traces-v3", executionId, callExecutionId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const response = await axios.get(
         endpoints.runResultsV3.traces(executionId),
-        { params: { call_execution_id: callExecutionId } },
+        { params: { call_execution_id: callExecutionId }, signal },
       );
       return response.data;
     },

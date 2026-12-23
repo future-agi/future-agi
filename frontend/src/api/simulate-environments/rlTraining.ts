@@ -55,12 +55,13 @@ export interface RlUiPerHarnessStats {
 export async function getRlTrainingRuns(
   environmentId: string,
   params?: { page?: number; page_size?: number; lock?: string },
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<RlUiRunListResponse> {
   const { data } = await axiosInstance.get<RlUiRunListResponse>(
     apiPath("/simulate/api/rl-ui/{environment_id}/runs/", {
       environment_id: environmentId,
     }),
-    { params },
+    { params, signal },
   );
   return data;
 }
@@ -68,12 +69,14 @@ export async function getRlTrainingRuns(
 export async function getRlTrainingRunDetail(
   environmentId: string,
   runRef: string,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<RlUiRunDetailResponse> {
   const { data } = await axiosInstance.get<RlUiRunDetailResponse>(
     apiPath("/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/", {
       environment_id: environmentId,
       run_ref: runRef,
     }),
+    { signal },
   );
   return data;
 }
@@ -81,12 +84,13 @@ export async function getRlTrainingRunDetail(
 export async function getRlHeldOutEvaluations(
   environmentId: string,
   params?: { page?: number; page_size?: number; run?: string },
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<RlUiHeldOutListResponse> {
   const { data } = await axiosInstance.get<RlUiHeldOutListResponse>(
     apiPath("/simulate/api/rl-ui/{environment_id}/held-out/", {
       environment_id: environmentId,
     }),
-    { params },
+    { params, signal },
   );
   return data;
 }
@@ -107,12 +111,13 @@ export async function startRlHeldOutEvaluation(
 export async function getRlCompare(
   environmentId: string,
   params: { runs?: string; checkpoints?: string; run?: string },
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<RlUiCompareResponse> {
   const { data } = await axiosInstance.get<RlUiCompareResponse>(
     apiPath("/simulate/api/rl-ui/{environment_id}/compare/", {
       environment_id: environmentId,
     }),
-    { params },
+    { params, signal },
   );
   return data;
 }
@@ -127,12 +132,13 @@ export async function getRlAttempts(
     page?: number;
     page_size?: number;
   },
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<RlUiAttemptListResponse> {
   const { data } = await axiosInstance.get<RlUiAttemptListResponse>(
     apiPath("/simulate/api/rl-ui/{environment_id}/attempts/", {
       environment_id: environmentId,
     }),
-    { params },
+    { params, signal },
   );
   return data;
 }
@@ -144,7 +150,8 @@ export function useRlTrainingRuns(
 ) {
   return useQuery({
     queryKey: rlTrainingKeys.tabRead(environmentId, "runs", params),
-    queryFn: () => getRlTrainingRuns(environmentId as string, params),
+    queryFn: ({ signal }) =>
+      getRlTrainingRuns(environmentId as string, params, { signal }),
     enabled: Boolean(environmentId) && (options?.enabled ?? true),
     retry: false,
     meta: { errorHandled: true },
@@ -158,8 +165,10 @@ export function useRlTrainingRunDetail(
 ) {
   return useQuery({
     queryKey: rlTrainingKeys.tabRead(environmentId, "run-detail", { runRef }),
-    queryFn: () =>
-      getRlTrainingRunDetail(environmentId as string, runRef as string),
+    queryFn: ({ signal }) =>
+      getRlTrainingRunDetail(environmentId as string, runRef as string, {
+        signal,
+      }),
     enabled:
       Boolean(environmentId && runRef) && (options?.enabled ?? true),
     retry: false,
@@ -182,7 +191,8 @@ export function useRlHeldOutEvaluations(
 ) {
   return useQuery({
     queryKey: rlTrainingKeys.tabRead(environmentId, "held-out", params),
-    queryFn: () => getRlHeldOutEvaluations(environmentId as string, params),
+    queryFn: ({ signal }) =>
+      getRlHeldOutEvaluations(environmentId as string, params, { signal }),
     enabled: Boolean(environmentId) && (options?.enabled ?? true),
     refetchInterval: options?.refetchInterval,
     retry: false,
@@ -201,6 +211,7 @@ export function useStartRlHeldOutEvaluation(environmentId: string | undefined) {
         queryKey: rlTrainingKeys.tab(environmentId),
       });
     },
+    meta: { errorHandled: true },
   });
 }
 
@@ -212,7 +223,8 @@ export function useRlCompare(
   const hasSelection = Boolean(params.runs || (params.checkpoints && params.run));
   return useQuery({
     queryKey: rlTrainingKeys.tabRead(environmentId, "compare", params),
-    queryFn: () => getRlCompare(environmentId as string, params),
+    queryFn: ({ signal }) =>
+      getRlCompare(environmentId as string, params, { signal }),
     enabled:
       Boolean(environmentId) && hasSelection && (options?.enabled ?? true),
     retry: false,
@@ -234,7 +246,8 @@ export function useRlAttempts(
 ) {
   return useQuery({
     queryKey: rlTrainingKeys.tabRead(environmentId, "attempts", params),
-    queryFn: () => getRlAttempts(environmentId as string, params),
+    queryFn: ({ signal }) =>
+      getRlAttempts(environmentId as string, params, { signal }),
     enabled: Boolean(environmentId) && (options?.enabled ?? true),
     retry: false,
     meta: { errorHandled: true },

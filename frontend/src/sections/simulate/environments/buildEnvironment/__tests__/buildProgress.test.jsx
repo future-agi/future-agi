@@ -7,7 +7,9 @@ import { jobToBuildProgress } from "src/sections/simulate/environments/buildEnvi
 
 vi.mock("src/api/harness/harness", () => ({ getHarnessJob: vi.fn() }));
 const { getHarnessJob } = await import("src/api/harness/harness");
-const { STEP_MS, useBuildProgress } = await import("../buildProgress");
+const { STEP_MS, useBuildProgress } = await import(
+  "src/sections/simulate/environments/buildEnvironment/buildProgress"
+);
 
 const jobAt = (stage, statusExtra = {}) => ({
   status: { stage, ...statusExtra },

@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { readAsOf } from "src/sections/simulate/environments/buildDrawer/forms/shared/buildFiles";
-import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
-import { designSummary } from "src/sections/simulate/environments/design/design";
+import { readAsOf } from "../buildDrawer/forms/shared/buildFiles";
+import { designSummary } from "./design";
+import { useDesignDraftStore } from "./useDesignDraftStore";
 
 // Stub of the design job's build after approval (#3612): approve starts it,
 // then it's polled for its stages, validation and release. Nothing is sent;

@@ -26,8 +26,8 @@ import {
   previewRunReport,
   runReportUnitsUrl,
   startRunReport,
-} from "../runInsightsApi";
-import { reportDraft } from "../runInsightsModel";
+} from "../runInsights";
+import { reportDraft } from "src/sections/simulate/environments/workspace/runs/detail/insights/runInsightsModel";
 
 const EX = "5f0c7c5e-2b8a-4d51-9b0e-6c1d2e3f4a5b";
 const CFG = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";

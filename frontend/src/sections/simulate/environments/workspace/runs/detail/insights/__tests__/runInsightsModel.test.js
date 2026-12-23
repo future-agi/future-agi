@@ -9,7 +9,7 @@ import {
   templateOf,
   templateOfReport,
 } from "../runInsightsModel";
-import { MAX_REPORT_CALLS } from "../runInsightsSource";
+import { MAX_REPORT_CALLS } from "src/api/simulate-environments/runReportLimits";
 
 describe("run report templates", () => {
   it("map the four cards to Observe's lenses", () => {

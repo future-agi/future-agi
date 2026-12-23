@@ -35,7 +35,7 @@ import {
   useRunInsightsConfig,
   useRunReport,
   useRunReportUnits,
-} from "./runInsightsApi";
+} from "src/api/simulate-environments/runInsights";
 import {
   briefOf,
   callIdsOf,

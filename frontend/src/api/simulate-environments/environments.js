@@ -24,7 +24,7 @@ import {
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
 import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
-import { harnessEnvToRow } from "src/sections/simulate/environments/helpers/harnessJobToRow";
+import { harnessEnvToRow } from "src/api/simulate-environments/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
@@ -34,7 +34,7 @@ import {
   LIVE_ENV_STATUSES,
   NOT_PROVIDED,
   PARKED_REFETCH_MS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
 import {
   EMPTY_ENV_FILTERS,
   buildEnvironmentListParams,
@@ -123,9 +123,10 @@ export function useMyEnvironments({
 
   return useQuery({
     queryKey: myEnvironmentsQueryKey(page, pageSize, filters),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       listHarnessEnvironments(
         buildEnvironmentListParams({ page, pageSize, filters }),
+        { signal },
       ),
     select: toPage,
     placeholderData: keepPreviousData,
@@ -256,8 +257,8 @@ export function useEnvironmentRunTest(runTestId, { enabled = true } = {}) {
     // The drawer shows this read's failures itself: a Retry when nothing has
     // loaded, a warning when a refresh fails.
     meta: { errorHandled: true },
-    queryFn: async () =>
-      (await axios.get(endpoints.runTests.detail(runTestId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(endpoints.runTests.detail(runTestId), { signal })).data,
     enabled: Boolean(runTestId) && enabled,
     select: (data) =>
       Array.isArray(data?.simulate_eval_configs_detail)

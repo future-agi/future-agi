@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { refreshReadiness } from "./readiness";
 import {
   draftsKey,
@@ -34,8 +35,8 @@ const fixPath = (envId) =>
 // The server says whether a run is still working.
 export const fixIsActive = (run) => Boolean(run?.active);
 
-export const getFixRun = async (envId) => {
-  return (await axios.get(fixPath(envId))).data?.fix ?? null;
+export const getFixRun = async (envId, { signal } = {}) => {
+  return (await axios.get(fixPath(envId), { signal })).data?.fix ?? null;
 };
 
 export const startGroupFix = async (envId, vars) => {
@@ -67,7 +68,7 @@ export function useFixRun(envId, { enabled = true } = {}) {
 
   return useQuery({
     queryKey: readinessFixKey(envId),
-    queryFn: () => getFixRun(envId),
+    queryFn: ({ signal }) => getFixRun(envId, { signal }),
     enabled: isEnabled,
     retry: retryServerFailures,
     refetchOnWindowFocus: false,
@@ -93,7 +94,7 @@ export function useStartGroupFix(envId) {
       }),
     onSuccess: (data) => {
       queryClient.setQueryData(readinessFixKey(envId), data.fix);
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
       refreshReadiness(queryClient, envId);
     },
     onError: (error) => {
@@ -131,7 +132,7 @@ export function useFollowFixRun(envId, fixRun) {
       refreshReadiness(queryClient, envId);
       // The server posts the fix's turn after the POST returns; an idle
       // chat isn't polling, so read it again as the run moves.
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
     }
     if (saved !== was.saved && saved !== "|") {
       refreshFollowers(queryClient, envId);

@@ -298,6 +298,7 @@ describe("An attempt from a person's coding agent on its Epoch page", () => {
     for (const key of HELD_BACK_KEYS) expect(text).not.toContain(key);
     expect(api.get).toHaveBeenCalledWith(
       expect.stringContaining(`/agent-fix-runs/${ATTEMPT_ID}/verdict/`),
+      { signal: expect.any(AbortSignal) },
     );
   });
 

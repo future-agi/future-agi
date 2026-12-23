@@ -33,11 +33,13 @@ export interface MintedRlTrainerKey {
 
 export async function getRlAccess(
   environmentId: string,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<RlAccessResponse> {
   const { data } = await axiosInstance.get<RlAccessResponse>(
     apiPath("/simulate/api/rl-access/{environment_id}/", {
       environment_id: environmentId,
     }),
+    { signal },
   );
   return data;
 }

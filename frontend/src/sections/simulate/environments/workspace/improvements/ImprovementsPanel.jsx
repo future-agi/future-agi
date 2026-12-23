@@ -57,7 +57,7 @@ import {
   originOf,
   winnerOf,
 } from "./fixRunView";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
+import { BUILD_TONES } from "src/api/simulate-environments/_fixtures/buildTones";
 
 const ROW_HEIGHT = 44;
 const HEADER_HEIGHT = 40;

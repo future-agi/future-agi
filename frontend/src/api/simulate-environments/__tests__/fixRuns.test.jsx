@@ -147,6 +147,7 @@ describe("fix-run list", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(axios.get).toHaveBeenCalledWith("/simulate/api/agent-fix-runs/", {
       params: { environment_id: "env-1", page: 2, limit: 10 },
+      signal: expect.any(AbortSignal),
     });
     expect(result.current.fixes).toHaveLength(FIX_RUN_FIXTURES.length - 10);
     expect(result.current.count).toBe(FIX_RUN_FIXTURES.length);
@@ -166,6 +167,7 @@ describe("fix-run list", () => {
         limit: 25,
         state: "queued,running,stopping",
       },
+      signal: expect.any(AbortSignal),
     });
     const expected = FIX_RUN_FIXTURES.filter((f) => live.includes(f.state));
     expect(result.current.count).toBe(expected.length);
@@ -262,6 +264,7 @@ describe("fix-run list", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(axios.get).toHaveBeenCalledWith("/simulate/api/agent-fix-runs/", {
       params: { page: 1, limit: 25, search: "booking" },
+      signal: expect.any(AbortSignal),
     });
     expect(result.current.environmentCounts).toEqual({
       "env-fixture": FIX_RUN_FIXTURES.length,

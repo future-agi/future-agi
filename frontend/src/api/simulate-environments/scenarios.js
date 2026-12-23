@@ -2,11 +2,7 @@ import { visibleScenarioTest } from "./reviewedScenarioText";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { isScenarioSampleMode } from "./scenariosSampleMode";
-import {
-  designNotSaved,
-  designScenarioRowsOf,
-  isDesignEnvId,
-} from "./designEnvironment";
+import { designNotSaved, isDesignEnvId } from "./designDrafts";
 
 // Dev sample mode (?scnSample=1): serve the in-repo captured 20-row suite from
 // the fixtures emulator instead of the live endpoints. Dynamically imported so
@@ -56,10 +52,16 @@ export const serializeScenarioParams = (params = {}) => {
   return search.toString();
 };
 
-export const listScenarios = async (jobId, params = {}) => {
+// A design draft has no scenarios on the server; its caller passes `designRows`.
+export const listScenarios = async (
+  jobId,
+  params = {},
+  { signal, designRows = null } = {},
+) => {
   if (isDesignEnvId(jobId)) {
+    if (!designRows) throw designNotSaved();
     const { queryScenarioFixture } = await sampleEmulator();
-    return queryScenarioFixture(params, designScenarioRowsOf(jobId));
+    return queryScenarioFixture(params, designRows);
   }
   if (isScenarioSampleMode()) {
     const { queryScenarioFixture } = await sampleEmulator();
@@ -69,6 +71,7 @@ export const listScenarios = async (jobId, params = {}) => {
     await axios.get(scenariosPath(jobId), {
       params,
       paramsSerializer: serializeScenarioParams,
+      signal,
     })
   ).data;
 };
@@ -88,10 +91,15 @@ export const amendScenarios = async (jobId, body) => {
 // The coverage cross-tab for one job — separate from the list because the grid
 // does not change with the page but does change with the filter. Takes the same
 // search + object-style filters as the list, plus row_axis / col_axis.
-export const scenarioCoverage = async (jobId, params = {}) => {
+export const scenarioCoverage = async (
+  jobId,
+  params = {},
+  { signal, designRows = null } = {},
+) => {
   if (isDesignEnvId(jobId)) {
+    if (!designRows) throw designNotSaved();
     const { coverageScenarioFixture } = await sampleEmulator();
-    return coverageScenarioFixture(params, designScenarioRowsOf(jobId));
+    return coverageScenarioFixture(params, designRows);
   }
   if (isScenarioSampleMode()) {
     const { coverageScenarioFixture } = await sampleEmulator();
@@ -101,6 +109,7 @@ export const scenarioCoverage = async (jobId, params = {}) => {
     await axios.get(scenariosCoveragePath(jobId), {
       params,
       paramsSerializer: serializeScenarioParams,
+      signal,
     })
   ).data;
 };
@@ -168,12 +177,17 @@ export const validateScenarios = async (
   return (await axios.post(validatePath(envId), body)).data;
 };
 
-export const getScenarioValidation = async (envId, jobId) =>
-  (await axios.get(validatePath(envId), { params: { job_id: jobId } })).data;
+export const getScenarioValidation = async (envId, jobId, { signal } = {}) =>
+  (
+    await axios.get(validatePath(envId), {
+      params: { job_id: jobId },
+      signal,
+    })
+  ).data;
 
 // The default pair's validation still running, so a page opened later follows it instead of starting another.
-export const getRunningScenarioValidation = async (envId) =>
-  (await axios.get(runningValidationPath(envId))).data;
+export const getRunningScenarioValidation = async (envId, { signal } = {}) =>
+  (await axios.get(runningValidationPath(envId), { signal })).data;
 
 export const archiveScenario = async (envId, key, reason = "") => {
   const trimmed = reason.trim().slice(0, ARCHIVE_REASON_MAX);
@@ -201,8 +215,8 @@ export const bulkArchiveScenarios = async (
 export const restoreScenario = async (envId, key) =>
   (await axios.post(restorePath(envId, key), {})).data;
 
-export const getSourceChanges = async (envId, versionId) =>
-  (await axios.get(sourceChangesPath(envId, versionId))).data;
+export const getSourceChanges = async (envId, versionId, { signal } = {}) =>
+  (await axios.get(sourceChangesPath(envId, versionId), { signal })).data;
 
 // Map a server row to the SCENARIO_SHAPE the table/list render, carrying the
 // raw row on `_raw` for the Phase-2 edit drawer. The persona is normalised to

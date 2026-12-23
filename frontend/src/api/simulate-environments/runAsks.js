@@ -73,9 +73,10 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
 
   return useInfiniteQuery({
     queryKey: runAsksKey(executionId),
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       axios
         .get(endpoints.runResultsV3.asks(executionId), {
+          signal,
           params: { page: pageParam },
         })
         .then((response) => response.data),
@@ -114,9 +115,9 @@ export function useRunAsk(executionId, askId) {
 
   return useQuery({
     queryKey: runAskKey(executionId, askId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.runResultsV3.askDetail(executionId, askId))
+        .get(endpoints.runResultsV3.askDetail(executionId, askId), { signal })
         .then((response) => response.data),
     enabled: isEnabled,
     refetchOnWindowFocus: false,

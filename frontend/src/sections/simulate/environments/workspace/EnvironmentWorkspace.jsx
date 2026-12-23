@@ -5,18 +5,22 @@ import { useNavigate, useParams, useMatch, Outlet } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useQuery } from "@tanstack/react-query";
 import {
-  useEnvironment,
   isVersioningPending,
   harnessEnvironmentQuery,
   useHarnessJob,
   designOf,
 } from "src/api/simulate-environments/environment";
-import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { LoadingScreen } from "src/components/loading-screen";
 
+import { useBuildProgress } from "../buildEnvironment/buildProgress";
+import { getBuilderMode } from "../buildEnvironment/console/builderModeBus";
+import {
+  clearScenarioSelection,
+  getScenarioSelection,
+} from "../buildEnvironment/console/scenarioSelectionBus";
 import { useEnvironmentsStore } from "../store/useEnvironmentsStore";
 import { useEnvState } from "../store/envState";
 import { BUILD_STATUS, ENV_STATUS } from "../myEnvironments.constants";
@@ -36,6 +40,7 @@ import {
 import NoAgentRunState from "./run/NoAgentRunState";
 import useWorkspaceTab from "./helpers/useWorkspaceTab";
 import { forkEnvironment as buildFork } from "./helpers/forkEnvironment";
+import useWorkspaceEnvironment from "./useWorkspaceEnvironment";
 import { WORKSPACE_COPY } from "./workspace.constants";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import AutomaticRunPage from "./shell/AutomaticRunPage";
@@ -90,7 +95,7 @@ export default function EnvironmentWorkspace() {
   const navigate = useNavigate();
   const { envId } = useParams();
   const { env, source, bootstrapState, notFound, error, refetch, chatSaving } =
-    useEnvironment(envId);
+    useWorkspaceEnvironment(envId);
   // A real (backed) env's applied evals live on the environment detail
   // (evaluations.selected), not
   // the client store — so the Evaluations tab count + the "no evals" gap must
@@ -142,7 +147,12 @@ export default function EnvironmentWorkspace() {
   const review = useSourceReviewStage({ envId, env, metadata, jobStage });
   const { reviewStage, addingSources, addingApprovedSources, designReview } =
     review;
-  const chat = useWorkspaceChat(reviewStage ? undefined : env, { source });
+  const chat = useWorkspaceChat(reviewStage ? undefined : env, {
+    source,
+    getBuilderMode,
+    getScenarioSelection,
+    clearScenarioSelection,
+  });
   const consoleDraft = useConsoleDraft(envId);
   const { canRun: roleCanRun, canEdit } = useSimulationAccess();
   const registerFork = useEnvironmentsStore((s) => s.forkEnvironment);

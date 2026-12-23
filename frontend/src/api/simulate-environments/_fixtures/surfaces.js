@@ -11,7 +11,7 @@
  * Ported from the prototype's surfaces mock. Every colour literal is read from
  * BUILD_TONES so this fixture holds no raw hex.
  */
-import { BUILD_TONES } from "src/sections/simulate/environments/buildEnvironment/buildTones";
+import { BUILD_TONES } from "src/api/simulate-environments/_fixtures/buildTones";
 
 const SURFACES = {
   VOICE: "voice",

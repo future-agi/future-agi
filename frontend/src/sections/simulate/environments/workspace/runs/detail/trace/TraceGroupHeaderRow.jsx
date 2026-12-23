@@ -31,13 +31,15 @@ import { CellSkeleton } from "./traceCells";
 import SubGoalTooltip from "./SubGoalTooltip";
 import {
   FOCUS_RING_SX,
-  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_TOOLTIP_COPY,
+  subGoalTooltipAccessibleLabel,
+} from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_VERDICT,
   findMatchingSubGoal,
   resolveSubGoalVerdict,
-  subGoalTooltipAccessibleLabel,
-} from "./subGoalTooltip.constants";
+} from "src/api/simulate-environments/subGoals";
 import ScenarioCounts from "../../ScenarioCounts";
 import { humanizeCategoryLabel } from "../../../../benchmarks/benchmarkCopy";
 

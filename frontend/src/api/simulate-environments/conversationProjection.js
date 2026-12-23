@@ -1,4 +1,4 @@
-import { readable } from "src/pages/dashboard/harness/harnessShared";
+import { readable } from "src/api/simulate-environments/harnessJob";
 
 // Project a hosted-conversation document (messages[] + events[]) into the
 // BuilderConsole turn/step model. Pure and side-effect free: the hook that owns

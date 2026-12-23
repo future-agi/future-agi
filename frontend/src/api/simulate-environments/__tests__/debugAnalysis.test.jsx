@@ -231,6 +231,7 @@ describe("useDebugAnalysis", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/test-executions/ex1/debug-analysis/",
+      { signal: expect.any(AbortSignal) },
     );
     expect(result.current.analysis.status).toBe("not_requested");
   });

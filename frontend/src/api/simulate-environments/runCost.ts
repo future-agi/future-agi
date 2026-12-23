@@ -190,12 +190,15 @@ export function formatCostTimestamp(iso: string | null | undefined): string {
 async function fetchRunCostDetail(
   executionId: string,
   knownJobId: string | null,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<{ jobId: string | null; cost: RunCostDetailApi | null }> {
   if (knownJobId) {
-    const job = (await getHarnessJob(knownJobId)) as HarnessJobReadApi;
+    const job = (await getHarnessJob(knownJobId, {
+      signal,
+    })) as HarnessJobReadApi;
     return { jobId: job?.job?.job_id ?? knownJobId, cost: job?.cost ?? null };
   }
-  const jobs = (await listHarnessJobs()) as HarnessJobReadApi[];
+  const jobs = (await listHarnessJobs({ signal })) as HarnessJobReadApi[];
   if (!Array.isArray(jobs)) return { jobId: null, cost: null };
   const match = jobs.find(
     (item) => item?.platform?.test_execution_id === executionId,
@@ -254,11 +257,12 @@ export function useRunCostDetail(
 
   return useQuery<RunCostDetailApi | null>({
     queryKey: runCostDetailKey(executionId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!executionId) return null;
       const result = await fetchRunCostDetail(
         executionId,
         resolvedJobIdRef.current,
+        { signal },
       );
       if (result.jobId) resolvedJobIdRef.current = result.jobId;
       return result.cost;

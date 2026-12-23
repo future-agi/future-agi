@@ -7,8 +7,8 @@ import {
   designOf,
   stageOutputsToWorld,
 } from "src/api/simulate-environments/environment";
-import type { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import BuildingStage from "../../buildEnvironment/building/BuildingStage";
+import type { useBuildProgress } from "../../buildEnvironment/buildProgress";
 import DesignWorkspaceJs from "../../design/DesignWorkspace";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { APPLYING_SOURCES_STAGE } from "../../myEnvironments.constants";

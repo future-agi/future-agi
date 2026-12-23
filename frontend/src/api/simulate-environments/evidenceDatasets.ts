@@ -41,8 +41,9 @@ export function useEvidenceDatasets(search: string, enabled = true) {
     enabled,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await axios.get(endpoints.develop.getDatasets(), {
+        signal,
         params: {
           search_text: search || null,
           page: 0,
@@ -148,11 +149,12 @@ export function useDatasetCreationProgress(datasetId: string | null) {
 
   return useQuery({
     queryKey: ["evidence-dataset-progress", datasetId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await axios.get(
         apiPath("/model-hub/develops/dataset-creation-progress/{dataset_id}/", {
           dataset_id: datasetId,
         }),
+        { signal },
       );
       return (data as DatasetCreationProgressResponseApi | undefined)?.result;
     },

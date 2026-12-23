@@ -63,15 +63,21 @@ export const getReadiness = async (
   keys = null,
   trials = 1,
   exclude = null,
+  { signal } = {},
 ) => {
   const fields = versionPickFields(picks);
   let body = null;
   if (keys) body = { scenario_ids: keys };
   else if (exclude?.length) body = { exclude_scenario_ids: exclude };
   const { data } = body
-    ? await axios.post(capabilitiesPath(envId), { ...fields, ...body, trials })
+    ? await axios.post(
+        capabilitiesPath(envId),
+        { ...fields, ...body, trials },
+        { signal },
+      )
     : await axios.get(capabilitiesPath(envId), {
         params: { ...fields, trials },
+        signal,
       });
   return data;
 };
@@ -107,7 +113,8 @@ export function useReadiness(
     queryKey,
     // The run plan keeps the last report on screen while a changed pick of scenarios is read.
     placeholderData: keepPrevious ? keepPreviousData : undefined,
-    queryFn: () => getReadiness(envId, picks, keys, trials, exclude),
+    queryFn: ({ signal }) =>
+      getReadiness(envId, picks, keys, trials, exclude, { signal }),
     enabled: isEnabled,
     retry: retryServerFailures,
     refetchOnWindowFocus: false,
@@ -166,7 +173,7 @@ export const usePatchRunPlanBlocker = (envId) => {
 export const getReadinessCases = async (
   envId,
   picks,
-  { keys, exclude, row, trials = 1 },
+  { keys, exclude, row, trials = 1, signal },
 ) => {
   const params = { ...versionPickFields(picks), trials };
   if (row) params.row = row;
@@ -175,6 +182,7 @@ export const getReadinessCases = async (
   const page = (
     await axios.get(casesPath(envId), {
       params,
+      signal,
       // Repeated `keys=a&keys=b`, as the route reads them.
       paramsSerializer: { indexes: null },
     })
@@ -205,8 +213,8 @@ export function useReadinessCases(
       trials,
       report,
     ],
-    queryFn: () =>
-      getReadinessCases(envId, picks, { keys, exclude, row, trials }),
+    queryFn: ({ signal }) =>
+      getReadinessCases(envId, picks, { keys, exclude, row, trials, signal }),
     enabled:
       Boolean(envId) &&
       enabled &&

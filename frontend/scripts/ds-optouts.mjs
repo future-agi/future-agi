@@ -35,6 +35,7 @@ export const ALLOWED_REASONS = {
 
 // Files that are whole tables of exception colours. This list can only shrink.
 export const WHOLE_FILE_EXCEPTIONS = [
+  "api/simulate-environments/_fixtures/buildTones.js",
   "components/animate/variants/background.js",
   "components/label-type-chip/LabelTypeChip.jsx",
   "components/logo/logo.jsx",
@@ -49,7 +50,6 @@ export const WHOLE_FILE_EXCEPTIONS = [
   "sections/project/TagEditor.jsx",
   "sections/projects/LLMTracing/GraphSection/AgentGraph.jsx",
   "sections/projects/LLMTracing/GraphSection/agentPathUtils.js",
-  "sections/simulate/environments/buildEnvironment/buildTones.js",
 ];
 
 export const MAX_DS_OPTOUTS = 81;

@@ -33,7 +33,7 @@ export const supportFromApi = (data = {}) => {
 const useEnvRead = (queryKey, path, select, envId, enabled) =>
   useQuery({
     queryKey,
-    queryFn: async () => (await axios.get(path)).data,
+    queryFn: async ({ signal }) => (await axios.get(path, { signal })).data,
     select,
     enabled: Boolean(envId) && enabled,
     meta: { errorHandled: true },
