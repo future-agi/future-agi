@@ -135,7 +135,7 @@ describe("Advanced connection settings", () => {
     }
     expect(
       screen.getByText(
-        /Default settings.*OpenAI.*Path prefix: \/v1.*Timeout: gateway default.*Concurrency: gateway default/,
+        /Default settings.*OpenAI.*Path prefix: \/v1.*Timeout: 60s.*Concurrency: 100/,
       ),
     ).toBeVisible();
     await openAdvanced();

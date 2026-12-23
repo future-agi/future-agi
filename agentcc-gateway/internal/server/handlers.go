@@ -1254,29 +1254,52 @@ func (h *Handlers) orgModelTimeout(rc *models.RequestContext, r *http.Request) (
 	if apiKey == nil {
 		return 0, false
 	}
-	return orgModelTimeoutFor(h.tenantStore.Get(apiKey.Metadata["org_id"]), rc.Model)
+	return h.orgModelTimeoutFor(h.tenantStore.Get(apiKey.Metadata["org_id"]), rc.Model)
 }
 
 // orgModelTimeoutFor returns the timeout orgCfg sets for model: the
 // effective org config on chat (call-order step 4 may have chosen a rollout
-// candidate).
-func orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
-	if orgCfg == nil || orgCfg.Routing == nil {
+// candidate). A timeout saved for "gpt-4o" also covers "openai/gpt-4o", the
+// same model named with its provider; one saved for the whole id wins.
+func (h *Handlers) orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
+	if orgCfg == nil || orgCfg.Routing == nil || len(orgCfg.Routing.ModelTimeouts) == 0 {
 		return 0, false
 	}
-	raw, ok := orgCfg.Routing.ModelTimeouts[model]
-	if !ok {
-		return 0, false
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
+	for _, name := range [2]string{model, h.modelWithoutProvider(orgCfg, model)} {
+		raw, ok := orgCfg.Routing.ModelTimeouts[name]
+		if !ok || name == "" {
+			continue
+		}
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d, true
+		}
 		slog.Warn("org model timeout is not a positive duration, ignoring it",
-			"model", model,
+			"model", name,
 			"value", raw,
 		)
-		return 0, false
 	}
-	return d, true
+	return 0, false
+}
+
+// modelWithoutProvider is the "<model>" of a "<provider>/<model>" id, and ""
+// for any other id. The prefix counts only when it names a provider: one of
+// the org's own that lists the model (orgPrefixProvider), or one of the
+// gateway's. The first segment of a model that is itself named with a "/"
+// (OpenRouter's "deepseek/deepseek-r1") is part of its name.
+func (h *Handlers) modelWithoutProvider(orgCfg *tenant.OrgConfig, model string) string {
+	provider, bare, ok := strings.Cut(model, "/")
+	if !ok || provider == "" {
+		return ""
+	}
+	if id, _ := orgPrefixProvider(orgCfg, model); id != "" {
+		return bare
+	}
+	if h.registry != nil {
+		if _, ok := h.registry.GetProvider(provider); ok {
+			return bare
+		}
+	}
+	return ""
 }
 
 // appliedTimeoutMs narrows the resolved timeout to the one that really bounded
@@ -1389,7 +1412,7 @@ func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) ti
 // requestTimeoutFor is requestTimeout under orgCfg, the org config the
 // request is routed by: the effective one on chat.
 func (h *Handlers) requestTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
-	own, ok := orgModelTimeoutFor(orgCfg, rc.Model)
+	own, ok := h.orgModelTimeoutFor(orgCfg, rc.Model)
 	if !ok {
 		own = h.nodeModelTimeout(rc.Model)
 	}

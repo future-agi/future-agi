@@ -152,25 +152,14 @@ func (h *Handlers) resolveModelTimeoutFor(orgCfg *tenant.OrgConfig, model string
 	if model == "" {
 		return 0, false
 	}
-	if orgCfg != nil && orgCfg.Routing != nil && len(orgCfg.Routing.ModelTimeouts) > 0 {
-		if raw, ok := orgCfg.Routing.ModelTimeouts[model]; ok && raw != "" {
-			if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-				if maxCeiling > 0 && d > maxCeiling {
-					d = maxCeiling
-				}
-				return d, true
-			}
-		}
+	d, ok := h.orgModelTimeoutFor(orgCfg, model)
+	if !ok {
+		d, ok = h.configModelTimeout(model)
 	}
-	if mt := h.modelTimeouts.Load(); mt != nil {
-		if d, ok := (*mt)[model]; ok && d > 0 {
-			if maxCeiling > 0 && d > maxCeiling {
-				d = maxCeiling
-			}
-			return d, true
-		}
+	if ok && maxCeiling > 0 && d > maxCeiling {
+		d = maxCeiling
 	}
-	return 0, false
+	return d, ok
 }
 
 // resolveOuterRequestTimeout returns the deadline for the overall request

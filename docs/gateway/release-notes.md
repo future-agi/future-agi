@@ -102,6 +102,26 @@ flow `GW-E2E-073`.
 **What to do:** after the message, open the settings again and make the change
 again.
 
+### A model timeout covers the model named with its provider
+
+- A timeout saved for `gpt-4o` (Org config > Routing > Model timeouts, or
+  `routing.model_timeouts` in `config.yaml`) now also applies to a request for
+  `openai/gpt-4o`. Before, only the exact name counted, and the ids the console
+  shows carry the provider. A timeout saved for the whole id still wins.
+- `deepseek/deepseek-r1` on OpenRouter is a name of its own: nothing is cut from
+  it unless `deepseek` is one of your providers.
+- The shortest limit still ends a call: the provider's own timeout and
+  `server.max_request_timeout` stand above a model timeout. The page now names
+  the shorter one, and does not add a time the gateway cannot read, such as `60`.
+
+Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
+`TestChatCompletion_OrgModelTimeoutApplies`
+
+**Who notices:** an organization that set a timeout under a model's plain name
+and calls it as `provider/model`: a longer one now gives the call its time, and
+a shorter one ends it sooner. **What to do:** nothing, or save another timeout
+for the whole id.
+
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
 - `/v1/responses` failover checks the key's access groups on the model of each

@@ -124,9 +124,9 @@ func TestChatCompletion_OrgModelTimeoutApplies(t *testing.T) {
 	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), tenantStore, nil)
 	srv.ready.Store(true)
 
-	appliedTimeoutMs := func(t *testing.T, headers map[string]string) string {
+	appliedTimeoutMs := func(t *testing.T, model string, headers map[string]string) string {
 		t.Helper()
-		body := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}]}`
+		body := `{"model":"` + model + `","messages":[{"role":"user","content":"Hello"}]}`
 		req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(body))
 		req.Header.Set("Authorization", "Bearer "+orgTimeoutKey)
 		for k, v := range headers {
@@ -140,13 +140,69 @@ func TestChatCompletion_OrgModelTimeoutApplies(t *testing.T) {
 		return w.Header().Get("x-agentcc-timeout-ms")
 	}
 
-	if got := appliedTimeoutMs(t, nil); got != "45000" {
+	if got := appliedTimeoutMs(t, "gpt-4o", nil); got != "45000" {
 		t.Errorf("x-agentcc-timeout-ms = %q, want 45000 (the org's timeout, not config.yaml's 90s)", got)
 	}
-	if got := appliedTimeoutMs(t, map[string]string{"x-agentcc-request-timeout": "5000"}); got != "5000" {
+	if got := appliedTimeoutMs(t, "gpt-4o", map[string]string{"x-agentcc-request-timeout": "5000"}); got != "5000" {
 		t.Errorf("x-agentcc-timeout-ms = %q, want 5000 (the milliseconds header)", got)
 	}
-	if got := appliedTimeoutMs(t, map[string]string{"x-agentcc-timeout": "20s"}); got != "20000" {
+	if got := appliedTimeoutMs(t, "gpt-4o", map[string]string{"x-agentcc-timeout": "20s"}); got != "20000" {
 		t.Errorf("x-agentcc-timeout-ms = %q, want 20000 (the duration header)", got)
+	}
+	if got := appliedTimeoutMs(t, "openai/gpt-4o", nil); got != "45000" {
+		t.Errorf("x-agentcc-timeout-ms = %q for the model named with its provider, want 45000 as for its plain name", got)
+	}
+}
+
+// A timeout is saved under one name of a model, and a request may use the
+// other: "gpt-4o" or "openai/gpt-4o".
+func TestModelTimeoutCoversTheModelNamedWithItsProvider(t *testing.T) {
+	registry, err := providers.NewRegistry(&config.Config{Providers: map[string]config.ProviderConfig{
+		"platform": {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"gpt-4o"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{registry: registry, defaultTimeout: time.Minute}
+	node := map[string]time.Duration{"gpt-4o": 2 * time.Minute}
+	h.modelTimeouts.Store(&node)
+	org := func(timeouts map[string]string) *tenant.OrgConfig {
+		return &tenant.OrgConfig{
+			Providers: map[string]*tenant.ProviderConfig{
+				"own":    {Enabled: true, APIKey: "k", Models: []string{"writer", "gpt-4o"}},
+				"router": {Enabled: true, APIKey: "k", Models: []string{"deepseek/writer"}},
+			},
+			Routing: &tenant.RoutingConfig{ModelTimeouts: timeouts},
+		}
+	}
+
+	for _, tt := range []struct {
+		name, model string
+		timeouts    map[string]string
+		want        time.Duration
+	}{
+		{"the org's provider", "own/writer", map[string]string{"writer": "15m"}, 15 * time.Minute},
+		{"the org's provider in another case", "Own/writer", map[string]string{"writer": "15m"}, 15 * time.Minute},
+		{"the gateway's provider", "platform/gpt-4o", map[string]string{"gpt-4o": "15m"}, 15 * time.Minute},
+		{"the whole id wins", "own/writer", map[string]string{"writer": "15m", "own/writer": "5m"}, 5 * time.Minute},
+		{"a bad value under the whole id leaves the plain name's", "own/writer", map[string]string{"writer": "15m", "own/writer": "soon"}, 15 * time.Minute},
+		{"a model whose own name has a slash is another model", "deepseek/writer", map[string]string{"writer": "15m"}, time.Minute},
+		{"such a model named with its provider", "router/deepseek/writer", map[string]string{"deepseek/writer": "15m"}, 15 * time.Minute},
+		{"config.yaml's timeout, when the org has none", "platform/gpt-4o", nil, 2 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Model = tt.model
+			orgCfg := org(tt.timeouts)
+			r := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+			if got := h.requestTimeoutFor(rc, r, orgCfg); got != tt.want {
+				t.Errorf("the request's timeout = %v, want %v", got, tt.want)
+			}
+			got, configured := h.resolveModelTimeoutFor(orgCfg, tt.model, 0)
+			if configured != (tt.want != time.Minute) || (configured && got != tt.want) {
+				t.Errorf("one attempt's timeout = %v (configured %v), want %v", got, configured, tt.want)
+			}
+		})
 	}
 }
