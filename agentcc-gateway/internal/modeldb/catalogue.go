@@ -81,12 +81,11 @@ func (c *Catalogue) SetOverrides(overrides map[string]ModelOverride) {
 }
 
 // SetManaged swaps the managed providers' models (catalog.ModelInfos) and
-// keeps the last good catalogue. models is read under the lock, so of two
-// refreshes at once the later one reads the newer models.
-func (c *Catalogue) SetManaged(models func() map[string]*ModelInfo) {
+// keeps the last good catalogue.
+func (c *Catalogue) SetManaged(models map[string]*ModelInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.managed = models()
+	c.managed = models
 	c.rebuild()
 }
 

@@ -149,7 +149,7 @@ func (s *Server) RefreshModelDB() {
 		return
 	}
 	if h.catalogue != nil {
-		h.catalogue.SetManaged(func() map[string]*modeldb.ModelInfo { return h.catalog.Load().ModelInfos() })
+		h.catalogue.SetManaged(h.catalog.Load().ModelInfos())
 		return
 	}
 	var overrides map[string]modeldb.ModelOverride

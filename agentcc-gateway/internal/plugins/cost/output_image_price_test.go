@@ -42,10 +42,14 @@ func imageLineRC(t *testing.T, provider, model, message, parts string) *models.R
 // for a call with no image in it, as its own provider and under its own name.
 func TestEachListedChatModelPricesATextCall(t *testing.T) {
 	p := bundledPlugin()
-	checked, images := 0, 0
+	checked, images, skipped := 0, 0, 0
 	for key, m := range modeldb.BundledModels {
 		draws := m.Mode == modeldb.ModeImageGeneration && m.Pricing.OutputPerImage > 0
-		if (m.Mode != modeldb.ModeChat && !draws) || !(m.Pricing.InputPerToken > 0) {
+		if m.Mode != modeldb.ModeChat && !draws {
+			continue
+		}
+		if !(m.Pricing.InputPerToken > 0) {
+			skipped++
 			continue
 		}
 		checked++
@@ -58,8 +62,9 @@ func TestEachListedChatModelPricesATextCall(t *testing.T) {
 			t.Errorf("%s: cost %q, source %q", key, rc.Metadata["cost"], rc.Metadata["cost_source"])
 		}
 	}
-	if checked < 3400 || images < 25 {
-		t.Fatalf("only %d models checked, %d of them image models", checked, images)
+	t.Logf("%d models checked, %d of them image models; %d have no input token price", checked, images, skipped)
+	if checked < 3800 || images < 25 {
+		t.Error("the bundled list lost many of the models this test is for")
 	}
 }
 

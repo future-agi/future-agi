@@ -235,7 +235,8 @@ For `zdr` and `data_collection: deny` on your own keys, mark the provider as
   its price in `model_database.overrides` under `<provider>/mistral-large`:
   `pricing.input_per_token`, `pricing.output_per_token` and
   `pricing.cached_input_per_token`, in USD per token. That key changes the
-  price of that provider only.
+  price of that provider only. The trace collector's bundled price for
+  `mistral/mistral-large-latest` changes too.
 - A refresh of the managed providers' models keeps the daily price list, and
   the daily fetch and a config reload keep the managed models. Each dropped
   the other's before.
