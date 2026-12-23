@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"net/http"
 	"testing"
 	"time"
 
@@ -36,7 +35,7 @@ func TestMCPRejectedKeyStatesMatchUnknownKeyResponse(t *testing.T) {
 	}
 	s.SetIdentity(Identity{Keys: ks})
 
-	unknownResp := mcpRequest(s, http.MethodPost, bearer("uniform-unknown-key"))
+	unknownResp := postMCP(t, s, toolsListMsg(), bearer("uniform-unknown-key"))
 	requireAuthError(t, unknownResp, AuthInvalidAPIKey, "unknown key")
 	wantBody := unknownResp.Body.String()
 
@@ -49,7 +48,7 @@ func TestMCPRejectedKeyStatesMatchUnknownKeyResponse(t *testing.T) {
 		{name: "inactive", key: "uniform-inactive-key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := mcpRequest(s, http.MethodPost, bearer(tc.key))
+			w := postMCP(t, s, toolsListMsg(), bearer(tc.key))
 			requireAuthError(t, w, AuthInvalidAPIKey, tc.name+" key")
 			if w.Body.String() != wantBody {
 				t.Fatalf("%s key body = %s, want identical to unknown key body %s", tc.name, w.Body.String(), wantBody)
