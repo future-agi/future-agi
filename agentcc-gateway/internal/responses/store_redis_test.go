@@ -3,6 +3,7 @@ package responses
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -240,5 +241,40 @@ func TestRedisStore_ReadsAnEarlierRecord(t *testing.T) {
 	}
 	if !s.Delete("resp", "org") || s.Get("resp", "org") != nil {
 		t.Error("an earlier record cannot be deleted")
+	}
+}
+
+// A stream's id is written in the background, so it can arrive after the final
+// answer or after a delete.
+func TestRedisStore_StreamIDNeverReplacesARecord(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	s := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+	answer := []byte(`{"id":"resp"}`)
+	streamID := func(id string) bool { return s.PutBound(id, "org", "binding-stream", nil) }
+	record := func(id string) map[string]string {
+		return client.Redis().HGetAll(t.Context(), s.redis.respKey("org", id)).Val()
+	}
+
+	if !streamID("first") || !s.PutBound("first", "org", "binding", answer) {
+		t.Fatal("the answer must replace the stream's id")
+	}
+	if got := s.Get("first", "org"); got == nil || string(got.Body) != string(answer) || !s.CanContinue("first", "org", "binding") {
+		t.Errorf("after the id and the answer: %+v", got)
+	}
+
+	s.PutBound("late", "org", "binding", answer)
+	before := record("late")
+	if streamID("late") || !maps.Equal(record("late"), before) {
+		t.Errorf("a late id changed the answer: %v, was %v", record("late"), before)
+	}
+
+	s.Delete("late", "org")
+	before = record("late")
+	if streamID("late") || !maps.Equal(record("late"), before) || s.CanContinue("late", "org", "binding-stream") {
+		t.Errorf("a late id changed the mark of a deleted response: %v, was %v", record("late"), before)
 	}
 }
