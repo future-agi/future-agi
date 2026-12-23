@@ -21,11 +21,11 @@ interface ProviderStatus {
 }
 
 test(
-  "GW-E2E-086: a provider that fails many of the organization's requests does not read Healthy",
+  "GW-E2E-087: a provider that fails many of the organization's requests does not read Healthy",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
-      id: "GW-E2E-086",
+      id: "GW-E2E-087",
       area: "gateway",
       userGoal:
         "A platform engineer sees on Providers which provider fails the organization's requests",
