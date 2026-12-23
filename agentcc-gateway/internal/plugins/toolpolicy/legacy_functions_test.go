@@ -207,6 +207,8 @@ func TestLegacyFunctionNameCheckedIsTheNameSent(t *testing.T) {
 		{"function_call with Name after name", `"function_call": {"name": "delete_records", "Name": "get_weather"}`, true},
 		{"functions with name twice", `"functions": [{"name": "delete_records", "name": "get_weather"}]`, false},
 		{"function_call with name twice", `"function_call": {"name": "delete_records", "name": "get_weather"}`, false},
+		{"functions with a denied Name beside name", `"functions": [{"name": "get_weather", "Name": "delete_records"}]`, false},
+		{"function_call with a denied NAME beside name", `"function_call": {"name": "get_weather", "NAME": "delete_records"}`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -232,5 +234,30 @@ func TestLegacyFunctionNameCheckedIsTheNameSent(t *testing.T) {
 				t.Fatalf("the denied name is sent to the provider: %s", sent)
 			}
 		})
+	}
+}
+
+// Text that JSON decoding replaces is sent as the policy read it.
+func TestLegacyFunctionNameIsSentAsDecoded(t *testing.T) {
+	name, sent, ok := legacyFunctionName(json.RawMessage(`{"name": "get_weather\ud800", "parameters": {"b": 12345678901234567890, "a": 1}}`))
+	if !ok || name != "get_weather\ufffd" {
+		t.Fatalf("name = %q, ok = %v", name, ok)
+	}
+	want := `{"name":"get_weather\ufffd","parameters":{"b":12345678901234567890,"a":1}}`
+	if got := string(sent); got != want && got != strings.ReplaceAll(want, `\ufffd`, "\ufffd") {
+		t.Fatalf("sent = %s, want %s", got, want)
+	}
+}
+
+func TestLegacyFunctionStripKeepsOnlyCheckedNames(t *testing.T) {
+	p := makeOrgPlugin(t, "org-1", "strip", nil, []string{"delete_records"}, 0)
+	rc := makeLegacyRC(t, `{"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}], "functions": [{"name": "delete_records", "Name": "get_weather"}, {"name": "get_weather", "Name": "delete_records"}]}`)
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
+
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("request refused: %v", res.Error)
+	}
+	if got, want := string(rc.Request.Extra["functions"]), `[{"name":"get_weather"}]`; got != want {
+		t.Fatalf("functions = %s, want %s", got, want)
 	}
 }

@@ -331,6 +331,13 @@ func legacyFunctionName(raw json.RawMessage) (string, json.RawMessage, bool) {
 	if json.Unmarshal(obj["name"], &name) != nil || strings.TrimSpace(name) == "" {
 		return "", nil, false
 	}
+	// Send the decoded name, and no second name under another letter case.
+	for key := range obj {
+		if key != "name" && strings.EqualFold(key, "name") {
+			delete(obj, key)
+		}
+	}
+	obj["name"], _ = json.Marshal(name) // a string always encodes
 	checked, err := json.Marshal(obj)
 	return name, checked, err == nil
 }
