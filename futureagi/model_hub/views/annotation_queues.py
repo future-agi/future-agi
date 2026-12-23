@@ -10166,7 +10166,8 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        if serializer.validated_data.get("enabled", instance.enabled):
+        # The limit applies when a rule is switched on, not to edits of one already on.
+        if not instance.enabled and serializer.validated_data.get("enabled", False):
             check = automation_rule_entitlement_check(instance)
             if check is not None and not check.allowed:
                 return self._gm.forbidden_response(check.reason)

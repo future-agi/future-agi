@@ -2682,9 +2682,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["API_MAX_PAGE_SIZE"]
-    default = "`200`"
+    default = "`1000`"
     setups = ["S", "D", "H"]
-    text = "Maximum page size returned by API list endpoints (`common.utils.page_limits`). Larger requested `page_size` or `limit` values are clamped to this cap, except endpoints whose published contract sets a higher explicit cap. Non-positive or non-numeric values fall back to `200`."
+    text = "Maximum page size returned by API list endpoints (`common.utils.page_limits`). Larger requested `page_size` or `limit` values are clamped to this cap, except on endpoints that set their own cap. Non-positive or non-numeric values fall back to `1000`."
 
     [[part.section.row]]
     keys = ["CORS_ALLOWED_ORIGINS"]

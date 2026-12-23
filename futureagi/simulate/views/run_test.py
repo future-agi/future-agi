@@ -6726,8 +6726,8 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
 
 MAX_EXECUTION_IDS = 100
 # Summary rows are small, and the runs filter index reads them 500 at a time
-# (frontend RUN_INDEX_PAGE_SIZE), so they keep a cap above the global one.
-EXECUTION_SUMMARY_MAX_PAGE_SIZE = 500
+# (frontend RUN_INDEX_PAGE_SIZE), so a lower API_MAX_PAGE_SIZE does not apply here.
+EXECUTION_SUMMARY_MAX_PAGE_SIZE = 1_000
 
 
 def _execution_summaries(request, run_test, status_filter: str) -> Response:

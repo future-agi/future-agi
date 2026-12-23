@@ -32,7 +32,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.viewsets import ModelViewSet
 
-from common.utils.page_limits import clamp_page_size
+from common.utils.page_limits import clamp_page_size, enforce_page_size
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
@@ -47,6 +47,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import MAX_PAGE_SIZE
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.db_routing import DATABASE_FOR_PROJECT_VERSION_IDS
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -112,13 +113,16 @@ def _parse_zero_based_pagination(
     raw_page_size: int | str | None,
     *,
     default_page_size: int = 30,
+    max_page_size: int | None = None,
 ) -> tuple[int, int]:
     """Parse zero-based ``page_number`` and clamp ``page_size`` to API bounds."""
     try:
         page_number = max(0, int(raw_page_number)) if raw_page_number is not None else 0
     except (TypeError, ValueError):
         page_number = 0
-    page_size = clamp_page_size(raw_page_size, default=default_page_size)
+    page_size = clamp_page_size(
+        raw_page_size, default=default_page_size, max_page_size=max_page_size
+    )
     return page_number, page_size
 
 
@@ -715,6 +719,9 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def get_export_data(self, request, *args, **kwargs):
+        # The CSV has no row count or next page to show that rows are missing, so
+        # a page over the limit is refused, never shortened.
+        enforce_page_size(request.query_params.get("page_size"))
         try:
             serializer = ProjectVersionExportSerializer(data=request.data)
             if serializer.is_valid():
@@ -1201,6 +1208,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 self.request.query_params.get("page_number"),
                 self.request.query_params.get("page_size"),
                 default_page_size=30,
+                max_page_size=MAX_PAGE_SIZE,
             )
             start = page_number * page_size
             end = start + page_size

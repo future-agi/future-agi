@@ -8,8 +8,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.models.audit_log import AuditLog
+from tfc.capabilities import service as capability_service
 from tfc.constants.levels import Level
 from tfc.ee_gating import EEFeature, check_ee_feature
+from tfc.licensing.types import DeploymentLocation
 from tfc.utils.general_methods import GeneralMethods
 
 
@@ -39,7 +41,15 @@ class OrganizationAuditLogListAPIView(APIView):
                 "Only organization owners and admins can view audit logs."
             )
 
-        check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
+        # Self-hosted admins read their own organization's log without a licence;
+        # on cloud the plan decides.
+        self_hosted = (
+            capability_service.is_configured()
+            and capability_service.get_deployment_location()
+            == DeploymentLocation.SELF_HOSTED
+        )
+        if not self_hosted:
+            check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
 
         qs = (
             AuditLog.no_workspace_objects.filter(organization=org)

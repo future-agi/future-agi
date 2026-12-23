@@ -469,6 +469,37 @@ class TestAutomationDestinationsActionsAndPairwiseE2E:
         ):
             assert automation_rule_entitlement_check(rule) is None
 
+    def test_project_rule_already_on_can_be_edited_over_the_plan_limit(self):
+        org, ws, user, project = _setup_tenant()
+        rule = AutomationRule.no_workspace_objects.create(
+            organization=org,
+            project=project,
+            name="Enabled rule",
+            destination="add_tags",
+            source_type="trace",
+            action_config={"tags": ["needs-review"]},
+            conditions={"filter": []},
+            enabled=True,
+            created_by=user,
+        )
+
+        with patch(
+            "ee.usage.services.entitlements.Entitlements.can_create",
+            return_value=SimpleNamespace(allowed=False, reason="Plan limit reached"),
+        ):
+            resp = _api_call(
+                "patch",
+                f"/model-hub/projects/{project.pk}/automation-rules/{rule.pk}/",
+                user=user,
+                org=org,
+                ws=ws,
+                data={"name": "Renamed rule", "enabled": True},
+            )
+
+        assert resp.status_code == 200, resp.data
+        rule.refresh_from_db()
+        assert rule.name == "Renamed rule"
+
 
 class _BatchReader:
     """``get_reader()`` stand-in recording how many ids each statement binds."""

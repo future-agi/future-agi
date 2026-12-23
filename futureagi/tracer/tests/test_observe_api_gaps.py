@@ -527,6 +527,23 @@ def test_public_automation_rules_list_detail_enable_disable_with_persisted_rule(
     assert enable_resp.json()["data"]["enabled"] is True
     assert AutomationRule.no_workspace_objects.get(pk=rule.id).enabled is True
 
+    # Over the plan limit, enabling a rule that is on still answers 200 unchanged;
+    # a rule that is off stays off.
+    monkeypatch.setattr(
+        "model_hub.utils.annotation_queue_helpers.automation_rule_entitlement_check",
+        lambda _rule: SimpleNamespace(allowed=False, reason="Plan limit reached"),
+    )
+    rule_url = f"/tracer/public/v1/projects/{project_a.id}/automation-rules/{rule.id}/"
+    enabled_again = full_client.post(f"{rule_url}enable/", {}, format="json")
+    assert enabled_again.status_code == status.HTTP_200_OK, enabled_again.content
+    assert enabled_again.json()["data"]["enabled"] is True
+
+    disabled = full_client.post(f"{rule_url}disable/", {}, format="json")
+    assert disabled.status_code == status.HTTP_200_OK, disabled.content
+    refused = full_client.post(f"{rule_url}enable/", {}, format="json")
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+    assert AutomationRule.no_workspace_objects.get(pk=rule.id).enabled is False
+
     # Cross-org project lookup returns 404
     cross_resp = read_client.get(
         f"/tracer/public/v1/projects/{project_b.id}/automation-rules/{rule.id}/"
