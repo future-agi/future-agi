@@ -2744,7 +2744,9 @@ class TestAuditRegressionsB1ToB10:
 
         from simulate.selectors.run_cost import run_cost_summaries, run_cost_summary
 
-        # Reading the organization's plan is counted apart: once, not per run.
+        # The plan lookup of the sandbox rates is counted apart: once per
+        # organization, not per run. (cloud_billing leaves out the V2 rate lookup,
+        # which reads the plan for each rate, also once per organization.)
         plan_reads: list[str] = []
         monkeypatch.setattr(
             harness_usage,

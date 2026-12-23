@@ -29,9 +29,13 @@ def _spelled(char, rng):
         f"&#x{code:X};",
         f"\\U{code:08x}",
     ]
-    forms += {" ": ["+"], "&": ["&amp;"], '"': ["&quot;", '\\"'], "'": ["\\'"]}.get(
-        char, []
-    )
+    forms += {
+        " ": ["+"],
+        "&": ["&amp;"],
+        '"': ["&quot;", '\\"'],
+        "'": ["\\'"],
+        "€": ["&#128;", "&euro;"],
+    }.get(char, [])
     return rng.choice(forms)
 
 
@@ -65,6 +69,8 @@ def test_the_same_characters_are_masked_as_by_a_search_of_the_whole_log(seed):
         encode = rng.random() < 0.7
         pieces.append("".join(_spelled(c, rng) if encode else c for c in value))
         pieces.append("".join(rng.choice(_LETTERS) for _ in range(rng.randrange(9))))
+        # Far from the others, a value has nothing near it that helps to find it.
+        pieces.append("z" * rng.choice((0, 700)))
     text = "".join(pieces)
 
     expected = _covered(_whole_log_spans(text, held))
@@ -87,6 +93,33 @@ def test_an_escape_that_is_very_wide_or_stands_for_nothing_hides_no_value(text):
     expected = _covered(_whole_log_spans(text, held))
 
     assert _covered(diagnostics._held_spans(text, held)) == expected
+
+
+@pytest.mark.parametrize("last", ["\\n", "\\u000a", "\\U0000000a", "%0A", "&#10;"])
+def test_a_value_that_ends_with_a_line_break_is_masked_however_it_is_written(last):
+    secret = "hunter2-prod-9f3c\n"
+    log = '{"argv": ["hunter2-prod-9f3c' + last + '"]} ' + "z" * 2000 + "\nnext line"
+
+    expected = _covered(_whole_log_spans(log, (secret,)))
+
+    assert len(expected) == len("hunter2-prod-9f3c") + len(last)
+    assert _covered(diagnostics._held_spans(log, (secret,))) == expected
+
+
+def test_a_value_is_masked_where_it_stands_without_its_line_break():
+    redacted = diagnostics.redact_log_text(
+        "using hunter2-prod-9f3c now", ("hunter2-prod-9f3c\n",)
+    )
+
+    assert redacted == "using [REDACTED] now"
+
+
+def test_a_number_that_is_no_character_does_not_withhold_the_log():
+    redacted = diagnostics.redact_log_text(
+        r"path C:\Udeadbeef and \U00110000 with secret%2Dvalue-1", ("secret-value-1",)
+    )
+
+    assert redacted == r"path C:\Udeadbeef and \U00110000 with [REDACTED]"
 
 
 def test_a_log_is_not_searched_for_values_that_it_does_not_spell_with_an_escape():

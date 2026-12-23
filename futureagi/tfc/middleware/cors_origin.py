@@ -9,7 +9,9 @@ from tfc.utils.request_id import request_id_middleware
 
 # Another site's page posts a form to these: a customer's identity provider, and
 # the AWS and Google Cloud marketplaces. No allowlist can name every sender, and
-# each view checks the signed message or token it is sent, not the sender.
+# what is sent proves itself: the marketplace views check their token, and a SAML
+# response is only stored here. saml2_auth's CompleteView then checks its
+# signature and the cookie of the browser that started the sign-in.
 EXTERNAL_FORM_POST_PATHS = frozenset(
     {
         "/saml2_auth/acs/",

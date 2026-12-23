@@ -6,7 +6,7 @@ the built-in, so the backend scores it instead of refusing it. Keep the text
 exactly as it was stored.
 """
 
-_EMBEDDING_SIMILARITY = r'''
+_EMBEDDING_SIMILARITY = r"""
 def evaluate(input, output, expected, context, **kwargs):
     import base64
     import json
@@ -109,6 +109,6 @@ def evaluate(input, output, expected, context, **kwargs):
         "score": float(round(max(0.0, min(1.0, similarity)), 4)),
         "reason": f"Cosine similarity ({modality}): {similarity:.4f}",
     }
-'''
+"""
 
 EARLIER_BUILTIN_CODE = (_EMBEDDING_SIMILARITY,)

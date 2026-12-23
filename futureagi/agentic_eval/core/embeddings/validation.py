@@ -8,7 +8,7 @@ store an error rather than a score. Messages never include response contents.
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, cast
 
 
 def validate_embedding_batch(embeddings: Any, expected_count: int) -> None:
@@ -62,4 +62,4 @@ def parse_embedding_response(
     ):
         embeddings = [embeddings]
     validate_embedding_batch(embeddings, expected_count)
-    return embeddings
+    return cast("list[list[float]]", embeddings)

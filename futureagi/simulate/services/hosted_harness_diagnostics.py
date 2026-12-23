@@ -240,20 +240,22 @@ def _json_string_values(value: Any) -> Iterable[str]:
 
 
 def _secret_fragments(values: Iterable[str]) -> list[str]:
-    fragments: set[str] = set()
+    found: list[str] = []
     for value in values:
         text = str(value or "")
-        if len(text) >= _MIN_SECRET_FRAGMENT_LENGTH:
-            fragments.add(text)
+        found.append(text)
         try:
             document = json.loads(text)
         except (TypeError, ValueError):
             continue
-        fragments.update(
-            item
-            for item in _json_string_values(document)
-            if len(item) >= _MIN_SECRET_FRAGMENT_LENGTH
-        )
+        found.extend(_json_string_values(document))
+    # A program often uses, and prints, a value without the line break after it.
+    fragments = {
+        spelling
+        for item in found
+        for spelling in (item, item.strip())
+        if len(spelling) >= _MIN_SECRET_FRAGMENT_LENGTH
+    }
     return sorted(fragments, key=len, reverse=True)
 
 

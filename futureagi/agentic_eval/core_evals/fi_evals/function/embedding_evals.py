@@ -129,7 +129,7 @@ def _as_data_uri(value: str, mime: str, max_bytes: int) -> str:
         )
     except ValueError:
         raise  # The guard's own refusal, which names the host at most.
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - external download; raised again without the address
         raise ValueError(f"Failed to fetch media URL ({type(e).__name__})") from None
     if not 200 <= response.status_code < 300:
         raise ValueError(f"Failed to fetch media URL (HTTP {response.status_code})")
