@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { camelCase } from "lodash";
 import axios from "src/utils/axios";
+import { getApiErrorData } from "src/utils/apiError";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
@@ -1042,7 +1043,7 @@ const useLockAction = (envId, action) => {
         invalidateRlTraining(queryClient, envId);
         return;
       }
-      const code = error?.error || error?.response?.data?.error;
+      const code = getApiErrorData(error).error;
       if (status === 409 && code === "version_conflict") {
         // Default pair moved underneath the user: refresh Overview followers too.
         queryClient.invalidateQueries({

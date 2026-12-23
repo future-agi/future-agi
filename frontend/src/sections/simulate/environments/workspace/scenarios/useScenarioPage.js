@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
+import { getApiErrorStatus } from "src/utils/apiError";
 import { selectableRowIds } from "./scenarios.constants";
 import { ageGroupLabel } from "./personaLabels";
 
@@ -56,7 +57,7 @@ export default function useScenarioPage({
   const previous =
     query.isError &&
     !query.data &&
-    query.error?.response?.status !== 404 &&
+    getApiErrorStatus(query.error) !== 404 &&
     lastPage.current?.jobId === jobId
       ? lastPage.current
       : null;

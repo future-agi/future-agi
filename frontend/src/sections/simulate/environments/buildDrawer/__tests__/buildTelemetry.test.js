@@ -82,6 +82,26 @@ describe("buildTelemetry", () => {
     });
   });
 
+  it("classifies the errors the app's axios rejects with", () => {
+    expect(
+      classifyErrorReason({ statusCode: 403, detail: "Not allowed." }),
+    ).toEqual({ failureClass: "auth_error", httpStatus: 403 });
+    expect(
+      classifyErrorReason({
+        statusCode: 422,
+        detail: "Repository acme/secret was not found, or it is private",
+      }),
+    ).toEqual({ failureClass: "private_repo_or_not_found", httpStatus: 422 });
+    expect(classifyErrorReason({ statusCode: 503 })).toEqual({
+      failureClass: "bad_gateway",
+      httpStatus: 503,
+    });
+    expect(classifyErrorReason({ transportCode: "ERR_NETWORK" })).toEqual({
+      failureClass: "network_error",
+      httpStatus: null,
+    });
+  });
+
   it("emits step-level funnel events with expected properties and no secrets", () => {
     trackBuildDrawerOpened({ way: "world:retail:start", resumed: true });
     expect(mockTrackEvent).toHaveBeenLastCalledWith(

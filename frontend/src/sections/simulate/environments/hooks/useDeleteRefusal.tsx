@@ -16,6 +16,7 @@ import UnlockConfirm, {
 } from "../workspace/overview/UnlockConfirm";
 import useSimulationAccess from "./useSimulationAccess";
 import { invalidateRlTraining } from "src/api/rl-training/keys";
+import { getApiErrorData } from "src/utils/apiError";
 
 // The lock a refused delete names, with the pair its confirmation names.
 interface LockedVersionRef extends UnlockTarget {
@@ -48,15 +49,14 @@ const unlockVersion = unlockVersionJs as unknown as (
 // The locked version a refused delete names, when the refusal is one. Both its id
 // and its label are optional in the contract, so the action needs both.
 const lockedVersionOf = (error: unknown): LockedVersionRef | null => {
-  const failure = error as { response?: { data?: unknown } } | null;
-  const body = (failure?.response?.data ?? error) as {
+  const body = getApiErrorData(error) as {
     error?: string;
     locked_version_id?: string | null;
     label?: string | null;
     environment_label?: string | null;
     suite_label?: string | null;
-  } | null;
-  return body?.error === "version_locked" &&
+  };
+  return body.error === "version_locked" &&
     body.locked_version_id &&
     body.label
     ? {

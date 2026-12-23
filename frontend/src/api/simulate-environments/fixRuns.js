@@ -10,6 +10,7 @@ import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useEpochSocket, usePageVisible } from "src/hooks/useEpochSocket";
 import { ENVIRONMENT_LIST_STALE_TIME_MS } from "src/hooks/useEnvironmentStatusSocket";
 import axios, { endpoints } from "src/utils/axios";
+import { getApiErrorData, getApiErrorStatus } from "src/utils/apiError";
 
 import { fetchRunCalls, mapCallRow } from "./runCalls";
 import { isDesignEnvId } from "./designEnvironment";
@@ -124,10 +125,7 @@ export async function getFixRun(fixId) {
   return res.data;
 }
 
-// The app's axios rejects with the body spread plus statusCode; an
-// axios-style { response } is accepted too.
-export const isNotFound = (error) =>
-  (error?.response?.status ?? error?.statusCode) === 404;
+export const isNotFound = (error) => getApiErrorStatus(error) === 404;
 
 // Only a list showing a live fix polls, so a list of other statuses (Ready for
 // review, say) would miss the fix that just reached it. The list that saw it
@@ -432,11 +430,9 @@ const PATCH_OFFER_CODES = new Set([
   "github_repository_invalid",
 ]);
 
-// The app's axios rejects with the body spread plus statusCode; an
-// axios-style { response } is accepted too.
 export function fixErrorOf(error) {
-  const data = error?.response?.data ?? error ?? {};
-  const status = error?.response?.status ?? error?.statusCode;
+  const data = getApiErrorData(error);
+  const status = getApiErrorStatus(error);
   if (status === 402) {
     const stringCode =
       typeof data.error === "string" && /^[a-z][a-z0-9_]*$/.test(data.error)

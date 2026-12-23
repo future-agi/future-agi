@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { getApiErrorText } from "src/utils/apiError";
 import {
   Alert,
   Box,
@@ -121,10 +122,7 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
         onSuccess: () => setEgressDraft(null),
         onError: (e) =>
           setEgressError(
-            e?.response?.data?.message ||
-              e?.response?.data?.detail ||
-              e?.message ||
-              "Couldn't update egress domains.",
+            getApiErrorText(e) || "Couldn't update egress domains.",
           ),
       },
     );

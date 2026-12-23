@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { getApiErrorText } from "src/utils/apiError";
 
 export interface LivekitCredentials {
   livekitUrl?: string;
@@ -18,14 +19,6 @@ interface LivekitCheckResult {
 export type LivekitCheckStatus = "idle" | "validating" | "valid" | "invalid";
 
 const FALLBACK_ERROR = "Validation failed";
-
-const failureMessage = (failure: unknown): string => {
-  const { response, message } = (failure ?? {}) as {
-    response?: { data?: { error?: string } };
-    message?: string;
-  };
-  return response?.data?.error || message || FALLBACK_ERROR;
-};
 
 // A refused or failed check is an answer to show beside the fields, so it
 // resolves instead of rejecting.
@@ -53,7 +46,10 @@ async function checkLivekitCredentials({
     if (result?.valid) return { valid: true };
     return { valid: false, error: result?.error || FALLBACK_ERROR };
   } catch (failure) {
-    return { valid: false, error: failureMessage(failure) };
+    return {
+      valid: false,
+      error: getApiErrorText(failure, ["error", "message"]) || FALLBACK_ERROR,
+    };
   }
 }
 

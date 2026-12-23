@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { getApiErrorData } from "src/utils/apiError";
 import { apiPath } from "src/api/contracts/api-surface";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
@@ -271,8 +272,7 @@ const staleReviewCodes = new Set([
 ]);
 
 const isStaleReview = (error, status) =>
-  status === 409 &&
-  staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
+  status === 409 && staleReviewCodes.has(getApiErrorData(error).error);
 
 // The import and its review, which lives under the import's key.
 const refreshReview = (client, envId, importId) =>

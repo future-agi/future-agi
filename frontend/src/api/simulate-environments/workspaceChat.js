@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
+import { getApiErrorData, getApiErrorText } from "src/utils/apiError";
 import { apiPath } from "src/api/contracts/api-surface";
 import {
   sendHarnessConversationMessage,
@@ -136,8 +137,8 @@ function isAllowedOptionAnswer(content, open, selectedOptions) {
 }
 
 function isBuildInProgressError(err) {
-  const code = err?.error || err?.response?.data?.error || err?.code;
-  return code === "build_in_progress";
+  const { error, code } = getApiErrorData(err);
+  return (error || code) === "build_in_progress";
 }
 
 // A harness-origin env carries the job id as env.id (env.id === job.job_id). Only
@@ -190,9 +191,7 @@ export function useWorkspaceChat(env, { source } = {}) {
     onError: (err, { requestId }) => {
       const buildBlocked = isBuildInProgressError(err);
       const notice = buildBlocked
-        ? err?.message ||
-          err?.response?.data?.message ||
-          DEFAULT_BUILD_IN_PROGRESS_NOTICE
+        ? getApiErrorText(err) || DEFAULT_BUILD_IN_PROGRESS_NOTICE
         : null;
       if (buildBlocked) {
         setBuildInProgressNotice(notice);

@@ -16,6 +16,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useForm } from "react-hook-form";
+import { getApiErrorText } from "src/utils/apiError";
 import {
   type RlUiHeldOutItem,
   useStartRlHeldOutEvaluation,
@@ -57,13 +58,7 @@ function stateColor(
 
 function startErrorMessage(err: unknown): string | null {
   if (!err) return null;
-  const { response, message } = err as {
-    response?: { data?: { message?: string } };
-    message?: string;
-  };
-  return (
-    response?.data?.message || message || "Could not start blind evaluation."
-  );
+  return getApiErrorText(err) || "Could not start blind evaluation.";
 }
 
 export default function HeldOutPanel({

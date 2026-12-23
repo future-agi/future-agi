@@ -12,6 +12,7 @@ import {
 import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { getApiErrorStatus, getApiErrorText } from "src/utils/apiError";
 import SideDrawer from "../../../../components/SideDrawer";
 import {
   useDebugAnalysis,
@@ -49,16 +50,12 @@ function rerunErrorMessage(error) {
   if (!error) return null;
   const refusal = refusalMessage(error);
   if (refusal) return refusal;
-  const statusCode = error?.statusCode ?? error?.response?.status;
+  const statusCode = getApiErrorStatus(error);
   if (statusCode === 402 || statusCode === 403) {
-    const detail =
-      error?.response?.data?.message ||
-      error?.response?.data?.detail ||
-      error?.message;
-    if (typeof detail === "string" && detail.trim()) {
-      return detail.trim();
-    }
-    return "Insufficient credits or usage limit reached to re-run analysis.";
+    return (
+      getApiErrorText(error) ||
+      "Insufficient credits or usage limit reached to re-run analysis."
+    );
   }
   return "Couldn't re-run analysis. Try again.";
 }

@@ -24,6 +24,7 @@ import {
   type ScheduleCadence,
   type SuiteSchedule,
 } from "src/api/simulate-environments/suiteSchedules";
+import { getApiErrorText } from "src/utils/apiError";
 
 import SideDrawer from "../../components/SideDrawer";
 import {
@@ -34,12 +35,8 @@ import {
   runResultLabel,
 } from "./suiteSchedules.copy";
 
-function errorMessage(error: unknown, fallback: string): string {
-  const data = (error as { response?: { data?: Record<string, unknown> } })
-    ?.response?.data;
-  const message = data?.message ?? data?.detail;
-  return typeof message === "string" && message ? message : fallback;
-}
+const errorMessage = (error: unknown, fallback: string): string =>
+  getApiErrorText(error) || fallback;
 
 function History({ envId, scheduleId }: { envId: string; scheduleId: string }) {
   const { data, isLoading } = useSuiteScheduleHistory(envId, scheduleId);
