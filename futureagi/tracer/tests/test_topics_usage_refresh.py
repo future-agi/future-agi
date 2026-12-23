@@ -6,7 +6,9 @@ them."""
 from __future__ import annotations
 
 import threading
+import time
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 from django.core.cache import cache
@@ -26,6 +28,7 @@ from tracer.services.topics import (
     usage_refresh,
 )
 from tracer.tests._topics import live, topic
+from tracer.tests.test_topics_hour_counts import another_project
 from tracer.tests.test_topics_overview_2_reads import WINDOW, at, fact
 
 pytestmark = pytest.mark.django_db
@@ -37,13 +40,32 @@ class Reader:
     def __init__(self):
         self.usage = {}
         self.asked = []
+        self.since = []
         self.fails = False
+        # The sessions no read that holds one of can end.
+        self.unreadable = set()
+        # When the spans of a session are of, where a read bounded by days asks.
+        self.spans_at = {}
+        # The most sessions a read can hold (None: any number).
+        self.holds = None
+        # The seconds a read takes, on the test's own clock (``clock``).
+        self.takes = 0
+        self.now = 1000.0
 
-    def usage_by_session_ids(self, ids, *, project_id, deadline=None):
+    def usage_by_session_ids(self, ids, *, project_id, since=None, deadline=None):
         self.asked.append(list(ids))
+        self.since.append(since)
+        self.now += self.takes
         if self.fails:
             raise RuntimeError("ClickHouse is away")
-        return {i: self.usage[i] for i in ids if i in self.usage}
+        if self.unreadable.intersection(ids) or len(ids) > (self.holds or len(ids)):
+            raise RuntimeError("Memory limit exceeded")
+        return {
+            i: self.usage[i]
+            for i in ids
+            if i in self.usage
+            and (since is None or self.spans_at.get(i, since) >= since)
+        }
 
 
 @pytest.fixture
@@ -65,8 +87,33 @@ def project(observe_project):
     return observe_project
 
 
+@pytest.fixture
+def clock(reader, monkeypatch):
+    """The job's own clock, which only a read moves (``Reader.takes``)."""
+    kept = SimpleNamespace(monotonic=lambda: reader.now, time=lambda: reader.now)
+    monkeypatch.setattr(usage_refresh, "time", kept)
+    return reader
+
+
 def metrics_of(made) -> dict:
     return TopicSessionFact.objects.get(pk=made.pk).metrics
+
+
+def unread(project, n, *, days=0) -> list:
+    """``n`` sessions stored without what their spans cost, newest first."""
+    return [
+        fact(project, None, at(days=days, hours=hour), metrics=dict(ROOTS_ONLY))
+        for hour in range(n)
+    ]
+
+
+def costs(made) -> list:
+    return [metrics_of(m)["cost_usd"] for m in made]
+
+
+def priced(reader, *made) -> None:
+    for m in made:
+        reader.usage[m.unit_id] = SpanUsage(cost=0.1, tokens=1, failed_traces=0)
 
 
 def test_a_stored_session_gets_what_all_its_spans_cost(reader, project):
@@ -136,12 +183,14 @@ def test_a_session_is_read_once(reader, project):
     gone = fact(project, None, at(hours=2), metrics={**ROOTS_ONLY, "cost_usd": 0.3})
 
     usage_refresh.refresh(project, "sessions")
-    assert reader.asked == [[gone.unit_id]]
+    # Looked for in its own days, then in every day.
+    assert reader.asked == [[gone.unit_id]] * 2 and reader.since[1] is None
+    reader.asked.clear()
     # Its spans are gone: what was read of it stays, and it is not asked again.
     assert metrics_of(gone)["cost_usd"] == 0.3
     assert metrics_of(counted) == done
     assert usage_refresh.refresh(project, "sessions") == {"read": 0, "left": False}
-    assert len(reader.asked) == 1
+    assert reader.asked == []
 
 
 def test_a_failed_read_leaves_the_sessions_for_the_next_pass(reader, project):
@@ -173,6 +222,161 @@ def test_sessions_are_read_a_batch_at_a_time_newest_first(reader, project, monke
     fact(project, None, at(hours=9), metrics=dict(ROOTS_ONLY))
     assert usage_refresh.refresh_all(0) == {"projects": 1, "read": 0, "left": 1}
     assert len(reader.asked) == 3
+
+
+def test_a_session_that_cannot_be_read_holds_no_other_back(
+    reader, project, monkeypatch
+):
+    """The batch it is in is halved down to it, the others are read in the same
+    pass, and it is passed over until half a day later."""
+    monkeypatch.setattr(usage_refresh, "BATCH", 4)
+    made = unread(project, 7)
+    priced(reader, *made)
+    bad = made[1]
+    reader.unreadable = {bad.unit_id}
+    TopicHourMark.objects.all().delete()
+
+    assert usage_refresh.refresh_all(30) == {"projects": 1, "read": 6, "left": 0}
+    assert costs(made) == [0.1, 0.0, *[0.1] * 5]
+    # Its hour is counted again all the same.
+    assert TopicHourMark.objects.filter(
+        project=project, hour=bad.started_at.replace(minute=0, second=0, microsecond=0)
+    ).exists()
+
+    reader.asked.clear()
+    assert usage_refresh.refresh(project, "sessions") == {"read": 0, "left": False}
+    assert reader.asked == []
+    reader.unreadable = set()
+    later = time.time() + usage_refresh.PASSED_S + 1
+    monkeypatch.setattr(
+        usage_refresh,
+        "time",
+        SimpleNamespace(monotonic=time.monotonic, time=lambda: later),
+    )
+    assert usage_refresh.refresh(project, "sessions") == {"read": 1, "left": False}
+    assert costs([bad]) == [0.1]
+
+
+def test_many_that_cannot_be_read_are_passed_over_a_few_at_a_time(
+    reader, project, monkeypatch
+):
+    """Three in a row end the project's turn; the next goes on after them."""
+    monkeypatch.setattr(usage_refresh, "BATCH", 1)
+    made = unread(project, 5)
+    priced(reader, *made)
+    reader.unreadable = {m.unit_id for m in made[:4]}
+    assert usage_refresh.refresh_all(30) == {"projects": 1, "read": 0, "left": 1}
+    assert costs(made) == [0.0] * 5
+    assert usage_refresh.refresh_all(30) == {"projects": 1, "read": 1, "left": 0}
+    assert costs(made) == [0.0] * 4 + [0.1]
+
+
+def test_while_clickhouse_is_away_no_session_is_passed_over(
+    reader, project, monkeypatch
+):
+    monkeypatch.setattr(usage_refresh, "BATCH", 2)
+    made = unread(project, 4)
+    priced(reader, *made)
+    reader.fails = True
+    for _ in range(5):
+        assert usage_refresh.refresh_all(30) == {"projects": 1, "read": 0, "left": 1}
+    reader.fails = False
+    reader.asked.clear()
+    assert usage_refresh.refresh_all(30) == {"projects": 1, "read": 4, "left": 0}
+    ids = [m.unit_id for m in made]
+    assert reader.asked == [ids[:2], ids[2:]]
+
+
+def test_a_read_the_end_of_the_turn_cut_short_is_begun_again(
+    clock, project, monkeypatch
+):
+    """With less time than a whole read it says nothing of its sessions: the
+    next pass begins with the same batch."""
+    monkeypatch.setattr(usage_refresh, "BATCH", 2)
+    made = unread(project, 4)
+    priced(clock, *made)
+    ids = [m.unit_id for m in made]
+    clock.unreadable = {ids[2]}
+    clock.takes = 20
+    until = clock.now + 30
+    assert usage_refresh.refresh(project, "sessions", until=until) == {
+        "read": 2,
+        "left": True,
+    }
+    assert clock.asked == [ids[:2], ids[2:]]
+    clock.unreadable = set()
+    clock.asked.clear()
+    assert usage_refresh.refresh(project, "sessions", until=clock.now + 30) == {
+        "read": 2,
+        "left": False,
+    }
+    assert clock.asked == [ids[2:]]
+
+
+def test_a_batch_grows_while_its_reads_are_quick(clock, project, monkeypatch):
+    """A size that failed is not tried again in the pass, and what a pass could
+    read is where the next begins."""
+    monkeypatch.setattr(usage_refresh, "BATCH", 4)
+    # The three passes below read 12, 4 and 8.
+    made = unread(project, 12 + 4 + 8)
+    priced(clock, *made)
+
+    def sizes(**kwargs):
+        clock.asked.clear()
+        usage_refresh.refresh(project, "sessions", **kwargs)
+        return [len(ids) for ids in clock.asked]
+
+    clock.holds = 2
+    clock.takes = 5
+    # The read of one after the failed one is of no session: whether ClickHouse
+    # answers at all.
+    assert sizes(until=clock.now + 40)[:5] == [4, 1, 2, 2, 2]
+    # Reads that take long stay the size they are.
+    clock.takes = usage_refresh.READ_MS / 1000
+    assert sizes(until=clock.now + 2 * clock.takes) == [2, 2]
+    clock.holds, clock.takes = None, 0
+    assert sizes() == [2, 4, 2]
+    assert costs(made) == [0.1] * len(made)
+
+
+def test_projects_take_turns_the_one_tried_longest_ago_first(
+    clock, project, monkeypatch
+):
+    """One whose reads take all of a pass, or never end, comes after the others
+    in the next: each gets the time of a whole read."""
+    monkeypatch.setattr(usage_refresh, "BATCH", 1)
+    slow = unread(project, 6)
+    priced(clock, *slow)
+    neighbour = another_project(project, "Neighbour")
+    live(neighbour)
+    theirs = unread(neighbour, 1)
+    priced(clock, *theirs)
+    clock.takes = 25
+    # Its share of 40 seconds would be 20: too short for a read that takes 25.
+    assert usage_refresh.refresh_all(40) == {"projects": 2, "read": 2, "left": 2}
+    assert costs(slow) == [0.1, 0.1, *[0.0] * 4] and costs(theirs) == [0.0]
+    clock.asked.clear()
+    assert usage_refresh.refresh_all(40)["projects"] == 2
+    assert clock.asked[0] == [theirs[0].unit_id]
+    assert costs(theirs) == [0.1]
+
+
+def test_only_the_days_its_sessions_are_of_are_read(reader, project):
+    made = unread(project, 3)
+    priced(reader, *made)
+    usage_refresh.refresh(project, "sessions")
+    assert reader.since == [made[-1].started_at - unit_data.USAGE_SLACK]
+
+
+def test_a_session_stored_with_a_later_start_keeps_no_wrong_cost(reader, project):
+    """Its spans are of days before the start stored with it: it is not taken
+    for one whose spans are gone, which would never be asked for again."""
+    late, usual = unread(project, 2)
+    priced(reader, late, usual)
+    reader.spans_at[late.unit_id] = at(days=5)
+    assert usage_refresh.refresh(project, "sessions") == {"read": 2, "left": False}
+    assert costs([late, usual]) == [0.1, 0.1]
+    assert reader.asked == [[late.unit_id, usual.unit_id], [late.unit_id]]
 
 
 def test_a_project_with_topics_off_is_left_alone(reader, project):

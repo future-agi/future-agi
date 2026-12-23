@@ -984,6 +984,20 @@ def _usage_span_columns() -> str:
     )
 
 
+def _usage_days(since: datetime | None) -> tuple[str, dict[str, str]]:
+    """The predicate that leaves out the spans of the days before ``since``, and
+    its parameter; nothing without one. By whole days, as the table is
+    partitioned: every version of a row starts in the same hour, so a FINAL read
+    keeps all of them or none."""
+    if since is None:
+        return "", {}
+    day = since.replace(tzinfo=UTC) if since.tzinfo is None else since.astimezone(UTC)
+    return (
+        " AND toDate(start_time) >= toDate(%(since_day)s)",
+        {"since_day": day.date().isoformat()},
+    )
+
+
 def _span_usage(row) -> SpanUsage:
     _, cost, tokens, failed = row
     return SpanUsage(
@@ -2597,13 +2611,15 @@ class CHSpanReader:
         session_ids: list[str],
         *,
         project_id: str,
+        since: datetime | None = None,
         deadline: ReadDeadline | None = None,
     ) -> dict[str, SpanUsage]:
         """Each session's usage in one project, as Observe's Sessions list
         counts it: every live span whose latest version names the session, or
         an id that resolves to it, whether it is a root or a model call below
         one. Keyed by each id asked for; one that is no UUID, or whose session
-        holds no span, is absent. One statement for up to
+        holds no span, is absent. Only the days from ``since`` on are read
+        (``_usage_days``). One statement for up to
         ``_SESSION_TRACE_IDS_BATCH_SIZE`` ids, stopped at what is left of
         ``deadline``."""
         from tracer.services.clickhouse.v2.id_remap_sql import (
@@ -2616,15 +2632,16 @@ class CHSpanReader:
         remap = literal_survivor_map_subquery(
             any_ids_param="remap_ids", survivor_ids_param="remap_survivors"
         )
+        days, bound = _usage_days(since)
         # A version that moved a span to another session, or deleted it, still
         # takes part before membership is asked (``_SESSION_MEMBER_SETTINGS``).
         sql = _span_usage_sql(
             key="ts_remap.survivor_id",
             spans=(
                 f"(SELECT {_usage_span_columns()} FROM spans FINAL "
-                "WHERE project_id = %(pid)s AND is_deleted = 0 "
+                f"WHERE project_id = %(pid)s AND is_deleted = 0{days} "
                 f"AND ({_ROW_KEY_SQL}) IN (SELECT {_ROW_KEY_SQL} FROM spans "
-                "WHERE project_id = %(pid)s AND trace_session_id IN %(aliases)s)"
+                f"WHERE project_id = %(pid)s{days} AND trace_session_id IN %(aliases)s)"
                 f") AS rs INNER JOIN ({remap}) AS ts_remap "
                 "ON rs.trace_session_id = ts_remap.any_id"
             ),
@@ -2638,6 +2655,7 @@ class CHSpanReader:
                     "aliases": tuple(batch),
                     "remap_ids": list(batch),
                     "remap_survivors": list(batch.values()),
+                    **bound,
                 },
                 settings={**_deadline_settings(deadline), **_SESSION_MEMBER_SETTINGS},
             ).result_rows
@@ -2651,12 +2669,15 @@ class CHSpanReader:
         trace_ids: list[str],
         *,
         project_id: str,
+        since: datetime | None = None,
         deadline: ReadDeadline | None = None,
     ) -> dict[str, SpanUsage]:
         """Each trace's usage in one project, as Observe's Trace list counts
-        it: every live span of the trace. A trace with no span is absent. One
-        statement for up to ``_ACTIVITY_BATCH`` ids, stopped at what is left of
+        it: every live span of the trace. A trace with no span is absent. Only
+        the days from ``since`` on are read (``_usage_days``). One statement
+        for up to ``_ACTIVITY_BATCH`` ids, stopped at what is left of
         ``deadline``."""
+        days, bound = _usage_days(since)
         # A span's trace is the same in every version of it, so the trace index
         # is safe under FINAL; no is_deleted predicate goes with that setting
         # (``_FINAL_SKIP_INDEX_SETTINGS``).
@@ -2664,7 +2685,7 @@ class CHSpanReader:
             key="rs.trace_id",
             spans=(
                 f"(SELECT {_usage_span_columns()} FROM spans FINAL "
-                "WHERE project_id = %(pid)s AND trace_id IN %(ids)s) AS rs"
+                f"WHERE project_id = %(pid)s{days} AND trace_id IN %(ids)s) AS rs"
             ),
         )
         ids = list(dict.fromkeys(str(i) for i in trace_ids if i))
@@ -2675,6 +2696,7 @@ class CHSpanReader:
                 parameters={
                     "pid": str(project_id),
                     "ids": tuple(ids[start : start + self._ACTIVITY_BATCH]),
+                    **bound,
                 },
                 settings={**_deadline_settings(deadline), **_FINAL_SKIP_INDEX_SETTINGS},
             ).result_rows

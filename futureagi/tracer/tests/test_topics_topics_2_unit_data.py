@@ -51,13 +51,14 @@ class FakeReader:
         self.usage = {}
         self.usage_calls = []
 
-    def usage_by_session_ids(self, ids, *, project_id, deadline=None):
+    def usage_by_session_ids(self, ids, *, project_id, since=None, deadline=None):
         self.usage_calls.append(("sessions", list(ids), project_id))
+        self.usage_since = since
         if self.usage is None:
             raise RuntimeError("ClickHouse is away")
         return {i: self.usage[i] for i in ids if i in self.usage}
 
-    def usage_by_trace_ids(self, ids, *, project_id, deadline=None):
+    def usage_by_trace_ids(self, ids, *, project_id, since=None, deadline=None):
         self.usage_calls.append(("traces", list(ids), project_id))
         return {i: self.usage[i] for i in ids if i in self.usage}
 
@@ -236,6 +237,8 @@ def test_what_a_unit_cost_is_of_all_its_spans(reader):
     }
     found = unit_data.metrics_for_units("p1", "sessions", ["s1", "s2"], WINDOW)
     assert fake.usage_calls == [("sessions", ["s1", "s2"], "p1")]
+    # No day long before the first of them is read for them.
+    assert fake.usage_since == T0 - timedelta(days=1)
     assert found["s1"]["cost_usd"] == 0.021235 and found["s1"]["tokens"] == 1930
     # A price nobody knows is not a price of zero.
     assert found["s2"]["cost_usd"] is None and found["s2"]["tokens"] == 40

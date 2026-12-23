@@ -276,6 +276,41 @@ def test_only_the_newest_version_of_a_span_counts(store, reader):
         assert same(kept["cost_usd"], 0.1), unit
 
 
+def test_a_bound_on_the_days_read_leaves_no_span_of_theirs_out(store, reader):
+    """From the day before its first root on, a unit's usage is what it is
+    without a bound: a call below the root timed by another clock, and a call
+    of a later day, are in it. An older day is not read."""
+    project, session = ids()
+    trace_id = str(uuid.uuid4())
+    for span, start in (
+        (root(), START),
+        (call(), START - timedelta(hours=11)),
+        (call(2), START + timedelta(days=3)),
+        # Priced again: both versions are of the same hour.
+        (call(2, cost=0.5, _version=2), START + timedelta(days=3)),
+        (call(3, cost=9), START - timedelta(days=5)),
+    ):
+        row = {
+            "project_id": uuid.UUID(project),
+            "service_name": "svc",
+            "start_time": start,
+            "trace_id": trace_id,
+            "trace_session_id": uuid.UUID(session),
+            **span,
+        }
+        store.insert("spans", [list(row.values())], column_names=list(row))
+    since = START - unit_data.USAGE_SLACK
+    for read, unit_id in (
+        (reader.usage_by_session_ids, session),
+        (reader.usage_by_trace_ids, trace_id),
+    ):
+        whole = read([unit_id], project_id=project)[unit_id].cost
+        used = read([unit_id], project_id=project, since=since)[unit_id].cost
+        assert same(whole, 9.75) and same(used, 0.75)
+        naive = since.replace(tzinfo=None)
+        assert read([unit_id], project_id=project, since=naive)[unit_id].cost == used
+
+
 def test_a_session_asked_for_by_its_old_id_counts_its_new_spans(store, reader):
     project, old = ids()
     new = str(uuid.uuid4())

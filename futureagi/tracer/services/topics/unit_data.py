@@ -13,7 +13,7 @@ import json
 import statistics
 import uuid
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -65,6 +65,9 @@ ANNOTATION_PREFIX = "annotation."
 # are read again (``usage_refresh``).
 USAGE_OF = "usage_of"
 ALL_SPANS = "spans"
+# How long before a unit's first root a span of it is looked for: a span below a
+# root can carry another machine's clock.
+USAGE_SLACK = timedelta(days=1)
 # Attributes that carry the conversation, never a value to split by.
 _CONTENT_PREFIXES = (
     "input.",
@@ -449,11 +452,12 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def usage_for_units(
-    project_id: str, unit: str, unit_ids, *, deadline=None
+    project_id: str, unit: str, unit_ids, *, since=None, deadline=None
 ) -> dict[str, Any]:
     """{unit id: ``SpanUsage``}: what each unit cost over all of its spans, as
     Observe's Sessions and Trace lists count it, for a model call reports its
-    usage on its own span as often as on the root. One statement a batch; a
+    usage on its own span as often as on the root. ``since``: when the first of
+    the units started, so that no older day is read. One statement a batch; a
     batch that can't be read leaves its units out, never at zero."""
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -470,7 +474,12 @@ def usage_for_units(
                     if unit == TRACES
                     else reader.usage_by_session_ids
                 )
-                usage = read(batch, project_id=str(project_id), deadline=deadline)
+                usage = read(
+                    batch,
+                    project_id=str(project_id),
+                    since=since and since - USAGE_SLACK,
+                    deadline=deadline,
+                )
         except Exception:  # noqa: BLE001 - its units' usage is unknown, and read later
             logger.warning(
                 "topics_unit_usage_unread", project_id=str(project_id), exc_info=True
@@ -532,7 +541,10 @@ def metrics_for_units(
     (the drain reads them for readiness and re-reads)."""
     deadline = _deadline()
     roots = roots_for_units(project_id, unit, unit_ids, window, deadline=deadline)
-    usage = usage_for_units(project_id, unit, list(roots), deadline=deadline)
+    since = min((s[0].start_time for s in roots.values() if s), default=None)
+    usage = usage_for_units(
+        project_id, unit, list(roots), since=since, deadline=deadline
+    )
     return {
         unit_id: unit_metrics(spans, unit, usage.get(unit_id))
         for unit_id, spans in roots.items()
