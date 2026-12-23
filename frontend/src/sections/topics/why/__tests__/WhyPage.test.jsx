@@ -871,7 +871,8 @@ describe("The verdict", () => {
       );
       renderPage();
       // Never "rise from $0 to $0": the title and its hover write one pair.
-      const title = `Why did cost rise from ${was} to ${is}?`;
+      // The hourly series adds up each hour, and the title says so.
+      const title = `Why did cost per hour rise from ${was} to ${is}?`;
       expect(
         screen.getByRole("heading", { level: 2, name: title }),
       ).toBeInTheDocument();

@@ -1391,19 +1391,29 @@ export function topicMeasureName(request) {
   return metric.id === TOPIC_OWN_MEASURE ? TOPIC_OWN_WORD : "";
 }
 
+// A system metric that is a total for each bucket of its series is named
+// with what each total is for, or its amounts are of nobody knows what.
+const TOTAL_LABEL = { cost: "cost", span_count: "span count" };
+
 /**
  * The measure in the page's words: the request's label, or the
  * explanation's, with the system metrics the page names itself mapped to
- * that name. A topic's own measure is named by its topic, as Topics names
- * it ("Why did Refund status drop?"): the page, its card and what Share
- * copies ask the same question. Another measure of a topic keeps its saved
- * label, the topic and the measure ("Refund status · Escalation rate"), so
- * two measures of one topic read apart. "" with none of these.
+ * that name ("cost per hour" on an hourly series). A topic's own measure is
+ * named by its topic, as Topics names it ("Why did Refund status drop?"):
+ * the page, its card and what Share copies ask the same question. Another
+ * measure of a topic keeps its saved label, the topic and the measure
+ * ("Refund status · Escalation rate"), so two measures of one topic read
+ * apart. "" with none of these.
  */
 export function metricLabel(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
     return METRIC_LABEL[metric.id];
+  }
+  const { bucket } = explanation?.request?.window ?? explanation?.window ?? {};
+  if (metric?.type === "system_metric" && TOTAL_LABEL[metric.id]) {
+    const total = TOTAL_LABEL[metric.id];
+    return ["hour", "day"].includes(bucket) ? `${total} per ${bucket}` : total;
   }
   // A measure over every topic is named by the measure alone, as the
   // design asks it ("Why did Resolution rate drop?").

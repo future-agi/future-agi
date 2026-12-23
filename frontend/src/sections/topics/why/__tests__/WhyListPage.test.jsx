@@ -641,7 +641,7 @@ describe("The list of change explanations", () => {
     const [noise] = rowsIn(NOISE);
     // Named by its number, as every card is.
     expect(within(noise).getByTestId("why-card-title")).toHaveTextContent(
-      /^Cost$/,
+      /^Cost per hour$/,
     );
     expect(noise).not.toHaveTextContent("Not a real change");
     expect(noise).not.toHaveTextContent(NOISE);

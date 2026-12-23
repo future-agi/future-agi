@@ -525,6 +525,10 @@ def test_a_cost_change_saves_its_split_into_factors(
     )
     # One read, of the traces' cost and tokens.
     assert len(reads) == 1 and "trace_usage_metrics" in reads[0]
+    # The series is a total of each hour, and the answer says so.
+    explanations.decide(str(explanation.id))
+    explanation.refresh_from_db()
+    assert "cost per hour" in explanation.result["verdict"]["sentence"]
 
 
 @pytest.mark.django_db

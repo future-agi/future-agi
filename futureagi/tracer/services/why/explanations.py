@@ -429,12 +429,16 @@ def metric_label(metric: dict, name: str = "") -> str:
     return name or "the eval"
 
 
-def metric_phrase(metric: dict, label: str) -> str:
+def metric_phrase(metric: dict, label: str, bucket: str) -> str:
     """How the number reads inside the verdict's sentence. A topic's measure
     is one noun phrase, "the Refund status resolution rate" (an eval, "the
     Tone pass rate in Refund status"), never the page's "Refund status ·
-    Resolution rate" label with its dot; any other number reads as its
-    label, "the number" when it has none."""
+    Resolution rate" label with its dot; a total of each bucket says so
+    ("cost per hour"); any other number reads as its label, "the number" when
+    it has none."""
+    if metric.get("type") == series.SYSTEM_METRIC:
+        if metric.get("id") in series.ZERO_WHEN_EMPTY and label:
+            return f"{label} per {bucket}"
     if metric.get("type") != topic_series.TYPE:
         return label or "the number"
     name = str(metric.get("name") or "").strip()
@@ -1490,7 +1494,7 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
         _read_events(explanation, result.get("events") or []),
         result.get("comparisons") or {},
         bucket=bucket,
-        metric=metric_phrase(metric, explanation.request.get("label") or ""),
+        metric=metric_phrase(metric, explanation.request.get("label") or "", bucket),
         latest=last["value"] if last else None,
         latest_at=_at(last["t"]) if last else None,
         eval_config_id=eval_config_id,
@@ -1510,6 +1514,7 @@ def _group_verdict(explanation: WhyExplanation, result: dict) -> dict:
     """``groups.decide`` over what ``result`` kept: the gap, its split by
     what the groups ran, and the lanes with their changes."""
     metric = explanation.request.get("metric") or {}
+    _, _, bucket = _window(explanation)
     kept = result.get("series") or {}
     topic = metric.get("type") == topic_series.TYPE
     found: dict = groups.decide(
@@ -1517,7 +1522,7 @@ def _group_verdict(explanation: WhyExplanation, result: dict) -> dict:
         result.get("decompose"),
         result.get("lanes") or [],
         _read_events(explanation, result.get("events") or []),
-        metric=metric_phrase(metric, explanation.request.get("label") or ""),
+        metric=metric_phrase(metric, explanation.request.get("label") or "", bucket),
         unit=str(kept.get("unit") or ""),
         units="sessions" if topic else "spans",
     )
