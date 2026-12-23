@@ -95,6 +95,7 @@ export default function SpendLimitCard() {
       setErrorMessage(typeof msg === "string" ? msg : "Validation failed.");
       // The limit may have been changed or removed since this page read it.
       queryClient.invalidateQueries({ queryKey: ["v2-spend-limit"] });
+      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
     },
   });
 

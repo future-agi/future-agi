@@ -229,7 +229,7 @@ describe("SpendLimitCard", () => {
 
   it("shows that the limit is gone when somebody removed it meanwhile", async () => {
     mocks.get.mockResolvedValueOnce({ data: { result: noWarning } });
-    renderCard();
+    const { invalidateSpy } = renderCard();
     const button = await screen.findByRole("button", { name: /^Warn at/ });
 
     mocks.get.mockResolvedValue({
@@ -247,6 +247,7 @@ describe("SpendLimitCard", () => {
       expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue(""),
     );
     expect(screen.queryByText(/early warning/i)).toBeNull();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["v2-budgets"] });
   });
 
   it("keeps the card and the reason when the limit cannot be read again", async () => {
