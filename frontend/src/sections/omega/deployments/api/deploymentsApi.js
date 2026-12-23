@@ -143,13 +143,17 @@ function serializeObserve(observe, tracing) {
  *   (no `tracing` root key) so revision 1 starts with the setting shown in Review.
  *   When tracing is enabled it also sets the `FI_*` OTLP env vars the relay leaves
  *   to the deployment (omitting `FI_PROJECT_NAME`, which the relay injects).
+ * - `keepEnv` names variables of an existing deployment that keep their value;
+ *   sent only to an engine that offers it (lib/redeploy.js), as is `size`.
  */
 export function createBody({
   name,
   bundle,
   env = {},
+  keepEnv,
   secretRefs = [],
   studio,
+  size,
   scale,
   scaling,
   observe,
@@ -179,10 +183,12 @@ export function createBody({
       data: toBase64(bundle.archive),
     },
     env: mergedEnv,
+    ...(keepEnv ? { keepEnv: [...keepEnv].sort() } : {}),
     secretRefs: [...secretRefs].sort(),
     serve: { studio: studio !== false },
     ...(normalizedObserve ? { observe: normalizedObserve } : {}),
     ...(normalizedScale ? { scale: normalizedScale } : {}),
+    ...(size ? { size } : {}),
   };
 }
 

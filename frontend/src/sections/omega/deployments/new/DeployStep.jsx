@@ -18,6 +18,7 @@ import { isHostOnly } from "../lib/reach";
 import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
 import { isBusy, shortDigest } from "../lib/format";
 import { deploymentPath } from "../lib/links";
+import { redeployChanges } from "../lib/redeploy";
 import {
   formatSampleRate,
   normalizeScaling,
@@ -25,6 +26,7 @@ import {
 } from "../lib/scalingTracing";
 import { useLogStream } from "../lib/useLogStream";
 import DeployProgress from "./DeployProgress";
+import { ReviewChange, ReviewNames } from "./ReviewChanges";
 
 function Row({ label, children }) {
   return (
@@ -53,11 +55,20 @@ Row.propTypes = { label: PropTypes.node, children: PropTypes.node };
 
 const mono = { fontFamily: "monospace", fontSize: 12 };
 
+/** A setting the engine did not report and nobody changed: no guess is shown. */
+const unreported = (change) =>
+  Boolean(change) && !change.known && !change.changed;
+
 /** What will be sent, before it is sent. */
-export function DeployReview({ bundle, settings, env }) {
-  const names = Object.keys(env);
+export function DeployReview({ bundle, settings, checks }) {
+  const changes = redeployChanges(settings, checks);
+  const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
   const tracing = normalizeTracing(settings.tracing);
+  // A deployment's traces keep going to its own project, whatever is picked.
+  const project = changes
+    ? settings.base.observe?.projectName
+    : tracing.projectName || tracing.projectId;
   return (
     <Box
       data-testid="deploy-review"
@@ -72,6 +83,11 @@ export function DeployReview({ bundle, settings, env }) {
         <Box component="span" sx={mono}>
           {settings.name}
         </Box>
+        {changes && (
+          <Typography component="span" typography="s2" color="text.secondary">
+            {" · a new version of this deployment"}
+          </Typography>
+        )}
       </Row>
       <Row label="Project">
         {bundle.manifest.name || bundle.manifest.file || PROJECT_MANIFEST} ·{" "}
@@ -81,45 +97,65 @@ export function DeployReview({ bundle, settings, env }) {
         </Box>
       </Row>
       <Row label="Variables">
-        {names.length ? (
-          <Box component="span" sx={mono}>
-            {names.join(", ")}
-          </Box>
-        ) : (
-          "None"
-        )}
+        <ReviewNames
+          names={Object.keys(checks.env)}
+          changes={changes?.variables}
+          // An older engine shows no value to compare with: typed is typed.
+          words={changes?.keepsEnv ? undefined : { changed: "Typed again" }}
+        />
       </Row>
       <Row label="Secrets">
-        {settings.secretRefs.length ? (
-          <Box component="span" sx={mono}>
-            {settings.secretRefs.join(", ")}
-          </Box>
-        ) : (
-          "None"
-        )}
+        <ReviewNames names={settings.secretRefs} changes={changes?.secrets} />
       </Row>
       <Row label="Scaling">
-        <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
-          {scaling.minReplicas}–{scaling.maxReplicas} replicas ·{" "}
-          {scaling.minReplicas === 0
-            ? "scale-to-zero ($0 idle)"
-            : `always warm (~$${scaling.minReplicas * 28}/mo)`}
-        </Box>
+        {unreported(changes?.scaling) ? (
+          "Stays as it is"
+        ) : (
+          <>
+            <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
+              {scaling.minReplicas}–{scaling.maxReplicas} replicas ·{" "}
+              {scaling.minReplicas === 0
+                ? "scale-to-zero ($0 idle)"
+                : `always warm (~$${scaling.minReplicas * 28}/mo)`}
+            </Box>
+            <ReviewChange
+              change={changes?.scaling}
+              before={
+                changes?.scaling.known
+                  ? `${before.minReplicas}–${before.maxReplicas}`
+                  : undefined
+              }
+            />
+          </>
+        )}
       </Row>
       <Row label="Observe tracing">
-        {tracing.enabled ? (
+        {unreported(changes?.tracing) ? (
+          "Stays as it is"
+        ) : tracing.enabled ? (
           <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
-            On →{" "}
-            <Box component="span" sx={mono}>
-              {tracing.projectName || tracing.projectId}
-            </Box>{" "}
-            · Sample {formatSampleRate(tracing.sampleRate)}
+            On
+            {project && (
+              <>
+                {" → "}
+                <Box component="span" sx={mono}>
+                  {project}
+                </Box>
+              </>
+            )}
+            {!changes && ` · Sample ${formatSampleRate(tracing.sampleRate)}`}
           </Box>
         ) : (
           "Off ($0 zero-retention)"
         )}
+        {!unreported(changes?.tracing) && (
+          <ReviewChange change={changes?.tracing} />
+        )}
       </Row>
-      <Row label="Studio page">{settings.studio ? "Served" : "Off"}</Row>
+      <Row label="Studio page">
+        {settings.studio ? "Served" : "Off"}
+        <ReviewChange change={changes?.studio} />
+      </Row>
     </Box>
   );
 }
@@ -127,7 +163,7 @@ export function DeployReview({ bundle, settings, env }) {
 DeployReview.propTypes = {
   bundle: PropTypes.object.isRequired,
   settings: PropTypes.object.isRequired,
-  env: PropTypes.object.isRequired,
+  checks: PropTypes.object.isRequired,
 };
 
 /** The revision this wizard started, as EE reports it now. */
