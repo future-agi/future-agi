@@ -96,9 +96,13 @@ function envFromVariables(variables, { keepsEnv, rows, secretRefs }) {
   return { env, keepEnv, problems };
 }
 
+/** The vault's rules for a secret's name, then those for any variable. */
+const refNameProblem = (name) =>
+  injectionNameProblem(name) || envNameProblem(name);
+
 /** Why EE would refuse to inject this name, or null (see vaultNames.js). */
 function unusableReason(name, matches, now) {
-  const fromName = injectionNameProblem(name);
+  const fromName = refNameProblem(name);
   if (fromName) return fromName;
   if (matches.length > 1)
     return "More than one active credential has this name.";
@@ -137,7 +141,7 @@ export function referenceableSecrets(credentials = [], now = Date.now()) {
  */
 export function secretRefsProblem(secretRefs = []) {
   if (secretRefs.length > MAX_SECRETS) return `At most ${MAX_SECRETS} secrets.`;
-  const blocked = secretRefs.filter((ref) => injectionNameProblem(ref));
+  const blocked = secretRefs.filter((ref) => refNameProblem(ref));
   if (blocked.length === 0) return null;
   return `Untick ${blocked.join(", ")} to continue: a deployment cannot receive ${blocked.length === 1 ? "it" : "them"}.`;
 }
@@ -151,6 +155,7 @@ export function studioProblem(studio, scaling) {
 
 export function settingsProblems({
   base = null,
+  start = null,
   name,
   rows,
   variables = [],
@@ -179,7 +184,13 @@ export function settingsProblems({
   const nameError = nameProblem(name);
   const secretError = secretRefsProblem(secretRefs);
   const scalingErrors = scaling
-    ? scalingProblems(scaling, { plan, planCap, capFrom, existingMaxReplicas })
+    ? scalingProblems(scaling, {
+        plan,
+        planCap,
+        capFrom,
+        existingMaxReplicas,
+        existingMinReplicas: start?.savedScaling?.minReplicas,
+      })
     : {};
   const studioError = studioProblem(studio, scaling);
   return {

@@ -38,7 +38,8 @@ const ADVICE =
   "Shorten or remove some, or put large data in the project's files.";
 
 /** Why these variables cannot be sent, or null. */
-export function envSizeProblem(env, secretRefs, limit = ENV_TOTAL_BYTES) {
+export function envSizeProblem(env, secretRefs, serverLimit) {
+  const limit = serverLimit > 0 ? serverLimit : ENV_TOTAL_BYTES;
   const sizes = [
     ...Object.entries(env).map(([name, value]) => [
       name,

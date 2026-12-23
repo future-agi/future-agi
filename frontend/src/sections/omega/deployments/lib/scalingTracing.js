@@ -320,7 +320,13 @@ export function normalizeTracing(raw = {}, observeFallback = null) {
 
 export function scalingProblems(
   scaling,
-  { plan, planCap, capFrom = "plan", existingMaxReplicas } = {},
+  {
+    plan,
+    planCap,
+    capFrom = "plan",
+    existingMaxReplicas,
+    existingMinReplicas = undefined,
+  } = {},
 ) {
   const s = scaling || DEFAULT_SCALING;
   const problems = {};
@@ -355,8 +361,11 @@ export function scalingProblems(
   } else if (Number.isInteger(minR) && maxR < minR) {
     problems.maxReplicas = "Max replicas must be at least min replicas.";
   } else if (capFrom === "server" && numericCap !== null) {
-    // Its limit has no exception: only a maximum that stays is not checked.
-    if (maxR > numericCap && maxR !== Number(existingMaxReplicas))
+    // Its limit has no exception: only limits that stay as they are pass.
+    const stays =
+      maxR === Number(existingMaxReplicas) &&
+      minR === Number(existingMinReplicas ?? minR);
+    if (maxR > numericCap && !stays)
       problems.maxReplicas = `This server allows at most ${numericCap} ${numericCap === 1 ? "replica" : "replicas"}.`;
   } else if (maxAllowed !== null && maxR > maxAllowed) {
     problems.maxReplicas = grandfathered

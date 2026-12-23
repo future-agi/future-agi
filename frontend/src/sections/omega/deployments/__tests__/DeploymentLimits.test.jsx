@@ -6,11 +6,13 @@ import DeploymentNewPage from "../DeploymentNewPage";
 import { envNameProblem } from "../lib/envNames";
 import { ENV_TOTAL_BYTES, envSizeProblem } from "../lib/envSize";
 import { replicaCapOf } from "../lib/scalingTracing";
+import { referenceableSecrets, secretRefsProblem } from "../lib/settingsForm";
 import {
   ID,
   detailView,
   realApi,
   renderDeployments,
+  revisionView,
   summaryOf,
 } from "./helpers";
 import { session, workspace } from "./session-mock";
@@ -43,9 +45,13 @@ afterEach(() => {
 const NEW = "/dashboard/deployments/new";
 const KB = 1024;
 
-/** The real client over an engine whose list says `limits`, or says nothing. */
+/**
+ * The real client over an engine whose list says `limits`, or says nothing;
+ * `state.limits` changes the answer later.
+ */
 function engineWith({ limits, refusal, detail } = {}) {
   const creates = [];
+  const state = { limits };
   const { api } = realApi((route, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
     if (route === "/workspace/deployments" && method === "POST") {
@@ -57,7 +63,7 @@ function engineWith({ limits, refusal, detail } = {}) {
         200,
         {
           deployments: detail ? [summaryOf(detail)] : [],
-          ...(limits ? { limits } : {}),
+          ...(state.limits ? { limits: state.limits } : {}),
         },
       ];
     if (route === `/workspace/deployments/${ID}` && detail)
@@ -66,15 +72,19 @@ function engineWith({ limits, refusal, detail } = {}) {
     return [404, { error: { code: "not_found", message: "Not found." } }];
   });
   api.logs = vi.fn(() => ({ close: vi.fn(), done: new Promise(() => {}) }));
-  return { api, creates };
+  return { api, creates, state };
 }
 
 async function openSettings(engine, route = NEW) {
-  renderDeployments(<DeploymentNewPage />, { api: engine.api, route });
+  const view = renderDeployments(<DeploymentNewPage />, {
+    api: engine.api,
+    route,
+  });
   await userEvent.click(await screen.findByTestId("sample-use"));
   await screen.findByTestId("bundle-summary");
   await userEvent.click(screen.getByTestId("wizard-continue"));
   await screen.findByTestId("scaling-controls-section");
+  return view;
 }
 
 const next = () => screen.getByTestId("wizard-continue");
@@ -171,6 +181,10 @@ describe("How many replicas the form allows", () => {
     type(maxBox(), "6");
     expect(next()).toBeDisabled();
     type(maxBox(), "8");
+    // Another minimum sends both numbers, and the server checks the maximum.
+    type(screen.getByTestId("scaling-min-replicas"), "2");
+    expect(next()).toBeDisabled();
+    type(screen.getByTestId("scaling-min-replicas"), "1");
     expect(await deploy(engine)).not.toHaveProperty("scale");
   });
 
@@ -188,6 +202,73 @@ describe("How many replicas the form allows", () => {
     await waitFor(() => expect(engine.creates).toHaveLength(1));
     expect(engine.creates[0]).not.toHaveProperty("scale");
     expect(engine.creates[0].serve).toEqual({ studio: true });
+  });
+
+  describe("when the server says that only after the person set the limits", () => {
+    const existing = () =>
+      detailView({
+        redeploy: { keepEnv: true },
+        scale: { min: 1, max: 1, generation: 1 },
+        observe: { enabled: false, captureContent: false },
+        revisions: [revisionView(2, { status: "live", env: {} })],
+      });
+    const setLimits = () => type(maxBox(), "2");
+    // Turning it on raises Min replicas from 0 to 1.
+    const useStudio = () =>
+      userEvent.click(screen.getByLabelText("Serve the Studio page"));
+
+    it.each([
+      ["a new name", null, setLimits],
+      ["an existing deployment", existing, setLimits],
+      ["the Studio switch under a plan", null, useStudio],
+    ])("keeps the form and sends no limits: %s", async (_way, detail, act) => {
+      plan.current = act === useStudio ? "team" : null;
+      const engine = engineWith({ detail: detail?.() });
+      const { queryClient } = await openSettings(
+        engine,
+        detail ? `${NEW}?deployment=${ID}` : NEW,
+      );
+      await addVariable(1, "STORE_REGION", "eu-west");
+      await act();
+      expect(screen.queryByTestId("scaling-off")).toBeNull();
+
+      engine.state.limits = { maxReplicas: null };
+      await queryClient.invalidateQueries();
+      expect(await screen.findByTestId("scaling-off")).toHaveTextContent(
+        "Scaling is not set up on this server",
+      );
+      expect(screen.getByLabelText("Variable 1 value")).toHaveValue("eu-west");
+
+      await userEvent.click(next());
+      expect(screen.getByTestId("deploy-review")).toHaveTextContent(
+        "One replica that stays on",
+      );
+      await userEvent.click(screen.getByTestId("deploy-submit"));
+      await waitFor(() => expect(engine.creates).toHaveLength(1));
+      expect(engine.creates[0].env).toEqual({ STORE_REGION: "eu-west" });
+      expect(engine.creates[0]).not.toHaveProperty("scale");
+    });
+  });
+
+  it("holds the review to the limits it opened with, and shows the server's reason", async () => {
+    const message = "scale must contain integer min and max with max <= 2.";
+    const engine = engineWith({
+      refusal: [400, { error: { code: "validation", message } }],
+    });
+    const { queryClient } = await openSettings(engine);
+    type(maxBox(), "6");
+    await userEvent.click(next());
+    const review = screen.getByTestId("deploy-review").textContent;
+    expect(review).toContain("1–6 replicas");
+
+    engine.state.limits = { maxReplicas: 2 };
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.getByTestId("deploy-review").textContent).toBe(review);
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+    expect(await screen.findByTestId("deploy-error")).toHaveTextContent(
+      message,
+    );
   });
 
   it("lets a number be cleared and typed anew", async () => {
@@ -233,8 +314,23 @@ describe("Variables the server would refuse", () => {
     expect(next()).toBeDisabled();
   });
 
+  it("does not offer a secret whose name the server refuses", () => {
+    const [ssh, fine] = referenceableSecrets([
+      { name: "SSH_PRIVATE_KEY", status: "active" },
+      { name: "STORE_KEY", status: "active" },
+    ]);
+    expect(ssh).toMatchObject({ name: "SSH_PRIVATE_KEY", usable: false });
+    expect(ssh.reason).toMatch(/changes how the container itself runs/);
+    expect(fine).toMatchObject({ name: "STORE_KEY", usable: true });
+    expect(secretRefsProblem(["DOCKER_TOKEN", "STORE_KEY"])).toMatch(
+      /^Untick DOCKER_TOKEN to continue/,
+    );
+  });
+
   it("counts secrets, and goes by the server's own total when it says one", () => {
     expect(envSizeProblem({ A: "x".repeat(KB) }, [], 2 * KB)).toBeNull();
+    for (const none of [undefined, null, 0])
+      expect(envSizeProblem({ A: "x".repeat(KB) }, [], none)).toBeNull();
     expect(envSizeProblem({ A: "x".repeat(KB) }, ["B"], 2 * KB)).toMatch(
       /2\.0 KB, and this server takes 2\.0 KB/,
     );
