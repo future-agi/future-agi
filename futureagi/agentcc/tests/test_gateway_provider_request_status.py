@@ -7,7 +7,12 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
-from agentcc.models import AgentccRequestLog, AgentccRequestMetricBucket
+from accounts.models.organization import Organization
+from agentcc.models import (
+    AgentccRequestAttempt,
+    AgentccRequestLog,
+    AgentccRequestMetricBucket,
+)
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.gateway_client import GatewayClientError
 from integrations.services.credentials import CredentialManager
@@ -43,7 +48,7 @@ def gateway():
         yield client
 
 
-def _requests(organization, count, status_code=200, **fields):
+def _requests(organization, count, status_code=200, minutes_ago=5, **fields):
     for _ in range(count):
         AgentccRequestLog.no_workspace_objects.create(
             organization=organization,
@@ -53,7 +58,7 @@ def _requests(organization, count, status_code=200, **fields):
             latency_ms=100,
             status_code=status_code,
             is_error=status_code >= 400,
-            started_at=timezone.now() - timedelta(minutes=5),
+            started_at=timezone.now() - timedelta(minutes=minutes_ago),
             **fields,
         )
 
@@ -167,3 +172,120 @@ def test_status_counts_requests_that_are_not_stored(gateway, auth_client, organi
 
     assert provider["request_count"] == 10
     assert provider["status"] == "unhealthy"
+
+
+FAILED = {"provider": PROVIDER, "outcome": "error", "latency_ms": 20}
+OTHER = "anthropic"
+
+
+def _saved_by_fallback(
+    organization, *tries, answered_by=OTHER, minutes_ago=5, **fields
+):
+    """A request with the attempts ``tries`` that ``answered_by`` then answered."""
+    request_id = f"req-{uuid.uuid4().hex[:12]}"
+    log = AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        request_id=request_id,
+        provider=answered_by,
+        latency_ms=900,
+        status_code=200,
+        attempt_count=len(tries) + 1,
+        started_at=timezone.now() - timedelta(minutes=minutes_ago),
+        **fields,
+    )
+    answer = {"provider": answered_by, "outcome": "success", "latency_ms": 880}
+    for index, attempt in enumerate((*tries, answer), 1):
+        AgentccRequestAttempt.objects.create(
+            organization=organization,
+            request_log=log,
+            request_id=request_id,
+            attempt_id=f"{request_id}.{index}",
+            index=index,
+            kind="primary" if index == 1 else "model_fallback",
+            **attempt,
+        )
+
+
+@pytest.mark.parametrize("outcome", ["error", "timeout", "circuit_open", "hollow"])
+def test_a_failure_that_a_fallback_saved_counts_for_the_provider_that_failed(
+    gateway, auth_client, organization, outcome
+):
+    for _ in range(5):
+        _saved_by_fallback(organization, {**FAILED, "outcome": outcome})
+
+    provider = _provider(auth_client)
+
+    assert provider["request_count"] == 5
+    assert provider["error_rate"] == 100
+    assert provider["avg_latency"] == 20
+    assert provider["status"] == "unhealthy"
+
+
+def test_a_request_counts_once_for_a_provider_it_was_tried_at_twice(
+    gateway, auth_client, organization
+):
+    _saved_by_fallback(organization, FAILED, FAILED)
+
+    assert _provider(auth_client)["request_count"] == 1
+
+
+def test_a_request_the_provider_answered_in_the_end_is_no_failure(
+    gateway, auth_client, organization
+):
+    _saved_by_fallback(organization, FAILED, answered_by=PROVIDER)
+
+    provider = _provider(auth_client)
+
+    assert provider["request_count"] == 1
+    assert provider["error_rate"] == 0
+
+
+@pytest.mark.parametrize(
+    ("attempt", "billing_mode", "counted"),
+    [
+        ({"credential_type": "byok"}, "managed", 1),
+        ({"credential_type": "managed"}, "byok", 0),
+        ({"outcome": "skipped"}, "byok", 0),
+        ({"outcome": "discarded"}, "byok", 0),
+    ],
+    ids=["own_key_failed_credits_answered", "credits_failed", "skipped", "discarded"],
+)
+def test_which_tries_count_as_failures_of_the_organizations_provider(
+    gateway, auth_client, organization, attempt, billing_mode, counted
+):
+    _saved_by_fallback(organization, {**FAILED, **attempt}, billing_mode=billing_mode)
+
+    assert _provider(auth_client)["request_count"] == counted
+
+
+def test_saved_failures_of_another_organization_are_not_counted(
+    gateway, auth_client, organization
+):
+    _saved_by_fallback(Organization.objects.create(name="Other org"), FAILED)
+
+    assert _provider(auth_client)["request_count"] == 0
+
+
+def test_recent_calls_are_those_of_the_last_five_minutes(
+    gateway, auth_client, organization
+):
+    _requests(organization, 4, status_code=502)
+    _saved_by_fallback(organization, FAILED, minutes_ago=30)
+
+    provider = _provider(auth_client)
+    assert (provider["recent_calls"], provider["recent_failures"]) == (0, 0)
+
+    _requests(organization, 2, minutes_ago=1)
+    _requests(organization, 1, status_code=502, minutes_ago=1)
+    _saved_by_fallback(organization, FAILED, minutes_ago=1)
+    AgentccRequestMetricBucket.no_workspace_objects.create(
+        organization=organization,
+        bucket_start=timezone.now().replace(second=0, microsecond=0),
+        provider=PROVIDER,
+        request_count=3,
+        error_count=1,
+    )
+
+    provider = _provider(auth_client)
+    assert (provider["recent_calls"], provider["recent_failures"]) == (7, 3)
+    assert provider["request_count"] == 12

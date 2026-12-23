@@ -184,6 +184,7 @@ from agentcc.services.delegated_availability import (
     console_batch_submission_available,
     unavailable_response,
 )
+from agentcc.services.failed_attempts import failures_saved_by_another_provider
 from agentcc.services.gateway_admin import mcp as gateway_mcp_admin
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
@@ -816,8 +817,10 @@ def _metric_buckets_in_scope(request, org, since):
     return queryset
 
 
-def _provider_bucket_stats_rows(request, org, since) -> list[dict[str, Any]]:
+def _provider_bucket_stats_rows(request, org, since, recent) -> list[dict[str, Any]]:
     """Aggregate 24h unstored metric buckets into provider summary rows."""
+    # A bucket holds one minute; the one that recent falls in counts whole.
+    in_recent = Q(bucket_start__gte=recent.replace(second=0, microsecond=0))
     # Alias names must not shadow AgentccRequestMetricBucket fields.
     rows = (
         _metric_buckets_in_scope(request, org, since)
@@ -826,6 +829,8 @@ def _provider_bucket_stats_rows(request, org, since) -> list[dict[str, Any]]:
             bucket_request_count=Sum("request_count"),
             bucket_latency_sum=Sum("latency_ms_sum"),
             bucket_error_count=Sum("error_count"),
+            bucket_recent_calls=Sum("request_count", filter=in_recent),
+            bucket_recent_failures=Sum("error_count", filter=in_recent),
         )
     )
     return [
@@ -836,6 +841,8 @@ def _provider_bucket_stats_rows(request, org, since) -> list[dict[str, Any]]:
             "latency_sum": row["bucket_latency_sum"] or 0,
             "latency_count": row["bucket_request_count"] or 0,
             "error_count": row["bucket_error_count"] or 0,
+            "recent_calls": row["bucket_recent_calls"] or 0,
+            "recent_failures": row["bucket_recent_failures"] or 0,
         }
         for row in rows
     ]
@@ -855,6 +862,8 @@ _STATUS_DEGRADED_ERROR_RATE = 10
 _STATUS_UNHEALTHY_ERROR_RATE = 50
 # The statuses the gateway answers a guardrail block with, the older one last.
 _GUARDRAIL_BLOCK_STATUS_CODES = (403, 446)
+# "Recent failures (5 min)" on the same page.
+_RECENT_CALLS_WINDOW = datetime.timedelta(minutes=5)
 
 
 def _status_from_requests(stats: dict[str, Any]) -> str:
@@ -888,6 +897,8 @@ def _summarize_provider_stats(
     latency_sum = 0
     latency_count = 0
     error_count = 0
+    recent_calls = 0
+    recent_failures = 0
     cred_is_default = (
         cred_workspace_id is not None and cred_workspace_id in default_workspace_ids
     )
@@ -904,6 +915,8 @@ def _summarize_provider_stats(
         latency_sum += row["latency_sum"] or 0
         latency_count += row["latency_count"] or 0
         error_count += row["error_count"] or 0
+        recent_calls += row["recent_calls"] or 0
+        recent_failures += row["recent_failures"] or 0
     if req_count <= 0:
         return {}
     avg_latency_ms = round(latency_sum / latency_count, 2) if latency_count > 0 else 0
@@ -912,6 +925,8 @@ def _summarize_provider_stats(
         "request_count": req_count,
         "avg_latency_ms": avg_latency_ms,
         "error_rate": error_rate,
+        "recent_calls": recent_calls,
+        "recent_failures": recent_failures,
     }
 
 
@@ -3340,7 +3355,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             # Scoped provider stats from request logs (last 24h). A guardrail
             # block and a request on Future AGI credits say nothing about the
-            # organization's own provider.
+            # organization's own provider. A log row names the provider that
+            # answered; one that failed before it is in the request's attempts.
             stats_by_provider: dict[str, list[dict[str, Any]]] = {}
             default_workspace_ids: set[Any] = set()
             if org:
@@ -3349,10 +3365,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     for creds in db_credentials.values()
                 ):
                     default_workspace_ids = _default_workspace_ids_for_org(org)
-                since = timezone.now() - datetime.timedelta(hours=24)
+                now = timezone.now()
+                since = now - datetime.timedelta(hours=24)
+                recent = now - _RECENT_CALLS_WINDOW
+                logs = _request_logs_in_scope(request, org, since)
                 stats_qs = (
-                    _request_logs_in_scope(request, org, since)
-                    .exclude(billing_mode=MANAGED)
+                    logs.exclude(billing_mode=MANAGED)
                     .exclude(
                         guardrail_triggered=True,
                         status_code__in=_GUARDRAIL_BLOCK_STATUS_CODES,
@@ -3363,11 +3381,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         latency_sum=Sum("latency_ms"),
                         latency_count=Count("latency_ms"),
                         error_count=Count("id", filter=Q(is_error=True)),
+                        recent_calls=Count("id", filter=Q(started_at__gte=recent)),
+                        recent_failures=Count(
+                            "id", filter=Q(started_at__gte=recent, is_error=True)
+                        ),
                     )
                 )
-                for row in stats_qs:
-                    stats_by_provider.setdefault(row["provider"], []).append(row)
-                for row in _provider_bucket_stats_rows(request, org, since):
+                for row in (
+                    *stats_qs,
+                    *failures_saved_by_another_provider(logs, recent),
+                    *_provider_bucket_stats_rows(request, org, since, recent),
+                ):
                     stats_by_provider.setdefault(row["provider"], []).append(row)
 
             merged = []
@@ -3406,6 +3430,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         "request_count": pstats.get("request_count", 0),
                         "avg_latency": pstats.get("avg_latency_ms", 0),
                         "error_rate": pstats.get("error_rate", 0),
+                        "recent_calls": pstats.get("recent_calls", 0),
+                        "recent_failures": pstats.get("recent_failures", 0),
                     }
                 )
 

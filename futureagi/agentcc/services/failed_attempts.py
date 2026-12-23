@@ -4,11 +4,22 @@ A log row names the provider that answered. The ones tried before it are in the
 request's attempts (AgentccRequestAttempt).
 """
 
+from datetime import datetime
 from typing import Any
 
-from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet
+from django.db.models import (
+    Count,
+    Exists,
+    F,
+    OuterRef,
+    Prefetch,
+    Q,
+    QuerySet,
+    Sum,
+)
 
 from agentcc.models import AgentccRequestAttempt, AgentccRequestLog
+from agentcc.services.provider_label import MANAGED
 
 _FAILED_OUTCOMES = (
     AgentccRequestAttempt.Outcome.ERROR,
@@ -34,6 +45,45 @@ def failed_provider_matches(text: str) -> Q:
             )
         )
     )
+
+
+def failures_saved_by_another_provider(
+    logs: QuerySet[AgentccRequestLog], recent: datetime
+) -> list[dict[str, Any]]:
+    """The requests of ``logs`` that failed at a provider and went on to another.
+
+    One row per provider and workspace. A request counts once for a provider,
+    however often it was tried there; ``recent_calls`` are those since
+    ``recent``. A try on Future AGI credits says nothing about the
+    organization's own provider.
+    """
+    rows = (
+        AgentccRequestAttempt.objects.filter(
+            request_log__in=logs.filter(attempt_count__gt=1),
+            outcome__in=_FAILED_OUTCOMES,
+        )
+        .exclude(credential_type=MANAGED)
+        .exclude(provider=F("request_log__provider"))
+        .values("provider", workspace_id=F("request_log__workspace_id"))
+        .annotate(
+            request_count=Count("request_log_id", distinct=True),
+            recent_calls=Count(
+                "request_log_id",
+                distinct=True,
+                filter=Q(request_log__started_at__gte=recent),
+            ),
+            latency_sum=Sum("latency_ms"),
+            latency_count=Count("latency_ms"),
+        )
+    )
+    return [
+        {
+            **row,
+            "error_count": row["request_count"],
+            "recent_failures": row["recent_calls"],
+        }
+        for row in rows
+    ]
 
 
 def with_failed_attempts(

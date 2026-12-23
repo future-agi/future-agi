@@ -434,6 +434,8 @@ export default function ProviderList({
       {
         colId: "requests",
         headerName: "Requests (24 h)",
+        headerTooltip:
+          "Your organization's own requests to this provider, also those that failed here and that a fallback answered.",
         field: "requests",
         valueFormatter: ({ value }) => formatCount(value),
         ...NUMERIC,
