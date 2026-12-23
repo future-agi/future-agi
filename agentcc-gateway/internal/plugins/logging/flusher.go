@@ -984,7 +984,8 @@ func estimateRecordBytes(rec TraceRecord) int {
 	return size
 }
 
-// flush sends what is buffered, spreading the encoding over time.
+// flush sends what is buffered, spreading the encoding over time unless the
+// flush before it failed.
 func (f *LogFlusher) flush() {
 	f.flushPaced(f.newEncodePacer())
 }
@@ -1005,6 +1006,11 @@ func (f *LogFlusher) flushPaced(pace *encodePacer) {
 	f.mu.Lock()
 	attempt := f.consecutiveFails + 1
 	f.mu.Unlock()
+	if attempt > 1 {
+		// The last flush failed. If this one fails too, its records go back
+		// into the buffer: the longer it takes, the less room they find.
+		pace = nil
+	}
 	var failed atomic.Bool
 	defer func() {
 		f.mu.Lock()

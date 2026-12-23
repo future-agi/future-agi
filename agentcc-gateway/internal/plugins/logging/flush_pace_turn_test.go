@@ -112,6 +112,50 @@ func TestLogFlusher_FlushThatFallsBehindStopsResting(t *testing.T) {
 	sink.requireEachOnce(t, flushed+late)
 }
 
+// After a failed flush the next ones do not rest, until one is delivered.
+func TestLogFlusher_FlushAfterAFailureDoesNotRest(t *testing.T) {
+	sink := newBodyLimitedSink(t)
+	f := NewLogFlusher(sink.URL, "", time.Hour, 1000)
+	restsOfAFlush := func() int {
+		rests := 0
+		pace := f.newEncodePacer()
+		pace.rest = func(time.Duration) { rests++ }
+		f.flushPaced(pace)
+		return rests
+	}
+	down := func(v bool) {
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		sink.down = v
+	}
+	for i := range 20 {
+		f.Enqueue(largeChatRecord(i))
+	}
+
+	down(true)
+	if n := restsOfAFlush(); n == 0 {
+		t.Fatal("the first flush never rested")
+	}
+	if n := restsOfAFlush(); n != 0 {
+		t.Errorf("the flush after a failure rested %d times, want 0", n)
+	}
+	down(false)
+	if n := restsOfAFlush(); n != 0 {
+		t.Errorf("the second flush after a failure rested %d times, want 0", n)
+	}
+	sink.requireEachOnce(t, 20)
+	for i := range 20 {
+		f.Enqueue(largeChatRecord(20 + i))
+	}
+	if n := restsOfAFlush(); n == 0 {
+		t.Error("a flush after a delivered one never rested")
+	}
+	if n := f.Dropped(); n != 0 {
+		t.Errorf("%d records dropped", n)
+	}
+	sink.requireEachOnce(t, 40)
+}
+
 // Close ends the rest of a running flush, and every record arrives once.
 func TestLogFlusherClose_EndsTheRestOfARunningFlush(t *testing.T) {
 	sink := newBodyLimitedSink(t)
