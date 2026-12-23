@@ -5400,6 +5400,7 @@ export interface GatewayMCPFeaturesApi {
   catalog?: boolean;
   credential_vault?: boolean;
   client_oauth?: boolean;
+  siem_export?: boolean;
 }
 
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
@@ -105848,7 +105849,15 @@ export type TracerEvalTaskListEvalTasksParams = {
    * @maximum 100
    */
   page_size?: number;
+  source_type?: TracerEvalTaskListEvalTasksSourceType;
 };
+
+export type TracerEvalTaskListEvalTasksSourceType =
+  (typeof TracerEvalTaskListEvalTasksSourceType)[keyof typeof TracerEvalTaskListEvalTasksSourceType];
+
+export const TracerEvalTaskListEvalTasksSourceType = {
+  dataset: "dataset",
+} as const;
 
 export type TracerEvalTaskListEvalTasksWithProjectNameParams = {
   project_id?: string;

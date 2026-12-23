@@ -323,7 +323,6 @@ describe("New deployment wizard Source step controls honesty", () => {
     const tracingBox = await screen.findByTestId("preflight-tracing-checkbox");
     expect(tracingBox).not.toBeChecked();
 
-    // Only the wired traceAI tracing control is a checkbox; add-ons are informational.
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
 
     // Enable tracing on Source, select sample project, and verify Settings + Review stay in sync.
@@ -356,7 +355,7 @@ describe("New deployment wizard Source step controls honesty", () => {
     );
   });
 
-  it("renders managed add-ons as informational plan/post-deploy capabilities without fake checkboxes", async () => {
+  it("does not list add-ons that no deployment gets", async () => {
     const api = fakeApi({ list: vi.fn(async () => []) });
     renderDeployments(<DeploymentNewPage />, {
       api,
@@ -364,26 +363,12 @@ describe("New deployment wizard Source step controls honesty", () => {
     });
 
     const panel = await screen.findByTestId("any-agent-framework-panel");
-    expect(panel).toHaveTextContent(
-      /Managed add-ons below are informational and configured by workspace plan or post-deploy/i,
+    expect(panel).not.toHaveTextContent(
+      /Managed|Postgres|Redis|Canary|Sandbox Pool|DATABASE_URL|REDIS_URL/,
     );
-
-    const capabilities = screen.getByTestId("preflight-capabilities-info");
-    expect(
-      capabilities.querySelectorAll('input[type="checkbox"]'),
-    ).toHaveLength(0);
-    expect(capabilities).toHaveTextContent("Managed Memory (OMEGA_MEMORY_URL)");
-    expect(capabilities).toHaveTextContent(
-      "Managed Postgres + PgBouncer (DATABASE_URL)",
-    );
-    expect(capabilities).toHaveTextContent("Managed Redis / KV (REDIS_URL)");
-    expect(capabilities).toHaveTextContent("Plan / post-deploy");
-    expect(capabilities).toHaveTextContent("Post-deploy");
-    expect(capabilities).toHaveTextContent("Built-in");
-    expect(capabilities).toHaveTextContent("Workspace policy");
   });
 
-  it("toggles the production tier limits table interactively with canonical DEPLOYMENT_TIER_LIMITS values", async () => {
+  it("toggles the plan limits table interactively with canonical DEPLOYMENT_TIER_LIMITS values", async () => {
     const api = fakeApi({ list: vi.fn(async () => []) });
     renderDeployments(<DeploymentNewPage />, {
       api,
@@ -391,11 +376,11 @@ describe("New deployment wizard Source step controls honesty", () => {
     });
 
     const toggleBtn = await screen.findByTestId("toggle-tier-limits");
-    expect(toggleBtn).toHaveTextContent(/View production tier limits/i);
+    expect(toggleBtn).toHaveTextContent("View plan limits");
     expect(screen.queryByTestId("production-tier-limits-table")).toBeNull();
 
     await userEvent.click(toggleBtn);
-    expect(toggleBtn).toHaveTextContent(/Hide tier limits/i);
+    expect(toggleBtn).toHaveTextContent("Hide plan limits");
 
     const table = screen.getByTestId("production-tier-limits-table");
     for (const key of ["developer", "team", "business", "enterprise"]) {
@@ -413,6 +398,6 @@ describe("New deployment wizard Source step controls honesty", () => {
 
     await userEvent.click(toggleBtn);
     expect(screen.queryByTestId("production-tier-limits-table")).toBeNull();
-    expect(toggleBtn).toHaveTextContent(/View production tier limits/i);
+    expect(toggleBtn).toHaveTextContent("View plan limits");
   });
 });
