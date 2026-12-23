@@ -387,14 +387,15 @@ success rate was 0%. Now a call is a block only when a guardrail blocked it. A
 call refused for another reason counts under errors: an access rule, a missing
 approval, a rate limit, a budget, missing credits, the run guard, a missing
 sign-in, or a tool that is quarantined or not listed. Recent calls shows such a
-call as "Denied". Each call counts once: as a success, an error or a block.
-Calls that are already stored are counted correctly too.
+call as "Denied", and a call that waits for an approval as "Held for approval",
+as the list of tool calls does. Each call counts once: as a success, an error or
+a block. Calls that are already stored are counted correctly too.
 
 Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 
 **Who notices:** everyone who reads MCP analytics, also for past days. The success
-rate goes up and the guardrail blocks go down. Errors go up by the calls refused
-for those other reasons. **What to do:** nothing.
+rate goes up and the guardrail blocks go down. Errors can go up by the calls
+refused for those other reasons. **What to do:** nothing.
 
 ### Threshold alert emails are sent, and Try again sends old webhook events
 

@@ -360,6 +360,15 @@ def _trim_text(expr) -> Trim:
     return Trim(Coalesce(src, _txt_val(""), output_field=TextField()))
 
 
+def _is_held_for_approval(row: dict[str, Any]) -> bool:
+    """A denied call that waits for an approval, as the list of tool calls reads
+    it. An admin's Try a tool opens no approval, so it stays denied."""
+    if row["_outcome"] != "denied" or row["principal_kind"] == "admin":
+        return False
+    code: str = row["error_code"] or row["error_class"]
+    return code == "approval_required"
+
+
 def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
     """Annotate SQL expressions matching MCP analytics classification rules."""
     ev_scope_raw = Coalesce(
@@ -921,6 +930,8 @@ class MCPAnalyticsView(APIView):
                     "_outcome",
                     "latency_ms",
                     "error_code",
+                    "error_class",
+                    "principal_kind",
                 )[:_RECENT_CALLS_LIMIT]
             )
             recent_calls = []
@@ -931,6 +942,8 @@ class MCPAnalyticsView(APIView):
                     status_str = "ok"
                 elif row["is_block"]:
                     status_str = "blocked"
+                elif _is_held_for_approval(row):
+                    status_str = "held_for_approval"
                 elif row["_outcome"] == "denied":
                     status_str = "denied"
                 else:

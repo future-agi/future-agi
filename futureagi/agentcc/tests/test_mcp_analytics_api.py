@@ -849,6 +849,33 @@ class TestMCPAnalyticsSecurityAndIsolation:
                 },
                 "blocked",
             ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "approval_required",
+                    "is_error": True,
+                },
+                "held_for_approval",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "approval_required",
+                    "principal_kind": "admin",
+                },
+                "denied",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "approval_mismatch",
+                    "error_class": "approval_required",
+                },
+                "denied",
+            ),
             ({"outcome": "timeout"}, "error"),
         ],
         ids=[
@@ -864,6 +891,9 @@ class TestMCPAnalyticsSecurityAndIsolation:
             "named-check",
             "access-policy",
             "guardrail-blocks-an-error-result",
+            "waits-for-an-approval",
+            "admin-try-needs-an-approval",
+            "approval-does-not-fit",
             "timeout",
         ],
     )
@@ -888,6 +918,8 @@ class TestMCPAnalyticsSecurityAndIsolation:
             outcome=row["outcome"],
             denied_by=row.get("denied_by", ""),
             error_code=row.get("error_code", ""),
+            error_class=row.get("error_class", ""),
+            principal_kind=row.get("principal_kind", ""),
             guardrail=guardrail,
             is_error=row.get("is_error", False),
             latency_ms=20,
@@ -901,6 +933,11 @@ class TestMCPAnalyticsSecurityAndIsolation:
         counts = {
             "ok": {"success_calls": 1, "errors": 0, "guardrail_blocks": 0},
             "denied": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
+            "held_for_approval": {
+                "success_calls": 0,
+                "errors": 1,
+                "guardrail_blocks": 0,
+            },
             "error": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
             "blocked": {"success_calls": 0, "errors": 0, "guardrail_blocks": 1},
         }[expected]
