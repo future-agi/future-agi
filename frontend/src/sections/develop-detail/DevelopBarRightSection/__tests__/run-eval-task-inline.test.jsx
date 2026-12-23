@@ -9,13 +9,14 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
 const { h, Null } = vi.hoisted(() => ({
-  h: { actions: null },
+  h: { actions: null, sx: null },
   Null: () => null,
 }));
 
 vi.mock("src/sections/common/ux/oneview/ActionBar", () => ({
-  default: ({ actions }) => {
+  default: ({ actions, sx }) => {
     h.actions = actions;
+    h.sx = sx;
     return null;
   },
 }));
@@ -167,6 +168,49 @@ describe("Run eval task in the dataset toolbar", () => {
     const fit = fitActions(h.actions, widths, 330);
     expect(fit.shown).toContain("run-eval-task");
     expect(fit.overflow).toContain("run-prompt");
+  });
+
+  it("folds Run prompt first, then Add rows, never View or Run eval task", () => {
+    renderToolbar();
+    const widths = Object.fromEntries(
+      h.actions.map((a) => [a.id, { full: 100 }]),
+    );
+    // Room for three: Run prompt goes first, Add rows stays.
+    const roomy = fitActions(h.actions, widths, 460);
+    expect(roomy.shown).toEqual(
+      expect.arrayContaining(["view", "addRow", "run-eval-task"]),
+    );
+    expect(roomy.overflow).toContain("run-prompt");
+    // Room for two: Add rows folds into More too; nothing pinned is lost.
+    const tight = fitActions(h.actions, widths, 300);
+    expect(tight.shown).toEqual(
+      expect.arrayContaining(["view", "run-eval-task"]),
+    );
+    expect(tight.overflow).toEqual(
+      expect.arrayContaining(["addRow", "run-prompt"]),
+    );
+  });
+
+  it("keeps a working Add rows row for More when it folds", () => {
+    renderToolbar();
+    const addRow = h.actions.find((a) => a.id === "addRow");
+    expect(addRow.priority).toBe(2);
+    expect(addRow.icon).toBeTruthy();
+    expect(typeof addRow.run).toBe("function");
+    // The More row is disabled exactly when the inline button is.
+    render(addRow.render());
+    expect(Boolean(addRow.disabled)).toBe(
+      screen.getByTestId("add-rows-button").disabled,
+    );
+  });
+
+  it("gives the bar room for View, Add rows, Run eval task and More", () => {
+    // Run eval task is pinned (primary), so at 1280px and below the bar
+    // must still fit View (+ `N hidden`), Add rows, it and More (~395px).
+    renderToolbar();
+    const floor = Number(/max\((\d+)px/.exec(h.sx.maxWidth)?.[1]);
+    expect(floor).toBeGreaterThanOrEqual(420);
+    expect(h.sx.maxWidth).toContain("calc(100vw - 940px)");
   });
 
   it("opens the attach dialog only once Attach is picked", () => {

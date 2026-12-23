@@ -77,6 +77,10 @@ import {
   usesClassicDatasetWrites,
 } from "src/sections/develop-detail/DataTab/dataAccessGate";
 
+// Room the dataset toolbar gets at any window width: View (+ `N hidden`),
+// Add rows, the pinned primary Run eval task and More.
+const TOOLBAR_MIN_ROOM = 420;
+
 // Toolbar doors that start a run (they need Run access as well as Edit).
 const RUN_TITLES = new Set(["Run Prompt", "Evaluate"]);
 
@@ -486,7 +490,17 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           {
             id: "addRow",
             label: "Add rows",
-            priority: 1,
+            // Priority 2 (not pinned): Run eval task is the pinned primary,
+            // so on a bar too narrow for both, Add rows folds into `More ▾`
+            // (after Run prompt) instead of View being clipped.
+            priority: 2,
+            icon: "solar:add-linear",
+            disabled: writeOff,
+            reason: writeOff ? writeReason || undefined : undefined,
+            run: () => {
+              trackEvent(Events.addRowsClicked, { [PropertyName.id]: dataset });
+              setAddRowDrawerOpen(true);
+            },
             render: () => addRowSplit,
           },
         ]
@@ -574,12 +588,15 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           ...(headerRows.length ? [{ divider: true }, ...headerRows] : []),
         ]}
         // The bar's room grows with the window (A1-13): at 1280 it is
-        // today's calm footprint, `View · Add row ▾ · ⤓ · More ▾`; wider
-        // windows show Run prompt, Evaluate, Add column… inline.
+        // today's calm footprint, `View · Add rows ▾ · Run eval task ▾ ·
+        // More ▾`; wider windows show Run prompt, Evaluate, Add column…
+        // inline. The 420px floor keeps View (with its `N hidden` chip),
+        // Add rows, the primary Run eval task and More inline down to
+        // ~1100px; narrower, Add rows folds into More.
         sx={{
           minWidth: 0,
           ml: "auto",
-          maxWidth: "max(320px, calc(100vw - 940px))",
+          maxWidth: `max(${TOOLBAR_MIN_ROOM}px, calc(100vw - 940px))`,
         }}
       />
       {/* Selection never replaces the toolbar (DG#4): the bulk bar floats
