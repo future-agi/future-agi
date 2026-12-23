@@ -3682,8 +3682,13 @@ class CHSpanReader:
         *,
         org_id: str | None = None,
         exclude_trace_ids: list[str] | None = None,
+        limit: int | None = None,
     ) -> list[str]:
+        """Live root span ids of a project, ids only. ``limit`` bounds how many
+        a caller holds, as in ``ids_by_project``."""
         if not project_id:
+            return []
+        if limit is not None and limit <= 0:
             return []
         where = [
             "project_id = %(pid)s",
@@ -3697,10 +3702,14 @@ class CHSpanReader:
         if exclude_trace_ids:
             where.append("trace_id NOT IN %(exclude_trace_ids)s")
             params["exclude_trace_ids"] = tuple(exclude_trace_ids)
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT %(lim)s"
+            params["lim"] = int(limit)
         rows = self._client.query(
             "SELECT id FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            "ORDER BY trace_id, start_time, id",
+            f"ORDER BY trace_id, start_time, id{limit_sql}",
             parameters=params,
         ).result_rows
         return [str(row[0]) for row in rows]
