@@ -222,6 +222,9 @@ READ_STATE_NOT_READY_WITH_ITEMS_TABLE_TTL_S = 1.0
 # A probe error reuses the last state a probe returned this recently, when
 # that state was READY or a NOT_READY with no trajectory_items table.
 READ_STATE_PROBE_ERROR_GRACE_S = 60.0
+# How long one probe statement may take. A slower one fails, and a failed probe
+# is decided as any other (``_base_read_state``).
+READ_STATE_PROBE_TIMEOUT_MS = 5_000
 # A missing item on a span written this recently is replica lag, not loss.
 FRESH_MISSING_WINDOW = timedelta(minutes=10)
 DEFAULT_PROBE_ENDPOINT = "ch25"
@@ -250,11 +253,16 @@ def client_read_state_probe(client: Any, *, endpoint: str) -> ReadStateProbe:
 
 
 def analytics_read_state_probe(analytics: Any, *, endpoint: str) -> ReadStateProbe:
-    """A probe on an analytics executor (``execute_ch_query`` dict rows)."""
+    """A probe on an analytics executor (``execute_ch_query`` dict rows). The
+    executor decides whether ``timeout_ms`` is a real deadline;
+    ``AnalyticsQueryService`` sends none."""
 
     def run(sql: str, params: dict[str, Any], names: tuple[str, ...]):
         result = analytics.execute_ch_query(
-            sql, params, timeout_ms=5_000, settings={"max_threads": 1}
+            sql,
+            params,
+            timeout_ms=READ_STATE_PROBE_TIMEOUT_MS,
+            settings={"max_threads": 1},
         )
         return [tuple(row.get(n) for n in names) for row in (result.data or [])]
 
@@ -262,17 +270,28 @@ def analytics_read_state_probe(analytics: Any, *, endpoint: str) -> ReadStatePro
 
 
 def _default_probe() -> ReadStateProbe:
-    """The CH25 endpoint every span reader uses (``CLICKHOUSE_V2``)."""
+    """The CH25 endpoint every span reader uses (``CLICKHOUSE_V2``).
+
+    A live request waits on this probe, so each statement ends within
+    ``READ_STATE_PROBE_TIMEOUT_MS`` on the server and on the socket. The
+    application read policy, which the readers' own statements follow, sets
+    neither, so the probe runs outside it."""
 
     def run(sql: str, params: dict[str, Any], names: tuple[str, ...]):
-        from tracer.services.clickhouse.v2.query_service import (
-            V2AnalyticsQueryService,
+        from tracer.services.clickhouse.application_read_policy import (
+            application_read_context,
         )
+        from tracer.services.clickhouse.v2.query_service import get_v2_query_client
 
-        probe = analytics_read_state_probe(
-            V2AnalyticsQueryService(), endpoint=DEFAULT_PROBE_ENDPOINT
-        )
-        return probe.run(sql, params, names)
+        del names
+        with application_read_context(False):
+            result = get_v2_query_client().execute_read_with_progress(
+                sql,
+                params,
+                timeout_ms=READ_STATE_PROBE_TIMEOUT_MS,
+                settings={"max_threads": 1},
+            )
+        return [tuple(row) for row in result[0]]
 
     return ReadStateProbe(DEFAULT_PROBE_ENDPOINT, run)
 
@@ -729,7 +748,10 @@ def _base_read_state(probe: ReadStateProbe) -> TrajectoryReadState:
         )
     if ready and latch:
         expires: float | None = None
-    elif not ready and facts.table_present:
+    elif not ready and facts.table_present and latch:
+        # Not for the hasColumnInTable facts (``latch`` is False): NOT_READY
+        # with the columns present is then the false flag's answer, and no
+        # collector writes items while the store ships dormant.
         expires = now + READ_STATE_NOT_READY_WITH_ITEMS_TABLE_TTL_S
     else:
         expires = now + READ_STATE_NEGATIVE_TTL_S

@@ -1520,8 +1520,13 @@ class BulkAnnotationView(APIView):
                 if note_key in existing_notes_set:
                     continue
 
+                note_org = _get_request_organization(request) or getattr(
+                    span.project, "organization", None
+                )
                 note = SpanNotes(
                     span_id=span.pk,
+                    organization=note_org,
+                    project=getattr(span, "project", None),
                     notes=note_data["text"],
                     created_by_user=request.user,
                     created_by_annotator=request.user.id,

@@ -161,6 +161,7 @@ class ShadowResultWebhookView(APIView):
         responses={
             200: WebhookIngestResponseSerializer,
             400: AgentccErrorResponseSerializer,
+            500: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -180,9 +181,18 @@ class ShadowResultWebhookView(APIView):
         try:
             count = self._ingest_shadow_results(results)
             return self._gm.success_response({"ingested": count})
+        except ValueError as e:
+            logger.warning(
+                "shadow_webhook_payload_rejected", error_type=type(e).__name__
+            )
+            return self._gm.bad_request("Invalid shadow webhook payload")
         except Exception as e:
-            logger.exception("shadow_webhook_ingestion_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            logger.exception(
+                "shadow_webhook_ingestion_error", error_type=type(e).__name__
+            )
+            return self._gm.internal_server_error_response(
+                "Failed to ingest shadow results"
+            )
 
     def _ingest_shadow_results(self, results):
         entries = [r for r in results if isinstance(r, dict)]

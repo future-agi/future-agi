@@ -133,6 +133,15 @@ setting_missing() { # NAME
   [[ -z "$raw" || "$raw" == '""' || "$raw" == "''" ]]
 }
 
+# Whether ENV_FILE has a NAME=... line at all, even an empty one.
+setting_assigned() { # NAME
+  local line pattern="^[[:space:]]*(export[[:space:]]+)?${1}[[:space:]]*="
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ $pattern ]]; then return 0; fi
+  done < "$ENV_FILE"
+  return 1
+}
+
 setting_literal() { # NAME
   local raw value
   local single="^'([^'\\\\]*)'[[:space:]]*(#.*)?$" double='^"([^"\\$]*)"[[:space:]]*(#.*)?$'
@@ -209,9 +218,11 @@ if [[ -f "$ENV_FILE" ]]; then
   say "Other missing settings must be added explicitly; apart from a published API secret pepper, setup never rotates retained credentials."
   # Releases up to v1.68.0 published the UI and gateway on every interface; the
   # compose files now default both binds to 127.0.0.1. Say so; never write them.
+  # That default is for an unset bind only: set to empty, in the file or the
+  # shell, it is every interface.
   unset_binds="" unset_ports=""
   for name in FI_UI_BIND FI_GATEWAY_BIND; do
-    if setting_missing "$name" && [[ -z "${!name:-}" ]]; then
+    if ! setting_assigned "$name" && [[ -z "${!name+x}" ]]; then
       unset_binds+="${unset_binds:+ and }$name"
       if [[ "$name" == FI_UI_BIND ]]; then port="the UI (3000)"; else port="the LLM gateway (8090)"; fi
       unset_ports+="${unset_ports:+ and }$port"
