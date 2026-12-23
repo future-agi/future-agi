@@ -798,15 +798,6 @@ Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
 **Who notices:** a script that creates keys right after a deploy and reads the
 status. **What to do:** try again on a 503.
 
-### Provider failures name their cause class
-
-A provider failure's client error carries `error.metadata.error_class` of
-`context_length`, `provider_credits` (a provider 402, or a 429 that says quota
-or credits are exhausted) or `provider_auth` (a provider 401 or 403). Codes,
-types and statuses are unchanged; a plain rate limit and the gateway's own
-refusals carry none. A stream that fails after it started carries the same
-metadata in its error event.
-
 ### A caller's time limit no longer takes a connected account out of use
 
 - A connected account keeps serving its workspace when one caller's time limit
@@ -827,6 +818,15 @@ Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
 `TestAccountPoolFailoverPastTheDeadlineCoolsOnlyTheCalledAccount`,
 `TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
 `TestHungRedisOpensTheBreakerForRequestStores`.
+
+### Provider failures name their cause class
+
+A provider failure's client error carries `error.metadata.error_class` of
+`context_length`, `provider_credits` (a provider 402, or a 429 that says quota
+or credits are exhausted) or `provider_auth` (a provider 401 or 403). Codes,
+types and statuses are unchanged; a plain rate limit and the gateway's own
+refusals carry none. A stream that fails after it started carries the same
+metadata in its error event.
 
 ### MCP tool-span content capture
 
