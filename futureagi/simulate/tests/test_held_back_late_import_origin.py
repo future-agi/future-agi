@@ -9,8 +9,8 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import Organization
+from model_hub.models.ai_model import AIModel
 from model_hub.models.develop_dataset import Dataset, Row
-from model_hub.models.model import AIModel
 from simulate.models import (
     EvidenceImport,
     EvidenceImportCase,
@@ -281,9 +281,7 @@ def test_observe_post_stamp_session_on_old_project_stays_unread(
     TraceSession._base_manager.filter(pk=old_session.pk).update(
         created_at=stamp - timedelta(hours=2)
     )
-    TraceSession._base_manager.filter(pk=new_session.pk).update(
-        created_at=after_margin
-    )
+    TraceSession._base_manager.filter(pk=new_session.pk).update(created_at=after_margin)
 
     evidence_import = EvidenceImport.no_workspace_objects.create(
         organization=user.organization,
