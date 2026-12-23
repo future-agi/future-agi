@@ -363,9 +363,10 @@ a batch, running an MCP tool and sending a test alert.
 Proof: `agentcc/tests/test_gateway_client_broken_connection.py`.
 
 **Who notices:** a person who revokes or rotates a key while the gateway
-restarts; a person who deletes a key then, who gets 400 instead of 500; a
-reader of the list of decision models, who gets 503 instead of 500.
-**What to do:** nothing.
+restarts; a person who deletes a key or a workspace then, who is told that the
+gateway call failed instead of getting a server error; a reader of the list of
+decision models, who gets 503 instead of 500. **What to do:** delete again when
+the gateway is back; nothing is deleted before that. Nothing else to do.
 
 ### Guardrail checks fail closed by default
 
