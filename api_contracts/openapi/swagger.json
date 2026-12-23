@@ -38038,7 +38038,24 @@
             "get": {
                 "operationId": "model-hub_dataset_eval-stats_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -38085,7 +38102,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -38168,7 +38187,24 @@
             "get": {
                 "operationId": "model-hub_dataset_run-prompt-stats_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "split_ids",
+                        "in": "query",
+                        "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "description": "Saved dataset version, by id or number.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -38215,7 +38251,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -359157,7 +359195,8 @@
                     "enum": [
                         "docker",
                         "kubernetes",
-                        "bare_metal"
+                        "bare_metal",
+                        "ci"
                     ]
                 },
                 "timestamp": {
