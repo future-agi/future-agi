@@ -173,6 +173,10 @@ const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
 // Its second half is the refusal's own words (BUDGET_PAUSED).
 const TOTAL_SPEND_PAUSED =
   "Usage is paused for your organization because total spend reached this budget. Raise or remove the budget to continue.";
+// Said under Action when Pause is chosen: usage is counted after the work, so
+// the pause cannot stop it at the exact threshold.
+const PAUSE_IS_NOT_EXACT =
+  "A pause starts shortly after the threshold is reached, and running work still finishes, so usage can end above it.";
 // What a total-spend budget counts, said under Threshold in the budget dialog
 // whatever the probe answers, and read out as the Threshold input's
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
@@ -741,6 +745,12 @@ export default function BudgetManager() {
                 <MenuItem value="pause">Pause — block further usage</MenuItem>
               </Select>
             </FormControl>
+            {newBudget.action === "pause" &&
+              !(isTotalSpend && totalSpendNotEnforced) && (
+                <Typography variant="s1" component="p" color="text.secondary">
+                  {PAUSE_IS_NOT_EXACT}
+                </Typography>
+              )}
           </Stack>
         </DialogContent>
         <DialogActions>

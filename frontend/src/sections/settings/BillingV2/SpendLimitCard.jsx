@@ -121,8 +121,9 @@ export default function SpendLimitCard() {
             Monthly Spend Limit
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Set a hard monthly USD cap across your organization&apos;s billable
-            usage.
+            Set a monthly limit in USD for your organization&apos;s billable
+            usage. New work is paused shortly after spend reaches it. Running
+            work still finishes, so spend can end above the limit.
           </Typography>
         </Box>
 
