@@ -23,10 +23,13 @@ const (
 )
 
 // Billing-unavailable reasons (metadata.reason of the 503
-// managed_billing_unavailable).
+// managed_billing_unavailable and 503 budget_state_unavailable).
 const (
 	ReasonRedisUnavailable    = "redis_unavailable"
 	ReasonAccountStateMissing = "account_state_missing"
+	// ReasonSpendNotRead is a budget held after a start until the gateway has
+	// read what was already spent. The app matches on it (platform_key.py).
+	ReasonSpendNotRead = "spend_not_read"
 )
 
 // ScopeOrg is the scope of an org-wide limit: credits, the spend guard, the

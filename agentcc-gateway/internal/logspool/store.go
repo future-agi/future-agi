@@ -131,6 +131,8 @@ func (s *Store) metaOf(b *Batch) meta {
 
 // evictLua removes one batch, folding its spend into the tombstones first
 // unless it was delivered or is dropped without spend (keepSpend 0).
+// A batch whose spend is kept so is named for an hour (Evicted): it has left the
+// spool without being delivered.
 // Shared by the put, evict and remove scripts.
 const evictLua = `
 local function evict(id, keepSpend)
@@ -147,6 +149,10 @@ local function evict(id, keepSpend)
         if want > 0 and (ttl < 0 or ttl < want) then redis.call('PEXPIRE', k, want) end
       end
     end
+    local gone = ARGV[1] .. 'ids'
+    redis.call('ZADD', gone, ARGV[2], id)
+    redis.call('ZREMRANGEBYSCORE', gone, '-inf', tonumber(ARGV[2]) - 3600000)
+    redis.call('PEXPIRE', gone, 3600000)
   end
   redis.call('ZREM', KEYS[2], id)
   redis.call('SREM', KEYS[3], id)
@@ -393,6 +399,39 @@ func (s *Store) Oldest(ctx context.Context, n int) ([]Stored, error) {
 		return err
 	})
 	return out, err
+}
+
+// Waiting returns the ids of the batches that wait to be delivered.
+func (s *Store) Waiting(ctx context.Context) ([]string, error) {
+	var out []string
+	err := s.do(ctx, func(rdb redis.UniversalClient) error {
+		ids, err := rdb.ZRange(ctx, s.tKey(), 0, -1).Result()
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		done, err := rdb.SMembersMap(ctx, s.dKey()).Result()
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, delivered := done[id]; !delivered {
+				out = append(out, id)
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Evicted returns the ids of the batches that were dropped undelivered in the
+// last hour with their spend kept as tombstones.
+func (s *Store) Evicted(ctx context.Context) ([]string, error) {
+	var ids []string
+	err := s.do(ctx, func(rdb redis.UniversalClient) (err error) {
+		ids, err = rdb.ZRange(ctx, s.tombPrefix()+"ids", 0, -1).Result()
+		return err
+	})
+	return ids, err
 }
 
 // All returns every spooled batch.

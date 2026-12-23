@@ -2,6 +2,7 @@ package logspool
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,12 +84,26 @@ type Raw struct {
 	Lines     []SpendLine
 	Tombs     map[string]float64
 	TombStart time.Time
+	// waiting are the batches that waited at that moment. undelivered are those,
+	// the ones dropped before it with their spend kept in Tombs, and the ones
+	// that are listed but whose content is lost (Delivered).
+	waiting, undelivered map[string]bool
 }
 
-// Snapshot reads the spool's spend. Taken before the spend summary is read, a
-// batch delivered meanwhile is counted in both, never in neither.
+// Snapshot reads the spool's spend. A batch that is delivered while the spend
+// summary is read may be in the summary or not: see Delivered.
 func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 	batches, err := s.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Listed after the batches were read: one that is listed still, but was not
+	// among them, has lost its content.
+	listed, err := s.Waiting(ctx)
+	if err != nil {
+		return nil, err
+	}
+	evicted, err := s.Evicted(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +112,30 @@ func (s *Store) Snapshot(ctx context.Context, keys ...[]byte) (*Raw, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rawOf(batches, tombs, start, keys...), nil
+	r := rawOf(batches, tombs, start, keys...)
+	r.waiting, r.undelivered = map[string]bool{}, map[string]bool{}
+	for _, st := range batches {
+		if !st.Delivered {
+			r.waiting[st.ID], r.undelivered[st.ID] = true, true
+		}
+	}
+	for _, id := range slices.Concat(listed, evicted) {
+		r.undelivered[id] = true
+	}
+	return r, nil
+}
+
+// Delivered reports whether a batch that waited before r was read (Waiting) has
+// been delivered since: it waits no more, and its spend is not kept in Tombs.
+func (r *Raw) Delivered(before []string) bool {
+	return slices.ContainsFunc(before, func(id string) bool { return !r.undelivered[id] })
+}
+
+// SameAs reports whether r still is the spool's spend when ids wait (Waiting)
+// and the spool's budget period starts at tombStart.
+func (r *Raw) SameAs(ids []string, tombStart time.Time) bool {
+	return len(ids) == len(r.waiting) && r.TombStart.Equal(tombStart) &&
+		!slices.ContainsFunc(ids, func(id string) bool { return !r.waiting[id] })
 }
 
 func rawOf(batches []Stored, tombs map[string]float64, tombStart time.Time, keys ...[]byte) *Raw {

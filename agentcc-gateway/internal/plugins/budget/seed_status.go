@@ -1,65 +1,110 @@
 package budget
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 )
 
-// spendSeedStatus is the start-up spend seed hold as operators see it
-// (OME-1159): since when RequireSpendSeed has held the blocking budgets, the
-// reason class of the seed's last failure and the failures counted by reason.
-// It reports the hold; it never lifts or places one (seedPending does).
+// spendSeedStatus is the start-up spend seed hold as operators see it: since
+// when RequireSpendSeed has held blocking budgets, the reason class of each
+// period's last failure and the failures counted by reason.
+// It reports the hold; it never lifts or places one (seedHold does).
 type spendSeedStatus struct {
 	mu       sync.Mutex
-	since    time.Time // zero while not held
-	reason   string    // the last failure's reason class; "" before one
+	since    time.Time         // zero while not held
+	reasons  map[string]string // by period: the last failure's reason class
 	failures map[string]int64
 }
 
-func (s *spendSeedStatus) held(now time.Time) {
+// observe notes whether blocking budgets are held at now.
+func (s *spendSeedStatus) observe(held bool, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.since.IsZero() {
+	switch {
+	case !held:
+		s.since = time.Time{}
+	case s.since.IsZero():
 		s.since = now
 	}
 }
 
-func (s *spendSeedStatus) lifted() {
+// over forgets why the period could not be read, once it is.
+func (s *spendSeedStatus) over(period string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.since, s.reason = time.Time{}, ""
+	delete(s.reasons, period)
 }
 
-// NoteSpendSeedFailure records a failed spend seed attempt by its reason
-// class, a value-free name ("summary timeout", "summary too large",
-// "control-plane auth refused", "control plane unreachable", "bad
-// response"): SpendSeedHold reports it and SpendSeedMetrics counts it. It
-// never changes the hold.
-func (p *Plugin) NoteSpendSeedFailure(reason string) {
+// NoteSpendSeedFailure records a failed attempt to read a period's spend by its
+// reason class, a value-free name ("summary timeout", "summary too large",
+// "control-plane auth refused", "control plane unreachable", "summary of
+// another period", "request logs being delivered", "bad response"):
+// SpendSeedHold reports it and SpendSeedMetrics counts it. It never changes
+// the hold.
+func (p *Plugin) NoteSpendSeedFailure(period, reason string) {
 	s := &p.seedStatus
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failures == nil {
-		s.failures = map[string]int64{}
+		s.failures, s.reasons = map[string]int64{}, map[string]string{}
 	}
 	s.failures[reason]++
-	s.reason = reason
+	s.reasons[budgetpkg.CanonicalPeriod(period)] = reason
 }
 
-// SpendSeedHold reports whether the start-up spend seed holds the blocking
+// heldNow lists the periods whose spend a call can be held for. A period that
+// only budgets that warn or throttle count over is read too, but no call waits
+// for it, so it is not listed. Until the settings of every org are here, one of
+// them may have a blocking budget of the default period.
+func (p *Plugin) heldNow() []string {
+	h := p.seedHold.Load()
+	periods := p.heldSeedPeriods(h)
+	if def := budgetpkg.CanonicalPeriod(p.seedPeriod()); h.unread("", def) && p.tenantStore != nil && !p.tenantStore.OrgConfigsLoaded() && !slices.Contains(periods, def) {
+		periods = append(periods, def)
+	}
+	p.seedStatus.observe(len(periods) > 0, time.Now())
+	return periods
+}
+
+// SpendSeedHolds reports whether a call can be held for want of this period's
+// spend.
+func (p *Plugin) SpendSeedHolds(period string) bool {
+	return slices.Contains(p.heldNow(), budgetpkg.CanonicalPeriod(period))
+}
+
+// SpendSeedHold reports whether the start-up spend seed holds blocking
 // budgets (they answer 503 budget_state_unavailable) and the reason class of
-// its last failure ("" while it has not failed yet).
+// its last failure ("" while it has not failed yet). Once a period is read, the
+// reason names those that are still held: "summary timeout (daily budgets)".
 func (p *Plugin) SpendSeedHold() (held bool, reason string) {
-	if !p.seedPending.Load() {
+	periods := p.heldNow()
+	if len(periods) == 0 {
 		return false, ""
 	}
 	p.seedStatus.mu.Lock()
 	defer p.seedStatus.mu.Unlock()
-	return true, p.seedStatus.reason
+	failing := map[string][]string{} // reason -> periods
+	for _, period := range periods {
+		if why := p.seedStatus.reasons[period]; why != "" {
+			failing[why] = append(failing[why], period)
+		}
+	}
+	h := p.seedHold.Load()
+	if len(failing) == 1 && (h == nil || !h.any.Load()) {
+		return true, slices.Collect(maps.Keys(failing))[0]
+	}
+	var out []string
+	for _, why := range slices.Sorted(maps.Keys(failing)) {
+		out = append(out, why+" ("+strings.Join(failing[why], ", ")+" budgets)")
+	}
+	return true, strings.Join(out, ", ")
 }
 
 // HoldSummary is the one line /readyz and /-/health show for a hold
@@ -81,10 +126,11 @@ func HoldSummary(held bool, reason string) string {
 // (0 when not held), and agentcc_budget_late_held_orgs, the orgs still held
 // after the seed because their config had not arrived (HoldLateOrg).
 func (p *Plugin) SpendSeedMetrics() []metrics.Family {
+	held := len(p.heldNow()) > 0
 	s := &p.seedStatus
 	s.mu.Lock()
 	var heldFor float64
-	if !s.since.IsZero() && p.seedPending.Load() {
+	if held && !s.since.IsZero() {
 		heldFor = time.Since(s.since).Seconds()
 	}
 	failures := metrics.Family{

@@ -39,13 +39,14 @@ func TestOME1159SeedHoldRefusesOnlyBlockingLevelsUntilSeeded(t *testing.T) {
 	for _, tc := range []struct{ org, team, name string }{
 		{"org-block", "", "org budget"},
 		{"org-team", "eng", "team 'eng' budget"},
+		{"org-daily", "", "org budget"}, // not the gateway's default period
 	} {
 		err := req(tc.org, tc.team)
 		if err == nil || err.Status != http.StatusServiceUnavailable || err.Code != "budget_state_unavailable" {
 			t.Fatalf("%s before the seed: %+v, want 503 budget_state_unavailable", tc.org, err)
 		}
-		if meta, ok := err.Metadata.(models.PaymentMeta); !ok || meta.RemedyHint != "retry" || meta.Reason != models.ReasonRedisUnavailable {
-			t.Fatalf("%s refusal metadata %+v, want remedy_hint retry and reason redis_unavailable (the Console's retry guidance)", tc.org, err.Metadata)
+		if meta, ok := err.Metadata.(models.PaymentMeta); !ok || meta.RemedyHint != "retry" || meta.Reason != models.ReasonSpendNotRead {
+			t.Fatalf("%s refusal metadata %+v, want remedy_hint retry and reason spend_not_read (the Console's retry guidance)", tc.org, err.Metadata)
 		}
 		if !strings.Contains(err.Message, "The "+tc.name+" cannot be checked right now") || !strings.HasSuffix(err.Message, "Retry shortly.") || err.RetryAfterSec <= 0 {
 			t.Fatalf("%s refusal %q (Retry-After %d)", tc.org, err.Message, err.RetryAfterSec)
@@ -56,7 +57,6 @@ func TestOME1159SeedHoldRefusesOnlyBlockingLevelsUntilSeeded(t *testing.T) {
 		{"org-warn", ""},
 		{"org-open", ""},
 		{"org-none", ""},
-		{"org-daily", ""}, // a period the seed never covers
 	} {
 		if err := req(tc.org, tc.team); err != nil {
 			t.Fatalf("%s/%s held before the seed: %d %s", tc.org, tc.team, err.Status, err.Code)
