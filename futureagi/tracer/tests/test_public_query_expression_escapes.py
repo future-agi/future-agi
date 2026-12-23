@@ -5,8 +5,10 @@ from __future__ import annotations
 import pytest
 
 from model_hub.services.results_filter_expression import parse_results_filter
-from tracer.services.public_query.errors import PublicQueryError
-from tracer.services.public_query.expression import parse_filter_expression
+from tracer.services.public_query.expression import (
+    PublicQueryError,
+    parse_filter_expression,
+)
 
 
 def test_surrogate_pair_escape_decodes_to_supplementary_code_point() -> None:
