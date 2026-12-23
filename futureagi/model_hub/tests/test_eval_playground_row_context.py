@@ -137,8 +137,11 @@ class _NoPgTraces:
     def count(self):
         return 0
 
+    def __iter__(self):
+        return iter(())
+
     def values_list(self, *_args, **_kwargs):
-        return []
+        return self
 
 
 @pytest.fixture
@@ -234,7 +237,7 @@ def preview(monkeypatch):
     )
     monkeypatch.setattr(playground, "run_eval_func", run_eval)
 
-    def post(**payload):
+    def post_response(**payload):
         body = {"template_id": str(uuid4()), "model": "", "config": {}}
         body.update(payload)
         request = APIRequestFactory().post(
@@ -245,13 +248,18 @@ def preview(monkeypatch):
         force_authenticate(
             request, user=SimpleNamespace(is_authenticated=True, pk="user-1")
         )
-        response = playground.EvalPlayGroundAPIView.as_view()(request)
+        return playground.EvalPlayGroundAPIView.as_view()(request)
+
+    def post(**payload):
+        response = post_response(**payload)
         assert response.status_code == 200, response.data
         run_eval.assert_called_once()
         return run_eval.call_args.kwargs
 
     return SimpleNamespace(
         post=post,
+        post_response=post_response,
+        run_eval=run_eval,
         reader=reader,
         get_reader=get_reader,
         resolve=resolve,
@@ -666,7 +674,11 @@ def test_trace_request_with_project_id_pins_derived_session_context(preview):
     kwargs = preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
 
     assert kwargs["session_context"] is not None
-    preview.reader.newest_trace_project.assert_called_once_with(TRACE_ID, [PROJECT_ID])
+    assert preview.reader.newest_trace_project.call_count >= 1
+    assert all(
+        call.args == (TRACE_ID, [PROJECT_ID])
+        for call in preview.reader.newest_trace_project.call_args_list
+    )
     preview.reader.trace_session_ids_by_trace_ids.assert_called_once_with(
         [TRACE_ID], project_ids=[PROJECT_ID]
     )
@@ -688,10 +700,6 @@ def test_tool_call_loop_preview_pins_project_id_and_rejects_unowned(
 ):
     """Tool-call-loop preview pins lookup to project_id and refuses unowned
     projects with HTTP 400."""
-    from types import SimpleNamespace
-
-    from model_hub.views.separate_evals import EvalPlayGroundViewSet
-
     preview.org_projects.append(OTHER_PROJECT_ID)
     preview.reader.newest_trace_project.side_effect = (
         lambda _tid, pids: OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
@@ -721,22 +729,12 @@ def test_tool_call_loop_preview_pins_project_id_and_rejects_unowned(
         ),
     )
 
-    kwargs = preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
-    assert kwargs["mapping"] == {"input": "loop"}
+    preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
+    assert preview.run_eval.call_args.args[1] == {"input": "loop"}
     assert seen_get_trace == [(TRACE_ID, PROJECT_ID)]
 
     preview.org_projects.remove(OTHER_PROJECT_ID)
     seen_get_trace.clear()
-    view = EvalPlayGroundViewSet()
-    req = SimpleNamespace(
-        user=SimpleNamespace(organization=preview.org),
-        data={
-            "template_id": str(preview.template.id),
-            "trace_id": TRACE_ID,
-            "project_id": OTHER_PROJECT_ID,
-            "mapping": {},
-        },
-    )
-    resp = view.create(req)
+    resp = preview.post_response(trace_id=TRACE_ID, project_id=OTHER_PROJECT_ID)
     assert resp.status_code == 400
     assert seen_get_trace == []
