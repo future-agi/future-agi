@@ -789,6 +789,7 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, tool_policy }))
               }
               ipAclOff={ipAclOff || null}
+              gatewayConfigQuery={gatewayConfigQuery}
             />
           )}
           {shownTab === "alerting" && (

@@ -128,7 +128,7 @@ describe("RequestLoggingOffBanner", () => {
 
   // The gateway's /-/config always reports a content mode ("full" when none
   // is set); with logging off nothing is stored, so the banner leaves it out.
-  it("says new requests aren't stored and links Gateway settings when logging is off", () => {
+  it("says new requests aren't stored and links the storage setting when logging is off", () => {
     render(
       <RequestLoggingOffBanner
         logging={{
@@ -147,7 +147,10 @@ describe("RequestLoggingOffBanner", () => {
     expect(banner).not.toHaveTextContent("full");
 
     const link = screen.getByRole("link", { name: "Gateway settings" });
-    expect(link).toHaveAttribute("href", "/dashboard/gateway/settings");
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/settings?tab=org-config&section=security",
+    );
   });
 
   it("renders when storage_mode is off even if request_logging is omitted", () => {

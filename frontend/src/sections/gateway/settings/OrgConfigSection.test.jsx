@@ -194,17 +194,20 @@ describe("OrgConfigSection", () => {
     expect(mockMutate).not.toHaveBeenCalled();
   });
 
-  it("opens only the recognized budget deep link and consumes it on close", async () => {
+  it.each([
+    ["budget", "budgets"],
+    ["log storage", "security"],
+  ])("opens the %s deep link and consumes it on close", async (_, section) => {
     const user = userEvent.setup();
     window.history.replaceState(
       {},
       "",
-      "/dashboard/gateway/settings?tab=org-config&section=budgets&org=org-1&gateway=gw-1",
+      `/dashboard/gateway/settings?tab=org-config&section=${section}&org=org-1&gateway=gw-1`,
     );
     render(<OrgConfigSection />);
     expect(
       screen.getByRole("dialog", { name: "Org config editor" }),
-    ).toHaveTextContent("budgets");
+    ).toHaveTextContent(section);
     await user.click(screen.getByRole("button", { name: "Close editor" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const params = new URLSearchParams(window.location.search);

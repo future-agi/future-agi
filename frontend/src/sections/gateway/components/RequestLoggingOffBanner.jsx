@@ -3,12 +3,13 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Link from "@mui/material/Link";
 import { RouterLink } from "src/routes/components";
-import { paths } from "src/routes/paths";
+
+import { logStorageHref } from "../settings/settingsLinks";
 
 /**
- * Shown on Gateway Logs, Analytics, Monitoring, and Overview when the gateway
- * explicitly reports request logging disabled so buyers immediately know why
- * new requests are not stored and where to inspect or change the setting.
+ * Shown on the gateway pages that read request logs when the gateway
+ * explicitly reports request logging disabled, so buyers immediately know why
+ * new requests are not stored. The link opens the setting itself.
  */
 export default function RequestLoggingOffBanner({ logging, storageMode, sx }) {
   const isOff =
@@ -23,7 +24,7 @@ export default function RequestLoggingOffBanner({ logging, storageMode, sx }) {
       <Link
         color="text.link"
         component={RouterLink}
-        href={paths.dashboard.gateway.settings}
+        href={logStorageHref()}
         underline="hover"
         fontWeight="fontWeightMedium"
       >

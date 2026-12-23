@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   Box,
   Stack,
@@ -15,18 +15,12 @@ import {
   Button,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
-import { enqueueSnackbar } from "notistack";
-import axiosInstance from "src/utils/axios";
-import {
-  DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
-  getBillingV2Endpoint,
-  normalizeLogStorageMode,
-} from "src/sections/settings/BillingV2/retentionConstants";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { fieldRowSx } from "../components/frame/fieldRow";
 import { PageLink } from "../components/frame";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import GatewayLogStorage from "./GatewayLogStorage";
 import { EnterpriseMark } from "src/components/capability-gate";
 import {
   CONTACT_URL,
@@ -48,6 +42,7 @@ const SecurityConfigTab = ({
   onPrivacyChange,
   onToolPolicyChange,
   ipAclOff = null,
+  gatewayConfigQuery = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const aclConfig = ipAcl || {};
@@ -55,57 +50,6 @@ const SecurityConfigTab = ({
   const { canEdit, disabledReason } = useGatewayAdmin();
   const toolConfig = toolPolicy || {};
   const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
-
-  // Gateway request log storage mode (reachable in Standalone and Cloud)
-  const [logStorageMode, setLogStorageMode] = useState("raw_050");
-  const [logStorageSaving, setLogStorageSaving] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const retentionUrl = getBillingV2Endpoint("retention");
-    if (!retentionUrl) return undefined;
-    axiosInstance
-      .get(retentionUrl)
-      .then((res) => {
-        if (!active) return;
-        const payload = res?.data?.result ?? res?.data ?? {};
-        if (typeof payload.gateway_log_storage_mode === "string") {
-          setLogStorageMode(
-            normalizeLogStorageMode(payload.gateway_log_storage_mode),
-          );
-        }
-      })
-      .catch(() => {
-        // Keep default when retention endpoint is unavailable
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleLogStorageModeChange = async (event) => {
-    const nextMode = event.target.value;
-    const prevMode = logStorageMode;
-    const updateUrl = getBillingV2Endpoint("retentionUpdate");
-    if (!updateUrl || !canEdit) return;
-    setLogStorageMode(nextMode);
-    setLogStorageSaving(true);
-    try {
-      await axiosInstance.post(updateUrl, {
-        gateway_log_storage_mode: nextMode,
-      });
-      enqueueSnackbar("Gateway request log storage updated", {
-        variant: "success",
-      });
-    } catch {
-      setLogStorageMode(prevMode);
-      enqueueSnackbar("Failed to update gateway request log storage", {
-        variant: "error",
-      });
-    } finally {
-      setLogStorageSaving(false);
-    }
-  };
 
   // IP ACL state
   const [newAllowIP, setNewAllowIP] = useState("");
@@ -349,40 +293,9 @@ const SecurityConfigTab = ({
         </Box>
       )}
 
-      {/* ===== GATEWAY REQUEST LOG STORAGE ===== */}
-      <Box
-        data-testid="gateway-log-storage-section"
-        sx={{ mb: 3, pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
-      >
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Typography variant="m3" component="h4">
-            Gateway request log storage
-          </Typography>
-        </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Control whether gateway requests are stored for Logs, Sessions, and
-          Analytics.
-        </Typography>
-        <TextField
-          select
-          size="small"
-          label="Log storage mode"
-          value={logStorageMode}
-          onChange={handleLogStorageModeChange}
-          disabled={!canEdit || logStorageSaving}
-          inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
-          helperText="Saves now, separately from Save and activate. Applies to new requests."
-          sx={{ minWidth: 320 }}
-        >
-          {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
-            <MenuItem key={option.key} value={option.key}>
-              {option.key === "off"
-                ? "Off: do not store request logs"
-                : option.label}
-            </MenuItem>
-          ))}
-        </TextField>
-      </Box>
+      {gatewayConfigQuery && (
+        <GatewayLogStorage gatewayConfigQuery={gatewayConfigQuery} />
+      )}
 
       {/* ===== PRIVACY ===== */}
       <Box

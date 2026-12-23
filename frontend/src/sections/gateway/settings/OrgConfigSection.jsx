@@ -44,6 +44,9 @@ import {
   sectionEnforcement,
 } from "./sectionEnforcement";
 
+// The editor tabs a link opens directly, as ?tab=org-config&section=<tab>.
+const LINKED_TABS = ["budgets", "security"];
+
 // An org cache TTL as the gateway reads it: seconds (Django stores 300 for
 // "5m") or the duration text an older save kept; 300 s when none is set.
 function formatCacheTtl(value) {
@@ -207,17 +210,19 @@ export default function OrgConfigSection() {
   const stacked = useCardLayout();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  // A bounded deep link into the existing editor, not a second budget form.
+  // A bounded deep link into the existing editor, not a second form.
   // Loading/errors below still gate opening; the editor owns write access.
-  const linkedBudgets =
+  const linkedTab =
     searchParams.get("tab") === "org-config" &&
-    searchParams.get("section") === "budgets";
+    LINKED_TABS.includes(searchParams.get("section"))
+      ? searchParams.get("section")
+      : null;
   const focusAdmission =
-    linkedBudgets && searchParams.get("focus") === "admission";
-  const openedTab = linkedBudgets ? "budgets" : editorTab;
+    linkedTab === "budgets" && searchParams.get("focus") === "admission";
+  const openedTab = linkedTab ?? editorTab;
   const closeEditor = () => {
     setEditorTab(null);
-    if (linkedBudgets) {
+    if (linkedTab) {
       const next = new URLSearchParams(searchParams);
       next.delete("section");
       if (focusAdmission) next.delete("focus");
