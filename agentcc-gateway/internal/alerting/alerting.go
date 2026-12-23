@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -216,6 +217,17 @@ func (r *Rule) WithCooldownState(state *CooldownState) *Rule {
 	return r
 }
 
+// KeepCounts makes r go on with prev's counts, so a rule rebuilt from a new
+// config does not start from zero. It does so only when both rules count the
+// same requests over the same window; the threshold may differ. A nil prev is
+// ignored. Returns r.
+func (r *Rule) KeepCounts(prev *Rule) *Rule {
+	if prev != nil && prev.Metric == r.Metric && prev.Window == r.Window && reflect.DeepEqual(prev.Filter, r.Filter) {
+		r.counter = prev.counter
+	}
+	return r
+}
+
 // WithFilter makes r count only the requests f matches (RecordRequest) and
 // returns r. An empty filter counts every request.
 func (r *Rule) WithFilter(f *Filter) *Rule {
@@ -261,6 +273,24 @@ func (r *Rule) value() (value float64, ok bool) {
 	return r.counter.Sum(), true
 }
 
+// quiet reports whether r asks for too little: a window without a request
+// meets it. Such a rule comes true while nothing is counted, so it is also
+// checked on a timer (Sender.EvaluateQuiet), and only over a whole window of
+// counts: until then a low count says when the counting began.
+func (r *Rule) quiet() bool {
+	switch r.Condition {
+	case "<", "<=", "==":
+		return !averagedMetrics[r.Metric] && conditionMet(0, r.Condition, r.Threshold)
+	}
+	return false
+}
+
+// QuietCondition reports whether a rule on metric with this condition and
+// threshold is met by a window without a request.
+func QuietCondition(metric, condition string, threshold float64) bool {
+	return (&Rule{Metric: metric, Condition: condition, Threshold: threshold}).quiet()
+}
+
 // delivery is one alert for one of its rule's channels.
 type delivery struct {
 	name    string // the channel's
@@ -278,18 +308,21 @@ func (d delivery) send() {
 // Evaluate checks all rules and sends the alerts of those past their
 // threshold, one after another. A request path uses Sender.Evaluate.
 func (m *Manager) Evaluate() {
-	for _, d := range m.fire(func(string, int) bool { return true }) {
+	for _, d := range m.fire(false, func(string, int) bool { return true }) {
 		d.send()
 	}
 }
 
-// fire checks all rules and returns the alerts of those past their threshold.
-// admit is asked before a rule fires, with its name and its number of sends: a
-// rule it refuses does not start its cooldown.
-func (m *Manager) fire(admit func(rule string, sends int) bool) []delivery {
+// fire checks all rules, or only the quiet ones, and returns the alerts of
+// those past their threshold. admit is asked before a rule fires, with its name
+// and its number of sends: a rule it refuses does not start its cooldown.
+func (m *Manager) fire(quietOnly bool, admit func(rule string, sends int) bool) []delivery {
 	var due []delivery
 	now := time.Now()
 	for _, r := range m.rules {
+		if quiet := r.quiet(); (quietOnly && !quiet) || (quiet && r.counter.Age() < r.Window) {
+			continue
+		}
 		value, ok := r.value()
 		if !ok || !conditionMet(value, r.Condition, r.Threshold) {
 			continue
@@ -363,6 +396,8 @@ type WindowCounter struct {
 	nBuckets int
 	cursor   int
 	lastTick time.Time
+	since    time.Time // when it began to count
+	now      func() time.Time
 }
 
 // NewWindowCounter creates a sliding window counter. Its buckets last at
@@ -372,14 +407,20 @@ func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 	if nBuckets <= 0 {
 		nBuckets = 60
 	}
+	now := time.Now()
 	return &WindowCounter{
 		buckets:  make([]float64, nBuckets),
 		samples:  make([]int, nBuckets),
 		interval: max(window/time.Duration(nBuckets), 1),
 		nBuckets: nBuckets,
-		lastTick: time.Now(),
+		lastTick: now,
+		since:    now,
+		now:      time.Now,
 	}
 }
+
+// Age is how long the counter has been counting.
+func (w *WindowCounter) Age() time.Duration { return w.now().Sub(w.since) }
 
 // Record adds a value to the current bucket.
 func (w *WindowCounter) Record(value float64) {
@@ -423,22 +464,18 @@ func (w *WindowCounter) Mean() (mean float64, ok bool) {
 // advance moves the cursor forward, zeroing stale buckets.
 // Snaps lastTick to tick boundary to prevent drift accumulation.
 func (w *WindowCounter) advance() {
-	now := time.Now()
-	elapsed := now.Sub(w.lastTick)
-	ticks := int(elapsed / w.interval)
+	ticks := w.now().Sub(w.lastTick) / w.interval
 	if ticks <= 0 {
 		return
 	}
-	if ticks > w.nBuckets {
-		ticks = w.nBuckets
-	}
-	for i := 0; i < ticks; i++ {
+	// After a pause longer than the window every bucket is stale, once.
+	for range min(ticks, time.Duration(w.nBuckets)) {
 		w.cursor = (w.cursor + 1) % w.nBuckets
 		w.buckets[w.cursor] = 0
 		w.samples[w.cursor] = 0
 	}
 	// Snap to tick boundary instead of using wall clock to prevent drift.
-	w.lastTick = w.lastTick.Add(time.Duration(ticks) * w.interval)
+	w.lastTick = w.lastTick.Add(ticks * w.interval)
 }
 
 // --- Channels ---

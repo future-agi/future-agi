@@ -582,6 +582,10 @@ func main() {
 	}
 	if alertingPlugin != nil {
 		plugins = append(plugins, alertingPlugin)
+		// Without Redis this gateway is the only one, and counts every request.
+		if !cfg.Redis.Enabled {
+			alertingPlugin.WatchQuiet(alertplugin.QuietInterval)
+		}
 	}
 
 	// Called when an org config changes: each plugin drops what it cached for

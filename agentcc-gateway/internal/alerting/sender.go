@@ -50,8 +50,14 @@ func NewSender() *Sender {
 // returns at once. An alert goes to all of its rule's channels or, past the
 // limits, to none: then its cooldown does not start, and the next evaluation
 // tries again.
-func (s *Sender) Evaluate(owner string, m *Manager) {
-	for _, d := range m.fire(func(rule string, sends int) bool { return s.admit(owner, rule, sends) }) {
+func (s *Sender) Evaluate(owner string, m *Manager) { s.evaluate(owner, m, false) }
+
+// EvaluateQuiet is Evaluate for the rules that a window without a request
+// meets. No request ends while such a rule comes true, so a timer calls this.
+func (s *Sender) EvaluateQuiet(owner string, m *Manager) { s.evaluate(owner, m, true) }
+
+func (s *Sender) evaluate(owner string, m *Manager, quietOnly bool) {
+	for _, d := range m.fire(quietOnly, func(rule string, sends int) bool { return s.admit(owner, rule, sends) }) {
 		go s.send(owner, d)
 	}
 }

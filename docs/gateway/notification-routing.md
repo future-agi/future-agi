@@ -136,5 +136,11 @@ A rule with a status-class filter counts only requests that failed with that
 class, whatever its metric. The alert's webhook payload carries the rule's
 `filters`, and its Slack message ends with a `Filter:` line.
 
+Rules are checked each time a request ends. A rule that no traffic can meet,
+such as `request_count < 1`, is also checked every 10 seconds, once it has
+counted one whole window. On a gateway with Redis (`redis.enabled`) it is
+checked only when a request ends: each gateway counts its own requests, and one
+of several can be idle while the others work.
+
 Organization alert rules run in the gateway's `alerting` plugin, which must be
 loaded (`alerting.enabled` in the gateway config).

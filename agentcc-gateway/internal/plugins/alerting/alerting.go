@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime/debug"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -28,21 +30,29 @@ type Plugin struct {
 	// exceptions.
 	dialer      *egress.Dialer
 	orgManagers sync.Map // orgID -> *alertpkg.Manager (lazily built per-org managers)
-	// orgCooldowns keeps each org rule's last firing across manager
+	// orgRules keeps each org rule's last firing and its counts across manager
 	// rebuilds: every org config push (whichever section changed) drops the
-	// org's manager, and a rule rebuilt with a fresh state would fire again
-	// inside its cooldown.
-	orgCooldowns sync.Map // orgID -> *orgCooldowns
+	// org's manager. A rule rebuilt with a fresh state would fire again inside
+	// its cooldown, and count again from zero.
+	orgRules sync.Map // orgID -> *orgRules
 	// sender sends every alert in the background: the engine waits for this
 	// plugin before the request ends, so a slow channel would hold it up.
 	sender *alertpkg.Sender
+	// stopQuiet ends the timer of WatchQuiet and waits for its last check. nil
+	// when no timer runs.
+	stopQuiet func()
 }
 
-// orgCooldowns is one org's rule cooldown states, keyed by rule name (and
-// its occurrence, for two rules of one name).
-type orgCooldowns struct {
+// orgRules is what one org's rules hand on when they are rebuilt, keyed by rule
+// name (and its occurrence, for two rules of one name).
+type orgRules struct {
 	mu     sync.Mutex
-	byRule map[string]*alertpkg.CooldownState
+	byRule map[string]*ruleState
+}
+
+type ruleState struct {
+	cooldown *alertpkg.CooldownState
+	rule     *alertpkg.Rule // the rule built last; its counts go on. nil when there is none.
 }
 
 // New creates a new alerting plugin. dialer guards an organization's own
@@ -60,7 +70,65 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 
 // Close takes no more alerts and waits, until ctx ends, for the sends that are
 // running. It returns how many had not ended by then.
-func (p *Plugin) Close(ctx context.Context) (unsent int) { return p.sender.Close(ctx) }
+func (p *Plugin) Close(ctx context.Context) (unsent int) {
+	if p.stopQuiet != nil {
+		p.stopQuiet()
+	}
+	return p.sender.Close(ctx)
+}
+
+// QuietInterval is how often WatchQuiet checks the rules for too little
+// traffic.
+const QuietInterval = 10 * time.Second
+
+// WatchQuiet checks the rules for too little traffic every interval until
+// Close: no request ends while they come true. Only for the one gateway of an
+// install. Each gateway counts its own requests, so one of several would report
+// the traffic that went to the others as missing. Call it once.
+func (p *Plugin) WatchQuiet(interval time.Duration) {
+	stop, done := make(chan struct{}), make(chan struct{})
+	p.stopQuiet = sync.OnceFunc(func() { close(stop); <-done })
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				p.checkQuiet()
+			}
+		}
+	}()
+}
+
+// checkQuiet sends the alerts of the quiet rules that are true now. It builds
+// the rules of an org that sent no request yet: its silence counts too.
+func (p *Plugin) checkQuiet() {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("alert check panicked", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	if p.enabled && p.manager != nil {
+		p.sender.EvaluateQuiet("", p.manager)
+	}
+	if p.tenantStore == nil {
+		return
+	}
+	for orgID, cfg := range p.tenantStore.GetAll() {
+		if cfg != nil && hasQuietRule(cfg.Alerting) {
+			p.sender.EvaluateQuiet(orgID, p.getOrgManager(orgID, cfg.Alerting))
+		}
+	}
+}
+
+func hasQuietRule(cfg *tenant.AlertingConfig) bool {
+	return cfg != nil && cfg.Enabled && slices.ContainsFunc(cfg.Rules, func(r *tenant.AlertRuleConfig) bool {
+		return r != nil && alertpkg.QuietCondition(r.Metric, r.Condition, r.Threshold)
+	})
+}
 
 // Dropped returns how many times an alert was dropped.
 func (p *Plugin) Dropped() int64 {
@@ -112,6 +180,8 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 					orgMgr.RecordRequest(requestFacts(rc), metrics)
 					p.sender.Evaluate(orgID, orgMgr)
 				}
+			} else {
+				p.dropCounts(orgID)
 			}
 		}
 	}
@@ -235,8 +305,8 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 
 	// Build rules from org config. Each rule carries its severity
 	// (default warning) and its cooldown (default 15m, tenant.
-	// DefaultAlertCooldown), and shares its cooldown state with the rule of
-	// the same name in the org's previous manager.
+	// DefaultAlertCooldown), and shares its cooldown state and its counts with
+	// the rule of the same name in the org's previous manager.
 	rules := make([]*alertpkg.Rule, 0, len(alertCfg.Rules))
 	keys := make([]string, 0, len(alertCfg.Rules))
 	for _, rc := range alertCfg.Rules {
@@ -245,7 +315,7 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		}
 		keys = append(keys, rc.Name)
 	}
-	states := p.cooldownStates(orgID, keys)
+	states := p.ruleStates(orgID, keys)
 	i := 0
 	for _, rc := range alertCfg.Rules {
 		if rc == nil {
@@ -269,10 +339,10 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 				"org_id", orgID, "rule", rc.Name, "cooldown", rc.Cooldown, "default", tenant.DefaultAlertCooldown.String())
 		}
 		cooldown := rc.AlertCooldown()
-		rules = append(rules, alertpkg.NewRule(
+		rules = append(rules, p.keepCounts(orgID, state, alertpkg.NewRule(
 			rc.Name, rc.Metric, rc.Condition, rc.Threshold,
 			window, cooldown, rc.Channels,
-		).WithSeverity(severity).WithCooldownState(state).WithFilter(ruleFilter(rc.Filters)))
+		).WithSeverity(severity).WithCooldownState(state.cooldown).WithFilter(ruleFilter(rc.Filters))))
 	}
 
 	mgr := alertpkg.NewManagerWithChannels(rules, channels)
@@ -280,30 +350,60 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 	return actual.(*alertpkg.Manager)
 }
 
-// cooldownStates returns one cooldown state per rule key, in order: the
-// state the org's previous manager used for the same key (rule name and its
-// occurrence among rules of that name), else a new one. States of rules no
-// longer configured are dropped.
-func (p *Plugin) cooldownStates(orgID string, names []string) []*alertpkg.CooldownState {
-	v, _ := p.orgCooldowns.LoadOrStore(orgID, &orgCooldowns{byRule: map[string]*alertpkg.CooldownState{}})
-	oc := v.(*orgCooldowns)
-	oc.mu.Lock()
-	defer oc.mu.Unlock()
+// statesOf is what org's rules hand on.
+func (p *Plugin) statesOf(orgID string) *orgRules {
+	v, _ := p.orgRules.LoadOrStore(orgID, &orgRules{byRule: map[string]*ruleState{}})
+	return v.(*orgRules)
+}
+
+// ruleStates returns one state per rule key, in order: the one the org's
+// previous manager used for the same key (rule name and its occurrence among
+// rules of that name), else a new one. States of rules no longer configured are
+// dropped.
+func (p *Plugin) ruleStates(orgID string, names []string) []*ruleState {
+	org := p.statesOf(orgID)
+	org.mu.Lock()
+	defer org.mu.Unlock()
 	seen := make(map[string]int, len(names))
-	next := make(map[string]*alertpkg.CooldownState, len(names))
-	out := make([]*alertpkg.CooldownState, len(names))
+	next := make(map[string]*ruleState, len(names))
+	out := make([]*ruleState, len(names))
 	for i, name := range names {
 		key := name + "\x00" + strconv.Itoa(seen[name])
 		seen[name]++
-		st := oc.byRule[key]
+		st := org.byRule[key]
 		if st == nil {
-			st = alertpkg.NewCooldownState()
+			st = &ruleState{cooldown: alertpkg.NewCooldownState()}
 		}
 		next[key] = st
 		out[i] = st
 	}
-	oc.byRule = next
+	org.byRule = next
 	return out
+}
+
+// keepCounts gives rule the counts of the rule it replaces, and keeps it for
+// the one that will replace it.
+func (p *Plugin) keepCounts(orgID string, st *ruleState, rule *alertpkg.Rule) *alertpkg.Rule {
+	org := p.statesOf(orgID)
+	org.mu.Lock()
+	defer org.mu.Unlock()
+	st.rule = rule.KeepCounts(st.rule)
+	return rule
+}
+
+// dropCounts forgets the counts of an org whose alerting is off: the request
+// that is ending now is not in them. Cooldowns stay.
+func (p *Plugin) dropCounts(orgID string) {
+	v, ok := p.orgRules.Load(orgID)
+	if !ok {
+		return
+	}
+	org := v.(*orgRules)
+	org.mu.Lock()
+	defer org.mu.Unlock()
+	for _, st := range org.byRule {
+		st.rule = nil
+	}
 }
 
 // ruleWindow is the window an org rule counts over: one minute when it sets
