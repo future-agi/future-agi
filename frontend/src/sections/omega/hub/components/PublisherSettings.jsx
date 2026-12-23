@@ -223,6 +223,8 @@ export function PublisherProfile({ publisher }) {
   const [saved, setSaved] = useState(false);
   const [form, setForm] = useState(() => formOf(publisher));
   const [evidence, setEvidence] = useState("");
+  const [changing, setChanging] = useState(false);
+  const [replaced, setReplaced] = useState(false);
   const update = useUpdatePublisher(publisher.handle);
   const avatar = useUploadAvatar(publisher.handle);
   const verify = useRequestVerification(publisher.handle);
@@ -500,13 +502,34 @@ export function PublisherProfile({ publisher }) {
           >
             Verified publisher
           </Typography>
-          {publisher.verificationRequested ? (
+          {publisher.verificationRequested && (
             <Typography typography="s1" color="text.secondary">
               Requested. A maintainer will verify or decline it.
+              {replaced &&
+                " The new evidence was sent; it is the one they read."}
             </Typography>
+          )}
+          {publisher.verificationRequested && !changing ? (
+            <Box>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => {
+                  verify.reset();
+                  setReplaced(false);
+                  setChanging(true);
+                }}
+              >
+                Change the evidence
+              </Button>
+            </Box>
           ) : (
             <>
               <Typography typography="s1" color="text.secondary">
+                {publisher.verificationRequested
+                  ? "What you send now takes the place of what you sent before. "
+                  : ""}
                 Show who you are: an email on your company domain, or a page on
                 your site that names this handle.
               </Typography>
@@ -529,15 +552,34 @@ export function PublisherProfile({ publisher }) {
                   )}
                 </Alert>
               )}
-              <Box>
+              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                 <Button
                   size="small"
                   variant="outlined"
                   disabled={!evidence.trim() || verify.isPending}
-                  onClick={() => verify.mutate(evidence.trim())}
+                  onClick={() =>
+                    verify.mutate(evidence.trim(), {
+                      onSuccess: () => {
+                        setEvidence("");
+                        setReplaced(publisher.verificationRequested);
+                        setChanging(false);
+                      },
+                    })
+                  }
                 >
-                  Request verification
+                  {publisher.verificationRequested
+                    ? "Send the new evidence"
+                    : "Request verification"}
                 </Button>
+                {publisher.verificationRequested && (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    onClick={() => setChanging(false)}
+                  >
+                    Cancel
+                  </Button>
+                )}
               </Box>
             </>
           )}

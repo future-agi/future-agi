@@ -125,6 +125,59 @@ describe("Run guard limit", () => {
     ).toBe(0);
   });
 
+  describe("when someone else changes the settings during an edit", () => {
+    const guard = (version, max_calls, on_breach) => ({
+      version,
+      routing: {
+        agents: { envelopes: { on_breach, defaults: { max_calls } } },
+      },
+    });
+    const limit = (max_calls) => ({
+      agents: { envelopes: { defaults: { max_calls } } },
+    });
+    const field = () => screen.getByLabelText("Tool calls per run");
+    const saveAs = async (user, text) => {
+      await user.clear(field());
+      await user.type(field(), text);
+      await user.click(screen.getByRole("button", { name: "Save limit" }));
+    };
+
+    it("sends only the changed field, against the settings the edit started from", async () => {
+      h.config = guard(3, 40, "pause");
+      const user = userEvent.setup();
+      renderTab();
+      await user.clear(field());
+      h.config = guard(4, 40, "warn");
+      await user.type(field(), "75");
+      await user.click(screen.getByRole("button", { name: "Save limit" }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+      expect(axios.post.mock.lastCall[1]).toEqual({
+        routing: limit(75),
+        expected_version: 3,
+      });
+    });
+
+    it("shows the new settings after a refusal, and a second try keeps them", async () => {
+      h.config = guard(3, 40, "pause");
+      const user = userEvent.setup();
+      renderTab();
+      axios.post.mockImplementationOnce(async () => {
+        h.config = guard(4, 60, "warn");
+        throw Object.assign(new Error("refused"), { statusCode: 409 });
+      });
+      await saveAs(user, "75");
+      await waitFor(() => expect(field()).toHaveValue("60"));
+      expect(screen.getByRole("combobox")).toHaveTextContent("Warn only");
+
+      await saveAs(user, "75");
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+      expect(axios.post.mock.lastCall[1]).toEqual({
+        routing: limit(75),
+        expected_version: 4,
+      });
+    });
+  });
+
   it("shows a member the value read-only and who can change it", () => {
     h.orgLevel = 3;
     renderTab();

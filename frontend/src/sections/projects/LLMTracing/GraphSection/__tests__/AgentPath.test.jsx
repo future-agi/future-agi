@@ -67,6 +67,32 @@ describe("AgentPath failure state", () => {
     expect(container.querySelector("svg")).toBeInTheDocument();
   });
 
+  it("renders the sanitized error message instead of crashing when layout throws", () => {
+    render(
+      <AgentPath
+        data={{
+          nodes: [{ id: "writer", name: "writer", type: "agent", span_count: 1 }],
+          edges: [
+            {
+              source: "planner",
+              target: "writer",
+              transition_count: 1,
+            },
+          ],
+          path_edges: [],
+        }}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "We couldn't load the agent path. Please retry in a moment.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("ignores clicks on the synthetic Other nodes aggregate bar while keeping real nodes clickable", () => {
     const onNodeClick = vi.fn();
     const { container } = render(

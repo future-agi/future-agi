@@ -5780,6 +5780,8 @@ export interface GatewayConfigPatchRequestApi {
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
   managed_models?: GatewayConfigPatchRequestApiManagedModels;
+  /** @minimum 1 */
+  expected_version?: number;
   /** @maxLength 500 */
   change_description?: string;
 }
@@ -8697,6 +8699,13 @@ export interface AgentccOrgConfigApi {
   change_description?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface OrgConfigListResponseApi {
+  status: boolean;
+  result: AgentccOrgConfigApi[];
+  /** The before_version of the next page. Sent only with limit, while older versions remain. */
+  next_before_version?: number;
 }
 
 export type OrgConfigBulkItemApiProviders = {
@@ -22159,12 +22168,29 @@ export interface UserEvalUpdateRequestApi {
   pinned_version_id?: string;
 }
 
+export interface DatasetDetailsResultApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  tags: string[];
+}
+
+export interface DatasetDetailsResponseApi {
+  status: boolean;
+  result: DatasetDetailsResultApi;
+}
+
 export type DatasetBehaviorRequestApiColumnConfig = { [key: string]: unknown };
 
 export type DatasetBehaviorRequestApiDatasetConfig = { [key: string]: unknown };
 
 export interface DatasetBehaviorRequestApi {
   dataset_name?: string;
+  /** @maxLength 500 */
+  description?: string;
+  /** @maxItems 20 */
+  tags?: string[];
   column_order?: string[];
   column_config?: DatasetBehaviorRequestApiColumnConfig;
   dataset_config?: DatasetBehaviorRequestApiDatasetConfig;
@@ -54820,6 +54846,45 @@ export const HarnessDraftItemApiCandidateState = {
   expired: "expired",
 } as const;
 
+export type HandEditApiKind =
+  (typeof HandEditApiKind)[keyof typeof HandEditApiKind];
+
+export const HandEditApiKind = {
+  rule: "rule",
+  use_case: "use_case",
+  objective: "objective",
+  tool: "tool",
+} as const;
+
+export type HandEditApiOp = (typeof HandEditApiOp)[keyof typeof HandEditApiOp];
+
+export const HandEditApiOp = {
+  add: "add",
+  edit: "edit",
+  remove: "remove",
+} as const;
+
+/**
+ * The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.
+ */
+export interface HandEditApi {
+  /**
+   * Send it to undo the edit.
+   * @minLength 1
+   * @pattern ^[0-9a-f]{32}$
+   */
+  id: string;
+  kind: HandEditApiKind;
+  op: HandEditApiOp;
+  /**
+   * The edit in words.
+   * @minLength 1
+   */
+  summary: string;
+  at: string;
+  by: HarnessVersionPersonApi;
+}
+
 /**
  * An agent version's non-secret source facts.
  */
@@ -54909,6 +54974,8 @@ export interface HarnessDraftItemApi {
   default_label: string | null;
   /** Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment. */
   changes: HarnessDraftItemApiChanges;
+  /** The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies. */
+  hand_edits: HandEditApi[];
 }
 
 /**
@@ -54993,6 +55060,84 @@ export interface HarnessDraftsApi {
   candidates: HarnessCandidatesApi | null;
   /** A Save of these drafts must go through Validate first; a plain Save is refused. Always sent by this release; read as false when absent (a server from before it, during a rolling deploy). */
   validation_required?: boolean;
+}
+
+export type HarnessHandEditRequestApiKind =
+  (typeof HarnessHandEditRequestApiKind)[keyof typeof HarnessHandEditRequestApiKind];
+
+export const HarnessHandEditRequestApiKind = {
+  rule: "rule",
+  use_case: "use_case",
+  objective: "objective",
+  tool: "tool",
+} as const;
+
+export type HarnessHandEditRequestApiOp =
+  (typeof HarnessHandEditRequestApiOp)[keyof typeof HarnessHandEditRequestApiOp];
+
+export const HarnessHandEditRequestApiOp = {
+  add: "add",
+  edit: "edit",
+  remove: "remove",
+} as const;
+
+/**
+ * A tool's text fields to change.
+ */
+export interface HarnessHandEditToolFieldsApi {
+  /** @maxLength 2000 */
+  description?: string;
+  /** @maxLength 2000 */
+  effects?: string;
+  /** @maxLength 2000 */
+  refuses?: string;
+}
+
+export interface HarnessHandEditRequestApi {
+  /**
+   * The environment draft's revision the edit was made on; 0 when no draft is open.
+   * @minimum 0
+   */
+  expected_revision: number;
+  kind: HarnessHandEditRequestApiKind;
+  op: HarnessHandEditRequestApiOp;
+  /**
+   * The target by its current text (a rule or a use case) or name (a tool); never a position.
+   * @minLength 1
+   * @maxLength 2000
+   */
+  key?: string;
+  /**
+   * The new text of a rule, a use case or the objective.
+   * @minLength 1
+   * @maxLength 2000
+   */
+  text?: string;
+  tool_fields?: HarnessHandEditToolFieldsApi;
+}
+
+export interface HarnessHandEditRefusalApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+  retryable?: boolean;
+  /** tool_in_use: the scenarios that call the tool. */
+  scenario_names?: string[];
+  /** tool_in_use: the tools that need it; rule_names_missing_tool: the removed tools the rule names. */
+  tools?: string[];
+  /** tool_in_use: the ids of the actors that join on it. */
+  actors?: string[];
+  /** tool_in_use: the rules that name it; rule_names_missing_tool: the rule. */
+  rules?: string[];
+}
+
+export interface HarnessHandEditUndoApi {
+  /**
+   * The environment draft's revision the edit was made on; 0 when no draft is open.
+   * @minimum 0
+   */
+  expected_revision: number;
 }
 
 export interface HarnessReviewDraftApi {
@@ -62934,6 +63079,7 @@ export interface RlUiRunListApi {
   count: number;
   /** The named runs only: ``count`` without the untagged bucket. */
   named_count: number;
+  environment_name?: string | null;
   page: number;
   page_size: number;
   results: RlUiRunRowApi[];
@@ -63102,7 +63248,8 @@ export interface RlUiSupportApi {
 }
 
 export interface RlUiWorkspaceRunRowApi {
-  environment_id: string;
+  environment_id: string | null;
+  suite_release_id?: string | null;
   /** @minLength 1 */
   environment_name: string;
   active_lock: RlUiLockRefApi | null;
@@ -97222,20 +97369,16 @@ export type AgentccMcpVendorConnectionsDeleteParams = {
 
 export type AgentccOrgConfigsListParams = {
   /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
+   * Most versions to return in one page, newest first. Without it, every version is returned in one answer.
+   * @minimum 1
+   * @maximum 100
    */
   limit?: number;
-};
-
-export type AgentccOrgConfigsList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccOrgConfigApi[];
+  /**
+   * Return the versions older than this one: the next_before_version of the page before. Needs limit.
+   * @minimum 1
+   */
+  before_version?: number;
 };
 
 export type AgentccOrgConfigsActiveParams = {

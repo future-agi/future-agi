@@ -8,9 +8,10 @@ Provides centralized error parsing and formatting to ensure:
 
 import json
 import re
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, is_dataclass
-from typing import Any, Callable, Dict, Iterator, Optional, Union
+from typing import Any, Union
 
 import structlog
 from litellm import (
@@ -48,23 +49,23 @@ class ErrorContext:
     are dropped before logging.
     """
 
-    model: Optional[str] = None
-    temperature: Optional[float] = None
-    max_tokens: Optional[int] = None
-    message_count: Optional[int] = None
-    output_format: Optional[str] = None
-    frequency_penalty: Optional[float] = None
-    presence_penalty: Optional[float] = None
-    top_p: Optional[float] = None
-    provider: Optional[str] = None
-    organization_id: Optional[Any] = None
-    workspace_id: Optional[Any] = None
-    template_id: Optional[Any] = None
+    model: str | None = None
+    temperature: float | None = None
+    max_tokens: int | None = None
+    message_count: int | None = None
+    output_format: str | None = None
+    frequency_penalty: float | None = None
+    presence_penalty: float | None = None
+    top_p: float | None = None
+    provider: str | None = None
+    organization_id: Any | None = None
+    workspace_id: Any | None = None
+    template_id: Any | None = None
 
 
 def _as_context_dict(
-    context: Optional[Union[Dict[str, Any], "ErrorContext"]],
-) -> Dict[str, Any]:
+    context: Union[dict[str, Any], "ErrorContext"] | None,
+) -> dict[str, Any]:
     """Coerce an ``ErrorContext`` (or legacy dict) into a logging dict.
 
     ``ErrorContext`` fields left at their ``None`` default are omitted so the
@@ -107,8 +108,8 @@ def _vertex_token_exchange_error(exception: BaseException) -> str | None:
 
 @contextmanager
 def litellm_try_except(
-    on_error: Optional[Callable] = None,
-    default: Optional[Callable] = None,
+    on_error: Callable | None = None,
+    default: Callable | None = None,
 ):
     """
     Context manager to catch litellm errors and return an appropriate error code and message,
@@ -360,9 +361,14 @@ def is_provider_auth_error(exception: BaseException) -> bool:
     whole chain. A missing or unusable saved key is not a provider failure:
     it is skipped, and its wording (repeated by any wrapper) does not count,
     but a provider error elsewhere in the chain still matches by type or
-    status.
+    status. A refusal by the organization's own gateway rule is not one either:
+    the provider never saw the key.
     """
+    from agentcc.services.platform_key import is_org_rule_refusal
+
     chain = list(_iter_exception_chain(exception))
+    if any(is_org_rule_refusal(exc) for exc in chain):
+        return False
     backend_key_errors = [exc for exc in chain if _is_backend_key_error(exc)]
     for exc in chain:
         if exc in backend_key_errors:
@@ -421,7 +427,7 @@ def _log_caught_error(label: str, root_exc: BaseException, is_auth: bool) -> Non
     _logger.error(": ".join((label, str(root_exc))))
 
 
-def _extract_message_from_mapping(payload: Dict[str, Any]) -> Optional[str]:
+def _extract_message_from_mapping(payload: dict[str, Any]) -> str | None:
     for key in ("message", "error_message"):
         value = payload.get(key)
         if isinstance(value, str) and value.strip():
@@ -446,7 +452,7 @@ def _extract_message_from_mapping(payload: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _extract_error_type_from_mapping(payload: Dict[str, Any]) -> Optional[str]:
+def _extract_error_type_from_mapping(payload: dict[str, Any]) -> str | None:
     nested_error_type = None
     error = payload.get("error")
     if isinstance(error, dict):
@@ -471,7 +477,7 @@ def _extract_error_type_from_mapping(payload: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _extract_status_code_from_mapping(payload: Dict[str, Any]) -> Optional[int]:
+def _extract_status_code_from_mapping(payload: dict[str, Any]) -> int | None:
     for key in ("code", "status_code", "status"):
         value = payload.get(key)
         if isinstance(value, int):
@@ -503,7 +509,7 @@ def _strip_litellm_prefixes(message: str) -> str:
         message = stripped
 
 
-def _extract_embedded_json_message(message: str) -> Optional[str]:
+def _extract_embedded_json_message(message: str) -> str | None:
     json_match = re.search(r"\{.*\}", message, re.DOTALL)
     if not json_match:
         return None
@@ -518,7 +524,7 @@ def _extract_embedded_json_message(message: str) -> Optional[str]:
     return None
 
 
-def _normalize_provider_message(parsed_error: Dict[str, Any]) -> str:
+def _normalize_provider_message(parsed_error: dict[str, Any]) -> str:
     message = str(parsed_error["message"]).strip()
     error_type = str(parsed_error.get("error_type") or "").lower()
     status_code = parsed_error.get("status_code")
@@ -640,7 +646,7 @@ def parse_api_error(exception: BaseException) -> dict[str, Any]:
     return parsed
 
 
-def format_concise_error(parsed_error: Dict[str, Any]) -> str:
+def format_concise_error(parsed_error: dict[str, Any]) -> str:
     """
     Format a parsed error into a concise, user-friendly message.
 
@@ -738,7 +744,7 @@ def log_verbose_error(
 def handle_api_error(
     exception: Exception,
     logger,
-    context: Optional[Union[Dict[str, Any], "ErrorContext"]] = None,
+    context: Union[dict[str, Any], "ErrorContext"] | None = None,
 ) -> str:
     """
     Complete error handling pipeline: parse, log, and format.

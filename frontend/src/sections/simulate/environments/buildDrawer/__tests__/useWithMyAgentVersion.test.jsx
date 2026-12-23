@@ -38,6 +38,14 @@ vi.mock("src/api/harness/releases", () => ({
   createHarnessAdaptation: vi.fn(),
 }));
 
+vi.mock("src/api/simulate-environments/rlAccess", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    getReadyRlAccess: vi.fn().mockRejectedValue({ statusCode: 404 }),
+  };
+});
+
 const { default: axios } = await import("src/utils/axios");
 const { default: ReadyEnvironmentPanel } = await import(
   "../starts/ReadyEnvironmentPanel"

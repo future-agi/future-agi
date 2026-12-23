@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -28,7 +29,7 @@ func TestRedactForCallerWithSecretsAndRequestContext(t *testing.T) {
 	rc := AcquireRequestContext()
 	rc.AddLogSecrets(orgKey, quotedKey)
 
-	want := "provider rejected " + redacted + " and " + redacted + " for caller " + callerKey
+	want := "provider rejected " + redacted + " and " + redacted + " for caller " + redacted
 	if got := rc.RedactForCaller(message); got != want {
 		t.Errorf("rc.RedactForCaller = %q, want %q", got, want)
 	}
@@ -77,5 +78,95 @@ func TestRedactForCallerWithSecretsAndRequestContext(t *testing.T) {
 		if got := fn(message); got != want {
 			t.Errorf("%s CallerRedactor after Release = %q, want %q", name, got, want)
 		}
+	}
+}
+
+func TestRedactForCaller_KeyShapedPathSegmentAndUpstreamBody(t *testing.T) {
+	openAIKey := "sk-proj-" + strings.Repeat("Ab9", 10)
+	googleKey := "AIzaSyD-" + strings.Repeat("Cd8", 12)
+	groqKey := "gsk_" + strings.Repeat("Ef7", 10)
+
+	cases := []struct {
+		name     string
+		message  string
+		mustDrop string
+		want     string
+	}{
+		{
+			name:     "key-shaped URL path segment",
+			message:  `Post "https://api.example.com/v1/keys/` + openAIKey + `/chat": connection reset`,
+			mustDrop: openAIKey,
+			want:     `Post "https://api.example.com/v1/keys/` + redacted + `/chat": connection reset`,
+		},
+		{
+			name:     "google key-shaped URL path segment",
+			message:  `GET https://generativelanguage.googleapis.com/v1/` + googleKey + `/models: 502`,
+			mustDrop: googleKey,
+			want:     `GET https://generativelanguage.googleapis.com/v1/` + redacted + `/models: 502`,
+		},
+		{
+			name:     "JSON-escaped URL path segment",
+			message:  `{"url":"https:\/\/api.example.com\/v1\/` + openAIKey + `\/chat"}`,
+			mustDrop: openAIKey,
+			want:     `{"url":"https:\/\/api.example.com\/v1\/` + redacted + `\/chat"}`,
+		},
+		{
+			name:     "JSON unicode-escaped URL path segment",
+			message:  `{"url":"https:\u002f\u002fapi.example.com\u002fv1\u002f` + openAIKey + `\u002fchat"}`,
+			mustDrop: openAIKey,
+			want:     `{"url":"https:\u002f\u002fapi.example.com\u002fv1\u002f` + redacted + `\u002fchat"}`,
+		},
+		{
+			name:     "key in upstream error body free text",
+			message:  `{"error":{"message":"Incorrect API key provided: ` + openAIKey + `. Verify your key."}}`,
+			mustDrop: openAIKey,
+			want:     `{"error":{"message":"Incorrect API key provided: ` + redacted + `. Verify your key."}}`,
+		},
+		{
+			name:     "groq key in upstream error body free text",
+			message:  "upstream error (HTTP 401): rejected credential " + groqKey + " for model llama-3.3-70b",
+			mustDrop: groqKey,
+			want:     "upstream error (HTTP 401): rejected credential " + redacted + " for model llama-3.3-70b",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactForCaller(tc.message)
+			if strings.Contains(got, tc.mustDrop) {
+				t.Errorf("RedactForCaller kept key-shaped value: %q", got)
+			}
+			if got != tc.want {
+				t.Errorf("RedactForCaller = %q, want %q", got, tc.want)
+			}
+
+			gotWithSecrets := RedactForCallerWithSecrets(tc.message)
+			if gotWithSecrets != tc.want {
+				t.Errorf("RedactForCallerWithSecrets = %q, want %q", gotWithSecrets, tc.want)
+			}
+
+			gotRead := ReadForCaller(strings.NewReader(tc.message), 4096)
+			if gotRead != tc.want {
+				t.Errorf("ReadForCaller = %q, want %q", gotRead, tc.want)
+			}
+
+			w := httptest.NewRecorder()
+			WriteError(w, &APIError{
+				Status:  http.StatusBadGateway,
+				Type:    ErrTypeUpstream,
+				Code:    "provider_502",
+				Message: tc.message,
+			})
+			if strings.Contains(w.Body.String(), tc.mustDrop) {
+				t.Errorf("WriteError body kept key-shaped value: %s", w.Body.String())
+			}
+			var resp ErrorResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decoding error body: %v", err)
+			}
+			if resp.Error.Message != tc.want {
+				t.Errorf("WriteError message = %q, want %q", resp.Error.Message, tc.want)
+			}
+		})
 	}
 }

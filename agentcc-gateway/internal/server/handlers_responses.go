@@ -170,7 +170,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
-		if orgProvider, providerID, host, _ := h.orgProviderFor(orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
+		if orgProvider, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
@@ -182,7 +182,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	if !orgModelResolved {
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProvider(ctx, rc, req.Model)
+		provider, upstreamModel, err = h.resolveProvider(ctx, rc, orgCfg, req.Model)
 		if err != nil {
 			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -495,6 +495,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
+			sent := false
 			withoutBackground := map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
@@ -505,10 +506,20 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				if !ok {
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
+				// Each target after the first is a failover; the first is held
+				// again only where it is not the one the request was admitted for.
+				kind := models.AttemptFailover
+				if !sent {
+					kind = models.AttemptPrimary
+				}
+				if err := h.holdAttemptBudget(foCtx, callRC, kind, providerID, modelOverride); err != nil {
+					return err
+				}
+				sent = true
 				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
-				err = h.responsesSkippedError(callRC.Model, err, withoutBackground)
+				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
@@ -691,6 +702,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
+			sent := false
 			withoutBackground := map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
@@ -701,10 +713,20 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				if !ok {
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
+				// Each target after the first is a failover; the first is held
+				// again only where it is not the one the request was admitted for.
+				kind := models.AttemptFailover
+				if !sent {
+					kind = models.AttemptPrimary
+				}
+				if err := h.holdAttemptBudget(foCtx, callRC, kind, providerID, modelOverride); err != nil {
+					return err
+				}
+				sent = true
 				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
-				err = h.responsesSkippedError(callRC.Model, err, withoutBackground)
+				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}

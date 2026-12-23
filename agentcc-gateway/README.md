@@ -348,7 +348,7 @@ When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, 
 - `appendonly yes`
 - `appendfsync everysec`
 
-At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /readyz`. Classifications are:
+At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
 
 - `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
 - `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
@@ -756,7 +756,7 @@ names are exact, lowercase matches.
 | `mistral`     | `https://api.mistral.ai`             | `openai`             | `/v1`                     |
 | `together`    | `https://api.together.xyz`           | `openai`             | `/v1`                     |
 | `fireworks`   | `https://api.fireworks.ai/inference` | `openai`             | `/v1`                     |
-| `deepinfra`   | `https://api.deepinfra.com`          | `openai`             | `/v1`                     |
+| `deepinfra`   | `https://api.deepinfra.com`          | `openai`             | `/v1/openai`              |
 | `perplexity`  | `https://api.perplexity.ai`          | `openai`             | `/v1`                     |
 | `cerebras`    | `https://api.cerebras.ai`            | `openai`             | `/v1`                     |
 | `xai`         | `https://api.x.ai`                   | `openai`             | `/v1`                     |
@@ -816,6 +816,8 @@ A cache hit is not charged and has no `x-agentcc-cost` header (it is absent, not
 | Semantic | `weaviate`   | self-hosted vector   |                                                                                                                                 |
 
 Set per gateway: the default TTL and the maximum entries of the exact tier, and the semantic tier's similarity threshold and vector dimensions.
+
+A `memory` backend is limited by entries (`cache.max_entries`, default 10,000) and by memory (`cache.max_size_bytes`), and removes the least recently used replies until both fit. The default is a quarter of the Go memory limit and at least 64 MiB. `docker-compose.yml` and the Helm chart set that limit to 768 MiB, so each cache there keeps up to 192 MiB of replies. Where `GOMEMLIMIT` is not set, the gateway takes 80% of its container's memory at start: 410 MiB of replies for a 2 GiB container. A reply larger than the limit is served but not stored. A negative value turns the limit off. The value is in bytes, and the gateway warns at start about one below 1 MiB. The semantic `memory` backend has its own limit with the same default (`cache.semantic.max_size_bytes`), and the two add up. In a container under 1 GiB with both caches on, set both limits lower than the default. The environment variables `AGENTCC_CACHE_MAX_SIZE_BYTES` and `AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES` override the config file. An organization's own `cache.max_entries` is not applied.
 
 #### Edge caching and edge workers
 
@@ -908,7 +910,7 @@ The gateway's `rate_limiting.fair_share_rpm` is its requests per minute, all org
 
 An organization's settings saved in the console are pushed to one gateway replica, which applies them at once. Additive or relaxing changes reach every other replica within the control-plane sync interval (`control_plane.sync_interval`: 60 s by default in `docker-compose.yml` and Helm; at the gateway's own default of 0 there is no periodic sync, and the other replicas keep the old settings until they restart). That restrictive changes reach every replica at once is pending and is not true of this release: until then a restrictive change also reaches the other replicas only within the sync interval. Key revocations are separate: they reach every replica that shares the gateway's Redis at once (see the release notes).
 
-On the OpenAI-compatible chat API, a blocking budget refusal is HTTP 429 with an `error` object whose `type` is `insufficient_quota` (the type OpenAI uses for quota exhaustion). Its `code` is `org_budget_exceeded` for an organization's budget (including hosted org budgets), or `budget_exceeded` for the gateway's config-file budget tracker; `message` reads "Budget exceeded for <scope>. Raise the limit in Gateway > Budgets or wait for the period to reset. <detail>" (a total budget never resets, so its message reads "...Raise the limit in Gateway > Budgets; this budget never resets. <detail>"). The same `error` object also carries `cause` (one sentence: what was refused and why), `next` (one sentence: wait for the reset, or ask an Owner or Admin to raise the budget) and `refusal`: `{"kind": "limit", "code": "GATEWAY_BUDGET_EXHAUSTED", "retryable": true, "resets_at": "<RFC 3339 UTC>"}`, where `retryable` is false for a total budget, which never resets, and `resets_at` is left out when the reset time is unknown. A budget block sends no `Retry-After`. A provider's own 429 never carries `refusal`. On `/v1/messages` and its stream error events the same refusal is also 429 with `type` `insufficient_quota`. SDK clients must treat the codes `budget_exceeded` and `org_budget_exceeded` (type `insufficient_quota`) as not retryable by backoff: retrying cannot succeed until the limit is raised or the period resets. Rate limits are unchanged (429 `rate_limit_error` with `Retry-After`), and so is the throttle: `budget_throttled` is 429 `rate_limit_error` with `Retry-After`. Budgets held because budget state is unavailable answer 503 `budget_state_unavailable`. These are not the 402 credit or agent-run-budget errors.
+On the OpenAI-compatible chat API, a blocking budget refusal is HTTP 429 with an `error` object whose `type` is `insufficient_quota` (the type OpenAI uses for quota exhaustion). Its `code` is `org_budget_exceeded` for an organization's budget (including hosted org budgets), or `budget_exceeded` for the gateway's config-file budget tracker; `message` reads "Budget exceeded for <scope>. Raise the limit in Gateway > Budgets or wait for the period to reset. <detail>" (a total budget never resets, so its message reads "...Raise the limit in Gateway > Budgets; this budget never resets. <detail>"). The same `error` object also carries `cause` (one sentence: what was refused and why), `next` (one sentence: wait for the reset, or ask an Owner or Admin to raise the budget) and `refusal`: `{"kind": "limit", "code": "GATEWAY_BUDGET_EXHAUSTED", "retryable": true, "resets_at": "<RFC 3339 UTC>"}`, where `retryable` is false for a total budget, which never resets, and `resets_at` is left out when the reset time is unknown. A budget block sends no `Retry-After`. A provider's own 429 never carries `refusal`. On `/v1/messages` and its stream error events the same refusal is also 429 with `type` `insufficient_quota`. SDK clients must treat the codes `budget_exceeded` and `org_budget_exceeded` (type `insufficient_quota`) as not retryable by backoff: retrying cannot succeed until the limit is raised or the period resets. Rate limits are unchanged (429 `rate_limit_error` with `Retry-After`), and so is the throttle: `budget_throttled` is 429 `rate_limit_error` with `Retry-After`. A budget with money left can also answer `budget_throttled` for a moment: the calls in flight hold their estimated cost, and one more would go past the limit. The message says so, and a retry succeeds once those calls end. Budgets held because budget state is unavailable answer 503 `budget_state_unavailable`. These are not the 402 credit or agent-run-budget errors.
 
 #### Budget spend seed runbook
 
@@ -921,6 +923,10 @@ On start a gateway with a control plane reads the spend each organization record
 Why `/readyz` stays 200 while the budgets are held: the hold is not a reason to take a replica out of service. Every blocking budget already refuses on its own (503 `budget_state_unavailable`, never an admit against a counter that starts from zero), calls held to no blocking budget are served normally, and every replica that shares one control plane holds at the same moment (an upgrade, a control-plane outage), so a 503 from `/readyz` would remove them all from the load balancer at once and turn a billing hold into a full outage. Alert on the metric and the `budgets_held` field instead of on readiness.
 
 To recover, fix the cause, then run the seed at once instead of waiting for the next retry: `curl -X POST -H "Authorization: Bearer $AGENTCC_ADMIN_TOKEN" http://<gateway>/-/admin/budgets/reseed` on each replica that reports the hold (202 `reseed_started`; 200 `not_held` when nothing is held). The hold lifts only when the summary has been read; a re-seed that fails again keeps it and logs why. The gateway reads the summary in pages (`page_size`, then `cursor` while the answer's `result.next_cursor` is not empty), so an install whose summary is over 10 MiB needs a control plane that pages it. A control plane that does not page and rejects `page_size` (400, as after a control-plane rollback) gets the unpaged request instead: the gateway logs one WARN `spend summary: control plane does not page (400 to page_size); using the unpaged summary until restart` and asks unpaged until it restarts. Any other refusal (401/403, 5xx, a timeout, a 400 to a later page) is not retried unpaged.
+
+#### Size limit of the organizations' settings
+
+One load of the organizations' settings may read `control_plane.org_sync_max_bytes` (`AGENTCC_ORG_SYNC_MAX_BYTES`; 500 MiB by default, also at 0 or less), all organizations together. Above it the gateway logs the ERROR `the org configs are too large to load` and keeps the settings it has; one that has just started answers 503 on `/readyz` with `waiting for the first org config load from the control plane`. A WARN line comes first, at 100 MiB. A load needs several times its size in memory, so raise the gateway's memory with the limit.
 
 ### 📡 Observability
 
@@ -979,7 +985,8 @@ A nonempty organization `allowed_providers` list narrows the global
 provider-lock allow list for that organization (targets must satisfy both the
 global allow list, when configured, and any nonempty organization allow list).
 Organization `allowed_providers` and `deny_providers` apply only when the
-organization's `provider_lock.enabled` is true.
+organization's `provider_lock.enabled` is true. When they, or the organization's
+data policy, refuse one provider of a model, the call goes to another that lists it and that the rules allow.
 Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
 An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
 
