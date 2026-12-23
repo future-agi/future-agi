@@ -91,8 +91,9 @@ GRAPH_RESULT_BYTES = settings.DASHBOARD_ROLLUP_MAX_RESULT_BYTES
 # ``path_edges`` were always empty, before observed sibling order was published.
 # An older worker taking a version-8 job mid-deploy ignores the version, so a
 # snapshot is also served only when it carries ``path_ordering_basis``
-# (``_snapshot_publishes_path_order``).
-AGENT_GRAPH_PAYLOAD_VERSION = 8
+# (``_snapshot_publishes_path_order``). 9: retires snapshots whose nodes
+# carried blank span names.
+AGENT_GRAPH_PAYLOAD_VERSION = 9
 # The same, for the exact system-metric snapshots (observe-system-graph,
 # observe-session-system-graph, observe-user-system-graph). The version
 # rotates the identity, and with it the cache, alias, refresh-lock and
