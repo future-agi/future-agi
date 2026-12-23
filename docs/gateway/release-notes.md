@@ -235,6 +235,13 @@ fired; `fired_at` has the time. **What to do:** nothing.
 
 ### Provider lock and data policy: they hold on evaluations and prompt runs
 
+**Who notices:** an organization with a provider lock or a data policy. An
+evaluation or a prompt run with a provider or a model that the rule refuses
+worked before, and now fails. **What to do:** choose a model that the rule
+allows, or change the rule. For `zdr` and `data_collection: deny` on your own
+keys, mark the provider as `zdr_attested`. For `allowed_regions`, set its
+`data_region`.
+
 - This is about the model calls that prompt runs, dataset columns,
   experiments and evaluations send through the gateway. When the gateway
   refuses such a call because of the organization's `routing.provider_lock` or
@@ -246,13 +253,6 @@ fired; `fired_at` has the time. **What to do:** nothing.
   handled as before.
 
 Proof: `futureagi/agentic_eval/tests/test_org_rule_refusals.py`.
-
-**Who notices:** an organization with a provider lock or a data policy. An
-evaluation or a prompt run with a provider or a model that the rule refuses
-worked before, and now fails. **What to do:** choose a model that the rule
-allows, or change the rule. For `zdr` and `data_collection: deny` on your own
-keys, mark the provider as `zdr_attested`. For `allowed_regions`, set its
-`data_region`.
 
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 
