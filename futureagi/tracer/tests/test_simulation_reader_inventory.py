@@ -3492,6 +3492,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             PROJECT_SET,
             why="public Observe query builder always scopes to one visible project",
         ),
+        "PublicObserveQueryBuilder._slice_traces_source_sql": filed(
+            PROJECT_SET,
+            why="public Observe traces page always scopes to one visible project",
+        ),
         "PublicObserveQueryBuilder._span_page": filed(
             PROJECT_SET,
             why="public Observe runs/traces page always scopes to one visible project",

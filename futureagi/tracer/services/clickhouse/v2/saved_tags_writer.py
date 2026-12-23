@@ -337,16 +337,46 @@ def write_saved_tags(
         workspace_id=workspace_id,
         updated_by=updated_by,
     )
+    _insert_rows([row], entity_type=entity_type, entity_id=str(entity_id))
+
+
+def write_saved_tags_batch(
+    *,
+    project_id: Any,
+    entity_type: str,
+    tags_by_entity: Mapping[str, Sequence[str | Mapping[str, str]]],
+    organization_id: Any,
+    workspace_id: Any = None,
+    updated_by: Any = None,
+) -> None:
+    """``write_saved_tags`` for many spans or traces of one project: one insert,
+    all rows at one version. Nothing is sent for an empty mapping."""
+    if not tags_by_entity:
+        return
+    version = database_clock_now()
+    rows = [
+        build_saved_tags_row(
+            project_id=project_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            tags=tags,
+            organization_id=organization_id,
+            version=version,
+            workspace_id=workspace_id,
+            updated_by=updated_by,
+        )
+        for entity_id, tags in tags_by_entity.items()
+    ]
+    _insert_rows(rows, entity_type=entity_type, n_entities=len(rows))
+
+
+def _insert_rows(rows: list[list[Any]], **context: Any) -> None:
+    """Insert whole ``saved_tags`` rows; ``context`` names them in the log."""
     try:
-        _get_client().insert("saved_tags", [row], column_names=list(SAVED_TAGS_COLUMNS))
+        _get_client().insert("saved_tags", rows, column_names=list(SAVED_TAGS_COLUMNS))
     except Exception as exc:
         _reset_client()
-        log.warning(
-            "saved_tags_write_failed",
-            err=str(exc),
-            entity_type=entity_type,
-            entity_id=str(entity_id),
-        )
+        log.warning("saved_tags_write_failed", err=str(exc), **context)
         raise SavedTagsError("saved tags could not be written") from exc
 
 
