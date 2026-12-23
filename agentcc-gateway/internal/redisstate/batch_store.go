@@ -3,6 +3,7 @@ package redisstate
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"time"
 
@@ -10,6 +11,15 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/batch"
 )
+
+// DefaultBatchMaxCallBytes caps the payload bytes sent in any single Redis
+// call by BatchStore (Create record, Save record+lost pair, or a single Save
+// results chunk).
+const DefaultBatchMaxCallBytes = 1 << 20
+
+// ErrBatchPayloadTooLarge is returned when a batch record or a single item
+// result exceeds the store's per-call payload limit. Nothing is sent to Redis.
+var ErrBatchPayloadTooLarge = errors.New("batch payload exceeds the maximum single-call size")
 
 // BatchStore keeps batches in Redis, so every replica of a cluster gets,
 // lists and cancels a batch another one runs (batch.SharedStore). Under
@@ -22,13 +32,21 @@ import (
 // error, so no batch starts that other replicas cannot see, and no lookup
 // answers not found for a batch it could not read.
 type BatchStore struct {
-	client *Client
-	prefix string
+	client       *Client
+	prefix       string
+	maxCallBytes int
 }
 
-// NewBatchStore keeps batches under prefix.
+// NewBatchStore keeps batches under prefix with DefaultBatchMaxCallBytes per
+// Redis call.
 func NewBatchStore(client *Client, prefix string) *BatchStore {
-	return &BatchStore{client: client, prefix: prefix}
+	return NewBatchStoreWithMaxCallBytes(client, prefix, DefaultBatchMaxCallBytes)
+}
+
+// NewBatchStoreWithMaxCallBytes keeps batches under prefix and caps each
+// single Redis call's payload at maxCallBytes (non-positive disables the cap).
+func NewBatchStoreWithMaxCallBytes(client *Client, prefix string, maxCallBytes int) *BatchStore {
+	return &BatchStore{client: client, prefix: prefix, maxCallBytes: maxCallBytes}
 }
 
 var _ batch.SharedStore = (*BatchStore)(nil)
@@ -43,6 +61,9 @@ func (s *BatchStore) allKey() string              { return s.prefix + "all" }
 // Create writes a new batch's record, its owner's lease and its listing
 // entries in one transaction.
 func (s *BatchStore) Create(ctx context.Context, id, orgID, owner string, record []byte, lease, ttl time.Duration) error {
+	if s.maxCallBytes > 0 && len(record) > s.maxCallBytes {
+		return ErrBatchPayloadTooLarge
+	}
 	return s.client.Do(func(rdb redis.UniversalClient) error {
 		_, err := rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
 			p.Set(ctx, s.recordKey(id), record, ttl)
@@ -116,21 +137,87 @@ end
 return kept
 `)
 
-// Save writes w as one script, fenced by the owner's lease
-// (batch.SharedStore.Save).
+// batchResultsChunkScript stores one bounded chunk of item results for an
+// existing batch (KEYS: record, results; ARGV: ttl in ms, then index and
+// result pairs). An expired batch is left alone and returns 0.
+var batchResultsChunkScript = redis.NewScript(`
+if not redis.call('GET', KEYS[1]) then
+  return 0
+end
+for i = 2, #ARGV, 2 do
+  redis.call('HSET', KEYS[2], ARGV[i], ARGV[i + 1])
+end
+redis.call('PEXPIRE', KEYS[2], ARGV[1])
+return 1
+`)
+
+// Save writes w fenced by the owner's lease (batch.SharedStore.Save). Large
+// result maps are split into bounded Redis calls before the final record
+// script runs; any record pair or individual item result over maxCallBytes is
+// refused before touching Redis.
 func (s *BatchStore) Save(ctx context.Context, w batch.Write) (bool, error) {
+	recordBytes := len(w.Record) + len(w.Lost)
+	if s.maxCallBytes > 0 && recordBytes > s.maxCallBytes {
+		return false, ErrBatchPayloadTooLarge
+	}
+
+	indices := make([]int, 0, len(w.Results))
+	totalResultsBytes := 0
+	for index, result := range w.Results {
+		entryBytes := len(strconv.Itoa(index)) + len(result)
+		if s.maxCallBytes > 0 && entryBytes > s.maxCallBytes {
+			return false, ErrBatchPayloadTooLarge
+		}
+		indices = append(indices, index)
+		totalResultsBytes += entryBytes
+	}
+	sort.Ints(indices)
+
+	ttlMs := w.TTL.Milliseconds()
 	keys := []string{s.recordKey(w.ID), s.resultsKey(w.ID), s.leaseKey(w.ID), s.cancelKey(w.ID), s.orgKey(w.OrgID), s.allKey()}
 	final := "0"
 	if w.Final {
 		final = "1"
 	}
-	args := make([]any, 0, 6+2*len(w.Results))
-	args = append(args, w.Owner, w.TTL.Milliseconds(), final, w.Status, w.Record, w.Lost)
-	for index, result := range w.Results {
-		args = append(args, strconv.Itoa(index), result)
-	}
+
 	kept := false
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		if s.maxCallBytes > 0 && len(indices) > 0 && recordBytes+totalResultsBytes > s.maxCallBytes {
+			chunkKeys := []string{s.recordKey(w.ID), s.resultsKey(w.ID)}
+			for start := 0; start < len(indices); {
+				end := start
+				chunkBytes := 0
+				for end < len(indices) {
+					idx := indices[end]
+					entryBytes := len(strconv.Itoa(idx)) + len(w.Results[idx])
+					if end > start && chunkBytes+entryBytes > s.maxCallBytes {
+						break
+					}
+					chunkBytes += entryBytes
+					end++
+				}
+				chunkArgs := make([]any, 0, 1+2*(end-start))
+				chunkArgs = append(chunkArgs, ttlMs)
+				for _, idx := range indices[start:end] {
+					chunkArgs = append(chunkArgs, strconv.Itoa(idx), w.Results[idx])
+				}
+				n, err := batchResultsChunkScript.Run(ctx, rdb, chunkKeys, chunkArgs...).Int()
+				if err != nil {
+					return err
+				}
+				if n != 1 {
+					return nil
+				}
+				start = end
+			}
+			indices = nil
+		}
+
+		args := make([]any, 0, 6+2*len(indices))
+		args = append(args, w.Owner, ttlMs, final, w.Status, w.Record, w.Lost)
+		for _, index := range indices {
+			args = append(args, strconv.Itoa(index), w.Results[index])
+		}
 		n, err := batchSaveScript.Run(ctx, rdb, keys, args...).Int()
 		kept = n == 1
 		return err
