@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
-import tracer.services.topics  # noqa: F401 - the store fixture patches it
+import tracer.services.topics.same  # noqa: F401 - the store fixture patches its store
 from tfc.temporal.topics import enable
 from tracer.models import topics as topic_models
 from tracer.models.topics import (

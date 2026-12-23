@@ -3,7 +3,8 @@
 A free-answer lens sorts by meaning, in one of two ways:
 
 - ``ask`` puts the answers of sessions read with a model to the fast model,
-  against the topics' names and descriptions (``choose``).
+  against the topics' names and descriptions (``choose``). An answer sorted
+  before keeps its topic: equal answers are never sorted apart.
 - ``place`` compares an answer's vector with the topics' centroids and those
   of their subtopics, for what no model was asked about. A sentence embedding
   of this size tells broad themes apart, not neighbouring ones, and its cosine
@@ -244,6 +245,8 @@ def ask(project, lenses, readings: dict, spend) -> dict[str, dict[str, Chosen]]:
     is a lens without topics: ``assign_fact`` places those by their vectors.
     Reads the database but writes nothing, so it runs before the batch's
     transaction."""
+    from tracer.services.topics import same
+
     asks, asked = [], []
     answers: dict[str, dict[str, str]] = {}
     for lens in lenses or []:
@@ -257,6 +260,9 @@ def ask(project, lenses, readings: dict, spend) -> dict[str, dict[str, Chosen]]:
                 found[unit_id] = choose.statement(answer)
         if found:
             answers[lens["id"]] = found
+    before = same.sorted_before(
+        project, {lens_id: set(found.values()) for lens_id, found in answers.items()}
+    )
     known: dict[str, dict[str, Chosen]] = {}
     for lens in lenses or []:
         lens_id = lens["id"]
@@ -267,9 +273,14 @@ def ask(project, lenses, readings: dict, spend) -> dict[str, dict[str, Chosen]]:
             continue
         parents = _parents(project, lens_id)
         known[lens_id] = {}
-        given = list(answers[lens_id].values())
-        asks.append(choose.Ask(choose.question_of(lens), choices, given))
-        asked.append((lens_id, parents))
+        for text, (topic_id, sub_id) in before.get(lens_id, {}).items():
+            if topic_id is None or topic_id in parents:
+                kept = sub_id if parents.get(sub_id or "") == topic_id else None
+                known[lens_id][text] = (topic_id, kept)
+        left = [t for t in answers[lens_id].values() if t not in known[lens_id]]
+        if left:
+            asks.append(choose.Ask(choose.question_of(lens), choices, left))
+            asked.append((lens_id, parents))
     try:
         replies = choose.choose(asks, spend)
     except InsightModelSetupError:
@@ -344,7 +355,7 @@ def assign_fact(
     no choice. Anything else goes by its vector, and a lens with no centroid
     of the fact's embedding model is then skipped. ``frozen_centroids`` keeps
     what was read of each lens for the next fact of the batch."""
-    from tracer.services.topics import store
+    from tracer.services.topics import same, store
 
     placed: dict[str, str | None] = {}
     readings = fact.lens_readings or {}
@@ -401,6 +412,10 @@ def assign_fact(
             distance=distance,
             assigned_by=CENTROID,
             taxonomy_version=version,
+            # Found again by the next unit that gives this answer.
+            ids=same.answer_ids(project, lens_id, choose.statement(reading))
+            if part
+            else (),
         )
         placed[lens_id] = topic_id
     return placed

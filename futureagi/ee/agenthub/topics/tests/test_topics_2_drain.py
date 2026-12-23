@@ -30,6 +30,7 @@ from tracer.models.topics import (
     TopicSessionFact,
 )
 from tracer.services.topics import store
+from tracer.services.topics.same import MARK
 
 E1 = [1.0, 0.0, 0.0]
 TEXT = (
@@ -99,6 +100,8 @@ class World:
         self.unavailable: set[str] = set()
         self.empty: set[str] = set()
         self.missing: set[str] = set()
+        # What a unit says; each says something of its own unless set here.
+        self.says: dict[str, str] = {}
         self.numbers: dict[str, dict] = {}
         self.loaded = []
         self.data_calls = []
@@ -131,9 +134,12 @@ class World:
                 # could not be read: no text and no arrival at all.
                 loaded[unit_id] = UnitText(unit_id=unit_id, content_unavailable=True)
                 continue
+            said = self.says.get(
+                unit_id, f"{TEXT}\n\n[Turn 3] User: Bye from {unit_id}"
+            )
             loaded[unit_id] = UnitText(
                 unit_id=unit_id,
-                content="" if unit_id in self.empty else TEXT,
+                content="" if unit_id in self.empty else said,
                 user_id=f"user-{unit_id}",
                 time=self.now - timedelta(hours=2),
                 source_created_at=self.now - timedelta(hours=2),
@@ -240,6 +246,7 @@ def test_units_are_read_stored_sorted_and_billed(project, config, refund, world)
     fact = _fact(project, "s1")
     assert fact.unit == "sessions"
     assert fact.summary == "The user asked about a refund."
+    assert fact.lens_readings.pop(MARK)
     assert fact.lens_readings == {
         "want": {"answer": WANT_ANSWER, "label": "Refund status"},
         "c1": {"answer": "On the pro plan", "label": "Pro"},

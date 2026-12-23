@@ -1,4 +1,5 @@
-"""Sorting answers by the fast model (``choose``, ``assign.ask``).
+"""Sorting answers by the fast model (``choose``, ``assign.ask``) and never
+treating one text two ways (``read.mark_of``, ``services.topics.same``).
 
 The model is a stub that picks a topic by a word of the statement; facts,
 topics and assignments are real rows. ``World`` is the drain's."""
@@ -6,19 +7,21 @@ topics and assignments are real rows. ``World`` is the drain's."""
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 
 import pytest
 
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError
 from ee.agenthub.topics import assign, choose, drain, summarise
 from ee.agenthub.topics.tests.test_topics_2_drain import (
+    Billing,
     World,
     config,  # noqa: F401 - a fixture
     model_reading,
     project,  # noqa: F401 - a fixture
 )
-from tracer.models.topics import Topic, TopicAssignment
-from tracer.services.topics import store
+from tracer.models.topics import Topic, TopicAssignment, TopicConfig
+from tracer.services.topics import same, store
 
 LINE = re.compile(r"^(\d+)\. (.+)$", re.M)
 TOPIC = re.compile(r"^(T\d+): ([^.]+)\.", re.M)
@@ -298,6 +301,267 @@ class TestTheModelSorts:
         monkeypatch.setattr(choose, "chat_json", pick)
         _drain(project, "s1")
         assert locked
+
+
+@pytest.mark.django_db
+class TestOneTextOneTopic:
+    def test_the_same_conversation_is_read_once_and_sorted_once(
+        self,
+        project,  # noqa: F811
+        config,  # noqa: F811
+        world,
+        topics,
+        monkeypatch,
+    ):
+        """Each reading of "hi" is worded another way, and the model sorts
+        each wording elsewhere: only one reading keeps them together."""
+        picker = Picker({"reading 1 ": "Orders", "reading": "Refunds"})
+        monkeypatch.setattr(choose, "chat_json", picker)
+        world.billing = Billing()
+        world.says = dict.fromkeys(("s1", "s2", "s3", "s5"), "User: hi")
+        first = _drain(project, "s1", "s2", "s4")
+        later = _drain(project, "s3", "s5")
+        assert world.read_calls == ["s1", "s4"]
+        assert first["read"] == 3 and later["read"] == 2
+        found = spots(project)
+        same_text = {found[unit_id] for unit_id in ("s1", "s2", "s3", "s5")}
+        assert same_text == {(topics["orders"].pk, None)}
+        assert found["s4"] == (topics["refunds"].pk, None)
+        # What was not read again is not charged again.
+        assert [units for units, _ in world.billing.charged] == [2]
+        facts = {f.unit_id: f for f in store.facts(project)}
+        assert facts["s5"].lens_readings == facts["s1"].lens_readings
+        assert facts["s5"].quotes == facts["s1"].quotes
+        assert facts["s5"].user_id == "user-s5"
+
+    def test_a_conversation_that_went_on_no_longer_stands_for_its_start(
+        self,
+        project,  # noqa: F811
+        config,  # noqa: F811
+        world,
+        topics,
+        monkeypatch,
+    ):
+        """s1 said "hi" and more later: its reading is of more now. The next
+        ones that said only "hi" still share one."""
+        TopicConfig.objects.filter(pk=config.pk).update(max_rereads=2)
+        picker = Picker({"reading": "Refunds"})
+        monkeypatch.setattr(choose, "chat_json", picker)
+        hi = "User: hi"
+        world.says = {"s1": hi, "s2": hi, "s3": hi}
+        _drain(project, "s1")
+        world.says["s1"] = f"{hi}, where is my refund?"
+        later = (world.now - timedelta(minutes=30)).isoformat()
+        world.numbers["s1"] = {**world.numbers_of("s1"), "last_seen_at": later}
+        drain.drain_units(str(project.id), ["s1"], reason="live")
+        _drain(project, "s2")
+        _drain(project, "s3")
+        assert world.read_calls == ["s1", "s1", "s2"]
+        facts = {f.unit_id: f for f in store.facts(project)}
+        assert facts["s3"].lens_readings == facts["s2"].lens_readings
+        assert facts["s1"].lens_readings != facts["s2"].lens_readings
+
+    def test_a_text_is_remembered_across_weeks_and_again_once_forgotten(
+        self,
+        project,  # noqa: F811
+        config,  # noqa: F811
+        world,
+        topics,
+        monkeypatch,
+    ):
+        """The ids a week has for a text run out when every unit that took
+        one said more later; the next week has new ones."""
+        monkeypatch.setattr(same, "SLOTS", 1)
+        week = [same._week()]
+        monkeypatch.setattr(same, "_week", lambda: week[0])
+        monkeypatch.setattr(choose, "chat_json", Picker({"reading": "Refunds"}))
+        world.says = {f"s{n}": "User: hi" for n in range(1, 9)}
+        _drain(project, "s1")
+        world.says["s1"] = "User: hi, where is my refund?"
+        later = (world.now - timedelta(minutes=30)).isoformat()
+        world.numbers["s1"] = {**world.numbers_of("s1"), "last_seen_at": later}
+        drain.drain_units(str(project.id), ["s1"], reason="live")
+        _drain(project, "s2")
+        _drain(project, "s3")
+        assert world.read_calls == ["s1", "s1", "s2", "s3"]
+        week[0] += 1
+        _drain(project, "s4")
+        _drain(project, "s5")
+        assert world.read_calls[4:] == ["s4"]
+        # Met every four weeks it is never read again; left alone for five it
+        # is.
+        for unit_id in ("s6", "s7"):
+            week[0] += 4
+            _drain(project, unit_id)
+        assert world.read_calls[4:] == ["s4"]
+        week[0] += 5
+        _drain(project, "s8")
+        assert world.read_calls[4:] == ["s4", "s8"]
+
+    def test_a_unit_that_takes_no_part_does_not_stand_for_its_answer(
+        self,
+        project,  # noqa: F811
+    ):
+        """It is in no topic because it shows no shortfall, not because no
+        topic covers the answer."""
+        reading = {"short": {"label": "", "answer": "Agent gave a wrong date"}}
+        said = choose.statement(reading["short"])
+        slow = Topic.objects.create(project=project, lens="short", name="Wrong dates")
+        for unit_id, failed, topic in (("s1", False, None), ("s2", True, slow)):
+            fact = store.upsert_fact(
+                project,
+                "sessions",
+                unit_id,
+                lens_readings=reading,
+                failure_present=failed,
+            )
+            store.assign(
+                project,
+                "short",
+                fact,
+                str(topic.pk) if topic else None,
+                assigned_by="centroid",
+                taxonomy_version=1,
+                ids=same.answer_ids(project, "short", said),
+            )
+        assert same.sorted_before(project, {"short": {said}}) == {
+            "short": {said: (str(slow.pk), None)}
+        }
+
+    def test_the_first_sample_counts_as_read_before(
+        self,
+        project,  # noqa: F811
+        config,  # noqa: F811
+        world,
+        topics,
+        monkeypatch,
+    ):
+        """What turning Topics on read and stored (``enable._write_facts``)
+        is found by the sessions read after it."""
+        from tfc.temporal.topics import enable
+
+        monkeypatch.setattr(choose, "chat_json", Picker({"reading": "Refunds"}))
+        world.says = {"s1": "User: hi", "s2": "User: hi"}
+        _drain(project, "s1")
+        fact = store.facts(project).get()
+        lenses = ["want", "c1"]
+        reading = drain.read.copied(fact, [{"id": lens} for lens in lenses])
+        reading |= {"mark": fact.lens_readings[same.MARK], "reading_mode": "model"}
+        store.erase_units(str(project.pk), ["s1"])
+        place = {"want": {"s1": (str(topics["orders"].pk), None, None)}}
+        enable._write_facts(
+            project,
+            "sessions",
+            {"s1": reading},
+            {},
+            lenses,
+            place,
+            None,
+            "hash-v1",
+            merge_only=False,
+            source_data=({}, {}, {}),
+        )
+        _drain(project, "s2")
+        assert world.read_calls == ["s1"]
+        assert spots(project)["s2"] == (topics["orders"].pk, None)
+
+    def test_looking_up_what_was_said_reads_rows_by_their_keys(
+        self,
+        project,  # noqa: F811
+        config,  # noqa: F811
+        world,
+        topics,
+        monkeypatch,
+        django_assert_max_num_queries,
+    ):
+        """No pass over the project's readings, however many there are."""
+        monkeypatch.setattr(choose, "chat_json", Picker({"reading": "Orders"}))
+        world.says = {"s1": "User: hi"}
+        _drain(project, "s1")
+        fact = store.facts(project).get()
+        mark = fact.lens_readings[same.MARK]
+        assert fact.pk == same.reading_ids(project, "sessions", mark)[0]
+        said = choose.statement(fact.lens_readings["want"])
+        with django_assert_max_num_queries(3) as asked:
+            assert same.read_before(project, "sessions", [mark]) == {mark: fact}
+            assert same.sorted_before(project, {"want": {said}}) == {
+                "want": {said: (str(topics["orders"].pk), None)}
+            }
+        assert all('"id" IN (' in query["sql"] for query in asked.captured_queries)
+
+    def test_a_project_that_reads_another_way_reads_again(
+        self,
+        project,  # noqa: F811
+        config,  # noqa: F811
+        world,
+        topics,
+    ):
+        world.says = {"s1": "User: hi", "s2": "User: hi"}
+        _drain(project, "s1")
+        TopicConfig.objects.filter(pk=config.pk).update(reading_model="thorough")
+        _drain(project, "s2")
+        assert world.read_calls == ["s1", "s2"]
+
+    def test_equal_answers_of_two_conversations_get_one_topic(
+        self,
+        project,  # noqa: F811
+        config,  # noqa: F811
+        world,
+        topics,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(
+            drain.read,
+            "read_unit",
+            lambda unit_text, lenses, **k: (model_reading(lenses), "model"),
+        )
+        picker = Picker({"refund": "Orders"})
+        monkeypatch.setattr(choose, "chat_json", picker)
+        _drain(project, "s1")
+        asked = len(picker.batches)
+        # Asked again, the model would now say something else.
+        picker.picks = {"refund": "Refunds"}
+        _drain(project, "s2")
+        assert len(picker.batches) == asked
+        assert spots(project)["s2"] == (topics["orders"].pk, None)
+
+    def test_a_persons_placement_is_of_that_unit_alone(
+        self,
+        project,  # noqa: F811
+        topics,
+    ):
+        for unit_id, by, topic in (
+            ("s1", "human", topics["orders"]),
+            ("s2", "centroid", topics["refunds"]),
+        ):
+            fact = store.upsert_fact(
+                project,
+                "sessions",
+                unit_id,
+                lens_readings={"want": {"label": "Hi", "answer": "Say hi"}},
+            )
+            store.assign(
+                project,
+                "want",
+                fact,
+                str(topic.pk),
+                assigned_by=by,
+                taxonomy_version=1,
+                ids=same.answer_ids(project, "want", "Hi. Say hi"),
+            )
+        wanted = {"want": {"Hi. Say hi", "Never said"}}
+        assert same.sorted_before(project, wanted) == {
+            "want": {"Hi. Say hi": (str(topics["refunds"].pk), None)}
+        }
+        # Merged since: the answer follows the topic; hidden: it is asked again.
+        topics["refunds"].status = "merged"
+        topics["refunds"].merged_into = topics["orders"]
+        topics["refunds"].save()
+        assert same.sorted_before(project, wanted) == {
+            "want": {"Hi. Say hi": (str(topics["orders"].pk), None)}
+        }
+        Topic.objects.filter(pk=topics["orders"].pk).update(status="hidden")
+        assert same.sorted_before(project, wanted) == {}
 
 
 def test_the_prompt_lists_the_topics_and_the_statements():

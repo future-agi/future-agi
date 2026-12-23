@@ -36,6 +36,7 @@ on, which stores them as facts and centroids).
 
 from __future__ import annotations
 
+import copy
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -50,6 +51,7 @@ from ee.agenthub.insights.facets import OUTCOMES
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError, Spend
 from ee.agenthub.topics import attribute_lens, summarise
 from ee.agenthub.topics.naming import is_leftover
+from ee.agenthub.topics.read import mark_of
 from tracer.services import instant_eval_rows as rows
 from tracer.services.analysis_retention import source_time
 from tracer.services.topics import session_source
@@ -285,9 +287,11 @@ def _summarise_all(
     keep=False,
 ):
     """{unit id: reading} for the units that could be read, and how many
-    could not. Without a basic fallback, after a setup error no other call
-    can succeed, so the units not started yet are left and the error is
-    raised. With ``keep`` the whole reading is kept, with its reading mode."""
+    could not. Units with the same text are read once and share the reading.
+    Without a basic fallback, after a setup error no other call can succeed,
+    so the units not started yet are left and the error is raised. With
+    ``keep`` the whole reading is kept, with its reading mode and the
+    ``mark`` of what it comes from (``read.mark_of``)."""
     read_unit = _reader()
     stopped: list[InsightModelSetupError] = []
 
@@ -328,20 +332,34 @@ def _summarise_all(
             return unit.unit_id, None, True, MODEL
         return unit.unit_id, reading, False, mode
 
+    marks = {
+        unit_text.unit_id: mark_of(
+            unit_text,
+            lenses,
+            agent_description=agent_description,
+            redact_pii=redact_pii,
+            reading_model=reading_model,
+        )
+        for unit_text in sessions
+    }
+    first: dict[str, Any] = {}
+    for unit_text in sessions:
+        first.setdefault(marks[unit_text.unit_id], unit_text)
     readings: dict[str, dict] = {}
     failed = 0
     with ThreadPoolExecutor(max_workers=SUMMARISE_WORKERS) as pool:
-        results = pool.map(one, sessions)
-        for unit_text, (unit_id, reading, lost, mode) in zip(
-            sessions, results, strict=True
-        ):
+        read = dict(zip(first, pool.map(one, first.values()), strict=True))
+        for unit_text in sessions:
+            unit_id, mark = unit_text.unit_id, marks[unit_text.unit_id]
+            _, reading, lost, mode = read[mark]
             failed += lost
             if reading is None:
                 continue
             if keep:
                 started = getattr(unit_text, "time", None)
                 readings[unit_id] = {
-                    **reading,
+                    **copy.deepcopy(reading),
+                    "mark": mark if (mode or MODEL) == MODEL else "",
                     "reading_mode": mode or MODEL,
                     "started_at": started.isoformat() if started else None,
                     "user_id": getattr(unit_text, "user_id", "") or "",
