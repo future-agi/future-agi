@@ -1155,8 +1155,8 @@ not run and exits with 1; Future AGI keeps running.
   installer says that it is not used.
 - **Take Omega out:** remove the Omega overlay from `COMPOSE_FILE` and the
   `omega`, `omega-console-bundle` and `omega-ee` entries from
-  `COMPOSE_PROFILES`, then run `docker compose up -d --remove-orphans`. The
-  Console's data stays in the `omega_ee_data` volume.
+  `COMPOSE_PROFILES`, then run the Compose command `up -d --remove-orphans`.
+  The Console's data stays in the `omega_ee_data` volume.
 
 ### Start the overlay without the installer
 
