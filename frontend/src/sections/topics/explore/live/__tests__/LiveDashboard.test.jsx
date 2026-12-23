@@ -1866,13 +1866,97 @@ describe("the first sort", () => {
     view.rerender(page({ client, config: {} }));
     expect(finished()).toEqual([
       [
-        "Sorting finished. All 508 sessions are in topics.",
+        "Sorting finished. 508 sessions from the last 7 days are counted.",
         { variant: "success" },
       ],
     ]);
     // A later config read, still live, says nothing more.
     view.rerender(page({ client, config: { coverage_rate: 0.9 } }));
     expect(finished()).toHaveLength(1);
+  });
+
+  const sortingOf = (done, patch = {}) => ({
+    status: "backfilling",
+    backfill: { done, total: 3440 },
+    topics_per_lens: { want: 5 },
+    ...patch,
+  });
+
+  it("shows the topics found and what they hold so far, by the batch", async () => {
+    let held = 40;
+    serve({
+      overview: () =>
+        ok(
+          overviewOf(
+            [{ ...REFUNDS, sessions: held, measure: { value: 0.61 } }],
+            { sessions: held, matched_sessions: held },
+          ),
+        ),
+    });
+    const client = newClient();
+    const view = setup({ client, config: sortingOf(340) });
+    const count = async (text) =>
+      expect(await screen.findByTestId("topic-row-count")).toHaveTextContent(
+        text,
+      );
+    await count("40");
+    expect(screen.getByText("What users want · 1 topic")).toBeVisible();
+    expect(screen.getByTestId("backfill-progress")).toHaveTextContent(
+      "Sorting the last 30 days · 9% · 340 of 3,440 sessions",
+    );
+    expect(screen.queryByText("Finding your first topics")).toBeNull();
+    // Counts so far, compared with nothing: the days before are sorted last.
+    expect(
+      state.get.mock.calls.find(([url]) => url.endsWith("/overview/"))[1].params
+        .compare,
+    ).toBe("none");
+    expect(readsOf("changes")).toBe(0);
+    expect(screen.queryByText("Worth your attention")).toBeNull();
+    // The settings read reports the next batch: the list is read again.
+    held = 85;
+    view.rerender(page({ client, config: sortingOf(390) }));
+    await waitFor(() =>
+      expect(screen.getByTestId("topic-row-count")).toHaveTextContent("85"),
+    );
+    // A topic page waits for the sort, and says so.
+    enqueueSnackbar.mockClear();
+    fireEvent.click(screen.getByTestId("topic-row-name"));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages open when the first sort is done.",
+      { variant: "info" },
+    );
+  });
+
+  it("shows no share of a sort that has not found its first topics", () => {
+    setup({ config: sortingOf(0, { topics_per_lens: {} }) });
+    expect(screen.getByText("Finding your first topics")).toBeVisible();
+    expect(screen.getByTestId("topics-status")).toHaveTextContent(
+      /^Finding topics$/,
+    );
+    expect(screen.getByTestId("backfill-progress")).toHaveTextContent(
+      "Reading a sample of your sessions for topics first. This can take several minutes.",
+    );
+    expect(
+      screen.getByRole("progressbar", { name: "Sorting progress" }),
+    ).not.toHaveAttribute("aria-valuenow");
+    expect(readsOf("overview")).toBe(0);
+  });
+
+  it("says when the sample held no topics of a grouping", () => {
+    setup({ config: sortingOf(340, { topics_per_lens: { short: 3 } }) });
+    expect(screen.getByText("Finding your first topics")).toBeVisible();
+    cleanup();
+    setup({
+      config: sortingOf(340, {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "short", name: "Where AI falls short" },
+        ],
+        topics_per_lens: { short: 3 },
+      }),
+    });
+    expect(screen.getByText("No topics in What users want yet")).toBeVisible();
+    expect(readsOf("overview")).toBe(0);
   });
 });
 
