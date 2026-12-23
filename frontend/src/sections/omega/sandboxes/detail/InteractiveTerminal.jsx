@@ -32,11 +32,13 @@ import {
   timeoutChoices,
   WORKSPACE_ROOT,
 } from "../lib/runOptions";
+import { silenceWatch, STOP_WAIT_MS } from "../lib/silenceWatch";
 import {
   addLine,
   addOutput,
   endLines,
   folderAfter,
+  isAlone,
   newBlock,
   startsWithCd,
 } from "../lib/terminalText";
@@ -63,6 +65,18 @@ const QUICK_COMMANDS = [
     cmd: 'echo "Hello from Omega Sandbox $(date -u +%H:%M:%SZ)" > /workspace/omega-demo.txt && cat /workspace/omega-demo.txt',
   },
 ];
+
+/** Why the page stopped waiting for the end of a command. */
+const GAVE_UP = {
+  silent:
+    "The connection to the sandbox was lost without a word, so this page stopped waiting. The command may still run.",
+  stop: "The sandbox did not say that this command has ended, so this page stopped waiting. The command may still run.",
+  over: "The command does not run any more, but how it ended did not arrive here.",
+};
+/** The end of a command that is over may still be on its way. */
+const END_WAIT_MS = 3000;
+/** Rows of the field; with more lines than that it scrolls. */
+const MAX_ROWS = 8;
 
 const LINE_COLOR = { stderr: "error.light", system: "grey.400" };
 
@@ -257,13 +271,28 @@ export default function InteractiveTerminal({
     }
   };
 
+  /** After Ctrl+C: stops waiting later, unless the end comes first. */
+  const giveUpLater = useCallback((why, ms) => {
+    const run = sseStreamRef.current;
+    if (!run) return;
+    clearTimeout(run.timer);
+    run.timer = setTimeout(() => run.giveUp(why), ms);
+  }, []);
   const cancelRunning = useCallback(async () => {
+    const run = sseStreamRef.current;
     try {
       await api.cancelExec(sandbox.id, activeExecIdRef.current);
     } catch (err) {
+      // It has ended meanwhile: there is nothing left to stop.
+      if (sseStreamRef.current !== run) return;
+      if (err?.status === 404) {
+        giveUpLater("over", END_WAIT_MS);
+        return;
+      }
+      clearTimeout(run?.timer);
       appendLine("stderr", err?.message || "Cancel failed.");
     }
-  }, [api, sandbox.id, appendLine]);
+  }, [api, sandbox.id, appendLine, giveUpLater]);
 
   const runSseCommand = useCallback(
     (cmdText) => {
@@ -279,10 +308,20 @@ export default function InteractiveTerminal({
 
       const folder = cwd.slice(WORKSPACE_ROOT.length + 1);
       let exit = null;
+      let lost = null;
+      let handle = null;
+      const run = {
+        close: () => handle.close(),
+        giveUp: (why) => {
+          lost = GAVE_UP[why];
+          handle.close();
+        },
+      };
+      const silence = silenceWatch(() => run.giveUp("silent"), limit);
       setRunning(true);
       activeExecIdRef.current = null;
       stopWantedRef.current = false;
-      const handle = api.exec(
+      handle = api.exec(
         sandbox.id,
         {
           command: trimmed,
@@ -290,8 +329,10 @@ export default function InteractiveTerminal({
           ...(limit ? { timeoutSeconds: limit } : {}),
         },
         {
+          onAlive: silence.alive,
           onEvent: (event) => {
             if (!event) return;
+            silence.heard();
             const payload = event.json ?? event.data ?? {};
             const text = payload.data ?? payload.chunk;
             if (event.event === "started" && payload.execId) {
@@ -312,7 +353,7 @@ export default function InteractiveTerminal({
           },
         },
       );
-      sseStreamRef.current = handle;
+      sseStreamRef.current = run;
       handle.done
         .then(async (result) => {
           if (result && result.ok === false) {
@@ -321,7 +362,7 @@ export default function InteractiveTerminal({
           }
           if (!exit) {
             // The connection ended first: never let it look like a good end.
-            appendLine("stderr", INCOMPLETE_RUN_MESSAGE);
+            appendLine("stderr", lost ?? INCOMPLETE_RUN_MESSAGE);
             return;
           }
           if (exit.exitCode === 0) {
@@ -332,11 +373,15 @@ export default function InteractiveTerminal({
                 "system",
                 `The folder stays ${cwd}: every line starts inside ${WORKSPACE_ROOT}. To work elsewhere, write it in one line, for example: ${trimmed.replace(/\s*;$/, "")} && ls`,
               );
-            else if (!next && startsWithCd(trimmed) && !saidCdRef.current) {
-              saidCdRef.current = true;
+            else if (
+              startsWithCd(trimmed) &&
+              (isAlone(trimmed) || !saidCdRef.current)
+            ) {
+              // Among other commands it is mostly meant for them: said once.
+              saidCdRef.current ||= !isAlone(trimmed);
               appendLine(
                 "system",
-                `The folder stays ${cwd}: only a plain "cd folder" on a line of its own is remembered.`,
+                `The folder stays ${cwd}: only a plain "cd folder" that is sent alone is remembered.`,
               );
             }
           } else if (exit.exitCode === 126 && folder) {
@@ -358,7 +403,9 @@ export default function InteractiveTerminal({
           appendLine("stderr", err?.message || "Command stream interrupted.");
         })
         .finally(() => {
-          if (sseStreamRef.current === handle) sseStreamRef.current = null;
+          silence.end();
+          clearTimeout(run.timer);
+          if (sseStreamRef.current === run) sseStreamRef.current = null;
           activeExecIdRef.current = null;
           setRunning(false);
           queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
@@ -407,24 +454,30 @@ export default function InteractiveTerminal({
     if (!running || typeof api.cancelExec !== "function") return;
     if (activeExecIdRef.current) {
       appendLine("system", "^C");
+      giveUpLater("stop", STOP_WAIT_MS);
       cancelRunning();
     } else if (!stopWantedRef.current) {
       appendLine("system", "^C");
+      giveUpLater("stop", STOP_WAIT_MS);
       stopWantedRef.current = true;
     }
   };
 
   const handleKeyDown = (event) => {
+    const { selectionStart: caret, value } = event.target;
     if (event.key === "Enter") {
+      // As in the Single command runner: Shift+Enter adds a line.
+      if (event.shiftKey) return;
       event.preventDefault();
       if (!event.repeat) sendCommand(input);
     } else if (event.key === "ArrowUp") {
-      if (history.length === 0) return;
+      if (history.length === 0 || value.slice(0, caret).includes("\n")) return;
       event.preventDefault();
       const next = Math.min(history.length - 1, historyIndex + 1);
       setHistoryIndex(next);
       setInput(history[next] ?? "");
     } else if (event.key === "ArrowDown") {
+      if (historyIndex < 0 || value.slice(caret).includes("\n")) return;
       event.preventDefault();
       if (historyIndex <= 0) {
         setHistoryIndex(-1);
@@ -449,6 +502,7 @@ export default function InteractiveTerminal({
     }
   };
 
+  const rows = input.split("\n").length;
   const canConnectPty =
     !off &&
     typeof api.channelToken === "function" &&
@@ -695,9 +749,11 @@ export default function InteractiveTerminal({
           {cwd} $
         </Typography>
         <Box
-          component="input"
+          component="textarea"
           ref={inputRef}
-          type="text"
+          // One row for each line, so that pasted lines stay lines.
+          rows={Math.min(MAX_ROWS, rows)}
+          wrap="off"
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
@@ -714,8 +770,11 @@ export default function InteractiveTerminal({
           sx={{
             flex: 1,
             minWidth: 0,
+            p: 0,
             border: 0,
             outline: "none",
+            resize: "none",
+            overflow: rows > MAX_ROWS ? "auto" : "hidden",
             bgcolor: "transparent",
             color: "grey.150",
             fontFamily: monoFont,

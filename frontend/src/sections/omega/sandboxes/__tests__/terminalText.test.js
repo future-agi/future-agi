@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { addLine, addOutput, endLines, folderAfter } from "../lib/terminalText";
+import {
+  addLine,
+  addOutput,
+  endLines,
+  folderAfter,
+  isAlone,
+} from "../lib/terminalText";
 
 const shown = (...pieces) =>
   pieces
@@ -40,6 +46,57 @@ describe("terminal output", () => {
       "a",
       "31 rows",
     ]);
+  });
+
+  // A link and a title may end with BEL or with ESC \.
+  const ENDS = [["\u0007"], ["\u001b\\"]];
+  const link = (end) =>
+    `\u001b]8;;https://a.test/r?id=1${end}report\u001b]8;;${end}`;
+
+  it.each(ENDS)("shows all that comes after a link or a title (%j)", (end) => {
+    const text = `Report: ${link(end)}\nTotal: 42 rows, 3 failed\n`;
+    const plain = "Report: report\nTotal: 42 rows, 3 failed\n";
+    expect(out(text)).toEqual([plain]);
+    expect(out(`\u001b]0;build${end}step 1\nFAILED: 2\n`)).toEqual([
+      "step 1\nFAILED: 2\n",
+    ]);
+    expect(
+      shown(["stdout", text], ["stderr", "warn\n"], ["stdout", "row B\n"]),
+    ).toEqual([plain, "warn\n", "row B\n"]);
+    // Cut anywhere, it comes together again.
+    for (let at = 1; at < text.length; at += 1)
+      expect(out(text.slice(0, at), text.slice(at))).toEqual([plain]);
+    expect(out(...text)).toEqual([plain]);
+  });
+
+  it("never holds text back: what looks like a code may be none", () => {
+    const stray = "head\n\u001b]notes\nline 1\nline 2\n";
+    expect(out(stray)).toEqual([stray]);
+    expect(out("a \u001b]8;;last words")).toEqual(["a \u001b]8;;last words"]);
+    expect(shown(["stdout", "a \u001b]0;b"], ["stderr", "warn\n"])).toEqual([
+      "a \u001b]0;b",
+      "warn\n",
+    ]);
+    expect(out("a \u001b]0;b", "c\u001b", "\\d")).toEqual(["a d"]);
+    expect(out(`${"x".repeat(9000)}\n\u001b]0;b`, "\u0007end")).toEqual([
+      `${"x".repeat(9000)}\nend`,
+    ]);
+  });
+
+  it("leaves out the other codes of common programs", () => {
+    const codes = [
+      "[38:2::255:0:0m",
+      "[>4;1m",
+      "[?2004h",
+      "[2 q",
+      "[3~",
+      "(B",
+      "7",
+      "=",
+      "Pq#0~\u001b\\",
+    ];
+    for (const code of codes)
+      expect(out(`one\u001b${code} two`)).toEqual(["one two"]);
   });
 
   it("keeps all that one command may print", () => {
@@ -90,9 +147,17 @@ describe("the folder after a cd", () => {
     const outside = "cd|cd --|cd ~|cd /tmp|cd ../..|cd /workspaces";
     for (const line of outside.split("|"))
       expect(at(line)).toEqual({ outside: true });
-    const others = "cd $HOME|cd a && ls|cd a*|ls|cd -|cd -- -|cd -P|cd -L src";
+    const others =
+      "cd $HOME|cd a && ls|cd a*|ls|cd -|cd -- -|cd -P|cd -L src|cd #a|cd\nsrc";
     for (const line of others.split("|")) expect(at(line)).toBeNull();
   });
+});
+
+it("knows a line that stands alone", () => {
+  for (const line of ["cd 'a'b", "cd $HOME ", "cd -P b"])
+    expect(isAlone(line)).toBe(true);
+  for (const line of ["cd a && ls", "cd a; ls", "cd a | ls", "cd a\nls"])
+    expect(isAlone(line)).toBe(false);
 });
 
 describe("the end of a command", () => {

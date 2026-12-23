@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeApi, renderSandboxes, sandboxView } from "./helpers";
 import { session, workspace } from "./session-mock";
@@ -30,13 +30,16 @@ const { default: SandboxDetailPage } = await import("../SandboxDetailPage");
 const ID = sandboxView().id;
 
 beforeEach(() => Object.assign(session, { state: "ready", code: null }));
+afterEach(() => vi.useRealTimers());
 
 /** A sandbox whose commands go on until the test says how each one ends. */
 function shell(overrides = {}, { slow = false } = {}) {
   const runs = [];
-  const exec = vi.fn((_id, input, { onEvent }) => {
-    const run = { input, close: vi.fn() };
+  const exec = vi.fn((_id, input, { onEvent, onAlive }) => {
+    const run = { input };
     const done = new Promise((resolve) => {
+      run.close = vi.fn(() => resolve({ closed: true }));
+      run.alive = () => act(async () => onAlive());
       const tell = (event, json) => act(async () => onEvent({ event, json }));
       run.print = (data) => tell("stdout", { data });
       run.end = async (exit = {}) => {
@@ -74,6 +77,9 @@ const output = () => screen.getByTestId("terminal-output");
 /** What the server says of a command that was ended: no exit code. */
 const ENDED = { exitCode: null, signal: "SIGKILL" };
 const prompt = () => input().closest("form");
+const pass = (seconds) =>
+  act(async () => vi.advanceTimersByTimeAsync(seconds * 1000));
+const ctrlC = () => fireEvent.keyDown(input(), { key: "c", ctrlKey: true });
 
 describe("the sandbox terminal", () => {
   it("says that the time limit stopped a command, and lets a longer one be picked", async () => {
@@ -137,8 +143,7 @@ describe("the sandbox terminal", () => {
     const { api, last } = shell();
     await openTerminal(api);
     const note = () =>
-      output().textContent.split("on a line of its own is remembered").length -
-      1;
+      output().textContent.split("that is sent alone is remembered").length - 1;
     type("cd nope && ls");
     await last().end({ exitCode: 1 });
     expect(note()).toBe(0);
@@ -149,6 +154,13 @@ describe("the sandbox terminal", () => {
     type("cd src && make");
     await last().end();
     expect(note()).toBe(1);
+    // A cd that stands alone and is not followed is said each time.
+    for (const line of ["cd 's'rc", "cd #src"]) {
+      type(line);
+      await last().end();
+    }
+    expect(note()).toBe(3);
+    expect(prompt()).toHaveTextContent("/workspace $");
   });
 
   it("goes back to /workspace when its folder was deleted", async () => {
@@ -223,6 +235,102 @@ describe("the sandbox terminal", () => {
     type("ls");
     await last().start();
     expect(api.cancelExec).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends pasted lines as lines, and moves among them with the arrow keys", async () => {
+    const user = userEvent.setup();
+    const { api, last, runs } = shell();
+    await openTerminal(api);
+    type("ls");
+    await last().end();
+    await user.click(input());
+    await user.paste("rm -rf build\nls data");
+    expect(input()).toHaveValue("rm -rf build\nls data");
+    // From the second line, Up goes to the first one, not to an older command.
+    fireEvent.keyDown(input(), { key: "ArrowUp" });
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    fireEvent.keyDown(input(), { key: "Enter", shiftKey: true });
+    expect(input()).toHaveValue("rm -rf build\nls data");
+    expect(runs).toHaveLength(1);
+    await user.keyboard("{Enter}");
+    expect(last().input.command).toBe("rm -rf build\nls data");
+    await last().end();
+    fireEvent.keyDown(input(), { key: "ArrowUp" });
+    expect(input()).toHaveValue("rm -rf build\nls data");
+    input().setSelectionRange(0, 0);
+    fireEvent.keyDown(input(), { key: "ArrowUp" });
+    expect(input()).toHaveValue("ls");
+  });
+
+  it("stops waiting when the connection goes silent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { api, last } = shell();
+    await openTerminal(api);
+    const lost = () => output().textContent.split("lost without a word").length;
+    type("python train.py");
+    await last().alive();
+    await pass(45);
+    await last().alive();
+    await pass(38);
+    expect(lost()).toBe(1);
+    await pass(10);
+    expect(lost()).toBe(2);
+    expect(last().close).toHaveBeenCalled();
+    // Without a sign of life only the time limit (60 s) tells.
+    type("sleep 50");
+    await pass(100);
+    expect(lost()).toBe(2);
+    await last().end();
+    type("sleep 50");
+    await pass(115);
+    expect(lost()).toBe(3);
+    type("ls");
+    expect(last().input.command).toBe("ls");
+  });
+
+  it("stops waiting when nothing says that Ctrl+C has ended the command", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { api, last } = shell({ cancelExec: vi.fn(async () => ({})) });
+    await openTerminal(api);
+    type("sleep 50");
+    ctrlC();
+    await pass(29);
+    expect(last().close).not.toHaveBeenCalled();
+    await pass(2);
+    expect(output()).toHaveTextContent("did not say that this command has");
+    // The sandbox knows no such command: its end is on the way, or lost.
+    const gone = Object.assign(new Error("No running command with that id."), {
+      status: 404,
+    });
+    api.cancelExec.mockRejectedValue(gone);
+    type("sleep 1");
+    ctrlC();
+    await pass(1);
+    await last().end();
+    await pass(5);
+    expect(output()).not.toHaveTextContent("does not run any more");
+    type("sleep 1");
+    ctrlC();
+    await pass(4);
+    expect(output()).toHaveTextContent("The command does not run any more");
+    expect(output()).not.toHaveTextContent("No running command");
+    type("ls");
+    expect(last().input.command).toBe("ls");
+  });
+
+  it("goes on waiting when Ctrl+C could not be sent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { api, last } = shell({
+      cancelExec: vi.fn(async () => {
+        throw new Error("Your browser couldn't reach Omega.");
+      }),
+    });
+    await openTerminal(api);
+    type("sleep 50");
+    ctrlC();
+    await pass(40);
+    expect(output()).toHaveTextContent("couldn't reach Omega");
+    expect(last().close).not.toHaveBeenCalled();
   });
 
   it("keeps its output on the page when the sandbox goes to sleep", async () => {

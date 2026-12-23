@@ -43,17 +43,26 @@ function kept(blocks) {
 const ERASE_LINE = "\u0000";
 const ERASE_REST = "\u0001";
 /* eslint-disable no-control-regex */
+/**
+ * The codes that say nothing on a page: colours and the like, a link or a title
+ * (it ends with BEL or with ESC \, on the row where it starts), another set of
+ * letters. Anything else after an ESC stays: it may be what was printed.
+ */
+const CODES =
+  /\u001b(?:\[[0-?]*(?: q|[!$]p|[@-~])|[\]P^_][^\u0007\u001b\n\r]*(?:\u0007|\u001b\\)|[()][0AB]|[78=>])/g;
 const cleaned = (raw) =>
   String(raw ?? "")
     .replace(/[\u0000\u0001]/g, "")
     .replace(/\u001b\[2K/g, ERASE_LINE)
     .replace(/\u001b\[0?K/g, ERASE_REST)
     .replace(/\u001b\[[01]?G/g, "\r")
-    .replace(/\u001b\[[0-9;?]*[a-zA-Z]|\u001b\][^\u0007]*\u0007/g, "")
+    .replace(CODES, "")
     .replace(/\r+\n/g, "\n");
 const PARTS = /([\n\r\u0000\u0001])/;
-/** The start of a terminal code whose end comes with the next piece. */
-const UNFINISHED = /\u001b(?:\[[0-9;?]{0,40}|\][^\u0007]{0,400})?$/;
+/** The start of a code whose end may come with the next piece. */
+const UNFINISHED =
+  /\u001b(?:\[[0-?]{0,60}|[\]P^_][^\u0007\u001b\n\r]{0,4000}\u001b?)?$/;
+const HOLDS_TEXT = /^\u001b[\]P^_]/;
 /* eslint-enable no-control-regex */
 
 /**
@@ -84,26 +93,32 @@ function write(text, column, piece) {
   return { text: done.join("") + row, column: at };
 }
 
-/** The blocks with one more piece of what a command printed. */
+/**
+ * The blocks with one more piece of what a command printed. A code that is not
+ * finished yet may turn out to be plain text, so its text is shown at once.
+ * `before` is the block without it, for when the rest of the code comes.
+ */
 export function addOutput(blocks, kind, raw) {
   const last = blocks[blocks.length - 1];
-  const same = last?.kind === kind;
-  const held = (same && last.unfinished) || "";
+  const before = last?.kind === kind ? last.before : undefined;
+  const held = before?.start ?? "";
   const all = `${held}${raw ?? ""}`;
-  const unfinished = UNFINISHED.exec(all)?.[0] ?? "";
-  const piece = cleaned(all.slice(0, all.length - unfinished.length));
-  if (!piece && unfinished === held) return blocks;
+  const start = UNFINISHED.exec(all)?.[0] ?? "";
+  const piece = cleaned(all.slice(0, all.length - start.length));
+  if (!piece && start === held) return blocks;
   const joins =
-    same && (!last.text.endsWith("\n") || last.text.length < BLOCK_CHARS);
-  if (joins) {
-    const written = write(last.text, last.column, piece);
-    return [...blocks.slice(0, -1), { ...last, ...written, unfinished }];
-  }
-  const written = write("", 0, piece);
-  return kept([
-    ...blocks,
-    { ...newBlock(kind, written.text, written.column), unfinished },
-  ]);
+    before ||
+    (last?.kind === kind &&
+      (!last.text.endsWith("\n") || last.text.length < BLOCK_CHARS));
+  const from = before ?? (joins ? last : { text: "", column: 0 });
+  const sure = write(from.text, from.column, piece);
+  const shown = HOLDS_TEXT.test(start)
+    ? write(sure.text, sure.column, cleaned(start))
+    : sure;
+  const now = { ...shown, before: start ? { ...sure, start } : undefined };
+  return joins
+    ? [...blocks.slice(0, -1), { ...last, ...now }]
+    : kept([...blocks, { ...newBlock(kind), ...now }]);
 }
 
 /** The blocks with a line of the page's own, or the typed command. */
@@ -120,8 +135,10 @@ const PLAIN_CD =
  */
 export function folderAfter(folder, line) {
   const match = PLAIN_CD.exec(line.trim());
-  if (!match) return null;
+  if (!match || match[0].includes("\n")) return null;
   const [, dashes, typed = "~"] = match;
+  // For the shell this starts a comment.
+  if (typed.startsWith("#")) return null;
   if (typed.startsWith("~")) return { outside: true };
   const target = /^["']/.test(typed)
     ? typed.slice(1, -1)
@@ -141,6 +158,9 @@ export function folderAfter(folder, line) {
 
 /** True for a line that starts with `cd`, however it goes on. */
 export const startsWithCd = (line) => /^cd(?:\s|;|$)/.test(line.trim());
+
+/** True when nothing else stands with it: no other command and no other line. */
+export const isAlone = (line) => !/[;&|\n]/.test(line.trim());
 
 const OUT_OF_MEMORY =
   " A program is killed like this when the sandbox runs out of memory.";
