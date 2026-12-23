@@ -215,12 +215,7 @@ function formatLimitEntries(customLimits) {
     )
     .map(([key, value]) => {
       const meta = CUSTOM_LIMIT_META[key];
-      return {
-        key,
-        label: meta.label,
-        value: meta.format(value),
-        note: meta.note,
-      };
+      return { ...meta, key, value: meta.format(value) };
     });
 }
 

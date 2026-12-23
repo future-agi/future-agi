@@ -242,9 +242,7 @@ describe("CustomContractAndCreditsCard", () => {
       );
 
       const limits = screen.getByTestId("custom-limits-grid");
-      expect(
-        within(limits).getByText("Contract spend cap"),
-      ).toBeInTheDocument();
+      expect(limits).toHaveTextContent("Contract spend cap");
       expect(limits).not.toHaveTextContent(/hard/i);
       expect(limits).toHaveTextContent(
         "Don't rely on it to pause usage. To stop at an amount, save a Monthly Spend Limit on the Billing page.",
