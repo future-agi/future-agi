@@ -836,6 +836,85 @@ describe("FixFinishedView", () => {
     ).toBeNull();
   });
 
+  it("shows a problem-on-our-side banner for fix_sandbox_failed instead of blaming the user", () => {
+    const fix = fixOf("fix-failed", {
+      retryable: true,
+      failure: {
+        code: "fix_sandbox_failed",
+        message: "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set",
+      },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={fix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This epoch stopped because of a problem on our side, not your agent. Nothing changed. Retry it.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/something only you can change/i)).toBeNull();
+    expect(
+      screen.queryByText(/AGENT_FIX_E2B_TEMPLATE_REFERENCE/),
+    ).toBeNull();
+  });
+
+  it("shows a problem-on-our-side banner for fix_verify_unavailable and fix_recheck_prepare_failed", () => {
+    const verifyFix = fixOf("fix-failed", {
+      request: {
+        verify_change: {
+          candidate_agent_version_id: "v-2",
+          candidate_version_number: 2,
+          number: 1,
+        },
+      },
+      failure: {
+        code: "fix_verify_unavailable",
+        message: "Verification could not be advanced after repeated errors.",
+      },
+    });
+    const { unmount } = renderUi(
+      <FixFinishedView
+        fix={verifyFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This verification stopped because of a problem on our side, not your version. Nothing changed.",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+
+    const recheckFix = fixOf("fix-failed", {
+      retryable: false,
+      failure: {
+        code: "fix_recheck_prepare_failed",
+        message: "Could not prepare the saved change on the current agent version.",
+      },
+    });
+    renderUi(
+      <FixFinishedView
+        fix={recheckFix}
+        tab="trials"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        /This epoch stopped because of a problem on our side, not your agent\. Nothing changed\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/something only you can change/i)).toBeNull();
+  });
+
   const view = (fix) =>
     renderUi(
       <FixFinishedView
