@@ -7,6 +7,19 @@ import CodeResult from "../detail/CodeResult";
 import { CAPS, renderSandboxes, sandboxView } from "./helpers";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
+// What a sandbox sends of a JPEG of 1 × 1 pixels, up to its size.
+const JPEG = btoa(
+  "\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01",
+);
+
+/** The start of a PNG that says it is this large. */
+const pngOf = (width, height) =>
+  btoa(
+    `\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR${[width, height]
+      .flatMap((side) => [side >> 24, side >> 16, side >> 8, side])
+      .map((byte) => String.fromCharCode(byte & 255))
+      .join("")}\x08\x06\x00\x00\x00`,
+  );
 
 /** Runs one Python cell that gives these results, as the sandbox sends them. */
 async function runCell(...results) {
@@ -33,12 +46,12 @@ describe("the results of a Python cell", () => {
   it("shows charts as pictures with a download", async () => {
     await runCell(
       { text: "<Figure size 640x480 with 1 Axes>", png: `${PNG}\n` },
-      { jpeg: "AAAA" },
+      { jpeg: JPEG },
     );
     const [first, second] = screen.getAllByTestId("code-cell-image");
     expect(first).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
     expect(first).toHaveAttribute("alt", "<Figure size 640x480 with 1 Axes>");
-    expect(second).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
+    expect(second).toHaveAttribute("src", `data:image/jpeg;base64,${JPEG}`);
     expect(
       screen
         .getAllByTestId("code-cell-download")
@@ -50,6 +63,7 @@ describe("the results of a Python cell", () => {
     const { container } = await runCell({
       svg: '<svg xmlns="http://www.w3.org/2000/svg" class="theirs"><script>window.hit = 1</script></svg>',
     });
+    fireEvent.click(screen.getByRole("button", { name: "Draw this picture" }));
     expect(screen.getByTestId("code-cell-image").getAttribute("src")).toMatch(
       /^data:image\/svg\+xml/,
     );
@@ -153,31 +167,48 @@ describe("the results of a Python cell", () => {
     expect(screen.getByText("shape: (1, 1)")).toBeInTheDocument();
   });
 
-  it("shows a very large picture as text with a download", async () => {
+  it("draws an SVG only when asked for", async () => {
     await runCell({
-      text: "<Map of 100,000 places>",
-      svg: `<svg xmlns="http://www.w3.org/2000/svg">${"<rect/>".repeat(100_000)}</svg>`,
+      text: "<Map of the shops>",
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>',
     });
     expect(screen.queryByTestId("code-cell-image")).toBeNull();
     expect(screen.getByTestId("code-cell-result")).toHaveTextContent(
-      "<Map of 100,000 places>",
+      "<Map of the shops>",
     );
-    expect(screen.getByText(/picture is very large/)).toBeInTheDocument();
+    expect(screen.getByText(/drawn when you ask for it/)).toBeInTheDocument();
     expect(screen.getByTestId("code-cell-download")).toHaveAttribute(
       "download",
       "chart-4-1.svg",
     );
-  }, 60_000);
-
-  it("doesn't call a small picture large when it can't be drawn", async () => {
-    await runCell({
-      text: "<Logo>",
-      svg: '<svg xmlns="http://www.w3.org/2000/svg"><filter id="soft"/><path filter="url(#soft)"/></svg>',
-    });
-    expect(screen.queryByTestId("code-cell-image")).toBeNull();
-    expect(screen.getByText(/picture can't be drawn here/)).toBeInTheDocument();
-    expect(screen.queryByText(/large/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Draw this picture" }));
+    expect(screen.getByTestId("code-cell-image")).toHaveAttribute(
+      "alt",
+      "<Map of the shops>",
+    );
+    expect(screen.queryByText(/drawn when you ask for it/)).toBeNull();
     expect(screen.getByTestId("code-cell-download")).toBeInTheDocument();
+  });
+
+  it("asks before it draws a picture with very many pixels or of unknown size", async () => {
+    await runCell(
+      { text: "print", png: pngOf(6000, 4000) },
+      { text: "large", png: pngOf(30_000, 30_000) },
+      { text: "other", jpeg: btoa("GIF89a, not a JPEG") },
+      { text: "cut", png: "AAAAA" },
+    );
+    expect(
+      screen
+        .getAllByTestId("code-cell-image")
+        .map((image) => image.getAttribute("alt")),
+    ).toEqual(["print"]);
+    expect(
+      screen
+        .getAllByTestId("code-cell-result")
+        .map((result) => result.textContent),
+    ).toEqual(["large", "other", "cut"]);
+    expect(screen.getAllByTestId("code-cell-draw")).toHaveLength(3);
+    expect(screen.getAllByTestId("code-cell-download")).toHaveLength(4);
   });
 
   it("keeps the download of a picture that the browser can't show", async () => {
@@ -217,10 +248,13 @@ describe("the results of a Python cell", () => {
 
   it("shows a result that can't be read as its text", async () => {
     await runCell(
-      { text: "<Drawing>", svg: '<svg xmlns="http://www.w3.org/2000/svg">' },
+      {
+        text: "<Drawing>",
+        svg: '<svg xmlns="http://www.w3.org/2000/svg">\uD800</svg>',
+      },
       { svg: '<svg xmlns="http://www.w3.org/2000/svg">\uD800</svg>' },
     );
-    expect(screen.queryByTestId("code-cell-image")).toBeNull();
+    expect(screen.queryByTestId("code-cell-draw")).toBeNull();
     expect(screen.getByTestId("code-cell-result")).toHaveTextContent(
       "<Drawing>",
     );
