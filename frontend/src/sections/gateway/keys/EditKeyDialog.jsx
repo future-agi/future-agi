@@ -16,8 +16,10 @@ import { enqueueSnackbar } from "notistack";
 
 import { useUpdateApiKey } from "./hooks/useApiKeys";
 import AccessListField from "./AccessListField";
+import AllowedIpsField from "./AllowedIpsField";
 import AllowedProvidersField from "./AllowedProvidersField";
 import { LABEL_ABOVE_STYLE } from "./labelAbove";
+import { refusedIpsMessage } from "./refusedIps";
 import { useKeyAccessOptions } from "./useKeyAccessOptions";
 import {
   PENDING_SAVE_TIMEOUT_MESSAGE,
@@ -38,6 +40,9 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
   const [owner, setOwner] = useState("");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
+  const [allowedIps, setAllowedIps] = useState([]);
+  // Sent only when edited here: a limit set elsewhere since is not undone.
+  const [allowedIpsChanged, setAllowedIpsChanged] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
   const [expiry, setExpiry] = useState("");
   const [expiryChanged, setExpiryChanged] = useState(false);
@@ -93,7 +98,14 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
   const prefix = keyData?.keyPrefix ? keyPrefixLabel(keyData.keyPrefix) : "";
 
   const { mutateAsync: updateKey, reset: resetUpdate } = useUpdateApiKey();
-  const { pending: saving, timedOut, error, run, reset } = usePendingSave();
+  const {
+    pending: saving,
+    timedOut,
+    error,
+    submitted,
+    run,
+    reset,
+  } = usePendingSave();
   const { modelOptions } = useKeyAccessOptions(gatewayId);
 
   // Fill the form and clear an earlier failure when the dialog opens (or is
@@ -114,6 +126,8 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
       setOwner(keyData.owner || "");
       setAllowedModels(keyData.allowedModels || []);
       setAllowedProviders(keyData.allowedProviders || []);
+      setAllowedIps(keyData.allowedIps || []);
+      setAllowedIpsChanged(false);
       const stored = keyData.expiresAt ?? keyData.expires_at;
       setExpiry(stored ? isoToLocalInput(stored) : "");
       setExpiryIncomplete(false);
@@ -144,6 +158,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
       owner: owner.trim(),
       allowed_models: allowedModels,
       allowed_providers: allowedProviders,
+      ...(allowedIpsChanged ? { allowed_ips: allowedIps } : {}),
       ...(expiryChanged
         ? { expires_at: expiryDate ? expiryDate.toISOString() : null }
         : {}),
@@ -170,6 +185,12 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
     : error
       ? getInlineActionErrorMessage(error, "Failed to update key")
       : null;
+  // A refused address is shown at its field, until the list is edited.
+  const ipsRefusal = refusedIpsMessage(updateErrorMessage);
+  const ipsError =
+    ipsRefusal && submitted?.payload.allowed_ips === allowedIps
+      ? ipsRefusal
+      : undefined;
 
   return (
     <ClosableDialog
@@ -236,6 +257,14 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
             value={allowedProviders}
             onChange={(next) => changeDraft(setAllowedProviders, next)}
           />
+          <AllowedIpsField
+            value={allowedIps}
+            onChange={(next) => {
+              changeDraft(setAllowedIps, next);
+              setAllowedIpsChanged(true);
+            }}
+            error={ipsError}
+          />
           <Stack spacing={0.5}>
             <GatewayDateTimeField
               key={`expiry-${keyId}-${expiryFieldKey}`}
@@ -277,7 +306,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
               </Button>
             </Stack>
           </Stack>
-          {updateErrorMessage && (
+          {updateErrorMessage && !ipsRefusal && (
             <Alert severity={timedOut ? "warning" : "error"}>
               {updateErrorMessage}
             </Alert>
