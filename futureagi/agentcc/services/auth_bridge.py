@@ -1320,6 +1320,17 @@ def sync_keys(org=None):
                 # cannot tell: two secrets can share one. The push is
                 # additive and idempotent.
                 _push_rotated_key(client, local_key)
+            gw_expires_at = _gateway_expires_at(gk)
+            if (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and gw_expires_at is not None
+                and (
+                    local_key.expires_at is None
+                    or gw_expires_at < local_key.expires_at
+                )
+            ):
+                local_key.expires_at = gw_expires_at
+                update_fields.append("expires_at")
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
