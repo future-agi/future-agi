@@ -84612,6 +84612,8 @@ export interface OverviewTopicWhyRefApi {
   confidence: string;
   clickable: boolean;
   create?: OverviewTopicWhyRefApiCreate;
+  unchecked?: string[];
+  unread?: string[];
 }
 
 export interface TopicChangeCardApi {
@@ -85839,6 +85841,7 @@ export interface TopicMapMetaApi {
   state: TopicMapMetaApiState;
   sorting_pct: number;
   layout_queued: boolean;
+  refreshing?: boolean;
 }
 
 export type TopicMapPointApiAttrs = { [key: string]: unknown };
@@ -86411,6 +86414,7 @@ export const TopicsOrgFilterFieldApiType = {
 export interface TopicsOrgFilterValueApi {
   v: string;
   count: number;
+  approximate?: boolean;
 }
 
 export interface TopicsOrgFilterFieldApi {
@@ -86425,6 +86429,8 @@ export interface TopicsOrgFilterFieldApi {
 
 export interface TopicsOrgFilterFieldsResultApi {
   fields: TopicsOrgFilterFieldApi[];
+  stale?: boolean;
+  as_of?: string;
 }
 
 export interface TopicsOrgFilterFieldsResponseApi {
@@ -87213,7 +87219,7 @@ export interface TopicSplitRequestApi {
   project_id: string;
   /**
    * @minLength 1
-   * @maxLength 64
+   * @pattern ^[a-z0-9][a-z0-9_-]{0,63}$
    */
   lens?: string;
   /** @maxLength 128 */
@@ -87401,7 +87407,7 @@ export interface SplitTopicSplitSuggestRequestApi {
   project_id: string;
   /**
    * @minLength 1
-   * @maxLength 64
+   * @pattern ^[a-z0-9][a-z0-9_-]{0,63}$
    */
   lens?: string;
   /** @maxLength 128 */
@@ -92276,6 +92282,13 @@ export interface WhyChangePointsResponseApi {
   result: WhyChangePointsResultApi;
 }
 
+export type WhyChangesSummaryApiUncheckedItem =
+  (typeof WhyChangesSummaryApiUncheckedItem)[keyof typeof WhyChangesSummaryApiUncheckedItem];
+
+export const WhyChangesSummaryApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
 export type WhyChangeEventApiKind =
   (typeof WhyChangeEventApiKind)[keyof typeof WhyChangeEventApiKind];
 
@@ -92312,6 +92325,7 @@ export interface WhyChangesSummaryApi {
   text: string;
   /** @minLength 1 */
   tooltip: string;
+  unchecked: WhyChangesSummaryApiUncheckedItem[];
   events?: WhyChangeEventApi[];
 }
 
@@ -92729,9 +92743,17 @@ export interface WhyEventApi {
   diff: WhyEventApiDiff;
 }
 
+export type WhyEventsResultApiUncheckedItem =
+  (typeof WhyEventsResultApiUncheckedItem)[keyof typeof WhyEventsResultApiUncheckedItem];
+
+export const WhyEventsResultApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
 export interface WhyEventsResultApi {
   sources: WhySourceApi[];
   events: WhyEventApi[];
+  unchecked: WhyEventsResultApiUncheckedItem[];
 }
 
 export interface WhyEventsResponseApi {
@@ -93198,6 +93220,27 @@ export const WhyRefApiDirection = {
   down: "down",
 } as const;
 
+export type WhyRefApiUncheckedItem =
+  (typeof WhyRefApiUncheckedItem)[keyof typeof WhyRefApiUncheckedItem];
+
+export const WhyRefApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
+export type WhyRefApiUnreadItem =
+  (typeof WhyRefApiUnreadItem)[keyof typeof WhyRefApiUnreadItem];
+
+export const WhyRefApiUnreadItem = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
 export type WhyRefApiCreate = { [key: string]: unknown };
 
 export interface WhyRefApi {
@@ -93210,6 +93253,8 @@ export interface WhyRefApi {
   create: WhyRefApiCreate;
   /** @minimum 0 */
   fits: number;
+  unchecked: WhyRefApiUncheckedItem[];
+  unread: WhyRefApiUnreadItem[];
 }
 
 export type WhyLookupResultApiResults = { [key: string]: WhyRefApi };
@@ -107666,6 +107711,7 @@ export type TracerTopicsMeasuresListParams = {
 export type TracerTopicsOrgFilterFieldsListParams = {
   start?: string;
   end?: string;
+  retry?: boolean;
 };
 
 export type TracerTopicsOrgOverviewListParams = {

@@ -170319,7 +170319,8 @@ export const getTracerTopicsSplitSuggestCreateUrl = () => {
 
 /**
  * The properties whose values explain the biggest gaps on the
-measure, best first (at most 3). Cached for 10 minutes.
+measure, best first (at most 3). Cached for 10 minutes, or briefly
+when the attribute keys could not be read.
  */
 export const tracerTopicsSplitSuggestCreate = async (
   splitTopicSplitSuggestRequestApi: SplitTopicSplitSuggestRequestApi,

@@ -152795,6 +152795,13 @@
                         "required": false,
                         "type": "string",
                         "format": "date-time"
+                    },
+                    {
+                        "name": "retry",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -153880,7 +153887,7 @@
         "/tracer/topics/split/suggest/": {
             "post": {
                 "operationId": "tracer_topics_split_suggest_create",
-                "description": "The properties whose values explain the biggest gaps on the\nmeasure, best first (at most 3). Cached for 10 minutes.",
+                "description": "The properties whose values explain the biggest gaps on the\nmeasure, best first (at most 3). Cached for 10 minutes, or briefly\nwhen the attribute keys could not be read.",
                 "parameters": [
                     {
                         "name": "data",
@@ -390965,6 +390972,20 @@
                     "type": "object",
                     "x-nullable": true,
                     "additionalProperties": true
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unread": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             },
             "x-nullable": true
@@ -394109,6 +394130,10 @@
                 "layout_queued": {
                     "title": "Layout queued",
                     "type": "boolean"
+                },
+                "refreshing": {
+                    "title": "Refreshing",
+                    "type": "boolean"
                 }
             }
         },
@@ -395771,6 +395796,10 @@
                 "count": {
                     "title": "Count",
                     "type": "integer"
+                },
+                "approximate": {
+                    "title": "Approximate",
+                    "type": "boolean"
                 }
             }
         },
@@ -395825,6 +395854,15 @@
                     "items": {
                         "$ref": "#/definitions/TopicsOrgFilterField"
                     }
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "boolean"
+                },
+                "as_of": {
+                    "title": "As of",
+                    "type": "string",
+                    "format": "date-time"
                 }
             }
         },
@@ -398054,8 +398092,8 @@
                 "lens": {
                     "title": "Lens",
                     "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
                     "default": "want",
-                    "maxLength": 64,
                     "minLength": 1
                 },
                 "measure": {
@@ -398520,8 +398558,8 @@
                 "lens": {
                     "title": "Lens",
                     "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
                     "default": "want",
-                    "maxLength": 64,
                     "minLength": 1
                 },
                 "measure": {
@@ -410401,7 +410439,8 @@
                 "moved",
                 "new_since_last_visit",
                 "text",
-                "tooltip"
+                "tooltip",
+                "unchecked"
             ],
             "type": "object",
             "properties": {
@@ -410429,6 +410468,15 @@
                     "title": "Tooltip",
                     "type": "string",
                     "minLength": 1
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "speech"
+                        ]
+                    }
                 },
                 "events": {
                     "type": "array",
@@ -411485,7 +411533,8 @@
         "WhyEventsResult": {
             "required": [
                 "sources",
-                "events"
+                "events",
+                "unchecked"
             ],
             "type": "object",
             "properties": {
@@ -411499,6 +411548,15 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/WhyEvent"
+                    }
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "speech"
+                        ]
                     }
                 }
             }
@@ -412495,7 +412553,9 @@
                 "direction",
                 "clickable",
                 "create",
-                "fits"
+                "fits",
+                "unchecked",
+                "unread"
             ],
             "type": "object",
             "properties": {
@@ -412544,6 +412604,31 @@
                     "title": "Fits",
                     "type": "integer",
                     "minimum": 0
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "speech"
+                        ]
+                    }
+                },
+                "unread": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "prompt",
+                            "model",
+                            "agent",
+                            "tool",
+                            "kb",
+                            "gateway",
+                            "eval",
+                            "traffic"
+                        ]
+                    }
                 }
             }
         },
