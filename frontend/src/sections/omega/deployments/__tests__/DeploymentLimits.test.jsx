@@ -271,6 +271,28 @@ describe("How many replicas the form allows", () => {
     );
   });
 
+  it("asks for the server's limits again after a refusal", async () => {
+    const message = 'The deployment request has unknown field "scale".';
+    const engine = engineWith({
+      refusal: [400, { error: { code: "validation", message } }],
+    });
+    await openSettings(engine);
+    type(maxBox(), "2");
+    await userEvent.click(next());
+    engine.state.limits = { maxReplicas: null };
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+    expect(await screen.findByTestId("deploy-error")).toHaveTextContent(
+      message,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByTestId("scaling-off")).toBeInTheDocument();
+
+    await userEvent.click(next());
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+    await waitFor(() => expect(engine.creates).toHaveLength(2));
+    expect(engine.creates[1]).not.toHaveProperty("scale");
+  });
+
   it("lets a number be cleared and typed anew", async () => {
     plan.current = "team";
     await openSettings(engineWith());

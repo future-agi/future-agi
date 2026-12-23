@@ -108,7 +108,7 @@ function useRedeployTarget(linked, name) {
 function Wizard({ linked = null, initialBundle = null }) {
   const navigate = useNavigate();
   const workspacePlan = useDeploymentPlan();
-  const serverLimits = useDeploymentLimits();
+  const { limits: serverLimits, reread: rereadLimits } = useDeploymentLimits();
   const replicaLimit = serverLimits.maxReplicas;
   const currentCap = useMemo(
     () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
@@ -174,6 +174,11 @@ function Wizard({ linked = null, initialBundle = null }) {
           return;
         }
         setTracked({ id: detail.id, revision: detail.revision });
+      },
+      // The limits the review was held to may be the reason: Settings shows
+      // today's. Not awaited, so the refusal shows at once.
+      onError: () => {
+        rereadLimits();
       },
     },
   );
