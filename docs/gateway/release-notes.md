@@ -57,6 +57,27 @@ Proof: `TestReplicatedCancelOfAFailedBatchAnswersFailed`,
 404, and one whose dry runs passed with arguments the tool does not take.
 **What to do:** read `error.code`, and correct the arguments.
 
+### A config save is refused when someone else changed the same section
+
+- `update-config` takes an optional `expected_version`, the config version that
+  the change is based on. If a section in the request has changed since that
+  version, it answers 409 and saves nothing. A request without the field works
+  as before. The save of a guardrail policy keeps the version number, so that
+  change is not detected.
+- The console sends it from the Org config editor, the deny lists, the MCP deny
+  rules, the run guard and the daily caps. The other pages do not send it yet.
+- Turning daily caps off keeps the other sections of the config. It had cleared
+  them.
+- While you edit an entry of a deny list, the other entries of the same section
+  are locked.
+
+Proof: `agentcc/tests/test_config_patch_expected_version.py`, and the browser
+flow `GW-E2E-073`.
+
+**Who notices:** two people who change the same settings at the same time.
+**What to do:** after the message, open the settings again and make the change
+again.
+
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
 - `/v1/responses` failover checks the key's access groups on the model of each
