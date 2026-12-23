@@ -266,8 +266,10 @@ export default function AnnotationSidebarContent({
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
-              p: 2.5,
-              pb: 1.5,
+              // Even 6px top/bottom (was 16/10); sides stay 16px to line
+              // up with the content below.
+              px: 2.5,
+              py: 1,
             }}
           >
             <Typography variant="subtitle1" fontWeight={600}>
