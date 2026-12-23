@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -6,304 +6,113 @@ import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import LoadingButton from "@mui/lab/LoadingButton";
 
-import { OmegaError } from "src/sections/omega/shared";
+import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
 
-import { useSandboxesApi } from "../api/SandboxesApiContext";
-import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
+import SandboxIcon from "../components/SandboxIcon";
 import Section from "../components/Section";
+import { CODE_FONT, isCellLive } from "../lib/codeCells";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
   isSandboxRouteEnabled,
 } from "../lib/routeCapabilities";
-import CodeResult from "./CodeResult";
+import { formatSeconds, timeLimits, timeoutChoices } from "../lib/runOptions";
+import CodeCell from "./CodeCell";
+import useCodeCells from "./useCodeCells";
 
-function shellSingleQuote(value) {
-  return `'${String(value).replace(/'/g, "'\\''")}'`;
-}
+const CAPTION =
+  "Run Python, JavaScript or Bash in this sandbox, cell by cell. Charts and tables show here.";
 
-function buildExecCommand(language, code) {
-  if (language === "python") {
-    return `python3 -c ${shellSingleQuote(code)}`;
-  }
-  if (language === "javascript") {
-    return `node -e ${shellSingleQuote(code)}`;
-  }
-  // Run Bash cells under bash explicitly. Passing the raw snippet lets the
-  // exec route fall back to /bin/sh when the image has no bash, which would
-  // silently run a "Bash" cell under a different shell. With `bash -c` a
-  // missing bash surfaces as the server's real non-zero exit (127).
-  return `bash -c ${shellSingleQuote(code)}`;
-}
-
-function eventPayload(event) {
-  if (!event || typeof event !== "object") return {};
-  if (event.json && typeof event.json === "object") return event.json;
-  if (event.data && typeof event.data === "object") return event.data;
-  if (typeof event.data === "string") {
-    try {
-      const parsed = JSON.parse(event.data);
-      if (parsed && typeof parsed === "object") return parsed;
-    } catch {
-      return { data: event.data };
-    }
-  }
-  return {};
-}
-
-function runViaExecStream(api, sandboxId, command) {
-  return new Promise((resolve, reject) => {
-    let stdout = "";
-    let stderr = "";
-    let exitInfo = null;
-    let streamError = null;
-    const handle = api.exec(
-      sandboxId,
-      { command },
-      {
-        onEvent: (event) => {
-          const payload = eventPayload(event);
-          if (event?.event === "stdout") {
-            const text = payload.data ?? payload.chunk ?? "";
-            if (typeof text === "string") stdout += text;
-          } else if (event?.event === "stderr") {
-            const text = payload.data ?? payload.chunk ?? "";
-            if (typeof text === "string") stderr += text;
-          } else if (event?.event === "exit") {
-            exitInfo = payload;
-          } else if (event?.event === "error") {
-            streamError =
-              typeof payload.message === "string"
-                ? payload.message
-                : "Command execution failed.";
-          }
-        },
-      },
-    );
-    Promise.resolve(handle?.done)
-      .then((doneResult) => {
-        if (doneResult && doneResult.ok === false) {
-          reject(new OmegaError(doneResult));
-          return;
-        }
-        if (streamError && !exitInfo) {
-          reject(new Error(streamError));
-          return;
-        }
-        // No `exit` frame: the stream was cut before the sandbox reported a
-        // status. Never present that as a successful `exit 0`.
-        const incomplete = exitInfo === null;
-        resolve({
-          stdout,
-          stderr: stderr || (streamError ?? ""),
-          exitCode:
-            typeof exitInfo?.exitCode === "number"
-              ? exitInfo.exitCode
-              : incomplete
-                ? null
-                : streamError || exitInfo?.timedOut || exitInfo?.cancelled
-                  ? 1
-                  : 0,
-          incomplete,
-          ...(incomplete ? { failure: INCOMPLETE_RUN_MESSAGE } : {}),
-          durationMs:
-            typeof exitInfo?.durationMs === "number"
-              ? exitInfo.durationMs
-              : undefined,
-          timedOut: Boolean(exitInfo?.timedOut),
-          cancelled: Boolean(exitInfo?.cancelled),
-          truncated: Boolean(exitInfo?.truncated),
-        });
-      })
-      .catch(reject);
-  });
-}
-
-function formatErrorObject(err) {
-  if (!err) return "";
-  if (typeof err === "string") return err;
-  if (typeof err === "object") {
-    if (Array.isArray(err.traceback) && err.traceback.length > 0) {
-      return err.traceback.join("\n");
-    }
-    const header = [err.name, err.value].filter(Boolean).join(": ");
-    return header || err.message || "";
-  }
-  return String(err);
-}
-
-function normalizeCodeResponse(res, fallbackDurationMs) {
-  const durationMs =
-    typeof res?.durationMs === "number"
-      ? res.durationMs
-      : typeof res?.duration_ms === "number"
-        ? res.duration_ms
-        : fallbackDurationMs;
-  const stdout = String(res?.stdout ?? res?.output ?? "");
-  const stderr = String(res?.stderr ?? "");
-  const rawResults = Array.isArray(res?.results)
-    ? res.results
-    : res?.result !== undefined
-      ? [res.result]
-      : [];
-  const results = rawResults.filter((result) => result != null);
-  const errorText = formatErrorObject(res?.error);
-  const failure = typeof res?.failure === "string" ? res.failure : "";
-  const timedOut = Boolean(res?.timedOut);
-  const cancelled = Boolean(res?.cancelled);
-  const interrupted = Boolean(res?.interrupted);
-  const truncated = Boolean(res?.truncated);
-  const incomplete = Boolean(res?.incomplete);
-  const executionCount =
-    typeof res?.executionCount === "number" ? res.executionCount : null;
-
-  let exitCode =
-    typeof res?.exitCode === "number"
-      ? res.exitCode
-      : typeof res?.exit_code === "number"
-        ? res.exit_code
-        : null;
-  if (exitCode === null && !incomplete) {
-    exitCode =
-      errorText || failure || timedOut || cancelled || interrupted ? 1 : 0;
-  }
-
-  return {
-    stdout,
-    stderr,
-    results,
-    errorText,
-    failure,
-    exitCode,
-    durationMs,
-    executionCount,
-    timedOut,
-    cancelled,
-    interrupted,
-    truncated,
-    incomplete,
-  };
-}
-
-function shouldFallbackToExec(err) {
-  if (!err) return false;
-  if (isRouteRefusedByGateway(err)) return true;
+/** Why the last press of Run ran nothing, with the way on. */
+function RunProblem({ problem, code, onRestart }) {
   return (
-    err.code === "code_interpreter_unavailable" ||
-    err.status === 404 ||
-    err.status === 405 ||
-    err.status === 409 ||
-    err.status === 400
+    <Alert
+      severity={problem.kind === "busy" ? "warning" : "error"}
+      data-testid="code-interpreter-error"
+      sx={{ "& .MuiAlert-message": { flexGrow: 1 } }}
+    >
+      {problem.message}
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, pt: 1 }}>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={() => code.run({ resume: problem.kind === "asleep" })}
+          data-testid="code-interpreter-again"
+        >
+          {problem.kind === "asleep" ? "Resume and run" : "Try again"}
+        </Button>
+        {problem.kind === "busy" && onRestart && (
+          <LoadingButton
+            size="small"
+            color="inherit"
+            loading={code.restarting}
+            onClick={onRestart}
+            data-testid="code-interpreter-restart-busy"
+          >
+            Restart Python
+          </LoadingButton>
+        )}
+      </Box>
+    </Alert>
   );
 }
+
+RunProblem.propTypes = {
+  problem: PropTypes.shape({
+    kind: PropTypes.string,
+    message: PropTypes.string,
+  }).isRequired,
+  code: PropTypes.object.isRequired,
+  onRestart: PropTypes.func,
+};
 
 /**
- * Code runner backed by the real sandbox SSE code-interpreter & exec APIs
- * (never fabricates local output or exit codes).
+ * Cells of code run in the sandbox. Python keeps its variables between cells
+ * where the sandbox has a Python session (the Python data template); there and
+ * elsewhere the output, the errors and the exit status are the sandbox's own.
  */
 export default function CodeInterpreterPanel({ sandbox, caps = null }) {
-  const api = useSandboxesApi();
-  const codeRunnerAllowed = isSandboxRouteEnabled(caps, "codeRunner");
-  const [language, setLanguage] = useState("python");
-  const [snippet, setSnippet] = useState(
-    'import platform\nprint("python", platform.python_version())',
-  );
-  const [cells, setCells] = useState([]);
-  const [running, setRunning] = useState(false);
-  const [runError, setRunError] = useState("");
-  const [routeRefused, setRouteRefused] = useState(false);
-
-  const handleRunCell = async () => {
-    const trimmed = snippet.trim();
-    if (!trimmed || !codeRunnerAllowed || routeRefused) return;
-    setRunning(true);
-    setRunError("");
-    const started = performance.now();
-    try {
-      let res;
-      const canStreamExec = typeof api?.exec === "function";
-      const canRunCode = typeof api?.runCode === "function";
-
-      if (language === "python" && canRunCode) {
-        try {
-          res = await api.runCode(sandbox.id, {
-            language: "python",
-            code: trimmed,
-          });
-        } catch (err) {
-          if (shouldFallbackToExec(err) && canStreamExec) {
-            res = await runViaExecStream(
-              api,
-              sandbox.id,
-              buildExecCommand(language, trimmed),
-            );
-          } else {
-            throw err;
-          }
-        }
-      } else if (canStreamExec) {
-        res = await runViaExecStream(
-          api,
-          sandbox.id,
-          buildExecCommand(language, trimmed),
-        );
-      } else if (canRunCode) {
-        res = await api.runCode(sandbox.id, { language, code: trimmed });
-      } else {
-        throw new Error(
-          "Code execution API is not available for this sandbox.",
-        );
-      }
-
-      const parsed = normalizeCodeResponse(
-        res,
-        Math.round(performance.now() - started),
-      );
-
-      setCells((prev) => [
-        {
-          id: `cell_${Date.now().toString(36)}_${prev.length + 1}`,
-          language,
-          ...parsed,
-        },
-        ...prev,
-      ]);
-    } catch (err) {
-      if (isRouteRefusedByGateway(err)) {
-        setRouteRefused(true);
-        setRunError(gatewayRefusalCopy("Code runner"));
-      } else {
-        setRunError(
-          err?.message ||
-            "Could not execute code in this sandbox. Verify the sandbox is running.",
-        );
-      }
-    } finally {
-      setRunning(false);
-    }
+  const limits = useMemo(() => timeLimits(caps), [caps]);
+  const code = useCodeCells(sandbox, { limits });
+  // The field is drawn from here: the kept text follows a moment later, and a
+  // field that waits for its own text moves the cursor to the end.
+  const [text, setText] = useState(code.code);
+  const write = (next) => {
+    setText(next);
+    code.change({ code: next });
   };
+  const [restarting, setRestarting] = useState(false);
+  const refused = isRouteRefusedByGateway(code.problem?.error);
 
   if (sandbox?.state === "destroyed") return null;
 
-  if (!codeRunnerAllowed || routeRefused) {
+  if (!isSandboxRouteEnabled(caps, "codeRunner") || refused) {
     return (
       <Section
         title="Code runner"
-        caption="Run Python, JavaScript, or Bash directly inside this sandbox via the workspace code-interpreter and exec streams."
+        caption={CAPTION}
         testId="sandbox-code-interpreter"
       >
         <Alert severity="info" data-testid="code-interpreter-unavailable">
-          {runError || gatewayRefusalCopy("Code runner")}
+          {gatewayRefusalCopy("Code runner")}
         </Alert>
       </Section>
     );
   }
 
+  const asleep = sandbox.state === "hibernated";
+  const live = code.running !== null;
+  const canRun = !live && text.trim() !== "";
+  const run = () =>
+    canRun && code.run({ resume: asleep && code.language === "python" });
+
   return (
     <Section
       title="Code runner"
-      caption="Run Python, JavaScript, or Bash directly inside this sandbox via the workspace code-interpreter and exec streams."
+      caption={CAPTION}
       testId="sandbox-code-interpreter"
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -319,8 +128,8 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
             select
             size="small"
             label="Runtime"
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
+            value={code.language}
+            onChange={(event) => code.change({ language: event.target.value })}
             sx={{ minWidth: 140 }}
             inputProps={{ "data-testid": "code-interpreter-language" }}
           >
@@ -328,175 +137,147 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
             <MenuItem value="javascript">Node.js</MenuItem>
             <MenuItem value="bash">Bash</MenuItem>
           </TextField>
+          {limits && (
+            <TextField
+              select
+              size="small"
+              label="Stop after"
+              value={code.limit ?? limits.default}
+              onChange={(event) =>
+                code.change({ limit: Number(event.target.value) })
+              }
+              sx={{ minWidth: 120 }}
+              inputProps={{ "data-testid": "code-interpreter-limit" }}
+            >
+              {timeoutChoices(caps).map((seconds) => (
+                <MenuItem key={seconds} value={seconds}>
+                  {formatSeconds(seconds)}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
           <Button
             size="small"
             variant="contained"
             color="primary"
-            disabled={running || !snippet.trim()}
-            onClick={handleRunCell}
+            disabled={!canRun}
+            onClick={run}
+            startIcon={<SandboxIcon name="play" size={14} />}
             data-testid="code-interpreter-run"
           >
-            {running ? "Running..." : "Run cell"}
+            {live ? "Running..." : "Run cell"}
           </Button>
+          <Box sx={{ ml: "auto", display: "flex", gap: 1 }}>
+            {code.restart && code.cells.some((cell) => cell.kernel) && (
+              <LoadingButton
+                size="small"
+                color="inherit"
+                loading={code.restarting}
+                onClick={() => setRestarting(true)}
+                data-testid="code-interpreter-restart"
+              >
+                Restart Python
+              </LoadingButton>
+            )}
+            {code.cells.some((cell) => !isCellLive(cell)) && (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={code.clear}
+                data-testid="code-interpreter-clear"
+              >
+                Clear cells
+              </Button>
+            )}
+          </Box>
         </Box>
 
         <TextField
           size="small"
           multiline
           minRows={3}
-          value={snippet}
-          onChange={(e) => setSnippet(e.target.value)}
-          InputProps={{
-            sx: { fontFamily: "monospace", fontSize: 11 },
+          maxRows={20}
+          value={text}
+          onChange={(event) => write(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              (event.shiftKey || event.ctrlKey || event.metaKey)
+            ) {
+              event.preventDefault();
+              run();
+            }
           }}
+          helperText="Shift+Enter runs the cell. It goes on while you use other tabs; closing this window stops it."
+          InputProps={{ sx: CODE_FONT }}
           sx={{ "& .MuiInputBase-input": { px: 1.5, py: 1 } }}
           inputProps={{ "aria-label": "Code interpreter cell" }}
         />
 
-        {runError && (
-          <Alert severity="error" data-testid="code-interpreter-error">
-            {runError}
+        {asleep && code.language === "python" && !code.problem && !live && (
+          <Typography typography="s2" color="text.secondary">
+            This sandbox is hibernated. Running a cell resumes it first; its
+            files are kept, variables from earlier cells are gone.
+          </Typography>
+        )}
+        {code.fresh && code.language === "python" && (
+          <Alert severity="info" data-testid="code-interpreter-fresh">
+            {code.fresh}
+          </Alert>
+        )}
+        {code.problem && (
+          <RunProblem
+            problem={code.problem}
+            code={code}
+            onRestart={code.restart ? () => setRestarting(true) : null}
+          />
+        )}
+        {code.restarted && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="code-interpreter-restarted"
+          >
+            Python was started again. Its variables are cleared; files are kept.
+          </Typography>
+        )}
+        {code.stopError && (
+          <Alert severity="error">
+            The cell could not be stopped. {code.stopError}
           </Alert>
         )}
 
-        {cells.length === 0 && !runError && (
+        {code.cells.length === 0 && !code.problem && (
           <Typography typography="s3" color="text.secondary">
-            Run a cell to execute code inside this sandbox and view stdout,
-            stderr, results, and exit status.
+            Output, results and errors of each cell show here as they come.
           </Typography>
         )}
 
-        {cells.map((cell) => {
-          const hasBody = Boolean(
-            cell.stdout ||
-              cell.stderr ||
-              cell.results.length > 0 ||
-              cell.errorText ||
-              cell.failure,
-          );
-          const statusLabel = cell.incomplete
-            ? "no exit status"
-            : cell.timedOut
-              ? "timed out"
-              : cell.cancelled
-                ? "cancelled"
-                : cell.failure
-                  ? "kernel stopped"
-                  : `exit ${cell.exitCode}`;
-          const succeeded =
-            !cell.incomplete &&
-            !cell.timedOut &&
-            !cell.cancelled &&
-            !cell.failure &&
-            !cell.errorText &&
-            cell.exitCode === 0;
-          return (
-            <Box
-              key={cell.id}
-              data-testid="code-interpreter-cell"
-              sx={{
-                p: 1.25,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-                bgcolor: "background.default",
-                display: "flex",
-                flexDirection: "column",
-                gap: 0.5,
-              }}
-            >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <Typography typography="s3" color="text.secondary">
-                  {cell.language}
-                  {cell.executionCount !== null
-                    ? ` · In [${cell.executionCount}]`
-                    : ""}{" "}
-                  · {cell.durationMs} ms
-                </Typography>
-                <Typography
-                  typography="s3"
-                  color={succeeded ? "success.main" : "error.main"}
-                  data-testid="code-cell-status"
-                >
-                  {statusLabel}
-                </Typography>
-              </Box>
-              {cell.stdout && (
-                <Box
-                  component="pre"
-                  data-testid="code-cell-stdout"
-                  sx={{
-                    m: 0,
-                    fontFamily: "monospace",
-                    fontSize: 11,
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {cell.stdout}
-                </Box>
-              )}
-              {cell.results.map((result, idx) => (
-                <CodeResult
-                  key={idx}
-                  result={result}
-                  name={`chart-${cell.executionCount ?? "new"}-${idx + 1}`}
-                />
-              ))}
-              {cell.stderr && (
-                <Box
-                  component="pre"
-                  data-testid="code-cell-stderr"
-                  sx={{
-                    m: 0,
-                    fontFamily: "monospace",
-                    fontSize: 11,
-                    whiteSpace: "pre-wrap",
-                    color: "error.main",
-                  }}
-                >
-                  {cell.stderr}
-                </Box>
-              )}
-              {cell.errorText && (
-                <Box
-                  component="pre"
-                  data-testid="code-cell-error"
-                  sx={{
-                    m: 0,
-                    fontFamily: "monospace",
-                    fontSize: 11,
-                    whiteSpace: "pre-wrap",
-                    color: "error.main",
-                  }}
-                >
-                  {cell.errorText}
-                </Box>
-              )}
-              {cell.failure && (
-                <Typography typography="s3" color="error.main">
-                  {cell.failure}
-                </Typography>
-              )}
-              {!hasBody && succeeded && (
-                <Typography typography="s3" color="text.secondary">
-                  (no output)
-                </Typography>
-              )}
-              {cell.truncated && (
-                <Typography typography="s3" color="text.secondary">
-                  Output was truncated at the sandbox output limit.
-                </Typography>
-              )}
-            </Box>
-          );
-        })}
+        {code.cells.map((cell) => (
+          <CodeCell
+            key={cell.id}
+            cell={cell}
+            stopping={code.stopping}
+            onStop={code.stop}
+            onEdit={() => {
+              code.change({ language: cell.language });
+              write(cell.code);
+            }}
+          />
+        ))}
       </Box>
+      <ConfirmDialog
+        open={restarting}
+        title="Restart Python in this sandbox?"
+        body="The cell that is still running stops and all variables are cleared, for everyone who uses this sandbox. Files are kept."
+        cancelLabel="Keep it running"
+        confirmLabel="Restart Python"
+        onClose={() => setRestarting(false)}
+        onConfirm={() => {
+          setRestarting(false);
+          code.restart();
+        }}
+      />
     </Section>
   );
 }

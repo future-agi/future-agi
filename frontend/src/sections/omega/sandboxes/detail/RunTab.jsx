@@ -11,6 +11,7 @@ import { useSandboxList } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import SandboxIcon from "../components/SandboxIcon";
 import StatePanel from "../components/StatePanel";
+import { PYTHON_TEMPLATE } from "../lib/codeCells";
 import { isExecLive } from "../lib/execOutput";
 import {
   hasCustomOptions,
@@ -149,6 +150,8 @@ export default function RunTab({ sandbox }) {
     );
   }
 
+  // Data work happens in cells, so they come first where they keep variables.
+  const cellsFirst = sandbox.template === PYTHON_TEMPLATE;
   const change = (patch) => setChanged((before) => ({ ...before, ...patch }));
   const submit = async (event) => {
     event?.preventDefault();
@@ -200,6 +203,7 @@ export default function RunTab({ sandbox }) {
           files are kept.
         </Typography>
       )}
+      {cellsFirst && <CodeInterpreterPanel sandbox={sandbox} caps={caps} />}
       <InteractiveTerminal sandbox={sandbox} caps={caps} />
       <Box
         sx={{
@@ -312,7 +316,7 @@ export default function RunTab({ sandbox }) {
       ) : (
         <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
       )}
-      <CodeInterpreterPanel sandbox={sandbox} caps={caps} />
+      {!cellsFirst && <CodeInterpreterPanel sandbox={sandbox} caps={caps} />}
       </Box>
     </Box>
   );
