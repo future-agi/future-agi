@@ -100,7 +100,7 @@ from agentcc.services.settings_errors import (
     failure_response,
     log_failure,
 )
-from tfc.ee_gating import FeatureUnavailable
+from tfc.ee_gating import EEFeature, FeatureUnavailable
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -112,6 +112,41 @@ _SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retr
 # A save's refusals that name fields and never a stored value: those every
 # settings save words, and the guardrail policy's validation errors.
 _SAVE_WORDED_ERRORS = (*WORDED_ERRORS, DRFValidationError)
+
+
+def _has_active_data_masking(privacy: object) -> bool:
+    """True when the privacy payload enables data masking / PII redaction.
+
+    Empty or explicitly disabled privacy payloads (``{}`` or ``{"enabled": False}``
+    with no masking/patterns) do not trigger the Enterprise Data Masking gate so
+    basic Community OSS gateway config saves continue working smoothly.
+    """
+    if not isinstance(privacy, dict) or not privacy:
+        return False
+    if privacy.get("enabled") is True:
+        return True
+    masking = privacy.get("masking")
+    if isinstance(masking, dict) and masking.get("enabled") is True:
+        return True
+    patterns = privacy.get("redact_patterns") or privacy.get("redactPatterns")
+    if isinstance(patterns, list) and len(patterns) > 0:
+        return True
+    mode = privacy.get("mode")
+    if isinstance(mode, str) and mode.lower() not in ("", "none"):
+        return True
+    return False
+
+
+def _has_active_audit_export(audit: object) -> bool:
+    """True when the audit payload enables audit logging or configures export sinks."""
+    if not isinstance(audit, dict) or not audit:
+        return False
+    if audit.get("enabled") is True:
+        return True
+    sinks = audit.get("sinks")
+    if isinstance(sinks, list) and len(sinks) > 0:
+        return True
+    return False
 
 
 def _has_enabled_protect_guardrail(guardrails: object) -> bool:
@@ -231,6 +266,15 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
+
+            # All that a self-hosted install without a licence is refused.
+            sent_on = {
+                EEFeature.DATA_MASKING: _has_active_data_masking(data.get("privacy")),
+                EEFeature.PROTECT: _has_enabled_protect_guardrail(
+                    data.get("guardrails")
+                ),
+                EEFeature.AUDIT_LOGS: _has_active_audit_export(data.get("audit")),
+            }
 
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:
@@ -537,7 +581,11 @@ class AgentccOrgConfigViewSet(
                 # Fail closed: a version the gateway contract rejects must not
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
-                require_licence_to_turn_on(active, config)
+                require_licence_to_turn_on(
+                    active,
+                    config,
+                    self_hosted=[feature for feature, on in sent_on.items() if on],
+                )
 
             try:
                 synced, pushed = push_active_org_config(

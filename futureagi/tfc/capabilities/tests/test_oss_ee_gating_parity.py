@@ -415,10 +415,17 @@ class TestBackendViewAndMiddlewareEnforcement:
         _configure_cloud()
         assert _saml_sso_entitled() is True
 
-    def test_gateway_protect_helper_distinguishes_oss_vs_ee(self):
-        from agentcc.views.org_config import _has_enabled_protect_guardrail
+    def test_gateway_data_masking_and_protect_helpers_distinguish_oss_vs_ee(self):
+        from agentcc.views.org_config import (
+            _has_active_data_masking,
+            _has_enabled_protect_guardrail,
+        )
 
-        # Basic OSS gateway saves (BYOK or disabled guardrails)
+        # Basic OSS gateway saves (empty/disabled privacy & BYOK guardrails)
+        assert _has_active_data_masking(None) is False
+        assert _has_active_data_masking({}) is False
+        assert _has_active_data_masking({"enabled": False}) is False
+        assert _has_active_data_masking({"enabled": False, "mode": "none"}) is False
         assert (
             _has_enabled_protect_guardrail(
                 {
@@ -440,7 +447,15 @@ class TestBackendViewAndMiddlewareEnforcement:
             is False
         )
 
-        # Enterprise Protect guardrails
+        # Enterprise Data Masking & Protect guardrails
+        assert _has_active_data_masking({"enabled": True}) is True
+        assert _has_active_data_masking({"masking": {"enabled": True}}) is True
+        assert (
+            _has_active_data_masking(
+                {"redact_patterns": [{"name": "ssn", "pattern": r"\d{3}-\d{2}-\d{4}"}]}
+            )
+            is True
+        )
         assert (
             _has_enabled_protect_guardrail(
                 {
@@ -454,6 +469,20 @@ class TestBackendViewAndMiddlewareEnforcement:
         assert (
             _has_enabled_protect_guardrail(
                 {"rules": [{"name": "futureagi-eval", "enabled": True}]}
+            )
+            is True
+        )
+
+    def test_gateway_audit_export_helper_distinguishes_oss_vs_ee(self):
+        from agentcc.views.org_config import _has_active_audit_export
+
+        assert _has_active_audit_export(None) is False
+        assert _has_active_audit_export({}) is False
+        assert _has_active_audit_export({"enabled": False, "sinks": []}) is False
+        assert _has_active_audit_export({"enabled": True}) is True
+        assert (
+            _has_active_audit_export(
+                {"sinks": [{"type": "webhook", "url": "https://siem.example.test"}]}
             )
             is True
         )
@@ -491,15 +520,16 @@ class TestBackendViewAndMiddlewareEnforcement:
 
         _configure_oss_image()
         with pytest.raises(FeatureUnavailable) as exc_info:
-            require_licence_to_turn_on(None, config)
+            require_licence_to_turn_on(None, config, self_hosted=[feature])
         response = custom_exception_handler(exc_info.value, context={})
         assert response.status_code == 402
         assert response.data["error"]["detail"]["feature"] == feature.value
-        # A version that already runs it is kept.
-        require_licence_to_turn_on(config, config)
-        require_licence_to_turn_on(None, AgentccOrgConfig(organization_id=uuid4()))
+        # A version that already runs it is kept, and so is what other routes
+        # of a self-hosted install turn on.
+        require_licence_to_turn_on(config, config, self_hosted=[feature])
+        require_licence_to_turn_on(None, config)
 
         _configure_self_hosted_ee(
             _snapshot(state=LicenseState.ACTIVE, features=frozenset({feature.value}))
         )
-        require_licence_to_turn_on(None, config)  # must not raise
+        require_licence_to_turn_on(None, config, self_hosted=[feature])

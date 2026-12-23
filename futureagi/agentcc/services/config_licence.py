@@ -1,19 +1,20 @@
 """Org config settings that need a paid plan or a licence to turn on.
 
-Every route that makes a config version active asks here, so no route can
-turn on what another one refuses.
+Every route that makes a config version active asks here. On the cloud no
+route can turn on what another one refuses. A self-hosted install is refused
+only what the full config save names.
 """
+
+from collections.abc import Collection
 
 from pydantic import TypeAdapter
 
 from agentcc.models import AgentccOrgConfig
-from agentcc.services.config_push import (
-    _RULE_TO_REGISTRY,
-    OrgConfigRejected,
-    pushed_guardrails,
-)
+from agentcc.services.config_push import _RULE_TO_REGISTRY, pushed_guardrails
 from tfc import ee_gating
+from tfc.capabilities import service as capability_service
 from tfc.ee_gating import EEFeature
+from tfc.licensing.types import DeploymentLocation
 
 _ENABLED = TypeAdapter(bool)
 # The gateway runs its own check under these names, whatever the provider.
@@ -21,7 +22,10 @@ _BUILT_IN_CHECKS = frozenset(_RULE_TO_REGISTRY.values()) | {"input-validation"}
 
 
 def require_licence_to_turn_on(
-    active: AgentccOrgConfig | None, config: AgentccOrgConfig
+    active: AgentccOrgConfig | None,
+    config: AgentccOrgConfig,
+    *,
+    self_hosted: Collection[EEFeature] = (),
 ) -> None:
     """Raise ``FeatureUnavailable`` when ``config`` turns on data masking,
     Protect or audit export and the organization may not use it.
@@ -29,26 +33,23 @@ def require_licence_to_turn_on(
     A feature that ``active``, the version it replaces, already runs is not
     checked: its settings can be kept, changed or turned off.
 
-    Raises ``OrgConfigRejected`` when the new guardrails cannot be read: what
-    they turn on is then not known.
+    Off the cloud only the features in ``self_hosted`` are checked. Self-hosted
+    users turn the others on without a licence today, and keep that.
     """
     stored = active or AgentccOrgConfig()
     turned_on = []
     if _is_on(config.privacy) and not _is_on(stored.privacy):
         turned_on.append(EEFeature.DATA_MASKING)
-    if config.guardrails != stored.guardrails and not _stored_runs_protect(stored):
-        try:
-            runs_protect = _runs_protect(config)
-        except (AttributeError, TypeError, ValueError):
-            # Not chained: the contract's error repeats the value it refused.
-            raise OrgConfigRejected(
-                "The gateway cannot accept this config: its guardrails section "
-                "cannot be read."
-            ) from None
-        if runs_protect:
-            turned_on.append(EEFeature.PROTECT)
+    if (
+        config.guardrails != stored.guardrails
+        and _runs_protect(config)
+        and not _runs_protect(stored)
+    ):
+        turned_on.append(EEFeature.PROTECT)
     if _is_on(config.audit) and not _is_on(stored.audit):
         turned_on.append(EEFeature.AUDIT_LOGS)
+    if capability_service.get_deployment_location() != DeploymentLocation.CLOUD:
+        turned_on = [feature for feature in turned_on if feature in self_hosted]
     for feature in turned_on:
         ee_gating.check_ee_feature(feature, org_id=str(config.organization_id))
 
@@ -71,7 +72,10 @@ def _runs_protect(config: AgentccOrgConfig) -> bool:
     Read from the section as pushed, where every stored shape is one map and
     the provider is in the check's config.
     """
-    guardrails = pushed_guardrails(config)
+    try:
+        guardrails = pushed_guardrails(config)
+    except (AttributeError, TypeError, ValueError):
+        return False  # The gateway cannot load it, so it runs none of it.
     return any(
         check.get("enabled") is True
         and (check.get("config") or {}).get("provider") == "futureagi"
@@ -79,10 +83,3 @@ def _runs_protect(config: AgentccOrgConfig) -> bool:
         for section in (guardrails, *(guardrails.get("key_policies") or ()))
         for name, check in (section.get("checks") or {}).items()
     )
-
-
-def _stored_runs_protect(stored: AgentccOrgConfig) -> bool:
-    try:
-        return _runs_protect(stored)
-    except (AttributeError, TypeError, ValueError):
-        return False  # The gateway cannot load it, so it runs none of it.

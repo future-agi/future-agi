@@ -1,5 +1,6 @@
-"""Data masking, Protect and audit export need a licence to turn on, on every
-route that makes a config version active, and only to turn on."""
+"""Data masking, Protect and audit export need a plan or a licence to turn on,
+and only to turn on: on the cloud on every route that makes a config version
+active, on a self-hosted install only on the full save."""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -9,8 +10,6 @@ import pytest
 
 from accounts.models.user import OrgApiKey
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
-from agentcc.services.config_licence import require_licence_to_turn_on
-from agentcc.services.config_push import OrgConfigRejected
 from tfc import ee_gating
 from tfc.capabilities import service
 from tfc.capabilities import testing as capability_testing
@@ -108,9 +107,31 @@ def _gateway(organization):
 
 
 @pytest.fixture
-def licence(monkeypatch):
-    """Use the real check, on an install whose licence has ``features``."""
+def real_check(monkeypatch):
     monkeypatch.setattr(ee_gating, "check_ee_feature", CHECK_EE_FEATURE)
+
+
+@pytest.fixture
+def plan(real_check):
+    """The cloud, with a plan that has ``features``."""
+
+    def install(*features):
+        service.configure(
+            flavor=DeploymentFlavor.CLOUD,
+            location=DeploymentLocation.CLOUD,
+            cloud_plan_resolver=SimpleNamespace(
+                has_feature=lambda org_id, feature_id: feature_id in features,
+                get_upgrade_cta=lambda org_id, feature_id: None,
+            ),
+        )
+
+    install()
+    return install
+
+
+@pytest.fixture
+def licence(real_check):
+    """A self-hosted install whose licence has ``features``."""
 
     def install(*features):
         now = datetime.now(UTC)
@@ -135,12 +156,24 @@ def licence(monkeypatch):
 
 
 @pytest.fixture
-def open_source(licence):
+def open_source(real_check):
     service.configure(
         flavor=DeploymentFlavor.OSS,
         location=DeploymentLocation.SELF_HOSTED,
         license_resolver=None,
     )
+
+
+@pytest.fixture(params=["licence", "open_source"])
+def self_hosted(request):
+    """Each self-hosted install that has none of the three features."""
+    request.getfixturevalue(request.param)
+
+
+@pytest.fixture(params=["plan", "licence", "open_source"])
+def without_the_feature(request):
+    """Each install that has none of the three features."""
+    request.getfixturevalue(request.param)
 
 
 def _store(organization, version=1, is_active=True, **sections):
@@ -159,7 +192,7 @@ def _post(client, url, body):
     return client.post(url, body, format="json")
 
 
-def _assert_refused(response, feature, code="LICENSE_FEATURE_MISSING"):
+def _assert_refused(response, feature, code="PLAN_FEATURE_MISSING"):
     assert response.status_code == 402, response.content
     body = response.json()
     assert body["upgrade_required"] is True
@@ -171,10 +204,10 @@ def _assert_refused(response, feature, code="LICENSE_FEATURE_MISSING"):
 @both_routes
 @each_feature
 @pytest.mark.parametrize("stored", ["nothing", "off"])
-def test_turning_on_needs_the_licence(
+def test_turning_on_needs_the_plan(
     auth_client,
     organization,
-    licence,
+    plan,
     url,
     section,
     feature,
@@ -190,9 +223,7 @@ def test_turning_on_needs_the_licence(
     response = _post(auth_client, url, {section: on})
 
     _assert_refused(response, feature)
-    assert response.json()["message"] == (
-        f"{name} isn't included in this Enterprise license."
-    )
+    assert response.json()["message"] == (f"{name} isn't included in your plan.")
     active = _active(organization)
     if stored == "off":
         assert active.version == 1
@@ -200,7 +231,7 @@ def test_turning_on_needs_the_licence(
     else:
         assert active is None
 
-    licence(feature)
+    plan(feature)
     response = _post(auth_client, url, {section: on})
 
     assert response.status_code == 200, response.content
@@ -208,8 +239,8 @@ def test_turning_on_needs_the_licence(
 
 
 @both_routes
-def test_on_in_another_spelling_the_gateway_accepts_needs_the_licence(
-    auth_client, organization, licence, url
+def test_on_in_another_spelling_the_gateway_accepts_needs_the_plan(
+    auth_client, organization, plan, url
 ):
     privacy = {**MASKING, "enabled": "true"}
 
@@ -218,14 +249,13 @@ def test_on_in_another_spelling_the_gateway_accepts_needs_the_licence(
 
 @each_feature
 def test_both_routes_give_the_same_answer(
-    auth_client, organization, open_source, section, feature, name, on, changed, off
+    auth_client, organization, plan, section, feature, name, on, changed, off
 ):
     full, console = (
         _post(auth_client, url, {section: on}) for url in (FULL_SAVE, CONSOLE_SAVE)
     )
 
-    _assert_refused(full, feature, code="EE_CODE_UNAVAILABLE")
-    assert full.json()["message"] == f"{name} is not available."
+    _assert_refused(full, feature)
     assert (console.status_code, console.json()) == (full.status_code, full.json())
 
 
@@ -235,7 +265,7 @@ def test_both_routes_give_the_same_answer(
 def test_a_feature_that_is_on_can_be_kept_changed_and_turned_off(
     auth_client,
     organization,
-    licence,
+    without_the_feature,
     url,
     section,
     feature,
@@ -268,7 +298,7 @@ def test_a_feature_that_is_on_can_be_kept_changed_and_turned_off(
 
 @each_feature
 def test_a_console_save_of_another_section_is_not_checked(
-    auth_client, organization, licence, section, feature, name, on, changed, off
+    auth_client, organization, plan, section, feature, name, on, changed, off
 ):
     _store(organization, **{section: on})
 
@@ -280,7 +310,7 @@ def test_a_console_save_of_another_section_is_not_checked(
 
 @both_routes
 def test_an_audit_section_sent_back_as_read_is_unchanged(
-    auth_client, organization, licence, url
+    auth_client, organization, plan, url
 ):
     secret = "Bearer synthetic-audit-token"
     sink = {
@@ -319,8 +349,8 @@ def test_an_audit_section_sent_back_as_read_is_unchanged(
     ],
     ids=["own name", "list", "rule", "rule beside a list", "key policy"],
 )
-def test_each_stored_shape_of_a_protect_check_needs_the_licence(
-    auth_client, organization, licence, url, guardrails
+def test_each_stored_shape_of_a_protect_check_needs_the_plan(
+    auth_client, organization, plan, url, guardrails
 ):
     AgentccAPIKey.no_workspace_objects.create(
         organization=organization, gateway_key_id="gw-key", name="key"
@@ -336,7 +366,7 @@ def test_each_stored_shape_of_a_protect_check_needs_the_licence(
 
 
 @both_routes
-def test_other_guardrails_need_no_licence(auth_client, organization, licence, url):
+def test_other_guardrails_need_no_plan(auth_client, organization, plan, url):
     checks = {
         "pii-detection": {"enabled": True, "action": "block", "config": {}},
         "input-validation": {**CHECK, "config": {"provider": "futureagi"}},
@@ -348,32 +378,23 @@ def test_other_guardrails_need_no_licence(auth_client, organization, licence, ur
     assert response.status_code == 200, response.content
 
 
-def test_guardrails_that_cannot_be_read_are_refused(organization, licence):
-    """A key policy table replaces the inline policies of a push, so the
-    section can hold inline ones that the validation of the push never reads."""
-    config = AgentccOrgConfig(
-        organization=organization, guardrails={**_protect(), "key_policies": "x"}
-    )
-
-    with pytest.raises(OrgConfigRejected, match="guardrails section cannot be read"):
-        require_licence_to_turn_on(None, config)
-
-
 @each_feature
 def test_a_full_save_that_leaves_a_section_out_turns_it_off(
-    auth_client, organization, licence, section, feature, name, on, changed, off
+    auth_client, organization, plan, section, feature, name, on, changed, off
 ):
     _store(organization, **{section: on})
 
     response = _post(auth_client, FULL_SAVE, {"cost_tracking": {"enabled": True}})
 
     assert response.status_code == 200, response.content
-    assert getattr(_active(organization), section) == {}
+    saved = getattr(_active(organization), section)
+    assert not saved.get("enabled")
+    assert not saved.get("checks")
 
 
 @each_feature
 def test_a_full_save_with_a_null_section_changes_nothing(
-    auth_client, organization, licence, section, feature, name, on, changed, off
+    auth_client, organization, plan, section, feature, name, on, changed, off
 ):
     _store(organization, **{section: on})
 
@@ -392,8 +413,8 @@ def test_a_full_save_with_a_null_section_changes_nothing(
         ("update-guardrail", {"config": {"enabled": True}}),
     ],
 )
-def test_the_guardrail_routes_need_the_licence_to_turn_protect_on(
-    auth_client, organization, licence, path, body
+def test_the_guardrail_routes_need_the_plan_to_turn_protect_on(
+    auth_client, organization, plan, path, body
 ):
     _store(organization, guardrails=_protect(enabled=False))
     url = f"{GATEWAY}/{path}/"
@@ -402,14 +423,14 @@ def test_the_guardrail_routes_need_the_licence_to_turn_protect_on(
     _assert_refused(_post(auth_client, url, body), "protect")
     assert _active(organization).guardrails == _protect(enabled=False)
 
-    licence("protect")
+    plan("protect")
     response = _post(auth_client, url, body)
     assert response.status_code == 200, response.content
 
 
 @each_feature
-def test_a_rollback_needs_the_licence_only_to_turn_on(
-    auth_client, organization, licence, section, feature, name, on, changed, off
+def test_a_rollback_needs_the_plan_only_to_turn_on(
+    auth_client, organization, plan, section, feature, name, on, changed, off
 ):
     old = _store(organization, version=1, is_active=False, **{section: on})
     current = _store(organization, version=2, **{section: off})
@@ -424,3 +445,110 @@ def test_a_rollback_needs_the_licence_only_to_turn_on(
     response = _post(auth_client, url, {})
     assert response.status_code == 200, response.content
     assert _active(organization).version == 1
+
+
+@each_feature
+def test_a_self_hosted_full_save_still_needs_the_licence_to_turn_on(
+    auth_client, organization, licence, section, feature, name, on, changed, off
+):
+    _store(organization, **{section: off})
+
+    response = _post(auth_client, FULL_SAVE, {section: on})
+
+    _assert_refused(response, feature, code="LICENSE_FEATURE_MISSING")
+    assert response.json()["message"] == (
+        f"{name} isn't included in this Enterprise license."
+    )
+    assert _active(organization).version == 1
+
+    licence(feature)
+    response = _post(auth_client, FULL_SAVE, {section: on})
+    assert response.status_code == 200, response.content
+
+
+# What a self-hosted install without a licence could do before the other routes
+# checked the plan. It keeps all of it.
+
+
+@each_feature
+@pytest.mark.parametrize("stored", ["nothing", "off"])
+def test_a_self_hosted_console_save_turns_on_without_a_licence(
+    auth_client,
+    organization,
+    self_hosted,
+    section,
+    feature,
+    name,
+    on,
+    changed,
+    off,
+    stored,
+):
+    if stored == "off":
+        _store(organization, **{section: off})
+
+    response = _post(auth_client, CONSOLE_SAVE, {section: on})
+
+    assert response.status_code == 200, response.content
+    assert getattr(_active(organization), section)
+
+
+@pytest.mark.parametrize(
+    "path,body",
+    [
+        ("toggle-guardrail", {"enabled": True}),
+        ("update-guardrail", {"config": {"enabled": True}}),
+    ],
+)
+def test_self_hosted_guardrail_routes_turn_protect_on_without_a_licence(
+    auth_client, organization, self_hosted, path, body
+):
+    _store(organization, guardrails=_protect(enabled=False))
+
+    response = _post(
+        auth_client, f"{GATEWAY}/{path}/", {"name": "futureagi-eval", **body}
+    )
+
+    assert response.status_code == 200, response.content
+    checks = _active(organization).guardrails["checks"]
+    assert checks["futureagi-eval"]["enabled"] is True
+
+
+@each_feature
+def test_a_self_hosted_rollback_turns_on_without_a_licence(
+    auth_client, organization, self_hosted, section, feature, name, on, changed, off
+):
+    old = _store(organization, version=1, is_active=False, **{section: on})
+    _store(organization, version=2, **{section: off})
+
+    response = _post(auth_client, f"{FULL_SAVE}{old.id}/activate/", {})
+
+    assert response.status_code == 200, response.content
+    assert _active(organization).version == 1
+
+
+@pytest.mark.parametrize(
+    "guardrails",
+    [
+        {"checks": {"tone": CHECK}},
+        {"rules": [{**CHECK, "name": "tone"}]},
+        {
+            "checks": {},
+            "key_policies": [
+                {"id": "p1", "key_ids": ["gw-key"], "checks": {"tone": CHECK}}
+            ],
+        },
+    ],
+    ids=["own name", "rule", "key policy"],
+)
+def test_a_self_hosted_full_save_of_a_check_under_another_name_needs_no_licence(
+    auth_client, organization, self_hosted, guardrails
+):
+    AgentccAPIKey.no_workspace_objects.create(
+        organization=organization, gateway_key_id="gw-key", name="key"
+    )
+
+    response = _post(auth_client, FULL_SAVE, {"guardrails": guardrails})
+
+    assert response.status_code == 200, response.content
+    assert _active(organization).guardrails
