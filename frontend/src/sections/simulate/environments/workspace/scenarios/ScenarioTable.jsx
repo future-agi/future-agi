@@ -23,6 +23,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge/StatusBadge";
 import DraggableColResizer from "src/components/draggable-col-resizer";
 import { TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import {
@@ -46,6 +47,11 @@ import { FIXED_WIDTHS, useScenarioColumnWidths } from "./scenarioColumnWidths";
 import { personaSubline } from "./personaLabels";
 import { BATCH_SHAPE, GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
 import SurfaceTaskChips from "./SurfaceTaskChips";
+import {
+  HELD_OUT_SPLIT_NOTICE,
+  getScenarioMedia,
+  isHeldOutTestSplit,
+} from "./scenarioMaterialization";
 
 const LOCK_TOOLTIP = "Fork this environment to edit.";
 
@@ -468,6 +474,112 @@ export default function ScenarioTable({
                   const namedSuites = row.namedSuites || [];
                   const hasTags =
                     Array.isArray(row.tags) && row.tags.length > 0;
+                  const media = getScenarioMedia(row);
+                  const hasMediaPreview = Boolean(
+                    media.url &&
+                      (media.kind === "image" || media.kind === "audio"),
+                  );
+                  const isTestSplit = isHeldOutTestSplit(row);
+
+                  const scenarioCellContent = (
+                    <>
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        flexWrap="wrap"
+                        columnGap={0.75}
+                        rowGap={0.25}
+                        sx={{
+                          minWidth: 0,
+                          "& > :first-of-type": { maxWidth: "100%" },
+                        }}
+                      >
+                        <TruncTooltip title={row.name || row.title}>
+                          <Typography
+                            noWrap
+                            sx={{
+                              typography: "s1",
+                              fontWeight: "fontWeightRegular",
+                              color: "text.primary",
+                            }}
+                          >
+                            {row.name || row.title}
+                          </Typography>
+                        </TruncTooltip>
+                        {isTestSplit && (
+                          <Tooltip arrow title={HELD_OUT_SPLIT_NOTICE}>
+                            <Box
+                              component="span"
+                              data-testid="scenario-heldout-chip"
+                              sx={{ display: "inline-flex", flexShrink: 0 }}
+                            >
+                              <StatusBadge
+                                status="held_out"
+                                role="warning"
+                                label="Held out"
+                                size="sm"
+                                dot={false}
+                              />
+                            </Box>
+                          </Tooltip>
+                        )}
+                        <SourceChip
+                          label={rowSourceLabel(row, batch)}
+                          evidence={Boolean(row?.evidenceOrigin)}
+                          href={evidenceOriginHref(
+                            row?.evidenceOrigin,
+                            envId,
+                          )}
+                        />
+                        <UnsavedMark row={row} />
+                        {!isBenchmark && (
+                          <LifecycleMark
+                            lifecycle={row.lifecycle}
+                            validating={Boolean(isValidating?.(row))}
+                          />
+                        )}
+                      </Stack>
+                      {hasTags && (
+                        <Stack
+                          direction="row"
+                          flexWrap="wrap"
+                          gap={0.5}
+                          sx={{ mt: 0.5 }}
+                        >
+                          {row.tags.map((tag) => (
+                            <TagChip key={tag} tag={tag} />
+                          ))}
+                        </Stack>
+                      )}
+                      {!isShort && (row.summary || row.title) && (
+                        <TruncTooltip title={row.summary || row.title}>
+                          <Typography
+                            noWrap
+                            sx={{ typography: "s3", color: "text.subtitle" }}
+                          >
+                            {row.summary || row.title}
+                          </Typography>
+                        </TruncTooltip>
+                      )}
+                      {row.callActors?.length > 0 && (
+                        <TruncTooltip title={callActorLine}>
+                          <Typography
+                            noWrap
+                            sx={{ typography: "s3", color: "text.secondary" }}
+                          >
+                            {callActorLine}
+                          </Typography>
+                        </TruncTooltip>
+                      )}
+                      {(row.surfaceTask || worldSurface) && (
+                        <SurfaceTaskChips
+                          surfaceTask={row.surfaceTask}
+                          worldSurface={worldSurface}
+                          compact
+                        />
+                      )}
+                    </>
+                  );
 
                   return (
                     <TableRow
@@ -553,83 +665,62 @@ export default function ScenarioTable({
                           verticalAlign: cellVerticalAlign,
                         }}
                       >
-                        <Stack
-                          direction="row"
-                          alignItems="center"
-                          flexWrap="wrap"
-                          columnGap={0.75}
-                          rowGap={0.25}
-                          sx={{
-                            minWidth: 0,
-                            "& > :first-of-type": { maxWidth: "100%" },
-                          }}
-                        >
-                          <TruncTooltip title={row.name || row.title}>
-                            <Typography
-                              noWrap
-                              sx={{
-                                typography: "s1",
-                                fontWeight: "fontWeightRegular",
-                                color: "text.primary",
-                              }}
-                            >
-                              {row.name || row.title}
-                            </Typography>
-                          </TruncTooltip>
-                          <SourceChip
-                            label={rowSourceLabel(row, batch)}
-                            evidence={Boolean(row?.evidenceOrigin)}
-                            href={evidenceOriginHref(
-                              row?.evidenceOrigin,
-                              envId,
-                            )}
-                          />
-                          <UnsavedMark row={row} />
-                          {!isBenchmark && (
-                            <LifecycleMark
-                              lifecycle={row.lifecycle}
-                              validating={Boolean(isValidating?.(row))}
-                            />
-                          )}
-                        </Stack>
-                        {hasTags && (
+                        {hasMediaPreview ? (
                           <Stack
                             direction="row"
-                            flexWrap="wrap"
-                            gap={0.5}
-                            sx={{ mt: 0.5 }}
+                            spacing={1}
+                            alignItems="center"
+                            sx={{ minWidth: 0 }}
                           >
-                            {row.tags.map((tag) => (
-                              <TagChip key={tag} tag={tag} />
-                            ))}
+                            {media.kind === "image" ? (
+                              <Box
+                                component="img"
+                                src={media.url}
+                                alt=""
+                                data-testid="scenario-media-thumbnail"
+                                sx={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: "6px",
+                                  objectFit: "cover",
+                                  border: "1px solid",
+                                  borderColor: "divider",
+                                  bgcolor: "background.neutral",
+                                  flexShrink: 0,
+                                }}
+                              />
+                            ) : (
+                              <Tooltip arrow title="Audio scenario">
+                                <Box
+                                  data-testid="scenario-media-audio-pill"
+                                  aria-label="Audio scenario"
+                                  sx={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    width: 32,
+                                    height: 24,
+                                    borderRadius: "12px",
+                                    border: "1px solid",
+                                    borderColor: "divider",
+                                    bgcolor: "action.hover",
+                                    color: "text.secondary",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  <Iconify
+                                    icon="solar:volume-loud-linear"
+                                    width={15}
+                                  />
+                                </Box>
+                              </Tooltip>
+                            )}
+                            <Box sx={{ minWidth: 0, flex: 1 }}>
+                              {scenarioCellContent}
+                            </Box>
                           </Stack>
-                        )}
-                        {!isShort && (row.summary || row.title) && (
-                          <TruncTooltip title={row.summary || row.title}>
-                            <Typography
-                              noWrap
-                              sx={{ typography: "s3", color: "text.subtitle" }}
-                            >
-                              {row.summary || row.title}
-                            </Typography>
-                          </TruncTooltip>
-                        )}
-                        {row.callActors?.length > 0 && (
-                          <TruncTooltip title={callActorLine}>
-                            <Typography
-                              noWrap
-                              sx={{ typography: "s3", color: "text.secondary" }}
-                            >
-                              {callActorLine}
-                            </Typography>
-                          </TruncTooltip>
-                        )}
-                        {(row.surfaceTask || worldSurface) && (
-                          <SurfaceTaskChips
-                            surfaceTask={row.surfaceTask}
-                            worldSurface={worldSurface}
-                            compact
-                          />
+                        ) : (
+                          scenarioCellContent
                         )}
                       </TableCell>
 

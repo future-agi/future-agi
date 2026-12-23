@@ -323,4 +323,68 @@ describe("DesignForm", () => {
       "/dashboard/simulate/environments/resumed-job",
     );
   });
+
+  it("routes synthetic modalities through the unified scratch DesignForm with no SynthesisFields silo", async () => {
+    mocks.create.mockResolvedValue({ job: { job_id: "ocr-unified-job" } });
+    form(null, true);
+
+    const modalityInput = screen.getByTestId("scratch-modality-input");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Environment type" }));
+    fireEvent.click(screen.getByRole("option", { name: "OCR & Documents" }));
+    expect(modalityInput).toHaveValue("ocr_document");
+
+    // Silo SynthesisFields controls must not exist.
+    expect(screen.queryByTestId("synthesis-fields")).toBeNull();
+    expect(screen.queryByTestId("synthesis-count-input")).toBeNull();
+    expect(screen.queryByTestId("synthesis-tts-section")).toBeNull();
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: /describe the flow/i }),
+      {
+        target: {
+          value:
+            "Extract GSTIN and line items from scanned invoices with VOID stamps and torn corners.",
+        },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Build environment" }));
+
+    await waitFor(() =>
+      expect(mocks.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modality: "ocr_document",
+          requirements:
+            "Extract GSTIN and line items from scanned invoices with VOID stamps and torn corners.",
+          idempotency_key: expect.any(String),
+        }),
+      ),
+    );
+    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty("synthesis");
+  });
+
+  it("submits Speech & ASR through the standard DesignForm channel without synthesis payload", async () => {
+    mocks.create.mockResolvedValue({ job: { job_id: "asr-unified-job" } });
+    form();
+
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Clinic ASR" },
+    });
+    requirements();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Channel" }));
+    fireEvent.click(screen.getByRole("option", { name: "Speech & ASR" }));
+
+    expect(screen.queryByTestId("synthesis-fields")).toBeNull();
+    expect(screen.queryByTestId("synthesis-tts-section")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Design environment" }));
+    await waitFor(() =>
+      expect(mocks.create).toHaveBeenCalledWith({
+        name: "Clinic ASR",
+        requirements: "Check refund eligibility using the approved policy.",
+        modality: "speech_asr",
+        idempotency_key: expect.any(String),
+      }),
+    );
+    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty("synthesis");
+  });
 });

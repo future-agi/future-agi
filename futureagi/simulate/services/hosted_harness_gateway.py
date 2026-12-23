@@ -391,8 +391,6 @@ _SEED_LAST_RECEIPT = "seed_last_receipt"
 _COMPOSITION_PATH = "/work/authoring/composition.json"
 _WORLD_SAVED_PATH = "/work/authoring/manifest.json"
 _AUTHORING_CONTRACT_PATH = "/work/authoring/contract.json"
-_SYNTHESIS_SPEC_PATH = "/work/authoring/synthesis.json"
-_SYNTHESIS_SPEC_MAX_BYTES = 1 * 1024 * 1024
 # What the builder did with the handed reading: {"seed": <outcome>, "differs": [<names>]}.
 _SEED_RESULT_PATH = "/work/authoring/generic-harness/seed-result.json"
 _SEED_RESULT_MAX_BYTES = 4096
@@ -669,258 +667,6 @@ def _empty_workspace_archive() -> bytes:
 
 
 _AUTHORING_DURATION_EXPORT = "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"
-
-
-def maybe_dispatch_synthesis_from_authoring(
-    job: HostedHarnessJob,
-    *,
-    authoring_dir: Path | None = None,
-    raw_bytes: bytes | None = None,
-    sandbox: Any = None,
-    dispatch: bool = False,
-) -> dict[str, Any] | None:
-    """Detect ``/work/authoring/synthesis.json`` written by builder chat, validate its schema,
-    and build (or dispatch) a child synthetic design job spec.
-
-    Returns ``None`` when no synthesis spec file is present.
-    """
-    from simulate.serializers.harness_release import SynthesisConfigSerializer
-    from simulate.services.harness_designs import design_payload
-    from simulate.services.hosted_harness import create_hosted_job
-    from simulate.services.synthetic_corpora import (
-        SYNTHESIS_SPEC_SCHEMA,
-        build_synth_job_spec,
-        is_synthetic_modality,
-    )
-
-    payload_bytes: bytes | None = raw_bytes
-    if payload_bytes is None and authoring_dir is not None:
-        candidate = Path(authoring_dir) / Path(_SYNTHESIS_SPEC_PATH).name
-        if not candidate.is_file():
-            return None
-        payload_bytes = candidate.read_bytes()
-    elif payload_bytes is None and sandbox is not None:
-        try:
-            proc = getattr(sandbox, "process", None)
-            if proc is not None and hasattr(proc, "exec"):
-                payload_bytes = read_file_head(
-                    sandbox,
-                    _SYNTHESIS_SPEC_PATH,
-                    _SYNTHESIS_SPEC_MAX_BYTES,
-                    timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
-                )
-            else:
-                payload_bytes = read_archive_bytes(
-                    sandbox,
-                    _SYNTHESIS_SPEC_PATH,
-                    _SYNTHESIS_SPEC_MAX_BYTES,
-                    timeout=30,
-                )
-        except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
-            payload_bytes = None
-        except SandboxFileTooLargeError as exc:
-            raise HostedHarnessError(
-                "synthesis_spec_too_large",
-                f"{_SYNTHESIS_SPEC_PATH} exceeds {_SYNTHESIS_SPEC_MAX_BYTES} bytes.",
-                status_code=422,
-            ) from exc
-    if payload_bytes is None:
-        return None
-    if len(payload_bytes) > _SYNTHESIS_SPEC_MAX_BYTES:
-        raise HostedHarnessError(
-            "synthesis_spec_too_large",
-            f"{_SYNTHESIS_SPEC_PATH} exceeds {_SYNTHESIS_SPEC_MAX_BYTES} bytes.",
-            status_code=422,
-        )
-    try:
-        document = json.loads(payload_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise HostedHarnessError(
-            "synthesis_spec_invalid",
-            f"{_SYNTHESIS_SPEC_PATH} is not valid UTF-8 JSON: {exc}",
-            status_code=422,
-        ) from exc
-    if not isinstance(document, dict):
-        raise HostedHarnessError(
-            "synthesis_spec_invalid",
-            f"{_SYNTHESIS_SPEC_PATH} must decode to a JSON object.",
-            status_code=422,
-        )
-    schema_version = document.get("schema_version")
-    if schema_version != SYNTHESIS_SPEC_SCHEMA:
-        raise HostedHarnessError(
-            "synthesis_spec_invalid",
-            f"Unexpected synthesis.json schema_version {schema_version!r}; "
-            f"expected {SYNTHESIS_SPEC_SCHEMA!r}.",
-            status_code=422,
-        )
-    raw_spec = document.get("spec")
-    if not isinstance(raw_spec, dict):
-        raise HostedHarnessError(
-            "synthesis_spec_invalid",
-            "synthesis.json must contain a 'spec' object.",
-            status_code=422,
-        )
-    modality = str(raw_spec.get("modality") or "").strip()
-    if not is_synthetic_modality(modality):
-        raise HostedHarnessError(
-            "synthesis_spec_invalid",
-            f"Unsupported synthetic modality {raw_spec.get('modality')!r} in synthesis.json.",
-            status_code=422,
-        )
-
-    from simulate.constants.harness_environment import SYNTHETIC_MODALITY_SPEECH_ASR
-
-    synth_serializer = SynthesisConfigSerializer(
-        data={
-            k: v
-            for k, v in raw_spec.items()
-            if k
-            in {
-                "domain",
-                "count",
-                "seed",
-                "languages",
-                "difficulty",
-                "tts_backend",
-                "perturb_profile",
-                "field_schema",
-            }
-        }
-    )
-    if not synth_serializer.is_valid():
-        raise HostedHarnessError(
-            "synthesis_spec_invalid",
-            json.dumps(synth_serializer.errors, default=str),
-            status_code=422,
-        )
-    validated_synthesis = dict(synth_serializer.validated_data)
-    if (
-        modality != SYNTHETIC_MODALITY_SPEECH_ASR
-        and validated_synthesis.get("tts_backend", "auto") != "auto"
-    ):
-        raise HostedHarnessError(
-            "synthesis_spec_invalid",
-            "tts_backend may only be configured when modality is 'speech_asr'.",
-            status_code=422,
-        )
-    if isinstance(raw_spec.get("extra"), dict):
-        validated_synthesis["extra"] = dict(raw_spec["extra"])
-
-    parent_name = str(
-        ((job.payload or {}).get("metadata") or {}).get("name")
-        or f"synthetic-{modality}"
-    ).strip()
-    child_name = f"{parent_name} ({modality})"[:255]
-    child_payload = design_payload(
-        job.organization,
-        name=child_name,
-        requirements=f"Synthetic {modality} generation from builder authoring session.",
-        modality=modality,
-        synthesis=validated_synthesis,
-        workspace_id=job.workspace_id,
-    )
-    child_payload["metadata"]["parent_job_id"] = str(job.id)
-    child_payload["metadata"]["source_authoring_spec"] = _SYNTHESIS_SPEC_PATH
-    normalized_job_spec = build_synth_job_spec(child_payload["metadata"]["design"])
-
-    result: dict[str, Any] = {
-        "schema_version": SYNTHESIS_SPEC_SCHEMA,
-        "parent_job_id": str(job.id),
-        "modality": modality,
-        "spec": normalized_job_spec["spec"],
-        "job_spec": normalized_job_spec,
-        "design_payload": child_payload,
-    }
-    if dispatch:
-        from simulate.services.harness_usage import require_harness_authoring
-        from simulate.services.hosted_harness_ingress import _public_base_url
-        from simulate.temporal.client import start_hosted_harness_gateway_workflow
-
-        spec_hash = hashlib.sha256(
-            json.dumps(normalized_job_spec["spec"], sort_keys=True).encode("utf-8")
-        ).hexdigest()
-        idempotency_key = f"synth-authoring:{job.id}:{spec_hash[:16]}"
-        existing = HostedHarnessJob.no_workspace_objects.filter(
-            organization=job.organization,
-            idempotency_key=idempotency_key,
-        ).first()
-        if existing is not None:
-            result["child_job_id"] = str(existing.id)
-            result["created"] = False
-            result["workflow_started"] = False
-            return result
-
-        require_harness_authoring(str(job.organization_id))
-        child_job, created = create_hosted_job(
-            job.organization,
-            child_payload,
-            idempotency_key=idempotency_key,
-            workspace=job.workspace,
-        )
-        result["child_job_id"] = str(child_job.id)
-        result["created"] = created
-        workflow_started = False
-        if created:
-            base_url = _public_base_url(None)
-            retry_cfg = child_job.payload["retry"]
-            start_hosted_harness_gateway_workflow(
-                str(child_job.id),
-                base_url,
-                retry_cfg["max_infrastructure_attempts"],
-                retry_cfg["initial_backoff_seconds"],
-                retry_cfg["max_backoff_seconds"],
-            )
-            workflow_started = True
-        result["workflow_started"] = workflow_started
-    return result
-
-
-def _settle_authoring_synthesis(
-    job: HostedHarnessJob, sandbox: Any
-) -> dict[str, Any] | None:
-    """Best-effort handoff of ``/work/authoring/synthesis.json`` at authoring/chat settle."""
-    from simulate.services.synthetic_corpora import is_synthetic_modality
-
-    metadata = (job.payload or {}).get("metadata") or {}
-    design_meta = metadata.get("design") or {}
-    if isinstance(design_meta, Mapping) and is_synthetic_modality(
-        design_meta.get("modality")
-    ):
-        return None
-    # Skip non-authoring pure test-execution jobs to avoid extra sandbox reads.
-    if getattr(job, "test_execution_id", None) is not None and not design_meta:
-        return None
-    if sandbox is None:
-        return None
-    try:
-        dispatched = maybe_dispatch_synthesis_from_authoring(
-            job, sandbox=sandbox, dispatch=True
-        )
-    except HostedHarnessError as exc:
-        logger.warning(
-            "authoring synthesis handoff rejected job=%s code=%s message=%s",
-            job.id,
-            exc.code,
-            exc.message,
-        )
-        return None
-    except Exception:  # noqa: BLE001 - never block parent settle/cleanup on handoff errors
-        logger.warning(
-            "authoring synthesis handoff failed job=%s",
-            job.id,
-            exc_info=True,
-        )
-        return None
-    if dispatched is not None:
-        logger.info(
-            "authoring synthesis handoff dispatched parent_job=%s child_job=%s modality=%s created=%s",
-            job.id,
-            dispatched.get("child_job_id"),
-            dispatched.get("modality"),
-            dispatched.get("created"),
-        )
-    return dispatched
 
 
 def _authoring_duration_export() -> str:
@@ -8348,16 +8094,6 @@ class HostedHarnessGateway:
         release = release_launch_for(job)
         adaptation = adaptation_launch_for(job)
         design = design_launch_for(job)
-        if design is not None and design.execution_target == "platform_worker":
-            # Solver-backed procedural_sim runs locally in the Platform worker outside E2B
-            # (Founder Decision #2): release any acquired sandbox slot and settle immediately.
-            if slot_id:
-                release_slot(slot_id, reason="no_sandbox_needed")
-                slot_state["handled"] = True
-            return (
-                self._execute_design_on_platform_worker(job, endpoint_base_url),
-                True,
-            )
         # A copy of a ready environment receives the releases its builder starts from.
         customization = customization_launch_for(job)
         controller_design = design or customization
@@ -10479,71 +10215,6 @@ class HostedHarnessGateway:
         _release_remote_browser_semaphore_best_effort(attempt.job)
         return attempt
 
-    def _execute_design_on_platform_worker(
-        self, job: HostedHarnessJob, endpoint_base_url: str
-    ) -> HostedHarnessAttempt:
-        """Execute a ``platform_worker`` design job (e.g. solver-backed ``procedural_sim``)
-        locally outside E2B and settle its sealed releases immediately."""
-        from simulate.services.harness_designs import complete_design
-        from simulate.services.synthetic_corpora import run_procedural_synth_worker
-
-        try:
-            attempt = register_attempt(
-                job.id,
-                endpoint_base_url=endpoint_base_url,
-                snapshot_name="platform_worker",
-                snapshot_digest="platform_worker",
-                resume_launched=True,
-                expected_cycle=launch_cycle(job),
-            ).attempt
-        except NothingToLaunch as settled:
-            if settled.attempt is None:
-                raise
-            return settled.attempt
-
-        failure: dict[str, Any] | None = None
-        settled_job: HostedHarnessJob | None = None
-        try:
-            with tempfile.TemporaryDirectory(prefix="procedural-synth-out-") as scratch:
-                out_dir = run_procedural_synth_worker(
-                    attempt.job, out_dir=Path(scratch)
-                )
-                settled_job = complete_design(attempt, out_dir)
-        except HostedHarnessError as exc:
-            failure = {
-                "domain": "environment",
-                "stage": "designing",
-                "code": exc.code,
-                "message": exc.message[:1000],
-            }
-        except Exception as exc:  # noqa: BLE001 - recorded on attempt/job before cleanup
-            failure = {
-                "domain": "environment",
-                "stage": "designing",
-                "code": "procedural_synth_worker_failed",
-                "message": f"{type(exc).__name__}: {exc}"[:1000],
-            }
-
-        if settled_job is not None:
-            attempt.terminal_stage = (
-                "completed"
-                if settled_job.state == HostedHarnessJob.State.COMPLETED
-                else "failed"
-            )
-            attempt.terminal_failure = settled_job.failure
-        else:
-            attempt.terminal_stage = "failed"
-            attempt.terminal_failure = failure
-        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
-        attempt.job = record_cleanup(
-            attempt.id,
-            provider_ref="",
-            verified_absent=True,
-            details={"provider": "platform_worker", "sandbox_created": False},
-        )
-        _release_remote_browser_semaphore_best_effort(attempt.job)
-        return attempt
-
     def _start_chat_in_sandbox(
         self,
         *,
@@ -11259,13 +10930,6 @@ class HostedHarnessGateway:
             self._read_chat_sandbox_spend(
                 conversation_id, sandbox, provider_ref=provider_ref
             )
-            chat_conv = (
-                HostedHarnessConversation.no_workspace_objects.select_related("job")
-                .filter(id=conversation_id)
-                .first()
-            )
-            if chat_conv is not None and chat_conv.job is not None:
-                _settle_authoring_synthesis(chat_conv.job, sandbox)
             deleted = bool(self.client.delete(sandbox, timeout=120, wait=True))
         except SandboxNotFoundError:
             deleted = True
@@ -11974,8 +11638,6 @@ class HostedHarnessGateway:
             if not question_renewed:
                 renew_active_sandbox_lease(self.client, sandbox)
         final = command.exit_code is not None
-        if final:
-            _settle_authoring_synthesis(attempt.job, sandbox)
         diagnostics_throttled = bool(
             not final
             and attempt.diagnostics_captured_at
@@ -14951,7 +14613,6 @@ class HostedHarnessGateway:
                         job = fail_customization(attempt.job, exc.code, exc.message)
             else:
                 job = complete_customization(attempt.job, output, attempt.id)
-        _settle_authoring_synthesis(attempt.job, sandbox)
         return self._end_adaptation(attempt, job)
 
     def _finish_benchmark_job(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
@@ -15120,7 +14781,6 @@ class HostedHarnessGateway:
             ]
         )
         _emit_attribution_side_effects(attempt, verdict, exit_code=None)
-        _settle_authoring_synthesis(attempt.job, sandbox)
         return self._delete_and_record(attempt)
 
     def _certify_failed_actions(
@@ -15367,7 +15027,6 @@ class HostedHarnessGateway:
                         job=job,
                         attempt=lease.attempt,
                     )
-                    _settle_authoring_synthesis(job, sandbox)
                     absent = self.client.delete(sandbox, timeout=120, wait=True)
                     if not absent:
                         try:

@@ -281,5 +281,65 @@ describe("ScenarioEditor Wave 1 — Must pass, Must not, and Edit through the bu
       passesWhen.compareDocumentPosition(mustNotDo) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(screen.queryByTestId("scenario-editor-materialization")).toBeNull();
+  });
+
+  it("shows read-only materialization directives and routes mutation refinement to Design chat", () => {
+    const onScaffold = vi.fn();
+    const onFocus = vi.fn();
+    const unsubscribeScaffold = subscribeComposerScaffold(onScaffold);
+    const unsubscribeFocus = subscribeBuilderChatFocus(onFocus);
+
+    renderWithQuery(
+      <ScenarioEditor
+        open
+        row={scenarioFromApi({
+          ...API_ROW,
+          name: "cancelled_gst_invoice",
+          split: "test",
+          materialization_spec: {
+            type: "document",
+            spec: {
+              family: "invoice",
+              language: "en",
+              mutations: [
+                { op: "diagonal_stamp", text: "VOID" },
+                { op: "torn_corner" },
+              ],
+            },
+          },
+        })}
+        env={ENV}
+        onClose={vi.fn()}
+        onSave={vi.fn(async () => ({ refused: [], failed: false }))}
+        scenarioEditing={SCENARIO_EDITING}
+      />,
+    );
+
+    const section = screen.getByTestId("scenario-editor-materialization");
+    expect(
+      within(section).getByText("Materialization & mutations"),
+    ).toBeInTheDocument();
+    expect(
+      within(section)
+        .getAllByTestId("editor-mutation-chip")
+        .map((el) => el.textContent),
+    ).toEqual(["diagonal_stamp: VOID", "torn_corner"]);
+    expect(
+      within(section).getByText(
+        "Held-out test split — ground-truth reference is hidden",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      within(section).getByTestId("refine-mutations-in-chat-btn"),
+    );
+    expect(onScaffold).toHaveBeenCalledWith(
+      expect.stringContaining("cancelled_gst_invoice"),
+    );
+    expect(onFocus).toHaveBeenCalledTimes(1);
+
+    unsubscribeScaffold();
+    unsubscribeFocus();
   });
 });

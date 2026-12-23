@@ -2657,6 +2657,9 @@ class HarnessScenarioSerializer(serializers.Serializer):
     instruction = serializers.CharField(
         allow_null=True, allow_blank=True, required=False
     )
+    brief = serializers.CharField(
+        allow_null=True, allow_blank=True, required=False, read_only=True
+    )
     use_case = serializers.CharField(allow_null=True, allow_blank=True, required=False)
     call_execution_id = serializers.UUIDField(allow_null=True, required=False)
     status = serializers.CharField(allow_null=True, required=False)
@@ -2666,6 +2669,19 @@ class HarnessScenarioSerializer(serializers.Serializer):
     surface_task = serializers.JSONField(
         allow_null=True, required=False, read_only=True
     )
+    media_preview_url = serializers.CharField(
+        allow_null=True, allow_blank=True, required=False, read_only=True
+    )
+    media_kind = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    materialization_spec = serializers.JSONField(
+        allow_null=True, required=False, read_only=True
+    )
+    ground_truth_digest = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    split = serializers.CharField(allow_blank=True, required=False, read_only=True)
 
 
 class HarnessPlatformSerializer(serializers.Serializer):

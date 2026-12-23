@@ -1884,6 +1884,9 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True)
     use_case = serializers.CharField(allow_blank=True, allow_null=True)
     instruction = serializers.CharField(allow_blank=True, allow_null=True)
+    brief = serializers.CharField(
+        allow_blank=True, allow_null=True, required=False, read_only=True
+    )
     branch = serializers.CharField(allow_blank=True, allow_null=True)
     tests = serializers.CharField(allow_blank=True, allow_null=True)
     persona = HarnessScenarioPersonaSerializer()
@@ -1903,6 +1906,19 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
     surface_task = serializers.JSONField(
         allow_null=True, required=False, read_only=True
     )
+    media_preview_url = serializers.CharField(
+        allow_null=True, allow_blank=True, required=False, read_only=True
+    )
+    media_kind = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    materialization_spec = serializers.JSONField(
+        allow_null=True, required=False, read_only=True
+    )
+    ground_truth_digest = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    split = serializers.CharField(allow_blank=True, required=False, read_only=True)
     status = serializers.CharField(
         help_text="Where it got to: `authored` before any call ran, else its call's status."
     )

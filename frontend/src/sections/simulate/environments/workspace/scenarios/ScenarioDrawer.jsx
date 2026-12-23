@@ -50,6 +50,16 @@ import {
   TEST_CONDITIONS_COPY,
   testConditionRoute,
 } from "./testConditions.constants";
+import {
+  getScenarioMaterialization,
+  getScenarioMedia,
+  isHeldOutTestSplit,
+} from "./scenarioMaterialization";
+import {
+  HeldOutSplitBanner,
+  ScenarioMaterializationCard,
+  ScenarioMediaPreview,
+} from "./ScenarioMediaPreview";
 
 const VAL_SX = { typography: "s1", color: "text.primary", maxWidth: 760 };
 const SECTION_HEAD = {
@@ -233,8 +243,13 @@ export default function ScenarioDrawer({
   // Benchmark tasks carry no proof lifecycle of their own: the summary says
   // they are graded by the benchmark, so the header shows no proof state.
   const showLifecycle = Boolean(row?.lifecycle && !isBenchmark);
+  const isTestSplit = isHeldOutTestSplit(row);
   const showHeaderRow2 = Boolean(
-    row && (showLifecycle || (!locked && onToggleMustPass) || qualityBadge),
+    row &&
+      (showLifecycle ||
+        (!locked && onToggleMustPass) ||
+        qualityBadge ||
+        isTestSplit),
   );
 
   return (
@@ -329,6 +344,15 @@ export default function ScenarioDrawer({
                     status={row.qualityReview.status}
                     role={qualityBadge.role}
                     label={qualityBadge.label}
+                    size="sm"
+                    dot={false}
+                  />
+                )}
+                {isTestSplit && (
+                  <StatusBadge
+                    status="held_out"
+                    role="warning"
+                    label="Held out"
                     size="sm"
                     dot={false}
                   />
@@ -649,6 +673,11 @@ function ScenarioSheet({
     ),
   ].filter(Boolean);
 
+  const media = getScenarioMedia(row);
+  const hasMedia = Boolean(media.url && media.kind);
+  const isTestSplit = isHeldOutTestSplit(row);
+  const materializationSpec = getScenarioMaterialization(row);
+
   const hasSheetContent =
     instructionRows.length > 0 || showTestConditions || markedRows.length > 0;
 
@@ -675,11 +704,33 @@ function ScenarioSheet({
       isProvable(row.lifecycle),
   );
 
-  if (!hasSheetContent && !row.lifecycle && !showTagsAndSuites) return null;
+  if (
+    !hasSheetContent &&
+    !row.lifecycle &&
+    !showTagsAndSuites &&
+    !hasMedia &&
+    !isTestSplit &&
+    !materializationSpec
+  ) {
+    return null;
+  }
 
   return (
     <Stack spacing={2.5} sx={{ px: 2.5, py: 2.25, "& .sd-val": VAL_SX }}>
       {showSummary && <ScenarioDrawerSummary row={row} isBenchmark={isBenchmark} />}
+      {isTestSplit && <HeldOutSplitBanner />}
+      {hasMedia && (
+        <ScenarioMediaPreview
+          url={media.url}
+          kind={media.kind}
+          title={row.name || row.title}
+        />
+      )}
+      {materializationSpec && (
+        <ScenarioMaterializationCard
+          materializationSpec={materializationSpec}
+        />
+      )}
       {envId && row.scenarioKey && (
         <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
       )}

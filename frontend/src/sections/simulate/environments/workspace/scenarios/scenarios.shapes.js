@@ -72,6 +72,16 @@ export const SCENARIO_SHAPE = PropTypes.shape({
   branchCategory: PropTypes.string,
   // What the unsaved changes do to the row, while the list shows them.
   draftChange: PropTypes.oneOf(["added", "changed", "unchanged"]),
+  // Unified synthetic-modality materialization fields (camelCase and snake_case).
+  mediaPreviewUrl: PropTypes.string,
+  media_preview_url: PropTypes.string,
+  mediaKind: PropTypes.string,
+  media_kind: PropTypes.string,
+  materializationSpec: PropTypes.object,
+  materialization_spec: PropTypes.object,
+  groundTruthDigest: PropTypes.string,
+  ground_truth_digest: PropTypes.string,
+  split: PropTypes.string,
 });
 
 export const USE_CASE_SHAPE = PropTypes.shape({

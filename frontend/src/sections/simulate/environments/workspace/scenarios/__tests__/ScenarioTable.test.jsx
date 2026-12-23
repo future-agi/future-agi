@@ -361,3 +361,68 @@ describe("ScenarioTable — scenario cell layout", () => {
     expect(getComputedStyle(unsavedStack).flexWrap).toBe("wrap");
   });
 });
+
+describe("ScenarioTable — materialized media previews and held-out split badge", () => {
+  it("renders a 32x32 image thumbnail, an audio badge pill, and a Held out chip for test split rows", () => {
+    renderTable({
+      rows: [
+        {
+          ...rows[0],
+          id: "ocr-row",
+          name: "[OCR] Cancelled GST invoice with diagonal VOID stamp",
+          mediaPreviewUrl: "https://cdn.futureagi.com/scenarios/invoice-1.png",
+          mediaKind: "image",
+          split: "test",
+        },
+        {
+          ...rows[1],
+          id: "asr-row",
+          name: "[ASR] Clinic intake with street horn burst",
+          media_preview_url: "https://cdn.futureagi.com/scenarios/intake-2.wav",
+          media_kind: "audio",
+          split: "train",
+        },
+        {
+          ...rows[2],
+          id: "chat-row",
+          name: "Plain chat refund flow",
+          mediaPreviewUrl: null,
+          mediaKind: "",
+          split: "",
+        },
+      ],
+    });
+
+    const thumb = screen.getByTestId("scenario-media-thumbnail");
+    expect(thumb.tagName).toBe("IMG");
+    expect(thumb).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/scenarios/invoice-1.png",
+    );
+
+    expect(screen.getByTestId("scenario-media-audio-pill")).toBeInTheDocument();
+
+    const heldOutChips = screen.getAllByTestId("scenario-heldout-chip");
+    expect(heldOutChips).toHaveLength(1);
+    expect(heldOutChips[0]).toHaveTextContent("Held out");
+  });
+
+  it("ignores unsafe javascript: media URLs and keeps Chat/Voice/CUA rows unchanged without media", () => {
+    const unsafeUrl = `${"javascript"}:alert(1)`;
+    renderTable({
+      rows: [
+        {
+          ...rows[0],
+          id: "unsafe-row",
+          mediaPreviewUrl: unsafeUrl,
+          mediaKind: "image",
+        },
+        rows[1],
+      ],
+    });
+
+    expect(screen.queryByTestId("scenario-media-thumbnail")).toBeNull();
+    expect(screen.queryByTestId("scenario-media-audio-pill")).toBeNull();
+    expect(screen.queryByTestId("scenario-heldout-chip")).toBeNull();
+  });
+});

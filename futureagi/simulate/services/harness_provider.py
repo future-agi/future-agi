@@ -4300,11 +4300,19 @@ def scenarios_meant(
 
 def _scenario_row(reg: HostedHarnessScenario) -> dict[str, Any]:
     """The authored case; its optional scenario binding may be shared across cases."""
+    from simulate.services.harness_scenarios import (
+        _effective_scenario_split,
+        _resolve_single_media_preview_url,
+        sanitize_materialization_spec,
+    )
+
+    effective_split = _effective_scenario_split(reg)
     return {
         "scenario_key": reg.scenario_key,
         "scenario_id": str(reg.scenario_id) if reg.scenario_id else None,
         "name": reg.name or reg.scenario_key,
         "instruction": reg.instruction,
+        "brief": reg.instruction,
         "use_case": reg.use_case,
         "call_execution_id": str(reg.call_execution_id)
         if reg.call_execution_id
@@ -4312,6 +4320,14 @@ def _scenario_row(reg: HostedHarnessScenario) -> dict[str, Any]:
         "status": _scenario_status(reg),
         "surface_kind": reg.surface_kind,
         "surface_task": reg.surface_task,
+        "media_preview_url": _resolve_single_media_preview_url(reg),
+        "media_kind": str(getattr(reg, "media_kind", "") or ""),
+        "materialization_spec": sanitize_materialization_spec(
+            getattr(reg, "materialization_spec", None),
+            split=effective_split,
+        ),
+        "ground_truth_digest": str(getattr(reg, "ground_truth_digest", "") or ""),
+        "split": effective_split,
     }
 
 
@@ -7567,6 +7583,7 @@ class HostedHarnessProvider:
             grouped,
             index_scenarios,
             scenario_labels,
+            scenario_media_preview_urls,
             scenario_row,
         )
         from simulate.services.harness_versioning.drafts import draft_rows
@@ -7803,6 +7820,7 @@ class HostedHarnessProvider:
             if is_environment
             else {}
         )
+        media_preview_urls = scenario_media_preview_urls(job, page)
 
         def row_of(one: HostedHarnessScenario) -> dict[str, Any]:
             row = scenario_row(
@@ -7811,6 +7829,7 @@ class HostedHarnessProvider:
                 fault_targets=targets,
                 actor_cast=actor_cast,
                 label=labels.get(one.scenario_key),
+                media_preview_urls=media_preview_urls,
             )
             doc = stage_docs.get(registration_key(one.scenario_key)) or {}
             surface_task = doc.get("surface_task")

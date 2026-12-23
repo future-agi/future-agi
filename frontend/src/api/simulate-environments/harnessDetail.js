@@ -140,6 +140,12 @@ export const toScenarioRow = (row) => ({
   // {code, message} when the scenario cannot work as set, else null.
   doorProblem: row?.door_problem,
   evidenceOrigin: row?.evidence_origin ?? null,
+  mediaPreviewUrl: row?.media_preview_url ?? row?.mediaPreviewUrl ?? null,
+  mediaKind: row?.media_kind ?? row?.mediaKind ?? "",
+  materializationSpec:
+    row?.materialization_spec ?? row?.materializationSpec ?? null,
+  groundTruthDigest: row?.ground_truth_digest ?? row?.groundTruthDigest ?? "",
+  split: row?.split ?? "",
 });
 
 // evaluations.selected[] → the applied-eval rows useAppliedEvals/EvalRow read.

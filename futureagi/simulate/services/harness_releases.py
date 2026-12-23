@@ -50,6 +50,7 @@ from simulate.models import (
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
+    HostedHarnessArtifact,
     HostedHarnessJob,
     HostedHarnessScenario,
 )
@@ -57,7 +58,7 @@ from simulate.models.harness_release import PUBLISHED_VISIBILITIES
 from simulate.selectors.agent_environments import in_scope
 from simulate.services.connected_agent_config import is_http_url
 from simulate.services.harness_credentials import ANY_WORKSPACE
-from simulate.services.harness_storage import put_private
+from simulate.services.harness_storage import TRIAL_MEDIA_PREFIX, put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
     open_world,
@@ -3224,6 +3225,249 @@ def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, st
     ]
 
 
+_ALLOWED_SCENARIO_MEDIA_MIMES: dict[str, tuple[str, str]] = {
+    "image/png": ("image", ".png"),
+    "image/jpeg": ("image", ".jpg"),
+    "image/webp": ("image", ".webp"),
+    "image/gif": ("image", ".gif"),
+    "audio/wav": ("audio", ".wav"),
+    "audio/x-wav": ("audio", ".wav"),
+    "audio/mpeg": ("audio", ".mp3"),
+    "audio/mp4": ("audio", ".m4a"),
+    "audio/ogg": ("audio", ".ogg"),
+    "audio/flac": ("audio", ".flac"),
+    "audio/webm": ("audio", ".webm"),
+}
+_EXT_TO_SCENARIO_MEDIA_MIME: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".webm": "audio/webm",
+}
+_SCENARIO_MEDIA_ARTIFACT_ID_RE = re.compile(r"^sha256:([0-9a-f]{64})$", re.IGNORECASE)
+
+
+def _normalize_archive_relative_path(raw_path: Any) -> str | None:
+    if not isinstance(raw_path, str):
+        return None
+    cleaned = raw_path.strip().lstrip("./")
+    if not cleaned or "\\" in cleaned or "\x00" in cleaned:
+        return None
+    posix = PurePosixPath(cleaned)
+    if posix.is_absolute() or ".." in posix.parts:
+        return None
+    normalized = posix.as_posix()
+    return normalized if normalized not in {"", "."} else None
+
+
+def _resolve_scenario_media_mime(
+    raw_mime: Any, media_path: str
+) -> tuple[str, str, str] | None:
+    if isinstance(raw_mime, str) and raw_mime.strip():
+        cleaned = raw_mime.strip().lower().split(";", 1)[0].strip()
+        if cleaned in _ALLOWED_SCENARIO_MEDIA_MIMES:
+            kind, ext = _ALLOWED_SCENARIO_MEDIA_MIMES[cleaned]
+            return cleaned, kind, ext
+        return None
+    ext = PurePosixPath(media_path).suffix.lower()
+    inferred = _EXT_TO_SCENARIO_MEDIA_MIME.get(ext)
+    if inferred and inferred in _ALLOWED_SCENARIO_MEDIA_MIMES:
+        kind, canonical_ext = _ALLOWED_SCENARIO_MEDIA_MIMES[inferred]
+        return inferred, kind, canonical_ext
+    return None
+
+
+def _index_scenario_media_artifacts(
+    job: HostedHarnessJob,
+    suite: HarnessSuiteRelease,
+    docs: list[dict[str, Any]],
+    files: dict[str, bytes] | None,
+) -> list[dict[str, Any]]:
+    """Upload materialized scenario media files from ``suite`` to private storage and
+    register/link ``HostedHarnessArtifact`` rows for immediate presigned previews."""
+    needs_files = any(
+        isinstance(doc, Mapping) and str(doc.get("media_path") or "").strip()
+        for doc in docs
+    )
+    if not needs_files:
+        return docs
+
+    archive_map = files
+    if archive_map is None:
+        archive_map = archive_files(_download(suite.object_key))
+
+    normalized_archive: dict[str, bytes] = {}
+    for member_name, body in archive_map.items():
+        clean_name = _normalize_archive_relative_path(member_name)
+        if clean_name:
+            normalized_archive[clean_name] = body
+
+    enriched_docs: list[dict[str, Any]] = []
+    for doc in docs:
+        if not isinstance(doc, Mapping):
+            enriched_docs.append(doc)
+            continue
+        raw_media_path = doc.get("media_path")
+        clean_media_path = _normalize_archive_relative_path(raw_media_path)
+        if not clean_media_path:
+            if isinstance(raw_media_path, str) and raw_media_path.strip():
+                raise _error(
+                    "release_invalid",
+                    f"invalid scenario media_path: {raw_media_path!r}",
+                )
+            enriched_docs.append(dict(doc))
+            continue
+
+        media_bytes = normalized_archive.get(clean_media_path)
+        if media_bytes is None:
+            folder = _normalize_archive_relative_path(doc.get("folder"))
+            if folder:
+                media_bytes = normalized_archive.get(f"{folder}/{clean_media_path}")
+        if media_bytes is None:
+            enriched_docs.append(dict(doc))
+            continue
+
+        resolved_mime = _resolve_scenario_media_mime(
+            doc.get("media_mime"), clean_media_path
+        )
+        if resolved_mime is None:
+            raise _error(
+                "release_invalid",
+                f"unsupported scenario media_mime {doc.get('media_mime')!r} for {clean_media_path!r}",
+            )
+        media_mime, inferred_kind, ext = resolved_mime
+
+        sha256_hex = hashlib.sha256(media_bytes).hexdigest()
+        canonical_artifact_id = f"sha256:{sha256_hex}"
+        declared_id = str(doc.get("media_artifact_id") or "").strip()
+        if declared_id:
+            match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_id)
+            if not match or match.group(1).lower() != sha256_hex:
+                raise _error(
+                    "release_invalid",
+                    f"scenario media_artifact_id mismatch for {clean_media_path!r}",
+                )
+
+        raw_kind = str(doc.get("media_kind") or "").strip().lower()
+        media_kind = raw_kind if raw_kind in {"image", "audio"} else inferred_kind
+        artifact_kind = "scenario_audio" if media_kind == "audio" else "scenario_image"
+        object_key = f"{TRIAL_MEDIA_PREFIX}{job.organization_id}/scenarios/{job.id}/{sha256_hex}{ext}"
+
+        put_private(object_key, media_bytes, media_mime)
+        HostedHarnessArtifact.no_workspace_objects.update_or_create(
+            job=job,
+            sha256=sha256_hex,
+            defaults={
+                "kind": artifact_kind,
+                "size": len(media_bytes),
+                "content_type": media_mime,
+                "object_key": object_key,
+                "scenario_key": str(
+                    doc.get("scenario_key") or doc.get("key") or ""
+                )[:255]
+                or None,
+            },
+        )
+        updated_doc = dict(doc)
+        updated_doc["media_artifact_id"] = canonical_artifact_id
+        updated_doc["media_kind"] = media_kind
+        updated_doc["media_mime"] = media_mime
+        enriched_docs.append(updated_doc)
+    return enriched_docs
+
+
+def _sync_indexed_scenario_extras(
+    job: HostedHarnessJob,
+    pairs: list[tuple[HostedHarnessScenario, dict[str, Any]]],
+) -> None:
+    """Seed scenario tags and sync linked ``Scenarios`` rows after suite indexing."""
+    if not pairs:
+        return
+    from simulate.models.harness_scenario_tags import HarnessScenarioTags
+    from simulate.services.harness_scenario_tags import clean_tags
+
+    existing_tag_keys = set(
+        HarnessScenarioTags.no_workspace_objects.filter(
+            environment=job,
+            scenario_key__in=[row.scenario_key for row, _ in pairs],
+        ).values_list("scenario_key", flat=True)
+    )
+    scenario_id_counts: dict[Any, int] = {}
+    for row, _ in pairs:
+        if row.scenario_id is not None:
+            scenario_id_counts[row.scenario_id] = (
+                scenario_id_counts.get(row.scenario_id, 0) + 1
+            )
+
+    for row, doc in pairs:
+        raw_tags = doc.get("tags")
+        if (
+            isinstance(raw_tags, list)
+            and raw_tags
+            and row.scenario_key not in existing_tag_keys
+        ):
+            try:
+                cleaned = clean_tags(raw_tags)
+            except HostedHarnessError:
+                cleaned = []
+            if cleaned:
+                HarnessScenarioTags.no_workspace_objects.get_or_create(
+                    environment=job,
+                    scenario_key=row.scenario_key,
+                    defaults={"tags": cleaned},
+                )
+                existing_tag_keys.add(row.scenario_key)
+
+        if row.scenario_id is not None and row.scenario is not None:
+            linked = row.scenario
+            is_dedicated = scenario_id_counts.get(row.scenario_id, 0) == 1
+            meta = dict(linked.metadata or {})
+            entry_meta: dict[str, Any] = {}
+            if row.use_case:
+                entry_meta["use_case"] = row.use_case
+            if row.split:
+                entry_meta["split"] = row.split
+            if row.media_artifact_id:
+                entry_meta["media_artifact_id"] = row.media_artifact_id
+            if row.media_kind:
+                entry_meta["media_kind"] = row.media_kind
+            if row.ground_truth_digest:
+                entry_meta["ground_truth_digest"] = row.ground_truth_digest
+            if isinstance(doc.get("must_pass"), bool):
+                entry_meta["must_pass"] = doc["must_pass"]
+            if isinstance(raw_tags, list) and raw_tags:
+                entry_meta["tags"] = [
+                    str(t).strip() for t in raw_tags if str(t or "").strip()
+                ]
+            update_fields: list[str] = []
+            if is_dedicated:
+                if row.name and linked.name != row.name:
+                    linked.name = row.name[:255]
+                    update_fields.append("name")
+                if row.instruction and linked.description != row.instruction:
+                    linked.description = row.instruction
+                    update_fields.append("description")
+                if entry_meta:
+                    meta.update(entry_meta)
+                    linked.metadata = meta
+                    update_fields.append("metadata")
+            elif entry_meta:
+                by_key = dict(meta.get("scenarios") or {})
+                by_key[row.scenario_key] = entry_meta
+                meta["scenarios"] = by_key
+                linked.metadata = meta
+                update_fields.append("metadata")
+            if update_fields:
+                linked.save(update_fields=[*update_fields, "updated_at"])
+
+
 def release_scenario_documents(suite: HarnessSuiteRelease) -> list[dict[str, Any]]:
     """A sealed suite release's scenarios as the scenario index reads them, from its
     stored archive."""
@@ -3240,14 +3484,24 @@ def index_suite_release_scenarios(
 ) -> int:
     """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them;
     `documents` are those scenarios when the caller has read them already."""
-    from simulate.services.harness_scenarios import index_scenarios
+    from simulate.services.harness_scenarios import pair_scenarios
 
-    return index_scenarios(
+    files: dict[str, bytes] | None = None
+    if documents is None:
+        files = archive_files(_download(suite.object_key))
+        docs = scenario_documents(suite.manifest, files.__getitem__)
+    else:
+        docs = [dict(doc) if isinstance(doc, Mapping) else doc for doc in documents]
+
+    enriched_docs = _index_scenario_media_artifacts(job, suite, docs, files)
+    pairs = pair_scenarios(
         job,
-        release_scenario_documents(suite) if documents is None else documents,
+        enriched_docs,
         strict_keys=True,
         prune=prune,
     )
+    _sync_indexed_scenario_extras(job, pairs)
+    return len(pairs)
 
 
 def _agent_policy_constraints(

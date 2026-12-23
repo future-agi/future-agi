@@ -277,6 +277,13 @@ export const scenarioFromApi = (row = {}) => {
     batch: row.batch ?? null,
     namedSuites: Array.isArray(row.named_suites) ? row.named_suites : [],
     qualityReview: row.quality_review ?? null,
+    mediaPreviewUrl: row.media_preview_url ?? row.mediaPreviewUrl ?? null,
+    mediaKind: row.media_kind ?? row.mediaKind ?? "",
+    materializationSpec:
+      row.materialization_spec ?? row.materializationSpec ?? null,
+    groundTruthDigest:
+      row.ground_truth_digest ?? row.groundTruthDigest ?? "",
+    split: row.split ?? "",
     _raw: row,
   };
 };

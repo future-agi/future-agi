@@ -150,6 +150,39 @@ describe("scenarioFromApi", () => {
     ).toBe("added");
     expect(scenarioFromApi({ id: "x" }).draftChange).toBeNull();
   });
+
+  it("maps unified synthetic-modality materialization and media preview fields", () => {
+    const spec = {
+      type: "document",
+      spec: {
+        family: "invoice",
+        mutations: [{ op: "diagonal_stamp", text: "VOID" }, "torn_corner"],
+      },
+    };
+    const mapped = scenarioFromApi({
+      id: "ocr-1",
+      name: "[OCR] Cancelled GST invoice",
+      media_preview_url: "https://cdn.futureagi.com/scenarios/inv-1.png",
+      media_kind: "image",
+      materialization_spec: spec,
+      ground_truth_digest: "sha256:abc123",
+      split: "test",
+    });
+    expect(mapped.mediaPreviewUrl).toBe(
+      "https://cdn.futureagi.com/scenarios/inv-1.png",
+    );
+    expect(mapped.mediaKind).toBe("image");
+    expect(mapped.materializationSpec).toEqual(spec);
+    expect(mapped.groundTruthDigest).toBe("sha256:abc123");
+    expect(mapped.split).toBe("test");
+
+    const plain = scenarioFromApi({ id: "chat-1", name: "ordinary_chat" });
+    expect(plain.mediaPreviewUrl).toBeNull();
+    expect(plain.mediaKind).toBe("");
+    expect(plain.materializationSpec).toBeNull();
+    expect(plain.groundTruthDigest).toBe("");
+    expect(plain.split).toBe("");
+  });
 });
 
 describe("queryScenarioFixture — pagination", () => {

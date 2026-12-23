@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import logging
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -26,9 +28,86 @@ from django.db.models.functions import Replace
 from django.utils import timezone
 
 from simulate.models.evidence_import import HarnessScenarioLabel
-from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from simulate.models.hosted_harness import (
+    HostedHarnessArtifact,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+)
 from simulate.models.test_execution import CallExecution
 from simulate.types import ScenarioCallActor
+
+logger = logging.getLogger(__name__)
+
+_MEDIA_ARTIFACT_ID_RE = re.compile(r"^(?:sha256:)?([0-9a-f]{64})$", re.IGNORECASE)
+_VALID_SPLITS: frozenset[str] = frozenset(
+    {"train", "test", "validation", "blind", "held_out"}
+)
+_HELD_OUT_SPLITS: frozenset[str] = frozenset({"test", "blind", "held_out"})
+_ALWAYS_STRIPPED_SPEC_KEYS: frozenset[str] = frozenset(
+    {
+        "raw_bytes",
+        "sample_bytes",
+        "bytes",
+        "image_bytes",
+        "audio_bytes",
+        "base64",
+        "data_uri",
+        "api_key",
+        "token",
+        "secret",
+        "password",
+    }
+)
+_TEST_SPLIT_FORBIDDEN_SPEC_KEYS: frozenset[str] = frozenset(
+    {
+        "field_overrides",
+        "written_form",
+        "spoken_form",
+        "transcript",
+        "gold_transcript",
+        "reference_transcript",
+        "reference",
+        "reference_text",
+        "reference_json",
+        "reference_fields",
+        "ground_truth",
+        "ground_truth_text",
+        "ground_truth_fields",
+        "gt",
+        "gt_text",
+        "expected",
+        "expected_text",
+        "expected_value",
+        "expected_values",
+        "expected_fields",
+        "expected_answer",
+        "expected_answers",
+        "expected_output",
+        "answer",
+        "answers",
+        "answer_key",
+        "target",
+        "target_text",
+        "optimal_solution",
+        "optimal_value",
+        "optimal_certificate",
+        "solution",
+        "certificate",
+        "check",
+        "check_code",
+        "custom_html",
+        "raw_html",
+        "html",
+        "new_value",
+        "original_value",
+        "override_value",
+        "corrected_value",
+        "replacement_value",
+    }
+)
+_UTTERANCE_TEST_FORBIDDEN_KEYS: frozenset[str] = frozenset(
+    {"text", "utterance", "script", "prompt_text"}
+)
 
 if TYPE_CHECKING:
     from simulate.services.harness_actor_rules import ActorRecord
@@ -646,6 +725,204 @@ def _call_actor_match(value: str) -> Q:
     return Q(actors__contains=[{"id": value}])
 
 
+def _normalize_sub_goals(raw: Any) -> list[str] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    names: list[str] = []
+    for item in raw:
+        if isinstance(item, Mapping):
+            name = str(item.get("name") or item.get("id") or "").strip()
+        else:
+            name = str(item or "").strip()
+        if name:
+            names.append(name)
+    return names or None
+
+
+def _normalize_split(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip().lower()
+    return cleaned if cleaned in _VALID_SPLITS else ""
+
+
+def _normalize_media_kind(raw_kind: Any, raw_mime: Any = None) -> str:
+    if isinstance(raw_kind, str):
+        cleaned = raw_kind.strip().lower()
+        if cleaned in {"image", "audio"}:
+            return cleaned
+    if isinstance(raw_mime, str):
+        mime = raw_mime.strip().lower()
+        if mime.startswith("image/"):
+            return "image"
+        if mime.startswith("audio/"):
+            return "audio"
+    return ""
+
+
+def _parse_media_artifact_hex(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _MEDIA_ARTIFACT_ID_RE.match(value.strip())
+    if not match:
+        return None
+    return match.group(1).lower()
+
+
+def _effective_scenario_split(row: HostedHarnessScenario) -> str:
+    direct = _normalize_split(getattr(row, "split", ""))
+    if direct:
+        return direct
+    mat = getattr(row, "materialization_spec", None)
+    if isinstance(mat, Mapping):
+        from_mat = _normalize_split(mat.get("split"))
+        if from_mat:
+            return from_mat
+        inner = mat.get("spec")
+        if isinstance(inner, Mapping):
+            from_inner = _normalize_split(inner.get("split"))
+            if from_inner:
+                return from_inner
+    cov = getattr(row, "coverage", None)
+    if isinstance(cov, Mapping):
+        from_cov = _normalize_split(cov.get("split"))
+        if from_cov:
+            return from_cov
+    return ""
+
+
+def sanitize_materialization_spec(
+    spec: Any, *, split: str | None = None
+) -> dict[str, Any] | None:
+    """Return a JSON-safe copy of ``materialization_spec`` enforcing INV-2.
+
+    For held-out splits (``test``, ``blind``, ``held_out``), strips all ground-truth
+    fields (``field_overrides``, ``written_form``, ``qa_tasks[*].answer``, ``expected``,
+    ``ground_truth``, ``custom_html``, ``check``, overwrite values, and utterance
+    transcript text) so ZERO test-split ground truth leaks in Scenarios API or Drawer.
+    """
+    if not isinstance(spec, Mapping) or not spec:
+        return None
+
+    is_held_out = _normalize_split(split) in _HELD_OUT_SPLITS
+    spec_type = str(spec.get("type") or "").strip().lower()
+
+    def _clean(value: Any, *, in_utterance_spec: bool = False) -> Any:
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            return None
+        if isinstance(value, Mapping):
+            out: dict[str, Any] = {}
+            node_type = str(value.get("type") or "").strip().lower()
+            is_utt_here = in_utterance_spec or node_type == "utterance"
+            for raw_k, raw_v in value.items():
+                k = str(raw_k)
+                k_lower = k.lower()
+                if k_lower in _ALWAYS_STRIPPED_SPEC_KEYS:
+                    continue
+                if isinstance(raw_v, (bytes, bytearray, memoryview)):
+                    continue
+                if is_held_out and k_lower in _TEST_SPLIT_FORBIDDEN_SPEC_KEYS:
+                    continue
+                if (
+                    is_held_out
+                    and is_utt_here
+                    and k_lower in _UTTERANCE_TEST_FORBIDDEN_KEYS
+                ):
+                    continue
+                # Mutation entries are not utterance transcripts; keep stamp labels intact.
+                child_is_utt = is_utt_here and k_lower != "mutations"
+                out[k] = _clean(raw_v, in_utterance_spec=child_is_utt)
+            return out
+        if isinstance(value, list):
+            return [
+                _clean(item, in_utterance_spec=in_utterance_spec)
+                for item in value
+                if not isinstance(item, (bytes, bytearray, memoryview))
+            ]
+        return copy.deepcopy(value)
+
+    cleaned = _clean(spec, in_utterance_spec=(spec_type == "utterance"))
+    return cleaned if isinstance(cleaned, dict) else None
+
+
+def _presign_artifact_object_key(object_key: str) -> str | None:
+    from simulate.services.harness_storage import presigned_private_url
+    from simulate.services.hosted_harness_ingestion import artifact_read_url
+    from tfc.utils.storage_client import PRIVATE_PREFIXES
+
+    key = str(object_key or "").strip()
+    if not key:
+        return None
+    try:
+        if key.startswith(PRIVATE_PREFIXES):
+            return presigned_private_url(key)
+        return artifact_read_url(key)
+    except Exception:  # noqa: BLE001 - degrade gracefully if storage is unreachable
+        logger.warning(
+            "failed to presign scenario media artifact key=%s", key, exc_info=True
+        )
+        return None
+
+
+def scenario_media_preview_urls(
+    job: HostedHarnessJob,
+    rows: Iterable[HostedHarnessScenario],
+) -> dict[str, str]:
+    """Batch-resolve presigned preview URLs for ``rows`` in a single DB query.
+
+    Returns a mapping from canonical ``"sha256:<hex>"`` to signed URL.
+    """
+    digests = {
+        hex_digest
+        for row in rows
+        if (
+            hex_digest := _parse_media_artifact_hex(
+                getattr(row, "media_artifact_id", None)
+            )
+        )
+    }
+    if not digests:
+        return {}
+    job_ids = [job.id]
+    env_id = getattr(job, "environment_id", None)
+    if env_id is not None and env_id != job.id:
+        job_ids.append(env_id)
+    artifacts = HostedHarnessArtifact.no_workspace_objects.filter(
+        job_id__in=job_ids,
+        sha256__in=digests,
+    ).only("job_id", "sha256", "object_key")
+    by_digest: dict[str, str] = {}
+    for artifact in artifacts:
+        digest = str(artifact.sha256 or "").strip().lower()
+        if not digest:
+            continue
+        # Prefer artifacts owned directly by `job` over parent environment fallback.
+        if digest in by_digest and artifact.job_id != job.id:
+            continue
+        url = _presign_artifact_object_key(artifact.object_key)
+        if url:
+            by_digest[digest] = url
+    return {f"sha256:{digest}": url for digest, url in by_digest.items()}
+
+
+def _resolve_single_media_preview_url(row: HostedHarnessScenario) -> str | None:
+    hex_digest = _parse_media_artifact_hex(getattr(row, "media_artifact_id", None))
+    job_id = getattr(row, "job_id", None)
+    if not hex_digest or job_id is None:
+        return None
+    artifact = (
+        HostedHarnessArtifact.no_workspace_objects.filter(
+            job_id=job_id,
+            sha256=hex_digest,
+        )
+        .only("object_key")
+        .first()
+    )
+    if artifact is None:
+        return None
+    return _presign_artifact_object_key(artifact.object_key)
+
+
 def scenario_fields(
     doc: dict[str, Any],
     key: str,
@@ -673,9 +950,33 @@ def scenario_fields(
         explicit_surface = str(surface_task.get("surface") or "").strip().lower()
         if explicit_surface in ("browser", "desktop"):
             surface_kind = explicit_surface
+    raw_mat_spec = (
+        doc.get("materialization_spec")
+        if isinstance(doc.get("materialization_spec"), Mapping)
+        else doc.get("materialization")
+    )
+    materialization_spec = (
+        dict(raw_mat_spec)
+        if isinstance(raw_mat_spec, Mapping) and raw_mat_spec
+        else None
+    )
+    media_artifact_id = str(doc.get("media_artifact_id") or "").strip()[:255]
+    media_kind = _normalize_media_kind(doc.get("media_kind"), doc.get("media_mime"))
+    ground_truth_digest = str(doc.get("ground_truth_digest") or "").strip()[:128]
+    split = _normalize_split(
+        doc.get("split")
+        or (
+            materialization_spec.get("split")
+            if isinstance(materialization_spec, Mapping)
+            else None
+        )
+    )
+    instruction = str(
+        doc.get("instruction") or doc.get("brief") or doc.get("description") or ""
+    )
     return {
         "name": str(doc.get("name") or key)[:255],
-        "instruction": str(doc.get("instruction") or ""),
+        "instruction": instruction,
         "use_case": str(doc.get("use_case") or "")[:255],
         "branch": str(doc.get("branch") or ""),
         "tests": str(doc.get("tests") or ""),
@@ -683,14 +984,15 @@ def scenario_fields(
         "folder": str(doc.get("folder") or "")[:512],
         "persona": persona or None,
         "coverage": doc.get("coverage") or None,
-        "sub_goals": doc.get("sub_goals") or None,
+        "sub_goals": _normalize_sub_goals(doc.get("sub_goals")),
         "actors": call_actor_entries(doc.get("actors")),
         "faults": doc.get("faults")
         if isinstance(doc.get("faults"), list) and doc.get("faults")
         else None,
-        # Older suites carry keywords on the persona.
+        # Older suites carry keywords on the persona; unified synth manifests carry tags.
         "keywords": (
             doc.get("keywords")
+            or doc.get("tags")
             or (persona.get("keywords") if isinstance(persona, dict) else None)
             or None
         ),
@@ -700,6 +1002,11 @@ def scenario_fields(
         "max_turns": doc.get("max_turns") or None,
         "surface_kind": surface_kind,
         "surface_task": surface_task,
+        "media_artifact_id": media_artifact_id,
+        "media_kind": media_kind,
+        "materialization_spec": materialization_spec,
+        "ground_truth_digest": ground_truth_digest,
+        "split": split,
     }
 
 
@@ -1440,6 +1747,7 @@ def scenario_row(
     fault_targets: list[FaultTarget],
     actor_cast: list[ActorRecord],
     label: HarnessScenarioLabel | None = None,
+    media_preview_urls: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """One list row, with the suite and tags of its ``label``. Safe on a scenario indexed before any call was made. Its actors are resolved against the
     environment's cast, its faults against ``fault_targets`` as the harness applies them, and a scenario that cannot
@@ -1451,6 +1759,19 @@ def scenario_row(
 
     persona = row.persona or {}
     actors = call_actor_entries(row.actors) or []
+    effective_split = _effective_scenario_split(row)
+    is_held_out = effective_split in _HELD_OUT_SPLITS
+    media_artifact_id = str(getattr(row, "media_artifact_id", "") or "").strip()
+    preview_url: str | None = None
+    if media_artifact_id:
+        hex_digest = _parse_media_artifact_hex(media_artifact_id)
+        canonical_id = f"sha256:{hex_digest}" if hex_digest else media_artifact_id
+        if media_preview_urls is not None:
+            preview_url = media_preview_urls.get(canonical_id) or (
+                media_preview_urls.get(hex_digest) if hex_digest else None
+            )
+        else:
+            preview_url = _resolve_single_media_preview_url(row)
     return {
         "id": str(row.id),
         "scenario_id": str(row.scenario_id) if row.scenario_id else None,
@@ -1459,11 +1780,12 @@ def scenario_row(
         "name": row.name or row.scenario_key,
         "use_case": row.use_case,
         "instruction": row.instruction,
+        "brief": row.instruction,
         "branch": row.branch,
-        "tests": row.tests,
+        "tests": "" if is_held_out else row.tests,
         "persona": persona,
         "coverage": row.coverage or {},
-        "sub_goals": row.sub_goals or [],
+        "sub_goals": _normalize_sub_goals(row.sub_goals) or [],
         "actors": [
             {**entry, **resolved}
             for entry, resolved in zip(
@@ -1477,6 +1799,14 @@ def scenario_row(
         "max_turns": row.max_turns,
         "surface_kind": row.surface_kind,
         "surface_task": row.surface_task,
+        "media_preview_url": preview_url,
+        "media_kind": str(getattr(row, "media_kind", "") or ""),
+        "materialization_spec": sanitize_materialization_spec(
+            getattr(row, "materialization_spec", None),
+            split=effective_split,
+        ),
+        "ground_truth_digest": str(getattr(row, "ground_truth_digest", "") or ""),
+        "split": effective_split,
         "status": scenario_status(row),
         "call_execution_id": (
             str(row.call_execution_id) if row.call_execution_id else None

@@ -49,7 +49,7 @@ AGENT_TYPE_BROWSER = "browser"
 # An agent whose contract says it needs a desktop / computer-use environment.
 AGENT_TYPE_COMPUTER = "computer"
 
-# Synthetic modality environment/corpus generators (ALK Synthetic Modality Engine).
+# Unified synthetic-modality environment designs (ALK Design + Synthetic Materialization).
 SYNTHETIC_MODALITY_OCR_DOCUMENT = "ocr_document"
 SYNTHETIC_MODALITY_SPEECH_ASR = "speech_asr"
 SYNTHETIC_MODALITY_MULTIMODAL_VQA = "multimodal_vqa"

@@ -17,11 +17,13 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import shlex
 import tarfile
 import tempfile
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -37,7 +39,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     STATUS_AWAITING_APPROVAL,
     STATUS_DESIGNING,
-    SYNTHETIC_MODALITY_PROCEDURAL_SIM,
+    SYNTHETIC_MODALITIES,
     SYNTHETIC_MODALITY_SPEECH_ASR,
 )
 from simulate.models import (
@@ -719,25 +721,185 @@ class DesignLaunch:
         }
 
 
-def design_output_dir_for(job: HostedHarnessJob) -> str:
-    """Return the sandbox output directory for ``job`` (``/work/synth-output`` for synthetic)."""
-    from simulate.services.synthetic_corpora import (
-        SYNTH_OUTPUT_DIR,
-        is_synthetic_modality,
+ALLOWED_TTS_BACKENDS: frozenset[str] = frozenset(
+    {"auto", "vertex", "gemini", "cartesia"}
+)
+EXCLUDED_TTS_BACKENDS: frozenset[str] = frozenset(
+    {"elevenlabs", "eleven_labs", "eleven-labs", "11labs"}
+)
+ELEVENLABS_REFUSAL_MESSAGE = "ElevenLabs is excluded due to Terms of Service prohibiting ML dataset/training use."
+TTS_EGRESS_HOST_BY_BACKEND: dict[str, str] = {
+    "vertex": "texttospeech.googleapis.com",
+    "gemini": "generativelanguage.googleapis.com",
+    "cartesia": "api.cartesia.ai",
+}
+_VERTEX_TTS_OAUTH_SCOPES: tuple[str, ...] = (
+    "https://www.googleapis.com/auth/cloud-platform",
+)
+
+
+def is_excluded_tts_backend(backend: str | None) -> bool:
+    """Return True if ``backend`` names an excluded TTS provider (ElevenLabs)."""
+    if not isinstance(backend, str):
+        return False
+    cleaned = backend.strip().lower()
+    if not cleaned:
+        return False
+    normalized = re.sub(r"[^a-z0-9]", "", cleaned)
+    return (
+        cleaned in EXCLUDED_TTS_BACKENDS
+        or "elevenlabs" in normalized
+        or normalized == "11labs"
     )
 
-    design = design_of(job)
-    if design is not None and is_synthetic_modality(design.get("modality")):
-        return SYNTH_OUTPUT_DIR
+
+def _env_or_setting(env_name: str, setting_name: str | None = None) -> str:
+    val = str(os.environ.get(env_name) or "").strip()
+    if val:
+        return val
+    if setting_name:
+        return str(getattr(settings, setting_name, "") or "").strip()
+    return ""
+
+
+def _mint_vertex_tts_access_token() -> str | None:
+    """Mint a short-lived Google OAuth2 access token on the Platform host.
+
+    Uses ``google.auth.default`` (backed by ``GOOGLE_APPLICATION_CREDENTIALS`` or host
+    ADC/Workload Identity) so host filesystem credential paths are never forwarded into
+    E2B sandboxes. Returns ``None`` cleanly when credentials are unavailable.
+    """
+    creds_path = _env_or_setting("GOOGLE_APPLICATION_CREDENTIALS")
+    project = _env_or_setting("GOOGLE_CLOUD_PROJECT") or _env_or_setting(
+        "VERTEX_PROJECT_ID"
+    )
+    if not creds_path and not project:
+        return None
+    try:
+        import google.auth
+        import google.auth.transport.requests
+
+        credentials, _detected_project = google.auth.default(
+            scopes=_VERTEX_TTS_OAUTH_SCOPES
+        )
+        if not credentials.valid or not getattr(credentials, "token", None):
+            credentials.refresh(google.auth.transport.requests.Request())
+        token = str(getattr(credentials, "token", "") or "").strip()
+        return token or None
+    except Exception:  # noqa: BLE001 - unconfigured or unavailable host GCP creds
+        return None
+
+
+def _vertex_tts_env() -> dict[str, str]:
+    """Build sandbox-safe Vertex TTS env vars without forwarding host credential paths."""
+    env: dict[str, str] = {}
+    project = _env_or_setting("GOOGLE_CLOUD_PROJECT") or _env_or_setting(
+        "VERTEX_PROJECT_ID"
+    )
+    if project:
+        env["GOOGLE_CLOUD_PROJECT"] = project
+    location = _env_or_setting("GOOGLE_CLOUD_LOCATION") or _env_or_setting(
+        "VERTEX_LOCATION"
+    )
+    if location:
+        env["GOOGLE_CLOUD_LOCATION"] = location
+    for var in (
+        "VERTEX_TTS_ACCESS_TOKEN",
+        "GOOGLE_CLOUD_TTS_ACCESS_TOKEN",
+        "GOOGLE_CLOUD_TTS_API_KEY",
+    ):
+        val = _env_or_setting(var)
+        if val:
+            env[var] = val
+    if not any(
+        k in env
+        for k in (
+            "VERTEX_TTS_ACCESS_TOKEN",
+            "GOOGLE_CLOUD_TTS_ACCESS_TOKEN",
+            "GOOGLE_CLOUD_TTS_API_KEY",
+        )
+    ):
+        minted = _mint_vertex_tts_access_token()
+        if minted:
+            env["VERTEX_TTS_ACCESS_TOKEN"] = minted
+    return env
+
+
+def _gemini_tts_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    gemini_key = _env_or_setting("GEMINI_API_KEY")
+    if gemini_key:
+        env["GEMINI_API_KEY"] = gemini_key
+    google_key = _env_or_setting("GOOGLE_API_KEY")
+    if google_key and "GEMINI_API_KEY" not in env:
+        env["GOOGLE_API_KEY"] = google_key
+    return env
+
+
+def _cartesia_tts_env() -> dict[str, str]:
+    key = _env_or_setting("CARTESIA_API_KEY", "CARTESIA_API_KEY")
+    return {"CARTESIA_API_KEY": key} if key else {}
+
+
+def platform_tts_env_and_egress(
+    tts_backend: str = "auto",
+) -> tuple[dict[str, str], list[str]]:
+    """Resolve Future AGI's existing platform TTS env vars and ONLY the chosen TTS egress host.
+
+    Priority for ``"auto"`` matches ALK's ``resolve_tts_backend``:
+    Vertex -> Gemini -> Cartesia. Never includes ElevenLabs or OpenAI keys/hosts,
+    and never forwards host filesystem paths (like ``GOOGLE_APPLICATION_CREDENTIALS``).
+    """
+    cleaned = str(tts_backend or "auto").strip().lower()
+    if is_excluded_tts_backend(cleaned):
+        raise HostedHarnessError(
+            "excluded_tts_backend", ELEVENLABS_REFUSAL_MESSAGE, status_code=400
+        )
+    if cleaned not in ALLOWED_TTS_BACKENDS:
+        raise HostedHarnessError(
+            "invalid_tts_backend",
+            f"Unsupported tts_backend {tts_backend!r}; expected one of {sorted(ALLOWED_TTS_BACKENDS)}.",
+            status_code=400,
+        )
+
+    if cleaned == "vertex":
+        return _vertex_tts_env(), [TTS_EGRESS_HOST_BY_BACKEND["vertex"]]
+    if cleaned == "gemini":
+        return _gemini_tts_env(), [TTS_EGRESS_HOST_BY_BACKEND["gemini"]]
+    if cleaned == "cartesia":
+        return _cartesia_tts_env(), [TTS_EGRESS_HOST_BY_BACKEND["cartesia"]]
+
+    # Auto priority: Vertex (only with usable token/key) -> Gemini -> Cartesia.
+    vertex_env = _vertex_tts_env()
+    has_vertex_auth = any(
+        k in vertex_env
+        for k in (
+            "VERTEX_TTS_ACCESS_TOKEN",
+            "GOOGLE_CLOUD_TTS_ACCESS_TOKEN",
+            "GOOGLE_CLOUD_TTS_API_KEY",
+        )
+    )
+    if has_vertex_auth:
+        return vertex_env, [TTS_EGRESS_HOST_BY_BACKEND["vertex"]]
+    gemini_env = _gemini_tts_env()
+    if gemini_env:
+        return gemini_env, [TTS_EGRESS_HOST_BY_BACKEND["gemini"]]
+    cartesia_env = _cartesia_tts_env()
+    if cartesia_env:
+        return cartesia_env, [TTS_EGRESS_HOST_BY_BACKEND["cartesia"]]
+    return {}, []
+
+
+def design_output_dir_for(job: HostedHarnessJob) -> str:
+    """Return the sandbox output directory for ``job`` (unified across all modalities)."""
     return DESIGN_OUTPUT
 
 
 def design_output_max_bytes_for(job: HostedHarnessJob) -> int:
-    """Return the output archive byte ceiling for ``job`` (512 MiB for synthetic media corpora)."""
-    from simulate.services.synthetic_corpora import is_synthetic_modality
-
+    """Return the output archive byte ceiling for ``job`` (512 MiB for media-heavy modalities)."""
     design = design_of(job)
-    if design is not None and is_synthetic_modality(design.get("modality")):
+    modality = str((design or {}).get("modality") or "").strip()
+    if modality in SYNTHETIC_MODALITIES:
         return SYNTHETIC_DESIGN_OUTPUT_MAX_BYTES
     return DESIGN_OUTPUT_MAX_BYTES
 
@@ -845,77 +1007,6 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
     design = design_of(job)
     if design is None:
         return None
-    from simulate.services.synthetic_corpora import (
-        SYNTH_JOB_PATH,
-        SYNTH_OUTPUT_DIR,
-        build_synth_job_spec,
-        is_synthetic_modality,
-        platform_tts_env_and_egress,
-    )
-
-    modality = design.get("modality")
-    if is_synthetic_modality(modality):
-        job_spec = build_synth_job_spec(job)
-        job_bytes = json.dumps(job_spec, indent=2, sort_keys=True).encode("utf-8")
-        if modality == SYNTHETIC_MODALITY_PROCEDURAL_SIM:
-            # Per Founder Decision #2, ortools/highspy are NOT in the E2B hosted image:
-            # procedural_sim executes locally in the Platform worker outside E2B.
-            return DesignLaunch(
-                uploads=((SYNTH_JOB_PATH, job_bytes),),
-                prepare_command="true",
-                command="",
-                output_dir=SYNTH_OUTPUT_DIR,
-                env=(),
-                egress_hosts=(),
-                execution_target="platform_worker",
-                template_reference=None,
-            )
-
-        uploads, prepare, receipt = reviewed_design_sources(job)
-        root = shlex.quote(DOCUMENTS_ROOT)
-        if design.get("documents") and receipt is None:
-            uploads.append(
-                (
-                    DOCUMENTS_ARCHIVE,
-                    _documents_archive(job, design["documents"]),
-                )
-            )
-            prepare.append(
-                f"mkdir -p {root} && tar -xzf {shlex.quote(DOCUMENTS_ARCHIVE)} -C {root} && "
-                f"rm {shlex.quote(DOCUMENTS_ARCHIVE)} && chmod -R a-w {root}"
-            )
-        uploads.append((SYNTH_JOB_PATH, job_bytes))
-
-        tts_env: dict[str, str] = {}
-        tts_hosts: list[str] = []
-        if modality == SYNTHETIC_MODALITY_SPEECH_ASR:
-            tts_env, tts_hosts = platform_tts_env_and_egress(
-                str(job_spec["spec"].get("tts_backend") or "auto")
-            )
-
-        # Per Founder Decision #1, reuse ONLY the single existing hosted E2B template.
-        template_ref = (
-            str(getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or "").strip()
-            or None
-        )
-        return DesignLaunch(
-            uploads=tuple(uploads),
-            prepare_command=" && ".join(prepare) or "true",
-            command=(
-                f"python -m fi.alk.synth.hosted --job {SYNTH_JOB_PATH} "
-                f"--output {SYNTH_OUTPUT_DIR}"
-            ),
-            receipt=receipt,
-            documents=tuple(design.get("documents") or ())
-            if receipt is not None
-            else (),
-            output_dir=SYNTH_OUTPUT_DIR,
-            env=tuple(sorted(tts_env.items())),
-            egress_hosts=tuple(tts_hosts),
-            execution_target="e2b",
-            template_reference=template_ref,
-        )
-
     uploads, prepare, receipt = reviewed_design_sources(job)
     if design.get("template"):
         template_uploads, extract = _release_archives(
@@ -970,6 +1061,16 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
         uploads.append(
             ("/work/authoring.tar.gz", restorable_design_checkpoint(checkpoint))
         )
+    tts_env: dict[str, str] = {}
+    tts_hosts: list[str] = []
+    if str(design.get("modality") or "").strip() == SYNTHETIC_MODALITY_SPEECH_ASR:
+        synth_cfg = design.get("synthesis")
+        raw_tts_backend = (
+            synth_cfg.get("tts_backend") if isinstance(synth_cfg, Mapping) else None
+        )
+        tts_env, tts_hosts = platform_tts_env_and_egress(
+            str(raw_tts_backend or "auto")
+        )
     return DesignLaunch(
         uploads=tuple(uploads),
         prepare_command=" && ".join(prepare) or "true",
@@ -984,6 +1085,8 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
         ),
         receipt=receipt,
         documents=tuple(design.get("documents") or ()) if receipt is not None else (),
+        env=tuple(sorted(tts_env.items())),
+        egress_hosts=tuple(tts_hosts),
     )
 
 
@@ -1002,19 +1105,6 @@ def _design_failure(code: str, message: str) -> dict[str, Any]:
 def _register(
     job: HostedHarnessJob, output: Path, attempt_id
 ) -> tuple[dict[str, Any], dict | None]:
-    from simulate.services.synthetic_corpora import (
-        is_synthetic_modality,
-        settle_synthetic_output,
-    )
-
-    design = design_of(job) or {}
-    if is_synthetic_modality(design.get("modality")):
-        return (
-            settle_synthetic_output(
-                job, output_dir=output, organization=job.organization
-            ),
-            None,
-        )
     try:
         result = json.loads((output / "result.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1056,9 +1146,10 @@ def _register(
             "name": suite.name,
             "scenarios": len(suite.personas),
         },
-        # The agent type the builder settled on; absent from an older ALK's result.
+        # The modality the builder settled on; absent from an older ALK's result.
         "modality": result.get("modality")
-        if result.get("modality") in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE)
+        if result.get("modality")
+        in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE, *SYNTHETIC_MODALITIES)
         else None,
     }, None
 

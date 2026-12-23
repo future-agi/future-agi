@@ -473,3 +473,105 @@ describe("ScenarioDrawer sources", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("ScenarioDrawer media preview, mutations, and held-out split", () => {
+  it("renders inline image preview with click-to-zoom modal, mutation chips, and held-out test banner", () => {
+    const { container } = open({
+      ...API_ROW,
+      name: "[OCR] Cancelled GST invoice with diagonal VOID stamp",
+      media_preview_url: "https://cdn.futureagi.com/scenarios/gst-void.png",
+      media_kind: "image",
+      split: "test",
+      materialization_spec: {
+        type: "document",
+        spec: {
+          family: "invoice",
+          language: "en",
+          field_overrides: {
+            vendor_gstin: "SECRET_GSTIN_DO_NOT_LEAK",
+          },
+          mutations: [
+            { op: "diagonal_stamp", text: "VOID", color: "#cc0000" },
+            { op: "torn_corner" },
+            { op: "handwritten_overwrite" },
+            { op: "office_scan" },
+          ],
+        },
+      },
+    });
+
+    // Held-out test split banner (INV-2 UX) and zero leakage of field_overrides
+    expect(screen.getByTestId("scenario-heldout-banner")).toHaveTextContent(
+      "Held-out test split — ground-truth reference is hidden",
+    );
+    expect(container.textContent).not.toContain("SECRET_GSTIN_DO_NOT_LEAK");
+
+    // Inline image preview + click-to-zoom modal
+    const img = screen.getByTestId("scenario-drawer-image");
+    expect(img).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/scenarios/gst-void.png",
+    );
+    expect(screen.queryByTestId("scenario-media-zoom-modal")).toBeNull();
+    fireEvent.click(img);
+    expect(
+      screen.getByTestId("scenario-media-zoom-modal"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("scenario-drawer-image-zoomed")).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/scenarios/gst-void.png",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close zoom preview" }));
+
+    // Edge-case mutation chips
+    const chips = screen
+      .getAllByTestId("scenario-mutation-chip")
+      .map((el) => el.textContent);
+    expect(chips).toEqual([
+      "diagonal_stamp: VOID",
+      "torn_corner",
+      "handwritten_overwrite",
+      "office_scan",
+    ]);
+  });
+
+  it("renders inline audio player and acoustic mutation chips for ASR scenarios", () => {
+    open({
+      ...API_ROW,
+      name: "[ASR] Street horn interruption during OTP readback",
+      media_preview_url: "https://cdn.futureagi.com/scenarios/otp-horn.wav",
+      media_kind: "audio",
+      split: "train",
+      materialization_spec: {
+        type: "utterance",
+        spec: {
+          domain: "banking_ivr",
+          acoustic_mutations: [
+            { op: "street_horn_burst" },
+            { op: "telephony_8k" },
+          ],
+        },
+      },
+    });
+
+    const audio = screen.getByTestId("scenario-drawer-audio");
+    expect(audio.tagName).toBe("AUDIO");
+    expect(audio).toHaveAttribute("controls");
+    expect(audio).toHaveAttribute("preload", "metadata");
+    expect(audio).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/scenarios/otp-horn.wav",
+    );
+    expect(screen.queryByTestId("scenario-heldout-banner")).toBeNull();
+    expect(
+      screen.getAllByTestId("scenario-mutation-chip").map((el) => el.textContent),
+    ).toEqual(["street_horn_burst", "telephony_8k"]);
+  });
+
+  it("renders neither media preview nor held-out banner for ordinary Chat/Voice/CUA rows", () => {
+    open(API_ROW);
+    expect(screen.queryByTestId("scenario-media-preview")).toBeNull();
+    expect(screen.queryByTestId("scenario-materialization-section")).toBeNull();
+    expect(screen.queryByTestId("scenario-heldout-banner")).toBeNull();
+  });
+});

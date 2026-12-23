@@ -1,0 +1,847 @@
+"""Tests for Wave 3: Unified Synthetic-Modality Scenario Pipeline (G4 + G5).
+
+Verifies:
+- Unified ALK design dispatch for ocr_document, speech_asr, multimodal_vqa, procedural_sim
+  (NO parallel fi.alk.synth.hosted or platform_worker silo; preserves 512 MiB output ceiling
+  and speech_asr TTS env/egress injection with ElevenLabs rejection).
+- Sealed suite release indexing (index_suite_release_scenarios) extracts full
+  HostedHarnessScenario metadata + uploads media_path bytes to private storage + registers
+  HostedHarnessArtifact rows + updates linked Scenarios rows + seeds tags.
+- Scenario API serializer (scenario_row / _scenario_row / HarnessEnvironmentScenarioSerializer)
+  exposes media_preview_url, media_kind, materialization_spec, ground_truth_digest, split,
+  and brief.
+- INV-2 Security Gate: TEST/blind/held_out split API responses NEVER leak field_overrides,
+  written_form, qa_tasks[*].answer, custom_html, expected answers, or check code.
+- browser_surface corpus replay resolves scenario_image / scenario_audio artifacts from both
+  run jobs and parent environment jobs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import tarfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+
+from accounts.models import Organization
+from simulate.constants.harness_environment import (
+    AGENT_TYPE_CHAT,
+    AGENT_TYPE_VOICE,
+    SYNTHETIC_MODALITIES,
+    SYNTHETIC_MODALITY_MULTIMODAL_VQA,
+    SYNTHETIC_MODALITY_OCR_DOCUMENT,
+    SYNTHETIC_MODALITY_PROCEDURAL_SIM,
+    SYNTHETIC_MODALITY_SPEECH_ASR,
+)
+from simulate.models import (
+    HarnessCorpusSource,
+    HarnessEnvironmentRelease,
+    HarnessSuiteRelease,
+    HostedHarnessArtifact,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+    Scenarios,
+)
+from simulate.models.harness_scenario_tags import HarnessScenarioTags
+from simulate.models.rl_catalog import HOSTABLE_CORPUS_LICENSES
+from simulate.serializers.harness_environment import HarnessScenarioRowSerializer
+from simulate.serializers.harness_release import HarnessDesignRequestSerializer
+from simulate.serializers.rl_corpora import HarnessCorpusRegisterRequestSerializer
+from simulate.services import (
+    browser_surface,
+    harness_designs,
+    harness_releases,
+    harness_scenarios,
+)
+from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
+
+_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+_WAV_BYTES = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 64
+_NO_CAST: dict = {"targets": None, "fault_targets": [], "actor_cast": []}
+
+
+def _make_tar_gz(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for path, body in files.items():
+            info = tarfile.TarInfo(name=path)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+def _sha256_id(data: bytes) -> str:
+    return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def _make_design_job(
+    organization: Organization,
+    *,
+    modality: str,
+    synthesis: dict | None = None,
+) -> HostedHarnessJob:
+    payload = harness_designs.design_payload(
+        organization,
+        name=f"Unified {modality} env",
+        requirements=f"Build diverse edge-case scenarios for {modality}.",
+        modality=modality,
+        synthesis=synthesis,
+    )
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"unified-design-{modality}-{uuid4().hex[:8]}",
+    )
+    return job
+
+
+# ---------------------------------------------------------------------------
+# 1. Unified Design Dispatch & Preserved TTS / Ceiling / Serializer Contracts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("modality", SYNTHETIC_MODALITIES)
+@pytest.mark.django_db
+def test_design_launch_dispatches_all_synthetic_modalities_through_unified_alk_builder(
+    modality: str, monkeypatch
+) -> None:
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("VERTEX_PROJECT_ID", raising=False)
+    monkeypatch.delenv("VERTEX_TTS_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_TTS_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_TTS_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setenv("CARTESIA_API_KEY", "test-cartesia-key")
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_design_job(org, modality=modality)
+
+    launch = harness_designs.design_launch_for(job)
+    assert launch is not None
+    # Unified ALK builder command — NEVER the deleted fi.alk.synth.hosted silo!
+    assert "python -m fi.alk.harness.design hosted" in launch.command
+    assert "fi.alk.synth.hosted" not in launch.command
+    assert launch.execution_target == "e2b"
+    assert launch.output_dir == harness_designs.DESIGN_OUTPUT
+    assert harness_designs.design_output_dir_for(job) == harness_designs.DESIGN_OUTPUT
+    assert (
+        harness_designs.design_output_max_bytes_for(job)
+        == harness_designs.SYNTHETIC_DESIGN_OUTPUT_MAX_BYTES
+    )
+
+    if modality == SYNTHETIC_MODALITY_SPEECH_ASR:
+        assert dict(launch.env) == {"CARTESIA_API_KEY": "test-cartesia-key"}
+        assert launch.egress_hosts == ("api.cartesia.ai",)
+    else:
+        assert launch.env == ()
+        assert launch.egress_hosts == ()
+
+
+@pytest.mark.django_db
+def test_design_output_max_bytes_keeps_64mib_for_chat_and_voice() -> None:
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    for modality in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE):
+        job = _make_design_job(org, modality=modality)
+        assert (
+            harness_designs.design_output_max_bytes_for(job)
+            == harness_designs.DESIGN_OUTPUT_MAX_BYTES
+        )
+
+
+def test_platform_tts_env_and_egress_priority_and_elevenlabs_rejection(
+    monkeypatch,
+) -> None:
+    for var in (
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
+        "VERTEX_PROJECT_ID",
+        "GOOGLE_CLOUD_LOCATION",
+        "VERTEX_LOCATION",
+        "VERTEX_TTS_ACCESS_TOKEN",
+        "GOOGLE_CLOUD_TTS_ACCESS_TOKEN",
+        "GOOGLE_CLOUD_TTS_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "CARTESIA_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(harness_designs, "_mint_vertex_tts_access_token", lambda: None)
+
+    # ElevenLabs hard-rejected across spellings
+    for bad in ("elevenlabs", "Eleven_Labs", "eleven-labs", "11labs"):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            harness_designs.platform_tts_env_and_egress(bad)
+        assert exc_info.value.code == "excluded_tts_backend"
+        assert "ElevenLabs" in exc_info.value.message
+
+    # OpenAI rejected as unsupported
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_designs.platform_tts_env_and_egress("openai")
+    assert exc_info.value.code == "invalid_tts_backend"
+
+    # Priority: Vertex -> Gemini -> Cartesia
+    monkeypatch.setenv("CARTESIA_API_KEY", "cart-1")
+    env, hosts = harness_designs.platform_tts_env_and_egress("auto")
+    assert env == {"CARTESIA_API_KEY": "cart-1"}
+    assert hosts == ["api.cartesia.ai"]
+
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-1")
+    env, hosts = harness_designs.platform_tts_env_and_egress("auto")
+    assert env == {"GEMINI_API_KEY": "gem-1"}
+    assert hosts == ["generativelanguage.googleapis.com"]
+
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "gcp-proj")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/host/secret/sa.json")
+    monkeypatch.setattr(
+        harness_designs, "_mint_vertex_tts_access_token", lambda: "ya29.short-lived"
+    )
+    env, hosts = harness_designs.platform_tts_env_and_egress("auto")
+    assert env["VERTEX_TTS_ACCESS_TOKEN"] == "ya29.short-lived"
+    assert env["GOOGLE_CLOUD_PROJECT"] == "gcp-proj"
+    assert "GOOGLE_APPLICATION_CREDENTIALS" not in env
+    assert hosts == ["texttospeech.googleapis.com"]
+
+
+def test_design_request_serializer_accepts_unified_modalities_without_synthesis_form() -> None:
+    for modality in SYNTHETIC_MODALITIES:
+        ser = HarnessDesignRequestSerializer(
+            data={
+                "name": f"Design {modality}",
+                "requirements": "Generate diverse edge-case scenarios.",
+                "modality": modality,
+                "idempotency_key": f"design-{modality}-1",
+            }
+        )
+        assert ser.is_valid(), ser.errors
+        assert ser.validated_data["modality"] == modality
+
+    # ElevenLabs still rejected if optional synthesis block is passed
+    bad_ser = HarnessDesignRequestSerializer(
+        data={
+            "name": "Speech env",
+            "requirements": "Noisy clinic calls",
+            "modality": SYNTHETIC_MODALITY_SPEECH_ASR,
+            "idempotency_key": "design-speech-bad",
+            "synthesis": {"tts_backend": "elevenlabs"},
+        }
+    )
+    assert not bad_ser.is_valid()
+
+
+@pytest.mark.django_db
+def test_register_preserves_synthetic_modality_in_design_result(
+    tmp_path: Path, monkeypatch
+) -> None:
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_design_job(org, modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    attempt_id = uuid4()
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "suite").mkdir()
+    (tmp_path / "result.json").write_text(
+        json.dumps(
+            {
+                "attempt_id": str(attempt_id),
+                "status": "completed",
+                "modality": SYNTHETIC_MODALITY_OCR_DOCUMENT,
+                "environment": {"digest": "sha256:" + "a" * 64},
+                "suite": {"digest": "sha256:" + "b" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    fake_env = SimpleNamespace(id=uuid4(), digest="sha256:" + "a" * 64, name="ocr_env")
+    fake_suite = SimpleNamespace(
+        id=uuid4(),
+        digest="sha256:" + "b" * 64,
+        name="ocr_suite",
+        personas=[{"scenario_key": "void_invoice"}],
+    )
+    monkeypatch.setattr(
+        harness_designs, "register_release", lambda *a, **kw: (fake_env, fake_suite)
+    )
+
+    design_result, failure = harness_designs._register(job, tmp_path, attempt_id)
+    assert failure is None
+    assert design_result["modality"] == SYNTHETIC_MODALITY_OCR_DOCUMENT
+    assert design_result["suite"]["scenarios"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 2. Sealed Suite Indexing (Media Artifacts + Full HostedHarnessScenario Fields)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_index_suite_release_scenarios_materialized_all_modalities_and_media_artifacts(
+    monkeypatch,
+) -> None:
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_design_job(org, modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+
+    env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=org,
+        digest="sha256:" + "1" * 64,
+        name="unified_multimodal_env",
+        object_key=f"harness-releases/{org.id}/env/1.tar.gz",
+        manifest={"name": "unified_multimodal_env"},
+        tools=[],
+        policy={},
+    )
+
+    ocr_media_id = _sha256_id(_PNG_BYTES)
+    asr_media_id = _sha256_id(_WAV_BYTES)
+    vqa_png = b"\x89PNG\r\n\x1a\n" + b"\x01" * 64
+    vqa_media_id = _sha256_id(vqa_png)
+
+    ocr_doc = {
+        "key": "ocr_void_gst_invoice",
+        "name": "[OCR] Cancelled GST invoice with diagonal VOID stamp",
+        "brief": "Detects diagonal VOID stamp and extracts vendor GSTIN despite partial occlusion.",
+        "use_case": "Stamps & Status Overlays",
+        "tags": ["cancelled", "stamp", "gst"],
+        "split": "train",
+        "must_pass": True,
+        "persona": {"name": "AP Invoice Extractor", "role": "OCR extraction agent"},
+        "sub_goals": [
+            {
+                "name": "Detect CANCELLED status",
+                "check": "result.get('document_status') == 'CANCELLED'",
+                "judged": None,
+            },
+            {
+                "name": "Extract vendor_gstin accurately",
+                "check": "result.get('vendor_gstin') == gt['vendor_gstin']",
+                "judged": None,
+            },
+        ],
+        "materialization_spec": {
+            "type": "document",
+            "spec": {
+                "family": "invoice",
+                "language": "en",
+                "field_overrides": {
+                    "vendor_gstin": "07AABCT1234L1ZP",
+                    "grand_total": 52340.0,
+                },
+                "mutations": [
+                    {"op": "diagonal_stamp", "text": "VOID", "opacity": 0.7},
+                    {"op": "office_scan"},
+                ],
+            },
+        },
+        "media_artifact_id": ocr_media_id,
+        "media_kind": "image",
+        "media_mime": "image/png",
+        "media_path": "scenarios/ocr_void_gst_invoice/media.png",
+        "ground_truth_digest": "sha256:" + "a" * 64,
+        "verifier_id": "ocr_field_f1.v1",
+    }
+
+    asr_doc = {
+        "key": "asr_horn_self_correction",
+        "name": "[ASR] Self-corrected OTP over street horn burst",
+        "brief": "Caller corrects OTP digits mid-sentence while a traffic horn interrupts.",
+        "use_case": "Noisy Telephony & Self-Correction",
+        "tags": ["telephony", "horn", "otp"],
+        "split": "test",
+        "must_pass": True,
+        "sub_goals": ["Exact normalized OTP transcription"],
+        "tests": "assert wer(pred, 'four eight two nine') < 0.05",
+        "materialization_spec": {
+            "type": "utterance",
+            "spec": {
+                "domain": "clinic_intake",
+                "language": "en",
+                "written_form": "My OTP is 4829, sorry not 4729.",
+                "spoken_form": "my o t p is four eight two nine sorry not four seven two nine",
+                "text": "My OTP is 4829",
+                "mutations": [
+                    {"op": "telephony_8k"},
+                    {"op": "street_horn_burst", "snr_db": 6.0},
+                ],
+            },
+        },
+        "media_artifact_id": asr_media_id,
+        "media_kind": "audio",
+        "media_mime": "audio/wav",
+        "media_path": "scenarios/asr_horn_self_correction/media.wav",
+        "ground_truth_digest": "sha256:" + "b" * 64,
+        "verifier_id": "asr_wer.v1",
+    }
+
+    vqa_doc = {
+        "key": "vqa_dual_axis_trap",
+        "name": "[VQA] Dual-axis revenue chart with overlapping labels",
+        "description": "Tests reading secondary Y-axis percentage instead of primary revenue axis.",
+        "use_case": "Chart Traps",
+        "tags": ["chart", "dual_axis"],
+        "split": "test",
+        "must_pass": False,
+        "sub_goals": ["Read secondary axis accurately"],
+        "materialization_spec": {
+            "type": "visual",
+            "spec": {
+                "layout": "dual_axis_bar",
+                "custom_html": "<svg data-gt='34.5%'>secret</svg>",
+                "qa_tasks": [
+                    {
+                        "question": "What is Q3 margin percentage?",
+                        "answer": "34.5%",
+                        "expected": 34.5,
+                    }
+                ],
+                "mutations": [{"op": "overlapping_labels"}],
+            },
+        },
+        "media_artifact_id": vqa_media_id,
+        "media_kind": "image",
+        "media_mime": "image/png",
+        "media_path": "scenarios/vqa_dual_axis_trap/media.png",
+        "ground_truth_digest": "sha256:" + "c" * 64,
+        "verifier_id": "vqa_exact.v1",
+    }
+
+    proc_doc = {
+        "key": "proc_typhoon_berth_outage",
+        "name": "[Proc] Category-4 typhoon closing berths 2-3 with medical cargo",
+        "brief": "Reschedule urgent medical vessel within 6h deadline while berths 2-3 are closed.",
+        "use_case": "Port Crisis Scheduling",
+        "tags": ["typhoon", "portsim"],
+        "split": "test",
+        "must_pass": True,
+        "sub_goals": ["Zero crane overlap", "Medical cargo on time"],
+        "materialization_spec": {
+            "type": "procedural_task",
+            "spec": {
+                "domain": "portsim",
+                "tier": "hard",
+                "closed_berths": [2, 3],
+                "optimal_value": 142.5,
+                "optimal_certificate": {"assignments": [1, 4, 1]},
+            },
+        },
+        "media_artifact_id": "",
+        "media_kind": "",
+        "ground_truth_digest": "sha256:" + "d" * 64,
+        "verifier_id": "portsim_cpsat.v1",
+    }
+
+    suite_tar = _make_tar_gz(
+        {
+            "scenarios/ocr_void_gst_invoice/scenario.json": json.dumps(ocr_doc).encode(),
+            "scenarios/ocr_void_gst_invoice/media.png": _PNG_BYTES,
+            "scenarios/asr_horn_self_correction/scenario.json": json.dumps(
+                asr_doc
+            ).encode(),
+            "scenarios/asr_horn_self_correction/media.wav": _WAV_BYTES,
+            "scenarios/vqa_dual_axis_trap/scenario.json": json.dumps(vqa_doc).encode(),
+            "scenarios/vqa_dual_axis_trap/media.png": vqa_png,
+            "scenarios/proc_typhoon_berth_outage/scenario.json": json.dumps(
+                proc_doc
+            ).encode(),
+        }
+    )
+
+    suite_rel = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=org,
+        digest="sha256:" + "2" * 64,
+        name="unified_suite",
+        environment=env_rel,
+        object_key=f"harness-releases/{org.id}/suite/2.tar.gz",
+        manifest={
+            "name": "unified_suite",
+            "scenarios": [
+                {
+                    "key": "ocr_void_gst_invoice",
+                    "path": "scenarios/ocr_void_gst_invoice/scenario.json",
+                },
+                {
+                    "key": "asr_horn_self_correction",
+                    "path": "scenarios/asr_horn_self_correction/scenario.json",
+                },
+                {
+                    "key": "vqa_dual_axis_trap",
+                    "path": "scenarios/vqa_dual_axis_trap/scenario.json",
+                },
+                {
+                    "key": "proc_typhoon_berth_outage",
+                    "path": "scenarios/proc_typhoon_berth_outage/scenario.json",
+                },
+            ],
+        },
+        personas=[],
+    )
+
+    # Pre-link a dedicated Scenarios row to verify linked Scenarios sync
+    linked_scenario = Scenarios.objects.create(
+        name="placeholder",
+        description="",
+        source="unified",
+        organization=org,
+    )
+    HostedHarnessScenario.no_workspace_objects.create(
+        job=job,
+        scenario_key="ocr_void_gst_invoice",
+        scenario=linked_scenario,
+    )
+
+    uploaded: list[tuple[str, bytes, str]] = []
+    monkeypatch.setattr(harness_releases, "_download", lambda _key: suite_tar)
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: uploaded.append((key, body, content_type)),
+    )
+
+    count = harness_releases.index_suite_release_scenarios(job, suite_rel, prune=True)
+    assert count == 4
+
+    # 3 media files uploaded to private storage under org-scoped harness-trial-media/
+    assert len(uploaded) == 3
+    for obj_key, _body, _ct in uploaded:
+        assert obj_key.startswith(f"harness-trial-media/{org.id}/scenarios/{job.id}/")
+
+    # 3 HostedHarnessArtifact rows created matching sha256 digests
+    artifacts = {
+        art.sha256: art
+        for art in HostedHarnessArtifact.no_workspace_objects.filter(job=job)
+    }
+    assert len(artifacts) == 3
+    ocr_hex = hashlib.sha256(_PNG_BYTES).hexdigest()
+    asr_hex = hashlib.sha256(_WAV_BYTES).hexdigest()
+    assert artifacts[ocr_hex].kind == "scenario_image"
+    assert artifacts[ocr_hex].content_type == "image/png"
+    assert artifacts[asr_hex].kind == "scenario_audio"
+    assert artifacts[asr_hex].content_type == "audio/wav"
+
+    # Full HostedHarnessScenario rows populated
+    rows = {
+        r.scenario_key: r
+        for r in HostedHarnessScenario.no_workspace_objects.filter(job=job)
+    }
+    ocr_row = rows["ocr_void_gst_invoice"]
+    assert ocr_row.name == "[OCR] Cancelled GST invoice with diagonal VOID stamp"
+    assert "VOID stamp" in ocr_row.instruction
+    assert ocr_row.use_case == "Stamps & Status Overlays"
+    assert ocr_row.sub_goals == [
+        "Detect CANCELLED status",
+        "Extract vendor_gstin accurately",
+    ]
+    assert ocr_row.media_artifact_id == ocr_media_id
+    assert ocr_row.media_kind == "image"
+    assert ocr_row.ground_truth_digest == "sha256:" + "a" * 64
+    assert ocr_row.split == "train"
+    assert ocr_row.materialization_spec["type"] == "document"
+
+    # Linked Scenarios row synced cleanly
+    linked_scenario.refresh_from_db()
+    assert linked_scenario.name == ocr_row.name
+    assert linked_scenario.description == ocr_row.instruction
+    assert linked_scenario.metadata["media_artifact_id"] == ocr_media_id
+    assert linked_scenario.metadata["split"] == "train"
+
+    # Tags seeded into HarnessScenarioTags
+    tag_row = HarnessScenarioTags.no_workspace_objects.get(
+        environment=job, scenario_key="ocr_void_gst_invoice"
+    )
+    assert tag_row.tags == ["cancelled", "stamp", "gst"]
+
+    # Serializer & presigned URL resolution (batch + single-row)
+    monkeypatch.setattr(
+        harness_scenarios,
+        "_presign_artifact_object_key",
+        lambda key: f"https://signed.example.com/{key}?sig=ok",
+    )
+    batch_urls = harness_scenarios.scenario_media_preview_urls(job, rows.values())
+    assert ocr_media_id in batch_urls
+    assert asr_media_id in batch_urls
+    assert vqa_media_id in batch_urls
+
+    # TRAIN scenario preserves spec and exposes signed media_preview_url
+    train_api_row = harness_scenarios.scenario_row(
+        ocr_row, **_NO_CAST, media_preview_urls=batch_urls
+    )
+    assert train_api_row["media_preview_url"].startswith(
+        "https://signed.example.com/harness-trial-media/"
+    )
+    assert train_api_row["media_kind"] == "image"
+    assert train_api_row["split"] == "train"
+    assert train_api_row["ground_truth_digest"] == "sha256:" + "a" * 64
+    assert train_api_row["brief"] == ocr_row.instruction
+    assert (
+        train_api_row["materialization_spec"]["spec"]["field_overrides"]["vendor_gstin"]
+        == "07AABCT1234L1ZP"
+    )
+
+    # DRF response serializer accepts all new fields cleanly
+    drf_ser = HarnessScenarioRowSerializer(train_api_row)
+    serialized = drf_ser.data
+    assert serialized["media_preview_url"] == train_api_row["media_preview_url"]
+    assert serialized["media_kind"] == "image"
+    assert serialized["split"] == "train"
+    assert serialized["ground_truth_digest"] == "sha256:" + "a" * 64
+
+    # -----------------------------------------------------------------------
+    # 3. INV-2 SECURITY GATE: Zero TEST-split GT leak across ALL modalities!
+    # -----------------------------------------------------------------------
+    asr_api_row = harness_scenarios.scenario_row(
+        rows["asr_horn_self_correction"], **_NO_CAST, media_preview_urls=batch_urls
+    )
+    assert asr_api_row["split"] == "test"
+    assert asr_api_row["media_kind"] == "audio"
+    assert asr_api_row["media_preview_url"].endswith(".wav?sig=ok")
+    assert asr_api_row["tests"] == ""  # check code redacted on test split!
+    asr_spec = asr_api_row["materialization_spec"]["spec"]
+    for forbidden in ("written_form", "spoken_form", "text", "transcript"):
+        assert forbidden not in asr_spec
+    assert "4829" not in json.dumps(asr_api_row)
+    assert "four eight two nine" not in json.dumps(asr_api_row)
+    # Safe acoustic mutation descriptors preserved
+    assert [m["op"] for m in asr_spec["mutations"]] == [
+        "telephony_8k",
+        "street_horn_burst",
+    ]
+
+    vqa_api_row = harness_scenarios.scenario_row(
+        rows["vqa_dual_axis_trap"], **_NO_CAST, media_preview_urls=batch_urls
+    )
+    assert vqa_api_row["split"] == "test"
+    vqa_spec = vqa_api_row["materialization_spec"]["spec"]
+    assert "custom_html" not in vqa_spec
+    assert len(vqa_spec["qa_tasks"]) == 1
+    assert vqa_spec["qa_tasks"][0]["question"] == "What is Q3 margin percentage?"
+    assert "answer" not in vqa_spec["qa_tasks"][0]
+    assert "expected" not in vqa_spec["qa_tasks"][0]
+    assert "34.5" not in json.dumps(vqa_api_row)
+
+    proc_api_row = harness_scenarios.scenario_row(
+        rows["proc_typhoon_berth_outage"], **_NO_CAST, media_preview_urls=batch_urls
+    )
+    assert proc_api_row["split"] == "test"
+    assert proc_api_row["media_preview_url"] is None
+    assert proc_api_row["media_kind"] == ""
+    proc_spec = proc_api_row["materialization_spec"]["spec"]
+    assert proc_spec["domain"] == "portsim"
+    assert proc_spec["closed_berths"] == [2, 3]
+    assert "optimal_value" not in proc_spec
+    assert "optimal_certificate" not in proc_spec
+    assert "142.5" not in json.dumps(proc_api_row)
+
+
+@pytest.mark.parametrize("held_out_split", ["test", "TEST", "blind", "held_out"])
+def test_inv2_sanitize_materialization_spec_strips_document_field_overrides_and_overwrites(
+    held_out_split: str,
+) -> None:
+    raw = {
+        "type": "document",
+        "spec": {
+            "family": "invoice",
+            "language": "en",
+            "field_overrides": {
+                "vendor_gstin": "07AABCT1234L1ZP",
+                "grand_total": 52340.0,
+            },
+            "custom_html": "<div data-gt='52340.00'>secret</div>",
+            "mutations": [
+                {
+                    "op": "handwritten_overwrite",
+                    "target_field": "grand_total",
+                    "original_value": 500.0,
+                    "new_value": 450.0,
+                },
+                {"op": "diagonal_stamp", "text": "VOID", "opacity": 0.7},
+            ],
+        },
+    }
+    sanitized = harness_scenarios.sanitize_materialization_spec(
+        raw, split=held_out_split
+    )
+    assert sanitized is not None
+    spec = sanitized["spec"]
+    assert "field_overrides" not in spec
+    assert "custom_html" not in spec
+    assert spec["family"] == "invoice"
+    assert spec["mutations"][0] == {
+        "op": "handwritten_overwrite",
+        "target_field": "grand_total",
+    }
+    assert spec["mutations"][1]["op"] == "diagonal_stamp"
+    dumped = json.dumps(sanitized)
+    for leaked in ("07AABCT1234L1ZP", "52340", "450.0", "500.0", "data-gt"):
+        assert leaked not in dumped
+
+
+@pytest.mark.django_db
+def test_index_suite_release_scenarios_rejects_digest_mismatch_and_unsafe_mime(
+    monkeypatch,
+) -> None:
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_design_job(org, modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=org,
+        digest="sha256:" + "3" * 64,
+        name="env_bad",
+        object_key=f"harness-releases/{org.id}/env/3.tar.gz",
+        manifest={"name": "env_bad"},
+        tools=[],
+        policy={},
+    )
+
+    # 1. Digest mismatch fails closed
+    bad_digest_doc = {
+        "key": "tampered",
+        "name": "Tampered",
+        "media_artifact_id": "sha256:" + "f" * 64,
+        "media_kind": "image",
+        "media_mime": "image/png",
+        "media_path": "scenarios/tampered/media.png",
+    }
+    tar_bad_digest = _make_tar_gz(
+        {
+            "scenarios/tampered/scenario.json": json.dumps(bad_digest_doc).encode(),
+            "scenarios/tampered/media.png": _PNG_BYTES,
+        }
+    )
+    suite_bad_digest = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=org,
+        digest="sha256:" + "4" * 64,
+        name="suite_bad_digest",
+        environment=env_rel,
+        object_key=f"harness-releases/{org.id}/suite/4.tar.gz",
+        manifest={
+            "name": "suite_bad_digest",
+            "scenarios": [
+                {"key": "tampered", "path": "scenarios/tampered/scenario.json"}
+            ],
+        },
+        personas=[],
+    )
+    monkeypatch.setattr(harness_releases, "_download", lambda _key: tar_bad_digest)
+    monkeypatch.setattr(harness_releases, "put_private", MagicMock())
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases.index_suite_release_scenarios(job, suite_bad_digest)
+    assert exc_info.value.code == "release_invalid"
+
+    # 2. Unsafe MIME (image/svg+xml) fails closed
+    bad_mime_doc = {
+        "key": "xss_svg",
+        "name": "XSS SVG",
+        "media_kind": "image",
+        "media_mime": "image/svg+xml",
+        "media_path": "scenarios/xss_svg/media.svg",
+    }
+    tar_bad_mime = _make_tar_gz(
+        {
+            "scenarios/xss_svg/scenario.json": json.dumps(bad_mime_doc).encode(),
+            "scenarios/xss_svg/media.svg": b"<svg onload=alert(1)/>",
+        }
+    )
+    suite_bad_mime = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=org,
+        digest="sha256:" + "5" * 64,
+        name="suite_bad_mime",
+        environment=env_rel,
+        object_key=f"harness-releases/{org.id}/suite/5.tar.gz",
+        manifest={
+            "name": "suite_bad_mime",
+            "scenarios": [{"key": "xss_svg", "path": "scenarios/xss_svg/scenario.json"}],
+        },
+        personas=[],
+    )
+    monkeypatch.setattr(harness_releases, "_download", lambda _key: tar_bad_mime)
+    with pytest.raises(HostedHarnessError) as exc_info:
+        harness_releases.index_suite_release_scenarios(job, suite_bad_mime)
+    assert exc_info.value.code == "release_invalid"
+
+
+# ---------------------------------------------------------------------------
+# 4. Browser Surface Replay for Unified Materialized Scenarios (Env Fallback)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_browser_surface_resolves_unified_scenario_media_from_parent_environment_job(
+    monkeypatch,
+) -> None:
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    env_job = _make_design_job(org, modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    run_job = _make_design_job(org, modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+    run_job.environment = env_job
+    run_job.state = HostedHarnessJob.State.COMPLETED
+    run_job.save(update_fields=["environment", "state", "updated_at"])
+
+    img_hex = hashlib.sha256(_PNG_BYTES).hexdigest()
+    obj_key = f"harness-trial-media/{org.id}/scenarios/{env_job.id}/{img_hex}.png"
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=img_hex,
+        kind="scenario_image",
+        size=len(_PNG_BYTES),
+        content_type="image/png",
+        object_key=obj_key,
+        scenario_key="ocr_void_gst_invoice",
+    )
+
+    monkeypatch.setattr(
+        browser_surface,
+        "_resolve_media_url",
+        lambda url, key: f"https://signed.example.com/{key}" if key else url,
+    )
+
+    call_exec = SimpleNamespace(
+        hosted_harness_job_id=run_job.id,
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(organization_id=org.id, workspace_id=None)
+        ),
+        call_metadata={
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_artifact_id": f"sha256:{img_hex}",
+                    "prediction": {"document_status": "CANCELLED"},
+                    "reference": {"document_status": "CANCELLED"},
+                    "score": 1.0,
+                    "passed": True,
+                    "verifier_id": "ocr_field_f1.v1",
+                }
+            }
+        },
+    )
+
+    evidence = browser_surface.build_visual_evidence(call_exec)
+    assert evidence is not None
+    episode = evidence["corpus_episode"]
+    assert episode["media_kind"] == "image"
+    assert episode["media_url"] == f"https://signed.example.com/{obj_key}"
+    assert episode["reference_redacted"] is True
+    assert "reference" not in episode
+
+
+# ---------------------------------------------------------------------------
+# 5. Prebuilt RL Catalog Corpora Preservation Check
+# ---------------------------------------------------------------------------
+
+
+def test_prebuilt_rl_corpora_contracts_preserved() -> None:
+    assert "LicenseRef-FutureAGI-Synthetic" in HOSTABLE_CORPUS_LICENSES
+    assert HarnessCorpusSource.Provider.PLATFORM == "platform"
+    bad_byo = HarnessCorpusRegisterRequestSerializer(
+        data={
+            "provider": "platform",
+            "bucket": "rl-bucket",
+            "prefix": "rl-catalog/demo",
+            "license_spdx": "CC-BY-4.0",
+            "commercial_use": True,
+        }
+    )
+    assert not bad_byo.is_valid()

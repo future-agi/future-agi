@@ -2221,6 +2221,9 @@ _CORPUS_ARTIFACT_ID_RE = re.compile(r"^sha256:([0-9a-f]{64})$", re.IGNORECASE)
 _CORPUS_MEDIA_ARTIFACT_KINDS: frozenset[str] = frozenset(
     {
         "screenshot",
+        "scenario_image",
+        "scenario_audio",
+        "scenario_media",
         "recording_combined",
         "recording_stereo",
         "recording_customer",
@@ -2231,6 +2234,7 @@ _CORPUS_MEDIA_ARTIFACT_KINDS: frozenset[str] = frozenset(
 )
 _CORPUS_AUDIO_ARTIFACT_KINDS: frozenset[str] = frozenset(
     {
+        "scenario_audio",
         "recording_combined",
         "recording_stereo",
         "recording_customer",
@@ -2331,12 +2335,21 @@ def _enrich_corpus_episode_media(
     if job_id is None:
         return episode_payload
 
-    from simulate.models.hosted_harness import HostedHarnessArtifact
+    from simulate.models.hosted_harness import HostedHarnessArtifact, HostedHarnessJob
     from simulate.services.hosted_harness_ingestion import artifact_read_url
     from tfc.utils.storage_client import PRIVATE_PREFIXES
 
+    candidate_job_ids = [job_id]
+    parent_env_id = (
+        HostedHarnessJob._base_manager.filter(id=job_id)
+        .values_list("environment_id", flat=True)
+        .first()
+    )
+    if parent_env_id is not None and parent_env_id != job_id:
+        candidate_job_ids.append(parent_env_id)
+
     qs = HostedHarnessArtifact.no_workspace_objects.filter(
-        job_id=job_id,
+        job_id__in=candidate_job_ids,
         sha256=hex_digest,
         kind__in=_CORPUS_MEDIA_ARTIFACT_KINDS,
         job__deleted=False,
@@ -2359,7 +2372,10 @@ def _enrich_corpus_episode_media(
             else qs.filter(job__workspace_id__isnull=True)
         )
 
-    artifact = qs.only("object_key", "kind", "content_type").first()
+    artifacts = list(qs.only("job_id", "object_key", "kind", "content_type"))
+    artifact = next((a for a in artifacts if a.job_id == job_id), None) or (
+        artifacts[0] if artifacts else None
+    )
     if artifact is None or not isinstance(artifact.object_key, str):
         return episode_payload
     object_key = artifact.object_key.strip()
@@ -2375,7 +2391,9 @@ def _enrich_corpus_episode_media(
         art_ct = str(artifact.content_type or "").strip().lower()
         if art_kind in _CORPUS_AUDIO_ARTIFACT_KINDS or art_ct.startswith("audio/"):
             enriched["media_kind"] = "audio"
-        elif art_kind == "screenshot" or art_ct.startswith("image/"):
+        elif art_kind in {"screenshot", "scenario_image"} or art_ct.startswith(
+            "image/"
+        ):
             enriched["media_kind"] = "image"
     if not _non_empty_text(enriched.get("media_mime")) and _non_empty_text(
         artifact.content_type

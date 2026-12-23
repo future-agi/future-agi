@@ -461,6 +461,16 @@ class HostedHarnessScenario(BaseModel):
         max_length=16, blank=True, default="", db_default="", db_index=True
     )
     surface_task = models.JSONField(null=True, blank=True)
+    # Unified synthetic-modality materialization fields (OCR/ASR/VQA/Procedural).
+    media_artifact_id = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    media_kind = models.CharField(max_length=32, blank=True, default="", db_default="")
+    materialization_spec = models.JSONField(null=True, blank=True)
+    ground_truth_digest = models.CharField(
+        max_length=128, blank=True, default="", db_default=""
+    )
+    split = models.CharField(max_length=16, blank=True, default="", db_default="")
     # Archived: out of future selection, identity, runs and evidence kept; restore puts it back.
     archived_at = models.DateTimeField(null=True, blank=True)
     archived_by = models.ForeignKey(

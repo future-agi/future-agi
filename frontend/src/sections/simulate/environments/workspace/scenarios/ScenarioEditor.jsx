@@ -4,6 +4,7 @@ import {
   Alert,
   Autocomplete,
   Box,
+  Chip,
   Divider,
   IconButton,
   Stack,
@@ -23,7 +24,14 @@ import {
   focusBuilderChat,
   subscribeBuilderChatFocus,
 } from "../../buildEnvironment/console/builderChatFocusBus";
+import { injectComposerScaffold } from "../../buildEnvironment/console/composerScaffoldBus";
 import { SCENARIO_SHAPE } from "./scenarios.shapes";
+import {
+  HELD_OUT_SPLIT_NOTICE,
+  getMaterializationSummary,
+  getScenarioMaterialization,
+  isHeldOutTestSplit,
+} from "./scenarioMaterialization";
 import { genderLabel } from "./personaLabels";
 import {
   EDITOR_COPY,
@@ -320,6 +328,17 @@ export default function ScenarioEditor({
       keywordsEditable ||
       draft.keywords,
   );
+  const materializationSummary = getMaterializationSummary(
+    getScenarioMaterialization(row),
+  );
+  const isTestSplit = isHeldOutTestSplit(row);
+  const handleRefineMutationsInChat = () => {
+    const scenarioLabel = base?.name || row.name || "this scenario";
+    injectComposerScaffold(
+      `refine the materialization mutations for ${scenarioLabel} to …`,
+    );
+    focusBuilderChat();
+  };
   const readOnlyLabelProps = { shrink: true, sx: { color: "text.disabled" } };
   const readOnlyInputProps = {
     readOnly: true,
@@ -674,6 +693,101 @@ export default function ScenarioEditor({
                 </Box>
               )}
             </>
+          )}
+
+          {materializationSummary && (
+            <Stack spacing={1.25} data-testid="scenario-editor-materialization">
+              <Divider />
+              <SectionHeader
+                title="Materialization & mutations"
+                hint="Deterministic fixture directives — refine via the Design chat to re-materialize."
+                tag="Read-only"
+                tagHint="Materialized scenarios are re-generated deterministically through the Design chat."
+                tagIcon="solar:lock-keyhole-linear"
+              />
+              <Box
+                sx={{
+                  p: 1.5,
+                  borderRadius: "8px",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.paper",
+                }}
+              >
+                <Stack spacing={1.25}>
+                  <Stack
+                    direction="row"
+                    spacing={0.75}
+                    flexWrap="wrap"
+                    useFlexGap
+                  >
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label={materializationSummary.typeLabel}
+                    />
+                    {(materializationSummary.family ||
+                      materializationSummary.domain) && (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label={
+                          materializationSummary.family ||
+                          materializationSummary.domain
+                        }
+                      />
+                    )}
+                    {materializationSummary.languages.length > 0 && (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label={materializationSummary.languages.join(", ")}
+                      />
+                    )}
+                  </Stack>
+                  {materializationSummary.mutations.length > 0 && (
+                    <Stack
+                      direction="row"
+                      spacing={0.75}
+                      flexWrap="wrap"
+                      useFlexGap
+                    >
+                      {materializationSummary.mutations.map((label) => (
+                        <Chip
+                          key={label}
+                          size="small"
+                          variant="outlined"
+                          color="primary"
+                          label={label}
+                          data-testid="editor-mutation-chip"
+                          sx={{ fontFamily: "monospace" }}
+                        />
+                      ))}
+                    </Stack>
+                  )}
+                  {isTestSplit && (
+                    <Typography
+                      sx={{ typography: "s3", color: "text.secondary" }}
+                    >
+                      {HELD_OUT_SPLIT_NOTICE}
+                    </Typography>
+                  )}
+                  <Box>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      data-testid="refine-mutations-in-chat-btn"
+                      startIcon={
+                        <Iconify icon="solar:chat-round-line-linear" width={14} />
+                      }
+                      onClick={handleRefineMutationsInChat}
+                    >
+                      Refine mutations in Design chat
+                    </Button>
+                  </Box>
+                </Stack>
+              </Box>
+            </Stack>
           )}
 
           <BuilderEditCommands
