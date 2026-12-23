@@ -372,7 +372,8 @@ def collect(
         elif lane == "model":
             given["partial"] = partial
         if len(parts) == 1:
-            return collector(project, start, end, run, **given)
+            whole: tuple[str, list[dict]] = collector(project, start, end, run, **given)
+            return whole
         origin, found = "", []
         for since, until, first, last in parts:
             if since > start and time.monotonic() - began > PARTS_WITHIN_S:

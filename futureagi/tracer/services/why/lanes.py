@@ -164,7 +164,7 @@ def _quiet(per_hour: dict, at, until) -> bool:
     if any((hour + 12 * HOUR).weekday() == 6 for hour in per_hour):
         return True
     hours = (at + n * HOUR for n in range(1, silence // HOUR + 1))
-    return sum(hour.weekday() < 5 for hour in hours) * HOUR >= QUIET
+    return bool(sum(hour.weekday() < 5 for hour in hours) * HOUR >= QUIET)
 
 
 def _runs(totals: dict, counts: dict) -> dict[str, list[tuple]]:
