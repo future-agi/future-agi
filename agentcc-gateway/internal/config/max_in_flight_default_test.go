@@ -108,6 +108,12 @@ func TestMaxInFlightSetByAnOperatorIsTheCeiling(t *testing.T) {
 		{"file, the default's number", "server:\n  max_in_flight: " + same + "\n", "", "", def, 0},
 		{"environment, the default's number", "", same, "", def, 0},
 		{"file, share set", "server:\n  max_in_flight: 1024\n", "", "64", 1024, 64},
+		{"both, the environment wins", "server:\n  max_in_flight: 1024\n", "2048", "", 2048, 0},
+		{"both, off in the environment", "server:\n  max_in_flight: 1024\n", "0", "", 0, 0},
+		{"both, not a number in the environment", "server:\n  max_in_flight: 1024\n", "many", "", 1024, 0},
+		{"empty variable in the file", "server:\n  max_in_flight: ${UNSET_IN_FLIGHT}\n", "", "", def + def/2, def / 4},
+		{"negative", "server:\n  max_in_flight: -1\n", "", "", -1, 0},
+		{"off, share set", "server:\n  max_in_flight: 0\n", "", "64", 0, 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AGENTCC_MAX_IN_FLIGHT", tc.env)

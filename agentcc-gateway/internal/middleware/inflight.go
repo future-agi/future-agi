@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"cmp"
 	"net/http"
 	"strings"
 	"sync"
@@ -94,12 +93,14 @@ func isHealthProbePath(path string) bool {
 // alone may still use every slot. The MaxInFlight gate in front must admit more
 // than maxInFlight, or no slot is left for the others.
 //
-// An internal key without an organization can carry the platform's calls for
-// many customers, so its share is at least half of maxInFlight.
+// The backend's own key, an internal key of the config without an organization,
+// carries the platform's calls for many customers, so its share is at least half
+// of maxInFlight. Synced internal keys, such as the one of each hosted authoring
+// execution, get the ordinary share.
 //
-// With hardCap, share also holds below maxInFlight, but not for that key, nor
-// for requests that name no tenant (auth off, MCP sign-in): those share one
-// count, and a cap would hold for all of them together.
+// With hardCap, share also holds below maxInFlight, but not for any internal key
+// without an organization, nor for requests that name no tenant (auth off, MCP
+// sign-in): those share one count, and a cap would hold for all of them together.
 //
 // It runs after KeyAuth so tenant identity comes only from the authenticated
 // key or license token, never from caller-supplied headers. When maxInFlight <= 0, the gateway
@@ -119,14 +120,14 @@ func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*htt
 				next.ServeHTTP(w, r)
 				return
 			}
-			tenantKey, internal := inFlightTenant(r)
-			limit, capped := share, hardCap && tenantKey != ""
-			if internal {
-				limit, capped = max(share, maxInFlight/2), false
+			tenantKey, capped, backend := inFlightTenant(r)
+			limit := share
+			if backend {
+				limit = max(share, maxInFlight/2)
 			}
 			mu.Lock()
 			full := maxInFlight > 0 && total >= maxInFlight
-			if counts[tenantKey] >= limit && (full || capped) {
+			if counts[tenantKey] >= limit && (full || hardCap && capped) {
 				mu.Unlock()
 				writeGateError(w, r, &models.APIError{
 					Status:     http.StatusServiceUnavailable,
@@ -156,18 +157,21 @@ func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*htt
 }
 
 // inFlightTenant is the tenant a request counts for, "" when nothing names one,
-// and whether that is an internal key without an organization.
-func inFlightTenant(r *http.Request) (key string, internal bool) {
+// whether a hard cap applies to it, and whether it is the backend's own key.
+func inFlightTenant(r *http.Request) (key string, capped, backend bool) {
 	if id, ok := KeyIdentity(r.Context()); ok {
 		switch {
 		case id.OrgID != "":
-			return "org:" + id.OrgID, false
+			return "org:" + id.OrgID, true, false
 		case id.KeyID != "":
-			return "key:" + id.KeyID, id.Internal
+			return "key:" + id.KeyID, !id.Internal, id.Internal && id.FromConfig
 		}
 	}
 	if c := GetLicenseClaims(r.Context()); c != nil {
-		return "license:" + cmp.Or(c.CustomerID, c.LicenseID), false
+		if c.CustomerID != "" {
+			return "customer:" + c.CustomerID, true, false
+		}
+		return "license:" + c.LicenseID, true, false
 	}
-	return "", false
+	return "", false, false
 }

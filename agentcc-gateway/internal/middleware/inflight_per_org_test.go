@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
 func reqWithIdentity(method, path string, id auth.Identity) *http.Request {
@@ -145,10 +146,19 @@ func TestMaxInFlightPerOrgAppliesOnlyWhenFull(t *testing.T) {
 	}
 	refused := func(id auth.Identity) {
 		t.Helper()
-		rr := httptest.NewRecorder()
-		h.ServeHTTP(rr, reqWithIdentity(http.MethodPost, "/v1/chat/completions", id))
-		if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "org_overloaded") {
-			t.Fatalf("%+v = %d %s, want 503 org_overloaded", id, rr.Code, rr.Body.String())
+		answered := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, reqWithIdentity(http.MethodPost, "/v1/chat/completions", id))
+			answered <- rr
+		}()
+		select {
+		case rr := <-answered:
+			if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "org_overloaded") {
+				t.Fatalf("%+v = %d %s, want 503 org_overloaded", id, rr.Code, rr.Body.String())
+			}
+		case <-entered:
+			t.Fatalf("%+v got a slot, want 503 org_overloaded", id)
 		}
 	}
 
@@ -157,14 +167,15 @@ func TestMaxInFlightPerOrgAppliesOnlyWhenFull(t *testing.T) {
 		hold(orgA)
 	}
 	refused(orgA)
-	// An internal key without an organization keeps half of maxInFlight. The
-	// last one has no identity, as when auth is off.
+	// The backend's own key keeps half of maxInFlight, a synced internal key only
+	// the share. The last one has no identity, as when auth is off.
 	others := []struct {
 		id    auth.Identity
 		share int
 	}{
 		{auth.Identity{KeyID: "k-b", OrgID: "org-b"}, share},
-		{auth.Identity{KeyID: "k-internal", Internal: true}, maxInFlight / 2},
+		{auth.Identity{KeyID: "k-internal", Internal: true, FromConfig: true}, maxInFlight / 2},
+		{auth.Identity{KeyID: "harness_authoring_1", Internal: true}, share},
 		{auth.Identity{}, share},
 	}
 	held := maxInFlight
@@ -195,7 +206,8 @@ func TestMaxInFlightPerOrgHardCapSkipsTheInternalKey(t *testing.T) {
 		{"organization", auth.Identity{KeyID: "k-a", OrgID: "org-a"}, share},
 		{"customer key without an organization", auth.Identity{KeyID: "k-orgless"}, share},
 		{"internal key of an organization", auth.Identity{KeyID: "k-i", OrgID: "org-a", Internal: true}, share},
-		{"internal key without an organization", auth.Identity{KeyID: "k-i", Internal: true}, maxInFlight},
+		{"the backend's key", auth.Identity{KeyID: "k-i", Internal: true, FromConfig: true}, maxInFlight},
+		{"synced internal key without an organization", auth.Identity{KeyID: "harness_authoring_1", Internal: true}, maxInFlight},
 		{"no identity", auth.Identity{}, maxInFlight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -245,6 +257,7 @@ func TestMaxInFlightPerOrgCountsLicenseTokensByCustomer(t *testing.T) {
 		{"another customer", licensed("cust-a", "lic-1"), licensed("cust-b", "lic-3"), http.StatusOK},
 		{"no customer in the token, same license", licensed("", "lic-1"), licensed("", "lic-1"), http.StatusServiceUnavailable},
 		{"no customer in the token, another license", licensed("", "lic-1"), licensed("", "lic-2"), http.StatusOK},
+		{"a customer id equal to a license id", licensed("x-1", "lic-1"), licensed("", "x-1"), http.StatusOK},
 	} {
 		next = tc.while
 		h.ServeHTTP(httptest.NewRecorder(), tc.first)
@@ -281,5 +294,74 @@ func TestMaxInFlightPerOrgRefusalShape(t *testing.T) {
 				t.Errorf("observer saw %+v, want one org_overloaded", observer.seen)
 			}
 		})
+	}
+}
+
+// Known limit: beside one organization that holds every default slot, the
+// backend's key alone can take all the extra ones. Every other caller is then
+// refused until calls end; the slots that become free go to the others.
+func TestInFlightExtraSlotsCanAllGoToTheBackendsKey(t *testing.T) {
+	cfg := config.ServerConfig{MaxInFlight: 512} // not through Load: counts as not set
+	orgA := auth.Identity{KeyID: "k-a", OrgID: "org-a"}
+	backend := auth.Identity{KeyID: "k-internal", Internal: true, FromConfig: true}
+	orgB := auth.Identity{KeyID: "k-b", OrgID: "org-b"}
+	entered, endA, endOthers := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	h := MaxInFlight(cfg.MaxInFlightCeiling())(MaxInFlightPerOrg(cfg.EffectiveMaxInFlightPerOrg(), cfg.MaxInFlight, false)(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			entered <- struct{}{}
+			if id, _ := KeyIdentity(r.Context()); id == orgA {
+				<-endA
+			} else {
+				<-endOthers
+			}
+			w.WriteHeader(http.StatusOK)
+		})))
+	done := make(chan *httptest.ResponseRecorder)
+	// call reports whether the request got a slot, and the refusal if not.
+	call := func(id auth.Identity) (bool, *httptest.ResponseRecorder) {
+		go func() {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, reqWithIdentity(http.MethodPost, "/v1/chat/completions", id))
+			done <- rr
+		}()
+		select {
+		case <-entered:
+			return true, nil
+		case rr := <-done:
+			return false, rr
+		}
+	}
+	served := func(id auth.Identity, n int) {
+		t.Helper()
+		for i := range n {
+			if ok, rr := call(id); !ok {
+				t.Fatalf("call %d of %+v = %d %s, want a slot", i, id, rr.Code, rr.Body.String())
+			}
+		}
+	}
+	refused := func(id auth.Identity, code string) {
+		t.Helper()
+		if ok, rr := call(id); ok || rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), code) {
+			t.Fatalf("call of %+v served=%v %v, want 503 %s", id, ok, rr, code)
+		}
+	}
+
+	served(orgA, 512)
+	served(backend, 256)
+	refused(orgB, "server_overloaded")
+	for range 128 {
+		endA <- struct{}{}
+		<-done
+	}
+	refused(orgA, "org_overloaded")
+	refused(backend, "org_overloaded")
+	served(orgB, 128)
+
+	close(endA)
+	close(endOthers)
+	for range 512 - 128 + 256 + 128 {
+		if rr := <-done; rr.Code != http.StatusOK {
+			t.Fatalf("held call = %d, want 200", rr.Code)
+		}
 	}
 }

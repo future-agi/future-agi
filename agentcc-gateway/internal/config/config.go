@@ -1051,10 +1051,12 @@ type ServerConfig struct {
 	// default MaxInFlight, organizations below it still get slots, up to
 	// MaxInFlightCeiling. When 0 (the default), it derives from the default
 	// MaxInFlight via DefaultMaxInFlightPerOrg and limits nobody below
-	// MaxInFlight, so an organization alone may use every slot; with a
-	// MaxInFlight an operator set, there is no share. A positive value is also
-	// a cap that holds at any time, except for an internal key without an
-	// organization. A negative value turns it and the extra slots off.
+	// MaxInFlight, so an organization alone may use every slot. With a
+	// MaxInFlight an operator set, 0 means no share: one organization can hold
+	// every slot. A positive value is also a cap that holds at any time, on an
+	// empty gateway too, except for an internal key without an organization,
+	// which can still fill the gateway. A negative value turns it and the extra
+	// slots off.
 	// AGENTCC_MAX_IN_FLIGHT_PER_ORG overrides it.
 	MaxInFlightPerOrg     int           `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`

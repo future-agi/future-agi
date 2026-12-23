@@ -72,7 +72,8 @@ func TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders(t *testi
 
 			cfg := config.DefaultConfig()
 			cfg.Auth.Enabled = true
-			// Global gate of 4 -> default per-org share is 1 (4/4), ceiling 6.
+			// Set here and not through Load, it counts as the default, not as an
+			// operator's limit: per-org share 1 (4/4), ceiling 6.
 			cfg.Server.MaxInFlight = 4
 			cfg.Providers = map[string]config.ProviderConfig{
 				"bad":  {BaseURL: badProvider.URL, APIKey: "operator-bad", APIFormat: "openai", Models: []string{"bad-model"}},
