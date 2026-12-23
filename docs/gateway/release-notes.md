@@ -233,32 +233,6 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
-### The memory response cache has a limit in bytes
-
-- The `memory` cache backend removed old replies by count only, 10,000 by
-  default, so large replies could use all the memory of the gateway. It now
-  has a limit on their size too, `cache.max_size_bytes`
-  (`AGENTCC_CACHE_MAX_SIZE_BYTES`), and removes the least recently used replies
-  until both limits fit.
-- The default is a quarter of the Go memory limit (`GOMEMLIMIT`) and at least
-  64 MiB. It is 192 MiB with `docker-compose.yml` and the Helm chart, which set
-  that limit to 768 MiB. Without `GOMEMLIMIT` it is 410 MiB in a 2 GiB
-  container. A negative value turns the limit off.
-- A reply larger than the limit is served and not stored.
-- The semantic `memory` backend has a limit of its own with the same default,
-  `cache.semantic.max_size_bytes` (`AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES`).
-  In a container under 1 GiB with both caches on, set both limits lower than the
-  default.
-
-Proof: `TestMemoryStoresEvictByBytes`,
-`TestMemoryStoresSkipAReplyLargerThanTheLimit`,
-`TestStoreSizeMatchesTheHeap`, `TestResolveMaxBytes`.
-
-**Who notices:** a self-hosted gateway with the `memory` cache whose stored
-replies take more than the default: it keeps fewer of them, so it has fewer
-hits. **What to do:** nothing, or set the limits to the memory you want to
-give the cache.
-
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 
 - `usage-timeseries`, `latency-stats`, `error-breakdown` and
@@ -350,6 +324,32 @@ the missing setting. `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` is now an
 opt-out for a rolling upgrade from a release that cannot read `enc::`; before
 rolling back to such a release, set it and run
 `python manage.py encrypt_provider_credentials --reverse`.
+
+### The memory response cache has a limit in bytes
+
+- The `memory` cache backend removed old replies by count only, 10,000 by
+  default, so large replies could use all the memory of the gateway. It now
+  has a limit on their size too, `cache.max_size_bytes`
+  (`AGENTCC_CACHE_MAX_SIZE_BYTES`), and removes the least recently used replies
+  until both limits fit.
+- The default is a quarter of the Go memory limit (`GOMEMLIMIT`) and at least
+  64 MiB. It is 192 MiB with `docker-compose.yml` and the Helm chart, which set
+  that limit to 768 MiB. Without `GOMEMLIMIT` it is 410 MiB in a 2 GiB
+  container. A negative value turns the limit off.
+- A reply larger than the limit is served and not stored.
+- The semantic `memory` backend has a limit of its own with the same default,
+  `cache.semantic.max_size_bytes` (`AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES`).
+  In a container under 1 GiB with both caches on, set both limits lower than the
+  default.
+
+Proof: `TestMemoryStoresEvictByBytes`,
+`TestMemoryStoresSkipAReplyLargerThanTheLimit`,
+`TestStoreSizeMatchesTheHeap`, `TestResolveMaxBytes`.
+
+**Who notices:** a self-hosted gateway with the `memory` cache whose stored
+replies take more than the default: it keeps fewer of them, so it has fewer
+hits. **What to do:** nothing, or set the limits to the memory you want to
+give the cache.
 
 ### A budget block answers 429 insufficient_quota, not rate_limit_error
 
