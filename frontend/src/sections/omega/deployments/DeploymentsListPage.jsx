@@ -15,6 +15,7 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 import CodeButton from "../code/CodeButton";
 import { deploymentListRequests } from "../code/deploymentRequests";
 import { useCredentials, useDeploymentList } from "./api/queries";
+import AccessTokenNotice from "./components/AccessTokenNotice";
 import DeployIcon from "./components/DeployIcon";
 import DeployInstrumentStrip from "./components/DeployInstrumentStrip";
 import DeploymentErrorState from "./components/DeploymentErrorState";
@@ -22,6 +23,7 @@ import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
+import ManageDialog from "./detail/manage/ManageDialog";
 import { deriveDeploymentStatus, lastFailureOf } from "./lib/deploymentStatus";
 import { isBusy } from "./lib/format";
 import { holdOf } from "./lib/holdState";
@@ -120,6 +122,9 @@ function ListBody() {
   const list = useDeploymentList();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  // The dialog of a row's action, kept here: its row leaves the list when the
+  // action changes the status that is filtered on, or deletes the deployment.
+  const [managing, setManaging] = useState(null);
   const deployments = useMemo(() => list.data ?? [], [list.data]);
 
   const filtered = useMemo(() => {
@@ -224,7 +229,10 @@ function ListBody() {
             }
           />
         ) : (
-          <DeploymentsTable deployments={filtered} />
+          <DeploymentsTable
+            deployments={filtered}
+            onManage={(kind, deployment) => setManaging({ kind, deployment })}
+          />
         )}
       </>
     );
@@ -259,7 +267,32 @@ function ListBody() {
       }
     >
       <DeploymentPreviewNotice />
+      {/* A token nobody has copied yet: the browser asks before it is lost,
+          so the page shows what it asks about. */}
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 1,
+          mb: 1.5,
+          "&:empty": { display: "none" },
+        }}
+      >
+        {deployments.map(({ id, name }) => (
+          <AccessTokenNotice key={id} id={id} name={name} />
+        ))}
+      </Box>
       {content}
+      {managing && (
+        <ManageDialog
+          kind={managing.kind}
+          deployment={
+            deployments.find(({ id }) => id === managing.deployment.id) ??
+            managing.deployment
+          }
+          onClose={() => setManaging(null)}
+        />
+      )}
     </DeploymentsFrame>
   );
 }

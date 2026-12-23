@@ -229,6 +229,8 @@ export function DeployTracker({ id, revision, onEdit }) {
         message={isBusy(status) || failed ? message : null}
         hostOnly={isHostOnly(detail)}
       />
+      {/* The only copy: shown from the first moment, not once the build ends. */}
+      <AccessTokenNotice id={id} />
       {live && detail?.url && (
         <Box
           data-testid="deploy-result"
@@ -239,7 +241,6 @@ export function DeployTracker({ id, revision, onEdit }) {
             label="deployment URL"
             testId="deploy-url"
           />
-          <AccessTokenNotice id={id} />
           <Box
             sx={{
               display: "flex",

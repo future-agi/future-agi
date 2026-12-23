@@ -13,6 +13,7 @@ import { copyText } from "../code/clipboard";
 import { useCanManageDeployments } from "../code/manageRole";
 import { useDeploymentsApi } from "./api/DeploymentsApiContext";
 import { useDeployment, useDeploymentHealth } from "./api/queries";
+import AccessTokenNotice from "./components/AccessTokenNotice";
 import DeployIcon from "./components/DeployIcon";
 import DeploymentErrorState from "./components/DeploymentErrorState";
 import DeploymentsFrame from "./components/DeploymentsFrame";
@@ -298,6 +299,9 @@ function DetailBody({ id, tab }) {
       }
     >
       <HoldNotice deployment={deployment} onDeleted={leave} />
+      <Box sx={{ mb: 2, "&:empty": { display: "none" } }}>
+        <AccessTokenNotice id={deployment.id} />
+      </Box>
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
           sx={{ boxShadow: "none" }}

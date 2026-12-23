@@ -39,6 +39,12 @@ export function manageActions(deployment) {
       reason: blocked || off || (live ? "" : NOT_RUNNING),
     },
     {
+      kind: "token",
+      label: "New access token",
+      icon: "key",
+      reason: blocked || off,
+    },
+    {
       kind: "delete",
       label: "Delete",
       icon: "trash",
