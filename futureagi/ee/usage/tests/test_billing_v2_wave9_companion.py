@@ -717,10 +717,14 @@ class TestExistingFreeOrgKeepsMonthlyAllowances:
             BillingConfigSchema(
                 plans={
                     "free": PlanConfig(
-                        display_name="Free", platform_fee=Decimal("0"), usage_caps="hard"
+                        display_name="Free",
+                        platform_fee=Decimal("0"),
+                        usage_caps="hard",
                     ),
                     "payg": PlanConfig(
-                        display_name="Payg", platform_fee=Decimal("0"), usage_caps="soft"
+                        display_name="Payg",
+                        platform_fee=Decimal("0"),
+                        usage_caps="soft",
                     ),
                 },
                 dimensions={
