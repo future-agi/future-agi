@@ -348,6 +348,22 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### MCP analytics: a good tool call is not shown as "Blocked"
+
+The analytics of Connectors & MCP counted every tool call as a guardrail block,
+because the gateway sends an empty list of blocking checks with each call. The
+success rate was 0%. Now a call is a block only when a guardrail or a rule of the
+organization refused it. A call refused for another reason counts under errors:
+a rate limit, a budget, missing credits, the run guard, a missing sign-in, or a
+tool that is quarantined or not listed. Calls that are already stored are counted
+correctly too.
+
+Proof: `test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it`.
+
+**Who notices:** everyone who reads MCP analytics, also for past days. The success
+rate goes up and the guardrail blocks go down. Errors go up by the calls refused
+for those other reasons. **What to do:** nothing.
+
 ### Threshold alert emails are sent, and Try again sends old webhook events
 
 - Email alerts on a threshold (error rate, p95 latency, spend) are now
@@ -376,6 +392,23 @@ self-hosted install: emails can start within a minute of the deploy.
 **What to do:** check the limits and recipients of your email alerts before
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
+
+### Webhook deliveries: the error is a sentence, not a code
+
+- The delivery log in the console, `GET /agentcc/webhook-events/` and the answer
+  of "Send test" (`POST /agentcc/webhooks/{id}/test/`) showed codes such as
+  `webhook_connection_error`. They now say what happened: the
+  URL did not answer in time, the connection or the TLS setup failed, the URL
+  redirects, or the request failed.
+- Errors that an older release saved with other text show as `HTTP <status>`
+  or as "The request to the webhook URL failed."
+
+Proof: `agentcc/tests/test_webhook_outbound_api.py`.
+
+**Who notices:** a script that compares `last_error`, or the error of a test
+send, with one of the codes. **What to do:** use `status` and
+`last_response_code`, or `success` and `status_code` of a test send. The stored
+values do not change.
 
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 
@@ -742,6 +775,31 @@ organization sets `enabled: true`. Nothing else changes: managed calls still
 need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
+
+### Deployment grants end with their agent key
+
+An agent key can have deployment grants, each a gateway key of its own.
+
+- Revoking or deleting an agent key in the console also revokes the deployment
+  grants made from it.
+- So does replacing it with **Rotate key**, a revoke or a delete in Django
+  admin, and a revoke on the gateway that a key sync learns of. An earlier
+  expiry set in Django admin shortens the grants too.
+- After **Rotate secret**, the grants made before the rotation end together with
+  the old secret.
+
+They kept working until they expired, at most 7 days after they were made. The
+grants of a key that was stopped before this version still run until then.
+
+When the revoke of the old key fails during **Rotate key**, the answer now always
+carries the new secret, with a warning.
+
+Proof: `agentcc/tests/test_deployment_grants_and_adoption.py`.
+
+**Who notices:** a deployment that runs on a grant of an agent key that you
+stop or rotate. After **Rotate secret** it works until the old secret ends; then
+its calls are refused. **What to do:** choose a grace period that is long enough
+for your deployments, and start each of them again before it ends.
 
 ### Scoped allow for the connectors runtime
 
@@ -4698,12 +4756,21 @@ neither served nor named is dropped, as before.
 ### Present but switched off
 
 - **Managed models and credits.** The code to serve models with FutureAGI's
-  own upstream keys, hold and settle prepaid credit, and answer 402 is in
-  this release, but nothing turns it on. No shipped config marks a provider
-  `managed: true`. Without one, the managed admin routes answer 404
-  `managed_models_disabled`, and the console offers no managed models (N7).
-  Do not mark a provider `managed: true` in this release: settled
-  managed spend does not reach the billing ledger yet.
+  own upstream keys (via Vercel AI Gateway at 0% default markup), hold and
+  settle prepaid credit, answer 402, drain settled spend into the billing
+  ledger (`drain_managed_settlements_activity`), and reconcile pending holds
+  (`reconcile_managed_reservations_activity`) is in this release, and stays
+  switched off by default. No shipped config marks a provider `managed: true`,
+  and `AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS` is unset by default. Without a
+  managed provider, managed admin routes answer 404 `managed_models_disabled`
+  and the console offers no managed models (N7).
+- **Self-hosted Stripe startup refusal and Redis requirement.** Self-hosted
+  deployments refuse startup (`ImproperlyConfigured`) if `STRIPE_SECRET_KEY`,
+  `WEBHOOK_SECRET_LIVE`, `WEBHOOK_SECRET_TEST`, or `STRIPE_API_BASE` is set
+  without `CLOUD_DEPLOYMENT`. Redis is required for shared budgets, run
+  budgets, and daily admission caps; without it, blocking budgets fail closed
+  with HTTP `503` (`budget_state_unavailable`) and daily cap activation returns
+  HTTP `409` (`admission_cap_ledger_unavailable`).
 - **Managed tools.** `tools.enabled` defaults to false, and a managed tool
   call answers 503 `managed_capability_unavailable`.
 - **Settings that nothing reads yet.** `security.*`,

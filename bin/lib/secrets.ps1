@@ -125,6 +125,69 @@ function Rotate-PublishedApiSecretPepper {
   Ok 'Rotated FI_API_SECRET_PEPPER (the previous value moved to retired)'
 }
 
+# The defaults published in this repository that the LLM gateway refuses in
+# AGENTCC_ADMIN_TOKEN and AGENTCC_INTERNAL_API_KEY, one per line, next to this
+# file (bin/lib/secrets.sh reads the same file).
+$publishedGatewayTokensFile = Join-Path $PSScriptRoot 'published-gateway-tokens.txt'
+
+# $true when the gateway would refuse Value as AGENTCC_ADMIN_TOKEN or
+# AGENTCC_INTERNAL_API_KEY and the installer replaces it, by the rule of
+# gateway_token_replaceable in bin/lib/secrets.sh: a CHANGEME- placeholder, a
+# value that contains a published default in any case, or empty on
+# Distributed (Standalone's start script makes per-start values for empty keys).
+function Test-ReplaceableGatewayToken {
+  param([string]$Value, [bool]$Distributed)
+  if (-not $Value) { return $Distributed }
+  if ($Value.StartsWith('CHANGEME-', [System.StringComparison]::Ordinal)) { return $true }
+  if (-not (Test-Path -LiteralPath $publishedGatewayTokensFile -PathType Leaf)) {
+    throw 'Cannot read bin/lib/published-gateway-tokens.txt; gateway credentials unchanged'
+  }
+  $lower = $Value.ToLowerInvariant()
+  foreach ($line in [System.IO.File]::ReadAllLines($publishedGatewayTokensFile)) {
+    $entry = $line.TrimEnd("`r")
+    if (-not $entry -or $entry.StartsWith('#', [System.StringComparison]::Ordinal)) { continue }
+    if ($lower.Contains($entry)) { return $true }
+  }
+  return $false
+}
+
+# Any install, as replace_published_gateway_tokens in bin/lib/secrets.sh: the
+# gateway refuses to start on such a value, and nothing but .env keeps either
+# credential, so it gets a new 64-hex value. Values are never printed.
+function Set-PublishedGatewayTokens {
+  param([bool]$Distributed)
+  # Check every credential (exports, .env values, writability and token
+  # generation) before changing .env, so a refusal on the second credential
+  # never leaves the first one rewritten.
+  $pending = [System.Collections.Generic.List[object]]::new()
+  foreach ($var in @('AGENTCC_ADMIN_TOKEN', 'AGENTCC_INTERNAL_API_KEY')) {
+    if (Test-Path "Env:$var") {
+      if (Test-ReplaceableGatewayToken ([Environment]::GetEnvironmentVariable($var)) $Distributed) {
+        throw "$var is set in your shell to a value the LLM gateway refuses (empty, a CHANGEME- placeholder or a default published in this repository), and Docker Compose prefers it to .env. Run Remove-Item Env:$var and re-run the installer: it writes a new one to .env. .env unchanged"
+      }
+      continue
+    }
+    $current = Get-EnvInterpolatedValue $var
+    if ($null -eq $current) {
+      Warn "$var in .env holds a `$ the installer does not resolve, so it was not checked against the defaults the LLM gateway refuses."
+      continue
+    }
+    if (-not (Test-ReplaceableGatewayToken $current $Distributed)) { continue }
+    $refusal = Get-EnvWriteRefusal $var
+    if ($refusal) { throw $refusal }
+    $newToken = New-HexSecret 32
+    if ($newToken -cnotmatch '^[0-9a-f]{64}$') {
+      throw "Could not generate $var; .env unchanged"
+    }
+    $pending.Add(@{ Name = $var; Value = $newToken })
+  }
+  foreach ($entry in $pending) {
+    $var = $entry['Name']
+    Set-EnvValue $var $entry['Value']
+    Ok "Generated a new ${var}: the previous one was empty, a CHANGEME- placeholder or a default published in this repository, which the LLM gateway refuses. The app and the gateway use it from their next start; anything outside this install that used the old value needs the new one from .env"
+  }
+}
+
 # FI_API_SECRET_PEPPER is handled separately in Write-Secrets.
 $installSecrets = @('SECRET_KEY', 'PG_PASSWORD', 'MINIO_ROOT_PASSWORD', 'AGENTCC_INTERNAL_API_KEY', 'AGENTCC_ADMIN_TOKEN', 'CH_PASSWORD')
 
@@ -166,7 +229,9 @@ function Get-ClickHouseRunningPassword {
 # A fresh install (no volumes of this project) gets its own secrets instead
 # of the defaults published in the compose files. An existing install keeps
 # every value it has: Postgres stores its password in its volume, and a new
-# SECRET_KEY or gateway key would sign everyone out. Four keys hold no state
+# SECRET_KEY would sign everyone out. The exceptions are the two gateway
+# credentials the gateway refuses (Set-PublishedGatewayTokens), which nothing
+# but .env keeps, and the API secret pepper. Four keys hold no state
 # and are filled on any install: without INTEGRATION_ENCRYPTION_KEY every
 # process starts with a random key of its own, the standalone install's Redis
 # keeps nothing across restarts (the distributed stack's Redis takes none),
@@ -199,11 +264,15 @@ function Write-Secrets {
         }
       }
     }
+    # After the loop above: it already filled empty and CHANGEME- values.
+    Set-PublishedGatewayTokens $Distributed
   } else {
+    # Before the warning below, which then names only what is left.
+    Set-PublishedGatewayTokens $Distributed
     $publishedDefaults = @($installSecrets | Where-Object { Test-SecretUnset $_ })
     if ($publishedDefaults.Count -gt 0) {
       Warn "Existing install: $($publishedDefaults -join ' ') still use the defaults published in this repository."
-      Warn "  The installer never changes an existing install's secrets. See https://docs.futureagi.com/docs/self-hosting/configuration/reference#1-generated-by-the-installer"
+      Warn "  The installer does not change these on an existing install. See https://docs.futureagi.com/docs/self-hosting/configuration/reference#1-generated-by-the-installer"
     }
     # ClickHouse takes CH_PASSWORD at every start, while Distributed's PeerDB
     # peer keeps the password it was set up with, and the bootstrap re-creates
