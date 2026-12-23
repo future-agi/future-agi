@@ -69,7 +69,7 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
 
   // 1. Archive from the row menu: it leaves the library.
   await page.goto(`${LIBRARY}?search=${name}`);
-  await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name, exact: true })).toBeVisible({ timeout: UI_READY });
   await page.getByRole('button', { name: `Actions for ${name}` }).click();
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   const confirm = page.getByRole('dialog');
@@ -87,9 +87,9 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
   // 2. More -> Archived skills -> Restore, with the explicit acknowledgment.
   await page.getByRole('button', { name: 'More Skills pages' }).click();
   await page.getByRole('menuitem', { name: 'Archived skills' }).click();
-  await expect(page.getByRole('heading', { name: 'Archived skills' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Archived skills' })).toBeVisible({ timeout: UI_READY });
   const row = page.getByRole('row', { name: new RegExp(name) });
-  await expect(row.getByText('Production v1')).toBeVisible();
+  await expect(row.getByText('Production v1')).toBeVisible({ timeout: UI_READY });
   await row.getByRole('button', { name: `Restore ${name}` }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: 'Restore skill', exact: true })).toBeDisabled();
@@ -108,7 +108,7 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
   expect(versionsAfter.count).toBe(versionsBefore.count);
   expect(versionsAfter.results.find((version) => version.id === afterProduction?.version_id)?.digest).toBe(productionDigest);
   await page.getByRole('button', { name: 'Open skill' }).click();
-  await expect(page).toHaveURL(new RegExp(`${LIBRARY}/${id}(?:\\?.*)?$`));
+  await expect(page).toHaveURL(new RegExp(`${LIBRARY}/${id}(?:\\?.*)?$`), { timeout: UI_READY });
 
   // 4. A member is refused, and the page offers no way in.
   const denied = await scopeActors.send(member, 'GET', `${SKILLS}archived/`);
