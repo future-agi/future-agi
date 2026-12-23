@@ -6,9 +6,14 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EMBED_STATUS, HELLO_TIMEOUT_MS } from "src/sections/omega/embed";
+import {
+  EMBED_STATUS,
+  HELLO_TIMEOUT_MS,
+  NO_KEY_GATE_TIMEOUT_MS,
+} from "src/sections/omega/embed";
 
 import ConsoleFramePage from "../ConsoleFramePage";
+import { RETURN_CHECK_MS } from "src/sections/omega/embed/use-embed-session";
 import { ASK_AGAIN_MS, CONSOLE_LOAD_LIMIT_MS } from "../console-answer";
 import {
   CONSOLE_KEY_CHECK_TIMEOUT_MS,
@@ -41,11 +46,12 @@ const serving = (body, status = 200) =>
   );
 const servingConsole = () => serving(JSON.stringify({ build: "0123456789ab" }));
 
-const open = () => {
-  const mintAssertion = vi.fn(async () => ({
+const open = (
+  mintAssertion = vi.fn(async () => ({
     token: "omega_delegate_eyJ.console.sig",
     expiresAt: 0,
-  }));
+  })),
+) => {
   render(
     <HelmetProvider>
       <ThemeProvider theme={createTheme()}>
@@ -176,6 +182,63 @@ describe("ConsoleFramePage on a slow line", () => {
     expect(pageState()).toBe(EMBED_STATUS.connected);
   });
 
+  it("opens by itself when a stopped Console is back, and asks rarely until then", async () => {
+    serving("Bad gateway", 502);
+    open();
+    load("Bad gateway");
+    await pass(HELLO_TIMEOUT_MS + ASK_AGAIN_MS + 100);
+    expect(screen.getByText(BROKEN)).toBeInTheDocument();
+    const stopped = frame();
+    fetch.mockClear();
+    await pass(4 * RETURN_CHECK_MS + 2000);
+    expect(frame()).toBe(stopped);
+    expect(screen.getByText(BROKEN)).toBeInTheDocument();
+    // Each time once, and once more after the bad answer.
+    expect(fetch).toHaveBeenCalledTimes(8);
+
+    servingConsole();
+    await pass(RETURN_CHECK_MS);
+    expect(frame()).not.toBe(stopped);
+    expect(screen.queryByText(BROKEN)).toBeNull();
+    load();
+    await say(HELLO);
+    await say({ type: "embed.gate", state: "ready", doc: DOC });
+    expect(pageState()).toBe(EMBED_STATUS.connected);
+  });
+
+  it("looks at once when the browser is online again", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    open();
+    load("");
+    await pass(HELLO_TIMEOUT_MS + ASK_AGAIN_MS + 100);
+    expect(screen.getByText(BROKEN)).toBeInTheDocument();
+    const offline = frame();
+    servingConsole();
+    window.dispatchEvent(new Event("online"));
+    await pass(0);
+    expect(frame()).not.toBe(offline);
+    expect(pageState()).toBe(EMBED_STATUS.connecting);
+  });
+
+  it("leaves a Console that may not be shown here alone after one more load", async () => {
+    servingConsole();
+    open();
+    load("<h1>Blocked</h1>");
+    await pass(HELLO_TIMEOUT_MS + 100);
+    load("<h1>Blocked</h1>");
+    await pass(HELLO_TIMEOUT_MS + 100);
+    const blocked = frame();
+    expect(screen.getByText(BROKEN)).toBeInTheDocument();
+    await pass(10 * RETURN_CHECK_MS);
+    expect(frame()).toBe(blocked);
+    expect(screen.getByText(BROKEN)).toBeInTheDocument();
+  });
+
   it("loads the frame once more only once, and again after the person's own Try again", async () => {
     servingConsole();
     open();
@@ -222,5 +285,34 @@ describe("ConsoleFramePage while the Console's server is busy", () => {
     expect(pageState()).toBe(EMBED_STATUS.needsKey);
     expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("keeps Reconnect when a key was still on its way as the Console gave up", async () => {
+    let giveKey;
+    open(
+      vi
+        .fn(
+          () =>
+            new Promise((resolve) => {
+              giveKey = () =>
+                resolve({ token: "omega_delegate_eyJ.late.sig", expiresAt: 0 });
+            }),
+        )
+        .mockResolvedValueOnce({
+          token: "omega_delegate_eyJ.console.sig",
+          expiresAt: 0,
+        }),
+    );
+    load();
+    await say(HELLO);
+    await pass(100);
+    expect(pageState()).toBe(EMBED_STATUS.checking);
+    // It asks for another key, as it does before each new try.
+    await say({ ...HELLO, want: 2 });
+    await say({ type: "embed.gate", state: "needs-key", doc: DOC });
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
+    giveKey();
+    await pass(NO_KEY_GATE_TIMEOUT_MS + 100);
+    expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
   });
 });

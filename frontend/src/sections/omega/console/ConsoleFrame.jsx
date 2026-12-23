@@ -213,7 +213,8 @@ export default function ConsoleFrame({
         noKeyTimeoutMs={CONSOLE_NO_KEY_TIMEOUT_MS}
         // A slow line or a busy server is a wait, not a broken installation:
         // the panel says so and keeps going. A frame left with an error page
-        // is loaded once more.
+        // is loaded once more, and so is one that found no Console, when the
+        // Console is back.
         keyCheckTimeoutMs={CONSOLE_KEY_CHECK_TIMEOUT_MS}
         explainNoHello={explainConsoleNoHello}
         slowAfterMs={CONSOLE_SLOW_AFTER_MS}

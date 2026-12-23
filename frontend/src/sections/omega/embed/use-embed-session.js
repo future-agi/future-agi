@@ -13,6 +13,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { createEmbedBridge } from "./bridge";
 import {
+  DIAGNOSIS,
   HELLO_TIMEOUT_MS,
   LOAD_AGAIN,
   STILL_LOADING,
@@ -53,6 +54,10 @@ const keyCheckBound = ({ keyCheckTimeoutMs, noKeyTimeoutMs }) => {
   if (keyCheckTimeoutMs > 0) return keyCheckTimeoutMs;
   return noKeyTimeoutMs > 0 ? noKeyTimeoutMs : NO_KEY_GATE_TIMEOUT_MS;
 };
+
+// While a surface says that nothing is there, how often its `explainNoHello` is
+// asked whether that has changed.
+export const RETURN_CHECK_MS = 15000;
 
 const WAITING = new Set([
   EMBED_STATUS.connecting,
@@ -103,6 +108,9 @@ export function useEmbedSession({
   const checkingKey = useRef(false);
   // This attempt's bound for a key passed with no word from the child.
   const keyCheckLapsed = useRef(false);
+  // The child has said that it gave up. A key that was on its way then does not
+  // start its long wait again (keyCheckTimeoutMs), only the usual one.
+  const childGaveUp = useRef(false);
   // Cancels the running wait for a hello.
   const stopHelloWait = useRef(() => {});
   // The frame element fired a load event (so a bridge started later knows).
@@ -168,7 +176,14 @@ export function useEmbedSession({
           checkingKey.current = false;
           step({ kind: GATE_EVENT.noVerdict });
         },
-        forKey ? keyCheckBound(latest.current) : bound,
+        forKey
+          ? keyCheckBound({
+              noKeyTimeoutMs: bound,
+              keyCheckTimeoutMs: childGaveUp.current
+                ? undefined
+                : latest.current.keyCheckTimeoutMs,
+            })
+          : bound,
       );
     },
     [step],
@@ -273,6 +288,7 @@ export function useEmbedSession({
             // A new document (requireDoc): what the old one was handed or
             // proved ends, and so do the bounds that waited on it.
             clearNoKeyTimer();
+            childGaveUp.current = false;
             setDiagnosis(null);
             step(event);
             // Load waits for a live proof/new hello; an early replacement
@@ -298,6 +314,7 @@ export function useEmbedSession({
             break;
           case GATE_EVENT.gate:
             clearNoKeyTimer();
+            childGaveUp.current = event.state === "needs-key";
             step(event);
             break;
           case "route": {
@@ -412,6 +429,7 @@ export function useEmbedSession({
   // Reloads the frame and starts a fresh handshake and timer.
   const reload = useCallback(() => {
     clearNoKeyTimer();
+    childGaveUp.current = false;
     // A new frame element: its document has not loaded yet.
     frameLoaded.current = false;
     const bridge = bridgeRef.current;
@@ -431,6 +449,37 @@ export function useEmbedSession({
     loadedAgain.current = false;
     reload();
   }, [reload]);
+
+  // Nothing was there, and the surface says so. A surface that can tell
+  // (`explainNoHello`) is asked now and then, and as soon as the browser is
+  // online again; once the page is there, the frame is loaded by itself. Not
+  // where the page was there all along: another load changes nothing then.
+  const gone =
+    status === EMBED_STATUS.timeout && diagnosis?.cause !== DIAGNOSIS.tooSlow;
+  useEffect(() => {
+    if (!gone || loadedAgain.current || !latest.current.explainNoHello)
+      return undefined;
+    let over = false;
+    const look = async () => {
+      const cause = await latest.current.explainNoHello({
+        src: latest.current.frameSrc,
+        loaded: true,
+        waitedMs: 0,
+        frame: null,
+        loadedAgain: false,
+      });
+      if (over || cause !== LOAD_AGAIN) return;
+      loadedAgain.current = true;
+      reload();
+    };
+    const timer = setInterval(look, RETURN_CHECK_MS);
+    window.addEventListener("online", look);
+    return () => {
+      over = true;
+      clearInterval(timer);
+      window.removeEventListener("online", look);
+    };
+  }, [gone, reload]);
 
   return { status, diagnosis, attempt, slow, retry, onFrameLoad };
 }
