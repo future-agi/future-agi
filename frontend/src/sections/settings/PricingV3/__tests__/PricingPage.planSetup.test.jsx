@@ -181,6 +181,24 @@ describe("Plans page after the card page", () => {
     });
   });
 
+  it.each([
+    ["a new default", { hard_cap_usd: 40, applied_default: true }, 1],
+    ["a limit the customer chose", { hard_cap_usd: 40 }, 0],
+    ["no limit in the reply", undefined, 0],
+  ])("names the spend limit only for %s", async (_name, limit, times) => {
+    await comeBackFromTheCardPage();
+    confirmation.resolve({
+      status: 200,
+      data: { result: { plan: "team", spend_limit: limit } },
+    });
+    await tick();
+
+    const said = enqueueSnackbar.mock.calls.filter(([text]) =>
+      /^Your monthly spend limit is now \$40\b.*Billing page\.$/.test(text),
+    );
+    expect(said).toHaveLength(times);
+  });
+
   it.each(["", "?upgrade=cancelled"])(
     "shows no line when nothing was bought (%s)",
     async (search) => {

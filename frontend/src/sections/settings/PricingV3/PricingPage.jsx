@@ -60,6 +60,7 @@ import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionC
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import SalesPlanCard from "./SalesPlanCard";
 import PlanSetupNotice from "./PlanSetupNotice";
+import { announceNewSpendLimit } from "./newSpendLimit";
 import {
   ENTERPRISE_SALES_URL,
   findCatalogPlan,
@@ -1294,6 +1295,7 @@ export default function PricingPage() {
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
+          announceNewSpendLimit(result);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -1398,6 +1400,7 @@ export default function PricingPage() {
         return;
       }
       enqueueSnackbar("Plan updated successfully!", { variant: "success" });
+      announceNewSpendLimit(result);
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -1422,6 +1425,7 @@ export default function PricingPage() {
           variant: "warning",
         });
       }
+      announceNewSpendLimit(result);
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -1453,6 +1457,7 @@ export default function PricingPage() {
           variant: "info",
         },
       );
+      announceNewSpendLimit(res?.data?.result);
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
