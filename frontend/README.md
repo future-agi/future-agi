@@ -50,6 +50,7 @@ frontend/
 - **State:** server state goes in TanStack Query, client state in Zustand. Don't mix them.
 - **Imports:** absolute imports via the `src/` alias are preferred over deep relative paths.
 - **UI:** build every screen with the Future AGI Design System (docs and tokens in [`design-system/`](design-system/README.md)) and use its shared components. If you use a coding agent, the `building-ui` skill (`.agents/skills/building-ui/SKILL.md`, linked into `.claude/skills/` for Claude Code) applies it for you. Before opening a PR, run `yarn lint:ds:changed && yarn ds:optouts` from `frontend/` and fix every `[DS]` message; CI runs both.
+- **Lint and types:** CI fails a PR on lint problems it adds to the files it touches (`yarn lint:changed`) and on type errors that aren't already recorded (`yarn type-check:baseline`). After fixing recorded type errors, run `yarn type-check:baseline --write`.
 - **Commits:** [Conventional Commits](https://www.conventionalcommits.org/) — see [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 - **Pre-commit hooks** auto-run ESLint + Prettier on staged `frontend/src/**` files. Make sure they're set up by running `yarn install` from the repo root.
 

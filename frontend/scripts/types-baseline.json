@@ -1,0 +1,148 @@
+{
+  "src/api/contracts/__tests__/harness-version-provenance.test.ts": {
+    "TS2344": 2
+  },
+  "src/api/simulate-environments/__tests__/evidenceImportContracts.test.ts": {
+    "TS18046": 10,
+    "TS2488": 1,
+    "TS2571": 1
+  },
+  "src/api/simulate-environments/__tests__/runCostApi.test.ts": {
+    "TS2345": 1
+  },
+  "src/components/nav-section/vertical/__tests__/NavItem.ellipsis.test.tsx": {
+    "TS2322": 1
+  },
+  "src/components/traceDetail/__tests__/SpanDetailPane.totalsAndHeader.test.tsx": {
+    "TS2322": 6
+  },
+  "src/generated/api-contracts/api.schemas.ts": {
+    "TS2411": 13
+  },
+  "src/generated/api-contracts/api.zod.ts": {
+    "TS2769": 13
+  },
+  "src/layouts/dashboard/__tests__/useNavSettingsData.current-workspace.test.tsx": {
+    "TS18048": 5,
+    "TS2322": 1,
+    "TS7006": 1
+  },
+  "src/sections/agent-playground/connected/detail/AgentConnectionsTab.tsx": {
+    "TS2322": 1,
+    "TS2339": 1,
+    "TS2345": 2,
+    "TS2741": 7,
+    "TS7053": 1
+  },
+  "src/sections/agent-playground/connected/detail/AgentConstraintsTab.tsx": {
+    "TS18048": 1,
+    "TS2345": 1,
+    "TS2464": 2,
+    "TS2538": 4,
+    "TS7006": 3
+  },
+  "src/sections/agent-playground/connected/detail/LinkTracingProjectPanel.tsx": {
+    "TS2339": 1
+  },
+  "src/sections/agent-playground/connected/detail/MoveAgentDialog.tsx": {
+    "TS7053": 1
+  },
+  "src/sections/agent-playground/connected/detail/__tests__/AgentEpochsTab.test.tsx": {
+    "TS2322": 1,
+    "TS2345": 1
+  },
+  "src/sections/agent-playground/connected/detail/__tests__/LinkTracingProjectPanel.test.tsx": {
+    "TS2345": 1
+  },
+  "src/sections/agent-playground/connected/detail/agentConstraints.ts": {
+    "TS18047": 4
+  },
+  "src/sections/experiment-detail-classic/ExperimentData/ClassicExperimentDataView.tsx": {
+    "TS18048": 3,
+    "TS2551": 2
+  },
+  "src/sections/projects/LLMTracing/__tests__/LLMTracingView.trace-list-gate.test.tsx": {
+    "TS2345": 1
+  },
+  "src/sections/projects/TracesDrawer/SessionConversation.tsx": {
+    "TS2554": 1
+  },
+  "src/sections/settings/UsageSummaryV2/SimulationRunLimitCard.tsx": {
+    "TS2740": 1
+  },
+  "src/sections/settings/developer/ClientLibrariesSection.tsx": {
+    "TS2739": 1
+  },
+  "src/sections/settings/developer/settings-as-code/SettingsAsCodeSection.tsx": {
+    "TS2345": 1,
+    "TS2739": 1
+  },
+  "src/sections/settings/mcp-server/CodingAgentSetup.tsx": {
+    "TS2739": 1
+  },
+  "src/sections/simulate/environments/evidence/DraftDetail.tsx": {
+    "TS2740": 1
+  },
+  "src/sections/simulate/environments/evidence/ObservePanel.tsx": {
+    "TS2559": 2
+  },
+  "src/sections/simulate/environments/evidence/__tests__/BlockedHandoffAlert.test.tsx": {
+    "TS2322": 2
+  },
+  "src/sections/simulate/environments/evidence/__tests__/DatasetPanel.test.tsx": {
+    "TS2345": 1
+  },
+  "src/sections/simulate/environments/evidence/__tests__/ErrorFeedAndFailingPanels.test.tsx": {
+    "TS7006": 1
+  },
+  "src/sections/simulate/environments/workspace/improvements/KeepAsMustPassBar.tsx": {
+    "TS2345": 1
+  },
+  "src/sections/simulate/environments/workspace/improvements/OutsideAttemptVerdict.tsx": {
+    "TS2739": 1
+  },
+  "src/sections/simulate/environments/workspace/improvements/__tests__/CodingAgent.test.tsx": {
+    "TS2322": 2
+  },
+  "src/sections/simulate/environments/workspace/overview/LockedVersionCard.tsx": {
+    "TS2322": 1
+  },
+  "src/sections/simulate/environments/workspace/overview/__tests__/LockedVersionCard.test.tsx": {
+    "TS2322": 2,
+    "TS2739": 3
+  },
+  "src/sections/simulate/environments/workspace/run/PlanFactRows.tsx": {
+    "TS2345": 1
+  },
+  "src/sections/simulate/environments/workspace/run/__tests__/RunDialog.cost.test.tsx": {
+    "TS2352": 1
+  },
+  "src/sections/simulate/environments/workspace/runs/detail/RetryInterruptedDialog.tsx": {
+    "TS18048": 2,
+    "TS2345": 1
+  },
+  "src/sections/simulate/environments/workspace/runs/detail/RunCostDrawer.tsx": {
+    "TS2339": 1
+  },
+  "src/sections/simulate/environments/workspace/runs/detail/StoppedAtLimitBanner.tsx": {
+    "TS18047": 2
+  },
+  "src/sections/simulate/environments/workspace/runs/detail/fixmyagent/__tests__/FixMyAgentDrawer.test.tsx": {
+    "TS2322": 1
+  },
+  "src/sections/simulate/environments/workspace/runs/detail/trace/__tests__/NotStartedCallRow.test.tsx": {
+    "TS2339": 2
+  },
+  "src/sections/simulate/environments/workspace/scenarios/__tests__/filteredBatchGrouping.test.tsx": {
+    "TS2322": 5
+  },
+  "src/sections/simulate/epochs/NewEpochDrawer.tsx": {
+    "TS2345": 1
+  },
+  "src/sections/skills/review/__tests__/SpendPolicyPanel.subcent.test.tsx": {
+    "TS2741": 1
+  },
+  "src/sections/skills/runtime/skillTracesFlag.test.ts": {
+    "TS2322": 1
+  }
+}
