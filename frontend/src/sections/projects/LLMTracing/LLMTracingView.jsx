@@ -1843,7 +1843,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
 
   const handleAgentNodeClick = useCallback(
     (nodeData) => {
-      if (!nodeData?.type) return;
+      if (
+        !nodeData?.type ||
+        nodeData.is_aggregate ||
+        nodeData.type === "aggregate"
+      ) {
+        return;
+      }
       const isSame = extraFilters.some(
         (f) =>
           f.column_id === "node_type" &&
