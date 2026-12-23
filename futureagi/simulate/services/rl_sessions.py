@@ -4694,7 +4694,7 @@ def _judge_usage_record(session: RlSession) -> dict:
 
 
 _RL_GATEWAY_KEY_CACHE_PREFIX = "simulate:rl_session_gateway_key:"
-_RL_GATEWAY_KEY_IDS: dict[str, str] = {}
+_RL_GATEWAY_KEY_IDS: dict[str, dict[str, str] | str] = {}
 _SERVER_PLATFORM_CANCEL_REASONS = frozenset({"boot_failed", "sandbox_lost"})
 
 
@@ -4720,31 +4720,65 @@ def _rl_gateway_run_id(session_id: Any) -> str:
     return f"rl-session-{session_id}"
 
 
-def _remember_rl_gateway_key_id(session_id: Any, key_id: str) -> None:
+def _current_platform_org_id() -> str:
+    try:
+        org = rl_gateway_metering.platform_org()
+    except Exception as exc:  # noqa: BLE001 - non-DB tests or transient DB lookup failures fall back safely
+        logger.warning(
+            "rl_platform_org_lookup_failed",
+            error_type=type(exc).__name__,
+        )
+        return ""
+    return str(getattr(org, "id", "") or "").strip()
+
+
+def _parse_rl_gateway_key_record(raw: Any) -> tuple[str | None, str | None]:
+    if isinstance(raw, str):
+        key_id = raw.strip()
+        return (key_id or None), None
+    if isinstance(raw, Mapping):
+        key_id = str(raw.get("key_id") or "").strip()
+        org_id = str(raw.get("organization_id") or "").strip()
+        return (key_id or None), (org_id or None)
+    return None, None
+
+
+def _remember_rl_gateway_key_id(
+    session_id: Any, key_id: str, *, organization_id: Any = None
+) -> None:
     sid = str(session_id)
-    _RL_GATEWAY_KEY_IDS[sid] = key_id
+    resolved_org_id = str(organization_id or "").strip()
+    record: dict[str, str] = {"key_id": key_id}
+    if resolved_org_id:
+        record["organization_id"] = resolved_org_id
+    _RL_GATEWAY_KEY_IDS[sid] = record
     try:
         cache.set(
             f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}",
-            key_id,
+            record,
             timeout=MAX_SESSION_SECONDS + 3600,
         )
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_store_failed", session_id=sid)
 
 
-def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
+def _lookup_rl_gateway_key(session_id: Any) -> tuple[str | None, str | None]:
     sid = str(session_id)
-    key_id = _RL_GATEWAY_KEY_IDS.get(sid)
+    key_id, org_id = _parse_rl_gateway_key_record(_RL_GATEWAY_KEY_IDS.get(sid))
     if key_id:
-        return key_id
+        return key_id, org_id
     try:
         cached = cache.get(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
-        if isinstance(cached, str) and cached.strip():
-            return cached.strip()
+        key_id, org_id = _parse_rl_gateway_key_record(cached)
+        if key_id:
+            return key_id, org_id
     except (OSError, RuntimeError, ValueError):
         logger.debug("rl_gateway_key_cache_read_failed", session_id=sid)
-    return None
+    return None, None
+
+
+def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
+    return _lookup_rl_gateway_key(session_id)[0]
 
 
 def _forget_rl_gateway_key_id(session_id: Any) -> None:
@@ -4821,7 +4855,13 @@ def _bind_rl_ephemeral_gateway_key(
     simulator_env["AGENTCC_API_KEY"] = ephemeral.api_key
     if "ALK_CLAUDE_GATEWAY_API_KEY" in simulator_env:
         simulator_env["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
-    _remember_rl_gateway_key_id(session.id, ephemeral.key_id)
+    key_org_id = (
+        str(getattr(ephemeral, "organization_id", "") or "").strip()
+        or _current_platform_org_id()
+    )
+    _remember_rl_gateway_key_id(
+        session.id, ephemeral.key_id, organization_id=key_org_id
+    )
     return ephemeral.key_id
 
 
@@ -4922,20 +4962,19 @@ def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage
     keys) and ``session.organization`` (pre-deploy in-flight keys) so sandbox
     code cannot evade attribution by altering ``x-agentcc-session-id``.
     """
-    key_id = _lookup_rl_gateway_key_id(session.id)
+    key_id, key_org_id = _lookup_rl_gateway_key(session.id)
     from django.core.exceptions import ValidationError
 
     try:
         if key_id:
-            from simulate.services import sandbox_ephemeral_key
-
             candidate_org_ids: list[str] = []
-            platform_org_id = sandbox_ephemeral_key._resolve_platform_org_id()
-            if platform_org_id:
-                candidate_org_ids.append(platform_org_id)
-            customer_org_id = str(session.organization_id or "").strip()
-            if customer_org_id and customer_org_id not in candidate_org_ids:
-                candidate_org_ids.append(customer_org_id)
+            for raw_org_id in (
+                key_org_id,
+                _current_platform_org_id(),
+                str(session.organization_id or "").strip(),
+            ):
+                if raw_org_id and raw_org_id not in candidate_org_ids:
+                    candidate_org_ids.append(raw_org_id)
 
             tok_total = 0
             req_count = 0

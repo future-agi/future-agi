@@ -782,6 +782,87 @@ def test_ephemeral_platform_key_ingested_logs_enforce_gateway_billing_floor(
 
 
 @pytest.mark.parametrize(
+    "change_mode",
+    ["rotated_to_other_org", "platform_org_none", "platform_org_raises"],
+)
+def test_ephemeral_platform_key_settle_uses_stored_owning_org_after_platform_org_change(
+    change_mode,
+    lock,
+    charges,
+    settings,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    """When an ephemeral key is minted under platform_org_a and the active platform
+    org later rotates or becomes unavailable before episode settle, settle must still
+    query the stored owning org (platform_org_a) and enforce the gateway floor."""
+    from accounts.models import Organization
+    from agentcc.models.request_log import AgentccRequestLog
+    from simulate.services import rl_gateway_metering, sandbox_ephemeral_key
+
+    platform_org_a = Organization.objects.create(name="RL Platform Org A")
+    platform_org_b = Organization.objects.create(name="RL Platform Org B")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_org_a.id)
+
+    session = _session(lock)
+    assert len({platform_org_a.id, platform_org_b.id, session.organization_id}) == 3
+
+    class _FakeAdminClient:
+        def create_key(self, *, name, owner, models, metadata, expires_at):
+            return {
+                "id": f"gw-stored-org-{change_mode}-{session.id}",
+                "key": "sk-platform-stored-org",
+            }
+
+    monkeypatch.setattr(sandbox_ephemeral_key, "_ephemeral_keys_enabled", lambda: True)
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_acquire_gateway_admin_client",
+        lambda _run_id: _FakeAdminClient(),
+    )
+
+    sim_env = {
+        "AGENTCC_BASE_URL": "https://gateway.internal",
+        "AGENTCC_API_KEY": "sk-shared-static",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+    key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
+    assert key_id == f"gw-stored-org-{change_mode}-{session.id}"
+
+    # Clear process-local map so settle must recover (key_id, key_org_id) from cache too
+    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
+
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=platform_org_a,
+        request_id=f"req-stored-org-{change_mode}-{session.id}",
+        api_key_id=key_id,
+        session_id="spoofed-by-sandbox",
+        model="vertex_ai/gemini-3.8-flash",
+        total_tokens=3100,
+    )
+
+    # Now mutate or break the live platform_org() resolution before settle
+    if change_mode == "rotated_to_other_org":
+        settings.RL_METERING_PLATFORM_ORG_ID = str(platform_org_b.id)
+    elif change_mode == "platform_org_none":
+        monkeypatch.setattr(rl_gateway_metering, "platform_org", lambda: None)
+    else:
+
+        def _boom():
+            raise RuntimeError("platform org lookup failed")
+
+        monkeypatch.setattr(rl_gateway_metering, "platform_org", _boom)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _record(5, funding="customer"), graded=False)
+
+    assert len(charges) == 1
+    assert charges[0].amount == 3100
+    assert charges[0].properties["funding"] == "platform"
+    assert charges[0].properties["metering_source"] == "gateway_ledger"
+
+
+@pytest.mark.parametrize(
     "case_name",
     ["platform_fault", "ungraded_timeout", "release_removed"],
 )

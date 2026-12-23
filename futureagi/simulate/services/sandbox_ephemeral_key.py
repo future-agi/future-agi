@@ -80,6 +80,7 @@ class EphemeralSandboxKey:
     models: tuple[str, ...]
     expires_at: datetime
     max_spend_usd: float
+    organization_id: str = ""
 
 
 def _env_truthy(name: str, *, default: bool = False) -> bool:
@@ -734,6 +735,7 @@ def _issue_with_client(
         models=tuple(scoped_models),
         expires_at=expires_at,
         max_spend_usd=spend_cap,
+        organization_id=resolved_org_id,
     )
 
 
