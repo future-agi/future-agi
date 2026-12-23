@@ -729,13 +729,16 @@ class ScaleRunner:
         out_dir = self.config.out_dir
         out_dir.mkdir(parents=True, exist_ok=True)
         work_tmp = tempfile.TemporaryDirectory(prefix="scale-runner-")
-        work_dir = pathlib.Path(work_tmp.name)
+        work_root = pathlib.Path(work_tmp.name)
+        os.chmod(work_root, 0o700)
         is_root = hasattr(os, "getuid") and os.getuid() == 0
         probe_needs_root_bridge = is_root and not self.config.skip_probes
+        work_dir = work_root / "work"
+        work_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(work_dir, 0o755 if probe_needs_root_bridge else 0o700)
         probe_out_dir = out_dir
         if probe_needs_root_bridge:
-            probe_out_dir = work_dir / "probe-out"
+            probe_out_dir = work_root / "probe-out"
             probe_out_dir.mkdir(parents=True, exist_ok=True)
             os.chmod(probe_out_dir, 0o1777)
 
@@ -837,15 +840,19 @@ class ScaleRunner:
 
             probe_errors: list[str] = []
 
+            active_sampler = sampler
+
             def _hold_coordinator() -> None:
                 nonlocal hold_end_timer
                 if hold_timer_stop.wait(schedule.hold_start_seconds):
                     return
                 if self.preempted.is_set() or hold_timer_stop.is_set():
                     return
-                sampler.set_in_hold(True)
+                active_sampler.set_in_hold(True)
                 timer = threading.Timer(
-                    float(schedule.hold_seconds), lambda: sampler.set_in_hold(False)
+                    float(schedule.hold_seconds),
+                    active_sampler.set_in_hold,
+                    args=(False,),
                 )
                 timer.daemon = True
                 hold_end_timer = timer
@@ -874,14 +881,25 @@ class ScaleRunner:
             if probe_thread is not None:
                 probe_thread.join(timeout=60.0)
                 probe_thread = None
-            sampler.set_in_hold(False)
+            if hold_end_timer is not None:
+                hold_end_timer.cancel()
+            active_sampler.set_in_hold(False)
             if probe_needs_root_bridge:
                 staged_probes = probe_out_dir / "probes.json"
-                if staged_probes.is_file():
-                    _write_json_atomic(
-                        out_dir / "probes.json",
-                        json.loads(staged_probes.read_text(encoding="utf-8")),
-                    )
+                if staged_probes.is_symlink():
+                    probe_errors.append("refused symlinked staged probes.json")
+                elif staged_probes.is_file():
+                    try:
+                        parsed_probes = json.loads(
+                            staged_probes.read_text(encoding="utf-8")
+                        )
+                        if not isinstance(parsed_probes, Mapping):
+                            raise TypeError("probes.json root must be a JSON object")
+                        _write_json_atomic(out_dir / "probes.json", parsed_probes)
+                    except (OSError, TypeError, ValueError) as exc:
+                        probe_errors.append(
+                            f"failed to stage probes.json: {type(exc).__name__}: {exc}"
+                        )
 
             if probe_errors:
                 diag_dir = out_dir / "diagnostics"

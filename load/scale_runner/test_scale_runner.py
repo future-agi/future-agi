@@ -400,12 +400,19 @@ class TestResourceSamplerMath(unittest.TestCase):
     def test_resource_sampler_loop_survives_sample_error_and_skip_final_sample(
         self,
     ) -> None:
+        import threading
+
         calls = [0]
+        second_call = threading.Event()
+        sampler_box: list[resources.ResourceSampler] = []
 
         def flaky_cmd(argv: list[str], _timeout: float) -> tuple[int, str]:
             calls[0] += 1
             if calls[0] == 1:
                 raise RuntimeError("transient docker error")
+            if calls[0] == 2:
+                sampler_box[0].interval_seconds = 60.0
+                second_call.set()
             return 0, ""
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -417,13 +424,12 @@ class TestResourceSamplerMath(unittest.TestCase):
                 proc_root=pathlib.Path(tmp),
                 clock=lambda: 1.0,
             )
+            sampler_box.append(sampler)
             sampler.start()
-            import time
-
-            time.sleep(0.35)
-            before_stop = calls[0]
+            self.assertTrue(second_call.wait(timeout=3.0))
+            self.assertEqual(calls[0], 2)
             doc = sampler.stop(final_sample=False)
-            self.assertEqual(calls[0], before_stop)
+            self.assertEqual(calls[0], 2)
             scale_inputs.validate_resources(doc)
 
 
@@ -903,6 +909,165 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         self.assertEqual(res.returncode, 124)
         self.assertEqual(res.stdout, "partial-out")
         self.assertEqual(res.stderr, "partial-err")
+
+    def test_root_bridge_keeps_top_level_0700_stages_probes_and_survives_corrupt_probes(
+        self,
+    ) -> None:
+        import stat
+        import threading
+
+        for mode in ("valid", "corrupt"):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_dir = pathlib.Path(tmp)
+                repo = self._make_fake_repo(tmp_dir / "repo")
+                out_dir = tmp_dir / "out"
+                probe_done = threading.Event()
+                observed_modes: dict[str, int] = {}
+
+                cfg = run_scale.RunnerConfig(
+                    journey="smoke",
+                    head=SAMPLE_HEAD,
+                    out_dir=out_dir,
+                    run_id=f"smoke-root-{mode}",
+                    skip_probes=False,
+                    repo_root=repo,
+                )
+
+                def fake_exec(
+                    argv: list[str],
+                    *,
+                    _mode: str = mode,
+                    _out_dir: pathlib.Path = out_dir,
+                    _probe_done: threading.Event = probe_done,
+                    _observed_modes: dict[str, int] = observed_modes,
+                    **_kw: Any,
+                ) -> run_scale.CmdResult:
+                    cmd = list(argv)
+                    if "ps" in cmd and "-q" in cmd:
+                        return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                    if cmd[:2] == ["docker", "inspect"]:
+                        return run_scale.CmdResult(
+                            0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                        )
+                    if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                        "seed-manifest.json"
+                    ):
+                        pathlib.Path(cmd[-1]).write_text(
+                            json.dumps(
+                                {
+                                    "org_ids": [SAMPLE_ORG_ID],
+                                    "orgs": [{"organization_id": SAMPLE_ORG_ID}],
+                                }
+                            ),
+                            encoding="utf-8",
+                        )
+                        return run_scale.CmdResult(0)
+                    if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                        "storage-state.json"
+                    ):
+                        pathlib.Path(cmd[-1]).write_text("{}", encoding="utf-8")
+                        return run_scale.CmdResult(0)
+                    if (
+                        cmd[:2] == ["docker", "run"]
+                        and "futureagi-scale-probe:latest" in cmd
+                    ):
+                        out_mount = next(
+                            cmd[i + 1]
+                            for i, tok in enumerate(cmd)
+                            if tok == "-v" and cmd[i + 1].endswith(":/out")
+                        )
+                        probe_out_host = pathlib.Path(out_mount.rsplit(":/out", 1)[0])
+                        _observed_modes["root_tmp"] = stat.S_IMODE(
+                            probe_out_host.parent.stat().st_mode
+                        )
+                        _observed_modes["probe_out"] = stat.S_IMODE(
+                            probe_out_host.stat().st_mode
+                        )
+                        content = (
+                            json.dumps(
+                                {
+                                    "schema": "scale-probes/1",
+                                    "journey": "smoke",
+                                    "route": "/dashboard",
+                                    "probe_count": 2,
+                                    "main_content_p95_ms": 100.0,
+                                    "first_click_p95_ms": 20.0,
+                                    "page_errors": 0,
+                                }
+                            )
+                            if _mode == "valid"
+                            else "{corrupt"
+                        )
+                        (probe_out_host / "probes.json").write_text(
+                            content, encoding="utf-8"
+                        )
+                        _probe_done.set()
+                        return run_scale.CmdResult(0)
+                    if cmd[:2] == ["docker", "run"] and any(
+                        "smoke.py" in a for a in cmd
+                    ):
+                        _probe_done.wait(timeout=3.0)
+                        (_out_dir / "load.json").write_text(
+                            json.dumps({"schema": "scale-load/1"}), encoding="utf-8"
+                        )
+                        return run_scale.CmdResult(0)
+                    if len(cmd) >= 3 and cmd[2] == "drain":
+                        out_idx = cmd.index("--out") + 1
+                        pathlib.Path(cmd[out_idx]).write_text(
+                            json.dumps(
+                                {
+                                    "schema": "scale-drain/1",
+                                    "journey": "smoke",
+                                    "in_flight": 0,
+                                    "failed_count": 0,
+                                    "reaped_count": 0,
+                                    "total_terminal": 5,
+                                    "drain_seconds": 1.0,
+                                    "details": {
+                                        "checks": [],
+                                        "infra": [],
+                                        "timed_out": False,
+                                    },
+                                }
+                            ),
+                            encoding="utf-8",
+                        )
+                        return run_scale.CmdResult(0)
+                    return run_scale.CmdResult(0)
+
+                env_patch = {
+                    "SCALE_WARMUP_SECONDS": "0",
+                    "SCALE_RAMP_STEP_SECONDS": "0",
+                    "SCALE_HOLD_SECONDS": "10",
+                    "SCALE_BURST_SECONDS": "0",
+                }
+                with (
+                    mock.patch.dict(os.environ, env_patch, clear=False),
+                    mock.patch("os.getuid", return_value=0),
+                    mock.patch("os.getgid", return_value=0),
+                ):
+                    runner = run_scale.ScaleRunner(
+                        cfg,
+                        exec_fn=fake_exec,
+                        sampler_factory=_StubSampler,
+                        install_signals=False,
+                    )
+                    rc = runner.run()
+
+                self.assertEqual(rc, 0, mode)
+                self.assertEqual(observed_modes["root_tmp"], 0o700, mode)
+                self.assertEqual(observed_modes["probe_out"], 0o1777, mode)
+                if mode == "valid":
+                    self.assertTrue((out_dir / "probes.json").is_file())
+                    self.assertFalse(
+                        (out_dir / "diagnostics" / "probe-warning.txt").exists()
+                    )
+                else:
+                    self.assertFalse((out_dir / "probes.json").exists())
+                    warning = (out_dir / "diagnostics" / "probe-warning.txt").read_text(
+                        encoding="utf-8"
+                    )
+                    self.assertIn("failed to stage probes.json", warning)
 
     def test_real_sigterm_handler_writes_interrupted_75_and_restores_handler(
         self,

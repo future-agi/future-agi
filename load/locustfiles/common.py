@@ -149,6 +149,8 @@ def is_safe_target_host(host: str) -> bool:
     except ValueError:
         addr = None
     if addr is not None:
+        if isinstance(addr, ipaddress.IPv6Address) and addr.scope_id is not None:
+            return False
         if addr in _BLOCKED_IPS or addr.is_unspecified or addr.is_multicast:
             return False
         if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
