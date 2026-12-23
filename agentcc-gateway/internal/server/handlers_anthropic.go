@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -265,6 +266,9 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
 	drops, intent := anthropictrans.SettleMessagesThinking(body, upstreamModel, canonicalReq, drops)
+	if orgGemini3ReasoningOff(orgCfg, rc.Provider, upstreamModel, rc.Model) {
+		setReasoningEffort(canonicalReq, "")
+	}
 	rc.MessagesThinkingIntent = intent
 	rc.TranslationDrops = drops
 	if joined := rc.SetRouteDrops(nil); joined != "" {
@@ -1017,59 +1021,62 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 
 // ─── Translation-path helpers ─────────────────────────────────────────────────
 
-func (h *Handlers) orgReasoningDisabledError(rc *models.RequestContext, providerID string, req *models.ChatCompletionRequest) *models.APIError {
-	if h == nil || h.tenantStore == nil || rc == nil || req == nil || !rc.MessagesThinkingIntent.Active || req.Extra == nil {
-		return nil
-	}
-	raw, ok := req.Extra["reasoning_effort"]
-	if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+func (h *Handlers) orgConfigFor(rc *models.RequestContext) *tenant.OrgConfig {
+	if h == nil || h.tenantStore == nil || rc == nil {
 		return nil
 	}
 	orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 	if orgID == "" {
 		return nil
 	}
-	if providerID == "" {
-		providerID = rc.Provider
+	return h.tenantStore.Get(orgID)
+}
+
+func sameUnprefixedModel(a, b string) bool {
+	if a == "" || b == "" {
+		return false
 	}
-	orgCfg := h.tenantStore.Get(orgID)
-	ov := orgdb.Override(orgCfg, providerID, req.Model)
-	if ov == nil && rc.RoutedModel != "" && rc.RoutedModel != req.Model {
-		ov = orgdb.Override(orgCfg, providerID, rc.RoutedModel)
+	if i := strings.LastIndexByte(a, '/'); i >= 0 {
+		a = a[i+1:]
 	}
-	if ov == nil || ov.Capabilities == nil || ov.Capabilities.Reasoning == nil || *ov.Capabilities.Reasoning {
-		return nil
+	if i := strings.LastIndexByte(b, '/'); i >= 0 {
+		b = b[i+1:]
 	}
-	return &models.APIError{
-		Status:  http.StatusBadRequest,
-		Type:    models.ErrTypeInvalidRequest,
-		Code:    "model_capability_error",
-		Message: fmt.Sprintf("the request asks for reasoning: the organization's model database turns off reasoning for model %q", req.Model),
+	return strings.EqualFold(a, b)
+}
+
+func orgGemini3ReasoningOff(orgCfg *tenant.OrgConfig, providerID, model, altModel string) bool {
+	if orgCfg == nil || !anthropictrans.IsGemini3TextModel(model) {
+		return false
 	}
+	ov := orgdb.Override(orgCfg, providerID, model)
+	if ov == nil && altModel != "" && altModel != model && sameUnprefixedModel(model, altModel) {
+		ov = orgdb.Override(orgCfg, providerID, altModel)
+	}
+	return ov != nil && ov.Capabilities != nil && ov.Capabilities.Reasoning != nil && !*ov.Capabilities.Reasoning
 }
 
 func (h *Handlers) settleMessagesThinkingForDispatch(ctx context.Context, rc *models.RequestContext, providerID string) error {
-	changed := settleMessagesThinkingForAttempt(rc, rc.Request)
-	if capErr := h.orgReasoningDisabledError(rc, providerID, rc.Request); capErr != nil {
-		return routing.RejectDispatch(capErr)
-	}
-	if changed {
-		if inspErr := h.reAdmitChangedInspection(ctx, rc); inspErr != nil {
+	if h.settleMessagesThinking(rc, providerID, rc.Request) {
+		if inspErr := h.reAdmitChangedInspectionForProvider(ctx, rc, providerID); inspErr != nil {
 			return routing.RejectDispatch(inspErr)
 		}
 	}
 	return nil
 }
 
-func settleMessagesThinkingForAttempt(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
+func (h *Handlers) settleMessagesThinking(rc *models.RequestContext, providerID string, req *models.ChatCompletionRequest) bool {
 	if rc == nil || req == nil || !rc.MessagesThinkingIntent.Active {
 		return false
+	}
+	if providerID == "" {
+		providerID = rc.Provider
 	}
 	intent := rc.MessagesThinkingIntent
 	var level string
 	var wantThinkingDrop bool
 	if anthropictrans.IsGemini3TextModel(req.Model) {
-		if intent.AskedLow {
+		if intent.AskedLow && !orgGemini3ReasoningOff(h.orgConfigFor(rc), providerID, req.Model, rc.RoutedModel) {
 			level = "low"
 		}
 		wantThinkingDrop = intent.SentThinking
