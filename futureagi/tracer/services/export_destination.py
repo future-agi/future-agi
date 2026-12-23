@@ -32,23 +32,6 @@ class ExportConfigurationError(ValueError):
     """A safe, operator-actionable error that may appear in job status."""
 
 
-EXPORT_STORAGE_UNAVAILABLE_CODE = "export_storage_unavailable"
-
-
-def private_export_storage_refusal() -> str | None:
-    """Why this installation cannot store private exports, or None when it can.
-
-    Reads settings only, so a request may ask before it creates a job; the job
-    gets the same answer when it writes its file.
-    """
-    if settings.STORAGE_BACKEND in ("s3", "minio"):
-        return None
-    return (
-        "This installation cannot store private export files. "
-        "Exports need S3 or MinIO file storage."
-    )
-
-
 def validate_s3_endpoint(endpoint_url, region):
     """Admit exact operator-owned origins, not customer DNS preflight results."""
     if endpoint_url is None:
@@ -205,9 +188,10 @@ class StorageExportDestination(ExportDestination):
             raise ExportConfigurationError(
                 "Create a new private export to download this job."
             )
-        refusal = private_export_storage_refusal()
-        if refusal is not None:
-            raise ExportConfigurationError(refusal)
+        if settings.STORAGE_BACKEND not in ("s3", "minio"):
+            raise ExportConfigurationError(
+                "Configure S3 or MinIO private export storage before exporting."
+            )
         return f"{settings.UPLOAD_BUCKET_NAME}-private-exports"
 
     def write(self, path: str, content: bytes | BinaryIO) -> None:

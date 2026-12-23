@@ -31,7 +31,7 @@ from tfc.licensing.types import (
 from tfc.utils.base_viewset import has_no_workspace_access
 from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.derived_metrics.feature_flag import metrics_enabled
-from tracer.services.export_destination import private_export_storage_refusal
+from tracer.services.export_storage import private_export_storage_refusal
 
 logger = structlog.get_logger(__name__)
 

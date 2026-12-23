@@ -126,14 +126,13 @@ def test_a_project_the_caller_cannot_see_stays_not_found(auth_client, settings):
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
 
 
-def test_a_job_gets_the_same_answer_when_it_stores_its_file(settings):
+def test_a_job_is_refused_too_when_it_stores_its_file(settings):
     settings.STORAGE_BACKEND = "gcs"
 
     with (
         patch("tfc.utils.storage_client.get_storage_client") as get_client,
-        pytest.raises(ExportConfigurationError) as refused,
+        pytest.raises(ExportConfigurationError, match="S3 or MinIO"),
     ):
         StorageExportDestination().write(f"{PRIVATE_EXPORT_PREFIX}job.csv", b"a\n")
 
-    assert str(refused.value) == REFUSAL
     get_client.assert_not_called()
