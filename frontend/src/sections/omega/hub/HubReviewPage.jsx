@@ -457,12 +457,15 @@ export default function HubReviewPage() {
 
   let body;
   if (review.isLoading) body = <HubSkeletonPage />;
-  else if (review.error?.status === 404)
-    body = <HubState icon="search" title="No such submission" />;
   // A read that fails later, while the submission is on the page, does not take
   // the page away: the reviewer may have a decision half written.
   else if (!row)
-    body = <HubError error={review.error} onRetry={() => review.refetch()} />;
+    body =
+      review.error?.status === 404 ? (
+        <HubState icon="search" title="No such submission" />
+      ) : (
+        <HubError error={review.error} onRetry={() => review.refetch()} />
+      );
   else {
     const reviewable = row.status === "in_review";
     const stalled = stalledWithoutChecker(uploads, row.status);
@@ -693,6 +696,12 @@ export default function HubReviewPage() {
           tier={history.tier}
           meEmail={me.data?.user?.email}
         />
+        {review.isError && (
+          <Alert severity="warning" role="status">
+            Could not refresh this submission. It may be out of date; what you
+            typed is kept.
+          </Alert>
+        )}
         {reviewable ? (
           <DecisionForm
             key={row.id}

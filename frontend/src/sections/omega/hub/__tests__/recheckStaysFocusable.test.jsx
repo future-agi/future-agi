@@ -80,6 +80,8 @@ const findRecheck = () =>
 
 const posts = () => calls.filter((call) => call.method === "post");
 
+const NOT_REFRESHED = /^Could not refresh this submission\./;
+
 // Long enough for a request a press would send to go out.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -131,7 +133,10 @@ describe("Review page with no Hub checker running", () => {
 });
 
 describe("Review page while the Hub checker this server is set up for is silent", () => {
-  it("keeps a half-written decision when the server does not answer for a while", async () => {
+  it.each([
+    ["when the server does not answer for a while", 503],
+    ["when a later read does not find the submission", 404],
+  ])("keeps a half-written decision %s, and says so", async (_, failure) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let down = false;
     serveReview("in_review", CHECKER, [
@@ -139,7 +144,7 @@ describe("Review page while the Hub checker this server is set up for is silent"
         "get",
         REVIEW,
         () => {
-          if (down) throw { statusCode: 503 };
+          if (down) throw { statusCode: failure };
           return { ...reviewRow("in_review"), checkerRunning: false };
         },
       ],
@@ -157,9 +162,11 @@ describe("Review page while the Hub checker this server is set up for is silent"
     await act(() => vi.advanceTimersByTimeAsync(40000));
     expect(reads()).toBeGreaterThan(before);
     expect(screen.getByTestId("hub-decision-reason-input")).toHaveValue(text);
+    expect(screen.getByText(NOT_REFRESHED)).toBeInTheDocument();
     down = false;
     await act(() => vi.advanceTimersByTimeAsync(40000));
     expect(screen.getByTestId("hub-decision-reason-input")).toHaveValue(text);
+    expect(screen.queryByText(NOT_REFRESHED)).toBeNull();
     expect(screen.getByTestId("hub-decision-changes-tab")).toBeChecked();
   });
 
