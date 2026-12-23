@@ -81,10 +81,12 @@ func (s *Server) UsageStats() UsageStats {
 type usageJob struct {
 	usages []*pendingUsage
 	// fallback: the drain's extracted spans were stored inline (items insert
-	// failed, gate closed, pointer batch refused and resent, or a pointer row
-	// dead-lettered as its inline copy), or a span row of the drain was not
-	// confirmed stored (dead-lettered or lost). Every record bills raw.
+	// failed, gate closed, or pointer batch refused and resent), or an
+	// unattributed row was not confirmed stored. Every record bills raw.
 	fallback bool
+	// fallbackOrgs: organisations with at least one unconfirmed span row in
+	// this drain; only those organisations' records bill raw_fallback.
+	fallbackOrgs map[string]struct{}
 	// itemsStored: the drain's items are in trajectory_items with
 	// persisted_at = stamp, so they may be recorded in the seen store.
 	itemsStored bool
@@ -96,12 +98,12 @@ type usageJob struct {
 // time, and unauthenticated requests) have their items recorded at once.
 // Storage-mode requests become one usage job; their items are recorded only
 // after their events were written.
-func (s *Server) settleUsage(ctx context.Context, usages []*pendingUsage, fallback, itemsStored bool, stamp time.Time) {
+func (s *Server) settleUsage(ctx context.Context, usages []*pendingUsage, fallback bool, fallbackOrgs map[string]struct{}, itemsStored bool, stamp time.Time) {
 	if len(usages) == 0 {
 		return
 	}
 	var now []trajectory.Item
-	job := usageJob{fallback: fallback, itemsStored: itemsStored, stamp: stamp}
+	job := usageJob{fallback: fallback, fallbackOrgs: fallbackOrgs, itemsStored: itemsStored, stamp: stamp}
 	for _, u := range usages {
 		if u == nil {
 			continue
@@ -179,11 +181,15 @@ func (s *Server) runUsageJob(job usageJob, emitted func()) {
 		// transaction as the event, so an event is never written unclaimed.
 		recs := make([]auth.StorageUsageRecord, len(job.usages))
 		for i, u := range job.usages {
+			recFallback := job.fallback
+			if !recFallback && len(job.fallbackOrgs) > 0 {
+				_, recFallback = job.fallbackOrgs[u.orgID]
+			}
 			recs[i] = auth.StorageUsageRecord{
 				OrgID:      u.orgID,
 				DedupKey:   u.dedupKey,
 				AcceptedAt: u.acceptedAt,
-				Properties: storageProperties(u, job.fallback, billDeduped, forceRaw),
+				Properties: storageProperties(u, recFallback, billDeduped, forceRaw),
 			}
 			if u.dedupKey != "" {
 				recs[i].Claim = billedClaim()

@@ -90,6 +90,18 @@ export default function CreditStatement() {
           label="Month"
           value={month}
           onChange={(event) => setMonth(event.target.value)}
+          SelectProps={{
+            MenuProps: {
+              anchorOrigin: { vertical: "bottom", horizontal: "left" },
+              transformOrigin: { vertical: "top", horizontal: "left" },
+              PaperProps: {
+                sx: {
+                  maxHeight: 304,
+                  minWidth: 180,
+                },
+              },
+            },
+          }}
           sx={{ minWidth: 180 }}
         >
           {months.map((value) => (

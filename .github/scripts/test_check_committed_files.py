@@ -247,6 +247,84 @@ class CommittedFilesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("lowercase hex SHA-256", result.stderr)
 
+    def test_denied_internal_paths_are_rejected(self):
+        cases = [
+            ("docs/ux/wireframe.md", "docs/ux/"),
+            ("proof/run.txt", "proof/"),
+            ("docs/proof/report.md", "docs/proof/"),
+            ("research/notes.md", "research/"),
+            ("release/security/reviews/audit.md", "release/security/reviews/"),
+            ("tools/verify_dry_runs.sh", "tools/verify_dry_runs.sh"),
+            (
+                "futureagi/tfc/temporal/tests/replay/case.json",
+                "futureagi/tfc/temporal/tests/replay/",
+            ),
+        ]
+        expected = []
+        for path, rule in cases:
+            self.write(path, b"internal\n")
+            expected.append(f"{path!r}: 9 bytes (denied internal path ({rule}))")
+        self.save()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertCountEqual(result.stdout.splitlines(), expected)
+
+    def test_denied_internal_path_prefix_boundaries_allow_normal_paths(self):
+        allowed_paths = [
+            "docs/ux_guide.md",
+            "docs/design/overview.md",
+            "proofs/README.md",
+            "research_notes.md",
+            "release/notes.md",
+            "tools/verify_dry_runs_helper.sh",
+            "futureagi/tfc/temporal/tests/test_replay_helper.py",
+        ]
+        for path in allowed_paths:
+            self.write(path, b"ok\n")
+        self.save()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"{len(allowed_paths)} added or changed files", result.stdout)
+
+    def test_denied_internal_path_cannot_be_exempted_by_large_file_allowlist(self):
+        self.write(ALLOWLIST, b"proof/report.bin\treviewed fixture\n")
+        base = self.save()
+        self.write("proof/report.bin", ELF)
+        self.save()
+        result = self.check(base=base)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stdout.strip(),
+            "'proof/report.bin': denied internal path (proof/)",
+        )
+
+    def test_denied_internal_path_with_binary_reports_both_reasons(self):
+        self.write("proof/bin", ELF)
+        self.save()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stdout.strip(),
+            f"'proof/bin': {len(ELF)} bytes (denied internal path (proof/); ELF)",
+        )
+
+    def test_moving_out_of_denied_path_is_allowed_and_moving_in_is_rejected(self):
+        self.write("research/old.md", b"legacy\n")
+        base = self.save()
+        (self.repo / "docs/design").mkdir(parents=True, exist_ok=True)
+        self.git("mv", "research/old.md", "docs/design/new.md")
+        moved_out = self.save()
+        result = self.check(base=base, head=moved_out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        (self.repo / "docs/ux").mkdir(parents=True, exist_ok=True)
+        self.git("mv", "README", "docs/ux/README")
+        moved_in = self.save()
+        result = self.check(base=moved_out, head=moved_in)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("'docs/ux/README'", result.stdout)
+        self.assertIn("denied internal path (docs/ux/)", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

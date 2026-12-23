@@ -284,8 +284,8 @@ WRITES = [
 ]
 
 # The writes that also need an organization Owner or Admin (IsOrgGatewayAdmin):
-# the gateway's own configuration, every org-config version change and every
-# provider credential change. The ids are WRITES ids.
+# the gateway's own configuration, every org-config version change, API key
+# bulk sync, and every provider credential change. The ids are WRITES ids.
 ADMIN_ONLY_WRITE_IDS = frozenset(
     {
         *(
@@ -312,6 +312,7 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
         "org-config-activate",
         "org-config-update",
         "org-config-partial-update",
+        "api-key-sync",
         "provider-credential-create",
         "provider-credential-update",
         "provider-credential-partial-update",

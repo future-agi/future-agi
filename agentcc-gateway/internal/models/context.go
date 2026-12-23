@@ -222,6 +222,12 @@ type RequestContext struct {
 	// tokens, so the request log reads them here. Nil otherwise.
 	WithheldUsage *Usage
 
+	// ProviderUsage holds a typed snapshot of incurred provider usage counters
+	// captured before post-stage plugins run, so billing, rate limits, logs,
+	// metrics, and traces retain incurred counters even if a policy removes the
+	// response payload. Never set on cache hits.
+	ProviderUsage *Usage
+
 	// PassThrough is the request as the guardrail checks read it where
 	// Request is not (see PassThroughRequest): the body of a request the
 	// handler sends to the provider's own API as the client sent it, or a
@@ -365,9 +371,13 @@ type RequestFlags struct {
 	// AdmissionDryRun is server-owned and never serialized as request data.
 	AdmissionDryRun *AdmissionDryRun `json:"-"`
 
-	CacheHit           bool
-	GuardrailTriggered bool
-	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
+	// ResponsePayloadObserved marks that a response payload was present before
+	// post-stage policy hooks ran (including cache hits). It is not evidence of
+	// newly executed or billable provider work.
+	ResponsePayloadObserved bool
+	CacheHit                bool
+	GuardrailTriggered      bool
+	GuardrailMonitored      bool // monitor-only matches appear in logs, never in response headers
 	// GuardrailRefused marks a request a guardrail refused: a block, an
 	// unsupported route or stream, or a policy header it could not apply.
 	// Warn and log actions never set it. Tracing drops caller attributes from
@@ -629,6 +639,7 @@ func (rc *RequestContext) Release() {
 	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
+	rc.ProviderUsage = nil
 	rc.GuardrailSnapshot = nil
 	rc.RateLimitState = nil
 	rc.RequestHeaders = nil

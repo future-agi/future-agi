@@ -386,11 +386,11 @@ services:
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     ports:
-      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
+      - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_PORT:-4317}:4317"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
-      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
       - "127.0.0.1:${MINIO_API_PORT:-9005}:9005"
     volumes:
       # Temporal (SQLite), object storage and the collector's dead-letter file.

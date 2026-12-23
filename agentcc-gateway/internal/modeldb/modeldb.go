@@ -71,11 +71,18 @@ var (
 
 // New creates a ModelDB from bundled data merged with config overrides.
 func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
+	return NewWithExtra(bundled, nil, overrides)
+}
+
+// NewWithExtra is New with extra's entries over bundled's (WithExtra). A model
+// that BundledModels states is free stays so, unless its entry in extra has a
+// rate (statedPrice). New of a merged map would lose what is stated free.
+func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
 	// The legacy constructor also accepts an arbitrary replacement table. Do not
 	// attach bundled declarations to a different catalogue.
 	var zero priceDeclarations
 	if bundled != nil && reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
-		if len(overrides) == 0 {
+		if len(overrides) == 0 && len(extra) == 0 {
 			cachedBundledDBOnce.Do(func() {
 				cachedBundledDB = newWithZero(BundledModels, nil, bundledZero)
 			})
@@ -83,7 +90,7 @@ func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *Mod
 		}
 		zero = bundledZero
 	}
-	return newWithZero(bundled, overrides, zero)
+	return newWithZero(WithExtra(bundled, extra), overrides, zero)
 }
 
 func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
@@ -334,6 +341,9 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 			continue
 		}
 		prefixed := name + "/" + dashed
+		if db.priceOverridden[dashed] && !strings.Contains(dashed, "/") && !db.priceOverridden[prefixed] {
+			continue
+		}
 		if m := db.models[prefixed]; m != nil {
 			if db.isSourcedEntry(m, prefixed, dashed, provider, table) {
 				return db.pricingOf(m, at), true
@@ -341,9 +351,21 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 			return nil, false
 		}
 	}
-	// A Bedrock inference profile prices as its regional model, never as
-	// another provider path's final segment.
+	// A Bedrock inference profile checks any price set on the full profile
+	// before falling back to its regional model, never to another provider
+	// path's final segment.
 	if bedrockInferenceProfile.MatchString(dashed) {
+		for _, full := range []string{db.PriceKey(dashed, provider, table), dashed, strings.TrimPrefix(dashed, "bedrock/")} {
+			if full == "" {
+				continue
+			}
+			if m := db.models[full]; m != nil {
+				if db.isSourcedEntry(m, full, dashed, provider, table) {
+					return db.pricingOf(m, at), true
+				}
+				return nil, false
+			}
+		}
 		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
 		if m := db.models[regional]; m != nil && m.Provider == "bedrock" && db.isSourcedEntry(m, regional, regional, provider, table) {
 			return db.pricingOf(m, at), true

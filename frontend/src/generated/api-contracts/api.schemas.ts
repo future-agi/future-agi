@@ -507,6 +507,47 @@ export interface PublicConfigResponseApi {
   result: PublicConfigResultApi;
 }
 
+export type CredentialSinceInviteApiKind =
+  (typeof CredentialSinceInviteApiKind)[keyof typeof CredentialSinceInviteApiKind];
+
+export const CredentialSinceInviteApiKind = {
+  api_key: "api_key",
+  mcp_grant: "mcp_grant",
+} as const;
+
+export interface CredentialSinceInviteApi {
+  id: string;
+  kind: CredentialSinceInviteApiKind;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  label: string;
+  created_at: string;
+}
+
+export interface CredentialsSinceInviteResponseApi {
+  since: string;
+  mailbox_confirmed: boolean;
+  items: CredentialSinceInviteApi[];
+}
+
+export interface CredentialRevokeResponseApi {
+  revoked: number;
+}
+
+export type CredentialRevokeRequestApiKind =
+  (typeof CredentialRevokeRequestApiKind)[keyof typeof CredentialRevokeRequestApiKind];
+
+export const CredentialRevokeRequestApiKind = {
+  api_key: "api_key",
+  mcp_grant: "mcp_grant",
+} as const;
+
+export interface CredentialRevokeRequestApi {
+  kind: CredentialRevokeRequestApiKind;
+  id: string;
+}
+
 export interface UserIdsRequestApi {
   user_ids: string[];
 }
@@ -1801,7 +1842,6 @@ export interface LoginRequestApi {
 export interface TokenRefreshRequestApi {
   refresh?: string;
   recaptcha_response?: string;
-  localhost_bypass?: boolean;
 }
 
 export interface AccountsAccessTokenResponseApi {
@@ -3586,6 +3626,7 @@ export interface AgentccAPIKeyListItemApi {
   status: AgentccAPIKeyListItemApiStatus;
   allowed_models: string[];
   allowed_providers: string[];
+  allowed_ips: string[];
   metadata: AgentccAPIKeyListItemApiMetadata;
   metadata_enforcement: AgentccAPIKeyListItemApiMetadataEnforcement;
   last_used_at: string | null;
@@ -3648,6 +3689,7 @@ export interface AgentccAPIKeyApi {
   readonly status?: AgentccAPIKeyApiStatus;
   allowed_models?: AgentccAPIKeyApiAllowedModels;
   allowed_providers?: AgentccAPIKeyApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyApiMetadata;
   metadata_enforcement?: AgentccAPIKeyApiMetadataEnforcement;
   last_used_at?: string;
@@ -3699,6 +3741,7 @@ export interface APIKeyBulkItemApi {
   key_prefix: string;
   models: string[];
   providers: string[];
+  allowed_ips?: string[];
   metadata: APIKeyBulkItemApiMetadata;
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   created_at?: string;
@@ -3794,6 +3837,7 @@ export interface AgentccAPIKeyDetailApi {
   readonly status?: AgentccAPIKeyDetailApiStatus;
   allowed_models?: AgentccAPIKeyDetailApiAllowedModels;
   allowed_providers?: AgentccAPIKeyDetailApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyDetailApiMetadata;
   metadata_enforcement?: AgentccAPIKeyDetailApiMetadataEnforcement;
   last_used_at?: string;
@@ -3866,6 +3910,7 @@ export interface AgentccAPIKeyWithWarningApi {
   readonly status?: AgentccAPIKeyWithWarningApiStatus;
   allowed_models?: AgentccAPIKeyWithWarningApiAllowedModels;
   allowed_providers?: AgentccAPIKeyWithWarningApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyWithWarningApiMetadata;
   metadata_enforcement?: AgentccAPIKeyWithWarningApiMetadataEnforcement;
   last_used_at?: string;
@@ -3951,6 +3996,7 @@ export interface AgentccAPIKeyRotateSecretResultApi {
   readonly status?: AgentccAPIKeyRotateSecretResultApiStatus;
   allowed_models?: AgentccAPIKeyRotateSecretResultApiAllowedModels;
   allowed_providers?: AgentccAPIKeyRotateSecretResultApiAllowedProviders;
+  readonly allowed_ips?: readonly string[];
   metadata?: AgentccAPIKeyRotateSecretResultApiMetadata;
   metadata_enforcement?: AgentccAPIKeyRotateSecretResultApiMetadataEnforcement;
   last_used_at?: string;
@@ -8715,6 +8761,8 @@ export interface OrgConfigBulkResponseApi {
   result: OrgConfigBulkResponseApiResult;
   /** Orgs with an active config that could not be built. The gateway keeps their last good config instead of dropping them. */
   unbuilt_org_ids: string[];
+  /** The after_id of the next page. Sent only with limit, while more orgs remain. */
+  next_after_id?: string;
 }
 
 export type AgentccProviderCredentialApiModelsList = { [key: string]: unknown };
@@ -8763,6 +8811,97 @@ export interface AgentccProviderCredentialApi {
   last_rotated_at?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export type AgentccProviderCredentialCreateApiCredentials = {
+  [key: string]: string;
+};
+
+export type AgentccProviderCredentialCreateApiExtraConfig = {
+  [key: string]: string;
+};
+
+export interface AgentccProviderCredentialCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  provider_name: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  display_name?: string;
+  credentials: AgentccProviderCredentialCreateApiCredentials;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  base_url?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  api_format?: string;
+  models_list?: string[];
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  default_timeout_seconds?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  max_concurrent?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  conn_pool_size?: number;
+  extra_config?: AgentccProviderCredentialCreateApiExtraConfig;
+}
+
+export type AgentccProviderCredentialUpdateApiCredentials = {
+  [key: string]: string;
+};
+
+export type AgentccProviderCredentialUpdateApiExtraConfig = {
+  [key: string]: string;
+};
+
+export interface AgentccProviderCredentialUpdateApi {
+  credentials?: AgentccProviderCredentialUpdateApiCredentials;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  display_name?: string;
+  /** @maxLength 500 */
+  base_url?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  api_format?: string;
+  models_list?: string[];
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  default_timeout_seconds?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  max_concurrent?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  conn_pool_size?: number;
+  extra_config?: AgentccProviderCredentialUpdateApiExtraConfig;
+  is_active?: boolean;
 }
 
 export type ProviderConnectionTestResultApiOutcome =
@@ -8846,6 +8985,82 @@ export type AgentccRequestLogDetailApiGuardrailResults = {
 };
 
 export type AgentccRequestLogDetailApiTags = { [key: string]: unknown };
+
+export type AgentccRequestAttemptApiKind =
+  (typeof AgentccRequestAttemptApiKind)[keyof typeof AgentccRequestAttemptApiKind];
+
+export const AgentccRequestAttemptApiKind = {
+  primary: "primary",
+  retry: "retry",
+  failover: "failover",
+  model_fallback: "model_fallback",
+  auto_fallback: "auto_fallback",
+  request_fallback: "request_fallback",
+  hedge: "hedge",
+  selector: "selector",
+} as const;
+
+export type AgentccRequestAttemptApiOutcome =
+  (typeof AgentccRequestAttemptApiOutcome)[keyof typeof AgentccRequestAttemptApiOutcome];
+
+export const AgentccRequestAttemptApiOutcome = {
+  success: "success",
+  error: "error",
+  timeout: "timeout",
+  cancelled: "cancelled",
+  discarded: "discarded",
+  skipped: "skipped",
+  circuit_open: "circuit_open",
+  hollow: "hollow",
+} as const;
+
+export interface AgentccRequestAttemptApi {
+  /** @minLength 1 */
+  readonly attempt_id?: string;
+  readonly index?: number;
+  readonly kind?: AgentccRequestAttemptApiKind;
+  /** @minLength 1 */
+  readonly reason?: string;
+  /** @minLength 1 */
+  readonly provider?: string;
+  /** @minLength 1 */
+  readonly model?: string;
+  /** @minLength 1 */
+  readonly endpoint_id?: string;
+  /** @minLength 1 */
+  readonly upstream_provider?: string;
+  /** @minLength 1 */
+  readonly served_upstream_provider?: string;
+  /** @minLength 1 */
+  readonly upstream_key_id?: string;
+  /** @minLength 1 */
+  readonly credential_type?: string;
+  readonly status_code?: number;
+  readonly outcome?: AgentccRequestAttemptApiOutcome;
+  /** @minLength 1 */
+  readonly error_class?: string;
+  /** @minLength 1 */
+  readonly error_origin?: string;
+  /** @minLength 1 */
+  readonly error_message?: string;
+  readonly started_at?: string;
+  readonly latency_ms?: number;
+  readonly ttfb_ms?: number;
+  readonly prompt_tokens?: number;
+  readonly completion_tokens?: number;
+  readonly cached_tokens?: number;
+  readonly cache_write_tokens?: number;
+  readonly reasoning_tokens?: number;
+  readonly upstream_cost_micros?: number;
+  readonly billed_cost_micros?: number;
+  readonly landed_cost_micros?: number;
+  readonly upstream_fee_bps?: number;
+  readonly processing_fee_bps?: number;
+  /** @minLength 1 */
+  readonly cost_source?: string;
+  readonly usage_estimated?: boolean;
+  readonly billable?: boolean;
+}
 
 export interface AgentccRequestBillingApi {
   /** @minLength 1 */
@@ -8992,6 +9207,7 @@ export interface AgentccRequestLogDetailApi {
   /** @minLength 1 */
   readonly end_user?: string;
   readonly tags?: AgentccRequestLogDetailApiTags;
+  readonly attempts?: readonly AgentccRequestAttemptApi[];
   billing?: AgentccRequestBillingApi;
   agent?: AgentccRequestAgentApi;
   routing?: AgentccRequestRoutingApi;
@@ -47192,9 +47408,15 @@ export interface ALKSimulateTranscriptSegmentApi {
   /** @maxLength 255 */
   speaker_name?: string;
   content: string;
-  /** @minimum 0 */
+  /**
+   * @minimum 0
+   * @maximum 9223372036854776000
+   */
   start_time_ms?: number;
-  /** @minimum 0 */
+  /**
+   * @minimum 0
+   * @maximum 9223372036854776000
+   */
   end_time_ms?: number;
   /**
    * @minimum 0
@@ -49258,6 +49480,8 @@ export interface HarnessEnvironmentListResponseApi {
   current_page: number;
   results: HarnessEnvironmentApi[];
   status_counts: HarnessEnvironmentStatusCountsApi;
+  /** Every environment the list shows, before search and filters. */
+  listed_total: number;
 }
 
 export interface HarnessNamedSuiteMemberRevisionApi {
@@ -63745,6 +63969,8 @@ export interface CallExecutionDetailApi {
    * @maximum 2147483647
    */
   duration_seconds?: number;
+  readonly reported_duration_ms?: number;
+  readonly text_timeline_source?: string;
   readonly start_time?: string;
   readonly transcript?: string;
   /** @minLength 1 */
@@ -64747,6 +64973,7 @@ export interface RunTestExecutionResponseApi {
   readonly status?: string;
   readonly total_scenarios?: number;
   readonly total_calls?: number;
+  readonly skipped_dataset_row_count?: number;
   readonly scenario_ids?: readonly string[];
   readonly max_credits?: number | null;
 }
@@ -65437,6 +65664,8 @@ export interface ScenarioDetailResponseApi {
   readonly deleted?: boolean;
   readonly deleted_at?: string;
   readonly status?: ScenarioDetailResponseApiStatus;
+  /** @minLength 1 */
+  readonly failure_reason?: string;
   /** @minLength 1 */
   readonly agent_type?: string;
   readonly graph?: ScenarioDetailResponseApiGraph;
@@ -66325,6 +66554,8 @@ export interface SimulateRunV3FunctionCallApi {
   output?: SimulateRunV3FunctionCallApiOutput;
   duration_ms?: number;
   start_time_ms?: number;
+  /** Delivery offset before display clamping. */
+  observed_start_time_ms?: number;
   ok?: boolean;
   error?: string;
   refused?: boolean;
@@ -66921,6 +67152,8 @@ export interface CallExecutionV3DetailResponseApi {
    * @maximum 2147483647
    */
   duration_seconds?: number;
+  readonly reported_duration_ms?: number;
+  readonly text_timeline_source?: string;
   readonly start_time?: string;
   readonly transcript?: string;
   /** @minLength 1 */
@@ -70382,6 +70615,7 @@ export const DeploymentRegistrationApiDeploymentType = {
   docker: "docker",
   kubernetes: "kubernetes",
   bare_metal: "bare_metal",
+  ci: "ci",
 } as const;
 
 export interface TelemetryUserApi {
@@ -83002,34 +83236,110 @@ export type SavedViewListApiConfig = { [key: string]: unknown };
 
 export interface SavedViewListApi {
   readonly id?: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  tab_type: SavedViewListApiTabType;
-  visibility?: SavedViewListApiVisibility;
-  /**
-   * @minimum -2147483648
-   * @maximum 2147483647
-   */
-  position?: number;
-  /** @maxLength 50 */
-  icon?: string;
-  config?: SavedViewListApiConfig;
+  /** @minLength 1 */
+  readonly name?: string;
+  readonly tab_type?: SavedViewListApiTabType;
+  readonly visibility?: SavedViewListApiVisibility;
+  readonly position?: number;
+  /** @minLength 1 */
+  readonly icon?: string;
+  readonly config?: SavedViewListApiConfig;
   created_by?: SavedViewCreatorApi;
   readonly created_at?: string;
   readonly updated_at?: string;
+  readonly revision?: number;
+  readonly is_owner?: boolean;
+  readonly can_edit?: boolean;
+  readonly can_delete?: boolean;
+}
+
+export interface SavedViewTabOrderApi {
+  /** @minimum 0 */
+  revision: number;
+  order: string[];
 }
 
 export interface SavedViewListResultApi {
   default_tabs: SavedViewDefaultTabApi[];
   custom_views: SavedViewListApi[];
+  tab_order: SavedViewTabOrderApi;
 }
 
 export interface SavedViewListResponseApi {
   status?: boolean;
   result: SavedViewListResultApi;
+}
+
+export type SavedViewNotFoundResponseApiType =
+  (typeof SavedViewNotFoundResponseApiType)[keyof typeof SavedViewNotFoundResponseApiType];
+
+export const SavedViewNotFoundResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type SavedViewNotFoundResponseApiDetails = { [key: string]: string[] };
+
+export interface SavedViewNotFoundResponseApi {
+  status?: boolean;
+  type?: SavedViewNotFoundResponseApiType;
+  code?: string;
+  detail?: string;
+  /** @minLength 1 */
+  result?: string;
+  /** @minLength 1 */
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: SavedViewNotFoundResponseApiDetails;
+}
+
+export type SavedViewCreateApiTabType =
+  (typeof SavedViewCreateApiTabType)[keyof typeof SavedViewCreateApiTabType];
+
+export const SavedViewCreateApiTabType = {
+  traces: "traces",
+  spans: "spans",
+  voice: "voice",
+  imagine: "imagine",
+  users: "users",
+  user_detail: "user_detail",
+  sessions: "sessions",
+} as const;
+
+export type SavedViewCreateApiVisibility =
+  (typeof SavedViewCreateApiVisibility)[keyof typeof SavedViewCreateApiVisibility];
+
+export const SavedViewCreateApiVisibility = {
+  personal: "personal",
+  project: "project",
+} as const;
+
+export type SavedViewCreateApiConfig = { [key: string]: unknown };
+
+export interface SavedViewCreateApi {
+  project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  tab_type: SavedViewCreateApiTabType;
+  visibility?: SavedViewCreateApiVisibility;
+  /** @maxLength 50 */
+  icon?: string;
+  config?: SavedViewCreateApiConfig;
 }
 
 export type SavedViewDetailApiTabType =
@@ -83058,31 +83368,244 @@ export type SavedViewDetailApiConfig = { [key: string]: unknown };
 
 export interface SavedViewDetailApi {
   readonly id?: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  tab_type: SavedViewDetailApiTabType;
-  visibility?: SavedViewDetailApiVisibility;
-  /**
-   * @minimum -2147483648
-   * @maximum 2147483647
-   */
-  position?: number;
-  /** @maxLength 50 */
-  icon?: string;
-  config?: SavedViewDetailApiConfig;
-  readonly project?: string;
+  /** @minLength 1 */
+  readonly name?: string;
+  readonly tab_type?: SavedViewDetailApiTabType;
+  readonly visibility?: SavedViewDetailApiVisibility;
+  readonly position?: number;
+  /** @minLength 1 */
+  readonly icon?: string;
+  readonly config?: SavedViewDetailApiConfig;
   created_by?: SavedViewCreatorApi;
-  updated_by?: SavedViewCreatorApi;
   readonly created_at?: string;
   readonly updated_at?: string;
+  readonly revision?: number;
+  readonly is_owner?: boolean;
+  readonly can_edit?: boolean;
+  readonly can_delete?: boolean;
+  readonly project?: string;
+  updated_by?: SavedViewCreatorApi;
 }
 
 export interface SavedViewDetailResponseApi {
   status?: boolean;
   result: SavedViewDetailApi;
+}
+
+export type SavedViewReorderApiTabType =
+  (typeof SavedViewReorderApiTabType)[keyof typeof SavedViewReorderApiTabType];
+
+export const SavedViewReorderApiTabType = {
+  traces: "traces",
+  spans: "spans",
+  voice: "voice",
+  imagine: "imagine",
+  users: "users",
+  user_detail: "user_detail",
+  sessions: "sessions",
+} as const;
+
+export interface ReorderItemApi {
+  id: string;
+  /** @minimum 0 */
+  position: number;
+}
+
+export interface SavedViewReorderApi {
+  /** @minimum 0 */
+  expected_revision?: number;
+  project_id?: string;
+  tab_type?: SavedViewReorderApiTabType;
+  order: ReorderItemApi[];
+}
+
+export interface SavedViewReorderResultApi {
+  /** @minLength 1 */
+  message: string;
+  tab_order: SavedViewTabOrderApi;
+}
+
+export interface SavedViewReorderResponseApi {
+  status?: boolean;
+  result: SavedViewReorderResultApi;
+}
+
+export type SavedViewForbiddenResponseApiType =
+  (typeof SavedViewForbiddenResponseApiType)[keyof typeof SavedViewForbiddenResponseApiType];
+
+export const SavedViewForbiddenResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type SavedViewForbiddenResponseApiDetails = { [key: string]: string[] };
+
+export interface SavedViewForbiddenResponseApi {
+  status?: boolean;
+  type?: SavedViewForbiddenResponseApiType;
+  code?: string;
+  detail?: string;
+  /** @minLength 1 */
+  result?: string;
+  /** @minLength 1 */
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: SavedViewForbiddenResponseApiDetails;
+}
+
+export type SavedViewOrderConflictResponseApiType =
+  (typeof SavedViewOrderConflictResponseApiType)[keyof typeof SavedViewOrderConflictResponseApiType];
+
+export const SavedViewOrderConflictResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type SavedViewOrderConflictResponseApiDetails = {
+  [key: string]: string[];
+};
+
+export interface SavedViewOrderConflictResultApi {
+  /** @minLength 1 */
+  message: string;
+  current: SavedViewTabOrderApi;
+}
+
+export interface SavedViewOrderConflictResponseApi {
+  status?: boolean;
+  type?: SavedViewOrderConflictResponseApiType;
+  code?: string;
+  detail?: string;
+  result: SavedViewOrderConflictResultApi;
+  /** @minLength 1 */
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: SavedViewOrderConflictResponseApiDetails;
+}
+
+export type SavedViewPreconditionResponseApiType =
+  (typeof SavedViewPreconditionResponseApiType)[keyof typeof SavedViewPreconditionResponseApiType];
+
+export const SavedViewPreconditionResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type SavedViewPreconditionResponseApiDetails = {
+  [key: string]: string[];
+};
+
+export interface SavedViewPreconditionResponseApi {
+  status?: boolean;
+  type?: SavedViewPreconditionResponseApiType;
+  code?: string;
+  detail?: string;
+  /** @minLength 1 */
+  result?: string;
+  /** @minLength 1 */
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: SavedViewPreconditionResponseApiDetails;
+}
+
+export type SavedViewUpdateApiVisibility =
+  (typeof SavedViewUpdateApiVisibility)[keyof typeof SavedViewUpdateApiVisibility];
+
+export const SavedViewUpdateApiVisibility = {
+  personal: "personal",
+  project: "project",
+} as const;
+
+export type SavedViewUpdateApiConfig = { [key: string]: unknown };
+
+export interface SavedViewUpdateApi {
+  /** @minimum 1 */
+  expected_revision?: number;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  visibility?: SavedViewUpdateApiVisibility;
+  /** @maxLength 50 */
+  icon?: string;
+  config?: SavedViewUpdateApiConfig;
+}
+
+export type SavedViewConflictResponseApiType =
+  (typeof SavedViewConflictResponseApiType)[keyof typeof SavedViewConflictResponseApiType];
+
+export const SavedViewConflictResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type SavedViewConflictResponseApiDetails = { [key: string]: string[] };
+
+export interface SavedViewConflictResultApi {
+  /** @minLength 1 */
+  message: string;
+  current: SavedViewDetailApi;
+}
+
+export interface SavedViewConflictResponseApi {
+  status?: boolean;
+  type?: SavedViewConflictResponseApiType;
+  code?: string;
+  detail?: string;
+  result: SavedViewConflictResultApi;
+  /** @minLength 1 */
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: SavedViewConflictResponseApiDetails;
 }
 
 export interface SavedViewMessageResultApi {
@@ -83093,6 +83616,14 @@ export interface SavedViewMessageResultApi {
 export interface SavedViewMessageResponseApi {
   status?: boolean;
   result: SavedViewMessageResultApi;
+}
+
+export interface SavedViewDuplicateApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
 }
 
 export interface ScoreAnalyticsLabelApi {
@@ -88772,6 +89303,14 @@ export interface TraceObserveListMetadataApi {
   ordering_exact?: boolean;
 }
 
+export interface TraceListAggregatesApi {
+  total_traces: number;
+  total_cost: number;
+  avg_cost: number;
+  avg_tokens: number;
+  avg_latency: number;
+}
+
 export type TracePrototypeListResultApiTableItem = {
   [key: string]: JsonValueApi;
 };
@@ -88779,6 +89318,7 @@ export type TracePrototypeListResultApiTableItem = {
 export interface TracePrototypeListResultApi {
   column_config: TraceObserveColumnConfigApi[];
   metadata: TraceObserveListMetadataApi;
+  aggregates?: TraceListAggregatesApi;
   table: TracePrototypeListResultApiTableItem[];
 }
 
@@ -96731,6 +97271,19 @@ export type AgentccOrgConfigsActive200 = {
   results: AgentccOrgConfigApi[];
 };
 
+export type AgentccOrgConfigsBulkListParams = {
+  /**
+   * Most orgs to return in one page. Without it, every org is returned in one answer.
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * Return the orgs after this org id: the next_after_id of the page before. Needs limit.
+   */
+  after_id?: string;
+};
+
 export type AgentccProviderCredentialsListParams = {
   /**
    * A page number within the paginated result set.
@@ -97705,6 +98258,32 @@ export type ModelHubDatasetOptimizationList200 = {
 };
 
 export type ModelHubDatasetAnnotationSummaryListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetEvalStatsListParams = {
+  /**
+   * Comma-separated split ids. Only rows in these splits are summarized.
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * Saved dataset version, by id or number.
+   * @minLength 1
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetRunPromptStatsListParams = {
   /**
    * Comma-separated split ids. Only rows in these splits are summarized.
    * @minLength 1
@@ -102166,6 +102745,10 @@ export type SimulateAgentDefinitionsListParams = {
   observe?: SimulateAgentDefinitionsListObserveItem[];
   agent_definition_id?: string;
   /**
+   * options: only each agent's id and agent_name, for a picker.
+   */
+  view?: SimulateAgentDefinitionsListView;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -102211,6 +102794,13 @@ export type SimulateAgentDefinitionsListObserveItem =
 export const SimulateAgentDefinitionsListObserveItem = {
   linked: "linked",
   not_linked: "not_linked",
+} as const;
+
+export type SimulateAgentDefinitionsListView =
+  (typeof SimulateAgentDefinitionsListView)[keyof typeof SimulateAgentDefinitionsListView];
+
+export const SimulateAgentDefinitionsListView = {
+  options: "options",
 } as const;
 
 export type SimulateAgentDefinitionsBuildPreflightListParams = {
@@ -106813,7 +107403,93 @@ export type TracerSavedViewsListParams = {
    * Number of results to return per page.
    */
   limit?: number;
+  project_id?: string;
+  tab_type?: TracerSavedViewsListTabType;
+  consistency?: TracerSavedViewsListConsistency;
 };
+
+export type TracerSavedViewsListTabType =
+  (typeof TracerSavedViewsListTabType)[keyof typeof TracerSavedViewsListTabType];
+
+export const TracerSavedViewsListTabType = {
+  traces: "traces",
+  spans: "spans",
+  voice: "voice",
+  imagine: "imagine",
+  users: "users",
+  user_detail: "user_detail",
+  sessions: "sessions",
+  trace_drawer: "trace_drawer",
+} as const;
+
+export type TracerSavedViewsListConsistency =
+  (typeof TracerSavedViewsListConsistency)[keyof typeof TracerSavedViewsListConsistency];
+
+export const TracerSavedViewsListConsistency = {
+  primary: "primary",
+} as const;
+
+export type TracerSavedViewsReadParams = {
+  project_id?: string;
+  tab_type?: TracerSavedViewsReadTabType;
+  consistency?: TracerSavedViewsReadConsistency;
+};
+
+export type TracerSavedViewsReadTabType =
+  (typeof TracerSavedViewsReadTabType)[keyof typeof TracerSavedViewsReadTabType];
+
+export const TracerSavedViewsReadTabType = {
+  traces: "traces",
+  spans: "spans",
+  voice: "voice",
+  imagine: "imagine",
+  users: "users",
+  user_detail: "user_detail",
+  sessions: "sessions",
+  trace_drawer: "trace_drawer",
+} as const;
+
+export type TracerSavedViewsReadConsistency =
+  (typeof TracerSavedViewsReadConsistency)[keyof typeof TracerSavedViewsReadConsistency];
+
+export const TracerSavedViewsReadConsistency = {
+  primary: "primary",
+} as const;
+
+export type TracerSavedViewsDeleteParams = {
+  /**
+   * @minimum 1
+   */
+  expected_revision?: number;
+  project_id?: string;
+};
+
+export type TracerSavedViewsDuplicateParams = {
+  project_id?: string;
+  tab_type?: TracerSavedViewsDuplicateTabType;
+  consistency?: TracerSavedViewsDuplicateConsistency;
+};
+
+export type TracerSavedViewsDuplicateTabType =
+  (typeof TracerSavedViewsDuplicateTabType)[keyof typeof TracerSavedViewsDuplicateTabType];
+
+export const TracerSavedViewsDuplicateTabType = {
+  traces: "traces",
+  spans: "spans",
+  voice: "voice",
+  imagine: "imagine",
+  users: "users",
+  user_detail: "user_detail",
+  sessions: "sessions",
+  trace_drawer: "trace_drawer",
+} as const;
+
+export type TracerSavedViewsDuplicateConsistency =
+  (typeof TracerSavedViewsDuplicateConsistency)[keyof typeof TracerSavedViewsDuplicateConsistency];
+
+export const TracerSavedViewsDuplicateConsistency = {
+  primary: "primary",
+} as const;
 
 export type ScoreAnalyticsRetrieveParams = {
   project_id: string;

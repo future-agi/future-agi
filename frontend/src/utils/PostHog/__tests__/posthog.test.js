@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   environment: "test",
+  posthogKey: "phc_test",
   posthog: {
     init: vi.fn(),
+    capture: vi.fn(),
     identify: vi.fn(),
     group: vi.fn(),
     getGroups: vi.fn(),
@@ -20,7 +22,9 @@ vi.mock("src/config-global", () => ({
   get CURRENT_ENVIRONMENT() {
     return mocks.environment;
   },
-  POSTHOG_KEY: "phc_test",
+  get POSTHOG_KEY() {
+    return mocks.posthogKey;
+  },
   POSTHOG_HOST: "https://posthog.example.test",
 }));
 vi.mock("src/utils/logger", () => ({ default: mocks.logger }));
@@ -37,9 +41,91 @@ const organizationGroupCalls = () =>
 
 beforeEach(() => {
   vi.resetModules();
+  mocks.environment = "test";
+  mocks.posthogKey = "phc_test";
   Object.values(mocks.posthog).forEach((fn) => fn.mockReset());
   mocks.logger.debug.mockReset();
   mocks.logger.error.mockReset();
+});
+
+describe("PostHog event initialization", () => {
+  it("does not capture before initialization or when no key is configured", async () => {
+    const { initPostHog, trackPostHogEvent } = await import("../posthog");
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+
+    mocks.posthogKey = "";
+    initPostHog();
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(mocks.posthog.init).not.toHaveBeenCalled();
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  const outcomes = [
+    ["login_failed", { reason_code: "recaptcha_not_ready", status_code: 0 }],
+    ["signup_submitted", { method: "email" }],
+    ["signup_failed", { reason_code: "network_error", status_code: 0 }],
+  ];
+
+  it("does not capture auth outcomes before initialization", async () => {
+    const { trackEvent } = await import("../../Mixpanel/mixpanel");
+    for (const [name, fields] of outcomes) expect(trackEvent(name, fields)).toBe(false);
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("does not initialize or capture auth outcomes without a key", async () => {
+    mocks.posthogKey = "";
+    const { initPostHog } = await import("../posthog");
+    const { trackEvent } = await import("../../Mixpanel/mixpanel");
+    initPostHog();
+    for (const [name, fields] of outcomes) expect(trackEvent(name, fields)).toBe(false);
+    expect(mocks.posthog.init).not.toHaveBeenCalled();
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("shares one auth outcome id per load and replaces it on a new load", async () => {
+    const capturePage = async () => {
+      vi.resetModules();
+      const { initPostHog, trackPostHogEvent } = await import("../posthog");
+      initPostHog();
+      const { before_send } = mocks.posthog.init.mock.lastCall[1];
+      const ids = outcomes.map(([name, fields]) => {
+        expect(trackPostHogEvent(name, fields)).toBe(true);
+        const id = mocks.posthog.capture.mock.lastCall[1].distinct_id;
+        expect(before_send({ event: name, properties: fields }).properties.distinct_id).toBe(id);
+        return id;
+      });
+      expect(new Set(ids).size).toBe(1);
+      return ids[0];
+    };
+    const first = await capturePage();
+    expect(first).toEqual(expect.any(String));
+    expect(await capturePage()).not.toBe(first);
+  });
+
+  it("returns true only when the SDK capture completes without throwing", async () => {
+    const { initPostHog, trackPostHogEvent } = await import("../posthog");
+    initPostHog();
+    mocks.posthog.capture.mockImplementationOnce(() => {
+      throw new Error("synthetic capture failure");
+    });
+    expect(trackPostHogEvent("api_error")).toBe(false);
+    expect(trackPostHogEvent("api_error")).toBe(true);
+    expect(mocks.posthog.capture).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["production", true],
+    ["local", false],
+  ])("sets respect_dnt for %s to %s", async (environment, expected) => {
+    mocks.environment = environment;
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    expect(mocks.posthog.init).toHaveBeenCalledWith(
+      mocks.posthogKey,
+      expect.objectContaining({ respect_dnt: expected }),
+    );
+  });
 });
 
 describe("PostHog replay route policy", () => {

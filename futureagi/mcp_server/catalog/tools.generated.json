@@ -1405,6 +1405,16 @@
         "properties": {
           "dataset_id": {
             "type": "string"
+          },
+          "split_ids": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated split ids. Only rows in these splits are summarized."
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Saved dataset version, by id or number."
           }
         },
         "additionalProperties": false,
@@ -1425,7 +1435,10 @@
           "path": [
             "dataset_id"
           ],
-          "query": [],
+          "query": [
+            "split_ids",
+            "version"
+          ],
           "body": []
         }
       },
@@ -8627,6 +8640,13 @@
               }
             ]
           },
+          "view": {
+            "type": "string",
+            "enum": [
+              "options"
+            ],
+            "description": "options: only each agent's id and agent_name, for a picker."
+          },
           "page": {
             "type": "integer",
             "default": 1,
@@ -8658,6 +8678,7 @@
             "environments",
             "observe",
             "agent_definition_id",
+            "view",
             "page",
             "limit"
           ],
