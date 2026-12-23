@@ -190002,6 +190002,16 @@
                 "error_rate": {
                     "title": "Error rate",
                     "type": "number"
+                },
+                "recent_calls": {
+                    "title": "Recent calls",
+                    "description": "Your organization's own requests to the provider in the last 5 minutes.",
+                    "type": "integer"
+                },
+                "recent_failures": {
+                    "title": "Recent failures",
+                    "description": "How many of recent_calls failed at the provider.",
+                    "type": "integer"
                 }
             }
         },
