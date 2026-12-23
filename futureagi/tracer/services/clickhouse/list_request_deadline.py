@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import contextmanager
-from functools import wraps
+from contextlib import ExitStack, contextmanager
+from functools import partial, wraps
 from typing import Any
 
 import structlog
-from django.db import DatabaseError, connection, transaction
+from django.db import (
+    DEFAULT_DB_ALIAS,
+    DatabaseError,
+    connection,
+    connections,
+    transaction,
+)
 from rest_framework import status
 
 from tracer.services.clickhouse.read_budget import (
@@ -24,20 +30,48 @@ logger = structlog.get_logger(__name__)
 
 
 @contextmanager
-def bounded_list_postgres_reads(deadline: ReadDeadline):
-    """Keep request checks separate from uncapped PostgreSQL execution.
+def bounded_list_postgres_reads(
+    deadline: ReadDeadline, page_read_alias: str | None = None
+):
+    """Keep request checks separate from PostgreSQL execution.
 
     Releases each PostgreSQL statement transaction immediately when not already
     inside an outer transaction so list views never hold a database transaction
     open while waiting on ClickHouse queries or response formatting.
+
+    Statements are uncapped unless ``page_read_alias`` names the connection
+    the page read is routed to: each statement there is then stopped at what
+    is left of ``deadline``, recomputed when it is sent. On ``default`` that
+    is this same scope; another alias gets a read-only scope of its own.
     """
+
+    def remaining_ms() -> int:
+        return deadline.remaining_ms(floor_ms=1)
+
     try:
-        with application_postgres_reads(
-            connection=connection,
-            atomic=transaction.atomic,
-            check_request=lambda: deadline.remaining_ms(floor_ms=1),
-            release_after_statement=True,
-        ):
+        with ExitStack() as scopes:
+            scopes.enter_context(
+                application_postgres_reads(
+                    connection=connection,
+                    atomic=transaction.atomic,
+                    check_request=remaining_ms,
+                    statement_timeout_ms=(
+                        remaining_ms if page_read_alias == DEFAULT_DB_ALIAS else None
+                    ),
+                    release_after_statement=True,
+                )
+            )
+            if page_read_alias is not None and page_read_alias != DEFAULT_DB_ALIAS:
+                scopes.enter_context(
+                    application_postgres_reads(
+                        connection=connections[page_read_alias],
+                        atomic=partial(transaction.atomic, using=page_read_alias),
+                        check_request=remaining_ms,
+                        statement_timeout_ms=remaining_ms,
+                        read_only=True,
+                        release_after_statement=True,
+                    )
+                )
             yield
     except DatabaseError as exc:
         raise ApplicationPostgresReadError("List PostgreSQL read unavailable") from exc
@@ -49,8 +83,14 @@ def bounded_list_request(
     resource: str,
     unavailable_message: str,
     on_unavailable: Callable[[Any, str, Exception | None], None] | None = None,
+    page_read_alias: Callable[[Any], str] | None = None,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Own one list wall across ORM scope, ClickHouse, and response formatting."""
+    """Own one list wall across ORM scope, ClickHouse, and response formatting.
+
+    ``page_read_alias``, given the view, names the connection its page read is
+    routed to; that read is then capped at the wall
+    (``bounded_list_postgres_reads``).
+    """
 
     if wall_ms <= 0:
         raise ValueError("list request wall must be positive")
@@ -67,7 +107,12 @@ def bounded_list_request(
 
             scope_error = None
             try:
-                with bounded_list_postgres_reads(deadline):
+                # Only an action that names its page read's connection passes
+                # it, so every other action's scope is set up as before.
+                scope_kwargs: dict[str, Any] = {}
+                if page_read_alias is not None:
+                    scope_kwargs["page_read_alias"] = page_read_alias(view)
+                with bounded_list_postgres_reads(deadline, **scope_kwargs):
                     response = view_method(view, request, *args, **kwargs)
             except (ReadDeadlineExceeded, DatabaseError) as exc:
                 logger.warning(

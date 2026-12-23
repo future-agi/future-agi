@@ -32,6 +32,8 @@ const (
 	// (the org's model timeout, the node's, a failover attempt's, or the
 	// server's ceiling).
 	callEndGatewayTimeout = "gateway_timeout"
+	// The gateway reached its shutdown deadline while the stream was still open.
+	callEndServerShutdown = "server_shutdown"
 )
 
 // callEndAfter is why a call that was sent ended early. The first of ctxs
@@ -44,6 +46,9 @@ func callEndAfter(failure error, ctxs ...context.Context) string {
 	for _, ctx := range ctxs {
 		if ctx == nil || ctx.Err() == nil {
 			continue
+		}
+		if isServerShutdown(ctx) {
+			return callEndServerShutdown
 		}
 		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return callEndClientCancelled
