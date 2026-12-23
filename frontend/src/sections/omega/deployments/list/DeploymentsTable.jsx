@@ -153,7 +153,7 @@ function StatusCell({ deployment }) {
 
 StatusCell.propTypes = { deployment: PropTypes.object.isRequired };
 
-function DeploymentCard({ deployment, metrics, onOpen }) {
+function DeploymentCard({ deployment, metrics, onManage, onOpen }) {
   return (
     <Box
       role="link"
@@ -190,7 +190,7 @@ function DeploymentCard({ deployment, metrics, onOpen }) {
         <NameCell deployment={deployment} tabIndex={-1} />
         <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5 }}>
           <StatusCell deployment={deployment} />
-          <ManageMenu deployment={deployment} compact />
+          <ManageMenu deployment={deployment} compact onChoose={onManage} />
         </Box>
       </Box>
       <Box
@@ -214,6 +214,7 @@ function DeploymentCard({ deployment, metrics, onOpen }) {
 DeploymentCard.propTypes = {
   metrics: PropTypes.object.isRequired,
   deployment: PropTypes.object.isRequired,
+  onManage: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
 };
 
@@ -251,7 +252,11 @@ const headCell = {
   whiteSpace: "nowrap",
 };
 
-export default function DeploymentsTable({ deployments }) {
+/**
+ * The rows. `onManage(kind, deployment)` opens the dialog of an action chosen
+ * in a row's menu; the page keeps it, as a row can leave the list meanwhile.
+ */
+export default function DeploymentsTable({ deployments, onManage }) {
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down("md"));
   const navigate = useNavigate();
@@ -286,6 +291,7 @@ export default function DeploymentsTable({ deployments }) {
             key={deployment.id}
             deployment={deployment}
             metrics={metricsOf(deployment)}
+            onManage={(kind) => onManage(kind, deployment)}
             onOpen={() => open(deployment)}
           />
         ))}
@@ -383,7 +389,11 @@ export default function DeploymentsTable({ deployments }) {
                 >
                   Open →
                 </Button>
-                <ManageMenu deployment={deployment} compact />
+                <ManageMenu
+                  deployment={deployment}
+                  compact
+                  onChoose={(kind) => onManage(kind, deployment)}
+                />
               </TableCell>
             </TableRow>
           ))}
@@ -395,4 +405,5 @@ export default function DeploymentsTable({ deployments }) {
 
 DeploymentsTable.propTypes = {
   deployments: PropTypes.arrayOf(PropTypes.object).isRequired,
+  onManage: PropTypes.func.isRequired,
 };

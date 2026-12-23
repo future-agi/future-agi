@@ -19,9 +19,15 @@ const quiet = (event) => event.stopPropagation();
  * Pause, restart, new access token and delete for one deployment: "More" on
  * its page, three dots on its row in the list. Nothing for a member, whom EE
  * refuses all of them. An action that cannot be used now stays listed with the
- * reason under it.
+ * reason under it. The dialog of an action opens here, or with `onChoose`
+ * wherever the caller keeps it.
  */
-export default function ManageMenu({ deployment, compact = false, onDeleted }) {
+export default function ManageMenu({
+  deployment,
+  compact = false,
+  onChoose,
+  onDeleted,
+}) {
   const canManage = useCanManageDeployments();
   const [anchor, setAnchor] = useState(null);
   const [kind, setKind] = useState(null);
@@ -71,7 +77,8 @@ export default function ManageMenu({ deployment, compact = false, onDeleted }) {
             disabled={Boolean(action.reason)}
             onClick={() => {
               setAnchor(null);
-              setKind(action.kind);
+              if (onChoose) onChoose(action.kind);
+              else setKind(action.kind);
             }}
             data-testid={`manage-${action.kind}`}
           >
@@ -106,5 +113,10 @@ ManageMenu.propTypes = {
   deployment: PropTypes.object.isRequired,
   /** Three dots instead of a "More" button, for a row. */
   compact: PropTypes.bool,
+  /**
+   * Told which action was chosen, to show its dialog outside this menu: a row
+   * leaves a filtered list as soon as its deployment changes.
+   */
+  onChoose: PropTypes.func,
   onDeleted: PropTypes.func,
 };
