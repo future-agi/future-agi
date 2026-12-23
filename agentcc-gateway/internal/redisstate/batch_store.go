@@ -160,48 +160,44 @@ func (s *BatchStore) Save(ctx context.Context, w batch.Write) (bool, error) {
 		final = "1"
 	}
 
-	if s.maxCallBytes > 0 && len(indices) > 0 && recordBytes+totalResultsBytes > s.maxCallBytes {
-		chunkKeys := []string{s.recordKey(w.ID), s.resultsKey(w.ID)}
-		for start := 0; start < len(indices); {
-			end := start
-			chunkBytes := 0
-			for end < len(indices) {
-				idx := indices[end]
-				entryBytes := len(strconv.Itoa(idx)) + len(w.Results[idx])
-				if end > start && chunkBytes+entryBytes > s.maxCallBytes {
-					break
-				}
-				chunkBytes += entryBytes
-				end++
-			}
-			chunkArgs := make([]any, 0, 1+2*(end-start))
-			chunkArgs = append(chunkArgs, ttlMs)
-			for _, idx := range indices[start:end] {
-				chunkArgs = append(chunkArgs, strconv.Itoa(idx), w.Results[idx])
-			}
-			exists := false
-			if err := s.client.Do(func(rdb redis.UniversalClient) error {
-				n, err := batchResultsChunkScript.Run(ctx, rdb, chunkKeys, chunkArgs...).Int()
-				exists = n == 1
-				return err
-			}); err != nil {
-				return false, err
-			}
-			if !exists {
-				return false, nil
-			}
-			start = end
-		}
-		indices = nil
-	}
-
-	args := make([]any, 0, 6+2*len(indices))
-	args = append(args, w.Owner, ttlMs, final, w.Status, w.Record, w.Lost)
-	for _, index := range indices {
-		args = append(args, strconv.Itoa(index), w.Results[index])
-	}
 	kept := false
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		if s.maxCallBytes > 0 && len(indices) > 0 && recordBytes+totalResultsBytes > s.maxCallBytes {
+			chunkKeys := []string{s.recordKey(w.ID), s.resultsKey(w.ID)}
+			for start := 0; start < len(indices); {
+				end := start
+				chunkBytes := 0
+				for end < len(indices) {
+					idx := indices[end]
+					entryBytes := len(strconv.Itoa(idx)) + len(w.Results[idx])
+					if end > start && chunkBytes+entryBytes > s.maxCallBytes {
+						break
+					}
+					chunkBytes += entryBytes
+					end++
+				}
+				chunkArgs := make([]any, 0, 1+2*(end-start))
+				chunkArgs = append(chunkArgs, ttlMs)
+				for _, idx := range indices[start:end] {
+					chunkArgs = append(chunkArgs, strconv.Itoa(idx), w.Results[idx])
+				}
+				n, err := batchResultsChunkScript.Run(ctx, rdb, chunkKeys, chunkArgs...).Int()
+				if err != nil {
+					return err
+				}
+				if n != 1 {
+					return nil
+				}
+				start = end
+			}
+			indices = nil
+		}
+
+		args := make([]any, 0, 6+2*len(indices))
+		args = append(args, w.Owner, ttlMs, final, w.Status, w.Record, w.Lost)
+		for _, index := range indices {
+			args = append(args, strconv.Itoa(index), w.Results[index])
+		}
 		n, err := batchSaveScript.Run(ctx, rdb, keys, args...).Int()
 		kept = n == 1
 		return err
