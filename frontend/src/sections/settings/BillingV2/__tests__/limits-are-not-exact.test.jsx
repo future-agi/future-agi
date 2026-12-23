@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   get: vi.fn(),
   enforced: true,
   budgets: [],
+  scopes: [],
 }));
 
 const ANY_ACTION = ["notify", "warn", "pause"];
@@ -88,7 +89,7 @@ const mount = (ui) =>
   );
 
 const NOT_EXACT =
-  /pause starts shortly after the threshold is reached, and running work still finishes, so usage can end above it/i;
+  /pause can take several minutes to start after the threshold is reached, so usage can end above it\. Running work can stop partway\./i;
 
 const field = (dialog, label) =>
   within(dialog).getAllByRole("combobox")[{ Scope: 0, Action: 1 }[label]];
@@ -125,6 +126,7 @@ const editSaved = async (scope) => {
 beforeEach(() => {
   state.enforced = true;
   state.budgets = [];
+  state.scopes = SCOPES;
   state.get.mockReset();
   state.get.mockImplementation((url) =>
     Promise.resolve({
@@ -135,7 +137,7 @@ beforeEach(() => {
                 total_spend_budgets_enforced: state.enforced,
                 budget_notices_delivered: true,
               }
-            : { budgets: state.budgets, scopes: SCOPES },
+            : { budgets: state.budgets, scopes: state.scopes },
       },
     }),
   );
@@ -166,7 +168,7 @@ describe("a pause is not an exact ceiling", () => {
 
   it("says which sandboxes a pause refuses", async () => {
     const words =
-      /only refuses new sandboxes in Omega Console\. Running sandboxes and simulations go on/;
+      /only refuses new sandboxes in Omega Console, and can take several minutes to start\. Simulations can still use sandbox time/;
     const dialog = await openDialog();
     await choose(dialog, "Scope", /^Sandbox Compute/);
     expect(within(dialog).queryByText(words)).not.toBeInTheDocument();
@@ -177,6 +179,18 @@ describe("a pause is not an exact ceiling", () => {
 
     await choose(dialog, "Scope", /^LLM-as-Judge/);
     expect(within(dialog).queryByText(words)).not.toBeInTheDocument();
+  });
+
+  it("is not said where the billing package does not say what it counts", async () => {
+    state.enforced = undefined;
+    state.scopes = undefined;
+    const dialog = await openDialog();
+    await choose(dialog, "Action", /^Pause/);
+
+    for (const scope of [/^Credits/, /^Total Spend/]) {
+      await choose(dialog, "Scope", scope);
+      expect(within(dialog).queryByText(NOT_EXACT)).not.toBeInTheDocument();
+    }
   });
 
   it("is said about a saved pause budget the plan counts", async () => {
@@ -198,7 +212,7 @@ describe("a pause is not an exact ceiling", () => {
     mount(<SpendLimitCard />);
     expect(
       await screen.findByText(
-        /New work is paused shortly after spend reaches it\. Running work still finishes, so spend can end above the limit\./,
+        /After spend reaches it, usage is paused\. That can take several minutes, so spend can end above the limit\. Running work can stop partway\./,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/hard monthly USD cap/)).not.toBeInTheDocument();

@@ -122,8 +122,9 @@ export default function SpendLimitCard() {
           </Typography>
           <Typography variant="body2" color="text.secondary">
             Set a monthly limit in USD for your organization&apos;s billable
-            usage. New work is paused shortly after spend reaches it. Running
-            work still finishes, so spend can end above the limit.
+            usage. After spend reaches it, usage is paused. That can take
+            several minutes, so spend can end above the limit. Running work can
+            stop partway.
           </Typography>
         </Box>
 

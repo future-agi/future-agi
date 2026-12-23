@@ -193,7 +193,7 @@ const PAUSE_NOT_OFFERED = "Pause is not offered for this kind of usage.";
 // Where the pause does refuse something, that data is gone.
 const PAUSE_REFUSES = {
   observe_ingest_gb: "new traces and recordings",
-  object_storage_gb_month: "new recordings and files",
+  object_storage_gb_month: "new call recordings",
 };
 const pauseNotReliable = (scope) =>
   PAUSE_REFUSES[scope]
@@ -206,13 +206,13 @@ const pauseNotReliable = (scope) =>
 // Its second half is the refusal's own words (BUDGET_PAUSED).
 const TOTAL_SPEND_PAUSED =
   "Usage is paused for your organization because total spend reached this budget. Raise or remove the budget to continue.";
-// Said under Action when Pause is chosen: usage is counted after the work, so
-// the pause cannot stop it at the exact threshold.
+// Said under Action when Pause is chosen. Usage is counted after the work, some
+// kinds minutes later. The step in flight finishes; the next one is refused.
 const PAUSE_IS_NOT_EXACT =
-  "A pause starts shortly after the threshold is reached, and running work still finishes, so usage can end above it.";
+  "A pause can take several minutes to start after the threshold is reached, so usage can end above it. Running work can stop partway.";
 // Only the Console asks before it starts a sandbox.
 const SANDBOX_PAUSE =
-  "A pause only refuses new sandboxes in Omega Console. Running sandboxes and simulations go on, so usage can end above the threshold.";
+  "A pause only refuses new sandboxes in Omega Console, and can take several minutes to start. Simulations can still use sandbox time, so usage can end above the threshold.";
 // What a total-spend budget counts, said under Threshold in the budget dialog
 // whatever the probe answers, and read out as the Threshold input's
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
@@ -456,12 +456,13 @@ export default function BudgetManager() {
   // a total-spend budget, by the line that says what total spend counts.
   // Any other valid or empty Threshold has no description.
   const isTotalSpend = newBudget.scope === "total_spend";
-  // A saved budget may watch a kind that is not in the list, as after a plan
-  // change. Its pause may never come, so nothing is said about when it starts.
+  // Nothing is said about when a pause starts that may never come: on a kind
+  // the plan does not count, or where the billing package has not said so.
   const pauseWillCome =
     newBudget.action === "pause" &&
-    scopes.some((s) => s.value === scope.value) &&
-    !(isTotalSpend && totalSpendNotEnforced);
+    (isTotalSpend
+      ? totalSpendEnforced
+      : reply?.scopes?.some((s) => s.value === scope.value));
   let actionNote;
   if (!canPause(scope)) actionNote = PAUSE_NOT_OFFERED;
   else if (pauseWillCome)
