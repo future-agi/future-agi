@@ -282,9 +282,9 @@ func (e *embedResponse) firstFloatVector() []float64 {
 	return e.TextEmbedding.Segments[0].Float
 }
 
-// tokenCount returns upstream-reported token usage when present, or a
-// deterministic rune-based estimate for responses that omit usage.
-func (e *embedResponse) tokenCount(text string) int {
+// reportedTokenCount returns the upstream-reported token count and true when
+// present and positive, or (0, false) when the upstream response omits usage.
+func (e *embedResponse) reportedTokenCount() (int, bool) {
 	if e.Usage != nil {
 		for _, count := range []int{
 			e.Usage.PromptTokens,
@@ -293,21 +293,17 @@ func (e *embedResponse) tokenCount(text string) int {
 			e.Usage.TotalTokens,
 		} {
 			if count > 0 {
-				return count
+				return count, true
 			}
 		}
 	}
-	return estimateEmbeddingTokens(text)
+	return 0, false
 }
 
-// estimateEmbeddingTokens returns a deterministic token estimate (ceil(runes/4),
-// minimum 1 for non-empty text) when the upstream embed response omits usage.
+// estimateEmbeddingTokens is the larger of ~4 characters a token and ~1.3 tokens
+// a word, matching the gateway's embedding estimation heuristic.
 func estimateEmbeddingTokens(text string) int {
-	runes := utf8.RuneCountInString(strings.TrimSpace(text))
-	if runes == 0 {
-		return 0
-	}
-	return (runes + 3) / 4
+	return max((utf8.RuneCountInString(text)+3)/4, len(strings.Fields(text))*13/10)
 }
 
 // parseEmbeddingInput parses an OpenAI embedding input (string or []string).

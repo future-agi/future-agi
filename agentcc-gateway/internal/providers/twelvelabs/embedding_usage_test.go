@@ -10,7 +10,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-func TestCreateEmbedding_EstimatesUsageWhenUpstreamOmitsIt(t *testing.T) {
+func TestCreateEmbedding_LeavesUsageNilWhenUpstreamOmitsItAndEstimatorCoversIt(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"model_name":"marengo3.0","text_embedding":{"segments":[{"float":[0.25,0.75]}]}}`))
@@ -18,20 +18,25 @@ func TestCreateEmbedding_EstimatesUsageWhenUpstreamOmitsIt(t *testing.T) {
 	defer srv.Close()
 
 	p := newTestProvider(t, srv.URL)
-	resp, err := p.CreateEmbedding(context.Background(), &models.EmbeddingRequest{
+	req := &models.EmbeddingRequest{
 		Model: "marengo3.0",
 		Input: json.RawMessage(`["a person riding a bicycle","cat"]`),
-	})
+	}
+	resp, err := p.CreateEmbedding(context.Background(), req)
 	if err != nil {
 		t.Fatalf("CreateEmbedding error: %v", err)
 	}
-	if resp.Usage == nil {
-		t.Fatalf("expected non-nil Usage on embedding response")
+	if resp.Usage != nil {
+		t.Fatalf("expected nil resp.Usage when upstream omits usage, got %+v", resp.Usage)
 	}
-	// "a person riding a bicycle" = 25 runes -> ceil(25/4) = 7; "cat" = 3 runes -> 1; sum = 8.
+	est := p.EstimateEmbeddingUsage(req)
+	if est == nil {
+		t.Fatalf("expected non-nil EstimateEmbeddingUsage")
+	}
+	// "a person riding a bicycle": max(ceil(25/4)=7, 5*13/10=6) = 7; "cat": max(1, 1) = 1; sum = 8.
 	want := 8
-	if resp.Usage.PromptTokens != want || resp.Usage.TotalTokens != want {
-		t.Errorf("usage = %+v, want prompt=%d total=%d", resp.Usage, want, want)
+	if est.PromptTokens != want || est.TotalTokens != want {
+		t.Errorf("estimated usage = %+v, want prompt=%d total=%d", est, want, want)
 	}
 }
 
@@ -65,21 +70,19 @@ func TestCreateEmbedding_UsesUpstreamReportedUsageWhenPresent(t *testing.T) {
 	}
 }
 
-func TestEstimateEmbeddingTokens(t *testing.T) {
-	cases := []struct {
-		text string
-		want int
-	}{
-		{"", 0},
-		{"   ", 0},
-		{"a", 1},
-		{"abcd", 1},
-		{"abcde", 2},
-		{"a person riding a bicycle", 7},
+func TestEstimateEmbeddingUsage_FloorAndEdgeCases(t *testing.T) {
+	p := &Provider{}
+	if got := p.EstimateEmbeddingUsage(nil); got != nil {
+		t.Errorf("nil request = %+v, want nil", got)
 	}
-	for _, tc := range cases {
-		if got := estimateEmbeddingTokens(tc.text); got != tc.want {
-			t.Errorf("estimateEmbeddingTokens(%q) = %d, want %d", tc.text, got, tc.want)
-		}
+	if got := p.EstimateEmbeddingUsage(&models.EmbeddingRequest{Input: json.RawMessage(`[]`)}); got != nil {
+		t.Errorf("empty array = %+v, want nil", got)
+	}
+	// Empty and whitespace-only inputs still floor at 1 token each so paid calls never bill 0.
+	got := p.EstimateEmbeddingUsage(&models.EmbeddingRequest{
+		Input: json.RawMessage(`["","   "]`),
+	})
+	if got == nil || got.PromptTokens != 2 || got.TotalTokens != 2 {
+		t.Errorf("empty/whitespace inputs = %+v, want prompt=2 total=2", got)
 	}
 }

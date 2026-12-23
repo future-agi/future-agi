@@ -283,12 +283,17 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 
 	// The TwelveLabs /embed endpoint embeds one text per request, so iterate.
 	totalPromptTokens := 0
+	allReported := true
 	for i, text := range texts {
-		vec, tokens, err := p.embedText(embedCtx, model, text)
+		vec, tokens, reported, err := p.embedText(embedCtx, model, text)
 		if err != nil {
 			return nil, err
 		}
-		totalPromptTokens += tokens
+		if reported {
+			totalPromptTokens += tokens
+		} else {
+			allReported = false
+		}
 		embJSON, err := json.Marshal(vec)
 		if err != nil {
 			return nil, models.ErrInternal(fmt.Sprintf("twelvelabs: marshaling embedding: %v", err))
@@ -300,34 +305,56 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 		})
 	}
 
-	resp.Usage = &models.EmbeddingUsage{
-		PromptTokens: totalPromptTokens,
-		TotalTokens:  totalPromptTokens,
+	// Leave resp.Usage nil unless every upstream call reported usage so the
+	// embedding handler invokes EstimateEmbeddingUsage and marks the estimate.
+	if allReported && totalPromptTokens > 0 {
+		resp.Usage = &models.EmbeddingUsage{
+			PromptTokens: totalPromptTokens,
+			TotalTokens:  totalPromptTokens,
+		}
 	}
 
 	return resp, nil
 }
 
+// EstimateEmbeddingUsage returns a token estimate for req's input when the
+// upstream TwelveLabs /embed response omits usage, so paid calls are never
+// billed at zero tokens and the gateway records usage_estimated=true.
+func (p *Provider) EstimateEmbeddingUsage(req *models.EmbeddingRequest) *models.EmbeddingUsage {
+	if req == nil {
+		return nil
+	}
+	texts, err := parseEmbeddingInput(req.Input)
+	if err != nil || len(texts) == 0 {
+		return nil
+	}
+	n := 0
+	for _, text := range texts {
+		n += max(estimateEmbeddingTokens(text), 1)
+	}
+	return &models.EmbeddingUsage{PromptTokens: n, TotalTokens: n}
+}
+
 // embedText performs a single multipart /embed call and returns the float vector
-// along with reported or estimated input token usage.
+// along with upstream-reported token usage (and whether usage was reported).
 // The TwelveLabs /embed endpoint requires multipart/form-data for every request,
 // including text-only ones.
-func (p *Provider) embedText(ctx context.Context, model, text string) ([]float64, int, error) {
+func (p *Provider) embedText(ctx context.Context, model, text string) ([]float64, int, bool, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	if err := mw.WriteField("model_name", model); err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("twelvelabs: writing embed form: %v", err))
+		return nil, 0, false, models.ErrInternal(fmt.Sprintf("twelvelabs: writing embed form: %v", err))
 	}
 	if err := mw.WriteField("text", text); err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("twelvelabs: writing embed form: %v", err))
+		return nil, 0, false, models.ErrInternal(fmt.Sprintf("twelvelabs: writing embed form: %v", err))
 	}
 	if err := mw.Close(); err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("twelvelabs: closing embed form: %v", err))
+		return nil, 0, false, models.ErrInternal(fmt.Sprintf("twelvelabs: closing embed form: %v", err))
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/embed", &buf)
 	if err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("twelvelabs: creating embed request: %v", err))
+		return nil, 0, false, models.ErrInternal(fmt.Sprintf("twelvelabs: creating embed request: %v", err))
 	}
 	httpReq.Header.Set("Content-Type", mw.FormDataContentType())
 	p.setHeaders(httpReq)
@@ -335,31 +362,32 @@ func (p *Provider) embedText(ctx context.Context, model, text string) ([]float64
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, 0, models.ErrGatewayTimeout("twelvelabs: embed request timed out")
+			return nil, 0, false, models.ErrGatewayTimeout("twelvelabs: embed request timed out")
 		}
-		return nil, 0, models.ErrUpstreamProvider(0, "twelvelabs: embed request failed: "+truncateMessage(err.Error()))
+		return nil, 0, false, models.ErrUpstreamProvider(0, "twelvelabs: embed request failed: "+truncateMessage(err.Error()))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, 0, models.ErrUpstreamProvider(resp.StatusCode, "twelvelabs: reading embed response: "+truncateMessage(err.Error()))
+		return nil, 0, false, models.ErrUpstreamProvider(resp.StatusCode, "twelvelabs: reading embed response: "+truncateMessage(err.Error()))
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, parseError(resp.StatusCode, respBody)
+		return nil, 0, false, parseError(resp.StatusCode, respBody)
 	}
 
 	var er embedResponse
 	if err := json.Unmarshal(respBody, &er); err != nil {
-		return nil, 0, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("twelvelabs: parsing embed response: %v", err))
+		return nil, 0, false, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("twelvelabs: parsing embed response: %v", err))
 	}
 
 	vec := er.firstFloatVector()
 	if len(vec) == 0 {
-		return nil, 0, models.ErrUpstreamProvider(resp.StatusCode, "twelvelabs: embed response contained no embedding")
+		return nil, 0, false, models.ErrUpstreamProvider(resp.StatusCode, "twelvelabs: embed response contained no embedding")
 	}
-	return vec, er.tokenCount(text), nil
+	tokens, reported := er.reportedTokenCount()
+	return vec, tokens, reported, nil
 }
 
 // ListModels returns the configured TwelveLabs models. The TwelveLabs API has no
