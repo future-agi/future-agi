@@ -581,7 +581,12 @@ describe("buildTraceGraph recorded hierarchy", () => {
       ]),
     ]);
 
-    expect(graph.nodes.map((node) => node.id)).toEqual(["writer", "reviewer"]);
+    expect(graph.nodes.map((node) => node.id)).toEqual([
+      "__start__",
+      "writer",
+      "reviewer",
+      "__end__",
+    ]);
     expect(edgePairs(graph)).toEqual(["writer->reviewer"]);
     expect(() => computeSankeyLayout(graph)).not.toThrow();
   });
@@ -597,7 +602,12 @@ describe("buildTraceGraph recorded hierarchy", () => {
       }),
     ]);
 
-    expect(graph.nodes.map((node) => node.id)).toEqual(["101", "202"]);
+    expect(graph.nodes.map((node) => node.id)).toEqual([
+      "__start__",
+      "101",
+      "202",
+      "__end__",
+    ]);
     expect(edgePairs(graph)).toEqual(["101->202"]);
     expect(() => computeSankeyLayout(graph)).not.toThrow();
   });
