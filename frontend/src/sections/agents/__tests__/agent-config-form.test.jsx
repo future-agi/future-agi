@@ -103,6 +103,22 @@ describe("editing an agent version", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("keeps a switch from Web to Phone when the version is read again", async () => {
+    const voice = { agent_type: "voice", provider: "others" };
+    const { showVersion } = mountForm();
+    showVersion(version("v2", "Takes calls", voice));
+    await userEvent.click(await screen.findByRole("button", { name: "Phone" }));
+
+    showVersion(version("v2", "Changed by someone else", voice));
+
+    expect(screen.getByRole("button", { name: "Phone" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(description()).toHaveValue("Takes calls");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("loads what changed in the meantime once the edits are cancelled", async () => {
     const { showVersion } = mountForm();
     type(description(), "My unsaved prompt");

@@ -102,7 +102,7 @@ export function CallTransportField({
           size="small"
           onChange={(_, value) => {
             if (!value) return;
-            setValue("voiceTransport", value);
+            setValue("voiceTransport", value, { shouldDirty: true });
             if (value === VOICE_TRANSPORT.WEBRTC) {
               clearErrors(["countryCode", "contactNumber"]);
             }
