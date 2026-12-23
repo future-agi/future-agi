@@ -7,15 +7,20 @@ import {
   xySeries,
 } from "../chartTextOptions";
 
+const HTML_TEXT = `<b data-x="1">label & 'view'</b>`;
+const ESCAPED_HTML_TEXT =
+  "&lt;b data-x=&quot;1&quot;&gt;label &amp; &#39;view&#39;&lt;/b&gt;";
+
 describe("chartTextOptions", () => {
   it("formats strings, arrays, and numbers as escaped plain text", () => {
-    expect(chartText("<img src=x onerror=alert(1)>")).toBe(
-      "&lt;img src=x onerror=alert(1)&gt;",
-    );
+    expect(chartText(HTML_TEXT)).toBe(ESCAPED_HTML_TEXT);
     expect(chartText(["<b>", "x"])).toBe("&lt;b&gt; x");
     expect(chartText(3)).toBe("3");
     expect(chartText(null)).toBe("");
-    expect(escapedLegendFormatter("<svg>")).toBe("&lt;svg&gt;");
+    expect(escapedLegendFormatter("<span>item</span>")).toBe(
+      "&lt;span&gt;item&lt;/span&gt;",
+    );
+    expect(escapedTooltip.y.formatter(HTML_TEXT)).toBe(ESCAPED_HTML_TEXT);
     expect(escapedTooltip.y.title.formatter("<b>series</b>")).toBe(
       "&lt;b&gt;series&lt;/b&gt;: ",
     );
@@ -23,9 +28,9 @@ describe("chartTextOptions", () => {
   });
 
   it("coerces non-axis pie and donut series entries to finite numbers", () => {
-    expect(
-      numericSeries([1, "2", "<img src=x onerror=alert(1)>", null, Infinity]),
-    ).toEqual([1, 2, 0, 0, 0]);
+    expect(numericSeries([1, "2", HTML_TEXT, null, Infinity])).toEqual([
+      1, 2, 0, 0, 0,
+    ]);
     expect(numericSeries(null)).toEqual([]);
   });
 
@@ -37,10 +42,10 @@ describe("chartTextOptions", () => {
           {
             x: "a",
             y: 1,
-            z: "<img>",
-            goals: [{ name: "<img>", value: 2, strokeColor: "red" }],
+            z: "<b>extra</b>",
+            goals: [{ name: "<b>goal</b>", value: 2, strokeColor: "red" }],
           },
-          ["b", 2, "<img>"],
+          ["b", 2, "<b>extra</b>"],
           5,
         ],
       },

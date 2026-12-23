@@ -9,7 +9,10 @@ export const escapedLegendFormatter = (name) => chartText(name);
 
 export const escapedTooltip = {
   x: { formatter: chartText },
-  y: { title: { formatter: (name) => (name ? `${chartText(name)}: ` : "") } },
+  y: {
+    formatter: chartText,
+    title: { formatter: (name) => (name ? `${chartText(name)}: ` : "") },
+  },
 };
 
 const toNumber = (v) => {

@@ -18,7 +18,7 @@ vi.mock("react-apexcharts", () => ({
   },
 }));
 
-const TAG_LABEL = "<img src=x onerror=alert(1)>";
+const TAG_LABEL = `<b data-x="1">label & 'view'</b>`;
 
 describe("Imagine chart widgets plain-text legend and tooltip formatting", () => {
   beforeEach(() => {
@@ -41,6 +41,7 @@ describe("Imagine chart widgets plain-text legend and tooltip formatting", () =>
       expect(options.labels).toEqual([TAG_LABEL]);
       expect(options.legend.formatter(TAG_LABEL)).not.toContain("<");
       expect(options.tooltip.x.formatter(TAG_LABEL)).not.toContain("<");
+      expect(options.tooltip.y.formatter(TAG_LABEL)).not.toContain("<");
       expect(options.tooltip.y.title.formatter(TAG_LABEL)).not.toContain("<");
       expect(series).toEqual([0, 4]);
     }
@@ -70,7 +71,7 @@ describe("Imagine chart widgets plain-text legend and tooltip formatting", () =>
                       {
                         name: TAG_LABEL,
                         value: 2,
-                        strokeColor: `red">${TAG_LABEL}`,
+                        strokeColor: "red",
                       },
                     ],
                   },
@@ -85,6 +86,7 @@ describe("Imagine chart widgets plain-text legend and tooltip formatting", () =>
       expect(options.xaxis.categories).toEqual([TAG_LABEL]);
       expect(options.legend.formatter(TAG_LABEL)).not.toContain("<");
       expect(options.tooltip.x.formatter(TAG_LABEL)).not.toContain("<");
+      expect(options.tooltip.y.formatter(TAG_LABEL)).not.toContain("<");
       expect(options.tooltip.y.title.formatter(TAG_LABEL)).not.toContain("<");
       expect(series[0].data).toEqual([{ x: "a", y: 1 }]);
     }
@@ -109,6 +111,7 @@ describe("Imagine chart widgets plain-text legend and tooltip formatting", () =>
     const { options, series } = captured[0];
     expect(options.legend.formatter(TAG_LABEL)).not.toContain("<");
     expect(options.tooltip.x.formatter(TAG_LABEL)).not.toContain("<");
+    expect(options.tooltip.y.formatter(TAG_LABEL)).not.toContain("<");
     expect(options.tooltip.y.title.formatter(TAG_LABEL)).not.toContain("<");
     expect(series[0].data).toEqual([{ x: "a", y: 1 }]);
   });
