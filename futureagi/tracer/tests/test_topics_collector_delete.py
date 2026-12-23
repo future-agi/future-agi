@@ -7,12 +7,15 @@ delete runs through its real route and the real test ClickHouse.
 
 from __future__ import annotations
 
+import re
 import uuid
 from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
@@ -25,6 +28,7 @@ from tracer.models.insights import InsightRun
 from tracer.models.instant_eval import InstantEvalRow
 from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.observe_comment import ObserveComment
+from tracer.models.project import Project
 from tracer.models.topics import (
     Topic,
     TopicAssignment,
@@ -1150,6 +1154,48 @@ def test_results_left_for_a_retry_go_without_what_was_sent_since_the_delete(
     live_now = collector_tombstones.live_span_counts(observe_project.id, [sent_since])
     assert live_now == {sent_since: 1}
     assert _gone(since) == {False}
+
+
+def test_a_deleted_sessions_results_go_a_batch_at_a_time(
+    observe_project, custom_eval_config, delete_in_app, queued, monkeypatch
+):
+    """One trace can have any number of results. Each transaction takes the
+    project, then a batch of them by id, the order in which every delete of
+    results locks them. One that fails undoes only itself."""
+    monkeypatch.setattr(trace_delete, "_RESULTS_BATCH", 2)
+    session_id = str(uuid.uuid4())
+    trace_id = _trace(observe_project, session_id)
+    results = [
+        _scored(_task(observe_project, "traces"), custom_eval_config, trace_id=trace_id)
+        for _ in range(5)
+    ]
+    delete_in_app(session_id)
+    remove, taken = entries.soft_delete_eval_results, []
+
+    def failing_third(batch):
+        taken.append(len(batch))
+        if len(taken) == 3:
+            raise ConnectionError("down")
+        return remove(batch)
+
+    monkeypatch.setattr(entries, "soft_delete_eval_results", failing_third)
+    with CaptureQueriesContext(connection) as ran:
+        _work(queued)
+
+    assert taken == [2, 2, 1]
+    left = EvalLogger.objects.filter(pk__in=[result.pk for result in results])
+    assert left.count() == 1
+    project, result = Project._meta.db_table, EvalLogger._meta.db_table
+    locked = [
+        (found[1], f'ORDER BY "{result}"."id" ASC' in found[0])
+        for query in ran.captured_queries
+        if (found := re.search(r'FROM "(\w+)".* FOR (NO KEY )?UPDATE', query["sql"]))
+        and found[1] in (project, result)
+    ]
+    assert locked == [(project, False), (result, True)] * 2 + [(project, False)]
+
+    _work(queued)
+    assert _gone(results) == {True}
 
 
 @pytest.mark.parametrize("where", ["clickhouse", "postgres"])

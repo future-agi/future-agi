@@ -19,13 +19,13 @@ from datetime import datetime
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from tfc.constants.roles import OrganizationRoles
 from tfc.routers import primary_required
-from tracer.models.observation_span import ObservationSpan
+from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
 
@@ -43,9 +43,11 @@ DEFAULT_MAX_DELETE_SPANS = 50_000
 # DeleteUnavailable (503), or, on the recount after a give-up, every id failed.
 LIVE_SPAN_READ_CAP_MS = 5_000
 
-# Traces of a deleted session whose eval results go in one transaction, which
-# holds the project: as many as a public thread delete takes at a time.
+# Traces of a session asked of ClickHouse at a time while its eval results are
+# removed: as many as a public thread delete takes at a time.
 _RESULTS_TRACES = 1000
+# Those results that go in one transaction, which holds the project.
+_RESULTS_BATCH = 2000
 
 SOURCE_PUBLIC_API = "public_api"
 SOURCE_OBSERVE_UI = "observe_ui"
@@ -208,17 +210,15 @@ def _hold_project(project_id) -> None:
     )
 
 
-def _sweep_results(project_id, of: Q, *, cutoff: datetime | None) -> None:
-    """Soft-delete the eval results ``of`` deleted traces or sessions.
+def _results_of(project_id, of: Q, *, cutoff: datetime | None) -> QuerySet[EvalLogger]:
+    """The live eval results ``of`` deleted traces or sessions that go with
+    them, by id: the order in which a delete locks results.
 
-    The caller holds the project and has ended the Ask runs that read them.
     An id is client-chosen, so only what the project's own eval tasks stored
     is matched. ``cutoff`` is as in ``_retire_ch_only_dependents``.
     """
     from tracer.models.eval_task import EvalTask
-    from tracer.models.observation_span import EvalLogger
     from tracer.services.analysis_retention import _uuids
-    from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
     # Of the project's tasks, those with one of these results, deleted ones
     # too: an Ask run ended by an earlier delete, or earlier in this one, still
@@ -239,14 +239,40 @@ def _sweep_results(project_id, of: Q, *, cutoff: datetime | None) -> None:
         results = results.filter(
             Q(created_at__lte=cutoff) | Q(eval_task_id__in=ended_ids)
         )
-    soft_delete_eval_results(results)
+    return results.order_by("pk")
+
+
+def _sweep_results(project_id, of: Q, *, cutoff: datetime | None) -> None:
+    """Soft-delete the eval results ``of`` deleted traces or sessions
+    (``_results_of``). The caller holds the project and has ended the Ask runs
+    that read them."""
+    from tracer.services.eval_tasks.entries import soft_delete_eval_results
+
+    soft_delete_eval_results(_results_of(project_id, of, cutoff=cutoff))
 
 
 def _sweep_results_alone(project_id, of: Q, *, cutoff: datetime) -> None:
-    """``_sweep_results`` in a transaction of its own."""
-    with transaction.atomic():
-        _hold_project(project_id)
-        _sweep_results(project_id, of, cutoff=cutoff)
+    """``_sweep_results`` once the delete has committed, in transactions of its
+    own. A trace, or a session, can have any number of results, so each
+    transaction takes at most ``_RESULTS_BATCH`` of them and holds the project
+    for those alone. One that fails undoes only itself: a repeat finds what is
+    left."""
+    from tracer.services.eval_tasks.entries import soft_delete_eval_results
+
+    results = _results_of(project_id, of, cutoff=cutoff)
+    # Unordered: for the first few by id, Postgres may read the whole table in
+    # id order until it has met enough of them.
+    left = results.order_by().values_list("pk", flat=True)
+    while True:
+        batch = list(left[:_RESULTS_BATCH])
+        if batch:
+            with transaction.atomic():
+                _hold_project(project_id)
+                soft_delete_eval_results(
+                    EvalLogger.no_workspace_objects.filter(pk__in=batch).order_by("pk")
+                )
+        if len(batch) < _RESULTS_BATCH:
+            return
 
 
 @primary_required
