@@ -63,18 +63,41 @@ const cleanParams = (params = {}) =>
 export const hubGet = (url, params) =>
   run(() => axios.get(url, { params: cleanParams(params) }));
 
+// A failed answer carries the server's reason as JSON, whatever type was asked
+// for; without this it would be lost with the file it stands for.
+function reasonOf(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 export const hubGetText = (url) =>
   run(() =>
     axios.get(url, {
       responseType: "text",
-      transformResponse: [(data) => data],
+      transformResponse: [
+        (data, _headers, status) => (status >= 400 ? reasonOf(data) : data),
+      ],
     }),
   );
 
 // A file's own bytes with their type (a Blob), for a picture that needs the
-// signed-in session to load.
+// signed-in session to load. Asked for as bytes, because a Blob cannot be read
+// in time for a failed answer.
 export const hubGetBlob = (url) =>
-  run(() => axios.get(url, { responseType: "blob" }));
+  run(() =>
+    axios.get(url, {
+      responseType: "arraybuffer",
+      transformResponse: [
+        (data, headers, status) =>
+          status >= 400
+            ? reasonOf(new TextDecoder().decode(data))
+            : new Blob([data], { type: headers["content-type"] || "" }),
+      ],
+    }),
+  );
 
 export const hubPost = (url, data) => run(() => axios.post(url, data ?? {}));
 export const hubPatch = (url, data) => run(() => axios.patch(url, data ?? {}));

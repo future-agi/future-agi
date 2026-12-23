@@ -127,7 +127,8 @@ class ReviewDiffView(MaintainerView):
 
 
 class ReviewFileView(MaintainerView):
-    """A submission file as plain text; never rendered as HTML (SPEC §5.2)."""
+    """A submission file: a picture with its own type, anything else as plain text; never
+    rendered as HTML (SPEC §5.2)."""
 
     # The whole file: the bundle's own caps bound its size, so nothing is cut here. A picture goes
     # out with its own type so that the review page can show it.

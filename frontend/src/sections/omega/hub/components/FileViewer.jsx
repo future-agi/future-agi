@@ -177,13 +177,17 @@ export default function FileViewer({
   return <CodePane key={path} path={path} text={text} marks={marks} />;
 }
 
-// A picture, or a sentence when its bytes do not open as one.
+// A picture, or a sentence when it does not show. Only bytes the page has
+// read (a blob address) can prove that the file is no picture; an address the
+// browser loads itself may just not have answered.
 function Picture({ path, url }) {
   const [broken, setBroken] = useState(false);
   if (broken) {
     return (
       <Typography typography="s2" color="error.main" sx={{ p: 2 }}>
-        This file is named like a picture but does not open as one.
+        {url.startsWith("blob:")
+          ? "This file is named like a picture but does not open as one."
+          : "This picture did not load."}
       </Typography>
     );
   }
