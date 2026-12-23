@@ -13,7 +13,13 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, connection, connections, transaction
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    connection,
+    connections,
+    transaction,
+)
 from django.db.models import (
     Count,
     Exists,
@@ -3916,6 +3922,19 @@ def render_queue_export_csv(rows):
     return output.getvalue()
 
 
+def _annotation_queue_integrity_error_message(exc: IntegrityError) -> str | None:
+    """Map AnnotationQueue uniqueness violations to a 400 message, else None."""
+    cause = getattr(exc, "__cause__", None)
+    diag = getattr(cause, "diag", None)
+    constraint = getattr(diag, "constraint_name", None) or str(exc)
+    pgcode = getattr(cause, "pgcode", None)
+    if "unique_default_queue_per_" in constraint:
+        return "A default queue already exists for this scope."
+    if "unique_active_queue_name_" in constraint or pgcode == "23505":
+        return "A queue with this name already exists."
+    return None
+
+
 class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationQueueSerializer
     permission_classes = [IsAuthenticated]
@@ -4049,7 +4068,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             msg = _flatten_validation_errors(exc.detail)
             return self._gm.custom_error_response(status_code=400, result=msg)
 
-        self.perform_create(serializer)
+        try:
+            with transaction.atomic():
+                self.perform_create(serializer)
+        except IntegrityError as exc:
+            msg = _annotation_queue_integrity_error_message(exc)
+            if msg is None:
+                raise
+            return self._gm.custom_error_response(status_code=400, result=msg)
         headers = self.get_success_headers(serializer.data)
 
         return Response(
@@ -4081,9 +4107,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             check_ee_feature("review_workflow", org_id=str(org.id))
 
         try:
-            return super().update(request, *args, **kwargs)
+            with transaction.atomic():
+                return super().update(request, *args, **kwargs)
         except serializers.ValidationError as exc:
             msg = _flatten_validation_errors(exc.detail)
+            return self._gm.custom_error_response(status_code=400, result=msg)
+        except IntegrityError as exc:
+            msg = _annotation_queue_integrity_error_message(exc)
+            if msg is None:
+                raise
             return self._gm.custom_error_response(status_code=400, result=msg)
 
     def perform_update(self, serializer):
