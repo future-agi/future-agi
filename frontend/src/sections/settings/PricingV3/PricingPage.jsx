@@ -78,6 +78,12 @@ import {
   isWarmPoolAddonKey,
 } from "./constants";
 import {
+  LEGACY_ADDON_KEYS,
+  billingDay,
+  downgradeNotice,
+  errorReason,
+} from "./planChange";
+import {
   annualPlanSavings,
   annualSavingsLabel,
   catalogPlansByKey,
@@ -532,7 +538,7 @@ function AddonCard({
             <Stack spacing={1}>
               <Typography variant="caption" color="warning.main">
                 {cancelAt
-                  ? `Inactive on ${new Date(cancelAt).toLocaleDateString()}`
+                  ? `Inactive on ${billingDay(cancelAt)}`
                   : "Scheduled to cancel at period end"}
               </Typography>
               <Button
@@ -1402,6 +1408,7 @@ export default function PricingPage() {
   const removeMutation = useMutation({
     mutationFn: (plan) =>
       axios.post(endpoints.settings.v2.removeAddon, { plan }),
+    meta: { errorHandled: true },
     onSuccess: (res, plan) => {
       const action = res?.data?.result?.action;
       const removedImmediately =
@@ -1424,37 +1431,51 @@ export default function PricingPage() {
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeDialog();
     },
-    onError: () => {
-      enqueueSnackbar("Failed to remove add-on", { variant: "error" });
+    onError: (err) => {
+      enqueueSnackbar(errorReason(err, "Failed to remove add-on"), {
+        variant: "error",
+      });
       closeDialog();
     },
   });
 
   const reinstateMutation = useMutation({
     mutationFn: () => axios.put(endpoints.settings.v2.reinstateAddon),
+    meta: { errorHandled: true },
     onSuccess: () => {
-      enqueueSnackbar("Add-on reinstated. Your plan stays active.", {
-        variant: "success",
-      });
+      enqueueSnackbar(
+        isOnV2Plan
+          ? "Your plan stays active and renews as before."
+          : "Add-on reinstated. Your plan stays active.",
+        { variant: "success" },
+      );
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
     },
     onError: (err) =>
-      enqueueSnackbar(
-        err?.response?.data?.result || "Failed to reinstate add-on",
-        { variant: "error" },
-      ),
+      enqueueSnackbar(errorReason(err, "Failed to undo the cancellation"), {
+        variant: "error",
+      }),
   });
 
+  // Team and Business end through the plan change, the same call that starts
+  // them. The older Pay-as-you-go plan has its own call and ends at once.
   const downgradeMutation = useMutation({
-    mutationFn: () => axios.post(endpoints.settings.v2.downgradeToFree, {}),
-    onSuccess: () => {
-      enqueueSnackbar("Downgraded to Developer plan", { variant: "success" });
+    mutationFn: () =>
+      isOnV2Plan
+        ? axios.post(endpoints.settings.v2.upgradeToPayg, { plan: "developer" })
+        : axios.post(endpoints.settings.v2.downgradeToFree, {}),
+    meta: { errorHandled: true },
+    onSuccess: (res) => {
+      const { message, variant } = downgradeNotice(res?.data?.result);
+      enqueueSnackbar(message, { variant });
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
     },
     onError: (err) =>
-      enqueueSnackbar(err?.response?.data?.result || "Downgrade failed", {
+      enqueueSnackbar(errorReason(err, "Downgrade failed"), {
         variant: "error",
       }),
   });
@@ -1500,9 +1521,11 @@ export default function PricingPage() {
 
   const handleDowngradeConfirm = () => {
     if (!canConfirmPreview) return;
-    if (currentPlan !== "free" && currentPlan !== "payg") {
-      removeMutation.mutate(currentPlan);
-    } else if (currentPlan === "payg") {
+    // The plan decides what ends. An active V2 add-on is not the plan, and
+    // leaving the plan must never turn into removing the add-on.
+    if (legacyAddonKey) {
+      removeMutation.mutate(legacyAddonKey);
+    } else if (planKey !== "free" && planKey !== "developer") {
       downgradeMutation.mutate();
     }
     setDowngradeOpen(false);
@@ -1616,6 +1639,11 @@ export default function PricingPage() {
   const currentAddon = hasExplicitCurrentFlags
     ? explicitCurrentAddon
     : addons.find((a) => a.key === currentPlan);
+  // The plan itself, never an add-on on top of it.
+  const planKey = explicitCurrentTier?.key || v2PlanKey || currentPlan;
+  const legacyAddonKey = LEGACY_ADDON_KEYS.includes(currentAddon?.key)
+    ? currentAddon.key
+    : null;
   // The plan named in the "Current:" banner. A V2 org's plan is its current
   // tier (Team, Business); an active Security Pack or Warm Pool is an add-on
   // on top of it, never the plan itself.
@@ -1670,6 +1698,11 @@ export default function PricingPage() {
   } else if (statusPlan?.platform_fee_monthly > 0) {
     statusFeeLabel = `${fCurrency(statusPlan.platform_fee_monthly)}/mo`;
   }
+  // The old Enterprise add-on shares its key with the new plan, but a removed
+  // add-on ends on Pay-as-you-go, not on Developer.
+  const isOnV2Plan = hasV2Tiers && statusPlanIsV2 && !legacyAddonKey;
+  const planIsEnding = isOnV2Plan && data?.pending_cancel === true;
+  const planEndDay = billingDay(data?.cancel_at);
   const pageDescription = hasV2Tiers
     ? "Start on Developer for $0, or move to Team, Business or Enterprise. Add the Security Pack or a Dedicated Warm Pool when you need them."
     : "Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits.";
@@ -1905,14 +1938,34 @@ export default function PricingPage() {
                     <Chip label={statusFeeLabel} size="small" sx={{ ml: 1 }} />
                   )}
                 </Typography>
-                {data?.billing_interval && (
+                {data?.billing_interval && !planIsEnding && (
                   <Typography variant="caption" color="text.secondary">
                     Billed {data.billing_interval}
                     {data?.billing_period_end &&
                       ` \u00b7 Renews ${data.billing_period_end}`}
                   </Typography>
                 )}
+                {planIsEnding && (
+                  <Typography
+                    variant="caption"
+                    color="warning.main"
+                    data-testid="plan-ending-notice"
+                  >
+                    {`Ends ${planEndDay ? `on ${planEndDay}` : "at the end of the paid period"}. You then move to Developer.`}
+                  </Typography>
+                )}
               </Box>
+              {planIsEnding && (
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={reinstateMutation.isPending}
+                  onClick={handleReinstateAddon}
+                  sx={{ ml: "auto !important" }}
+                >
+                  Keep my plan
+                </Button>
+              )}
             </Stack>
           </Alert>
         )}
