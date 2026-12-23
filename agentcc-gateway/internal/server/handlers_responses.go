@@ -888,12 +888,17 @@ relay:
 				}
 				flusher.Flush()
 			}
-			if isTerminal {
+			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
+				(!responsesAPIEvent(ev) && !bytes.HasPrefix(bytes.TrimLeft(ev.Raw, " \t\r\n"), []byte(":"))) {
 				sawTerminal = true
 			}
 		}
 		if readErr == io.EOF {
-			ended = true
+			if sawTerminal {
+				ended = true
+			} else {
+				streamErr = responsesStreamEndError(ctx, streamCallCtx, rc, incompleteStreamError())
+			}
 			break relay
 		}
 		// Check for context cancellation.
