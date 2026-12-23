@@ -168,15 +168,22 @@ export function resolveEndpointUrl(deployment) {
 
 /**
  * Resolves health ONLY from an explicit server/probe health signal.
- * Absent probe data is always "unknown", never "healthy".
+ * Absent probe data is always "unknown", never "healthy". The deployment's
+ * answer carries a check too, and the page asks for it more often: the later
+ * of the two counts.
  */
 export function resolveHealthProbe(deployment, healthQueryData = null) {
-  const probe =
+  const recorded = deployment?.health;
+  const asked =
     healthQueryData &&
     typeof healthQueryData === "object" &&
     "health" in healthQueryData
       ? healthQueryData.health
-      : healthQueryData ?? deployment?.health ?? null;
+      : healthQueryData ?? recorded ?? null;
+  const probe =
+    Date.parse(recorded?.checkedAt) > Date.parse(asked?.checkedAt)
+      ? recorded
+      : asked;
 
   const rawSignal = String(
     probe?.status ||

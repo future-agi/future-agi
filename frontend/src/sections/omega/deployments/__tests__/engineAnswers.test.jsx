@@ -339,18 +339,193 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     );
   });
 
-  it("says that tracing is off when it was turned off, also after it was linked", async () => {
-    const observe = { link: "linked", projectId: "p", projectName: "Traces" };
-    const { unmount } = await openPage({
-      ...live,
-      observe: { ...observe, enabled: false },
+  // [health answer, replica states, what the notice says, its colour]
+  const answering = ["Revision 1 keeps serving.", "Warning"];
+  const silent = [
+    "Revision 1 is still the live one, but it does not answer.",
+    "Error",
+  ];
+  it.each([
+    ["ok", ["serving"], ...answering],
+    ["unavailable", ["serving"], "but it is not healthy.", "Error"],
+    ["unreachable", ["serving"], ...silent],
+    ["ok", ["failed"], ...silent],
+    ["ok", ["stopped"], "Revision 1 is still the live one. It is asleep.", "Warning"],
+    [undefined, ["serving"], "Revision 1 is still the live one.", "Warning"],
+  ])(
+    "after a failed update, with health %s and replicas %o",
+    async (status, replicas, words, colour) => {
+      await openPage(
+        {
+          ...updateFailed,
+          health: undefined,
+          scale: { min: 0, max: 1 },
+          replicas: replicas.map((state, index) => ({ index, state })),
+        },
+        { health: { health: status ? { status } : null, liveRevision: 1 } },
+      );
+      await waitFor(() => expect(notice()).toHaveTextContent(words));
+      expect(notice().className).toContain(`MuiAlert-standard${colour}`);
+      // "keeps serving" is a promise: only when a check says so.
+      expect(/keeps serving/.test(notice().textContent)).toBe(
+        words === answering[0],
+      );
+      // The server's reason can end with "Revision 1 is still live".
+      expect(/Reason at that time/.test(notice().textContent)).toBe(
+        colour === "Error",
+      );
+    },
+  );
+
+  it("does not call a cancelled update an error, and gives its reason", async () => {
+    const { unmount } = await openPage(cancelledUpdate);
+    expect(notice().className).toContain("MuiAlert-standardInfo");
+    unmount();
+    await openPage(cancelledUpdate, { tab: "revisions" });
+    expect(screen.getAllByTestId("revision-row")[0]).toHaveTextContent(
+      "Revision 2 was cancelled; nothing it started is running.",
+    );
+  });
+
+  it("asks for no health while the deployment is stopped", async () => {
+    const health = vi.fn(async () => answers.health);
+    await openPage(stoppedAfterFailure, { health });
+    expect(health).not.toHaveBeenCalled();
+  });
+
+  it("goes by the later check when the deployment's answer has a newer one", async () => {
+    const { health } = answers.health;
+    const later = new Date(Date.parse(health.checkedAt) + 5000).toISOString();
+    await openPage({
+      ...updateFailed,
+      health: { status: "unreachable", checkedAt: later },
     });
-    expect(screen.getByTestId("observe-card")).toHaveTextContent(
-      "Tracing is off for this deployment",
+    await waitFor(() => expect(notice()).toHaveTextContent(silent[0]));
+    expect(
+      deriveDeploymentStatus(
+        { ...updateFailed, health: { status: "unreachable", checkedAt: "2026-12-23T13:00:00Z" } },
+        answers.health,
+      ).health.state,
+    ).toBe("healthy");
+  });
+
+  it.each([
+    ["stopped", { stopped: states.stopped }],
+    ["paused", { suspended: startAgainFailed.suspended }],
+  ])("offers no change the server refuses while %s", async (_, hold) => {
+    // Revision 2 serves and revision 1 did: it can be rolled back to.
+    const [newer, older] = updateFailed.revisions;
+    const two = {
+      ...updateFailed,
+      status: "live",
+      liveRevision: 2,
+      revisions: [
+        { ...newer, status: "live", liveAt: older.liveAt },
+        { ...older, status: "superseded" },
+      ],
+    };
+    const { unmount } = await openPage(two, { tab: "revisions" });
+    expect(screen.getAllByTestId("rollback")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Redeploy" })).toBeEnabled();
+    unmount();
+    await openPage({ ...two, ...hold }, { tab: "revisions" });
+    expect(screen.queryByTestId("rollback")).toBeNull();
+    expect(screen.getByRole("button", { name: "Redeploy" })).toBeDisabled();
+  });
+
+  it("opens the revisions of an answer that leaves fields out", async () => {
+    const [first] = live.revisions;
+    const { unmount } = await openPage(
+      {
+        ...live,
+        revisions: [{ ...first, bundle: undefined, secretRefs: undefined }],
+      },
+      { tab: "revisions" },
+    );
+    expect(screen.getByTestId("revision-row")).toHaveTextContent(
+      /Deployed [^·]*1 variable · no secrets/,
     );
     unmount();
-    await openPage({ ...live, observe: { ...observe, enabled: true } });
+    await openPage({ ...live, revisions: undefined }, { tab: "revisions" });
+    expect(screen.getByTestId("revisions-list")).toBeEmptyDOMElement();
+  });
+});
+
+describe("What the page says of a deployment's traces", () => {
+  const card = () => screen.getByTestId("observe-card");
+  // The server's answer once tracing is linked, and after it was turned off
+  // with revision 2.
+  const linked = {
+    projectName: "deploy/price-helper",
+    enabled: true,
+    captureContent: true,
+    appliesFromRevision: 1,
+    relay: "on",
+    projectId: "p-1",
+    link: "linked",
+    linkError: null,
+    alertsDeferred: null,
+  };
+  const offFrom2 = {
+    ...linked,
+    enabled: false,
+    captureContent: false,
+    appliesFromRevision: 2,
+  };
+  const rolledBack = {
+    ...live,
+    revision: 1,
+    liveRevision: 1,
+    operation: { ...live.operation, seq: 3, action: "rollback" },
+  };
+
+  it("says that every run is traced, or that none is", async () => {
+    const { unmount } = await openPage({ ...live, observe: linked });
+    expect(card()).toHaveTextContent(
+      "Every run of this deployment lands in its own Observe project, deploy/price-helper.",
+    );
+    unmount();
+    await openPage({ ...live, liveRevision: 2, observe: offFrom2 });
+    expect(card()).toHaveTextContent(
+      "Tracing is off for this deployment, so its runs send no traces. Those sent before are in its own Observe project, deploy/price-helper.",
+    );
     expect(screen.getByTestId("open-in-observe")).toBeInTheDocument();
+  });
+
+  // The new version was to run without tracing. The one that serves was
+  // started with it and still sends its traces.
+  it.each([
+    ["a new version without it failed", updateFailed],
+    ["a rollback to the version before", rolledBack],
+    ["it was turned off and nothing deployed since", live],
+    ["a new version without it failed, then a stop", stoppedAfterFailure],
+  ])("does not say that tracing is off after %s", async (_, detail) => {
+    expect(detail.liveRevision).toBe(1);
+    await openPage({ ...detail, observe: offFrom2 });
+    expect(card()).toHaveTextContent(
+      "Saved: tracing is off from revision 2. Revision 1 keeps the setting it started with.",
+    );
+    expect(card()).not.toHaveTextContent(/Tracing is off|send no traces/);
+    expect(screen.getByTestId("open-in-observe")).toBeInTheDocument();
+  });
+
+  it("does not say that every run is traced before the version that starts it", async () => {
+    await openPage({
+      ...live,
+      observe: { ...linked, appliesFromRevision: 2 },
+    });
+    expect(card()).toHaveTextContent("Saved: tracing is on from revision 2.");
+    expect(card()).not.toHaveTextContent("Every run");
+  });
+
+  it("says what is waiting also when nothing reaches Observe", async () => {
+    await openPage({
+      ...updateFailed,
+      observe: { ...offFrom2, projectId: null, link: "off" },
+    });
+    expect(card()).toHaveTextContent(
+      /does not send deployment traces to Observe.*Saved: tracing is off from revision 2\./,
+    );
   });
 });
 
@@ -466,6 +641,29 @@ describe("Deployments list read from a real server's answers", () => {
     expect(rows().map((item) => item.dataset.deploymentId)).toEqual([
       cancelledUpdate.id,
       cancelledFirst.id,
+    ]);
+    // The filter lists what the strip counts, also when it was stopped later.
+    await filterBy("Failed");
+    expect(rows().map((item) => item.dataset.deploymentId)).toEqual([
+      stoppedAfterFailure.id,
+    ]);
+    await filterBy("Stopped");
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("counts and lists a paused deployment", async () => {
+    renderDeployments(<DeploymentsListPage />, {
+      api: fakeApi({
+        list: vi.fn(async () => [live, startAgainFailed].map(listRow)),
+      }),
+    });
+    await screen.findAllByTestId("deployment-row");
+    expect(screen.getByTestId("deploy-instrument-strip")).toHaveTextContent(
+      "1 live · 0 rolling · 0 stopped · 1 paused",
+    );
+    await filterBy("Paused");
+    expect(rows().map((item) => item.dataset.deploymentId)).toEqual([
+      startAgainFailed.id,
     ]);
   });
 });

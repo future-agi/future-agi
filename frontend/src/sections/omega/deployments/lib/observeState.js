@@ -32,6 +32,35 @@ const LINK_STATES = {
   failing: TRACING.FAILING,
 };
 
+/**
+ * The revision a change is made on. A stopped or paused deployment has one
+ * too, though it serves nothing: the server takes a change there as well.
+ */
+export function tracedRevision(deployment) {
+  const revision = deployment?.liveRevision;
+  return Number.isSafeInteger(revision) && revision >= 1 ? revision : null;
+}
+
+/**
+ * The revision a saved change starts with, while the live one still runs with
+ * the setting it started with; null when nothing is waiting.
+ */
+function pendingRevisionOf(deployment) {
+  const from = deployment?.observe?.appliesFromRevision;
+  const live = tracedRevision(deployment);
+  return Number.isSafeInteger(from) && live !== null && from > live
+    ? from
+    : null;
+}
+
+/** What is waiting, in a sentence, or null. */
+export function pendingTracingText(deployment) {
+  const from = pendingRevisionOf(deployment);
+  if (from === null) return null;
+  const word = deployment.observe.enabled ? "on" : "off";
+  return `Saved: tracing is ${word} from revision ${from}. Revision ${tracedRevision(deployment)} keeps the setting it started with. Deploy a new version to use the change now.`;
+}
+
 /** -> {state, label, projectId, projectName, reason}; label is null when unknown. */
 export function tracingStateOf(deployment) {
   const observe = deployment?.observe;
@@ -42,9 +71,13 @@ export function tracingStateOf(deployment) {
       ? TRACING.OFF
       : LINK_STATES[link.kind] ||
         (observe.enabled === true ? TRACING.NOT_LINKED : TRACING.UNKNOWN);
+  const from = pendingRevisionOf(deployment);
   return {
     state,
-    label: LABELS[state] || null,
+    label:
+      from === null
+        ? LABELS[state] || null
+        : `Tracing ${state === TRACING.OFF ? "off" : "on"} from revision ${from}`,
     projectId: link.projectId || null,
     projectName: observe?.projectName || null,
     reason: link.reason || null,

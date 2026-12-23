@@ -18,7 +18,6 @@ import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import { QuietTag } from "./components/StatusChip";
 import { RedeployDialog, RollbackDialog } from "./detail/actions";
-import { isStopped } from "./detail/actions/actionCopy";
 import DeploymentOverview from "./detail/DeploymentOverview";
 import RevisionsTab, { canRollBackTo } from "./detail/RevisionsTab";
 import {
@@ -116,7 +115,7 @@ function DetailBody({ id, tab }) {
   const canRedeploy =
     Number.isSafeInteger(deployment.liveRevision) &&
     deployment.liveRevision >= 1 &&
-    !isStopped(deployment) &&
+    !holdOf(deployment) &&
     !isBusy(deployment.status);
 
   const previousRevision =
