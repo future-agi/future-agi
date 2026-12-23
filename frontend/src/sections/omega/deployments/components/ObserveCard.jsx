@@ -28,7 +28,11 @@ import DeployIcon from "./DeployIcon";
  *    itself; a link Future AGI holds in another workspace cannot move), so
  *    this card adds no promise of its own;
  *  - off: this server does not link deployments to Observe;
- *  - tracing turned off for this deployment (`enabled` false).
+ *  - tracing turned off for this deployment (`enabled` false), with the way to
+ *    the traces sent before.
+ * A saved change counts from a later revision (`appliesFromRevision`). Until
+ * that one is live the server does not say whether the present one is traced,
+ * so the card says what is waiting and claims neither.
  * With no relay at all (`observe` is null) there is nothing to show.
  */
 function observeHref(deployment, location = window.location) {
@@ -44,14 +48,21 @@ function observeHref(deployment, location = window.location) {
   });
 }
 
+const OFF = "Tracing is off for this deployment, so its runs send no traces.";
+
 export default function ObserveCard({ deployment }) {
   const observe = deployment?.observe;
   if (!observe) return null;
   const pending = pendingTracingText(deployment);
   const isOff = !pending && tracingStateOf(deployment).state === TRACING.OFF;
-  const href = isOff ? null : observeHref(deployment);
+  const href = observeHref(deployment);
 
   if (href) {
+    const intro = isOff
+      ? `${OFF} Those sent before are in its own Observe project,`
+      : pending
+        ? "Traces of this deployment go to its own Observe project,"
+        : "Every run of this deployment lands in its own Observe project,";
     return (
       <Section
         variant="panel"
@@ -77,12 +88,12 @@ export default function ObserveCard({ deployment }) {
           color="text.secondary"
           sx={{ overflowWrap: "anywhere" }}
         >
-          Every run of this deployment lands in its own Observe project,{" "}
+          {intro}{" "}
           <Box component="span" sx={{ fontFamily: "monospace" }}>
             {observe.projectName}
           </Box>
           .
-          {observe.alertsDeferred
+          {observe.alertsDeferred && !isOff
             ? " Its two default alerts start once your plan has room for them."
             : ""}
           {pending ? ` ${pending}` : ""}
@@ -92,7 +103,7 @@ export default function ObserveCard({ deployment }) {
   }
 
   const message = isOff
-    ? "Tracing is off for this deployment, so no traces of its runs are kept."
+    ? OFF
     : observe.link === "off"
       ? "This server does not send deployment traces to Observe. An administrator maps this workspace to Future AGI Observe to turn it on."
       : observe.link === "failing"

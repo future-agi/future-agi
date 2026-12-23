@@ -20,12 +20,16 @@ import { RevisionDiffPanel, RollbackDialog } from "./actions";
 
 const mono = { fontFamily: "monospace", fontSize: 11 };
 
-/** A revision can be served again only if it served before and is not serving now. */
+/**
+ * A revision can be served again only if it served before and is not serving
+ * now. The server refuses it while the deployment is stopped or paused.
+ */
 // eslint-disable-next-line react-refresh/only-export-components
 export const canRollBackTo = (deployment, revision) =>
   Boolean(revision.liveAt) &&
   revision.revision !== deployment.liveRevision &&
   deployment.liveRevision !== null &&
+  !holdOf(deployment) &&
   !isBusy(deployment.status);
 
 const OUTCOME_COLORS = { live: "success.main", failed: "error.main" };
@@ -51,6 +55,8 @@ function RevisionRow({
   onRollback,
 }) {
   const env = Object.keys(revision.env || {});
+  const secrets = revision.secretRefs || [];
+  const { bundle } = revision;
   const canDiff =
     Boolean(liveRevisionRecord) &&
     revision.revision !== liveRevisionRecord.revision;
@@ -103,20 +109,23 @@ function RevisionRow({
             noWrap
             title={revision.createdAt}
           >
-            Deployed {relativeTime(revision.createdAt)} ·{" "}
-            <Box component="span" sx={mono}>
-              {shortDigest(revision.bundle.sha256)}
-            </Box>{" "}
-            · {revision.bundle.files} files
+            Deployed {relativeTime(revision.createdAt)}
+            {bundle && (
+              <>
+                {" · "}
+                <Box component="span" sx={mono}>
+                  {shortDigest(bundle.sha256)}
+                </Box>{" "}
+                · {bundle.files} files
+              </>
+            )}
           </Typography>
           <Typography typography="s2" color="text.secondary" noWrap>
             {env.length
               ? `${env.length} ${env.length === 1 ? "variable" : "variables"}`
               : "No variables"}{" "}
             ·{" "}
-            {revision.secretRefs.length
-              ? `secrets ${revision.secretRefs.join(", ")}`
-              : "no secrets"}
+            {secrets.length ? `secrets ${secrets.join(", ")}` : "no secrets"}
           </Typography>
           {revision.message && ENDED_EARLY.has(revision.status) && (
             <Typography
@@ -253,9 +262,9 @@ History.propTypes = { history: PropTypes.array.isRequired };
 export default function RevisionsTab({ deployment }) {
   const [target, setTarget] = useState(null);
   const [expandedDiff, setExpandedDiff] = useState(null);
+  const revisions = deployment.revisions || [];
   const liveRevisionRecord =
-    deployment.revisions.find((r) => r.revision === deployment.liveRevision) ||
-    null;
+    revisions.find((r) => r.revision === deployment.liveRevision) || null;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
@@ -268,7 +277,7 @@ export default function RevisionsTab({ deployment }) {
           bgcolor: "background.paper",
         }}
       >
-        {deployment.revisions.map((revision) => (
+        {revisions.map((revision) => (
           <RevisionRow
             key={revision.revision}
             deployment={deployment}

@@ -36,6 +36,7 @@ export default function DeployInstrumentStrip({
   const liveCount = statuses.filter((status) => status.isLive).length;
   const buildingCount = list.filter((d) => isBusy(d.status)).length;
   const stoppedCount = statuses.filter((status) => status.isStopped).length;
+  const pausedCount = statuses.filter((status) => status.isPaused).length;
   const failedCount = list.filter(
     (d) => lastFailureOf(d)?.outcome === "failed",
   ).length;
@@ -89,6 +90,7 @@ export default function DeployInstrumentStrip({
           sx={{ fontVariantNumeric: "tabular-nums", mt: 0.5 }}
         >
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
+          {pausedCount > 0 ? ` · ${pausedCount} paused` : ""}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
           {replicaSummary}

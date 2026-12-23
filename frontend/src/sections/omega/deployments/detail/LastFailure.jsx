@@ -68,6 +68,7 @@ export default function LastFailure({ deployment, healthProbe = null }) {
   const status = deriveDeploymentStatus(deployment, healthProbe);
   const { text, serves } = servingNow(status);
   const severity = serves ? "warning" : "error";
+  const servedThen = status.hold || (status.isLive && !serves);
   const canReadLog = Number.isSafeInteger(revision) && revision >= 1;
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -99,8 +100,9 @@ export default function LastFailure({ deployment, healthProbe = null }) {
           sx={{ mt: 0.5, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
         >
           {/* The reason was written when it failed. Once the deployment is
-              held, a "revision 1 is still live" in it is no longer so. */}
-          {status.hold && reason ? "Reason at that time: " : ""}
+              held or does not answer, a "revision 1 keeps serving" in it is
+              no longer so. */}
+          {servedThen && reason ? "Reason at that time: " : ""}
           {reason || "The server gave no reason."}
         </Typography>
       </Alert>
