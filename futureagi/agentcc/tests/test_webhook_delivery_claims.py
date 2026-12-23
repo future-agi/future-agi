@@ -26,15 +26,13 @@ from django.utils import timezone
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services import url_safety, webhook_delivery
 from agentcc.services.webhook_delivery import (
-    DELIVERY_LEASE,
     WEBHOOK_REDIRECTED,
     deliver_webhook_events,
     shown_delivery_error,
 )
 from agentcc.services.webhook_hygiene import (
-    PENDING_CAP_EXCEEDED_ERROR,
+    DELIVERY_LEASE,
     PENDING_EXPIRED_ERROR,
-    WEBHOOK_INACTIVE_OR_DELETED_ERROR,
     cancel_orphaned_webhook_events,
     enforce_pending_cap,
     expire_stale_pending_events,
@@ -187,62 +185,93 @@ def test_a_sender_that_lost_its_claim_stores_nothing(receiver, make_event):
     assert event.next_retry_at == taken_until
 
 
-@pytest.mark.parametrize("marked_by", ["cap", "cancel"])
-def test_an_event_given_up_during_its_post_stays_given_up(
-    receiver, make_event, marked_by
-):
-    event = make_event(age=timedelta(minutes=1))
+def _cap_at_one(event):
+    return enforce_pending_cap([event.webhook_id], max_pending=1)
 
-    def give_up():
-        if marked_by == "cap":
-            make_event("newer", next_retry_at=timezone.now() + timedelta(hours=1))
-            assert enforce_pending_cap([event.webhook_id], max_pending=1) == 1
-        else:
-            AgentccWebhook.no_workspace_objects.update(is_active=False)
-            assert cancel_orphaned_webhook_events() == 1
 
-    receiver.on_post = give_up
-    deliver_webhook_events()
-    receiver.on_post = None
-    deliver_webhook_events()
-    with _later(DELIVERY_LEASE + timedelta(seconds=1)):
-        deliver_webhook_events()
+def _cancel(event):
+    AgentccWebhook.no_workspace_objects.update(is_active=False)
+    return cancel_orphaned_webhook_events(batch_size=2)
 
-    assert receiver.sent == ['"event"']
+
+def _expire(event):
+    return expire_stale_pending_events()
+
+
+@pytest.mark.parametrize("give_up", [_cap_at_one, _cancel])
+def test_an_event_in_a_send_is_not_given_up(receiver, make_event, give_up):
+    event = make_event(age=timedelta(minutes=2))
+    next_oldest = make_event("next", age=timedelta(minutes=1))
+    results: list[int] = []
+    receiver.on_post = lambda: results.append(give_up(event))
+
+    assert deliver_webhook_events(limit=1) == {"delivered": 1, "failed": 0}
+
+    assert results == [1]
     event.refresh_from_db()
-    assert event.status == AgentccWebhookEvent.DEAD_LETTER
-    assert event.last_error == (
-        PENDING_CAP_EXCEEDED_ERROR
-        if marked_by == "cap"
-        else WEBHOOK_INACTIVE_OR_DELETED_ERROR
+    next_oldest.refresh_from_db()
+    assert event.status == AgentccWebhookEvent.DELIVERED
+    assert next_oldest.status == AgentccWebhookEvent.DEAD_LETTER
+
+
+def test_the_cap_drops_nothing_when_every_event_is_in_a_send(make_event):
+    events = [make_event(f"e{n}") for n in range(3)]
+    for event in events:
+        assert webhook_delivery._claim(event)
+
+    assert _cap_at_one(events[0]) == 0
+
+    for event in events:
+        event.refresh_from_db()
+        assert event.status == AgentccWebhookEvent.PENDING
+
+
+def test_an_event_in_a_send_does_not_stop_the_housekeeping(make_event):
+    waiting = make_event("waiting", age=timedelta(minutes=1))
+    assert webhook_delivery._claim(make_event("in a send"))
+    AgentccWebhook.no_workspace_objects.update(is_active=False)
+
+    assert cancel_orphaned_webhook_events(batch_size=1) == 1
+
+    waiting.refresh_from_db()
+    assert waiting.status == AgentccWebhookEvent.DEAD_LETTER
+
+
+def _deliver(event):
+    AgentccWebhookEvent.no_workspace_objects.filter(pk=event.pk).update(
+        status=AgentccWebhookEvent.DELIVERED, next_retry_at=None
     )
 
 
 @pytest.mark.parametrize(
-    "give_up", [expire_stale_pending_events, cancel_orphaned_webhook_events]
+    "sender, status",
+    [
+        (webhook_delivery._claim, AgentccWebhookEvent.PENDING),
+        (_deliver, AgentccWebhookEvent.DELIVERED),
+    ],
+    ids=["claims", "delivers"],
 )
-def test_an_event_delivered_during_the_housekeeping_stays_delivered(
-    make_event, give_up
+@pytest.mark.parametrize("give_up", [_cap_at_one, _cancel, _expire])
+def test_an_event_that_a_sender_takes_during_the_housekeeping_is_kept(
+    make_event, give_up, sender, status
 ):
+    """The sender acts after the event is picked and before it is updated."""
     event = make_event(age=timedelta(days=2))
-    AgentccWebhook.no_workspace_objects.update(is_active=False)
-    delivered = []
+    make_event("newer", next_retry_at=timezone.now() + timedelta(hours=1))
+    taken = []
 
-    def deliver_after_the_read(execute, sql, *args):
-        result = execute(sql, *args)
-        if not delivered and sql.startswith("SELECT"):
-            delivered.append(event.pk)
-            AgentccWebhookEvent.no_workspace_objects.filter(pk=event.pk).update(
-                status=AgentccWebhookEvent.DELIVERED
-            )
-        return result
+    def take_before_the_update(execute, sql, *args):
+        if not taken and sql.startswith('UPDATE "agentcc_webhook_event"'):
+            taken.append(event.pk)
+            sender(event)
+        return execute(sql, *args)
 
-    with connection.execute_wrapper(deliver_after_the_read):
-        assert give_up() == 0
+    with connection.execute_wrapper(take_before_the_update):
+        give_up(event)
 
-    assert delivered
+    assert taken
     event.refresh_from_db()
-    assert event.status == AgentccWebhookEvent.DELIVERED
+    assert event.status == status
 
 
 # --- Order and age ------------------------------------------------------------

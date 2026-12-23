@@ -28,9 +28,11 @@ from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
 from agentcc.services.webhook_hygiene import (
+    DELIVERY_LEASE,
     PENDING_CAP_EXCEEDED_ERROR,
     PENDING_EXPIRED_ERROR,
     expire_stale_pending_events,
+    may_be_in_a_send,
 )
 
 logger = structlog.get_logger(__name__)
@@ -39,9 +41,6 @@ DELIVER_EVENT_ACTIVITY = "deliver_agentcc_webhook_event_activity"
 # The request thread waits at most this long for Temporal to accept the start.
 START_TIMEOUT_SECONDS = 2
 
-# How long a claimed event stays with the sender that claimed it: well above
-# TOTAL_POST_SECONDS. An event whose sender died is due again when it ends.
-DELIVERY_LEASE = timedelta(seconds=60)
 # To connect, and between two bytes of the answer.
 POST_TIMEOUT_SECONDS = 10
 # For one event: name lookup, connection, answer and every redirect.
@@ -81,17 +80,13 @@ def retry_webhook_event(event):
     """Make ``event`` due now with its attempts reset, and start its delivery.
     Returns False when it is already delivered.
 
-    A pending event that is due within DELIVERY_LEASE is left as it is: a
-    sender may be posting it right now, and it is sent by then in any case."""
+    A pending event that a sender may be posting right now is left as it is: it
+    is due again soon in any case."""
     now = timezone.now()
     events = AgentccWebhookEvent.no_workspace_objects.filter(pk=event.pk)
     changed = (
         events.exclude(status=AgentccWebhookEvent.DELIVERED)
-        .exclude(
-            status=AgentccWebhookEvent.PENDING,
-            next_retry_at__gt=now,
-            next_retry_at__lte=now + DELIVERY_LEASE,
-        )
+        .exclude(may_be_in_a_send())
         .update(
             status=AgentccWebhookEvent.PENDING,
             attempts=0,
