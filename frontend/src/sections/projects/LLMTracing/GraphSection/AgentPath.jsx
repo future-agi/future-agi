@@ -13,7 +13,10 @@ import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import FullscreenGraphDialog from "./FullscreenGraphDialog";
-import { GRAPH_LOADING_MESSAGE } from "src/utils/queryReadState";
+import {
+  AGGREGATION_POLLING_PAUSED_MESSAGE,
+  GRAPH_LOADING_MESSAGE,
+} from "src/utils/queryReadState";
 import {
   PAD,
   COL_WIDTH,
@@ -200,6 +203,7 @@ const AgentPathInner = ({
   data,
   isLoading,
   isError,
+  pollingPaused = false,
   onNodeClick,
   isFullscreen = false,
   onToggleFullscreen,
@@ -296,6 +300,23 @@ const AgentPathInner = ({
       >
         <Typography color="text.secondary" variant="body2">
           We couldn&apos;t load the agent path. Please retry in a moment.
+        </Typography>
+      </Box>
+    );
+  }
+
+  if (pollingPaused && !data) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          height: 80,
+        }}
+      >
+        <Typography role="status" color="text.secondary" variant="body2">
+          {AGGREGATION_POLLING_PAUSED_MESSAGE}
         </Typography>
       </Box>
     );
@@ -455,6 +476,7 @@ AgentPathInner.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  pollingPaused: PropTypes.bool,
   onNodeClick: PropTypes.func,
   isFullscreen: PropTypes.bool,
   onToggleFullscreen: PropTypes.func,
@@ -478,6 +500,7 @@ AgentPath.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  pollingPaused: PropTypes.bool,
   onNodeClick: PropTypes.func,
 };
 
