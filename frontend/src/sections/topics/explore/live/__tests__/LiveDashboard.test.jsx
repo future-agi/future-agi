@@ -1876,6 +1876,18 @@ describe("the first sort", () => {
     expect(finished()).toHaveLength(1);
   });
 
+  it("says when the first sort stopped at the most it reads", () => {
+    enqueueSnackbar.mockClear();
+    const client = newClient();
+    const backfill = { done: 19950, total: 20000, capped: true };
+    const view = setup({ client, config: { status: "backfilling", backfill } });
+    view.rerender(page({ client, config: {} }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Sorting finished with 20,000 sessions, the most a first sort reads. Topics count part of the last 30 days, this week first.",
+      { variant: "success" },
+    );
+  });
+
   const sortingOf = (done, patch = {}) => ({
     status: "backfilling",
     backfill: { done, total: 3440 },

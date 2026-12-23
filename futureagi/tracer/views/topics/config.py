@@ -402,6 +402,8 @@ def _backfill(config: TopicConfig) -> dict | None:
     return {
         "done": int(progress.get("done") or 0),
         "total": int(total) if total is not None else None,
+        # The scope holds more than the first sort reads.
+        "capped": int(total or 0) >= setup_preview.BACKFILL_MAX_UNITS,
         "started_at": progress.get("started_at"),
     }
 

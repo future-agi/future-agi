@@ -729,6 +729,21 @@ def test_the_counted_sort_replaces_what_the_preview_expected(observe_project, co
     assert config.backfill_progress["total"] == 60
 
 
+def test_the_settings_say_when_the_first_sort_stops_at_its_most(
+    observe_project, config
+):
+    from tracer.views.topics.config import _backfill
+
+    step = {"project_id": str(observe_project.id), "lens": None, "whole": True}
+    enable.run_progress({**step, "done": 40, "total": 60})
+    config.refresh_from_db()
+    assert _backfill(config)["capped"] is False
+
+    enable.run_progress({**step, "done": 40, "total": enable.BACKFILL_MAX_UNITS})
+    config.refresh_from_db()
+    assert _backfill(config)["capped"] is True
+
+
 def test_the_older_window_is_days_8_to_30(observe_project, config, store, monkeypatch):
     found = Rows(monkeypatch, [])
 

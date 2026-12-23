@@ -75,6 +75,9 @@ class TopicUnitLabelSerializer(serializers.Serializer):
 class TopicBackfillSerializer(serializers.Serializer):
     done = serializers.IntegerField()
     total = serializers.IntegerField(allow_null=True)
+    # Whether the first sort stops at the most sessions it reads, this week's
+    # first, rather than at the end of the 30 days.
+    capped = serializers.BooleanField()
     started_at = serializers.CharField(allow_null=True, allow_blank=True)
 
 

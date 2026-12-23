@@ -333,8 +333,13 @@ function backfillLine(config) {
 
 // The message when the first sort finishes. The status beside it counts the
 // week the page reads, to the hour: a second count here, to the minute, would
-// not agree with it.
-const FINISHED = "Sorting finished. Topics now count the last 30 days.";
+// not agree with it. A sort that stopped at the most it reads says so:
+// `config` is the last one read while it ran.
+function finishedText(config) {
+  const { capped, total } = config.backfill ?? {};
+  if (!capped) return "Sorting finished. Topics now count the last 30 days.";
+  return `Sorting finished with ${asNumber(total)} ${unitWords(config).many}, the most a first sort reads. Topics count part of the last 30 days, this week first.`;
+}
 
 // The one line of status on the toolbar: a coloured dot and the count
 // ("● 184k sessions"). Sorting and paused keep a state word, since a viewer
@@ -680,11 +685,12 @@ export default function LiveDashboard(props) {
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
   // Said once, when the first sort finishes.
-  const wasSorting = useRef(config.status === "backfilling");
+  // The settings as last read while the first sort ran; null once it ended.
+  const sorting = useRef(null);
   useEffect(() => {
-    if (wasSorting.current && config.status === "live")
-      enqueueSnackbar(FINISHED, { variant: "success" });
-    wasSorting.current = config.status === "backfilling";
+    if (sorting.current && config.status === "live")
+      enqueueSnackbar(finishedText(sorting.current), { variant: "success" });
+    sorting.current = config.status === "backfilling" ? config : null;
   }, [config]);
   if (selection.missing)
     return (
