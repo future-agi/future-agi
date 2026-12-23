@@ -578,6 +578,38 @@ describe("Compare, for a topic", () => {
     });
   });
 
+  it("asks a month against the one before when it started, over days the server reads", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e7", status: "pending" } },
+    });
+    const saved = topicExplanation();
+    Object.assign(saved.request, {
+      window: {
+        start: "2026-10-03T10:00:00.000Z",
+        end: "2026-12-02T10:00:00.000Z",
+        bucket: "day",
+      },
+      split_at: "2026-11-02T10:00:00.000Z",
+    });
+    renderMenu("Member", saved);
+    expect(compareButton()).toHaveTextContent(/^Compare Previous 30 days$/);
+    fireEvent.click(compareButton());
+    const auto = await screen.findByTestId("why-compare-auto");
+    expect(auto).not.toHaveClass("Mui-selected");
+    fireEvent.click(auto);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    const [, body] = vi.mocked(axios.post).mock.calls[0];
+    // 42 days, the longest it looks for a change in, and no split.
+    expect(body).toMatchObject({
+      start: "2026-10-21T10:00:00.000Z",
+      end: "2026-12-02T10:00:00.000Z",
+    });
+    expect(body).not.toHaveProperty("split_at");
+  });
+
   it("asks the same topic as two groups of its sessions", async () => {
     vi.mocked(axios.get).mockResolvedValue({
       data: { result: { markers: [] } },
@@ -832,9 +864,19 @@ describe("Custom", () => {
             metric: { type: "topic_measure", id: "resolution_rate" },
             window: { ...base.request.window, start, end },
             split_at,
+            before_end,
           },
         }),
       );
+    // Today against the same day last week, though it starts at a midnight.
+    expect(
+      across(
+        "2026-11-25T00:00:00Z",
+        "2026-12-02T00:00:00Z",
+        "2026-12-02T15:00:00Z",
+        "2026-11-25T15:00:00Z",
+      ),
+    ).toBe("Same day last week");
     expect(
       across(
         "2026-10-03T10:00:00Z",
@@ -864,19 +906,9 @@ describe("Two groups", () => {
     });
   };
   const grouped = () => {
-            before_end,
     const base = errors();
     return {
       ...base,
-    // Today against the same day last week, though it starts at a midnight.
-    expect(
-      across(
-        "2026-11-25T00:00:00Z",
-        "2026-12-02T00:00:00Z",
-        "2026-12-02T15:00:00Z",
-        "2026-11-25T15:00:00Z",
-      ),
-    ).toBe("Same day last week");
       request: { ...base.request, compare: { mode: "groups" }, split: SPLIT },
     };
   };

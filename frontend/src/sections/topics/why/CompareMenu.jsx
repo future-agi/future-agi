@@ -253,6 +253,7 @@ function ReleaseList({
   current,
   previous,
   found,
+  across = "",
   previousDays,
   custom = "",
   onCustom = null,
@@ -284,7 +285,7 @@ function ReleaseList({
       {/* The change found in the series: what every explanation compares
           unless it was asked around a release or over the last 7 days. */}
       <MenuItem
-        selected={!current && !previous && !grouped}
+        selected={!current && !previous && !grouped && !across}
         data-testid="why-compare-auto"
         onClick={() => onPick(null)}
       >
@@ -377,6 +378,8 @@ ReleaseList.propTypes = {
   previous: PropTypes.bool,
   /** changeDayWindows(): the days either side of the change found. */
   found: PropTypes.object,
+  /** comparedDaysLabel(): the days a topic's page compared, or "". */
+  across: PropTypes.string,
   /** previousDaysWindows(), or null when the window has no end. */
   previousDays: PropTypes.object,
   /** customSplitDay(): the day a custom comparison splits at, or "". */
@@ -483,6 +486,8 @@ export default function CompareMenu({
 
   const previous = comparesPreviousDays(explanation);
   const custom = customSplitDay(explanation);
+  // The days a topic's page set its range against ("Previous 30 days").
+  const across = comparedDaysLabel(explanation);
   const days = customDayRange(explanation);
   // The day picker for Custom, open or not, and the day in it.
   const [picking, setPicking] = useState(false);
@@ -528,13 +533,14 @@ export default function CompareMenu({
       return;
     }
     // What it compares already starts nothing: "When it started" unless it
-    // was asked around a release, over the last 7 days or across a custom
-    // day, and "Previous 7 days" once it was.
+    // was asked around a release, over the last 7 days, across a custom day
+    // or across a topic's own days, and "Previous 7 days" once it was.
     if (
       !choice &&
       !releaseCompare(explanation) &&
       !previous &&
       !custom &&
+      !across &&
       !groups
     ) {
       return;
@@ -613,10 +619,11 @@ export default function CompareMenu({
           current={comparedMarkerId(explanation)}
           previous={previous || lastWeek}
           found={
-            !comparedMarkerId(explanation) && !previous && !groups
+            !comparedMarkerId(explanation) && !previous && !groups && !across
               ? changeDayWindows(explanation)
               : null
           }
+          across={across}
           previousDays={previousDaysWindows(explanation)}
           custom={custom}
           onCustom={

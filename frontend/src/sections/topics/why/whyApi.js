@@ -4901,13 +4901,29 @@ export function baselineWord(explanation) {
   return isText(compare.name) ? `Before and after ${compare.name}` : "";
 }
 
+// The longest window the server looks for a change in. Two stretches of a
+// topic's days set against each other (`split_at`) may reach further.
+const SEARCHED_MS = 42 * 24 * HOUR_MS;
+
+// A question over the window it can be asked over: one asked again from a
+// month against the month before it, with no split of its own, takes the
+// last days the server reads.
+function withinReach(body) {
+  const start = timeOf(body?.start);
+  const end = timeOf(body?.end);
+  if (body?.split_at || start === null || end === null) return body;
+  if (end - start <= SEARCHED_MS) return body;
+  return { ...body, start: new Date(end - SEARCHED_MS).toISOString() };
+}
+
 /**
  * Starts an explanation: `{ id, status }`. `config` goes to the request,
  * e.g. `{ upgradeRefusalHandled: true }` from a caller that says a licence
  * refusal itself, so the app does not also say it in a toast.
  */
-export async function startExplanation(body, config = null) {
+export async function startExplanation(question, config = null) {
   const path = apiPath("/tracer/why/explanations/");
+  const body = withinReach(question);
   const args = config ? [path, body, config] : [path, body];
   const response = await axios.post(...args);
   return response?.data?.result ?? null;
