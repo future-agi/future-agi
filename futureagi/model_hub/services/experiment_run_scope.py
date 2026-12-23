@@ -76,6 +76,25 @@ def prepare_run_scope(dataset, data, organization, workspace):
     }
 
 
+#: A native snapshot (dataset_snapshot.py) holds at most this many rows.
+NATIVE_SNAPSHOT_ROWS = 10000
+
+
+def fits_native_snapshot(dataset, run_scope):
+    """Whether the chosen rows are few enough for a native snapshot."""
+    chosen = (
+        run_scope["selected_count"]
+        if run_scope
+        else Row.objects.filter(
+            dataset=dataset,
+            dataset__organization_id=dataset.organization_id,
+            dataset__workspace_id=dataset.workspace_id,
+            deleted=False,
+        ).count()
+    )
+    return chosen <= NATIVE_SNAPSHOT_ROWS
+
+
 def snapshot_source_rows(source_dataset, experiment):
     """Resolve rows before creating the snapshot; never widen a missing scope."""
     if experiment.dataset_id != source_dataset.id:

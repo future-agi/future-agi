@@ -132,6 +132,7 @@ from model_hub.services.experiment_list_filter import (
 )
 from model_hub.services.experiment_submit import (
     Submission,
+    ensure_one_trial,
     matching_submission,
     stage_submission,
     submit_transaction,
@@ -5171,7 +5172,10 @@ class ExperimentsTableV2View(APIView):
                     pk=data["carry_over_from_experiment_id"], deleted=False
                 )
 
-            from model_hub.services.experiment_run_scope import prepare_run_scope
+            from model_hub.services.experiment_run_scope import (
+                fits_native_snapshot,
+                prepare_run_scope,
+            )
 
             # shared-edit(F05): Resolve rows only after dataset admission.
             run_scope = prepare_run_scope(
@@ -5377,6 +5381,16 @@ class ExperimentsTableV2View(APIView):
             if native_graph is not None:
                 native_graph.validate_nodes(request, validated_agent_versions.values())
 
+            # More rows than a native snapshot holds run on the classic path. HTTP
+            # and harness sources cannot, so for them the snapshot still refuses.
+            native_identity = _can_ws_admit and (
+                any(
+                    entry.get("target_type") in ("http", "harness")
+                    for entry in data["prompt_config"]
+                )
+                or fits_native_snapshot(dataset, run_scope)
+            )
+
             # Keep experiment and snapshot creation atomic if selected rows changed.
             with transaction.atomic():
                 experiment = ExperimentsTable.objects.create(
@@ -5408,7 +5422,7 @@ class ExperimentsTableV2View(APIView):
                         if dataset_version is not None
                         else (
                             dict[str, Any](native_identity=True)
-                            if _can_ws_admit
+                            if native_identity
                             else {}
                         )
                     ),
@@ -5631,7 +5645,9 @@ class ExperimentsTableV2View(APIView):
             _staged_native = NativeExperimentSnapshot.objects.filter(
                 experiment=experiment
             ).exists()
-            if _staged_native and eval_metrics_data:
+            # An HTTP source is sent only under a staged admission, which itself
+            # falls back for an evaluator without a saved version.
+            if _staged_native and eval_metrics_data and not http_source_ids(experiment):
                 from model_hub.models.evals_metric import EvalTemplateVersion
 
                 if any(
@@ -5657,6 +5673,7 @@ class ExperimentsTableV2View(APIView):
                     "admission_id"
                 )
             else:
+                ensure_one_trial(experiment)
                 workflow_id = None
                 try:
                     from tfc.temporal.experiments import start_experiment_v2_workflow

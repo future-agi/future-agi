@@ -10,7 +10,7 @@ from evaluations.run_settings import run_settings
 from model_hub.models.choices import OwnerChoices, ProviderLogoUrls
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Column, Dataset
-from model_hub.models.evals_metric import UserEvalMetric
+from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
 from model_hub.models.experiments import (
     ExperimentAgentConfig,
     ExperimentDatasetTable,
@@ -1846,9 +1846,24 @@ def with_full_results(queryset):
         pk=OuterRef("snapshot_dataset_id"),
         dataset_config__has_key="_http_appended_rows",
     )
+    # Recorded runs hold no score of an evaluator without a saved version, and
+    # reruns of an experiment that uses one are kept in the classic tables.
+    evaluator_without_version = (
+        ExperimentsTable.user_eval_template_ids.through.objects.filter(
+            ~Exists(
+                EvalTemplateVersion.objects.filter(
+                    eval_template_id=OuterRef("userevalmetric__template_id"),
+                    deleted=False,
+                )
+            ),
+            experimentstable_id=OuterRef("pk"),
+            userevalmetric__deleted=False,
+        )
+    )
     return queryset.annotate(
         full_results_snapshot=Exists(snapshot),
         full_results_variant_missing=Exists(variant_missing_from_runs),
+        full_results_evaluator_missing=Exists(evaluator_without_version),
         full_results_http_append=Exists(appended_http_rows),
     )
 
@@ -1858,6 +1873,7 @@ def opens_in_full_results(experiment):
     facts = (
         "full_results_snapshot",
         "full_results_variant_missing",
+        "full_results_evaluator_missing",
         "full_results_http_append",
     )
     if all(hasattr(experiment, fact) for fact in facts):
@@ -1865,7 +1881,11 @@ def opens_in_full_results(experiment):
     else:
         one = ExperimentsTable._base_manager.filter(pk=experiment.pk)
         values = with_full_results(one).values(*facts).get()
-    if not values["full_results_snapshot"] or values["full_results_variant_missing"]:
+    if (
+        not values["full_results_snapshot"]
+        or values["full_results_variant_missing"]
+        or values["full_results_evaluator_missing"]
+    ):
         return False
     if not values["full_results_http_append"]:
         return True

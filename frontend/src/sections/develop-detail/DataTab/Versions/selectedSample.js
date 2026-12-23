@@ -9,11 +9,11 @@ import { useMemo } from "react";
 import { useWatch } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "src/utils/zustand";
-import axios from "src/utils/axios";
 import {
   rowLabelOf,
   useExperimentForm,
 } from "../../Experiment/ExperimentFormContext";
+import { readAllTableRows } from "../../Experiment/scopeRows";
 import { useChangeSetStore } from "./changeSetStore";
 import { tableRequestFor } from "./versionedSource";
 
@@ -57,23 +57,12 @@ function useSavedSelectedRows(datasetId, ids, enabled) {
   const key = ids.join(",");
   return useQuery({
     queryKey: ["experiment-create", "selected-rows", datasetId, key],
-    queryFn: () => {
-      const { url, params } = tableRequestFor({
-        datasetId,
-        params: {
-          filters: JSON.stringify([
-            {
-              column_id: "system:row_ids",
-              filter_config: { filter_value: ids },
-            },
-          ]),
-          page_size: Math.min(500, ids.length),
-          current_page_index: 0,
-        },
-      });
-      return axios.get(url, { params });
+    // The table has no filter for row ids: read its pages until all are found.
+    queryFn: ({ signal }) => {
+      const { url, params } = tableRequestFor({ datasetId });
+      return readAllTableRows(url, params, { rowIds: ids, signal });
     },
-    select: (res) => res?.data?.result?.table ?? [],
+    select: (res) => res.rows,
     enabled: Boolean(datasetId) && enabled && ids.length > 0,
     staleTime: 30_000,
   });

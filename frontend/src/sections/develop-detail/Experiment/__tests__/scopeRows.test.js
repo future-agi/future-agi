@@ -63,6 +63,22 @@ describe("reading every row in scope", () => {
     expect(out.rows.length).toBeGreaterThanOrEqual(PREVIEW_ROW_LIMIT);
   });
 
+  it("keeps only the chosen rows, which the table cannot filter", async () => {
+    const get = tableOf(1203, 500);
+    const out = await readAllTableRows(
+      "/t",
+      {},
+      { get, rowIds: ["r3", "r640"] },
+    );
+    expect(out.rows.map((r) => r.row_id)).toEqual(["r3", "r640"]);
+    expect(get).toHaveBeenCalledTimes(2);
+
+    // Review counts a selection's empty inputs over exactly these rows.
+    const review = read("StepperComponentExperiment", "ReviewStep.jsx");
+    expect(review).toMatch(/\{ rowIds: ids, signal \}/);
+    expect(review).not.toMatch(/rowIdsFilter/);
+  });
+
   it("is how review and deep links read rows", () => {
     const review = read("StepperComponentExperiment", "ReviewStep.jsx");
     const wizard = read("RunExperiment.jsx");

@@ -16,7 +16,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import (
     ExperimentDatasetTable,
     ExperimentPromptConfig,
@@ -195,6 +195,32 @@ class TestExperimentV2DetailResultsProjection:
         assert result["runs"][1]["recorded"] is True
         assert all(r["experiment_id"] == str(experiment.id) for r in result["runs"])
         assert "config" in result["runs"][0]
+
+    def test_evaluator_without_a_version_opens_in_the_original_results_view(
+        self, auth_client, organization, workspace, user
+    ):
+        dataset, _version = _make_dataset_and_version(organization, workspace, user)
+        experiment, snapshot = _make_experiment_with_snapshot(dataset, user)
+        _make_native_run(dataset, experiment, snapshot, user, name="Recorded")
+        url = f"/model-hub/experiments/v2/{experiment.id}/"
+        assert auth_client.get(url).json()["result"]["opens_in_full_results"] is True
+
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"built-in-{uuid.uuid4().hex[:8]}", owner="system"
+        )
+        metric = UserEvalMetric.no_workspace_objects.create(
+            name=template.name,
+            template=template,
+            dataset=snapshot,
+            source_id=str(experiment.id),
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        experiment.user_eval_template_ids.add(metric)
+
+        # Its scores, and every rerun from now on, are in the original tables.
+        assert auth_client.get(url).json()["result"]["opens_in_full_results"] is False
 
     def test_get_supports_bounded_pagination_and_rejects_invalid_query_params(
         self, auth_client, organization, workspace, user

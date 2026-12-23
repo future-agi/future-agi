@@ -535,6 +535,40 @@ def native_graph_plan(native, snapshot, *, workspace=None):
     }
 
 
+#: Why more than one trial is refused on the classic path.
+ONE_TRIAL_REFUSAL = (
+    "Trials must be 1 for this experiment: it has more than 10,000 rows, or an "
+    "evaluation without a saved version (built-in evaluations have none)."
+)
+
+
+def evaluators_without_version(experiment):
+    """Ids of the live evaluators that have no saved version.
+
+    A native run pins a version of every evaluator, and built-in evaluators are
+    seeded without one: an experiment that uses one runs on the classic path,
+    its reruns as its first run.
+    """
+    from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
+
+    metric_ids = experiment.user_eval_template_ids.through.objects.filter(
+        experimentstable_id=experiment.pk, userevalmetric__deleted=False
+    ).values_list("userevalmetric_id", flat=True)
+    return {
+        str(metric.pk)
+        for metric in UserEvalMetric.no_workspace_objects.filter(
+            pk__in=list(metric_ids)
+        ).select_related("template")
+        if EvalTemplateVersion.objects.resolve_for_metric(metric) is None
+    }
+
+
+def ensure_one_trial(experiment):
+    """The classic path runs each row once: refuse more, never drop them."""
+    if (experiment.run_policy or {}).get("trials", 1) > 1:
+        raise ValueError(ONE_TRIAL_REFUSAL)
+
+
 def _native_run_settings(experiment, workflow_args, *, eval_only=False):
     """Resolve requested and effective trials/concurrency/spend cap for native run binding."""
     policy = experiment.run_policy or {}
@@ -1106,7 +1140,25 @@ def stage_submission(
         selected_agents = workflow_args.get("rerun_agent_config_ids", [])
     else:
         selected_prompts, selected_agents = None, None
-    if operation in {"create", "append_variant", "update", "rerun", "subset"}:
+    # Nothing here can be bound to an evaluator without a saved version: the
+    # same admission then runs the whole experiment on the classic path.
+    classic = (
+        operation in {"create", "append_variant", "update", "rerun"}
+        and not native_eval_only
+        and bool(evaluators_without_version(experiment))
+    )
+    if classic:
+        ensure_one_trial(experiment)
+        if operation == "update" and run_is_going(experiment):
+            # A classic run has no native binding for ensure_native_idle to see.
+            raise ValueError(
+                "This experiment is still running. Stop it, or wait for it to "
+                "finish, then save again."
+            )
+        native_pending.append(
+            "an evaluator has no saved version; classic execution only"
+        )
+    elif operation in {"create", "append_variant", "update", "rerun", "subset"}:
         scoring_configs = (
             sorted(subset_rows)
             if native_eval_only and evaluation_sources is not None
@@ -1154,7 +1206,7 @@ def stage_submission(
             raise ValueError("Native identity was not recorded at snapshot creation")
         if native_runs:
             workflow_args = {**workflow_args, "native_runs": native_runs}
-    if operation == "update":
+    if operation == "update" and not classic:
         eval_ids = workflow_args.get("rerun_eval_template_ids")
         if eval_ids:
             # Changed evaluators also run against unchanged native prompt outputs.
@@ -2061,6 +2113,13 @@ def stage_subset_submission(
                 raise ValueError("Native evaluator column identity is invalid.")
             eval_columns[str(column.id)] = (left[:36], left[37:], metric_id)
             metrics.add(metric_id)
+    # With any evaluator that has no saved version, the newest outputs may be only
+    # in the cells: a native rerun of another evaluator would score older ones.
+    if selected_sources is None and evaluators_without_version(experiment):
+        ensure_native_idle(experiment)
+        if not eval_only:
+            ensure_one_trial(experiment)
+        return None
     variants = set(normalized["source_ids"]) | {
         eval_columns[str(column.id)][0] if cell_evals else str(column.source_id)
         for column in columns.values()

@@ -59,7 +59,7 @@ import {
   useScopePreviewRows,
 } from "../scopeRows";
 import { endpoints } from "src/utils/axios";
-import { rowIdsFilter } from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
+import { isPendingRowId } from "src/sections/develop-detail/DataTab/Versions/selectedSample";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import {
   reviewLine,
@@ -90,14 +90,17 @@ function R4ReviewBlock({ values, runs, setValue }) {
   const { kind: datasetKind, dataset } = useDatasetKind(ctx.datasetId);
   const rowNoun = datasetKind === "task_suite" ? "task" : "row";
   const setStep = useRunExperimentStoreShallow((st) => st.setCurrentStep);
-  // A door's selected rows: read them all (the sample is only a page).
-  const ids = values.rowIds ?? [];
+  // A door's selected rows: read them all (the sample is only a page). The
+  // table has no filter for row ids, so the read itself keeps only these.
+  const ids = (values.rowIds ?? []).filter((id) => !isPendingRowId(id));
   const { data: selected } = useQuery({
     queryKey: ["experiment-create", "scope-rows", ctx.datasetId, ids.join(",")],
-    queryFn: () =>
-      readAllTableRows(endpoints.develop.getDatasetDetail(ctx.datasetId), {
-        filters: JSON.stringify([rowIdsFilter(ids)]),
-      }),
+    queryFn: ({ signal }) =>
+      readAllTableRows(
+        endpoints.develop.getDatasetDetail(ctx.datasetId),
+        {},
+        { rowIds: ids, signal },
+      ),
     select: (res) => res.rows,
     enabled: Boolean(ctx.datasetId && ids.length),
   });

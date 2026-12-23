@@ -354,7 +354,12 @@ def create_dataset_snapshot(
 
     # 4. Copy Rows — preserve order and metadata. Native capture copies the
     # locked, scoped rows and keeps the exact mapping (never an ordinal
-    # reconstruction).
+    # reconstruction). Without it a chosen part of the rows is still the only
+    # part that runs.
+    if source_rows is None and getattr(experiment, "run_scope", None):
+        from model_hub.services.experiment_run_scope import snapshot_source_rows
+
+        source_rows = list(snapshot_source_rows(source_dataset, experiment))
     rows_to_copy: Iterable[Row] = (
         source_rows
         if source_rows is not None
