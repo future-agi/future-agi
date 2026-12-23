@@ -87,9 +87,9 @@ func TestUnpricedMultiLevelSettlesEachLevelFromOwnNonGuardHold(t *testing.T) {
 	p.recordToCounter(keyCounter, "gpt-4o", 0.50, "monthly", p.clock())
 
 	rc := makeRC("vendor/unpriced-model", "openrouter", map[string]string{
-		"key_org_id":  "org-multi",
-		"key_name":    "key-a",
-		"cost_source": string(models.CostSourceUnpriced),
+		"key_org_id":    "org-multi",
+		"auth_key_name": "key-a",
+		"cost_source":   string(models.CostSourceUnpriced),
 	})
 	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
 		t.Fatalf("unpriced multi-level call refused: %v", res.Error)
