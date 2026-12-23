@@ -1152,10 +1152,10 @@ not run and exits with 1; Future AGI keeps running.
 - **Your own Omega EE elsewhere:** set `OMEGA_REMOTE_BASE_URL` to its address
   before step 4. The installer then adds the gateway and the Console only.
 - **`docker-compose.override.yml`:** Compose does not load it by itself once
-  `COMPOSE_FILE` is set. The installer adds a file that is there when it writes
-  the setting, as the last one. If you make the file later, add
-  `:docker-compose.override.yml` to `COMPOSE_FILE` yourself; until then the
-  installer says that it is not used.
+  `COMPOSE_FILE` is set. When `.env` has no such setting yet, the installer
+  adds a file that is there, as the last one. If you make the file later, or
+  your own setting leaves it out, add `:docker-compose.override.yml` to
+  `COMPOSE_FILE` yourself; until then the installer says that it is not used.
 - **Take Omega out:** remove the Omega overlay from `COMPOSE_FILE` and the
   `omega`, `omega-console-bundle` and `omega-ee` entries from
   `COMPOSE_PROFILES`, then run the Compose command `up -d --remove-orphans`.
