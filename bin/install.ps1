@@ -187,24 +187,28 @@ $envLinkTarget = $null
 if ($null -ne [System.IO.FileInfo].GetProperty('LinkTarget')) {
   $envLinkTarget = ([System.IO.FileInfo]::new($envPath)).LinkTarget
 }
-if ($null -ne $envLinkTarget -and -not [System.IO.File]::Exists($envPath)) {
+$envIsLink = ($null -ne $envLinkTarget) -or ($null -ne $envItem -and $null -ne $envItem.LinkType)
+if ($envIsLink) {
   if ([System.IO.Directory]::Exists($envPath)) {
     Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
   }
-  Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
-}
-if ($null -ne $envItem) {
-  if ($envItem.PSIsContainer -and $null -eq $envItem.LinkType) {
-    Die ".env is a directory, not a file; remove or rename it and re-run .\bin\install.ps1"
-  }
-  if ($null -ne $envItem.LinkType) {
+  $envProbeStream = $null
+  try {
+    $envProbeStream = [System.IO.File]::OpenRead($envPath)
+  } catch {
+    $envProbeEx = $_.Exception
+    if ($null -ne $envProbeEx.InnerException) { $envProbeEx = $envProbeEx.InnerException }
+    if ($envProbeEx -is [System.IO.FileNotFoundException] -or $envProbeEx -is [System.IO.DirectoryNotFoundException]) {
+      Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
+    }
     if ([System.IO.Directory]::Exists($envPath)) {
       Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
     }
-    if (-not [System.IO.File]::Exists($envPath)) {
-      Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
-    }
+  } finally {
+    if ($null -ne $envProbeStream) { $envProbeStream.Dispose() }
   }
+} elseif ($null -ne $envItem -and $envItem.PSIsContainer) {
+  Die ".env is a directory, not a file; remove or rename it and re-run .\bin\install.ps1"
 }
 
 if (-not (Test-Path '.env')) {
