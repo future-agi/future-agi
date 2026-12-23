@@ -99,6 +99,8 @@ down. **What to do:** nothing.
   is kept in memory, as before.
 - With Redis the folder is not used. A move to Redis does not take its files
   and responses along.
+- Erasing an organization in the app does not remove its files and responses
+  from the folder. The gateway's README, State without Redis, says how to.
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but

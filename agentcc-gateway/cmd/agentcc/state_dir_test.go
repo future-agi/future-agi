@@ -14,8 +14,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
@@ -33,12 +35,12 @@ func startStateDirGateway(t *testing.T, folder string) *stateDirGateway {
 	port := freePort(t)
 	dir := t.TempDir()
 	g := &stateDirGateway{t: t, url: fmt.Sprintf("http://127.0.0.1:%d", port), log: filepath.Join(dir, "log"), exited: make(chan error, 1)}
-	config := filepath.Join(dir, "gateway.yaml")
+	file := filepath.Join(dir, "gateway.yaml")
 	// The control plane is away, and the copies of the request logs are on.
 	text := fmt.Sprintf("server:\n  host: 127.0.0.1\n  port: %d\nstate_dir:\n  path: %q\n"+
 		"control_plane:\n  url: http://127.0.0.1:1\nadmin:\n  token: %s\nlogging:\n  request_logging:\n    enabled: true\n",
 		port, folder, testAdminToken)
-	if err := os.WriteFile(config, []byte(withTestConnectorCatalog(text)), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(withTestConnectorCatalog(text)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := os.Create(g.log)
@@ -46,7 +48,7 @@ func startStateDirGateway(t *testing.T, folder string) *stateDirGateway {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	g.cmd = exec.Command(os.Args[0], "-config", config)
+	g.cmd = exec.Command(os.Args[0], "-config", file)
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "AGENTCC_") { // they would override the config
 			g.cmd.Env = append(g.cmd.Env, kv)
@@ -165,4 +167,26 @@ func TestAStoppingGatewayKeepsItsStateFolderUntilItsLastLogs(t *testing.T) {
 	if st, err := spool.Stats(context.Background()); err != nil || st.Pending != 1 {
 		t.Fatalf("the next gateway finds %+v, %v; want the log of the call", st, err)
 	}
+}
+
+func TestAGatewayWaitsAMinuteForItsStateFolderAndNoLonger(t *testing.T) {
+	folder := t.TempDir()
+	root, err := statedir.Open(folder, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{StateDir: config.StateDirConfig{Path: folder, MaxMB: 1}}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if got := openStateDir(t.Context(), cfg, nil); got != nil || time.Since(start) != time.Minute {
+			t.Fatalf("a folder that stays in use: %v after %v, want none after a minute", got, time.Since(start))
+		}
+		time.AfterFunc(45*time.Second, func() { root.Close() })
+		start = time.Now()
+		got := openStateDir(t.Context(), cfg, nil)
+		if got == nil || time.Since(start) < 45*time.Second {
+			t.Fatalf("a folder that is free after 45 seconds: %v after %v", got, time.Since(start))
+		}
+		got.Close()
+	})
 }

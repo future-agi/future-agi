@@ -377,9 +377,10 @@ state_dir:
 - The copy of a log holds the client's address, the user id, the key's name, the metadata of the call, the model, tokens and cost, and the text of errors and of guardrail results, which can quote the request. It holds no request or answer body and no headers.
 - A log that the control plane refuses on its own (400 or 413) is not sent again. The gateway logs one error and keeps it in `logs-refused`, up to a hundredth of `max_mb`. Nothing reads that folder: delete it when you have looked at it.
 - `logs.key` in the folder is the key that the waiting logs are sealed with, unless `AGENTCC_LOGSPOOL_KEY` is set. Without it the gateway drops the logs that wait.
-- One gateway uses a folder. A second one that names it waits up to 10 seconds for the first to stop, and then runs without it. Several replicas need Redis.
+- One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
 - With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
-- To remove one organization's files and responses, run this in the folder with the organization's id, then restart the gateway:
+- Files and responses belong to the organization: every key of it can list, read and delete them, whatever its workspace.
+- The app's `hard_erase_organization` command does not reach this folder. To remove one organization's files and responses, run this in the folder (Standalone: `/data/gateway`) with the organization's id, delete the two `unreadable` folders, then restart the gateway:
 
   ```bash
   for f in files/*.rec responses/*.rec; do

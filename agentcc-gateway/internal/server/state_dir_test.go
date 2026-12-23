@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,9 +122,15 @@ func TestStateDirFileDetailsAreAnsweredWithoutTheDisk(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(path, "files")); err != nil {
 		t.Fatal(err)
 	}
-	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+id, replicaOwnerToken, nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "batch.jsonl") {
-		t.Errorf("details: %d %s", w.Code, w.Body)
+	var calls sync.WaitGroup
+	for range 20 {
+		calls.Go(func() {
+			if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+id, replicaOwnerToken, nil, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "batch.jsonl") {
+				t.Errorf("details: %d %s", w.Code, w.Body)
+			}
+		})
 	}
+	calls.Wait()
 }
 
 // discardedAnswer takes an answer without keeping it.
@@ -141,26 +148,32 @@ func (a *discardedAnswer) Write(b []byte) (int, error) {
 }
 
 func TestStateDirDownloadIsNotReadIntoMemory(t *testing.T) {
-	const size = 32 << 20
+	const size, atOnce = 32 << 20, 20
 	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", t.TempDir(), 8*size)
 	id := uploadedID(t, uploadFile(t, srv, replicaOwnerToken, make([]byte, size)))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/files/"+id+"/content", nil)
-	req.RemoteAddr = "198.51.100.10:42000"
-	req.Header.Set("Authorization", "Bearer "+replicaOwnerToken)
-	answer := &discardedAnswer{header: http.Header{}}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	srv.httpServer.Handler.ServeHTTP(answer, req)
+	var downloads sync.WaitGroup
+	for range atOnce {
+		downloads.Go(func() {
+			req := httptest.NewRequest(http.MethodGet, "/v1/files/"+id+"/content", nil)
+			req.RemoteAddr = "198.51.100.10:42000"
+			req.Header.Set("Authorization", "Bearer "+replicaOwnerToken)
+			answer := &discardedAnswer{header: http.Header{}}
+			srv.httpServer.Handler.ServeHTTP(answer, req)
+			if answer.code != http.StatusOK || answer.bytes != size {
+				t.Errorf("download: %d, %d bytes", answer.code, answer.bytes)
+			}
+			if length := answer.header.Get("Content-Length"); length != strconv.Itoa(size) {
+				t.Errorf("Content-Length %q, want %d", length, size)
+			}
+		})
+	}
+	downloads.Wait()
 	runtime.ReadMemStats(&after)
-	if answer.code != http.StatusOK || answer.bytes != size {
-		t.Fatalf("download: %d, %d bytes", answer.code, answer.bytes)
-	}
-	if length := answer.header.Get("Content-Length"); length != strconv.Itoa(size) {
-		t.Errorf("Content-Length %q, want %d", length, size)
-	}
 	if used := after.TotalAlloc - before.TotalAlloc; used > size/4 {
-		t.Errorf("a download of %d bytes took %d bytes of memory", size, used)
+		t.Errorf("%d downloads of %d bytes at once took %d bytes of memory", atOnce, size, used)
 	}
 }
 
