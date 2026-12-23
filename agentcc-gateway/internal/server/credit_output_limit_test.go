@@ -14,6 +14,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -467,4 +468,36 @@ func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
 			wantLimits(t, g.managed, tc.sent)
 		})
 	}
+}
+
+// newCappedLimitGateway is newLimitGateway with the plugin that enforces run
+// budgets and x-agentcc-max-cost-usd.
+func newCappedLimitGateway(t *testing.T, cfg *tenant.OrgConfig) *managedTestGateway {
+	t.Helper()
+	var g *managedTestGateway
+	caps := agentbudget.New(agentbudget.Deps{
+		Settings: agentbudget.Settings{HoldTTL: time.Minute, ReserveDefaultOutputTokens: 4096, MarkupPercent: 5},
+		Prices: func(providerID, model, endpointID string) (models.PriceCard, bool) {
+			return g.srv.handlers.Deps().Prices(providerID, model, endpointID)
+		},
+	})
+	g = newLimitGateway(t, cfg, caps)
+	g.srv.handlers.SetRunBudget(caps)
+	return g
+}
+
+// A cost cap or a run budget sets 4,096 on a call without a limit before the
+// credit hold is taken. The larger default does not replace it, on the first
+// call or on a fallback.
+func TestCostCapKeepsItsOwnLimitOnACreditCall(t *testing.T) {
+	bothShapes(t, func(t *testing.T, stream bool) {
+		g := newCappedLimitGateway(t, ownKeyConfig(map[string][]string{limitModel: {"openai/gpt-6-sol"}}))
+		g.grant(t, "org-m", plentyMicros)
+		g.managed.failFor.Store(limitModel, http.StatusServiceUnavailable)
+		w := g.chat(t, limitBody(limitModel, "", stream), map[string]string{"x-agentcc-max-cost-usd": "1"})
+		if w.Code != http.StatusOK {
+			t.Fatalf("HTTP %d: %s", w.Code, w.Body)
+		}
+		wantLimits(t, g.managed, 4_096, 4_096)
+	})
 }
