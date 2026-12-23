@@ -17,7 +17,7 @@ import RlLogsTab from "./runView/RlLogsTab";
 import RlAttemptDrawer from "./RlAttemptDrawer";
 import { RlTabError } from "./runView/RlTabStates";
 import { RL_RUN_VIEW_COPY, runTitle } from "./rl.constants";
-import useLiveRunRefresh from "./useLiveRunRefresh";
+import useOpenRunRefresh from "./useOpenRunRefresh";
 
 const COPY = RL_RUN_VIEW_COPY;
 
@@ -28,7 +28,7 @@ const COPY = RL_RUN_VIEW_COPY;
 */
 export default function RlRunView({ env, runId, onBack }) {
   const run = useTrainingRun(env.id, runId);
-  useLiveRunRefresh(env.id, runId, run.data);
+  useOpenRunRefresh(env.id, runId, run.data);
   const [tab, setTab] = useState("scenarios");
   // The Attempts tab's result filter.
   const [result, setResult] = useState("all");
