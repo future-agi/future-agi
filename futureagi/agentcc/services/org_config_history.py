@@ -6,6 +6,7 @@ the history reads the last one of each version from there.
 """
 
 from collections.abc import Sequence
+from typing import Any
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization import Organization
@@ -64,6 +65,8 @@ def with_history(versions: Sequence[AgentccOrgConfig]) -> Sequence[AgentccOrgCon
         for entry in entries
     }
     for version in versions:
-        version.created_by_name = _person(version.created_by)
-        version.last_activation = last.get(version.id)
+        # Any: the two are fields of the serializer, not of the model.
+        row: Any = version
+        row.created_by_name = _person(version.created_by)
+        row.last_activation = last.get(version.id)
     return versions
