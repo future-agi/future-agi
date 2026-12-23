@@ -620,6 +620,19 @@ describe("live topic page header", () => {
     );
   });
 
+  it("explains the change against the days the page compares with", () => {
+    const compare = {
+      mode: "prev7",
+      label: "Previous 7 days",
+      start: "2026-12-04T00:00:00Z",
+      end: "2026-12-11T00:00:00Z",
+    };
+    const data = detail({ topic: { why: null } });
+    h.detail.mockReturnValue({ data: { ...data, compare } });
+    mount();
+    expect(h.why).toHaveBeenCalledWith(expect.objectContaining({ compare }));
+  });
+
   // Without explanations the header keeps the design's Explain → Reports.
   it("explains the topic in Reports from the header while explanations are off", async () => {
     h.whyOn = false;

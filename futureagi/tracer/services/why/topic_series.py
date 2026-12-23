@@ -409,6 +409,36 @@ def build(project, metric, start, end, bucket):
     return {"points": points, "unit": unit_of(metric)}
 
 
+def level(project, metric, start, end) -> dict:
+    """``{start, end, value, n}``: the measure over every session of a live
+    topic in the window at once, as the topic's page reads it, and how many it
+    counts. A None value for a window with none."""
+    row = _facts(project, metric, start, end).aggregate(
+        rows=Count("pk"), **_aggregates(metric)
+    )
+    count = int(row.get("m_n", row["rows"]) or 0)
+    value = _reading(metric, _value(metric["id"], row)) if count else None
+    return {"start": start, "end": end, "value": value, "n": count}
+
+
+def moved(metric, before: dict, after: dict) -> tuple[bool, float | None]:
+    """Whether the topic's page calls the gap between two ``level``s a change
+    (``topic_detail.significant``), and a rate's chance of it by the same
+    test, Fisher's. Any other measure has none."""
+    from tracer.services.topics import stats, topic_detail
+
+    if before["value"] is None or after["value"] is None:
+        return False, None
+    unit = measures.unit_of(metric["id"])
+    scale = 100 if unit_of(metric) == "%" else 1
+    now, was = after["value"] / scale, before["value"] / scale
+    found = topic_detail.significant(unit, now, was, after["n"], before["n"])
+    if scale == 1:
+        return found, None
+    hits = [round(rate * side["n"]) for rate, side in ((now, after), (was, before))]
+    return found, stats.fisher_p(hits[0], after["n"], hits[1], before["n"])
+
+
 def _groups(project, metric, start, end, key):
     code = metric["id"]
     if metric.get("run_id"):

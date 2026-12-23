@@ -821,6 +821,35 @@ describe("Custom", () => {
     });
     expect(compareValue(custom)).toBe("Custom: Nov 22");
   });
+
+  it("names the days a topic's range was set against", () => {
+    const base = explanation();
+    const across = (start, split_at, end) =>
+      compareValue(
+        explanation({
+          request: {
+            ...base.request,
+            metric: { type: "topic_measure", id: "resolution_rate" },
+            window: { ...base.request.window, start, end },
+            split_at,
+          },
+        }),
+      );
+    expect(
+      across(
+        "2026-10-03T10:00:00Z",
+        "2026-11-02T10:00:00Z",
+        "2026-12-02T10:00:00Z",
+      ),
+    ).toBe("Previous 30 days");
+    expect(
+      across(
+        "2026-11-24T10:00:00Z",
+        "2026-12-01T10:00:00Z",
+        "2026-12-02T10:00:00Z",
+      ),
+    ).toBe("The 7 days before");
+  });
 });
 
 describe("Two groups", () => {

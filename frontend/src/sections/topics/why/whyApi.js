@@ -4725,6 +4725,29 @@ function wholeBucketEnd(t, bucket) {
 }
 
 /**
+ * What a topic's days were set against, as its page names it: "Previous 30
+ * days" for as many days before them, "The 7 days before" for a shorter
+ * range. "" for any other explanation: only a topic's page asks across the
+ * time its range begins.
+ */
+export function comparedDaysLabel(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type !== "topic_measure") {
+    return "";
+  }
+  const start = timeOf(request.window?.start);
+  const split = timeOf(request.split_at);
+  const end = timeOf(request.window?.end);
+  if (start === null || split === null || end === null) return "";
+  const days = Math.round((split - start) / DAY_SPAN_MS);
+  if (days < 1) return "";
+  const noun = days === 1 ? "day" : "days";
+  return end - split === split - start
+    ? `Previous ${days} ${noun}`
+    : `The ${days} ${noun} before`;
+}
+
+/**
  * Whether the explanation compares the last PREVIOUS_DAYS days with the
  * days before them, as "Previous 7 days" asks: a number other than an Ask
  * answer read across a time that many days before the window's end.

@@ -142,6 +142,9 @@ EARLIEST_START = datetime(2000, 1, 1, tzinfo=UTC)
 LATEST_END_AHEAD = timedelta(days=1)
 # Two weeks after a change plus the four weeks its normal band reads.
 MAX_SERIES_WINDOW = timedelta(days=42)
+# A topic's last 30 days against the 30 before them, as its page compares
+# them: its sessions are counted in PostgreSQL, a day at a time.
+MAX_STRETCHES_WINDOW = timedelta(days=60)
 MAX_COMPARE_WINDOW = timedelta(days=31)
 MAX_POINTS = 2000
 MAX_VALUE = 1e12
@@ -1648,7 +1651,11 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"split": "Only used to compare two groups."}
             )
-        return _check_window(data, MAX_SERIES_WINDOW)
+        topic = data["metric"]["type"] == topic_series.TYPE
+        stretches = topic and "split_at" in data
+        return _check_window(
+            data, MAX_STRETCHES_WINDOW if stretches else MAX_SERIES_WINDOW
+        )
 
 
 def _check_groups(data, filters) -> None:

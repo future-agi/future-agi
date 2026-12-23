@@ -13,8 +13,9 @@ import pytest
 from django.utils import timezone
 
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.topics import Topic
+from tracer.models.topics import Topic, TopicAssignment, TopicSessionFact
 from tracer.models.why import RELEASE, WhyExplanation
+from tracer.services.why import events, explanations, lanes
 from tracer.tests._topics import live, topic
 from tracer.tests.test_why_markers import (
     VIEWER,
@@ -226,6 +227,179 @@ def test_filters_from_refuses_filters_that_no_longer_validate(
     response = _start(auth_client, body)
     assert response.status_code == 400, response.content
     assert _count(observe_project) == 1
+
+
+# ─── The change a topic's page shows ─────────────────────────────────────────
+def _asked_across(client, project, subject, *, days, now):
+    """Asks what set the last ``days`` apart from as many days before them, as
+    the topic page's Explain this change does; returns the saved run."""
+    start = now - timedelta(days=2 * days)
+    body = {
+        **_request(project, subject.pk),
+        "start": start.isoformat(),
+        "end": now.isoformat(),
+        "split_at": (now - timedelta(days=days)).isoformat(),
+    }
+    return _row(_start(client, body))
+
+
+def _explained(row, monkeypatch, found=()):
+    """Runs the stages over ``row`` with ``found`` as the changes read."""
+    seen = []
+
+    def collect(project, since, until, *args, **kwargs):
+        seen.append((since, until))
+        return {
+            "events": [dict(event) for event in found],
+            "sources": lanes.source_states({"model": "from span attribute model"}),
+        }
+
+    monkeypatch.setattr(events, "collect", collect)
+    for stage in (
+        explanations.read_series,
+        explanations.collect_events,
+        explanations.compare_candidates,
+        explanations.split_change,
+        explanations.decide,
+    ):
+        stage(str(row.pk))
+    row.refresh_from_db()
+    return row.result, seen
+
+
+def _seeded(project, subject, now, sides, model=None):
+    """``sides``: ``(days ago, sessions, resolved)`` each."""
+    for ago, sessions, resolved in sides:
+        for i in range(sessions):
+            at = now - timedelta(days=ago) + timedelta(minutes=i)
+            attrs = {"model": model(at)} if model else {}
+            unit = str(uuid4())
+            fact = TopicSessionFact.no_workspace_objects.create(
+                project=project,
+                unit_id=unit,
+                started_at=at,
+                outcome="resolved" if i < resolved else "unresolved",
+                attrs=attrs,
+            )
+            TopicAssignment.no_workspace_objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=unit,
+                started_at=at,
+                topic=subject,
+            )
+
+
+def _on_the_page(project, subject, now, days):
+    """The topic page's own reading of the same days."""
+    from tracer.services.topics import topic_detail
+
+    found = topic_detail.detail(
+        project,
+        subject,
+        window=(now - timedelta(days=days), now),
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+    )
+    return next(
+        m for m in found["metrics"] if m["id"] in ("measure", "resolution_rate")
+    )
+
+
+def test_the_change_explained_is_the_one_the_page_shows(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """This week against the one before: the levels are the page's own, over
+    every session of each week, so a day of two sessions weighs two sessions;
+    and a model that came in anywhere in the two weeks is what is named."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    switched = now - timedelta(days=9)
+    model = lambda at: "new" if at >= switched else "old"  # noqa: E731
+    sides = [(13, 2, 2), (12, 60, 18), (8, 40, 14), (5, 60, 40), (1, 3, 0)]
+    _seeded(observe_project, subject, now, sides, model)
+    arrival = lanes.event(
+        "model",
+        "new",
+        switched,
+        "new",
+        "from span attribute model",
+        "new",
+        ramp=[{"t": switched, "share": 1.0}],
+    )
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, seen = _explained(row, monkeypatch, [arrival])
+
+    before, after = result["change"]["segments"]
+    assert (before["n"], after["n"]) == (102, 63)
+    assert before["mean"] == pytest.approx(100 * 34 / 102)
+    assert after["mean"] == pytest.approx(100 * 40 / 63)
+    shown = _on_the_page(observe_project, subject, now, 7)
+    assert shown["value"] == pytest.approx(after["mean"] / 100, abs=1e-4)
+    assert shown["previous"] == pytest.approx(before["mean"] / 100, abs=1e-4)
+    assert shown["significant"] is True
+    onset = result["change"]["onset"]
+    assert onset["t"] == row.request["split_at"]
+    assert onset["delta"] == pytest.approx(after["mean"] - before["mean"])
+    # Both weeks are read for changes, and one days before the split fits.
+    assert seen[0] == (now - timedelta(days=14), now)
+    assert arrival["id"] in result["comparisons"]
+    assert "just before" not in result["verdict"]["sentence"]
+    assert "new" in result["verdict"]["sentence"]
+
+
+def test_too_few_sessions_say_so_with_both_levels(
+    auth_client, observe_project, subject, monkeypatch
+):
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    _seeded(observe_project, subject, now, [(10, 60, 21), (3, 27, 16)])
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch)
+
+    assert result["verdict"]["headline"] == "Too few to tell"
+    assert result["verdict"]["sentence"] == (
+        "The Refund status resolution rate went from 35% (60 sessions) to 59% "
+        "(27 sessions). With fewer than 30 sessions on a side, a gap like this "
+        "can be chance."
+    )
+    assert result["family"] is None and result["odds"] is None
+    assert _on_the_page(observe_project, subject, now, 7)["significant"] is False
+
+
+def test_a_gap_that_can_be_chance_is_no_change(
+    auth_client, observe_project, subject, monkeypatch
+):
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    _seeded(observe_project, subject, now, [(10, 60, 30), (3, 60, 33)])
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch)
+
+    assert result["change"]["is_noise"] is True
+    assert result["verdict"]["headline"] == "Not a real change"
+    sentence = result["verdict"]["sentence"]
+    assert "went from 50% (60 sessions) to 55% (60 sessions)." in sentence
+    assert "comes up by chance about 1 in 2 times." in sentence
+    assert result["family"] == "noise"
+
+
+def test_a_topics_month_is_set_against_the_month_before(
+    auth_client, observe_project, subject
+):
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    row = _asked_across(auth_client, observe_project, subject, days=30, now=now)
+    assert row.request["split_at"]
+    # Only two stretches of a topic reach that far.
+    body = _request(observe_project, subject.pk)
+    longer = {
+        **body,
+        "start": (now - timedelta(days=60)).isoformat(),
+        "end": now.isoformat(),
+    }
+    assert _start(auth_client, longer).status_code == 400
 
 
 def test_a_viewer_cannot_ask_a_topic_again(

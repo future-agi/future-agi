@@ -460,6 +460,46 @@ def split_at(points, at, min_effect=0.0, same_weekday=True) -> dict:
     }
 
 
+def level_split(
+    points, before: dict, after: dict, *, moved: bool, p=None, same_weekday=True
+) -> dict:
+    """``split_at``'s result for two stretches whose levels were read over all
+    their rows, ``{start, end, value, n}`` each: the numbers a page compares,
+    not the mean of its days, in which a day of two rows weighs as much as one
+    of two hundred. ``moved`` says whether the caller's own rule calls the gap
+    a change, so the two never disagree; ``p`` is that rule's, when it has
+    one. Each segment carries its rows (``n``). The normal band reads the
+    points before the second stretch."""
+    segments = [
+        {
+            "start": side["start"],
+            "end": side["end"] - timedelta(seconds=1),
+            "mean": float(side["value"]),
+            "ci_lo": float(side["value"]),
+            "ci_hi": float(side["value"]),
+            "n": int(side["n"]),
+        }
+        for side in (before, after)
+        if side["value"] is not None
+    ]
+    onset = None
+    if moved and len(segments) == 2:
+        delta = segments[1]["mean"] - segments[0]["mean"]
+        onset = {
+            "t": after["start"],
+            "direction": "up" if delta > 0 else "down",
+            "delta": delta,
+            "p": p,
+        }
+    return {
+        "onset": onset,
+        "segments": segments,
+        "normal_band": _band(points, after["start"], same_weekday),
+        "is_noise": onset is None,
+        "p": p,
+    }
+
+
 # A step in an answer's share, by the rule the Ask page offers "Why?" on: the
 # two sides' shares at least SHARE_MIN_GAP percentage points and SHARE_MIN_SE
 # pooled standard errors apart, with SHARE_MIN_SIDE answered rows a side.

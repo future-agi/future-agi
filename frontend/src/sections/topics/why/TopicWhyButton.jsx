@@ -15,11 +15,35 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { paths } from "src/routes/paths";
 import { describeFilter } from "src/sections/projects/Insights/insightsScope";
+import { releaseCompareRequest } from "./whyEntry";
 import { startExplanation, useWhyInTopics, whyListKeys } from "./whyList";
 
 const DAY = 86400000;
 const LIMIT = 42 * DAY;
+// Two stretches of a topic's days set against each other may reach further,
+// as the server takes them: 30 days and the 30 before them.
+const STRETCHES_LIMIT = 60 * DAY;
 
+// Where the days before the range start, when the page compares the range with
+// them (`compare`, as the topic read names it: {mode, start, end}); null with
+// no compare, or one that does not come before the range.
+function daysBefore(compare, lower) {
+  if (!compare || compare.mode === "none") return null;
+  const from = Date.parse(compare.start);
+  const to = Date.parse(compare.end);
+  return Number.isFinite(from) && Number.isFinite(to) && from < lower
+    ? from
+    : null;
+}
+
+/**
+ * The question a topic's page asks about its measure: what set the range
+ * apart from the days it is compared with (`compare`), read across the time
+ * they meet (`split_at`), so the change explained is the one the page shows;
+ * a release it is compared with is asked about as the release. With no
+ * compare, or one too long ago to read with the range, what moved the number
+ * most inside the range. Null for a range that can't be read.
+ */
 export function topicWhyBody({
   projectId,
   topicId,
@@ -29,6 +53,7 @@ export function topicWhyBody({
   filters,
   start,
   end,
+  compare = null,
 }) {
   const lower = Date.parse(start);
   const upper = Date.parse(end);
@@ -39,6 +64,21 @@ export function topicWhyBody({
     upper - lower > LIMIT
   )
     return null;
+  // The server takes no filters around a release.
+  const release = compare?.mode === "release" && compare.marker?.id;
+  if (release && !runId && !filters?.length)
+    return releaseCompareRequest({
+      projectId,
+      topicId,
+      lens,
+      measure,
+      markerId: compare.marker.id,
+      start,
+      end,
+    });
+  const before = runId || release ? null : daysBefore(compare, lower);
+  const from =
+    before !== null && upper - before <= STRETCHES_LIMIT ? before : lower;
   return {
     project_id: projectId,
     ...(!runId && filters?.length ? { topic_filters: filters } : {}),
@@ -49,10 +89,23 @@ export function topicWhyBody({
       lens,
       ...(runId ? { run_id: runId } : {}),
     },
-    start: new Date(lower).toISOString(),
+    start: new Date(from).toISOString(),
     end: new Date(upper).toISOString(),
-    bucket: upper - lower < 3 * DAY ? "hour" : "day",
+    ...(from < lower ? { split_at: new Date(lower).toISOString() } : {}),
+    bucket: upper - from < 3 * DAY ? "hour" : "day",
   };
+}
+
+const day = (time) => new Date(time).toISOString().slice(0, 10);
+const daysOf = (from, to) => `${day(from)} – ${day(Date.parse(to) - 1)}`;
+
+// The days a question reads, as the dialog says them: "2026-12-16 –
+// 2026-12-22 UTC, against 2026-12-09 – 2026-12-15".
+function askedDays(body, compare) {
+  if (body.compare === "before_marker")
+    return `${daysOf(body.start, body.end)} UTC, against the days before ${compare?.marker?.name || "the release"}`;
+  if (!body.split_at) return `${daysOf(body.start, body.end)} UTC`;
+  return `${daysOf(body.split_at, body.end)} UTC, against ${daysOf(body.start, body.split_at)}`;
 }
 
 // A direct link opens a confirmation. Starting work is always a user action.
@@ -82,6 +135,7 @@ export default function TopicWhyButton(props) {
     filters: props.filters,
     start,
     end,
+    compare: props.compare,
   });
   if (
     !on ||
@@ -168,9 +222,7 @@ export default function TopicWhyButton(props) {
                 : ""}
             </Typography>
             <Typography variant="s1" color="text.secondary">
-              {body.start.slice(0, 10)} –{" "}
-              {new Date(Date.parse(body.end) - 1).toISOString().slice(0, 10)}{" "}
-              UTC
+              {askedDays(body, props.compare)}
             </Typography>
             <Typography variant="s1">
               Save a change analysis for this topic. Version comparisons show
@@ -206,4 +258,11 @@ TopicWhyButton.propTypes = {
   runId: PropTypes.string,
   filters: PropTypes.array,
   cohort: PropTypes.string,
+  // What the page compares the range with, as the topic read names it.
+  compare: PropTypes.shape({
+    mode: PropTypes.string,
+    start: PropTypes.string,
+    end: PropTypes.string,
+    marker: PropTypes.object,
+  }),
 };

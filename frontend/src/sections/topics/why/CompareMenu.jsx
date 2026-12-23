@@ -34,6 +34,7 @@ import {
   canCompareGroups,
   changeDayWindows,
   compareGroups,
+  comparedDaysLabel,
   comparedMarkerId,
   comparesPreviousDays,
   customDayRange,
@@ -150,6 +151,8 @@ export function compareValue(explanation, view = null) {
   if (comparesPreviousDays(explanation)) return PREVIOUS_LABEL;
   const custom = customSplitDay(explanation);
   if (custom) return `${CUSTOM_LABEL}: ${custom}`;
+  const days = comparedDaysLabel(explanation);
+  if (days) return days;
   const windows = changeDayWindows(explanation);
   if (windows) return `${WHEN_IT_STARTED}: ${startedDay(explanation, windows)}`;
   if (readNormalRange(explanation)) return NORMAL_RANGE;

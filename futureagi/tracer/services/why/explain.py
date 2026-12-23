@@ -852,14 +852,26 @@ def _sources(names: list[str]) -> str:
     return f"{len(names)} source{'s' if len(names) > 1 else ''}"
 
 
-def _quiet(at, delta, later, unread, missing, partly=()) -> str:
+# Where a change landed when the question compares two stretches of days: any
+# change in them can set the two apart, so none is "just before" a move.
+IN_STRETCH = "within the days compared"
+
+
+def _landed_by(events: list[dict], at, words: str, stretch) -> str:
+    """Where the events landed: just before ``words`` ("error rate started to
+    rise"), or in the stretch of days a question compares."""
+    return IN_STRETCH if stretch else f"{_before(events, at)} {words}"
+
+
+def _quiet(at, delta, later, unread, missing, partly=(), stretch=None) -> str:
     """The sentence when no change fits by timing. It says nothing changed
     only when every lane was read whole and nothing landed after the onset;
     otherwise it names the changes after (the first and how many more) and
     counts the lanes that could not be read, or only in part (``partly``), or
     are not connected."""
     if not (later or unread or missing or partly):
-        return f"Nothing we track changed around {_day(at)}."
+        where = IN_STRETCH if stretch else f"around {_day(at)}"
+        return f"Nothing we track changed {where}."
     seen = "we could see" if unread or missing or partly else "we track"
     move = "drop" if delta < 0 else "rise"
     found: list[str] = []
@@ -875,10 +887,46 @@ def _quiet(at, delta, later, unread, missing, partly=()) -> str:
     if missing:
         verb = "is" if len(missing) == 1 else "are"
         found.append(f"{_sources(missing)} {verb} not connected")
-    return (
-        f"No change {seen} landed in the {FIT_BEFORE.days} days before the "
-        f"{move}, but {_join(found)}."
-    )
+    where = f"in the {FIT_BEFORE.days} days before the {move}"
+    if stretch:
+        where = IN_STRETCH
+    return f"No change {seen} landed {where}, but {_join(found)}."
+
+
+# The sessions a side of two compared stretches needs before a gap between
+# them is read as a change, and the least a rate has to move to be one: the
+# topic page's own floor (``topic_detail.MIN_N``, ``RATE_POINTS``).
+STRETCH_MIN = 30
+STRETCH_POINTS = 3
+TOO_FEW_TO_TELL = "Too few to tell"
+
+
+def _stretch_noise(metric, segments, unit, p, units) -> tuple[str, str]:
+    """The headline and sentence of two compared stretches whose gap is no
+    change: both levels with their sessions, and why it is not called one."""
+    name = f"{metric[:1].upper()}{metric[1:]}"
+    if len(segments) < 2:
+        return TOO_FEW_TO_TELL, (
+            f"{name} has no {units} on one side of the days compared, so there "
+            "is nothing to set it against."
+        )
+    before, after = segments[:2]
+    shown = [
+        f"{_in_unit(side['mean'], unit)} ({_count(side['n'])} {units})"
+        for side in (before, after)
+    ]
+    sentence = f"{name} went from {shown[0]} to {shown[1]}."
+    if min(before["n"], after["n"]) < STRETCH_MIN:
+        return TOO_FEW_TO_TELL, (
+            f"{sentence} With fewer than {STRETCH_MIN} {units} on a side, a gap "
+            "like this can be chance."
+        )
+    small = abs(after["mean"] - before["mean"]) < STRETCH_POINTS
+    if p is None or (unit == "%" and small):
+        why = "That is too small a move to call a change."
+    else:
+        why = f"A gap this size comes up by chance about {odds(p)} times."
+    return "Not a real change", f"{sentence} {why}"
 
 
 def _inside_range(metric, at, band, unit, method, bucket) -> str:
@@ -913,6 +961,7 @@ def _verdict(
     unit="",
     band_method="",
     bucket="hour",
+    stretch=None,
 ) -> dict:
     """A headline of at most ten words with the numbers, and one sentence.
     Changes that landed together are named run by run. ``idle`` holds the
@@ -921,6 +970,7 @@ def _verdict(
     range the run read name the day and the range (``band_method`` says how
     it was read, ``unit`` writes its limits)."""
     move = "drop" if delta < 0 else "rise"
+    started = f"{metric} started to {move}"
     # A cause verdict counts only the cause; a partial one every part.
     counted = leads[:1] if kind == CAUSE else leads
     explained = sum(parts.get(event["id"], 0.0) for event in counted)
@@ -944,11 +994,11 @@ def _verdict(
         # never sits next to "almost all".
         whole = shown_part == shown_change
         share = "all of" if whole else _share_word(explained / delta)
+        where = _landed_by(leads[:1], at, started, stretch)
         sentence = (
             f"{name} caused {share} the {move}: it "
-            f"landed {_when(landed)}, {_before(leads[:1], at)} {metric} started "
-            f"to {move}, and sessions that had it differ from sessions on the "
-            "same days that did not."
+            f"landed {_when(landed)}, {where}, and sessions that had it differ "
+            "from sessions on the same days that did not."
         )
     elif kind == PARTIAL:
         headline = _named(leads, points)
@@ -976,10 +1026,10 @@ def _verdict(
     elif kind == EVAL_CHANGED:
         name, landed = str(leads[0]["label"]), lanes.utc(leads[0]["at"])
         headline = f"Eval changed: {_clip(name, HEADLINE_WORDS - 2)}"
+        where = _landed_by(leads[:1], at, started, stretch)
         sentence = (
-            f"{name} landed {_when(landed)}, {_before(leads[:1], at)} {metric} "
-            f"started to {move}, so the {move} may come from the new scoring, "
-            "not the agent."
+            f"{name} landed {_when(landed)}, {where}, so the {move} may come "
+            "from the new scoring, not the agent."
         )
     else:
         headline = "Not sure yet"
@@ -988,17 +1038,18 @@ def _verdict(
         if open_leads:
             it = "them" if len(_names(open_leads)) > 1 else "it"
             sentence = (
-                f"{_labels(open_leads)} landed {_before(open_leads, at)} "
-                f"{metric} started to {move}; we have no clear same-days "
-                f"comparison for {it} yet."
+                f"{_labels(open_leads)} landed "
+                f"{_landed_by(open_leads, at, started, stretch)}; we have no "
+                f"clear same-days comparison for {it} yet."
             )
         elif fits:
             # A change that holds none of the metric may still show a gap.
             it = "them" if len(_names(fits)) > 1 else "it"
             shown = "explain" if idle else "show"
+            where = _landed_by(fits, at, "it moved", stretch)
             sentence = (
-                f"{_labels(fits)} landed {_before(fits, at)} it moved, but on the "
-                f"same days sessions that had {it} do not {shown} the {move}."
+                f"{_labels(fits)} landed {where}, but on the same days sessions "
+                f"that had {it} do not {shown} the {move}."
             )
     return {"kind": kind, "headline": headline, "sentence": sentence}
 
@@ -1045,7 +1096,7 @@ def _waterfall(change, kind, delta, leads, parts, rows) -> list[dict]:
 
 
 def _checks(
-    kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit=""
+    kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit="", stretch=None
 ) -> list[dict]:
     """Timing, the same-days comparison, and replay (not built yet). ``band``
     is the last point against the normal band, when there is a band; ``idle``
@@ -1068,10 +1119,12 @@ def _checks(
         )
     if fits:
         named = (leads + [event for event in fits if event not in leads])[:3]
-        text = f"{_labels(named)} landed {_before(named, at)} it moved on {_when(at)}."
+        where = _landed_by(named, at, f"it moved on {_when(at)}", stretch)
+        text = f"{_labels(named)} landed {where}."
         timing = ("Timing fits", PASS, text)
     else:
-        text = f"No change landed in the {FIT_BEFORE.days} days before {_when(at)}."
+        where = f"in the {FIT_BEFORE.days} days before {_when(at)}"
+        text = f"No change landed {IN_STRETCH if stretch else where}."
         timing = ("Timing fits", FAIL, text)
     ruled = [event for event in fits if roles[event["id"]] == NOT_IT]
     unsettled = [event for event in fits if roles[event["id"]] == NOT_TESTED]
@@ -1135,9 +1188,17 @@ def explain(
     compared: bool = True,
     unit: str = "",
     mix: dict | None = None,
+    stretch: tuple[datetime, datetime] | None = None,
+    units: str = "sessions",
 ) -> dict:
     """``{family, verdict, cause_event_id, confidence, confidence_capped_by,
     odds, replay_confirmed, checks, sources, waterfall}`` for one change.
+
+    ``stretch`` is the window of a question that compares two stretches of
+    days (this week with the one before) rather than a break in a line: any
+    change inside it can set the two apart, so each fits by timing and none
+    comes "after". With no change between them, the answer gives both levels
+    with their ``units`` and why the gap is not called one.
 
     ``mix`` is the change of a number over every topic split by kind of
     request (``topic_mix``'s ``mix``). When a new kind of request that fits
@@ -1207,7 +1268,7 @@ def explain(
     later: list[dict] = []
     users: dict | None = None
     if at is not None:
-        early, late = at - FIT_BEFORE, bucket_end(at, bucket)
+        early, late = stretch or (at - FIT_BEFORE, bucket_end(at, bucket))
         fits = [e for e in events if early <= shipped_at(e) < late]
         if noise:
             # Nothing moved: a compared change is not it, the rest fit only
@@ -1220,7 +1281,8 @@ def explain(
                 loose = NOT_GROUPED_KINDS | {EVAL}
             # Changes landed together are what moved the number only when
             # they reached the break: in the onset's bucket or the one before.
-            near = bucket_end(at, bucket) - 2 * STEP[bucket]
+            # Two stretches of days have no break to reach.
+            near = None if stretch else bucket_end(at, bucket) - 2 * STEP[bucket]
             kind, cause, roles, parts = _decide(
                 fits, comparisons, delta, loose, compared, near
             )
@@ -1306,7 +1368,7 @@ def explain(
     partly = [lane for lane in lanes.LANES if by_lane.get(lane, {}).get("unchecked")]
     quiet = ""
     if at is not None:
-        quiet = _quiet(at, delta, later, unread, missing, partly)
+        quiet = _quiet(at, delta, later, unread, missing, partly, stretch)
     verdict = _verdict(
         kind,
         leads,
@@ -1322,14 +1384,28 @@ def explain(
         unit=unit,
         band_method=str((change.get("normal_band") or {}).get("method") or ""),
         bucket=bucket,
+        stretch=stretch,
     )
     if users is not None and isinstance(mix, dict):
         verdict = _users_verdict(users, mix, leads, unit)
         checks = _users_checks(users, mix, at, metric, unit)
     else:
         checks = _checks(
-            kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit
+            kind, fits, leads, roles, lead_cmp, band, at, delta, idle, unit, stretch
         )
+    if noise and stretch:
+        # Read by the two levels and their sessions, not by a normal range.
+        p = change.get("p")
+        headline, sentence = _stretch_noise(metric, segments, unit, p, units)
+        verdict.update(headline=headline, sentence=sentence)
+        few = headline == TOO_FEW_TO_TELL
+        checks[0].update(
+            label="More than chance",
+            state=NOT_APPLICABLE if few else FAIL,
+            text=sentence,
+        )
+        chance = None if few else _chance(p)
+        family = None if few else family
     return {
         "family": family,
         "verdict": verdict,

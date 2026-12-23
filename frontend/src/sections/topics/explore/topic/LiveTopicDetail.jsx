@@ -1724,6 +1724,8 @@ function ScopedTopic({
                 measure={measure}
                 name={topic.name}
                 {...range}
+                // The change the page shows is against these days.
+                compare={data.compare}
               />
             ))}
           {/* Without explanations, the header keeps the design's Explain:

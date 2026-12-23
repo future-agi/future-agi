@@ -177,6 +177,29 @@ def test_the_first_step_still_leads_when_it_is_the_largest():
     assert result == change_points.detect(hourly(values), min_effect=2)
 
 
+def test_two_stretches_are_set_apart_by_their_own_levels():
+    at = T0 + timedelta(days=7)
+    before = {"start": T0, "end": at, "value": 35.0, "n": 60}
+    after = {"start": at, "end": at + timedelta(days=7), "value": 59.3, "n": 270}
+
+    found = change_points.level_split([], before, after, moved=True, p=0.002)
+
+    assert found["onset"] == {
+        "t": at,
+        "direction": "up",
+        "delta": pytest.approx(24.3),
+        "p": 0.002,
+    }
+    assert [(s["mean"], s["n"]) for s in found["segments"]] == [(35.0, 60), (59.3, 270)]
+    assert found["segments"][0]["end"] < at <= found["segments"][1]["start"]
+    # The caller's rule decides whether the gap is a change.
+    still = change_points.level_split([], before, after, moved=False, p=0.4)
+    assert still["onset"] is None and still["is_noise"] is True
+    none = {**before, "value": None, "n": 0}
+    empty = change_points.level_split([], none, after, moved=True)
+    assert empty["onset"] is None and len(empty["segments"]) == 1
+
+
 def test_noise_without_a_step_is_noise():
     noise = hourly([90 + w for w in WIGGLE * 6])
     result = change_points.detect(noise, min_effect=5)
