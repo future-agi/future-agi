@@ -3230,8 +3230,10 @@ session id. Every result a call returns carries
   and `from` and `to` (ISO 8601). An organization Owner or Admin reads the
   whole organization's calls; anyone else, and a workspace-bound API key,
   reads only the calls made as that user. The same rule covers one call
-  (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's) and the
-  export. The MCP tools page's Tool calls tab shows them.
+  (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
+  and the arguments and result shown on an approval
+  (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls tab
+  shows them.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page
