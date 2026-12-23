@@ -103,19 +103,31 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 	if mutates && shouldPublishRewrite(g, cr, applyThreshold, threshold) {
 		// Only wire-backed content is remediated. Projections still report the
 		// attempted rewrite, but subsequent checks must see the original bytes.
+		rewroteWire := false
 		if input.Request != nil && owned.Request != nil {
 			after, _ := json.Marshal(owned.Request.Messages)
-			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeRequest, after)
+			changed := !bytes.Equal(beforeRequest, after)
+			cr.InputRewritten = cr.InputRewritten || changed
 			if !input.InspectionOnly {
 				input.Request.Messages = owned.Request.Messages
+				if changed {
+					rewroteWire = true
+				}
 			}
 		}
 		if input.Response != nil && owned.Response != nil {
 			after, _ := json.Marshal(owned.Response.Choices)
-			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeResponse, after)
+			changed := !bytes.Equal(beforeResponse, after)
+			cr.InputRewritten = cr.InputRewritten || changed
 			if !input.InspectionOnly {
 				input.Response.Choices = owned.Response.Choices
+				if changed {
+					rewroteWire = true
+				}
 			}
+		}
+		if rewroteWire || (cr.InputRewritten && !input.InspectionOnly) {
+			cr.WireRewritten = true
 		}
 	}
 	return cr
