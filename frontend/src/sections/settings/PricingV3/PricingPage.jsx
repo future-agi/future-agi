@@ -115,6 +115,23 @@ function storageBillingNote(storage) {
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
 
+// The bank wants the customer to confirm the payment, so nothing has changed
+// yet. Sends them to the confirmation page, or passes on the server's message
+// when there is none. True when the reply was such a request.
+function handlePaymentConfirmation(result) {
+  if (result?.requires_action !== true) return false;
+  const confirmUrl = result.checkout_url || result.hosted_invoice_url;
+  if (confirmUrl) {
+    window.location.href = confirmUrl;
+  } else {
+    enqueueSnackbar(
+      result.message || "Your bank needs you to confirm this payment.",
+      { variant: "warning" },
+    );
+  }
+  return true;
+}
+
 function isV2AddonKey(key, pricingV2) {
   if (!key) return false;
   if (V2_ADDON_KEYS.includes(key) || isWarmPoolAddonKey(key)) return true;
@@ -1215,15 +1232,16 @@ export default function PricingPage() {
     const MAX_PENDING_POLL_ATTEMPTS = 15;
     const PENDING_POLL_INTERVAL_MS = 2000;
 
-    const pollUntilTeamActive = async (attempt = 0) => {
+    const pollUntilPlanActive = async (expectedPlan, attempt = 0) => {
       if (cancelled) return;
       try {
         const pollRes = await axios.get(endpoints.settings.v2.plansAndAddons);
         if (cancelled) return;
         const planData = pollRes?.data?.result ?? pollRes?.data;
         const v2Plan = String(planData?.plan_v2 || "").toLowerCase();
-        if (v2Plan === "team") {
-          queryClient.setQueryData(PLANS_QUERY_KEY, planData);
+        if (v2Plan === expectedPlan) {
+          // The query keeps the whole reply; its reader selects data.result.
+          queryClient.setQueryData(PLANS_QUERY_KEY, pollRes);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -1237,7 +1255,7 @@ export default function PricingPage() {
       }
       if (!cancelled && attempt + 1 < MAX_PENDING_POLL_ATTEMPTS) {
         pollTimer = setTimeout(
-          () => pollUntilTeamActive(attempt + 1),
+          () => pollUntilPlanActive(expectedPlan, attempt + 1),
           PENDING_POLL_INTERVAL_MS,
         );
       }
@@ -1260,11 +1278,12 @@ export default function PricingPage() {
               queryKey: ["v2-billing-overview"],
             });
             pollTimer = setTimeout(
-              () => pollUntilTeamActive(0),
+              () => pollUntilPlanActive(result?.plan || "team"),
               PENDING_POLL_INTERVAL_MS,
             );
             return;
           }
+          if (handlePaymentConfirmation(result)) return;
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
@@ -1353,6 +1372,10 @@ export default function PricingPage() {
     },
     onSuccess: (result) => {
       if (result?.checkout_url) return;
+      if (handlePaymentConfirmation(result)) {
+        closeUpgradeDialog();
+        return;
+      }
       // A 202 for a contract plan (Enterprise): the plan did not change, so
       // pass on the server's message instead of a success.
       if (result?.contact_sales === true) {
@@ -1378,9 +1401,15 @@ export default function PricingPage() {
 
   const addonMutation = useMutation({
     mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
-    onSuccess: (res) => {
+    onSuccess: (res, plan) => {
       const result = res.data?.result;
-      enqueueSnackbar(`${result?.plan || "Add-on"} add-on activated!`, {
+      if (handlePaymentConfirmation(result)) {
+        closeDialog();
+        return;
+      }
+      // The reply's own `plan` is the plan the add-on sits on.
+      const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
+      enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
         variant: "success",
       });
       if (result?.hard_cap_warning?.message) {

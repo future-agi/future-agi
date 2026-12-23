@@ -1,0 +1,208 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { enqueueSnackbar } from "notistack";
+import PricingPage from "../PricingPage";
+
+const mockGet = vi.fn();
+const mockPost = vi.fn();
+const mockPut = vi.fn();
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: (...args) => mockGet(...args),
+    post: (...args) => mockPost(...args),
+    put: (...args) => mockPut(...args),
+  },
+  endpoints: {
+    settings: {
+      v2: {
+        plansAndAddons: "/usage/v2/plans-and-addons/",
+        upgradeToPayg: "/usage/v2/upgrade-to-payg/",
+        addAddon: "/usage/v2/add-addon/",
+      },
+    },
+  },
+}));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/pages/dashboard/settings/stripeVariables", () => ({
+  stripePromise: Promise.resolve({}),
+}));
+
+const INVOICE_URL = "https://invoice.example/confirm";
+const ASKS = "Your bank needs you to confirm this payment.";
+
+// Test prices, not the real ones.
+const PLANS = [
+  { key: "developer", display_name: "Developer", rank: 0, monthly_usd: 0 },
+  { key: "team", display_name: "Team", rank: 1, monthly_usd: 10 },
+  { key: "business", display_name: "Business", rank: 2, monthly_usd: 20 },
+];
+
+const plansReply = (plan) => ({
+  data: {
+    result: {
+      current_plan: plan,
+      plan_v2: plan,
+      billing_interval: "monthly",
+      pricing_v2: { plans: PLANS },
+      tiers: PLANS.map((p) => ({
+        key: p.key,
+        display_name: p.display_name,
+        platform_fee_monthly: p.monthly_usd,
+        is_current: p.key === plan,
+        features: {},
+      })),
+      addons: [
+        {
+          key: "security_pack",
+          display_name: "Security Pack",
+          platform_fee_monthly: 1,
+          is_current: false,
+          features: { purchase_enabled: true },
+        },
+      ],
+    },
+  },
+});
+
+// The plan does not change until the bank has its answer.
+const waiting = (extra) => ({
+  status: 200,
+  data: {
+    result: {
+      action: "requires_action",
+      requires_action: true,
+      plan: "business",
+      message: ASKS,
+      ...extra,
+    },
+  },
+});
+
+const messages = () => enqueueSnackbar.mock.calls.map(([text]) => text);
+
+function at(search) {
+  const location = {
+    ...window.location,
+    href: `http://localhost/pricing${search}`,
+    pathname: "/pricing",
+    search,
+  };
+  vi.stubGlobal("location", location);
+  return location;
+}
+
+async function renderPlans(plan) {
+  mockGet.mockResolvedValue(plansReply(plan));
+  render(<PricingPage />);
+  await screen.findByText("Choose your tier");
+}
+
+async function addSecurityPack() {
+  fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Add for / }));
+}
+
+describe("a payment the bank wants confirmed", () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("opens the confirmation page on return from the card page", async () => {
+    const location = at("?upgrade=success&session_id=cs_1");
+    mockPut.mockResolvedValue(waiting({ hosted_invoice_url: INVOICE_URL }));
+    await renderPlans("developer");
+
+    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
+    expect(messages()).toEqual([]);
+  });
+
+  it("passes on the server's message when there is no such page", async () => {
+    at("?upgrade=success&session_id=cs_1");
+    mockPut.mockResolvedValue(waiting({ client_secret: "x" }));
+    await renderPlans("developer");
+
+    await waitFor(() =>
+      expect(enqueueSnackbar.mock.calls).toEqual([
+        [ASKS, { variant: "warning" }],
+      ]),
+    );
+  });
+
+  it("opens the confirmation page for an add-on", async () => {
+    const location = at("");
+    mockPost.mockResolvedValue(waiting({ checkout_url: INVOICE_URL }));
+    await renderPlans("business");
+    await addSecurityPack();
+
+    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
+    expect(messages()).toEqual([]);
+  });
+
+  it("does not call an add-on active before the payment is confirmed", async () => {
+    mockPost.mockResolvedValue(waiting());
+    await renderPlans("business");
+    await addSecurityPack();
+
+    await waitFor(() => expect(messages()).toEqual([ASKS]));
+  });
+});
+
+describe("a payment that went through", () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("still says so on return from the card page", async () => {
+    at("?upgrade=success&session_id=cs_1");
+    mockPut.mockResolvedValue({
+      status: 200,
+      data: { result: { action: "created", plan: "team" } },
+    });
+    await renderPlans("team");
+    await waitFor(() =>
+      expect(messages()).toEqual(["Plan upgraded successfully!"]),
+    );
+  });
+
+  it("names the add-on, not the plan under it", async () => {
+    mockPost.mockResolvedValue({
+      data: { result: { action: "added", plan: "business" } },
+    });
+    await renderPlans("business");
+    await addSecurityPack();
+    await waitFor(() =>
+      expect(messages()).toEqual(["Security Pack add-on activated!"]),
+    );
+  });
+
+  it.each(["team", "business"])(
+    "waits for %s when that is the plan that was bought",
+    async (bought) => {
+      vi.useFakeTimers();
+      at("?upgrade=success&session_id=cs_1");
+      mockPut.mockResolvedValue({
+        status: 202,
+        data: {
+          result: { status: "pending", plan: bought, message: "Activating" },
+        },
+      });
+      let active = "developer";
+      mockGet.mockImplementation(() => Promise.resolve(plansReply(active)));
+      render(<PricingPage />);
+
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(messages()).toEqual(["Activating"]);
+      active = bought;
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(messages()).toEqual(["Activating", "Plan upgraded successfully!"]);
+      // The page now shows the plan that was bought.
+      const name = bought === "team" ? "Team" : "Business";
+      expect(screen.getByText(`Current: ${name}`)).toBeInTheDocument();
+    },
+  );
+});
