@@ -70,7 +70,7 @@ function wordsOf(hold, deployment) {
         // running, and its own address still answers.
         text:
           isHostOnly(deployment) && !deployment.suspended
-            ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, resume it and then pause it.`
+            ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, pause it.`
             : `It was stopped${since} through the API: it answers no calls and its schedules do not run. ${KEPT}`,
         reason: hold.reason,
         action: "resume",
@@ -93,7 +93,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
   const [kind, setKind] = useState(null);
   const hold = holdOf(deployment);
   const failure = deleteFailureOf(deployment);
-  const words = deployment ? wordsOf(hold, deployment) : null;
+  const words = deployment && !failure ? wordsOf(hold, deployment) : null;
 
   const button = (name) => {
     const action = manageAction(deployment, name);
@@ -140,7 +140,8 @@ export default function HoldNotice({ deployment, onDeleted }) {
           data-testid="delete-failed-notice"
         >
           <AlertTitle>{deployment.name} was not fully deleted</AlertTitle>
-          {failure}
+          {failure} Part of it may be gone already, so it may not answer calls.
+          {!canManage && ` Ask a workspace owner or admin to delete it again.`}
         </Alert>
       )}
       <ManageDialog

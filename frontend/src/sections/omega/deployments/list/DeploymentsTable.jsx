@@ -18,7 +18,7 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { StatusChip } from "../components/StatusChip";
 import ManageMenu from "../detail/manage/ManageMenu";
 import { listStatusOf, servingRevision } from "../lib/deploymentStatus";
-import { displayUrl, relativeTime } from "../lib/format";
+import { UNDELETED, displayUrl, relativeTime } from "../lib/format";
 import { deleteFailureOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
@@ -125,9 +125,20 @@ NameCell.propTypes = {
   tabIndex: PropTypes.number,
 };
 
-/** The status, and under it a delete that left the deployment behind. */
+/**
+ * The status. After a delete that stopped half way the status of the last
+ * change says nothing any more, so that is the status, with the reason as its
+ * title. Under Paused: that the last change failed, which the word hides.
+ */
 function StatusCell({ deployment }) {
   const failure = deleteFailureOf(deployment);
+  if (failure) {
+    return (
+      <Box title={failure} data-testid="delete-failed">
+        <StatusChip status={UNDELETED} />
+      </Box>
+    );
+  }
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
       <Box>
@@ -139,16 +150,18 @@ function StatusCell({ deployment }) {
           {...listStatusOf(deployment)}
         />
       </Box>
-      {failure && (
-        <Typography
-          typography="s3"
-          color="error.main"
-          title={failure}
-          data-testid="delete-failed"
-        >
-          Not fully deleted
-        </Typography>
-      )}
+      {deployment.suspended &&
+        !deployment.stopped &&
+        deployment.status === "failed" && (
+          <Typography
+            typography="s3"
+            color="error.main"
+            title={`Open ${deployment.name} to see why`}
+            data-testid="last-change-failed"
+          >
+            Last change failed
+          </Typography>
+        )}
     </Box>
   );
 }

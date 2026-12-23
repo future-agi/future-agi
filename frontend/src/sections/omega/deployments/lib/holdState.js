@@ -1,4 +1,9 @@
+import { isCustomerSafe } from "src/sections/omega/shared/customerSafe";
+
 import { isBusy } from "./format";
+
+/** The server's own words where a customer can read them, else null. */
+const serverWords = (text) => (isCustomerSafe(text) ? text.trim() : null);
 
 /**
  * What keeps a deployment from answering calls although its last change
@@ -12,12 +17,17 @@ import { isBusy } from "./format";
  *   `paused` until the agent is live again.
  * - `stopped` (`stopped`): a hold on calls, set through the API.
  * - `deleting`: on its way out; the list hides it.
+ * - `undeleted`: a delete stopped half way. EE does not say what is gone
+ *   already, so nobody can count on it, and only a new delete is offered.
  */
 export function holdOf(deployment) {
   if (!deployment) return null;
   const { deletion, stopped, suspended, status, operation } = deployment;
   if (deletion?.status === "deleting") {
     return { kind: "deleting", since: deletion.acceptedAt ?? null };
+  }
+  if (deleteFailureOf(deployment)) {
+    return { kind: "undeleted", since: deletion.completedAt ?? null };
   }
   if (stopped || status === "stopped") {
     return {
@@ -48,11 +58,24 @@ export function holdFailureOf(deployment) {
   const operation = deployment?.operation;
   if (operation?.status !== "failed") return null;
   const failed = { suspend: "pause", unsuspend: "start" }[operation.action];
-  return failed ? { kind: failed, reason: operation.message || null } : null;
+  return failed
+    ? { kind: failed, reason: serverWords(operation.message) }
+    : null;
 }
 
-/** Why the last delete did not finish, or null. The deployment is still there. */
+/**
+ * Why the last delete did not finish, or null. EE keeps that delete on the
+ * record until the next one, so a change that started after it and did not fail
+ * has brought the agent back. Only the detail says when a change started; the
+ * list knows one that is still running.
+ */
 export function deleteFailureOf(deployment) {
-  if (deployment?.deletion?.status !== "failed") return null;
-  return deployment.deletion.error || "Something could not be removed.";
+  const { deletion, operation, status } = deployment ?? {};
+  if (deletion?.status !== "failed" || isBusy(status)) return null;
+  if (
+    operation?.status !== "failed" &&
+    Date.parse(operation?.startedAt) > Date.parse(deletion.completedAt)
+  )
+    return null;
+  return serverWords(deletion.error) || "Something could not be removed.";
 }
