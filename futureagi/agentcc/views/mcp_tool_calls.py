@@ -9,6 +9,7 @@ from rest_framework.pagination import CursorPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesMcpKey
 from accounts.utils import get_user_organization
 from agentcc.models import AgentccToolCall
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
@@ -205,6 +206,8 @@ class MCPToolCallExportView(_MCPToolCallView):
     one export_too_large unless max_rows asks for the newest rows. The
     download is audited before it streams.
     """
+
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
 
     @validated_request(
         responses={200: AgentccToolCallExportResponseSerializer, **_TOOL_CALL_ERRORS},

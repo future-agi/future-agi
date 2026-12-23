@@ -154,7 +154,8 @@ def test_project_ids_scope_binds_an_in_predicate(method):
     assert params["pids"] == (OWN, FOREIGN)
 
 
-# The SQL a caller that already passed ``project_id`` sent before this change.
+# The SQL a caller that already passed ``project_id`` sent before the scope
+# check; ``get`` also names the newest-copy order it shares with project_ids.
 def _dev_sql():
     heavy, lean = _active_select_sql(True), _active_select_sql(False)
     return {
@@ -162,8 +163,10 @@ def _dev_sql():
             lambda r: r.get("span-1", project_id=OWN),
             _dedup_sql(
                 "id = %(span_id)s AND project_id = %(pid)s",
-                "LIMIT 1",
+                "ORDER BY _dedup_version DESC, project_id_str DESC,"
+                " trace_id DESC, start_time DESC LIMIT 1",
                 include_heavy=True,
+                extra_inner=("_version AS _dedup_version",),
             ),
             {"span_id": "span-1", "pid": OWN},
         ),
@@ -1097,10 +1100,57 @@ def test_ids_by_project_limit_bounds_the_read():
     assert "lim" not in params
 
 
+@pytest.mark.parametrize(
+    "limit,statements",
+    [(None, 1), (4, 1), (3, 2)],
+    ids=["no-limit", "under-the-limit", "at-the-limit"],
+)
+def test_ids_by_project_lists_a_twice_stored_span_once(limit, statements):
+    """An id that came back twice is returned once. Only where the copies
+    filled the limit, so that ids past it may be missing, is the list read
+    again by id; every other read sends its one statement."""
+
+    class _Client(_RecordingClient):
+        def query(self, sql, parameters=None, settings=None):
+            result = super().query(sql, parameters, settings)
+            if "LIMIT 1 BY id" in sql:
+                return SimpleNamespace(result_rows=[("a",), ("b",), ("c",)])
+            return result
+
+    client = _Client(rows=[("a",), ("a",), ("b",)])
+
+    ids = _reader(client).ids_by_project(OWN, limit=limit)
+
+    assert ids == (["a", "b", "c"] if statements == 2 else ["a", "b"])
+    assert len(client.calls) == statements
+    if statements == 2:
+        sql, params, _ = client.calls[-1]
+        assert sql.endswith("ORDER BY start_time, id LIMIT 1 BY id LIMIT %(lim)s")
+        assert params == client.calls[0][1]
+
+
 def test_ids_by_project_non_positive_limit_reads_nothing():
     client = _RecordingClient(rows=[("span-1",)])
     assert _reader(client).ids_by_project(OWN, limit=0) == []
     assert client.calls == []
+
+
+def test_root_ids_by_project_limit_bounds_the_read():
+    client = _RecordingClient(rows=[("root-1",)])
+    reader = _reader(client)
+
+    assert reader.root_ids_by_project(OWN, limit=3) == ["root-1"]
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY trace_id, start_time, id LIMIT %(lim)s")
+    assert params["lim"] == 3
+
+    reader.root_ids_by_project(OWN)
+    sql, params, _ = client.calls[-1]
+    assert sql.endswith("ORDER BY trace_id, start_time, id")
+    assert "lim" not in params
+
+    assert reader.root_ids_by_project(OWN, limit=0) == []
+    assert len(client.calls) == 2
 
 
 def _run_evaluation_setup(organization, workspace, custom_eval_config):

@@ -18,6 +18,9 @@ from tfc.temporal.imagine.types import (
 
 logger = structlog.get_logger(__name__)
 
+# The spans of a trace the prompt lists, earliest first.
+MAX_LISTED_SPANS = 20
+
 
 def _require_full_root(root) -> None:
     """The root's input and output go into the LLM prompt: a side whose full
@@ -84,8 +87,8 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     # Spans now come from ClickHouse via CHSpanReader. The legacy ORM
     # call returned `.values("id", "name", ..., "input", "output", ...)`
     # in start_time order; CHSpan exposes these as dataclass fields and
-    # list_by_trace already orders by start_time. input/output are
-    # JSON-string columns on CH — keep them as strings for the truncated
+    # list_by_trace_ids orders one trace's spans by start_time. input/output
+    # are JSON-string columns on CH — keep them as strings for the truncated
     # display string below (matches the prior `str(...)[:300]`).
     reader = await database_sync_to_async(get_reader)()
     trace_project_id = str(trace.project_id)
@@ -94,30 +97,43 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
         try:
             # Scoped to the verified trace's project: the same trace id can
             # exist in another project or organization.
-            return reader.list_by_trace(
-                str(input.trace_id), project_id=trace_project_id
-            )[:20]
+            listed = reader.list_by_trace_ids(
+                [str(input.trace_id)],
+                project_id=trace_project_id,
+                include_heavy=False,
+                limit=MAX_LISTED_SPANS,
+            )
+            if len(listed) < MAX_LISTED_SPANS:
+                return listed, listed
+            # There may be more: the count and the totals are the whole
+            # trace's, read without any span's content.
+            return listed, reader.scalar_metrics_by_trace_ids(
+                [str(input.trace_id)], project_id=trace_project_id
+            )
         finally:
             reader.close()
 
-    chspans = await database_sync_to_async(_fetch_spans)()
+    chspans, every_span = await database_sync_to_async(_fetch_spans)()
 
     project_name = trace.project.name if trace.project else "?"
+    listed_only = (
+        f" (the first {len(chspans)} are listed)"
+        if len(every_span) > len(chspans)
+        else ""
+    )
 
     lines = [
         f"Trace ID: {trace.id}",
         f"Project: {project_name}",
-        f"Spans: {len(chspans)}",
+        f"Spans: {len(every_span)}{listed_only}",
         "",
     ]
 
-    total_latency = 0
-    total_tokens = 0
+    total_latency = sum(s.latency_ms or 0 for s in every_span)
+    total_tokens = sum(s.total_tokens or 0 for s in every_span)
     for i, s in enumerate(chspans):
         lat = s.latency_ms or 0
         tok = s.total_tokens or 0
-        total_latency += lat
-        total_tokens += tok
         model_str = f" model={s.model}" if s.model else ""
         lines.append(
             f"  {i + 1}. {s.name} [{s.observation_type or '?'}] "

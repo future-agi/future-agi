@@ -93,6 +93,7 @@ import {
 } from "../utils/rowPathWalker";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import { useExecuteCompositeEvalAdhoc } from "../hooks/useCompositeEval";
+import { unsavedDefinitionConfig } from "../utils/unsavedDefinition";
 import {
   getAttributeLookupMessage,
   getQueryReadMessage,
@@ -571,6 +572,7 @@ const TracingTestMode = React.forwardRef(
       allowCustomFieldPath = false,
       taskMapping = false,
       useWorkingCopy = false,
+      unsavedDefinition = null,
       // The eval's type (agent / llm / code) and the evaluator the template
       // runs (config.eval_type_id). An agent or custom-code eval reads a Span
       // row's span_context whole, not only the mapped values.
@@ -1938,6 +1940,7 @@ const TracingTestMode = React.forwardRef(
                 ...(Object.keys(codeParams || {}).length > 0
                   ? { params: codeParams }
                   : {}),
+                ...unsavedDefinitionConfig(unsavedDefinition),
               },
               ...autoCtx,
             });
@@ -1995,6 +1998,7 @@ const TracingTestMode = React.forwardRef(
       runConfig,
       model,
       useWorkingCopy,
+      unsavedDefinition,
       evalType,
       evalTypeId,
     ]);
@@ -2838,6 +2842,7 @@ TracingTestMode.propTypes = {
   allowCustomFieldPath: PropTypes.bool,
   taskMapping: PropTypes.bool,
   useWorkingCopy: PropTypes.bool,
+  unsavedDefinition: PropTypes.object,
   evalType: PropTypes.string,
   evalTypeId: PropTypes.string,
 };

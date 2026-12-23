@@ -13,7 +13,7 @@ services:
     image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.0}
     # x-release-please-end
     ports:
-      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
+      - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
     environment:
       VITE_HOST_API: ${VITE_HOST_API:?must be set — e.g. https://api.example.com}
     restart: unless-stopped

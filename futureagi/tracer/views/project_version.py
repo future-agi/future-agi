@@ -77,8 +77,33 @@ from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
 _VERSION_SPAN_BATCH_SIZE = 1000
+# Trace ids bound into one statement of the run insights read. Parameters are
+# inlined (about 40 bytes a UUID) and ClickHouse parses at most max_query_size
+# (256 KiB) of a statement.
+_INSIGHTS_TRACE_BATCH_SIZE = 2500
 
 ## TODO: need a major revamp. queries are wrong.
+
+
+def _widen_range(
+    ranges: dict[str, tuple[float, float]], trace_id: str, value: float
+) -> None:
+    low, high = ranges.get(trace_id, (value, value))
+    ranges[trace_id] = (min(low, value), max(high, value))
+
+
+def _outlier_trace_ids(
+    ranges: dict[str, tuple[float, float]], mean: float, std: float
+) -> set[str]:
+    """The traces with a value more than 1.96 standard deviations from the mean.
+    The one furthest from the mean is the lowest or the highest of a trace."""
+    if not std:
+        return set()
+    return {
+        trace_id
+        for trace_id, (low, high) in ranges.items()
+        if max(abs((low - mean) / std), abs((high - mean) / std)) > 1.96
+    }
 
 
 def _parse_zero_based_pagination(
@@ -1476,7 +1501,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
-            # Single CH fetch covers both the window-wide aggregate
+            # One pass over the spans covers both the run-wide aggregate
             # (avg_latency/avg_cost/stddev/avg_tokens) and the per-span
             # outlier scan that used to issue two ORM queries. Python
             # ``statistics.pstdev`` matches Django's default ``StdDev``
@@ -1492,12 +1517,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # parent/trace ids): no content and no trajectory pointer column
             # is projected and nothing is hydrated, so an items_v1 span whose
             # items are not readable yet cannot fail the run's insights.
-            with get_reader() as reader:
-                ch_spans = reader.scalar_metrics_by_trace_ids(
-                    trace_ids_str,
-                    project_id=str(project_version.project_id),
-                )
-
+            #
             # CH stores parent_span_id as non-nullable String (schema 001);
             # root spans have an empty string. Mirror the original
             # ``parent_span_id__isnull=True`` filter via ``== ""``.
@@ -1506,19 +1526,38 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # filter null entries OUT of the input lists here. ``latency_ms``
             # is stored as non-nullable Int in CH (schema 001), so the
             # original PG ``filter=Q(parent_span_id__isnull=True)`` restricts
-            # to root spans. The list comprehension below uses
+            # to root spans. The loop below uses
             # ``latency_ms is not None`` — codex wave-3 P3 noted this
             # accepts zero values (matching Django's Avg semantic; nulls
             # are excluded by IS NOT NULL, zero is a valid sample).
-            root_latencies = [
-                int(s.latency_ms)
-                for s in ch_spans
-                if s.parent_span_id == "" and s.latency_ms is not None
-            ]
-            costs_with_value = [float(s.cost) for s in ch_spans if s.cost is not None]
-            tokens_with_value = [
-                int(s.total_tokens) for s in ch_spans if s.total_tokens is not None
-            ]
+            root_latencies: list[int] = []
+            costs_with_value: list[float] = []
+            tokens_with_value: list[int] = []
+            # Each trace's lowest and highest value, all the outlier scan needs.
+            # A batch's spans are dropped once read, so a large run is never
+            # held whole.
+            latency_range: dict[str, tuple[float, float]] = {}
+            cost_range: dict[str, tuple[float, float]] = {}
+            with get_reader() as reader:
+                for start in range(0, len(trace_ids_str), _INSIGHTS_TRACE_BATCH_SIZE):
+                    for span in reader.scalar_metrics_by_trace_ids(
+                        trace_ids_str[start : start + _INSIGHTS_TRACE_BATCH_SIZE],
+                        project_id=str(project_version.project_id),
+                    ):
+                        if span.parent_span_id == "" and span.latency_ms is not None:
+                            root_latencies.append(int(span.latency_ms))
+                            if span.latency_ms:
+                                _widen_range(
+                                    latency_range, span.trace_id, span.latency_ms
+                                )
+                        if span.cost is not None:
+                            costs_with_value.append(float(span.cost))
+                            if span.cost:
+                                _widen_range(
+                                    cost_range, span.trace_id, float(span.cost)
+                                )
+                        if span.total_tokens is not None:
+                            tokens_with_value.append(int(span.total_tokens))
 
             latency_mean = statistics.fmean(root_latencies) if root_latencies else 0
             # ``statistics.pstdev`` matches Django's default ``StdDev``,
@@ -1544,26 +1583,10 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # Identify outliers across all spans (root + non-root for cost,
             # root-only for latency — matches the legacy
             # ``parent_span_id__isnull=True`` latency predicate).
-            latency_failed_trace_ids = set()
-            cost_failed_trace_ids = set()
-
-            for span in ch_spans:
-                if span.latency_ms and span.parent_span_id == "":
-                    z_score_latency = (
-                        (span.latency_ms - latency_mean) / latency_std
-                        if latency_std
-                        else 0
-                    )
-
-                    if abs(z_score_latency) > 1.96:
-                        latency_failed_trace_ids.add(span.trace_id)
-
-                if span.cost:
-                    z_score_cost = (
-                        (float(span.cost) - cost_mean) / cost_std if cost_std else 0
-                    )
-                    if abs(z_score_cost) > 1.96:
-                        cost_failed_trace_ids.add(span.trace_id)
+            latency_failed_trace_ids = _outlier_trace_ids(
+                latency_range, latency_mean, latency_std
+            )
+            cost_failed_trace_ids = _outlier_trace_ids(cost_range, cost_mean, cost_std)
 
             # Eval Metrics - Optimize with aggregation
 

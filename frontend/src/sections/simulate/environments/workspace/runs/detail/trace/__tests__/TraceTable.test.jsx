@@ -1621,4 +1621,54 @@ describe("TraceTable — pinned Run details column", () => {
       "column",
     );
   });
+
+  it("caps numeric metric columns to fixed right-aligned widths and keeps grader minimum widths", () => {
+    render(
+      table({
+        activeCallId: "a1",
+        columns: new Set(["callDetails", "turns", "latency", "tokens"]),
+        evals: [
+          { id: "task_success", name: "Task success" },
+          { id: "policy_adherence", name: "Policy adherence" },
+        ],
+      }),
+    );
+
+    const headCells = within(
+      document.querySelector("thead tr:last-of-type"),
+    ).getAllByRole("columnheader");
+    const groupCells = [
+      ...screen.getAllByTestId("trace-group-label-cell")[0].closest("tr")
+        .children,
+    ];
+    const callCells = [...activeRow().children];
+
+    const expectedMetrics = [
+      [1, "92px"],
+      [2, "96px"],
+      [3, "120px"],
+    ];
+    for (const [colIdx, expectedWidth] of expectedMetrics) {
+      for (const cell of [
+        headCells[colIdx],
+        groupCells[colIdx],
+        callCells[colIdx],
+      ]) {
+        const style = window.getComputedStyle(cell);
+        expect(style.width).toBe(expectedWidth);
+        expect(style.minWidth).toBe(expectedWidth);
+        expect(style.maxWidth).toBe(expectedWidth);
+        expect(style.textAlign).toBe("right");
+      }
+    }
+
+    for (const evalIdx of [4, 5]) {
+      expect(window.getComputedStyle(headCells[evalIdx]).minWidth).toBe(
+        "150px",
+      );
+      expect(window.getComputedStyle(callCells[evalIdx]).minWidth).toBe(
+        "150px",
+      );
+    }
+  });
 });

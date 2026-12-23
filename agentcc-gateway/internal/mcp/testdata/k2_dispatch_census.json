@@ -459,6 +459,10 @@
     "count": 1,
     "reason": "Existing grant-authority HTTP RPC, not a connector dispatch; exact grant-client function/count only."
   },
+  "internal/middleware/auth.go|CanonicalBearerScheme|AuthorizationIndex": {
+    "count": 1,
+    "reason": "Rewrites the letter case of the caller's own Bearer scheme before the gateway reads its key; the value is not copied, logged or sent."
+  },
   "internal/modeldb/refresh.go|FetchLiteLLMFromURL|Do": {
     "count": 1,
     "reason": "Model database refresh fetches public LiteLLM pricing catalog"
