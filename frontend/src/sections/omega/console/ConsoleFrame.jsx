@@ -154,6 +154,9 @@ export default function ConsoleFrame({
     [mintAssertion],
   );
 
+  // Written at once (defer={false} below): Helmet's default waits for the next
+  // animation frame, and a browser draws none in a tab that is behind another
+  // one, which is where this count is read.
   const title =
     inbox > 0 ? `(${badgeText(inbox)}) ${CONSOLE_LABEL}` : CONSOLE_LABEL;
 
@@ -164,7 +167,7 @@ export default function ConsoleFrame({
         data-state="no-workspace"
         sx={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}
       >
-        <Helmet>
+        <Helmet defer={false}>
           <title>{title}</title>
         </Helmet>
         <ConsoleViewerPanel
@@ -194,7 +197,7 @@ export default function ConsoleFrame({
         minHeight: 0,
       }}
     >
-      <Helmet>
+      <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
       <EmbeddedSurface

@@ -173,6 +173,26 @@ describe("Console page: health reports and the Inbox (CP P8, P15)", () => {
     await waitFor(() => expect(document.title).toBe("Omega Console"));
   });
 
+  it("writes the count to the title in a tab that draws nothing, as one behind another tab", async () => {
+    renderPage();
+    spyOnFrame();
+    await post(HELLO);
+    await post({ type: "embed.gate", state: "ready", doc: DOC });
+    await waitFor(() => expect(document.title).toBe("Omega Console"));
+    // A browser runs no animation frame in such a tab.
+    const frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(() => 1);
+    try {
+      await post({ type: "embed.badge", inbox: 2 });
+      expect(document.title).toBe("(2) Omega Console");
+      await post({ type: "embed.badge", inbox: 0 });
+      expect(document.title).toBe("Omega Console");
+    } finally {
+      frames.mockRestore();
+    }
+  });
+
   it("keeps the count in the title while the Console is open, and counts the ten minutes from leaving it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
