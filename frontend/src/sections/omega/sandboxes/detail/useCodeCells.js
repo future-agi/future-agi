@@ -22,6 +22,7 @@ import {
   runProblem,
 } from "../lib/codeCells";
 import { resumeErrorText } from "../lib/offerCopy";
+import { personId } from "../lib/person";
 import { silenceWatch, STOP_WAIT_MS } from "../lib/silenceWatch";
 
 function eventPayload(event) {
@@ -83,20 +84,26 @@ const GAVE_UP = {
     "The sandbox did not answer, so this page stopped waiting. The code may still run.",
 };
 
-const keyOf = (scope, sandboxId) => ["omega-sandbox-code", scope, sandboxId];
+const keyOf = (scope, person, sandboxId) => [
+  "omega-sandbox-code",
+  scope,
+  person,
+  sandboxId,
+];
 
 /**
  * The Code runner of one sandbox. The text, the cells and the running cell are
  * kept in the page's memory (never in the browser's storage), so another tab
  * or page of the app doesn't lose them and a running cell goes on filling.
- * Signing out clears them.
+ * They belong to the person who is signed in, and signing out clears them.
  */
 export default function useCodeCells(sandbox, { limits = null } = {}) {
   const api = useSandboxesApi();
   const queryClient = useQueryClient();
   const scope = useScope();
   const id = sandbox.id;
-  const key = useMemo(() => keyOf(scope, id), [scope, id]);
+  const person = personId();
+  const key = useMemo(() => keyOf(scope, person, id), [scope, person, id]);
   const { data: state } = useQuery({
     queryKey: key,
     queryFn: () => CODE_START,
@@ -216,7 +223,10 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
           try {
             await api.resume(id);
           } catch (error) {
-            refused({ kind: "asleep", message: resumeErrorText(error) });
+            refused({
+              kind: error.status === 403 ? "refused" : "asleep",
+              message: resumeErrorText(error),
+            });
             return;
           }
           if (cellNow(cell.id)?.stopAsked) {

@@ -62,8 +62,8 @@ CodeText.propTypes = {
 const PICTURE = PropTypes.shape({
   src: PropTypes.string.isRequired,
   extension: PropTypes.string.isRequired,
-  // Why the page only offers the download: "large", "unknown" or false.
-  notDrawn: PropTypes.oneOf([false, "large", "unknown"]),
+  // True when it is drawn only after a press on "Draw this picture".
+  ask: PropTypes.bool,
 });
 
 function DownloadPicture({ image, name }) {
@@ -220,19 +220,61 @@ ResultTable.propTypes = {
   }).isRequired,
 };
 
+/** Offers a picture that may take long to draw. */
+function PictureOffer({ image, text, name, onDraw }) {
+  return (
+    <>
+      {text && <TextResult text={text} />}
+      <Typography typography="s2" color="text.secondary">
+        This picture is drawn when you ask for it. A very large one can hold up
+        the page for a while.
+      </Typography>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={onDraw}
+          data-testid="code-cell-draw"
+        >
+          Draw this picture
+        </Button>
+        <DownloadPicture image={image} name={name} />
+      </Box>
+    </>
+  );
+}
+
+PictureOffer.propTypes = {
+  image: PICTURE.isRequired,
+  text: PropTypes.string,
+  name: PropTypes.string.isRequired,
+  onDraw: PropTypes.func.isRequired,
+};
+
 /** One result of a cell, as `richResult` gives it: a chart, a table or text. */
 function CodeResult({ result, name }) {
   const { image, table, text, note } = result;
   const [asText, setAsText] = useState(false);
-  const drawn = image && !image.notDrawn;
+  const [asked, setAsked] = useState(false);
   // The text form has every row, unless it is only the name of an object.
   const hasMoreRows =
     table?.more > 0 && text.split("\n").length > table.rows.length;
   return (
     <>
-      {drawn && <ResultImage image={image} text={text} name={name} />}
-      {!drawn && table && !asText && <ResultTable table={table} />}
-      {!drawn && (!table || asText) && text && (
+      {image && (asked || !image.ask) && (
+        <ResultImage image={image} text={text} name={name} />
+      )}
+      {image && image.ask && !asked && (
+        <PictureOffer
+          image={image}
+          text={text}
+          name={name}
+          onDraw={() => setAsked(true)}
+        />
+      )}
+      {table && !asText && <ResultTable table={table} />}
+      {!image && (!table || asText) && text && (
         <TextResult text={text} isTable={Boolean(table)} />
       )}
       {hasMoreRows && (
@@ -251,7 +293,6 @@ function CodeResult({ result, name }) {
           {note}
         </Typography>
       )}
-      {image?.notDrawn && <DownloadPicture image={image} name={name} />}
     </>
   );
 }

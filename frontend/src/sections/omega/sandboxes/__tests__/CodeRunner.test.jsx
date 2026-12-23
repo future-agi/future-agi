@@ -114,6 +114,35 @@ const runCell = async (code) => {
 };
 const status = () => screen.getAllByTestId("code-cell-status")[0];
 
+it("keeps the cells of each person apart", async () => {
+  const signIn = (person) => sessionStorage.setItem("currentUserId", person);
+  const open = (tab) =>
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+  signIn("ana");
+  const { api, last } = python();
+  show(api);
+  await runCell("print(1)");
+  await last().start();
+  open("Files");
+  signIn("ben");
+  open("Run");
+  expect(screen.getByLabelText("Code interpreter cell")).not.toHaveValue(
+    "print(1)",
+  );
+  expect(screen.queryByTestId("code-interpreter-cell")).toBeNull();
+  // What still arrives goes to the person who started it.
+  await last().print("1\n");
+  await last().end();
+  expect(screen.queryByTestId("code-interpreter-cell")).toBeNull();
+  open("Files");
+  signIn("ana");
+  open("Run");
+  expect(screen.getByTestId("code-interpreter-cell")).toHaveTextContent(
+    "exit 0",
+  );
+  sessionStorage.removeItem("currentUserId");
+});
+
 describe("a running cell", () => {
   it("shows a result as it comes, and says so when there is nothing to see", async () => {
     const { api, last } = python();
@@ -500,6 +529,20 @@ describe("variables between cells", () => {
     );
     expect(api.resume).toHaveBeenCalledWith(sandbox.id);
     expect(api.runCode).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives somebody who may not resume the sandbox the reason and no button", async () => {
+    const { api } = python();
+    api.resume.mockRejectedValue(
+      refusal("role_forbidden", "Only its owner can resume it.", null, 403),
+    );
+    show(api, { state: "hibernated" });
+    await runCell("print(1)");
+    expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
+      "Only its owner can resume it.",
+    );
+    expect(screen.queryByTestId("code-interpreter-again")).toBeNull();
+    expect(api.runCode).not.toHaveBeenCalled();
   });
 
   it("says so when Python had to start again after earlier cells", async () => {
