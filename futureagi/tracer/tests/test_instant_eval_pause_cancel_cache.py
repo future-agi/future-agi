@@ -24,6 +24,7 @@ def _fake_task(status):
         project_id=uuid.uuid4(),
         status=status,
         row_type="sessions",
+        filters={},
         evals=_FakeEvalManager(),
     )
 
