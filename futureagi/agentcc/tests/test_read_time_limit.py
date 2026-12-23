@@ -53,7 +53,7 @@ PAGES = {
     "/agentcc/analytics/guardrail-trends/": "agentcc.views.analytics.get_guardrail_trends",
     "/agentcc/analytics/attribution/": "agentcc.views.analytics.AgentccAnalyticsViewSet.get_queryset",
     "/agentcc/request-logs/": "agentcc.views.request_log.AgentccRequestLogViewSet.get_queryset",
-    "/agentcc/request-logs/search/?q=x": "agentcc.views.request_log.AgentccRequestLogViewSet.get_queryset",
+    "/agentcc/request-logs/search/?q=gpt": "agentcc.views.request_log.AgentccRequestLogViewSet.get_queryset",
     "/agentcc/request-logs/metadata-values/": "agentcc.views.request_log.get_metadata_values",
     "/agentcc/request-logs/volume/": "agentcc.views.request_log.get_request_volume",
     "/agentcc/request-logs/sessions/": "agentcc.views.request_log.AgentccRequestLogViewSet.get_queryset",
