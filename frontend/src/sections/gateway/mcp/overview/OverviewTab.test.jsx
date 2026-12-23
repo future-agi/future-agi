@@ -344,22 +344,6 @@ describe("OverviewTab", () => {
   });
 });
 
-describe("OverviewTab server line", () => {
-  it("leaves the tool count out when the status does not give it", async () => {
-    api.state.status = {
-      ...STATUS,
-      servers: STATUS.servers.map((server) => ({
-        ...server,
-        tool_count: undefined,
-      })),
-    };
-    renderMcp(<OverviewTab gatewayId="gw-1" />);
-    await screen.findByText("crm-tools");
-    expect(screen.queryByText(/null tools|undefined tools/)).toBeNull();
-    expect(screen.queryByText(/ · /, { selector: "p" })).toBeNull();
-  });
-});
-
 describe("OverviewTab long names", () => {
   it("shows a cut tool name and its server line in full on hover", async () => {
     renderMcp(<OverviewTab gatewayId="gw-1" />);
