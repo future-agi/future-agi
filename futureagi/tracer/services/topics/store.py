@@ -63,6 +63,29 @@ _FACT_KEYS_FIXED = frozenset(
 # An update of only these is a merge (a new lens on a stored reading), not a
 # new reading, so it does not count as one more read.
 _MERGE_ONLY_KEYS = frozenset({"lens_readings", "embeddings", "embed_model"})
+# The fact window index (tracer 0171, topic_fact_window_cover_idx) includes
+# metrics and signals, and a B-tree index row holds at most 2,704 bytes: a
+# fact over it cannot be written. Its other columns take at most about
+# 1,130 bytes (a 255-character user id of 4-byte characters), so metrics and
+# signals keep within these jsonb bytes (``_within_index_row``); by the same
+# estimate a fact's real numbers take about 420, its signals about 180.
+FACT_JSON_BUDGET = {"metrics": 1200, "signals": 300}
+# A fact's numbers and signals, among them every one the Topics reads use:
+# over the budget, every other key goes before these.
+FACT_READ_KEYS = {
+    "metrics": frozenset(
+        {
+            "cost_usd",
+            "error_count",
+            "duration_ms",
+            "latency_ms",
+            "tokens",
+            "traces",
+            "turns",
+        }
+    ),
+    "signals": frozenset({"reasked", "corrected", "left_mid", "asked_human"}),
+}
 _OUTCOME_ALIASES = {"partial": FactOutcome.PARTIALLY_RESOLVED}
 # Above this many units, a read narrowed to them sends their ids as one
 # value (``unit_id = ANY(...)``, ``_AnyOf``), not one placeholder an id: hub
@@ -194,12 +217,80 @@ def _outcome(value) -> str:
     return text if text in FactOutcome.values else FactOutcome.UNCLEAR
 
 
-def _fact_values(fields: dict) -> dict:
-    """The fields a fact may take, unknown names left out."""
+def _jsonb_bytes(value) -> int:
+    """An upper bound of ``value``'s size stored as jsonb, uncompressed: the
+    container headers, one 4-byte entry per key and per value, the key and
+    string bytes, up to 3 bytes of alignment per value, and a number's
+    numeric digits."""
+    if isinstance(value, dict):
+        return 4 + sum(
+            8 + len(str(key).encode()) + 3 + _jsonb_bytes(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list | tuple):
+        return 4 + sum(4 + 3 + _jsonb_bytes(item) for item in value)
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, int | float):
+        return max(24, 8 + 2 * (len(str(value)) // 4 + 2))
+    return len(str(value).encode())
+
+
+def _stored_jsonb_bytes(value) -> int:
+    """``_jsonb_bytes`` as a column value: its 4-byte length header, and a
+    lone scalar wrapped in a one-item array."""
+    if isinstance(value, dict | list | tuple):
+        return 4 + _jsonb_bytes(value)
+    return 4 + 4 + 4 + 3 + _jsonb_bytes(value)
+
+
+def _within_index_row(name: str, value, budget: int, **fact_ids):
+    """``value`` (a fact's metrics or signals) cut to ``budget`` jsonb bytes:
+    keys the reads don't use go first (their lists and objects, then the
+    largest), the reads' own keys (``FACT_READ_KEYS``) last, largest first.
+    A non-object over the budget is replaced by ``{}``. Logs the dropped
+    keys' names with ``fact_ids`` (the fact's project and unit)."""
+    size = _stored_jsonb_bytes(value)
+    if size <= budget:
+        return value
+    if not isinstance(value, dict):
+        logger.warning(
+            "topics_fact_json_capped", field=name, bytes=size, dropped="*", **fact_ids
+        )
+        return {}
+    kept = dict(value)
+    readers = FACT_READ_KEYS.get(name, frozenset())
+    order = sorted(
+        kept,
+        key=lambda key: (
+            key in readers,
+            not isinstance(kept[key], dict | list | tuple),
+            -_jsonb_bytes({key: kept[key]}),
+        ),
+    )
+    dropped = []
+    for key in order:
+        if _stored_jsonb_bytes(kept) <= budget:
+            break
+        kept.pop(key)
+        dropped.append(str(key)[:64])
+    logger.warning(
+        "topics_fact_json_capped", field=name, bytes=size, dropped=dropped, **fact_ids
+    )
+    return kept
+
+
+def _fact_values(fields: dict, **fact_ids) -> dict:
+    """The fields a fact may take, unknown names left out, and its metrics
+    and signals kept within the window index's row (``FACT_JSON_BUDGET``);
+    ``fact_ids`` names the fact in that cut's warning."""
     allowed = _fact_field_names()
     values = {name: value for name, value in fields.items() if name in allowed}
     if "outcome" in values:
         values["outcome"] = _outcome(values["outcome"])
+    for name, budget in FACT_JSON_BUDGET.items():
+        if values.get(name) is not None:
+            values[name] = _within_index_row(name, values[name], budget, **fact_ids)
     return values
 
 
@@ -260,7 +351,7 @@ def upsert_fact(project, unit: str, unit_id: str, **fields) -> TopicSessionFact:
     read. A concurrent first write is retried once as an update."""
     pid = _pid(project)
     canonical = canonical_unit_id(unit_id)
-    values = _fact_values(fields)
+    values = _fact_values(fields, project_id=pid, unit=unit, unit_id=canonical)
     for attempt in range(2):
         try:
             with transaction.atomic():
