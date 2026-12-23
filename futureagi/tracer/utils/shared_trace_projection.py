@@ -188,10 +188,7 @@ class _ScrubBudget:
 
     def account(self, value: Any) -> None:
         self._charge(value)
-        if (
-            self.scanned > SHARED_SCRUB_MAX_CHARS
-            or time.monotonic() > self.deadline
-        ):
+        if self.scanned > SHARED_SCRUB_MAX_CHARS or time.monotonic() > self.deadline:
             raise _ScrubBudgetExceeded()
 
     def _charge(self, value: Any) -> None:

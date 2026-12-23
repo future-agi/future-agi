@@ -613,9 +613,9 @@ class SharedIssueSidebarView(APIView):
             from tracer.utils.shared_trace_projection import project_shared_feed_payload
 
             sidebar = FeedSidebarSerializer(result).data
-            return project_shared_feed_payload(
-                {"sidebar": sidebar}, group.project_id
-            )["sidebar"]
+            return project_shared_feed_payload({"sidebar": sidebar}, group.project_id)[
+                "sidebar"
+            ]
 
         try:
             data = _in_link_workspace(link, _build)
