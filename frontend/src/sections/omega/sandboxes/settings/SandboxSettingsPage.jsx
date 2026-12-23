@@ -37,12 +37,14 @@ import { formatSeconds } from "../lib/runOptions";
 import { useMayEditSandboxSettings } from "../lib/settingsRole";
 import {
   buildSettingsPayload,
-  commandLimitSeconds,
+  commandLimit,
   defaultTemplateChoices,
   effectiveMaxActiveCeiling,
+  formOver,
   keptLocked,
   orderSizes,
   reconcileDefaults,
+  refusedHidden,
   refusedItems,
   runnableSizes,
   settingsCanOffer,
@@ -521,7 +523,7 @@ function SettingsForm({ view, onCheckAgain }) {
   }, [hash]);
 
   const errors = validateSettings(form, view);
-  const commandLimit = commandLimitSeconds(view);
+  const limit = commandLimit(view);
   const { maxActiveCeiling, clampedByDeployment } =
     effectiveMaxActiveCeiling(view);
   const maxActiveHelper = clampedByDeployment
@@ -598,17 +600,32 @@ function SettingsForm({ view, onCheckAgain }) {
   if (templatesLocked) templateHelp = DEFAULT_HELP.noTemplate;
   else if (offersTemplate) templateHelp = DEFAULT_HELP.noFit;
 
-  const save = async () => {
+  const save = async (without = []) => {
     setSaving(true);
     setError(null);
+    let sent = {};
     try {
-      await api.saveSettings(payload);
+      // The page may have been open for long, and a save replaces everything.
+      const now = await api.settings();
+      const next = formOver(now, initial, form);
+      const [clash] = Object.values(validateSettings(next, now));
+      if (clash) {
+        setError({
+          message: `These settings have changed since you opened the page, and your change no longer fits them: ${clash.replace(/\.$/, "")}. Nothing was saved. Load the page again to see them.`,
+        });
+        return;
+      }
+      sent = buildSettingsPayload(next, now, { without });
+      await api.saveSettings(sent);
       await queryClient.invalidateQueries({
         queryKey: sandboxKeys.all(currentWorkspaceId ?? "none"),
       });
       enqueueSnackbar("Sandbox settings saved", { variant: "success" });
     } catch (failure) {
-      setError(failure.message || "The settings could not be saved.");
+      setError({
+        message: failure.message || "The settings could not be saved.",
+        hidden: [...without, ...refusedHidden(failure, sent)],
+      });
     } finally {
       setSaving(false);
     }
@@ -834,22 +851,42 @@ function SettingsForm({ view, onCheckAgain }) {
               ))}
           </TextField>
         </Box>
-        {commandLimit !== null && (
+        {limit && (
           <Typography
             typography="s2"
             color="text.secondary"
             data-testid="settings-command-limit"
             sx={{ pt: 1.5 }}
           >
-            Commands may run up to {formatSeconds(commandLimit)}. This was set
-            through the API; saving this page keeps it.
+            Commands may run up to {formatSeconds(limit.seconds)}.{" "}
+            {limit.stored > limit.seconds
+              ? `The ${formatSeconds(limit.stored)} set through the API is more than this deployment allows now${canEdit ? "; saving this page lowers it" : ""}.`
+              : `This was set through the API${canEdit ? "; saving this page keeps it" : ""}.`}
           </Typography>
         )}
       </Section>
 
       {error && (
-        <Alert severity="error" data-testid="sandbox-settings-error">
-          {error}
+        <Alert
+          severity="error"
+          data-testid="sandbox-settings-error"
+          action={
+            error.hidden?.length > 0 && (
+              <Button
+                size="small"
+                color="inherit"
+                disabled={saving}
+                onClick={() => save(error.hidden)}
+                data-testid="sandbox-settings-save-without"
+              >
+                Save without {error.hidden.length === 1 ? "it" : "them"}
+              </Button>
+            )
+          }
+        >
+          {error.message}
+          {error.hidden?.length > 0 &&
+            ` ${error.hidden.join(", ")} ${error.hidden.length === 1 ? "was" : "were"} set through the API, not on this page.`}
         </Alert>
       )}
       {canEdit && (
@@ -869,7 +906,7 @@ function SettingsForm({ view, onCheckAgain }) {
             color="primary"
             loading={saving}
             disabled={!dirty || Object.keys(errors).length > 0}
-            onClick={save}
+            onClick={() => save()}
             data-testid="sandbox-settings-save"
           >
             Save
@@ -919,7 +956,7 @@ function SettingsBody({ onRead }) {
         // never told to ask their workspace admin.
         canEdit={
           unavailable.fromError
-            ? (unavailable.canEdit ?? byRole)
+            ? unavailable.canEdit ?? byRole
             : Boolean(unavailable.canEdit || byRole)
         }
         fromError={unavailable.fromError}
