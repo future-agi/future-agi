@@ -16,12 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/redis/go-redis/v9"
 )
@@ -254,7 +257,7 @@ func TestResponseCacheKeepsCompletionPromptListsApart(t *testing.T) {
 
 // twoProviderCacheServer serves gpt-5.5 from providers a and b, which answer
 // with their names, through both cache layers. calls counts provider calls.
-func twoProviderCacheServer(t *testing.T, change func(*config.Config)) (srv *Server, calls *atomic.Int32) {
+func twoProviderCacheServer(t *testing.T, change func(*config.Config), redisClients ...*redisstate.Client) (srv *Server, calls *atomic.Int32) {
 	t.Helper()
 	calls = new(atomic.Int32)
 	cfg := config.DefaultConfig()
@@ -281,7 +284,7 @@ func twoProviderCacheServer(t *testing.T, change func(*config.Config)) (srv *Ser
 	tenants.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}})
 	plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
 	plugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(100))
-	srv = New(cfg, "", registry, pipeline.NewEngine(plugin), nil, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	srv = New(cfg, "", registry, pipeline.NewEngine(plugin), nil, nil, nil, nil, testModelDBPtr(), tenants, nil, redisClients...)
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv, calls
@@ -361,6 +364,58 @@ func TestResponseCacheKeepsLocksAndRulesApart(t *testing.T) {
 		srv.httpServer.Handler.ServeHTTP(w, req)
 		if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != step.cache || !strings.Contains(w.Body.String(), step.answer) {
 			t.Errorf("request %d %+v: %d %q %s", i+1, step, w.Code, got, w.Body)
+		}
+	}
+}
+
+// A queued job that is kept in Redis has its lock only in the metadata it was
+// stored with. It still gets the answer of the locked provider.
+func TestResponseCacheKeepsTheLockOfAQueuedJob(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, err := redisstate.NewClient(redisstate.Config{Address: addr, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	srv, _ := twoProviderCacheServer(t, func(cfg *config.Config) {
+		cfg.Redis.Prefix = fmt.Sprintf("agentcc-test:queued-lock:%d:", time.Now().UnixNano())
+		cfg.ModelMap = map[string]string{"gpt-5.5": "a"}
+		cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true}
+	}, client)
+	const body = `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`
+	if status, answer := cacheAsk(t, srv, "/v1/chat/completions", body); status != "miss" || !strings.Contains(answer, "from-a") {
+		t.Fatalf("setup: %q %s, want a miss answered by a", status, answer)
+	}
+	for _, tc := range []struct{ lock, cache, answer string }{
+		{"b", "miss", "from-b"}, {"b", "hit_exact", "from-b"}, {"", "hit_exact", "from-a"},
+	} {
+		metadata := map[string]string{"org_id": "org-cache", "key_org_id": "org-cache", "key_type": "internal"}
+		if tc.lock != "" {
+			metadata["provider_locked"], metadata["provider_lock_target"] = "true", tc.lock
+		}
+		var req models.ChatCompletionRequest
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatal(err)
+		}
+		job := &async.Job{
+			ID: async.GenerateJobID(), Status: async.StatusQueued, OrgID: "org-cache", EndpointType: "chat",
+			Request: &req, Metadata: metadata, CreatedAt: time.Now(), TTL: time.Minute, ExpiresAt: time.Now().Add(time.Hour),
+		}
+		if err := srv.asyncWorker.Submit(job); err != nil {
+			t.Fatal(err)
+		}
+		var done *async.Job
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if done = srv.handlers.asyncStore.Get(job.ID); done != nil && (done.Status == async.StatusCompleted || done.Status == async.StatusFailed) {
+				break
+			}
+		}
+		answer, _ := json.Marshal(done)
+		if done == nil || done.Status != async.StatusCompleted || done.Metadata["cache_status"] != tc.cache || !strings.Contains(string(answer), tc.answer) {
+			t.Errorf("job with lock %q: %s, want %s %s", tc.lock, answer, tc.cache, tc.answer)
 		}
 	}
 }

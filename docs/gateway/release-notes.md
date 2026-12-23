@@ -139,61 +139,6 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
 
-### Response cache: a stored answer goes only to a request that asks the same
-
-- The exact cache compares the whole request. It had left out some settings,
-  such as `reasoning_effort`, `top_k`, `stop`, `presence_penalty`,
-  `frequency_penalty` and `logit_bias`, so a request could get the answer to one
-  that differed only in those. A field the gateway does not know counts too, and
-  so do `provider`, `models`, `route`, `plugins`, `transforms`, a provider lock
-  (`x-agentcc-provider-lock`), the provider that a conditional route chose and
-  the `fallback` section of `x-agentcc-config`.
-  Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and
-  `prompt_cache_key` are left out.
-- The semantic tier of a self-hosted gateway (`cache.semantic`) no longer answers
-  from a similar question. The last user message must have the same words in the
-  same order. Only letter case, runs of spaces, and one `.`, `,`, `;` or `:`
-  directly after a word are ignored, so "US" and "us" match, and "It is ready?"
-  and "It is ready." do not. Indentation is a run of spaces: the same code
-  indented by two and by four spaces matches.
-- `cache.semantic.threshold` is accepted and has no effect. A semantic hit
-  reports the similarity `1.0000`.
-- A `/v1/completions` request with a list of prompts is not cached on an
-  OpenAI-compatible provider. It could share an entry with the one prompt that
-  the joined list spells.
-- The answer to a call whose `max_tokens` a cost cap lowered
-  (`x-agentcc-max-tokens-clamped`) is not stored. The same request without the
-  cap could get the short answer.
-- `/v1/completions` and `/v1/chat/completions` still share an entry when the
-  prompt is the only message and the settings are equal. Each gets the answer in
-  the shape of its own endpoint, also through an OpenAI-compatible provider.
-- Entries stored before the upgrade are not read, except under a caller's own
-  key. They expire as before.
-- Known limit: when an organization changes the default output limit of a model,
-  entries stored before the change are served until they expire.
-- A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
-  mixed into it, so requests that send the same key share an entry.
-
-Proof: `TestResponseCacheKeyCoversEverySetting`,
-`TestResponseCacheTextMatchKeepsTheQuestion`,
-`TestCacheKeyDecidesEveryRequestField`,
-`TestCacheKeyDecidesEveryRoutingOption`, `TestCacheKeyOfExtraFields`,
-`TestTextToken`, `TestBackendMatrix_OnlyTheSameTextHits`,
-`TestBackendMatrix_OldEntryIsNeverServed`,
-`TestRemoteBackendsCheckTheEntryTheyGet`, `TestOldKeyIsNeverRead`,
-`TestSemanticCacheOrgThresholdHasNoEffect`, `TestResponseCacheKeepsProvidersApart`,
-`TestResponseCacheKeepsLocksAndRulesApart`,
-`TestResponseCacheKeepsCompletionPromptListsApart`,
-`TestResponseCacheHitsAcrossBalancedProviders`,
-`TestResponseCacheKeepsOpenRouterFieldsApart`,
-`TestResponseCacheLeavesOutCallsWithALoweredLimit`,
-`TestResponseCacheHitKeepsTheShapeOfTheEndpoint`,
-`TestChatCacheHitFromNativeCompletion`.
-
-**Who notices:** organizations with the response cache on. They get fewer hits,
-and none just after the upgrade. **What to do:** nothing, or remove
-`threshold` from `cache.semantic`.
-
 ### Provider lock and data policy: they hold on every endpoint with the shared provider lookup
 
 An organization's `routing.provider_lock` and `routing.data_policy` applied
@@ -318,6 +263,62 @@ Proof: `internal/server`
 **Who notices:** a caller that sends a longer name, or a whole document as a
 metadata value. **What to do:** shorten the name, and send long content in the
 request itself.
+
+### Response cache: a stored answer goes only to a request that asks the same
+
+- The exact cache compares the whole request. It had left out some settings,
+  such as `reasoning_effort`, `top_k`, `stop`, `presence_penalty`,
+  `frequency_penalty` and `logit_bias`, so a request could get the answer to one
+  that differed only in those. A field the gateway does not know counts too, and
+  so do `provider`, `models`, `route`, `plugins`, `transforms`, a provider lock
+  (`x-agentcc-provider-lock`), the provider that a conditional route chose and
+  the `fallback` section of `x-agentcc-config`.
+  Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and
+  `prompt_cache_key` are left out.
+- The semantic tier of a self-hosted gateway (`cache.semantic`) no longer answers
+  from a similar question. The last user message must have the same words in the
+  same order. Only letter case, runs of spaces, and one `.`, `,`, `;` or `:`
+  directly after a word are ignored, so "US" and "us" match, and "It is ready?"
+  and "It is ready." do not. Indentation is a run of spaces: the same code
+  indented by two and by four spaces matches.
+- `cache.semantic.threshold` is accepted and has no effect. A semantic hit
+  reports the similarity `1.0000`.
+- A `/v1/completions` request with a list of prompts is not cached on an
+  OpenAI-compatible provider. It could share an entry with the one prompt that
+  the joined list spells.
+- The answer to a call whose `max_tokens` a cost cap lowered
+  (`x-agentcc-max-tokens-clamped`) is not stored. The same request without the
+  cap could get the short answer.
+- `/v1/completions` and `/v1/chat/completions` still share an entry when the
+  prompt is the only message and the settings are equal. Each gets the answer in
+  the shape of its own endpoint, also through an OpenAI-compatible provider.
+- Entries stored before the upgrade are not read, except under a caller's own
+  key. They expire as before.
+- Known limit: when an organization changes the default output limit of a model,
+  entries stored before the change are served until they expire.
+- A caller's own key (`x-agentcc-cache-key`) works as before: the request is not
+  mixed into it, so requests that send the same key share an entry.
+
+Proof: `TestResponseCacheKeyCoversEverySetting`,
+`TestResponseCacheTextMatchKeepsTheQuestion`,
+`TestCacheKeyDecidesEveryRequestField`,
+`TestCacheKeyDecidesEveryRoutingOption`, `TestCacheKeyOfExtraFields`,
+`TestTextToken`, `TestBackendMatrix_OnlyTheSameTextHits`,
+`TestBackendMatrix_OldEntryIsNeverServed`,
+`TestRemoteBackendsCheckTheEntryTheyGet`, `TestOldKeyIsNeverRead`,
+`TestSemanticCacheOrgThresholdHasNoEffect`, `TestResponseCacheKeepsProvidersApart`,
+`TestResponseCacheKeepsLocksAndRulesApart`,
+`TestResponseCacheKeepsTheLockOfAQueuedJob`,
+`TestResponseCacheKeepsCompletionPromptListsApart`,
+`TestResponseCacheHitsAcrossBalancedProviders`,
+`TestResponseCacheKeepsOpenRouterFieldsApart`,
+`TestResponseCacheLeavesOutCallsWithALoweredLimit`,
+`TestResponseCacheHitKeepsTheShapeOfTheEndpoint`,
+`TestChatCacheHitFromNativeCompletion`.
+
+**Who notices:** organizations with the response cache on. They get fewer hits,
+and none just after the upgrade. **What to do:** nothing, or remove
+`threshold` from `cache.semantic`.
 
 ### Org rate limits: embeddings counted, the user header everywhere, token limits admit by estimate
 
@@ -4581,17 +4582,6 @@ neither served nor named is dropped, as before.
 - **A cached answer is not rate-limited** (C66). An answer served from the
   response cache is not counted against, or refused by, any rate limit: the
   cache answers before the rate limit is checked.
-- **A cache hit on `/v1/completions` through an OpenAI-compatible provider
-  is answered 500.** Such a provider gets the legacy request as written.
-  Its answer is stored, but a later request that hits the entry is answered
-  500 `internal_error` ("no response from provider") without calling the
-  upstream, and without the cached answer. Entries are keyed by the chat
-  form of the request, not by its route, so an entry a matching
-  `/v1/chat/completions` request stored is hit the same way. A
-  `/v1/completions` request translated for any other provider is served
-  from the cache. This needs a response cache the gateway's operator turned
-  on and an organization that turned its own on; the hosted gateway's cache
-  is off (H2).
 - **An organization's settings reach the other replicas at their next
   sync.** A change saved in the console is pushed to one gateway replica,
   which applies it at once. Additive or relaxing changes reach every other

@@ -562,8 +562,10 @@ func namespaceWithRouting(ns string, rc *models.RequestContext) string {
 		Plugins:        rc.Routing.Plugins,
 		Transforms:     rc.Routing.Transforms,
 	}
-	if rc.ProviderLocked {
-		r.LockedProvider = rc.LockedProvider
+	// From the metadata, which callers cannot set: a queued job that another
+	// replica runs has the lock only there.
+	if rc.Metadata["provider_locked"] == "true" {
+		r.LockedProvider = rc.Metadata["provider_lock_target"]
 	}
 	if rc.Metadata["routing_rule"] != "" {
 		r.RuledProvider = rc.Provider
