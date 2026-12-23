@@ -8,6 +8,9 @@ import { paths } from "src/routes/paths";
 import { GatewayContext } from "../context/GatewayContext";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 
+// Org config > Security holds the request log storage mode.
+const LOG_STORAGE_HREF = `${paths.dashboard.gateway.settings}?tab=org-config&section=security`;
+
 function Notice({ gatewayId }) {
   const { data } = useGatewayConfig(gatewayId, {
     meta: { errorHandled: true },
@@ -24,7 +27,7 @@ function Notice({ gatewayId }) {
       <Link
         color="text.link"
         component={RouterLink}
-        href={paths.dashboard.gateway.settings}
+        href={LOG_STORAGE_HREF}
         underline="hover"
         fontWeight="fontWeightMedium"
       >

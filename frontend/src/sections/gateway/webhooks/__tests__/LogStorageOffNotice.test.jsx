@@ -93,7 +93,10 @@ describe("The Webhooks page while request logging is off", () => {
     );
     expect(
       within(notice).getByRole("link", { name: "Gateway settings" }),
-    ).toHaveAttribute("href", "/dashboard/gateway/settings");
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/settings?tab=org-config&section=security",
+    );
     expect(state.asked).toContain("gw-1");
   });
 
