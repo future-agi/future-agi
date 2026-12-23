@@ -82,14 +82,16 @@ const REFUSED = new Set([401, 403]);
 
 /**
  * Deletes each snapshot, going on after one that fails, unless the next one
- * would fail in the same way. Afterwards the list says what became of those
- * that failed: an answer can be lost, and "not found" can be about the sandbox.
- * -> { deleted, gone, failed: [{ snapshot, error }], left }
+ * would fail in the same way (`stopped` says why, `left` how many were not
+ * tried). Afterwards the list says what became of those that failed: an answer
+ * can be lost, and "not found" can be about the sandbox.
+ * -> { deleted, gone, failed: [{ snapshot, error }], left, stopped }
  */
 export async function deleteEach(snapshots, { remove, list, onProgress }) {
   const failures = [];
   let deleted = 0;
   let tried = 0;
+  let stopped;
   for (const snapshot of snapshots) {
     onProgress?.(tried);
     tried += 1;
@@ -99,10 +101,13 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
     } catch (error) {
       const before = failures[failures.length - 1];
       failures.push({ snapshot, error, at: tried });
-      if (REFUSED.has(error?.status)) break;
       // Two in a row without any answer: the server can't be reached.
-      if (!error?.status && before?.at === tried - 1 && !before.error?.status)
+      const lost =
+        !error?.status && before?.at === tried - 1 && !before.error?.status;
+      if (REFUSED.has(error?.status) || lost) {
+        stopped = error;
         break;
+      }
     }
   }
   const now = failures.length > 0 ? await list().catch(() => null) : null;
@@ -110,10 +115,12 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
   let gone = 0;
   for (const { snapshot, error } of failures) {
     if (!now || has(now, snapshot)) failed.push({ snapshot, error });
-    else if (error?.status === 404) gone += 1;
+    // Only an answer that never came can hide a deletion of ours. After any
+    // other one, somebody else was quicker.
+    else if (error?.status) gone += 1;
     else deleted += 1;
   }
-  return { deleted, gone, failed, left: snapshots.length - tried };
+  return { deleted, gone, failed, left: snapshots.length - tried, stopped };
 }
 
 export { count as countSnapshots };

@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import SnapshotsTab from "../detail/SnapshotsTab";
 import { renderSandboxes, sandboxView } from "./helpers";
@@ -98,9 +98,10 @@ describe("deleting snapshots", () => {
     expect(api.deleteSnapshot).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
     expect(await screen.findByText("Deleted 2 snapshots.")).toBeInTheDocument();
+    // The oldest goes first: when it stops halfway, the newer ones are left.
     expect(api.deleteSnapshot.mock.calls).toEqual([
-      ["sbx-1", "snap-older"],
       ["sbx-1", "snap-oldest"],
+      ["sbx-1", "snap-older"],
     ]);
     await waitFor(() =>
       expect(screen.getAllByTestId("snapshot-row")).toHaveLength(1),
@@ -138,7 +139,7 @@ describe("deleting snapshots", () => {
     api.deleteSnapshot.mockImplementation(async (_sandboxId, id) => forget(id));
     fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
     await waitFor(() =>
-      expect(api.deleteSnapshot.mock.calls).toEqual([["sbx-1", "snap-older"]]),
+      expect(api.deleteSnapshot.mock.calls).toEqual([["sbx-1", "snap-oldest"]]),
     );
     await waitFor(() =>
       expect(screen.queryByTestId("snapshot-prune-dialog")).toBeNull(),
@@ -201,6 +202,78 @@ describe("deleting snapshots", () => {
       "1 snapshot could not be deleted: Only its creator can change it. The other 1 was not tried.",
     );
     expect(api.deleteSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays open and says how many were not tried when the refused one is gone too", async () => {
+    const { api, forget } = three();
+    api.deleteSnapshot.mockImplementation(async (_sandboxId, id) => {
+      // A teammate was quicker, and this person may not delete here.
+      forget(id);
+      throw Object.assign(new Error("Only its creator can change it."), {
+        status: 403,
+      });
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "1 snapshot was already gone. 1 snapshot was not tried: Only its creator can change it.",
+    );
+    expect(screen.getByTestId("snapshot-prune-dialog")).toHaveTextContent(
+      "Delete 1 snapshot?",
+    );
+  });
+
+  it("runs once on a double-click", async () => {
+    const { api } = three();
+    await askToKeep("1");
+    const confirm = screen.getByTestId("snapshot-prune-confirm");
+    // Both clicks come before the page is drawn again.
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
+    await screen.findByText("Deleted 2 snapshots.");
+    expect(api.deleteSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that it reads the list first, and nothing is deleted without one", async () => {
+    const { api } = three();
+    await askToKeep("1");
+    let answer;
+    api.snapshots.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Checking the list…",
+    );
+    await act(async () => answer(undefined));
+    const error = await screen.findByTestId("snapshot-prune-error");
+    expect(error).toHaveTextContent("so nothing was deleted.");
+    expect(error).not.toHaveTextContent(/undefined|reading/);
+    expect(api.deleteSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("doesn't say that nothing was deleted when an earlier try deleted some", async () => {
+    const { api } = three();
+    api.deleteSnapshot.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("Busy."), { status: 503 });
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "Deleted 1 snapshot. 1 snapshot could not be deleted: Busy.",
+    );
+    api.snapshots.mockRejectedValueOnce(new Error("The server had a problem."));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("snapshot-prune-error")).toHaveTextContent(
+        "so nothing more was deleted.",
+      ),
+    );
   });
 
   it("gives each different reason once", async () => {

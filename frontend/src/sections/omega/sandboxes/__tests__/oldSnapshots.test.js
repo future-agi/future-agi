@@ -144,6 +144,12 @@ describe("old snapshots", () => {
     ]);
     expect(remove).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ deleted: 1, gone: 0, left: 2 });
+    expect(result.stopped.status).toBe(status);
+  });
+
+  it("doesn't count one as its own that was refused and is gone", async () => {
+    const { result } = await run({ a: refusal(403), b: refusal(500) });
+    expect(result).toMatchObject({ deleted: 0, gone: 1, failed: [], left: 3 });
   });
 
   it("stops after two in a row without any answer", async () => {
@@ -152,6 +158,6 @@ describe("old snapshots", () => {
     expect(remove).toHaveBeenCalledTimes(4);
     const twice = await run({ a: lost, b: lost });
     expect(twice.remove).toHaveBeenCalledTimes(2);
-    expect(twice.result.left).toBe(2);
+    expect(twice.result).toMatchObject({ deleted: 2, left: 2, stopped: lost });
   });
 });

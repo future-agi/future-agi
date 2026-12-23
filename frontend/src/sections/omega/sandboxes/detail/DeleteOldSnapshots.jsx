@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -12,6 +12,7 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import { requireList } from "src/sections/omega/shared";
 
 import { useSandboxMutation } from "../api/queries";
 import { formatDateTime } from "../lib/format";
@@ -25,28 +26,44 @@ import {
   wrongNumber,
 } from "../lib/oldSnapshots";
 
-/** Why some could not be deleted: each different reason once. */
-function failedLine({ failed, left }) {
+/** Why some are still there: each different reason once. */
+function failedLine({ failed, left, stopped }) {
+  const were = left === 1 ? "was" : "were";
+  if (failed.length === 0)
+    return `${countSnapshots(left)} ${were} not tried: ${sandboxErrorText(stopped)}`;
   const reasons = failed.map(({ error }) => sandboxErrorText(error));
   return [
     `${countSnapshots(failed.length)} could not be deleted: ${[...new Set(reasons)].join(" ")}`,
-    left > 0 && `The other ${left} ${left === 1 ? "was" : "were"} not tried.`,
+    left > 0 && `The other ${left} ${were} not tried.`,
   ]
     .filter(Boolean)
     .join(" ");
 }
 
+const isUnfinished = (result) =>
+  Boolean(result) && (result.failed.length > 0 || result.left > 0);
+
 function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
-  const [progress, setProgress] = useState({ at: 1, of: 1 });
+  // Null while the list is read, before anything is deleted.
+  const [progress, setProgress] = useState(null);
+  const [deletedBefore, setDeletedBefore] = useState(0);
+  // A second click can come before the button is locked.
+  const running = useRef(false);
   // Never more than was chosen: a snapshot taken since is not added.
   const { targets } = stillOld(chosen, snapshots, numbers);
   const remove = useSandboxMutation(
     async (api) => {
-      const list = () => api.snapshots(sandbox.id);
+      const list = async () =>
+        requireList(
+          { snapshots: await api.snapshots(sandbox.id) },
+          "snapshots",
+        );
+      setProgress(null);
       // The list on the page may be old, and this can't be undone.
       const now = stillOld(targets, await list(), numbers);
-      const result = await deleteEach(now.targets, {
+      // The oldest first, so that the newer ones are left when it stops.
+      const result = await deleteEach([...now.targets].reverse(), {
         remove: (snapshot) => api.deleteSnapshot(sandbox.id, snapshot.id),
         list,
         onProgress: (index) =>
@@ -56,7 +73,10 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
     },
     {
       onSuccess: (result) => {
-        if (result.failed.length > 0) return;
+        if (isUnfinished(result)) {
+          setDeletedBefore((before) => before + result.deleted);
+          return;
+        }
         enqueueSnackbar(deletedLine(result), {
           variant: result.kept > 0 ? "info" : "success",
         });
@@ -64,7 +84,16 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
       },
     },
   );
-  const failed = remove.data?.failed ?? [];
+  const start = () => {
+    if (running.current) return;
+    running.current = true;
+    remove.mutate(undefined, {
+      onSettled: () => {
+        running.current = false;
+      },
+    });
+  };
+  const unfinished = isUnfinished(remove.data);
   const oldest = targets[targets.length - 1];
   const total = countSnapshots(targets.length);
   return (
@@ -91,10 +120,12 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
         )}
         {remove.isPending && (
           <Typography typography="s1" color="text.secondary" role="status">
-            Deleting {progress.at} of {progress.of}…
+            {progress
+              ? `Deleting ${progress.at} of ${progress.of}…`
+              : "Checking the list…"}
           </Typography>
         )}
-        {failed.length > 0 && !remove.isPending && (
+        {unfinished && !remove.isPending && (
           <Alert severity="error" data-testid="snapshot-prune-error">
             {[deletedLine(remove.data), failedLine(remove.data)]
               .filter(Boolean)
@@ -103,26 +134,25 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
         )}
         {remove.error && (
           <Alert severity="error" data-testid="snapshot-prune-error">
-            The list of snapshots could not be read, so nothing was deleted.{" "}
+            The list of snapshots could not be read, so nothing{" "}
+            {deletedBefore > 0 ? "more " : ""}was deleted.{" "}
             {sandboxErrorText(remove.error)}
           </Alert>
         )}
       </DialogContent>
       <DialogActions>
         <Button color="inherit" onClick={onClose} disabled={remove.isPending}>
-          {failed.length > 0 || targets.length === 0 ? "Close" : "Cancel"}
+          {unfinished || targets.length === 0 ? "Close" : "Cancel"}
         </Button>
         {targets.length > 0 && (
           <LoadingButton
             variant="contained"
             color="error"
             loading={remove.isPending}
-            onClick={() => remove.mutate()}
+            onClick={start}
             data-testid="snapshot-prune-confirm"
           >
-            {failed.length > 0 || remove.error
-              ? "Try again"
-              : `Delete ${total}`}
+            {unfinished || remove.error ? "Try again" : `Delete ${total}`}
           </LoadingButton>
         )}
       </DialogActions>
