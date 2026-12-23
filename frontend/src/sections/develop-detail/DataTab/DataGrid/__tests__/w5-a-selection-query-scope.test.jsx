@@ -300,7 +300,10 @@ beforeEach(() => {
       data: { result: { table: ROWS[query], metadata: { has_more: false } } },
     };
   });
-  h.remove.mockResolvedValue({ data: { result: {} } });
+  // DeleteRowView's answer (develop_dataset.py): a sentence, no count.
+  h.remove.mockResolvedValue({
+    data: { status: true, result: "Row deleted successfully" },
+  });
   h.post.mockResolvedValue({ data: { result: { rows: 2, cells: 4 } } });
   const noNetwork = () => {
     throw new Error("Network is forbidden in this test");
@@ -497,8 +500,9 @@ describe("W5-A-002 launch classic search selection scope", () => {
 });
 
 // dataset_version_save.py takes at most 10,000 row ids an operation and
-// snapshots at most 100,000 rows, so these deletes could never be saved.
-describe("a delete too big for a version", () => {
+// snapshots at most 100,000 rows and 128 MiB of text. The page cannot know
+// the text size, so no delete is staged on the real backend.
+describe("a delete with dataset versions claimed", () => {
   const datasetRows = (total_rows) =>
     client.setQueryData(["dataset-detail", DATASET, 0, [], [], ""], {
       data: { result: { table: ROWS.alpha, metadata: { total_rows } } },
@@ -516,25 +520,8 @@ describe("a delete too big for a version", () => {
   });
   afterEach(() => useChangeSetStore.setState({ sets: {} }));
 
-  it("stages a delete a version can save", async () => {
-    datasetRows(100_000);
-    mountToolbar();
-    selectAll();
-    clickDelete();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(h.remove).not.toHaveBeenCalled();
-    expect(useChangeSetStore.getState().getOps(DATASET)).toEqual([
-      expect.objectContaining({
-        op: "delete_rows",
-        row_ids: ["alpha-1", "alpha-2"],
-      }),
-    ]);
-  });
-
   it.each([
+    ["two rows of a small dataset", 20_000, 2],
     ["any row above 100,000 rows", 100_001, 2],
     ["more than 10,000 rows", 20_000, 10_001],
   ])("asks first, then deletes %s at once", async (_name, total, selected) => {
@@ -558,10 +545,15 @@ describe("a delete too big for a version", () => {
       { data: { row_ids: ["alpha-1", "alpha-2"], selected_all_rows: false } },
     );
     expect(useChangeSetStore.getState().getOps(DATASET)).toEqual([]);
+    // Nothing waits for a version, so no Undo or restore is offered.
+    expect(h.snack).toHaveBeenCalledExactlyOnceWith("2 rows deleted", {
+      variant: "success",
+    });
+    expect(h.notify).not.toHaveBeenCalled();
   });
 
   it("asks for the unsaved changes to be saved or discarded first", () => {
-    datasetRows(100_001);
+    datasetRows(20_000);
     useChangeSetStore.getState().addOp(DATASET, {
       op: "update_cell",
       row_id: "alpha-1",
@@ -573,10 +565,155 @@ describe("a delete too big for a version", () => {
     clickDelete();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(h.snack).toHaveBeenCalledWith(
-      expect.stringMatching(/^Save or discard your unsaved changes first/),
+      expect.stringMatching(
+        /^Save or discard your unsaved changes first.*can't be undone\.$/,
+      ),
       { variant: "info" },
     );
     expectNoWrites();
+    // The edit still waits, and no delete joined it.
+    expect(useChangeSetStore.getState().getOps(DATASET)).toEqual([
+      expect.objectContaining({ op: "update_cell", value: "edited" }),
+    ]);
+  });
+});
+
+// DeleteRowView reads no filter with `selected_all_rows: true`: it deletes
+// every row of the dataset but `row_ids`. A narrowed grid must never send it.
+describe("the delete of a select-all", () => {
+  const settle = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  const setView = (patch) =>
+    useDataGridViewStore.setState({
+      views: {
+        [DATASET]: {
+          ...useDataGridViewStore.getState().view(DATASET),
+          ...patch,
+        },
+      },
+    });
+  const filterColumn = () =>
+    useDevelopFilterStore.setState({
+      filters: [
+        {
+          id: "f1",
+          columnId: "c1",
+          filterConfig: {
+            filterType: "text",
+            filterOp: "equals",
+            filterValue: "alpha",
+          },
+        },
+      ],
+    });
+  const tableReads = () =>
+    h.get.mock.calls.filter(
+      ([url]) => url === endpoints.develop.getDatasetDetail(DATASET),
+    );
+  const expectDeleted = (data) =>
+    expect(h.remove).toHaveBeenCalledExactlyOnceWith(
+      endpoints.develop.deleteDatasetRow(DATASET),
+      { data },
+    );
+
+  beforeEach(() => {
+    setLaunchOverrideForTest({
+      launch: true,
+      experimentsBasic: true,
+      madeReal: madeRealSurfaceIds(),
+    });
+    useChangeSetStore.setState({ sets: {} });
+    useDevelopSearchStore.setState({ search: "" });
+    // GetDatasetTableView's answer: the rows the filters leave.
+    h.get.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          metadata: {
+            dataset_name: "Query scope",
+            total_rows: 2,
+            total_pages: 1,
+            page_size: 500,
+            current_page_index: 0,
+            has_more: false,
+            next_page_index: null,
+            next_cursor: null,
+            is_exact: false,
+            snapshot_bound: false,
+            error_messages: [],
+          },
+          column_config: [],
+          table: ROWS.alpha.map((row, order) => ({ ...row, order })),
+        },
+      },
+    });
+  });
+
+  it.each([
+    ["every row", []],
+    ["every row but the unticked one", ["alpha-1"]],
+  ])(
+    "deletes %s of an unfiltered dataset in one short request",
+    async (_label, unticked) => {
+      mountToolbar();
+      selectAll(unticked);
+      fireEvent.click(openAction("Delete"));
+      await settle();
+      // No row is read or named first: a big dataset's ids pass the server's
+      // body limit.
+      expect(tableReads()).toHaveLength(0);
+      expectDeleted({ row_ids: unticked, selected_all_rows: true });
+      expect(h.snack).toHaveBeenCalledExactlyOnceWith(
+        "Rows deleted successfully",
+        { variant: "success" },
+      );
+    },
+  );
+
+  it.each([
+    ["a column filter", filterColumn],
+    ["a search", () => useDevelopSearchStore.setState({ search: "alpha" })],
+    ["a split", () => setView({ splitIds: ["split-1"] })],
+    ["Failed only", () => setView({ failedOnly: true })],
+    ["a set of linked rows", () => setView({ rowIds: ["alpha-1", "alpha-2"] })],
+    ["a linked split", () => setView({ pendingSplitNames: "hard" })],
+  ])("names the rows when %s narrows the grid", async (_label, narrow) => {
+    narrow();
+    mountToolbar();
+    selectAll(["alpha-1"]);
+    fireEvent.click(openAction("Delete"));
+    await settle();
+    expect(tableReads()).toHaveLength(1);
+    expectDeleted({ row_ids: ["alpha-2"], selected_all_rows: false });
+  });
+
+  it("names the rows when a filter comes on after the confirm opened", async () => {
+    mountToolbar();
+    selectAll();
+    const confirm = openAction("Delete");
+    act(filterColumn);
+    fireEvent.click(confirm);
+    await settle();
+    expectDeleted({
+      row_ids: ["alpha-1", "alpha-2"],
+      selected_all_rows: false,
+    });
+  });
+
+  it("deletes nothing when the filtered rows cannot be read", async () => {
+    filterColumn();
+    h.get.mockRejectedValue(new Error("Request failed with status code 500"));
+    mountToolbar();
+    selectAll();
+    fireEvent.click(openAction("Delete"));
+    await settle();
+    expectNoWrites();
+    expect(h.snack).toHaveBeenCalledExactlyOnceWith(
+      "Couldn't delete the rows.",
+      { variant: "error" },
+    );
   });
 });
 

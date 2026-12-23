@@ -107,9 +107,11 @@ describe("useRowActions duplicate", () => {
     );
   });
 
-  // A version snapshots at most 100,000 rows (dataset_version_save.py).
+  // A version snapshots at most 100,000 rows and 128 MiB of text
+  // (dataset_version_save.py), and the page cannot know the text size.
   describe("deleting the row of a versioned dataset", () => {
-    it("stages the delete up to the snapshot limit", () => {
+    it("stages the delete only where edits are versioned", () => {
+      h.classicWrites = false;
       const { result, changeSet } = renderActions({ datasetRows: 100_000 });
       expect(result.current.deletesNow).toBe(false);
       act(() => result.current.remove());
@@ -120,9 +122,16 @@ describe("useRowActions duplicate", () => {
       });
     });
 
-    it("deletes at once above the limit", async () => {
-      h.remove.mockResolvedValue({ data: { result: "Row deleted" } });
-      const { result, changeSet } = renderActions({ datasetRows: 100_001 });
+    it.each([
+      ["when field edits save at once", true, 20_000],
+      ["above the row limit", false, 100_001],
+    ])("deletes at once %s", async (_label, classicWrites, datasetRows) => {
+      h.classicWrites = classicWrites;
+      // DeleteRowView's answer (develop_dataset.py).
+      h.remove.mockResolvedValue({
+        data: { status: true, result: "Row deleted successfully" },
+      });
+      const { result, changeSet } = renderActions({ datasetRows });
       expect(result.current.deletesNow).toBe(true);
       const onDeleted = vi.fn();
       await act(() => result.current.remove({ onDeleted }));
@@ -132,11 +141,16 @@ describe("useRowActions duplicate", () => {
       );
       expect(onDeleted).toHaveBeenCalledTimes(1);
       expect(changeSet.addOp).not.toHaveBeenCalled();
+      // Final: the toast offers no Undo.
+      expect(h.notify).toHaveBeenCalledExactlyOnceWith("This row deleted", {
+        key: "row-delete",
+        variant: "success",
+      });
     });
 
-    it("waits for other unsaved changes above the limit", () => {
+    it("waits for other unsaved changes", () => {
       const { result, changeSet } = renderActions({
-        datasetRows: 100_001,
+        datasetRows: 20_000,
         ops: [{ op: "update_cell", row_id: "row-2", column_id: "col-q" }],
       });
       act(() => result.current.remove());

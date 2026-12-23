@@ -219,6 +219,10 @@ describe("L1 classic writes send dev's bodies", () => {
       `/model-hub/develops/${DS}/delete_row/`,
       { data: { row_ids: ["R1", "R2"], selected_all_rows: false } },
     ]);
+    await deleteRowsClassic({ datasetId: DS, rowIds: ["R1"], allExcept: true });
+    expect(del.mock.calls[1][1]).toEqual({
+      data: { row_ids: ["R1"], selected_all_rows: true },
+    });
     await duplicateRowsClassic({ datasetId: DS, rowIds: ["R1"], copies: "2" });
     expect(post.mock.calls[1]).toEqual([
       `/model-hub/datasets/${DS}/duplicate-rows/`,

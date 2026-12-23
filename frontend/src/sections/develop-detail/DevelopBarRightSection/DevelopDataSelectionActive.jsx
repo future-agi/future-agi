@@ -59,6 +59,7 @@ import { selectionLabel } from "../DataTab/DataGrid/dataGridView";
 import { KeyCap } from "src/sections/common/ux/KeyCap";
 import {
   BULK_ROW_CAP,
+  gridIsNarrowed,
   resolveSelectedRows,
 } from "../DataTab/DataGrid/selectionRows";
 import {
@@ -165,8 +166,8 @@ const LatestSelectionBar = () => {
   const classic = caps.gridWrites === "classic";
   // duplicate-rows has no pending mode on the real backend: it saves the
   // copies at once and answers their ids, so a versioned real grid copies the
-  // classic way too (no pending change, no Undo).
-  const copiesNow = classic || caps.real;
+  // classic way too (no pending change, no Undo). Deletes follow it.
+  const writesNow = classic || caps.real;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { initiateCreateMode } = useRunExperimentStoreShallow((st) => ({
     initiateCreateMode: st.initiateCreateMode,
@@ -245,7 +246,8 @@ const LatestSelectionBar = () => {
     unCheckedHandler();
   };
 
-  // Delete is a pending change (restorable until the version is saved).
+  // Off the real backend a delete is a pending change (restorable until the
+  // version is saved).
   const deletePending = () =>
     withRows((rows) => {
       if (!rows.length) return;
@@ -277,27 +279,40 @@ const LatestSelectionBar = () => {
 
   // L1: delete now (real backend). A confirm first: there is no restore.
   const { mutate: onDeleteRowsNow, isPending: isDeletingNow } = useMutation({
-    mutationFn: () =>
-      Promise.resolve(
-        withIds((ids) =>
-          ids.length
-            ? deleteRowsClassic({ datasetId: dataset, rowIds: ids }).then(
-                () => ids,
-              )
-            : [],
-        ),
-      ),
-    onSuccess: (ids) => {
+    mutationFn: async () => {
+      // The whole dataset goes in one short request: naming every row of a
+      // big one passes the server's body limit. That form ignores filters and
+      // would delete the rows they hide, so any narrowing sends the ids.
+      if (selectAll && !gridIsNarrowed(dataset)) {
+        await deleteRowsClassic({
+          datasetId: dataset,
+          rowIds: toggledNodes,
+          allExcept: true,
+        });
+        return { ids: toggledNodes, allExcept: true };
+      }
+      const ids = await withIds((rowIds) => rowIds);
+      if (ids.length)
+        await deleteRowsClassic({ datasetId: dataset, rowIds: ids });
+      return { ids, allExcept: false };
+    },
+    onSuccess: ({ ids, allExcept }) => {
       setConfirmDelete(false);
-      if (!ids?.length) return;
+      if (!allExcept && !ids.length) return;
       trackEvent(Events.deleteRowSuccessful, {
-        [PropertyName.deleteRow]: { selectedRow: ids },
+        [PropertyName.deleteRow]: allExcept
+          ? { selectedAllExcept: ids }
+          : { selectedRow: ids },
       });
       unCheckedHandler();
       refreshGrid();
-      showSnackbar(`${rowsWord(ids.length)} deleted`, {
-        variant: "success",
-      });
+      // delete_row answers no count, so only the named rows are counted.
+      showSnackbar(
+        allExcept
+          ? "Rows deleted successfully"
+          : `${rowsWord(ids.length)} deleted`,
+        { variant: "success" },
+      );
     },
     onError: (e) => {
       setConfirmDelete(false);
@@ -306,16 +321,19 @@ const LatestSelectionBar = () => {
       });
     },
   });
-  // A version refuses a delete this big, or any delete in a dataset above the
-  // snapshot limit: those rows go at once, after the same confirm.
+  // Save version refuses a delete when the dataset's text or row count is
+  // above the snapshot limits, and the page knows only the row count. So the
+  // real backend deletes at once, after the same confirm, as it copies.
   const onDelete = () => {
     if (classic) return setConfirmDelete(true);
-    const tooBig = deleteTooBigToStage({
-      // Deletes that already wait share the version's one list of rows.
-      count: selectedCount + (deletedRowIds?.length ?? 0),
-      datasetRows: datasetRowsNow(queryClient, dataset) ?? gridTotal,
-    });
-    if (!tooBig) return deletePending();
+    const deletesNow =
+      writesNow ||
+      deleteTooBigToStage({
+        // Deletes that already wait share the version's one list of rows.
+        count: selectedCount + (deletedRowIds?.length ?? 0),
+        datasetRows: datasetRowsNow(queryClient, dataset) ?? gridTotal,
+      });
+    if (!deletesNow) return deletePending();
     if (hasPending)
       return showSnackbar(DELETE_NEEDS_NO_PENDING, { variant: "info" });
     return setConfirmDelete(true);
@@ -325,7 +343,7 @@ const LatestSelectionBar = () => {
     useMutation({
       mutationFn: () =>
         withIds((selectedIds) =>
-          copiesNow
+          writesNow
             ? duplicateRowsClassic({
                 datasetId: dataset,
                 rowIds: selectedIds,
@@ -348,7 +366,7 @@ const LatestSelectionBar = () => {
             num_copies: Number(noOfCopies),
           },
         });
-        if (copiesNow) {
+        if (writesNow) {
           // L1: dev wrote the copies already (no pending change, no Undo).
           const r = res?.data?.result ?? {};
           setIsDuplicate(false);

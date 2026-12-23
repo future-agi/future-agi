@@ -26,10 +26,14 @@ export function writeCellClassic({ datasetId, rowId, columnId, value }) {
   });
 }
 
-/** Delete rows now (soft delete on dev; there is no restore). */
-export function deleteRowsClassic({ datasetId, rowIds }) {
+/**
+ * Delete rows now (soft delete on dev; there is no restore). `allExcept`
+ * deletes every row of the dataset but `rowIds`. The server applies no filter
+ * to that form, so send it only when nothing narrows the grid.
+ */
+export function deleteRowsClassic({ datasetId, rowIds, allExcept = false }) {
   return axios.delete(endpoints.develop.deleteDatasetRow(datasetId), {
-    data: { row_ids: rowIds, selected_all_rows: false },
+    data: { row_ids: rowIds, selected_all_rows: allExcept },
   });
 }
 
@@ -46,7 +50,7 @@ export const deleteTooBigToStage = ({ count, datasetRows }) =>
   (Number(datasetRows) || 0) > MAX_VERSION_SNAPSHOT_ROWS;
 
 export const DELETE_NEEDS_NO_PENDING =
-  "Save or discard your unsaved changes first. This delete is too big to save with a version, so it happens at once.";
+  "Save or discard your unsaved changes first. This delete happens at once and can't be undone.";
 
 /**
  * The dataset's row count from the page's unfiltered first read, if loaded

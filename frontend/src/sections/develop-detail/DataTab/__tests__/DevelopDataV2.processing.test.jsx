@@ -121,7 +121,12 @@ vi.mock(
 
 import { getDatasetQueryKey } from "src/api/develop/develop-detail";
 import logger from "src/utils/logger";
-import { useDevelopSearchStore } from "../../states";
+import {
+  useDevelopFilterStore,
+  useDevelopSearchStore,
+  useDevelopSelectedRowsStore,
+} from "../../states";
+import { useDataGridViewStore } from "../DataGrid/useDataGridView";
 import DevelopDataV2 from "../DevelopDataV2";
 import { DUMMY_ROWS } from "../common";
 
@@ -485,6 +490,186 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
     await advance(30000);
 
     expect(gridRowIds()).toEqual(ROW_IDS);
+  });
+});
+
+// The bar deletes what the filters leave at that moment, and with none left it
+// deletes the whole dataset. Its select all must not outlive its filters.
+describe("DevelopDataV2 select all when the filters change", () => {
+  const column = {
+    id: "col-a",
+    name: "question",
+    eval_tag: [],
+    is_frozen: null,
+    is_visible: true,
+    data_type: "text",
+    source_type: "text",
+    origin_type: "OTHERS",
+    source_id: null,
+    average_score: null,
+    order_index: 0,
+    status: "Completed",
+    metadata: { run_prompt: false, run_prompt_id: [] },
+    choices_map: {},
+    reason_column: false,
+    is_numeric_eval: false,
+    is_numeric_eval_percentage: false,
+  };
+  // GetDatasetTableView's answer (develop_dataset.py): three rows, two of
+  // them left by a filter.
+  const tableAnswer = (_url, { params }) => {
+    if (params.column_config_only)
+      return Promise.resolve({
+        data: { status: true, result: { column_config: [column] } },
+      });
+    const filtered = JSON.parse(params.filters ?? "[]").length > 0;
+    const ids = filtered ? ROW_IDS.slice(0, 2) : ROW_IDS;
+    return Promise.resolve({
+      data: {
+        status: true,
+        result: {
+          metadata: {
+            dataset_name: "Select all",
+            total_rows: ids.length,
+            total_pages: 1,
+            page_size: params.page_size,
+            current_page_index: params.current_page_index,
+            has_more: false,
+            next_page_index: null,
+            next_cursor: null,
+            is_exact: false,
+            snapshot_bound: false,
+            error_messages: [],
+            status: { dataset_status: "Completed" },
+          },
+          column_config: [column],
+          table: ids.map((row_id, order) => ({
+            row_id,
+            order,
+            "col-a": {
+              cell_id: `cell-${row_id}`,
+              cell_value: "reply",
+              metadata: {
+                response_time_ms: null,
+                token_count: null,
+                annotation: null,
+              },
+              status: "pass",
+              value_infos: null,
+              feedback_info: null,
+            },
+          })),
+          dataset_config: {},
+          synthetic_dataset: false,
+          failure_reason: null,
+          is_processing_data: false,
+          synthetic_dataset_percentage: 100,
+          synthetic_regenerate: false,
+        },
+      },
+    });
+  };
+  const filterBy = (filterValue) =>
+    useDevelopFilterStore.getState().setFilters([
+      {
+        id: "f1",
+        columnId: "col-a",
+        filterConfig: { filterType: "text", filterOp: "equals", filterValue },
+      },
+    ]);
+  const setView = (patch) =>
+    useDataGridViewStore.setState((s) => ({
+      views: {
+        ...s.views,
+        "dataset-1": { ...s.view("dataset-1"), ...patch },
+      },
+    }));
+  const stored = () => {
+    const { selectAll, toggledNodes } = useDevelopSelectedRowsStore.getState();
+    return { selectAll, toggledNodes };
+  };
+  const select = async (selection) => {
+    act(() => gridState.api.setServerSideSelectionState(selection));
+    await advance(250);
+    expect(stored()).toEqual(selection);
+  };
+  const NONE = { selectAll: false, toggledNodes: [] };
+  const ALL_BUT_ONE = { selectAll: true, toggledNodes: ["row-1"] };
+
+  const resetStores = () => {
+    useDevelopFilterStore.getState().resetFilters();
+    useDevelopSearchStore.getState().setSearch("");
+    useDevelopSelectedRowsStore.setState(NONE);
+    useDataGridViewStore.setState({ views: {} });
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetStores();
+    gridState.api = null;
+    getMock.mockReset();
+    getMock.mockImplementation(tableAnswer);
+  });
+
+  afterEach(() => {
+    resetStores();
+    vi.useRealTimers();
+  });
+
+  // The chips and the filter panel change the store and then tell the grid;
+  // a column rename or type change only resets the store.
+  it.each([
+    ["is removed", () => useDevelopFilterStore.getState().resetFilters()],
+    ["gets another value", () => filterBy("other")],
+    ["is joined by a split", () => setView({ splitIds: ["split-1"] })],
+  ])("clears it at once when the filter %s", async (_label, change) => {
+    filterBy("reply");
+    renderGrid();
+    await advance(1000);
+    expect(gridRowIds()).toEqual(ROW_IDS.slice(0, 2));
+    await select(ALL_BUT_ONE);
+
+    // No time passes: the bar must not act on the old count before the grid
+    // has read the new rows.
+    act(change);
+    expect(stored()).toEqual(NONE);
+    expect(gridState.api.getServerSideSelectionState()).toEqual(NONE);
+
+    act(() => gridState.api.onFilterChanged());
+    await advance(1000);
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("clears it when a first filter comes on", async () => {
+    renderGrid();
+    await advance(1000);
+    await select(ALL_BUT_ONE);
+    act(() => filterBy("reply"));
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("keeps rows ticked one by one", async () => {
+    filterBy("reply");
+    renderGrid();
+    await advance(1000);
+    const ticked = { selectAll: false, toggledNodes: ["row-1"] };
+    await select(ticked);
+    act(() => useDevelopFilterStore.getState().resetFilters());
+    expect(stored()).toEqual(ticked);
+    expect(gridState.api.getServerSideSelectionState()).toEqual(ticked);
+  });
+
+  it("keeps it when the view changes but not its rows", async () => {
+    filterBy("reply");
+    renderGrid();
+    await advance(1000);
+    await select(ALL_BUT_ONE);
+    act(() => {
+      setView({ density: "compact" });
+      useDevelopFilterStore.getState().setDevelopFilterOpen(true);
+    });
+    await advance(250);
+    expect(stored()).toEqual(ALL_BUT_ONE);
   });
 });
 

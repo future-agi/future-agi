@@ -56,9 +56,9 @@ const downloadJson = (name, data) => {
 };
 
 /**
- * The Row view's actions (header ⋯ menu, C, Re-run this cell): every write
- * goes to the change set (pending until Save version) except re-runs of
- * generated cells, which never version (C28).
+ * The Row view's actions (header ⋯ menu, C, Re-run this cell). On the real
+ * backend a copy and a delete are written at once; elsewhere they go to the
+ * change set (pending until Save version). Re-runs never version (C28).
  */
 export default function useRowActions({
   datasetId,
@@ -94,15 +94,14 @@ export default function useRowActions({
     enqueueSnackbar(`Copied ${label} as JSON`, { variant: "success" });
   }, [columns, row, label]);
 
-  // L1 (the capability contract): with no change-set the row is deleted at
+  // L1 (the capability contract): on the real backend the row is deleted at
   // once (delete_row); otherwise the delete waits for Save version.
   const classic = gridWritesClassic();
   // The copy follows the write mode of field edits: where those save at once,
   // a copy that is still pending can't take one. A row that is itself pending
   // has no server row to copy, so its copy is pending too.
-  const copiesNow =
-    usesClassicDatasetWrites(classic, endpoints) &&
-    !findAddRowOp(changeSet?.ops, rowId);
+  const writesNow = usesClassicDatasetWrites(classic, endpoints);
+  const copiesNow = writesNow && !findAddRowOp(changeSet?.ops, rowId);
   const afterWrite = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: rowViewKeys.all(datasetId) });
     refreshGrid?.();
@@ -162,9 +161,11 @@ export default function useRowActions({
       },
     });
   };
-  // A version can't save a delete from a dataset above the snapshot limit.
+  // The delete follows the same write mode as the copy: Save version refuses
+  // it when the dataset's text or row count is above the snapshot limits, and
+  // the page knows only the row count.
   const deletesNow =
-    classic ||
+    writesNow ||
     deleteTooBigToStage({
       count: 1,
       datasetRows: datasetRowsNow(queryClient, datasetId),

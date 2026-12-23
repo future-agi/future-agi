@@ -127,9 +127,11 @@ import {
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
   getDataGridFilters,
+  getDataGridSearch,
   getDataGridView,
   useDataGridUrlSync,
   useDataGridView,
+  useDataGridViewStore,
 } from "./DataGrid/useDataGridView";
 import { flashRows, takeReveal } from "./DataGrid/newRowsReveal";
 import { addColumnDef } from "./DataGrid/AddColumnHeader";
@@ -1135,6 +1137,33 @@ const DevelopDataV2 = ({
       useDevelopSelectedRowsStore.getState().setToggledNodes([]);
       useDevelopSelectedRowsStore.getState().setSelectAll(false);
     };
+  }, [dataset]);
+
+  // Select all covers the rows of the filters it was ticked under. When they
+  // change, the bar would keep the old count and act on other rows. Watch the
+  // stores the actions read: not every filter reset tells the grid.
+  useEffect(() => {
+    const narrowing = () =>
+      JSON.stringify([getDataGridFilters(dataset), getDataGridSearch()]);
+    let current = narrowing();
+    const clearSelectAll = () => {
+      const next = narrowing();
+      if (next === current) return;
+      current = next;
+      if (!useDevelopSelectedRowsStore.getState().selectAll) return;
+      useDevelopSelectedRowsStore.setState({
+        toggledNodes: [],
+        selectAll: false,
+      });
+      const api = gridApiRef.current?.api;
+      if (isGridApiLive(api)) api.deselectAll();
+    };
+    const stops = [
+      useDevelopFilterStore,
+      useDevelopSearchStore,
+      useDataGridViewStore,
+    ].map((store) => store.subscribe(clearSelectAll));
+    return () => stops.forEach((stop) => stop());
   }, [dataset]);
 
   useEffect(() => {

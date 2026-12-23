@@ -1,5 +1,9 @@
 import axios, { endpoints } from "src/utils/axios";
-import { getDataGridFilters, getDataGridSearch } from "./useDataGridView";
+import {
+  getDataGridFilters,
+  getDataGridSearch,
+  getDataGridView,
+} from "./useDataGridView";
 
 // Rows behind the grid's selection. Explicit selections read the loaded row
 // nodes; "select all" re-reads the filtered table so actions get real ids
@@ -55,6 +59,16 @@ export async function resolveSelectedRows({
   const excluded = new Set(toggled);
   return table.filter((r) => !excluded.has(r.row_id)).map(pick);
 }
+
+/**
+ * True when "select all" may mean fewer rows than the dataset has: a column
+ * filter, a toolbar filter (splits, Failed only, …) or a search is on, or a
+ * linked view's splits still wait for their ids. Read it when you write.
+ */
+export const gridIsNarrowed = (datasetId) =>
+  getDataGridFilters(datasetId).length > 0 ||
+  Boolean(getDataGridSearch()) ||
+  Boolean(getDataGridView(datasetId).pendingSplitNames);
 
 /**
  * The next page to read, or null: the table's `has_more` /
