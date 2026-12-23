@@ -257,6 +257,20 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### The key self-check says what the key's budget has spent
+
+- `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
+  its own budget: what that budget counted in its current period, and what is
+  left of the limit, never below zero. Before, it had only the limit.
+- Money held for requests that still run is not in `spent_usd`.
+- Both are left out while the gateway does not know the spend: right after a
+  start, and when it cannot read the shared ledger.
+
+Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
+`TestKeySelfCheckLeavesOutAnUnknownSpend`, `TestLevelSpendIsWhatTheBudgetCounted`.
+
+**Who notices:** programs that read `GET /v1/key`. **What to do:** nothing.
+
 ### Responses: background on Groq, the `store` field, and own-key labels
 
 - A `/v1/responses` request with `background: true` to Groq answers 400
