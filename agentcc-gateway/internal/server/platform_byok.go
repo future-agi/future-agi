@@ -171,7 +171,8 @@ func normalizePlatformProviderID(raw string) string {
 }
 
 // resolveProviderWithPlatformKey builds a transient provider bound to the
-// caller's org using the authorized per-request provider key. The provider is
+// caller's org using the authorized per-request provider key. The org's
+// provider lock and data policy hold on it (orgPolicyRefusal). The provider is
 // closed automatically when the request context finishes.
 func (h *Handlers) resolveProviderWithPlatformKey(
 	_ context.Context,
@@ -211,6 +212,9 @@ func (h *Handlers) resolveProviderWithPlatformKey(
 	rc.Metadata["org_provider"] = "true"
 	if rc.Request != nil {
 		rc.Request.Model = upstreamModel
+	}
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, providerID, upstreamModel, p); apiErr != nil {
+		return nil, "", apiErr
 	}
 	// Dispatch entries (runNonStream, openRoutedStream) fix the fallback route
 	// as their first statement before any attempt (fallback_plan.go).

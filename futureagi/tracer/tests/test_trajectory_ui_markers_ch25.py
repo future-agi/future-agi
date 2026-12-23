@@ -263,6 +263,9 @@ def _shared_trace(chdb, monkeypatch, project, state):
     monkeypatch.setattr(
         shared_link, "_get_shared_trace_project_id", lambda *_args: project
     )
+    monkeypatch.setattr(
+        "tracer.utils.shared_trace_projection._policy_mode", lambda _pid: None
+    )
     traces = MagicMock()
     traces.filter.return_value.first.return_value = None
     link = SimpleNamespace(

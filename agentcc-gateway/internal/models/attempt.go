@@ -39,6 +39,7 @@ const (
 	ReasonContentFilter              = "content_filter"
 	ReasonNetwork                    = "network"
 	ReasonSkippedInsufficientCredits = "skipped_insufficient_credits"
+	ReasonSkippedBudget              = "skipped_budget"
 	ReasonRetryBudget                = "retry_budget"
 	ReasonAttemptBudget              = "attempt_budget"
 	ReasonDeadline                   = "deadline"
