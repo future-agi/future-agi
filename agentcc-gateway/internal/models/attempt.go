@@ -217,6 +217,18 @@ type AttemptPricing struct {
 	InclusiveHoldMicros int64
 }
 
+// WithoutUsage is what the attempt is charged when its usage is unknown: its
+// hold, or the smaller UnansweredMicros. 0 when nothing was held.
+func (p *AttemptPricing) WithoutUsage() int64 {
+	if p == nil {
+		return 0
+	}
+	if p.UnansweredMicros > 0 {
+		return p.UnansweredMicros
+	}
+	return p.HoldMicros
+}
+
 // NewAttemptPricing snapshots b's admitted cards for one attempt. It copies
 // them, so no later change to b, in place or by a new hop, reaches an attempt
 // already made.

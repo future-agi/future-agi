@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
@@ -17,7 +18,8 @@ const (
 	// middleOutputTokens is the limit tried between
 	// managed.default_max_output_tokens and
 	// managed.reserve_default_output_tokens when the balance is too small for
-	// the first.
+	// the first, and the largest one beside a part whose size is only guessed
+	// (hasUnsizedPart).
 	middleOutputTokens = 16_384
 	// balanceShare is the part of the free balance (one in balanceShare) one
 	// call's larger default may hold, so calls that run at the same time are
@@ -37,7 +39,7 @@ const (
 // (outputLimits) is held at base.
 func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base int64, mode billing.ReserveMode) (*models.APIError, error) {
 	clearOutputLimit(rc)
-	limits := p.outputLimits(rc, providerID, model)
+	limits, full := p.outputLimits(rc, providerID, model)
 	if len(limits) == 0 {
 		return p.hold(rc, model, base, mode)
 	}
@@ -72,23 +74,21 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 		}
 		rc.Billing.OutputLimit = limit
 		rc.Billing.UnansweredMicros = min(base, est.Micros)
-		if i > 0 {
-			rc.Billing.OutputLimitLowered = true
+		if limit < full {
 			rc.SetResponseHeader(agentbudget.HeaderMaxTokensClamped, strconv.Itoa(limit))
-			// The cache key does not hold the limit.
-			rc.Metadata["cache_control"] = "no-store"
 		}
 		return nil, nil
 	}
 	return p.hold(rc, model, base, mode)
 }
 
-// clearOutputLimit forgets the limit an earlier attempt was held for.
+// clearOutputLimit forgets the limit an earlier attempt was held for, and its
+// header: with a limit from the gateway no other plugin has set one.
 func clearOutputLimit(rc *models.RequestContext) {
-	if rc.Billing.OutputLimitLowered {
+	if rc.Billing.OutputLimit > 0 {
 		rc.DeleteResponseHeader(agentbudget.HeaderMaxTokensClamped)
 	}
-	rc.Billing.OutputLimit, rc.Billing.OutputLimitLowered, rc.Billing.UnansweredMicros = 0, false, 0
+	rc.Billing.OutputLimit, rc.Billing.UnansweredMicros = 0, 0
 }
 
 // outputLimits is the limits a request may be held for and sent with, the
@@ -102,12 +102,14 @@ func clearOutputLimit(rc *models.RequestContext) {
 //
 // Every limit is at most the model's maximum, the lowest maximum of the
 // endpoints the call is pinned to, and what the prompt leaves of the context.
-// An org's default_max_tokens_estimate is the only limit when it is set.
-func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model string) []int {
+// An org's default_max_tokens_estimate is the only limit when it is set. full
+// is the limit without that estimate, the balance and an unsized part; a lower
+// one is named in the response header.
+func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model string) (limits []int, full int) {
 	req, b := rc.Request, &rc.Billing
 	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
 		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) {
-		return nil
+		return nil, 0
 	}
 	most := math.MaxInt
 	if p.maxOutput != nil {
@@ -119,13 +121,14 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 		most = min(most, b.EndpointMaxOutput)
 	}
 	room := math.MaxInt
-	context := b.EndpointContext
-	if context <= 0 && p.contextLength != nil {
-		context = p.contextLength(providerID, model)
+	window := b.EndpointContext
+	if window <= 0 && p.contextLength != nil {
+		window = p.contextLength(providerID, model)
 	}
-	if context > 0 {
-		room = context - inputMargin*billing.EstimateInputTokens(req)
+	if window > 0 {
+		room = window - inputMargin*billing.EstimateInputTokens(req)
 	}
+	full = min(p.settings.DefaultMaxOutputTokens, most, room)
 	want := []int{p.settings.DefaultMaxOutputTokens, middleOutputTokens, p.settings.ReserveDefaultOutputTokens}
 	if n := p.orgEstimate(rc); n > 0 {
 		want = []int{n}
@@ -133,9 +136,11 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	least := min(want[len(want)-1], most)
 	thinking := thinkingBudget(req)
 	if least > room {
-		return nil
+		return nil, 0
 	}
-	var limits []int
+	if hasUnsizedPart(req) {
+		most = min(most, middleOutputTokens)
+	}
 	for _, n := range want {
 		n = min(n, most, room)
 		if n > thinking && (len(limits) == 0 || n < limits[len(limits)-1]) {
@@ -145,7 +150,27 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	if len(limits) > 0 && least <= thinking {
 		limits = append(limits, 0)
 	}
-	return limits
+	return limits, full
+}
+
+// hasUnsizedPart reports whether a message carries a document, audio or video.
+// The prompt estimate only guesses their size, so the context may have less
+// room than it seems.
+func hasUnsizedPart(req *models.ChatCompletionRequest) bool {
+	for _, m := range req.Messages {
+		var parts []struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(m.Content, &parts) // a plain string has no parts
+		for _, part := range parts {
+			for _, kind := range []string{"file", "document", "audio", "video"} {
+				if strings.Contains(part.Type, kind) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // orgEstimate is the org's default_max_tokens_estimate, 0 when unset.

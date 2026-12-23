@@ -52,6 +52,19 @@ func TestNativeHoldFloor(t *testing.T) {
 	}
 }
 
+// An attempt held for the gateway's own output limit has a smaller floor: the
+// larger default does not make a stopped answer cost more.
+func TestNativeHoldFloorIsTheChargeOfAnUnansweredCall(t *testing.T) {
+	p := &Plugin{markupBps: 500}
+	a := &models.Attempt{NativeTokenUsage: true, Pricing: &models.AttemptPricing{HoldMicros: 672_017, UnansweredMicros: 43_025}}
+	for billed, want := range map[int64]int64{48: 43_025, 60_000: 60_000} {
+		c := attemptCost{billable: true, managed: true, estimated: true, billed: billed, source: models.CostSourcePriceCard}
+		if p.nativeHoldFloor(a, nil, true, false, &c); c.billed != want {
+			t.Errorf("evidence of %d is billed %d, want %d", billed, c.billed, want)
+		}
+	}
+}
+
 func TestNativeHoldSnapshot(t *testing.T) {
 	b := models.BillingState{HoldMicros: 80000, AttemptHoldMicros: 30000}
 	a := models.NewAttemptPricing(&b)

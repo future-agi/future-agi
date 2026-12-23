@@ -12,10 +12,14 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -178,6 +182,18 @@ func TestEachHopGetsItsOwnLimit(t *testing.T) {
 			wantLimits(t, g.managed, 64_000)
 			wantLimits(t, g.operator, 0)
 		})
+		t.Run("a lowered limit's header does not stay on an own-key answer", func(t *testing.T) {
+			g := newLimitGateway(t, ownKeyConfig(map[string][]string{limitModel: {"org-model"}}))
+			allowMixedBillingChains(g)
+			g.grant(t, "org-m", 4*holdAt(16_384))
+			g.managed.failFor.Store(limitModel, http.StatusServiceUnavailable)
+			w := g.chat(t, limitBody(limitModel, "", stream), nil)
+			if w.Code != http.StatusOK || w.Header().Get(clampedHeader) != "" {
+				t.Fatalf("HTTP %d, clamped %q; want 200 and no header", w.Code, w.Header().Get(clampedHeader))
+			}
+			wantLimits(t, g.managed, 16_384)
+			wantLimits(t, g.operator, 0)
+		})
 		t.Run("the org's own key to credits", func(t *testing.T) {
 			g := newLimitGateway(t, ownKeyConfig(map[string][]string{"org-model": {limitModel}}))
 			allowMixedBillingChains(g)
@@ -273,24 +289,35 @@ func TestGatewayLimitNeverReachesTheBudgetHolds(t *testing.T) {
 	})
 }
 
-// The cache key does not hold the lowered limit, so an answer that a small
-// balance may have cut is not given to a later caller.
-func TestLoweredAnswerIsNotCached(t *testing.T) {
+// The cache key does not hold the gateway's limit, so an answer that was cut at
+// it is not stored. Every other answer is, also when the limit was lowered.
+func TestAnswerCutAtTheGatewaysLimitIsNotCached(t *testing.T) {
+	small := int64(4*holdAt(16_384) - 1)
 	for _, tc := range []struct {
 		name    string
 		balance int64
+		extra   string
+		finish  string
 		calls   int
 	}{
-		{"full default: cached", plentyMicros, 1},
-		{"lowered: not cached", 4*holdAt(16_384) - 1, 2},
+		{"complete, full default", plentyMicros, "", "stop", 1},
+		{"complete, lowered limit", small, "", "stop", 1},
+		{"cut, full default", plentyMicros, "", "length", 2},
+		{"cut, lowered limit", small, "", "length", 2},
+		{"cut at the caller's own limit", plentyMicros, `,"max_tokens":50`, "length", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := managedOptIn()
 			cfg.Cache = &tenant.CacheConfig{Enabled: true}
 			g := newLimitGateway(t, cfg, cacheplugin.NewFromStore(cache.NewStore(10), time.Minute))
 			g.grant(t, "org-m", tc.balance)
+			answer := upstreamStream(func(w http.ResponseWriter, _ *http.Request, model string) {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":%q}],"usage":{"prompt_tokens":8,"completion_tokens":1,"total_tokens":9}}`, model, tc.finish)
+			})
+			g.managed.responseWith.Store(&answer)
 			for range 2 {
-				if w := g.chat(t, chatBody(limitModel), nil); w.Code != http.StatusOK {
+				if w := g.chat(t, limitBody(limitModel, tc.extra, false), nil); w.Code != http.StatusOK {
 					t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 				}
 			}
@@ -309,8 +336,8 @@ func TestOrgEstimateIsTheLimitSent(t *testing.T) {
 	g := newLimitGateway(t, cfg)
 	g.grant(t, "org-m", plentyMicros)
 	w := g.chat(t, chatBody(limitModel), nil)
-	if w.Code != http.StatusOK || w.Header().Get(clampedHeader) != "" {
-		t.Fatalf("HTTP %d, clamped %q", w.Code, w.Header().Get(clampedHeader))
+	if w.Code != http.StatusOK || w.Header().Get(clampedHeader) != "2000" {
+		t.Fatalf("HTTP %d, clamped %q; want 200 and 2000", w.Code, w.Header().Get(clampedHeader))
 	}
 	wantLimits(t, g.managed, 2000)
 }
@@ -500,4 +527,67 @@ func TestCostCapKeepsItsOwnLimitOnACreditCall(t *testing.T) {
 		}
 		wantLimits(t, g.managed, 4_096, 4_096)
 	})
+}
+
+// The size of a document, audio or video part is only guessed, so the context
+// may have less room than it seems. Such a call gets at most 16,384. An image
+// has a known size.
+func TestCallWithADocumentGetsASmallerDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, part, extra string
+		sent              int
+		clamped           string
+	}{
+		{"a file", `{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA"}}`, "", 16_384, "16384"},
+		{"audio", `{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}`, "", 16_384, "16384"},
+		{"video", `{"type":"video_url","video_url":{"url":"https://example.com/a.mp4"}}`, "", 16_384, "16384"},
+		{"an image", `{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}`, "", 64_000, ""},
+		{"the caller's limit", `{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA"}}`, `,"max_tokens":50000`, 50_000, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newLimitGateway(t, managedOptIn())
+			g.grant(t, "org-m", plentyMicros)
+			m := *g.srv.handlers.catalog.Load().Snapshots()[0].Models[limitModel]
+			m.InputModalities = []string{"text", "image", "file", "audio", "video"}
+			installBillabilityModels(map[string]*catalog.Model{limitModel: &m})(t, g)
+			w := g.chat(t, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":[{"type":"text","text":"hi"},%s]}]%s}`, limitModel, tc.part, tc.extra), nil)
+			if w.Code != http.StatusOK || w.Header().Get(clampedHeader) != tc.clamped {
+				t.Fatalf("HTTP %d, clamped %q, want %q: %s", w.Code, w.Header().Get(clampedHeader), tc.clamped, w.Body)
+			}
+			wantLimits(t, g.managed, tc.sent)
+		})
+	}
+}
+
+// The spend guard's default is $5 a minute, and it refuses one call that alone
+// is above it. A dear model's hold for the larger limit is above it; the guard
+// counts 4,096 tokens and lets the call pass.
+func TestSpendGuardAdmitsADearCallHeldAboveItsCap(t *testing.T) {
+	prefix := fmt.Sprintf("test-limit-guard-%d:", time.Now().UnixNano())
+	guard := spendguard.NewGuard(redisstate.NewSpendGuardStore(r7AgentRedis(t, prefix), prefix), config.DefaultSpendGuard())
+	estimator := &spendguard.Estimator{Settings: creditsplugin.DefaultSettings()}
+	g := newLimitGateway(t, managedOptIn(), spendguard.New(guard, estimator.Estimate))
+	estimator.Prices = func(providerID, model, endpointID string) (models.PriceCard, bool) {
+		return g.srv.handlers.Deps().Prices(providerID, model, endpointID)
+	}
+	m := *g.srv.handlers.catalog.Load().Snapshots()[0].Models[limitModel]
+	m.Prices.Prompt, m.Prices.Completion = 30e-6, 180e-6
+	installBillabilityModels(map[string]*catalog.Model{limitModel: &m})(t, g)
+	g.grant(t, "org-m", plentyMicros)
+	var held int64
+	g.srv.handlers.hookObserver = func(hook, _ string, _ *models.RequestContext) {
+		if hook == hookRewriteUpstream {
+			held = g.account(t, "org-m").HeldMicros
+		}
+	}
+	if w := g.chat(t, limitBody(limitModel, "", false), nil); w.Code != http.StatusOK {
+		t.Fatalf("HTTP %d: %s", w.Code, w.Body)
+	}
+	wantLimits(t, g.managed, 64_000)
+	if held <= 5_000_000 {
+		t.Fatalf("held %d micros, want more than the guard's $5", held)
+	}
+	if w := g.chat(t, limitBody(limitModel, `,"max_tokens":64000`, false), nil); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("the same limit from the caller: HTTP %d, want the guard's 429: %s", w.Code, w.Body)
+	}
 }

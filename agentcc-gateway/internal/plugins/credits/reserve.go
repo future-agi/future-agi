@@ -47,6 +47,7 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if rc.Flags.AdmissionDryRun != nil {
 		return true, nil
 	}
+	clearOutputLimit(rc) // also for a hop on the org's own key, which holds nothing
 	if err := p.SealOwned(rc); err != nil {
 		return false, err
 	}

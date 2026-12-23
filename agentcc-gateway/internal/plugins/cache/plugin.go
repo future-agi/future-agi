@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -308,6 +309,12 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	// Skip if there were errors.
 	if len(rc.Errors) > 0 {
+		return pipeline.ResultContinue()
+	}
+
+	// Never store an answer cut at an output limit the gateway chose: the key
+	// does not hold that limit.
+	if rc.Billing.OutputLimit > 0 && slices.ContainsFunc(rc.Response.Choices, func(c models.Choice) bool { return c.FinishReason == "length" }) {
 		return pipeline.ResultContinue()
 	}
 

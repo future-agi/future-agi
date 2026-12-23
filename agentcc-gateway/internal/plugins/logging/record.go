@@ -106,6 +106,10 @@ type TraceRecord struct {
 	TotalTokens        int    `json:"total_tokens"`
 	FinishReason       string `json:"finish_reason,omitempty"`
 	NativeFinishReason string `json:"native_finish_reason,omitempty"`
+	// OutputLimit is the output limit the gateway chose for a credit call that
+	// set none (models.BillingState.OutputLimit). It is in the gateway's own log
+	// only.
+	OutputLimit int `json:"-"`
 
 	// Pipeline flags.
 	CacheHit           bool `json:"cache_hit"`
@@ -166,6 +170,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		ResolvedModel: rc.ResolvedModel,
 		Provider:      rc.Provider,
 		IsStream:      rc.IsStream,
+		OutputLimit:   rc.Billing.OutputLimit,
 		UserID:        rc.UserID,
 		SessionID:     rc.SessionID,
 		RequestOrigin: rc.RequestOrigin(),

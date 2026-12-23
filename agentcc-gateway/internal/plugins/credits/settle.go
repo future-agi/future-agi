@@ -162,11 +162,8 @@ func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64
 	if a.CredentialType != models.CredentialManaged || a.ProviderRejected || reportedUsage(a.Usage) {
 		return 0
 	}
-	if a.Pricing != nil && a.Pricing.UnansweredMicros > 0 {
-		return a.Pricing.UnansweredMicros
-	}
-	if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
-		return a.Pricing.HoldMicros
+	if n := a.Pricing.WithoutUsage(); n > 0 {
+		return n
 	}
 	if latest {
 		return latestHold

@@ -54,10 +54,9 @@ type BillingState struct {
 	// OutputLimit is the output limit the gateway chose for a request that
 	// sets none: the attempt's hold was taken for it, and the dispatch sends
 	// it. It is never written into rc.Request, whose limits are the caller's.
-	// OutputLimitLowered says a small balance lowered it. UnansweredMicros is
-	// what the attempt is charged when it is sent and never answered.
+	// UnansweredMicros is what the attempt is charged when it is sent and never
+	// answered.
 	OutputLimit         int
-	OutputLimitLowered  bool
 	UnansweredMicros    int64
 	OwnedRequest        bool
 	OwnedRequired       bool   // opt-in mixed catalogue: own even the first token hop

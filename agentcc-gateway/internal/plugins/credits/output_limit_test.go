@@ -70,6 +70,13 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 			p.SetSettings(s)
 		}, []int{2_000}},
 		{"an owned request", func(_ *Plugin, rc *models.RequestContext) { rc.Billing.OwnedRequired = true }, nil},
+		{"a document beside the text", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Request.Messages[0].Content = json.RawMessage(`[{"type":"text","text":"hi"},{"type":"file","file":{"file_id":"f"}}]`)
+		}, []int{16_384, 4_096}},
+		{"a document and a small maximum", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointMaxOutput = 8_000
+			rc.Request.Messages[0].Content = json.RawMessage(`[{"type":"file","file":{"file_id":"f"}}]`)
+		}, []int{8_000, 4_096}},
 		{"no chat request", func(_ *Plugin, rc *models.RequestContext) { rc.Request = nil }, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,7 +84,7 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 			rc := chatWithoutLimit("req-1")
 			defer rc.Release()
 			tc.setup(g.plugin, rc)
-			if got := g.plugin.outputLimits(rc, rc.Provider, "m"); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			if got, _ := g.plugin.outputLimits(rc, rc.Provider, "m"); fmt.Sprint(got) != fmt.Sprint(tc.want) {
 				t.Fatalf("limits = %v, want %v", got, tc.want)
 			}
 		})
@@ -115,8 +122,8 @@ func TestOutputLimitStepsDownWhenTheBalanceShrinksMeanwhile(t *testing.T) {
 		t.Fatal(res.Error)
 	}
 	// 65,536 tokens hold $1.03, more than the $0.30 left; 16,384 hold $0.26.
-	if rc.Billing.OutputLimit != 16_384 || !rc.Billing.OutputLimitLowered {
-		t.Fatalf("limit %d, lowered %v; want 16384", rc.Billing.OutputLimit, rc.Billing.OutputLimitLowered)
+	if rc.Billing.OutputLimit != 16_384 {
+		t.Fatalf("limit %d; want 16384", rc.Billing.OutputLimit)
 	}
 	if rc.Billing.HoldMicros != rc.Billing.AttemptHoldMicros {
 		t.Fatalf("held %d for an attempt of %d: a refused step took a hold", rc.Billing.HoldMicros, rc.Billing.AttemptHoldMicros)

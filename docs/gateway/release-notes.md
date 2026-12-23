@@ -1037,10 +1037,16 @@ many times the hold and take the balance below zero.
   last one needs only its own hold, so a balance that was enough for one call
   before is still enough for it. This holds for one call alone, not for many at
   the same time: with $5, 1,000 prompt tokens and a model at $5 and $30 per
-  million tokens, 39 calls could run together before and 18 can now. The header `x-agentcc-max-tokens-clamped`
-  names the lowered limit, and the answer is not stored in the response cache.
+  million tokens, 39 calls could run together before and 18 can now.
+- A call with a document, audio or video gets at most 16,384 tokens, because the
+  gateway does not know the size of that part.
 - An organization's `default_max_tokens_estimate` was only the size of the
   hold. It is now also the limit that is sent.
+- The header `x-agentcc-max-tokens-clamped` names the limit when one of these
+  three rules made it lower. An answer that ends at the gateway's limit is not
+  stored in the response cache.
+- A run budget or a cost cap sets its own limit of 4,096 tokens on such a call.
+  That limit stays.
 - A limit from the caller is never changed. A call on your own provider key
   gets no limit from the gateway, also when it follows a call on credits as a
   fallback.
