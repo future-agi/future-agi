@@ -32,9 +32,14 @@ CreditCheckUnavailable = insights_billing.CreditCheckUnavailable
 
 # Tokens one session read takes with the three built-in lenses, for
 # estimates (the charge is always the actual cost): what real chats took on
-# average, read whole, with the thinking before the reply. One as long as
-# Insights sends (``units.SESSION_CHARS``) takes two to three times the input.
+# average, read whole, with the thinking before the reply.
 READ_TOKENS = (3_600, 1_400)
+# The same for a session as long as Insights sends (``units.SESSION_CHARS``),
+# with the reply the longest chats took: the most the caps count one as
+# (``_own_read_price``).
+LONG_READ_TOKENS = (10_600, 2_000)
+# How far back a project's own sessions say what its next ones take.
+OWN_COST_DAYS = 7
 # A reading model's tier, and how much more it writes than the fast one.
 READING_MODELS = {
     "fast": (FAST, 1.0),
@@ -64,15 +69,39 @@ def tier_of(reading_model) -> str:
     return READING_MODELS[_reading_model(reading_model)][0]
 
 
-def tokens_of(reading_model) -> tuple[int, int]:
-    """The tokens one session read takes on a reading model."""
+def tokens_of(reading_model, read=READ_TOKENS) -> tuple[int, int]:
+    """The tokens one session read takes on a reading model, given what it
+    takes on the fast one (``read``)."""
     factor = READING_MODELS[_reading_model(reading_model)][1]
-    return READ_TOKENS[0], int(READ_TOKENS[1] * factor)
+    return read[0], int(read[1] * factor)
 
 
-def _read_price(reading_model) -> float:
+def _read_price(reading_model, read=READ_TOKENS) -> float:
     """One session read on ``reading_model``, in USD (an estimate)."""
-    return insights_billing.price(tier_of(reading_model), tokens_of(reading_model))
+    return insights_billing.price(
+        tier_of(reading_model), tokens_of(reading_model, read)
+    )
+
+
+def _own_read_price(project, reading_model) -> float:
+    """One of the project's sessions read on ``reading_model``, in USD, for
+    the caps: the usual estimate or, where its sessions took more than that
+    this month and in the last OWN_COST_DAYS, what they did take, as long ones
+    do. Never more than the longest that is sent takes, so what an earlier
+    reading model cost holds nothing back for long."""
+    from tracer.models.topics import TopicCreditEntry
+
+    usual = _read_price(reading_model)
+    now = _now()
+    spent = TopicCreditEntry.objects.filter(
+        project_id=project.pk,
+        occurred_at__gte=max(_month_start(now), now - timedelta(days=OWN_COST_DAYS)),
+    ).aggregate(credits=Sum("credits"), units=Sum("units"))
+    expected = insights_billing.credits((spent["units"] or 0) * usual)
+    if expected <= 0:
+        return usual
+    own = usual * float(spent["credits"]) / expected
+    return min(max(usual, own), _read_price(reading_model, LONG_READ_TOKENS))
 
 
 def applies(organization) -> bool:
@@ -191,7 +220,7 @@ def cap_reached(organization, project, *, n_units: int = BATCH) -> bool:
     used = month_to_date(project) if cap is not None else 0.0
     if cap is not None and used >= float(cap) - 1e-9:
         return True
-    estimate = max(1, n_units) * _read_price(reading_model)
+    estimate = max(1, n_units) * _own_read_price(project, reading_model)
     if estimate <= 0:
         raise CreditCheckUnavailable("No price for this reader")
     refused = insights_billing.check(organization, estimate, cap=cap, used=used)

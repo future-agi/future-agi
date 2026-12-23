@@ -228,8 +228,8 @@ def test_only_metered_spend_survives_cache_eviction(
 
 
 # ─── Caps ────────────────────────────────────────────────────────────────────
-# At the fixed prices a batch of 50 fast reads is estimated at 42 credits.
-def _used(project, credits: float, when=None) -> None:
+# At the fixed prices a batch of 50 fast reads is estimated at 55.2 credits.
+def _used(project, credits: float, when=None, units: int = 1) -> None:
     when = when or datetime.now(UTC)
     import uuid
 
@@ -240,7 +240,7 @@ def _used(project, credits: float, when=None) -> None:
         defaults={
             "project": project,
             "credits": credits,
-            "units": 1,
+            "units": units,
             "occurred_at": when,
             "emitted": True,
         },
@@ -254,6 +254,29 @@ def test_the_project_cap_stops_the_next_batch(cloud, organization, project, emit
     assert billing.cap_reached(organization, project) is True
     _used(project, 100.0)  # used up
     assert billing.cap_reached(organization, project) is True
+
+
+@pytest.mark.parametrize(
+    ("used", "units", "batch"),
+    [
+        # Long sessions: 2 credits each, against about 1.1 as usual.
+        (400.0, 200, 100.0),
+        # Short ones: the usual estimate is kept.
+        (100.0, 200, 55.2),
+        # A dearer reading model's past cost counts as the longest at most.
+        (300.0, 1, 111.6),
+    ],
+)
+def test_the_next_batch_is_counted_at_what_the_projects_own_sessions_take(
+    cloud, organization, project, used, units, batch
+):
+    config = _config(project, credit_cap=used + batch + 1)
+    _used(project, used, units=units)
+    assert billing.cap_reached(organization, project) is False
+    TopicConfig.objects.filter(pk=config.pk).update(credit_cap=used + batch - 1)
+    assert billing.cap_reached(organization, project) is True
+    # What is shown to someone choosing a model stays the usual price.
+    assert billing.price_per_1k("fast") == 1104.0
 
 
 def test_the_organization_cap_stops_the_next_batch(
