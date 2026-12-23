@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
+from django.db import transaction
 from django.db.models import (
     BigIntegerField,
     BooleanField,
@@ -265,14 +266,16 @@ def _load_org_mcp_hints(org, filter_gateway_id: str) -> tuple[set[str], set[str]
     match_ids = {filter_gateway_id} if filter_gateway_id else set()
     personal_servers: set[str] = set()
     try:
-        mcp = (
-            AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
+        # A failed query must not break the transaction that the view runs in.
+        with transaction.atomic():
+            mcp = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .order_by("-version")
+                .values_list("mcp", flat=True)
+                .first()
             )
-            .order_by("-version")
-            .values_list("mcp", flat=True)
-            .first()
-        )
         if isinstance(mcp, dict):
             if filter_gateway_id:
                 vservers = mcp.get("virtual_servers")
@@ -331,9 +334,12 @@ def _credential_scopes_for_org(org_id) -> dict[str, str]:
     otherwise classify servers with user or end_user credentials as personal.
     """
     try:
-        rows = AgentccMCPCredential.objects.filter(organization_id=org_id).values(
-            "server_id", "scope"
-        )
+        with transaction.atomic():
+            rows = list(
+                AgentccMCPCredential.objects.filter(organization_id=org_id).values(
+                    "server_id", "scope"
+                )
+            )
         scopes: dict[str, str] = {}
         for row in rows:
             sid = str(row["server_id"] or "").strip()

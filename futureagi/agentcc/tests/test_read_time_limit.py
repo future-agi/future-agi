@@ -11,7 +11,7 @@ from django.db import DataError, OperationalError, connection, transaction
 from rest_framework import status
 from rest_framework.response import Response
 
-from agentcc.models import AgentccSession
+from agentcc.models import AgentccMCPCredential, AgentccOrgConfig, AgentccSession
 from agentcc.services.read_time_limit import (
     READ_TIMEOUT_CODE,
     READ_TIMEOUT_MESSAGE,
@@ -88,8 +88,9 @@ def test_a_slow_query_of_a_page_ends_at_the_limit(
 
 @pytest.mark.parametrize("url", PAGES)
 def test_a_fast_page_leaves_no_limit_on_the_connection(
-    auth_client, organization, workspace, url
+    auth_client, organization, workspace, url, settings
 ):
+    settings.AGENTCC_READ_QUERY_TIMEOUT_SECONDS = 60
     session = AgentccSession.no_workspace_objects.create(
         organization=organization, workspace=workspace, session_id="s-1", name="s"
     )
@@ -99,6 +100,37 @@ def test_a_fast_page_leaves_no_limit_on_the_connection(
 
     assert resp.status_code in (status.HTTP_200_OK, status.HTTP_404_NOT_FOUND)
     assert _limit() == before
+
+
+MCP_ANALYTICS = "/agentcc/mcp/analytics/"
+# MCP analytics goes on without these two when their query fails.
+MCP_HINTS = [
+    (AgentccOrgConfig, "no_workspace_objects"),
+    (AgentccMCPCredential, "objects"),
+]
+
+
+@pytest.mark.parametrize("model, manager", MCP_HINTS)
+def test_a_slow_query_that_the_page_can_do_without_ends_the_page_too(
+    auth_client, model, manager
+):
+    with patch.object(model, manager) as rows:
+        rows.filter.side_effect = _sleep
+        resp = auth_client.get(MCP_ANALYTICS)
+
+    assert rows.filter.called
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert resp.json()["code"] == READ_TIMEOUT_CODE
+
+
+@pytest.mark.parametrize("model, manager", MCP_HINTS)
+def test_mcp_analytics_answers_without_a_query_that_failed(auth_client, model, manager):
+    with patch.object(model, manager) as rows:
+        rows.filter.side_effect = lambda **_: _query("SELECT 1 / 0")
+        resp = auth_client.get(MCP_ANALYTICS)
+
+    assert rows.filter.called
+    assert resp.status_code == status.HTTP_200_OK, resp.content
 
 
 class _Page:
@@ -122,7 +154,9 @@ def test_the_limit_holds_inside_the_page_only(settings):
 
 def test_zero_switches_the_limit_off(settings):
     settings.AGENTCC_READ_QUERY_TIMEOUT_SECONDS = 0
-    assert _Page(_limit).get(None) == _limit()
+    with transaction.atomic():
+        _query("SELECT set_config('statement_timeout', '7s', true)")
+        assert _Page(_limit).get(None) == "7s"
 
 
 def test_another_failed_query_keeps_the_answer_of_the_page():

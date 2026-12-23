@@ -253,8 +253,9 @@ days. **What to do:** pass `granularity=day` for a longer window.
 Each database query of the gateway's Analytics, Logs and Sessions pages, and of
 MCP analytics, now ends after 60 seconds. Before, a query without an end kept
 running after the user had left the page. The answer is a 400 with the code
-`query_timeout`: "This took too long. Choose a shorter time range." Exports, log
-ingestion and the gateway's own sync have no such limit.
+`query_timeout`: "This took too long. Choose a shorter time range." The details
+of one request, exports, log ingestion and the gateway's own sync have no such
+limit.
 
 **Who notices:** a self-hosted install whose pages need more than 60 seconds for
 one query. **What to do:** choose a shorter time range, or set

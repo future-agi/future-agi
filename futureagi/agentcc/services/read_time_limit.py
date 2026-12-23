@@ -8,7 +8,7 @@ from functools import partial, wraps
 
 import structlog
 from django.conf import settings
-from django.db import OperationalError, connection, transaction
+from django.db import DatabaseError, connection, transaction
 from psycopg.errors import QueryCanceled
 from rest_framework import status
 
@@ -67,7 +67,7 @@ def limit_read_time(view=None, *, answer=_error_answer):
                     # The view answered for the failed query, but PostgreSQL
                     # accepts no more statements in this transaction.
                     transaction.set_rollback(True)
-        except OperationalError:
+        except DatabaseError:
             if not timed_out:
                 raise
         if not timed_out:
