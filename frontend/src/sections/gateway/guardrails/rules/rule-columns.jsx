@@ -69,7 +69,7 @@ export function ruleColumns({
   enforced = true,
 }) {
   function StatusCell({ data }) {
-    if (data.storedOnly) {
+    if (data.storedOnly || data.policyOwned) {
       return (
         <GatewayStatusChip
           tone={enforced && data.enabled ? "healthy" : "neutral"}

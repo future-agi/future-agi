@@ -459,6 +459,10 @@
     "count": 1,
     "reason": "Existing grant-authority HTTP RPC, not a connector dispatch; exact grant-client function/count only."
   },
+  "internal/middleware/auth.go|CanonicalBearerScheme|AuthorizationIndex": {
+    "count": 1,
+    "reason": "Rewrites the letter case of the caller's own Bearer scheme before the gateway reads its key; the value is not copied, logged or sent."
+  },
   "internal/modeldb/refresh.go|FetchLiteLLMFromURL|Do": {
     "count": 1,
     "reason": "Model database refresh fetches public LiteLLM pricing catalog"
@@ -1047,6 +1051,18 @@
     "count": 2,
     "reason": "Redis wrapper Do, no credential (key ID is not secret): TombstoneUnheldKeyID SADDs the revoked key's ID to the gateway's own ID tombstone set agentcc:key:revoked, then PUBLISHes the same ID on agentcc:key:revoke. Only an ID of the minted random form (\"key_\" + 24 hex) is written, never a key, hash or configuration slot. Exact function/count only."
   },
+  "internal/redisstate/shared_keys.go|*SharedKeyStore.Delete|Do": {
+    "count": 1,
+    "reason": "Redis wrapper Do, no credential (a credential hash is not a credential): Delete runs DEL for a revoked key's SHA-256 hash metadata record on the gateway's own Redis. Exact function/count only."
+  },
+  "internal/redisstate/shared_keys.go|*SharedKeyStore.Lookup|Do": {
+    "count": 1,
+    "reason": "Redis wrapper Do, no credential (a credential hash is not a credential): Lookup runs GET by SHA-256 key hash for replicated non-secret key metadata on the gateway's own Redis; raw API keys are never stored. Exact function/count only."
+  },
+  "internal/redisstate/shared_keys.go|*SharedKeyStore.Save|Do": {
+    "count": 1,
+    "reason": "Redis wrapper Do, no credential (a credential hash is not a credential): Save runs SET with TTL for a newly created key's SHA-256 hash and non-secret metadata on the gateway's own Redis; raw API keys are never stored. Exact function/count only."
+  },
   "internal/redisstate/spendguard.go|*SpendGuardStore.run|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
@@ -1179,13 +1195,13 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved by 79a88acd: paged control-plane spend read; same single sender)"
   },
-  "internal/tenant/sync.go|SyncFromControlPlane|AuthorizationSet": {
+  "internal/tenant/sync.go|fetchOrgConfigPage|AuthorizationSet": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from SyncFromControlPlane: paged org config read; same single sender)"
   },
-  "internal/tenant/sync.go|SyncFromControlPlane|Do": {
+  "internal/tenant/sync.go|fetchOrgConfigPage|Do": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from SyncFromControlPlane: paged org config read; same single sender)"
   },
   "internal/video/artifacts/s3.go|*S3.do|Do": {
     "count": 1,

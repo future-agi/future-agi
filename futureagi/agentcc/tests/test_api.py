@@ -1208,7 +1208,7 @@ class TestAgentccAPIKeyAPI:
             {"name": "test-key"},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_create_api_key_uses_active_workspace_project(
@@ -1462,7 +1462,9 @@ class TestAgentccAPIKeyAPI:
 
         response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.content
+        )
         key.refresh_from_db()
         assert key.deleted is False
         assert key.status == AgentccAPIKey.ACTIVE
@@ -3315,6 +3317,20 @@ class TestAnalyticsTagGroupBy:
             for name, points in response.json()["result"]["groups"].items()
         }
         assert totals == {"checkout": 2, "Other": 2}
+
+    def test_usage_grouped_by_model_sums_the_tail_into_other(
+        self, auth_client, analytics_logs, monkeypatch
+    ):
+        monkeypatch.setattr(analytics_service, "MAX_USAGE_MODEL_GROUPS", 1)
+        response = auth_client.get(
+            "/agentcc/analytics/usage-timeseries/?group_by=model"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        totals = {
+            name: sum(point["request_count"] for point in points)
+            for name, points in response.json()["result"]["groups"].items()
+        }
+        assert totals == {"gpt-4": 6, "Other": 4}
 
     def test_usage_other_application_never_splits_into_two_series(
         self, auth_client, organization, workspace, tagged_logs, monkeypatch

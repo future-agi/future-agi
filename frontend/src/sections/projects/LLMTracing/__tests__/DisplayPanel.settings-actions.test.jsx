@@ -40,7 +40,7 @@ describe("Display settings only advertise implemented shared defaults", () => {
       fireEvent.click(setDefault);
       expect(onClose).not.toHaveBeenCalled();
 
-      fireEvent.click(screen.getByText("Reset"));
+      fireEvent.click(screen.getByText("Reset view"));
       expect(onResetView).toHaveBeenCalledOnce();
     },
   );

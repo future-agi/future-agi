@@ -13,6 +13,7 @@ written here.
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import numpy as np
 import pytest
 from django.utils import timezone
 from rest_framework import status
@@ -498,15 +499,91 @@ def test_the_step_the_ask_page_found_is_read_by_rows_across_its_time(
     assert change["segments"][0]["mean"] == pytest.approx(10)
     assert change["segments"][1]["mean"] == pytest.approx(100 * 720 / 2448)
 
-    # The step's time is for an Ask answer only, and inside the window.
-    system = {"type": "system_metric", "id": "error_rate"}
+    # The step's time is inside the window. Any metric may name one: Compare's
+    # "Previous 7 days" splits a system metric the same way.
     for bad in (
-        {**_body(observe_project, system), "split_at": ONSET.isoformat()},
         {**body, "split_at": END.isoformat()},
         {**body, "split_at": (T0 - timedelta(hours=1)).isoformat()},
     ):
         response = auth_client.post(EXPLANATIONS, bad, format="json")
         assert response.status_code == status.HTTP_400_BAD_REQUEST, bad
+    system = {"type": "system_metric", "id": "error_rate"}
+    response = auth_client.post(
+        EXPLANATIONS,
+        {**_body(observe_project, system), "split_at": ONSET.isoformat()},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+
+@pytest.mark.django_db
+def test_an_answers_share_over_too_few_rows_says_so(
+    auth_client, observe_project, eval_template, licensed, started, monkeypatch
+):
+    """Asked over days that hold only a handful of the run's answered rows
+    (nine here), the share has no change or normal range to read: the
+    answer says there are too few readings, not that it held steady."""
+    config = _question(observe_project, eval_template, "Was the refund done?")
+    task = _ask_run(
+        observe_project, config, hours=9, per_hour=lambda hour: (1, hour % 2)
+    )
+    metric = _metric(task, config)
+    response = auth_client.post(
+        EXPLANATIONS,
+        _body(observe_project, metric, end=T0 + timedelta(hours=12)),
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    explanation = WhyExplanation.no_workspace_objects.get(
+        id=response.json()["result"]["id"]
+    )
+
+    def collect(project, start, end, kinds=None, run=None):
+        return {"sources": lanes.source_states({}), "events": []}
+
+    monkeypatch.setattr(events, "collect", collect)
+    for run in RUNS:
+        run(str(explanation.id))
+    explanation.refresh_from_db()
+
+    assert explanation.status == COMPLETED
+    verdict = explanation.result["verdict"]
+    assert verdict["headline"] == explanations.TOO_FEW_HEADLINE
+    assert verdict["sentence"].startswith("Only 9 answered rows fall in this window")
+    assert explanation.result["confidence"] is None
+
+
+def test_a_change_with_too_few_rows_on_one_side_reads_as_too_few():
+    """A sparse question's "rise" from 0% read off the window's first five
+    answered rows is no change: each side of it needs SHARE_MIN_SIDE answered
+    rows, as the Ask page's own split does, or the answer says there are too
+    few readings."""
+
+    def points(hours_before, hours_after):
+        before = [
+            {"t": (T0 + timedelta(hours=h)).isoformat(), "value": 0.0, "n": 1}
+            for h in range(hours_before)
+        ]
+        after = [
+            {"t": (ONSET + timedelta(hours=h)).isoformat(), "value": 15.6, "n": 3}
+            for h in range(hours_after)
+        ]
+        return before + after
+
+    change = {"onset": {"t": ONSET.isoformat(), "delta": 15.6}}
+    assert explanations._thin_side(points(5, 60), change) == (5, "before")
+    assert explanations._thin_side(points(40, 5), change) == (15, "after")
+    assert explanations._thin_side(points(40, 20), change) is None
+    assert explanations._thin_side(points(5, 60), {"onset": None}) is None
+
+    found = explanations._too_few_answers(
+        {"verdict": {"kind": "timing"}, "checks": [{"state": "fits"}]}, 5, "before"
+    )
+    assert found["verdict"]["headline"] == explanations.TOO_FEW_HEADLINE
+    assert found["verdict"]["sentence"].startswith(
+        "Only 5 answered rows fall before the change"
+    )
+    assert found["confidence"] is None
 
 
 def test_a_share_split_holds_only_by_the_ask_pages_rule():
@@ -532,6 +609,100 @@ def test_a_share_split_holds_only_by_the_ask_pages_rule():
     assert change_points.share_split(points(17.9, 10.0, 1000), at)["onset"] is None
     # A wide gap on too few rows a side.
     assert change_points.share_split(points(0.0, 100.0, 5), at)["onset"] is None
+
+
+def _sparse_by_day(auth_client, project, eval_template, monkeypatch, day):
+    """A question answered once an hour, about 15% "No" over its first two
+    days and about 8% over the next two (7 of 48 rows, then 4 of 48), read
+    by whole days, with the series test stubbed to find a drop at the start
+    of ``day`` (as a test that weighs each day the same can), through every
+    stage. Returns the explanation."""
+    config = _question(project, eval_template, "Was the refund done?")
+    task = _ask_run(
+        project,
+        config,
+        per_hour=lambda hour: (
+            1,
+            int(hour % 7 == 0) if hour < 48 else int(hour % 12 == 0),
+        ),
+    )
+    body = {**_body(project, _metric(task, config)), "bucket": "day"}
+    response = auth_client.post(EXPLANATIONS, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    explanation = WhyExplanation.no_workspace_objects.get(
+        id=response.json()["result"]["id"]
+    )
+
+    def detect(points, same_weekday=True):
+        # Each side's segment as the series test keeps it, from the days'
+        # own shares.
+        values = np.array([float(p["value"]) for p in points])
+        bounds = [(0, day), (day, len(points))]
+        return {
+            "onset": {
+                "t": points[day]["t"],
+                "direction": "down",
+                "delta": -7.0,
+                "p": 0.003,
+            },
+            "segments": [
+                change_points._segment(points, values, lo, hi) for lo, hi in bounds
+            ],
+            "normal_band": change_points.NO_BAND,
+            "is_noise": False,
+        }
+
+    def collect(project, start, end, kinds=None, run=None):
+        return {"sources": lanes.source_states({}), "events": []}
+
+    monkeypatch.setattr(change_points, "detect", detect)
+    monkeypatch.setattr(events, "collect", collect)
+    for run in RUNS:
+        run(str(explanation.id))
+    explanation.refresh_from_db()
+    assert explanation.status == COMPLETED
+    return explanation
+
+
+@pytest.mark.django_db
+def test_a_break_found_in_a_sparse_share_by_day_stands_only_by_the_ask_pages_rule(
+    auth_client, observe_project, eval_template, licensed, started, monkeypatch
+):
+    """The break at the third day is checked on the rows across it, as the
+    Ask page's own split is: 14.6% then 8.3% on 48 rows a side is about 1
+    standard error and 6 points apart, so it is normal ups and downs, not a
+    drop."""
+    explanation = _sparse_by_day(
+        auth_client, observe_project, eval_template, monkeypatch, 2
+    )
+    change = explanation.result["change"]
+    assert change["onset"] is None
+    assert change["is_noise"] is True
+    # Each side's share is read from its rows.
+    means = [segment["mean"] for segment in change["segments"]]
+    assert means == [pytest.approx(100 * 7 / 48), pytest.approx(100 * 4 / 48)]
+    # Normal ups and downs: no move to ask why about.
+    verdict = explanation.result["verdict"]
+    assert verdict["kind"] == "noise"
+    assert verdict["headline"] in {"Not a real change", "Not a lasting change"}
+
+
+@pytest.mark.django_db
+def test_a_sparse_break_by_day_with_a_thin_side_still_says_too_few(
+    auth_client, observe_project, eval_template, licensed, started, monkeypatch
+):
+    """A break after the first day leaves 24 answered rows before it: the
+    answer says there are too few readings there, as it did before the
+    rows' check."""
+    explanation = _sparse_by_day(
+        auth_client, observe_project, eval_template, monkeypatch, 1
+    )
+    verdict = explanation.result["verdict"]
+    assert verdict["headline"] == explanations.TOO_FEW_HEADLINE
+    assert verdict["sentence"].startswith(
+        "Only 24 answered rows fall before the change"
+    )
+    assert explanation.result["confidence"] is None
 
 
 def _quiet_end(rows: int):

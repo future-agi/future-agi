@@ -466,6 +466,14 @@ func TestSharedCancelWhileOnlyTheOwnersStoreIsDownIsNeverReadAsCancelled(t *test
 	if s := b.Snapshot(); s.Status != "failed" || s.ErrorCode != OwnerLost {
 		t.Fatalf("the owner, unable to renew, holds the batch %s (%s), want failed (%s)", s.Status, s.ErrorCode, OwnerLost)
 	}
+	// The item that was running says that its replica lost the batch. The other
+	// one never started.
+	waitFor(t, "both items' results", func() bool { r := b.GetResults(); return r[0].Status != "pending" && r[1].Status != "pending" })
+	r := b.GetResults()
+	texts := map[string]bool{r[0].Error: true, r[1].Error: true}
+	if len(texts) != 2 || !texts[""] || !texts[interruptedMessage] {
+		t.Fatalf("the items of the lost batch say %v, want one %q", texts, interruptedMessage)
+	}
 	if _, err := owner.GetFor(b.ID, sharedOrg); !errors.Is(err, ErrStateUnavailable) {
 		t.Fatalf("the owner answers a stop it could not store with %v, want ErrStateUnavailable", err)
 	}

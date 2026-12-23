@@ -19,7 +19,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
-from accounts.permissions import RefusesSupportSession
+from accounts.permissions import RefusesMcpKey, RefusesSupportSession
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
@@ -29,6 +29,7 @@ from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
     guardrail_check_config_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     redact_action_error,
     redact_check_error,
@@ -54,6 +55,8 @@ from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.request_log import AgentccRequestLog
 from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
 from agentcc.org_config_defaults import (
+    cache_default_ttl_error,
+    cache_semantic_threshold_error,
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
@@ -110,9 +113,11 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     futureagi_checks,
+    ip_acl_error,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    privacy_patterns_error,
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
@@ -124,6 +129,7 @@ from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     ProviderBaseURLField,
     allows_keyless_system_one,
+    api_key_text_error,
     aws_key_id_error,
     aws_key_pair_error,
     changes_destination,
@@ -147,7 +153,10 @@ from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
 )
-from agentcc.services.budget_validation import budget_keys_validation_error
+from agentcc.services.budget_validation import (
+    budget_keys_validation_error,
+    budget_limits_error,
+)
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
@@ -187,10 +196,12 @@ from agentcc.services.gateway_runtime import (
     probe_gateway_runtime_capabilities,
 )
 from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
     lock_active_org_config,
     lock_ui_guardrails_policy,
     mirror_quick_editor_checks,
     org_config_versions,
+    policy_owner_for_check,
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
 )
@@ -211,6 +222,7 @@ from agentcc.services.org_config_secrets import (
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
     Lookups,
+    alert_rule_windows_error,
     alerting_settings_error,
     guardrail_secret_reference_error,
     guardrail_settings_error,
@@ -269,6 +281,10 @@ BATCH_NOT_CONFIRMED = (
 
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+_CONFIG_CHANGED_MESSAGE = (
+    "These settings changed after you opened them, so your change was not saved. "
+    "Check the latest values, then make your change again."
+)
 SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 
 # What update-provider answers when the request keeps part of the saved
@@ -640,6 +656,31 @@ def _guardrail_check_fields(guardrail_config):
     return fields
 
 
+def _refuse_policy_owned_guardrail(
+    org: Any,
+    guardrails: object,
+    guardrail_name: str,
+    *,
+    target_field: str | None = None,
+) -> None:
+    """Raise SettingsRefused if ``guardrail_name`` is owned by a named policy."""
+    owner = policy_owner_for_check(
+        org, guardrails, guardrail_name, target_field=target_field
+    )
+    if owner is None:
+        return
+    _, policy_name = owner
+    if policy_name:
+        raise SettingsRefused(
+            f"Guardrail '{guardrail_name}' is owned by policy '{policy_name}'. "
+            "Edit the owning policy instead."
+        )
+    raise SettingsRefused(
+        f"Guardrail '{guardrail_name}' is owned by a policy. "
+        "Edit the owning policy instead."
+    )
+
+
 def _require_supported_remediation(entry, name):
     """Raise SettingsRefused if an enabled builtin check's remediation is unsupported.
 
@@ -849,6 +890,29 @@ def _summarize_provider_stats(
     }
 
 
+def _refuse_changed_sections(versions, active, expected_version, sections):
+    """Refuse a patch made from a version whose patched sections have changed.
+
+    The versions are compared for equality, since a rollback activates a lower
+    number. A change to a section the patch leaves out is no conflict.
+    """
+    if active is not None and active.version == expected_version:
+        return
+    read = versions.filter(version=expected_version).first()
+
+    def _section(config, name):
+        value = getattr(config, name, None) or {}
+        # Each save normalizes this section, which is not a user's change.
+        return (
+            normalize_cost_tracking_config(value) if name == "cost_tracking" else value
+        )
+
+    if read is None or any(
+        _section(read, name) != _section(active, name) for name in sections
+    ):
+        raise ActiveVersionConflictError
+
+
 def _without_nulls(section):
     """A patch section without its nulls, which delete what is stored."""
     if not isinstance(section, dict):
@@ -920,6 +984,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # gateway credentials/outbound targets, so a session support
             # started for the user may not run them.
             permissions.append(RefusesSupportSession())
+        if self.action == "test_playground_stream":
+            permissions.append(RefusesMcpKey())
         return permissions
 
     def _current_org(self, request):
@@ -1223,6 +1289,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_org_sections_enforced = None
             gateway_org_sections_not_enforced = None
             gateway_operator_guardrails: list[dict[str, Any]] = []
+            gateway_guardrail_pipeline: dict[str, Any] | None = None
             gateway_node_logging: dict[str, Any] | None = None
             gateway_node_batch: dict[str, Any] | None = None
             gateway_surface_caps: dict[str, Any] = (
@@ -1261,16 +1328,27 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 if isinstance(health, dict):
                     probe_sources.append(health)
                 for src in probe_sources:
-                    if not gateway_operator_guardrails:
-                        gp_info = src.get("guardrail_pipeline")
-                        if isinstance(gp_info, dict) and isinstance(
-                            gp_info.get("operator_checks"), list
-                        ):
-                            gateway_operator_guardrails = [
-                                c
-                                for c in gp_info["operator_checks"]
-                                if isinstance(c, dict)
+                    gp_info = src.get("guardrail_pipeline")
+                    if (
+                        gateway_guardrail_pipeline is None
+                        and isinstance(gp_info, dict)
+                        and isinstance(gp_info.get("enabled"), bool)
+                    ):
+                        gateway_guardrail_pipeline = {"enabled": gp_info["enabled"]}
+                        if isinstance(gp_info.get("fail_open"), bool):
+                            gateway_guardrail_pipeline["fail_open"] = gp_info[
+                                "fail_open"
                             ]
+                        if isinstance(gp_info.get("mode"), str):
+                            gateway_guardrail_pipeline["mode"] = gp_info["mode"]
+                    if (
+                        not gateway_operator_guardrails
+                        and isinstance(gp_info, dict)
+                        and isinstance(gp_info.get("operator_checks"), list)
+                    ):
+                        gateway_operator_guardrails = [
+                            c for c in gp_info["operator_checks"] if isinstance(c, dict)
+                        ]
                     enforced = src.get("org_sections_enforced")
                     if gateway_org_sections_enforced is None and isinstance(
                         enforced, list
@@ -1334,6 +1412,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 result["org_sections_not_enforced"] = gateway_org_sections_not_enforced
             if gateway_operator_guardrails:
                 gateway_info["operator_guardrails"] = gateway_operator_guardrails
+            if gateway_guardrail_pipeline is not None:
+                result["guardrail_pipeline"] = gateway_guardrail_pipeline
             gateway_info.update(gateway_surface_caps)
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
@@ -1366,6 +1446,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMutationResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -1382,6 +1463,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             change_description = (
                 raw_change_desc.strip() if isinstance(raw_change_desc, str) else ""
             )
+            expected_version = config_patch.pop("expected_version", None)
             if not config_patch:
                 return self._gm.bad_request(
                     "Config patch must include at least one section"
@@ -1556,6 +1638,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = redact_action_error(value)
                         if not reason:
                             reason = guardrails_remediation_error(value)
+                        if not reason:
+                            reason = guardrails_empty_pattern_error(submitted)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -1563,8 +1647,22 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         )
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
+                        reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":
-                        reason = budget_keys_validation_error(org, value)
+                        # The limits this request sends: a bad one already
+                        # stored does not block another change.
+                        reason = budget_limits_error(
+                            submitted
+                        ) or budget_keys_validation_error(org, value)
+                    elif field == "cache":
+                        # Also as sent, for the same reason.
+                        reason = cache_default_ttl_error(
+                            submitted
+                        ) or cache_semantic_threshold_error(submitted)
+                    elif field == "privacy":
+                        reason = privacy_patterns_error(value)
+                    elif field == "ip_acl":
+                        reason = ip_acl_error(value)
                     elif field == "mcp":
                         reason = (
                             mcp_server_id_error(value, stored_mcp=existing)
@@ -1604,6 +1702,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 desc=change_description or "Config update",
                 lock_ui_guardrails=mirror_guardrails,
                 create_ui_guardrails=bool(edited_guardrail_names),
+                expected_version=expected_version,
+                expected_sections=tuple(config_patch),
             )
             data = {"version": new_config.version, "gateway_synced": synced}
             if not synced:
@@ -1614,6 +1714,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except (MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
             return self._gm.bad_request(str(e))
+        except ActiveVersionConflictError:
+            return self._gm.custom_error_response(409, _CONFIG_CHANGED_MESSAGE)
         except DatabaseError as e:
             # Its text quotes the saved JSON around the value it refused.
             logger.error("update_config_error", **error_log_fields(e))
@@ -1765,6 +1867,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 k: v.strip() if isinstance(v, str) else v
                 for k, v in new_cred_values.items()
             }
+            if reason := api_key_text_error(new_cred_values):
+                return self._gm.bad_request(reason)
             # Whether the provider is turned on, only when the request says
             # so: a save that leaves it out keeps the saved state, so an edit
             # cannot turn a provider that was turned off back on with its
@@ -1866,16 +1970,33 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     cred = providers.select_for_update().get()
                 except AgentccProviderCredential.DoesNotExist:
                     cred = None
-                if create_only and cred is not None:
-                    if not cred.is_active:
-                        return self._gm.bad_request(
-                            "A provider with this name already exists but is turned "
-                            "off. Re-enable or remove it before adding it again."
+                if create_only:
+                    existing_match = cred
+                    if existing_match is None:
+                        ci_org_rows = (
+                            AgentccProviderCredential.no_workspace_objects.filter(
+                                organization=org,
+                                provider_name__iexact=provider_name,
+                                deleted=False,
+                            )
                         )
-                    return self._gm.bad_request(
-                        "A provider with this name already exists. "
-                        "Edit that provider instead."
-                    )
+                        ci_in_scope = _providers_in_scope(request, ci_org_rows)
+                        existing_match = ci_in_scope.select_for_update().first()
+                        if existing_match is None and ci_org_rows.exists():
+                            return self._gm.not_found(
+                                f"Provider '{provider_name}' not found"
+                            )
+                    if existing_match is not None:
+                        if not existing_match.is_active:
+                            return self._gm.bad_request(
+                                "A provider with this name already exists but is "
+                                "turned off. Re-enable or remove it before adding "
+                                "it again."
+                            )
+                        return self._gm.bad_request(
+                            "A provider with this name already exists. "
+                            "Edit that provider instead."
+                        )
                 # Recheck against the row we will actually update, not the earlier read.
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
@@ -2184,6 +2305,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 # The deadline starts once the row lock is held.
                 lookups = Lookups(org, request.user)
                 guardrails = cfg.guardrails or {}
+                _refuse_policy_owned_guardrail(org, guardrails, guardrail_name)
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
                     # Same upsert defaults as a new rule below
@@ -2357,6 +2479,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 check_name=guardrail_name,
                 lookups=lookups,
             )
+            reason = reason or guardrails_empty_pattern_error(
+                {"checks": {guardrail_name: guardrail_config}}, "config"
+            )
             if reason:
                 return self._gm.bad_request(reason)
             if contains_plaintext_guardrail_secret(guardrail_config):
@@ -2377,6 +2502,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 merged_lookups = Lookups(org, request.user)
                 merged_lookups.reasons.update(lookups.reasons)
                 guardrails = cfg.guardrails or {}
+                _refuse_policy_owned_guardrail(org, guardrails, guardrail_name)
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
                     # Merge, so _policy and fields the payload leaves out stay.
@@ -2857,9 +2983,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     level,
                     budget_config,
                 )
-                key_error = budget_keys_validation_error(org, updated_budgets)
-                if key_error:
-                    raise SettingsRefused(key_error)
+                reason = budget_limits_error(
+                    _set_budget_level_config({}, level, budget_config)
+                ) or budget_keys_validation_error(org, updated_budgets)
+                if reason:
+                    raise SettingsRefused(reason)
                 cfg.budgets = updated_budgets
 
             new_config, synced = self._update_org_config(
@@ -3767,6 +3895,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         *,
         lock_ui_guardrails=False,
         create_ui_guardrails=False,
+        expected_version=None,
+        expected_sections=(),
     ):
         with transaction.atomic():
             lock_org_payload(org.id)
@@ -3779,6 +3909,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
             versions = org_config_versions(org)
             active_config = lock_active_org_config(org)
+            if expected_version is not None:
+                _refuse_changed_sections(
+                    versions, active_config, expected_version, expected_sections
+                )
             max_version = versions.aggregate(Max("version"))["version__max"] or 0
             next_version = max_version + 1
             if not active_config:

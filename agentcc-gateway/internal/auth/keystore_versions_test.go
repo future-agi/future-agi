@@ -135,6 +135,46 @@ func TestSyncFromList_RowOlderThanTheHeldVersionKeepsTheKey(t *testing.T) {
 	}
 }
 
+// A key created here with an expiry takes the expiry its versioned row lists:
+// a later one or none lets it live on, and it stops at a passed one.
+func TestSyncFromList_VersionedRowChangesTheExpiryCreateSet(t *testing.T) {
+	ks := NewKeyStore(config.AuthConfig{})
+	set := time.Now().Add(time.Hour)
+	created, raw := ks.CreateExpiring("k", "", nil, nil, map[string]string{"org_id": "o", "user_id": "u"}, "off", &set)
+	if created == nil {
+		t.Fatal("the key was not created")
+	}
+	sync := func(version int64, expiresAt *time.Time) *APIKey {
+		t.Helper()
+		ks.syncFromList([]SyncedKey{{ID: created.ID, KeyHash: HashKey(raw), Name: "k", Version: version, ExpiresAt: expiresAt}}, time.Now())
+		key := ks.Snapshot(ks.Get(created.ID))
+		if key == nil {
+			t.Fatalf("version %d: the key is not held", version)
+		}
+		return key
+	}
+
+	later := set.Add(24 * time.Hour)
+	if key := sync(2, &later); key.ExpiresAt == nil || !key.ExpiresAt.Equal(later) {
+		t.Fatalf("listed with a later expiry: ExpiresAt %v, want %v", key.ExpiresAt, later)
+	}
+	if key := sync(3, nil); key.ExpiresAt != nil {
+		t.Fatalf("listed with the expiry removed: ExpiresAt %v, want none", key.ExpiresAt)
+	}
+
+	if ks.Authenticate(raw) == nil {
+		t.Fatal("the key does not work with no expiry")
+	}
+
+	// IsExpired reads the real clock, so an expiry already past stands for
+	// one that has run out.
+	past := time.Now().Add(-time.Second)
+	sync(4, &past)
+	if ks.Authenticate(raw) != nil {
+		t.Fatal("the key still works after its expiry")
+	}
+}
+
 // A revoked key stays revoked through any later list that still lists it,
 // whatever version the row carries.
 func TestSyncFromList_RevokedKeyStaysRevokedAtAnyVersion(t *testing.T) {

@@ -187,6 +187,18 @@ func (p *Provider) SupportsNativeTextCompletion() bool {
 	return !p.isChatOnlyCompat()
 }
 
+// acceptsMessagePrefix reports whether the upstream documents `prefix` on a
+// message: Mistral, and DeepSeek on its beta base URL only.
+func (p *Provider) acceptsMessagePrefix() bool {
+	switch p.baseURLHost {
+	case "api.mistral.ai":
+		return true
+	case "api.deepseek.com":
+		return strings.Contains(p.endpoint("/v1/chat/completions"), "/beta/")
+	}
+	return strings.EqualFold(strings.TrimSpace(p.configType), "mistral")
+}
+
 // prepareChatRequest builds the per-dispatch outbound request copy without
 // mutating the caller's request (which may be reused across retries/fallbacks).
 func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream bool) models.ChatCompletionRequest {
@@ -194,6 +206,11 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	reqCopy.Model = resolveModelName(req.Model)
 	reqCopy.Stream = stream
 	p.normalizeMaxTokens(&reqCopy)
+	if p.acceptsMessagePrefix() {
+		for i := range reqCopy.Messages {
+			reqCopy.Messages[i].Prefix = req.Messages[i].Prefix
+		}
+	}
 	if p.isChatOnlyCompat() {
 		if _, hasMeta := reqCopy.Extra["metadata"]; hasMeta {
 			extra := make(map[string]json.RawMessage, len(reqCopy.Extra)-1)
@@ -308,7 +325,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.endpointError("OCR", resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var out models.OCRResponse
@@ -526,6 +543,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
+		var sawFinishReason, sawOutput bool
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -563,6 +581,23 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				)
 				continue
 			}
+			for _, c := range chunk.Choices {
+				if c.FinishReason != nil && *c.FinishReason != "" {
+					sawFinishReason = true
+				}
+				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
+					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
+					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
+					len(c.Delta.Images) > 0 {
+					sawOutput = true
+				}
+				for _, tc := range c.Delta.ToolCalls {
+					if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
+						sawOutput = true
+						break
+					}
+				}
+			}
 
 			select {
 			case chunks <- chunk:
@@ -579,6 +614,17 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					errs <- common.ReadError(err, 0, "stream read")
 				}
 			}
+			return
+		}
+		// Clean EOF without [DONE]:
+		// - Streams that closed before sending any model output are left to
+		//   waitForManagedStreamStart / awaitCanonicalStreamStart so pre-output
+		//   clean closes stay void (502) rather than network-drop (provider_0).
+		// - OpenAI-compatible upstreams that emitted finish_reason without a
+		//   trailing [DONE] sentinel still complete normally.
+		// - Mid-generation clean EOF without [DONE] or finish_reason fails.
+		if ctx.Err() == nil && sawOutput && !sawFinishReason {
+			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
 		}
 	}()
 
@@ -654,7 +700,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, p.endpointError("image generation", resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	var result models.ImageResponse
@@ -1179,7 +1225,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, resp.StatusCode, nil, p.assistantsError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1254,7 +1300,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 			return nil, resp.StatusCode, nil, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %s", resp.StatusCode, common.RelayReadFailure(readErr)))
 		}
-		return nil, resp.StatusCode, nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
+		return nil, resp.StatusCode, nil, p.assistantsError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1410,10 +1456,13 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			Code:            errCode,
 			SynthesizedType: synthesizedType,
 			SynthesizedCode: synthesizedCode,
-			Message:         common.RedactProviderText(errResp.Error.Message, secrets...),
+			Message:         withoutFailedGeneration(common.RedactProviderText(errResp.Error.Message, secrets...)),
 			UpstreamStatus:  status,
 			ProviderStatus:  status,
 		}
+		e.RecordRemovedSecrets(errResp.Error.Message, secrets...)
+		e.RecordRemovedSecrets(errResp.Error.Type, secrets...)
+		e.RecordRemovedSecrets(codeStr, secrets...)
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)
 		return e
@@ -1425,6 +1474,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	if len(body) > 500 && models.ContainsRegisteredValue(body) {
 		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
 		e.ProviderStatus = status
+		e.RecordRemovedSecrets(string(body), secrets...)
 		return e
 	}
 	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
@@ -1435,7 +1485,15 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
+	e.RecordRemovedSecrets(string(body), secrets...)
 	return e
+}
+
+// withoutFailedGeneration drops Groq's pointer to failed_generation, the raw
+// model output it sends beside the message. The gateway does not relay that
+// field, which no response check has read.
+func withoutFailedGeneration(message string) string {
+	return strings.TrimSpace(strings.ReplaceAll(message, "See 'failed_generation' for more details.", ""))
 }
 
 // streamErrorChunk reports whether a stream chunk is an upstream's error

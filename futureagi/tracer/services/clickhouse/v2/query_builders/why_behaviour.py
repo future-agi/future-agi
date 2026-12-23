@@ -39,8 +39,9 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
 PROMPT = "prompt"
 MODEL = "model"
 KINDS = (PROMPT, MODEL)
-# A path is the names of the root span's direct children in start order, up to
-# this many. One more is read so a run with more children is marked truncated.
+# A path is the names of the root span's direct children and the tool spans
+# under them, in start order, up to this many. One more is read so a run with
+# more steps is marked truncated.
 MAX_STEPS = 8
 # The measures read returns a map of tool span names per day and side, which
 # the shared row cap does not bound; this caps the bytes of each result.
@@ -103,7 +104,7 @@ _MEASURES = """toFloat64(countIf(observation_type = 'llm')) AS llm_calls,
             toFloat64(countIf(status = 'ERROR') > 0) AS errored,
             sumMapIf([name], [toUInt64(1)], observation_type = 'tool') AS tools"""
 # The earliest live span of each trace with no parent: the root whose direct
-# children make the trace's path.
+# children, with the tool spans under them, make the trace's path.
 _ROOTS = f"""
                     SELECT trace_id, argMin(id, start_time)
                     FROM {_NEWEST}
@@ -188,11 +189,13 @@ def measures_query(project_id, start, end, candidate) -> tuple[str, dict]:
 def path_query(project_id, start, end, candidate, days) -> tuple[str, dict]:
     """Each side's most common path on ``days`` (UTC dates, YYYY-MM-DD), its
     traces and whether it is ``truncated``. A path is the names of the
-    trace's root span's direct children in start order, its first
-    ``MAX_STEPS``; it is truncated when the root has more children, and runs
-    group by path and that flag, so a run of exactly ``MAX_STEPS`` steps never
-    pools with a longer one. A trace whose root started before the window, or
-    whose root has no child, has none.
+    trace's root span's direct children and of every tool span under them,
+    however deep (a tool an LLM call ran), in start order, its first
+    ``MAX_STEPS``: the steps a run took, tool calls included. It is truncated
+    when the run has more steps, and runs group by path and that flag, so a
+    run of exactly ``MAX_STEPS`` steps never pools with a longer one. A trace
+    whose root started before the window, or with no step under its root,
+    has none.
 
     ``step_ms`` is each step's median ``latency_ms`` over the path's runs, in
     step order (the upper middle value of an even count; 0 where the spans
@@ -210,14 +213,17 @@ def path_query(project_id, start, end, candidate, days) -> tuple[str, dict]:
             groupArraySortedIf({MAX_STEPS + 1})(
                 (start_time, name, latency_ms),
                 (trace_id, parent_span_id) IN ({_ROOTS}
-                )) AS children,
+                )
+                OR (observation_type = 'tool' AND parent_span_id != '')
+            ) AS children,
             arrayMap(step -> step.2, children) AS steps,
-            arrayMap(step -> step.3, children) AS durations
+            arrayMap(step -> step.3, children) AS durations,
+            countIf(parent_span_id = '') > 0 AS rooted
         FROM {newest}
         WHERE is_deleted = 0
         GROUP BY trace_id
     )
-    WHERE {member} AND notEmpty(steps)
+    WHERE {member} AND rooted AND notEmpty(steps)
       AND has(CAST(%(days)s, 'Array(String)'), toString(toDate(day)))
     GROUP BY had, path, truncated
     ORDER BY traces DESC, path, truncated
@@ -336,27 +342,49 @@ def pairs_query(
     return sql, params
 
 
-def transcript_query(project_id, start, end, trace_ids) -> tuple[str, dict]:
+def transcript_query(
+    project_id, start, end, trace_ids, *, refs: bool = False
+) -> tuple[str, dict]:
     """The first ``MAX_TRANSCRIPT_SPANS`` live LLM and tool spans of each of
     ``trace_ids`` in the window, in start order: per span its ``trace_id``,
     ``observation_type``, the session it records (``trace_session_id``, or
     NULL) and the first ``MAX_TEXT_CHARS`` characters of its input
     (``input_text``) and output (``output_text``). Each span is read by its
     newest stored copy, as in the other reads, and kept when that copy is in
-    the window and live."""
+    the window and live.
+
+    With ``refs`` (the trajectory read state projects the pointer columns),
+    each text is a content ref (``trajectory_refs.content_ref_sql``) around
+    that same cut, with the span's pointers: on a deduplicated span the
+    stored text is only a preview, and the caller rebuilds the cut from the
+    span's items (``pairs``). Without, the statement names no pointer column,
+    exactly as before the store existed."""
     params = _params(project_id, start, end)
     params["trace_ids"] = tuple(str(trace) for trace in trace_ids)
     params["chars"] = MAX_TEXT_CHARS
     params["spans"] = MAX_TRANSCRIPT_SPANS
+    input_text = "substringUTF8(input, 1, %(chars)s)"
+    output_text = "substringUTF8(output, 1, %(chars)s)"
+    pointers = ""
+    if refs:
+        from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
+
+        input_text = content_ref_sql("input", text_sql=input_text)
+        output_text = content_ref_sql("output", text_sql=output_text)
+        pointers = (
+            ",\n            project_id, payload_encoding, payload_envelope,"
+            " item_scope_id, input_item_hashes, output_item_hashes,"
+            " tool_def_hashes, created_at"
+        )
     # PREWHERE keeps the input and output columns, the widest of a span, to
     # the granules that hold the two traces.
     sql = f"""
     SELECT trace_id, observation_type, trace_session_id,
-        substringUTF8(input, 1, %(chars)s) AS input_text,
-        substringUTF8(output, 1, %(chars)s) AS output_text
+        {input_text} AS input_text,
+        {output_text} AS output_text
     FROM (
         SELECT trace_id, id, start_time, observation_type, trace_session_id,
-            input, output, is_deleted
+            input, output, is_deleted{pointers}
         FROM spans
         PREWHERE {_SCAN}
           AND trace_id IN %(trace_ids)s
@@ -367,6 +395,30 @@ def transcript_query(project_id, start, end, trace_ids) -> tuple[str, dict]:
       AND {_WINDOW}
     ORDER BY trace_id, start_time, id
     LIMIT %(spans)s BY trace_id{_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
+    return sql, params
+
+
+def units_present_query(
+    project_id, start, end, unit_ids, *, sessions: bool
+) -> tuple[str, dict]:
+    """Which of ``unit_ids`` (session ids with ``sessions``, else trace ids)
+    have a live stored span copy in the whole UTC hours the window touches:
+    one ``unit`` row each, the id as text. It reads ids only, never span
+    text, so a topic's example pair can pick the sessions whose spans are
+    still there before it reads any transcript."""
+    params = _params(project_id, start, end)
+    params["unit_ids"] = tuple(str(unit) for unit in unit_ids)
+    column = "trace_session_id" if sessions else "trace_id"
+    # Compared as text, so an id that is not a UUID never fails the read of
+    # a UUID column; it matches nothing there.
+    sql = f"""
+    SELECT DISTINCT toString({column}) AS unit
+    FROM spans
+    PREWHERE {_SCAN}
+      AND toString({column}) IN %(unit_ids)s
+    WHERE is_deleted = 0
+    ORDER BY unit{_BOUNDS}
     """  # noqa: S608 - fragments built in code; values are bound
     return sql, params
 

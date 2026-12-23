@@ -10,7 +10,6 @@ from math import isfinite
 from numbers import Real
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -92,6 +91,10 @@ from tracer.services.clickhouse.dashboard_read_density import (
     exceeds_remaining_deadline,
     observe_completed_read,
     probe_candidate_estimates,
+)
+from tracer.services.clickhouse.filter_value_counts import (
+    count_system_filter_values,
+    with_value_counts,
 )
 from tracer.services.clickhouse.filter_value_reads import (
     SYSTEM_FILTER_VALUE_METRICS,
@@ -209,6 +212,7 @@ from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_k
 from tracer.utils.workspace_scope import (
     get_request_organization,
     project_queryset_for_request,
+    project_queryset_for_stored_workspace,
     project_workspace_scope_q,
 )
 from tracer.views.span_attributes import (
@@ -279,6 +283,28 @@ def _read_property_catalog_value_page(request, query_params, *, deadline):
         page_size=query_params["page_size"],
         cursor_token=query_params.get("cursor"),
     )
+
+
+def _catalog_value_counts(query_params, values, deadline) -> dict:
+    """Each listed value's sessions this week, for a System field whose
+    values the property catalog lists (Model); {} for any other property, a
+    workspace-wide read, or when the count can't be read."""
+    if query_params.get("_property_kind") != "system_attribute":
+        return {}
+    project_ids = [str(pid) for pid in query_params.get("project_ids") or []]
+    if not project_ids or not values:
+        return {}
+    try:
+        decoded = parse_property_registry_id(query_params.get("property_id"))
+        return count_system_filter_values(
+            V2AnalyticsQueryService(),
+            project_ids=project_ids,
+            metric_name=str(decoded.get("metric_name") or ""),
+            values=[option.get("value") for option in values],
+            deadline=deadline,
+        )
+    except Exception:  # noqa: BLE001 - counts are extra; the values stand
+        return {}
 
 
 class DashboardExactReadError(RuntimeError):
@@ -399,13 +425,7 @@ class DashboardBoundedReadError(RuntimeError):
 def _project_queryset_for_dashboard_scope(workspace):
     """Return the canonical project scope used by dashboard cache and worker reads."""
 
-    organization = workspace.organization
-    scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
-    )
-    return project_queryset_for_request(scope_request)
+    return project_queryset_for_stored_workspace(workspace)
 
 
 def _materialize_dashboard_query_scope(
@@ -3603,10 +3623,15 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 }
                 for row in catalog_page.values
             ]
+            values = with_value_counts(
+                values,
+                _catalog_value_counts(query_params, values, filter_value_deadline),
+            )
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
             # A page that left out a value holding a URL whose verdict was not
-            # reached reads as degraded; a value its verdict withholds is left
+            # reached, or a deleted span's value not proven to have no live
+            # span, reads as degraded; a value its verdict withholds is left
             # out with no mark.
             complete = catalog_page.complete is True
             return self._gm.success_response(
@@ -4033,10 +4058,14 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                 def system_value_options(raw_values):
                     if metric_name == "session":
+                        from tracer.services.attachments import session_deletion
                         from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                             resolve_session_fields,
                         )
 
+                        deleted_ids = session_deletion.deleted_survivor_ids(
+                            project_ids, raw_values, deadline=filter_value_deadline
+                        )
                         session_fields = resolve_session_fields(
                             raw_values,
                             project_ids=project_ids,
@@ -4044,6 +4073,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         )
                         options = []
                         for value in raw_values:
+                            if value in deleted_ids:
+                                continue
                             fields = session_fields.get(value, {})
                             display_name = fields.get("display_name")
                             external_id = fields.get("external_session_id")
@@ -4085,7 +4116,19 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             }
                             for value in raw_values
                         ]
-                    return [{"value": value, "label": value} for value in raw_values]
+                    options = [{"value": value, "label": value} for value in raw_values]
+                    # Beside each value, the sessions that carried it this
+                    # week (fields read straight from spans; none on failure).
+                    return with_value_counts(
+                        options,
+                        count_system_filter_values(
+                            analytics,
+                            project_ids=project_ids,
+                            metric_name=metric_name,
+                            values=raw_values,
+                            deadline=filter_value_deadline,
+                        ),
+                    )
 
                 label_backed_system_metric = metric_name in {"project", "session"}
 
@@ -6865,6 +6908,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             deepcopy(cache_identity_override)
             if cache_identity_override is not None
             else {
+                "organization_id": str(workspace.organization_id),
                 "workspace_id": str(workspace.id),
                 "query_config": deepcopy(query_config),
             }
@@ -7209,6 +7253,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     trace_results,
                     organization=getattr(workspace, "organization", None),
                     deadline=read_deadline,
+                    # Only the snapshot worker fails on an errored URL lookup,
+                    # so a transient failure is retried, not cached complete.
+                    degrade_on_lookup_error=_exact_worker,
                 )
                 for idx, gated_result in zip(
                     present_trace_indices, gated_trace_results, strict=True

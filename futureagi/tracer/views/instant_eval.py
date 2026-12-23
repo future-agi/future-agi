@@ -10,15 +10,17 @@ The runs themselves (estimate, start, summary, rows, export, control) are in
 ``tracer.views.instant_eval_scale``.
 """
 
+import hashlib
 import json
 from collections import Counter
-from datetime import UTC
+from datetime import UTC, timedelta
 from functools import wraps
 
 from django.core.cache import cache
 from django.db.models import CharField, Exists, F, Func, Max, OuterRef, Window
 from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import RowNumber
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -34,7 +36,13 @@ from tracer.models.eval_task import EvalTask, RunType
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.services.insights_hub import gate as insights_hub_gate
-from tracer.services.instant_eval_run import _iso, _task_ids, asked_order
+from tracer.services.instant_eval_run import (
+    IN_FLIGHT_S,
+    PAUSING,
+    _iso,
+    _task_ids,
+    asked_order,
+)
 from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views._license import InstantEvalLicenseRequired
 
@@ -68,6 +76,10 @@ def _project(request, project_id):
 # ─── History ────────────────────────────────────────────────────────────────
 HISTORY_SCAN = 500
 INSTANT_TASK_PREFIX = "Instant eval"
+# A live ("Keep answering") task in these states answers new rows, or will.
+LIVE_TASK_STATUSES = ("pending", "running")
+# How long a page of live tasks' answer counts is kept.
+LIVE_TALLY_TTL = 60
 # A finished run's history line is a few hundred bytes and its key moves with
 # the run's answers version and update time, so this only bounds the cache.
 # Long, because a page whose lines all expired counts up to 50 runs at once.
@@ -82,6 +94,9 @@ class InstantEvalRunsQuerySerializer(serializers.Serializer):
     search = serializers.CharField(max_length=200, required=False, allow_blank=True)
     # One run, for a page that opens it by id.
     task_id = serializers.UUIDField(required=False)
+    # The questions answered live ("Keep answering" tasks still running)
+    # instead of the runs: the hub's "Always on" cards.
+    live = serializers.BooleanField(required=False, default=False)
     page_number = serializers.IntegerField(min_value=0, required=False, default=0)
     page_size = serializers.IntegerField(
         min_value=1, max_value=50, required=False, default=20
@@ -215,12 +230,39 @@ def _latest(*times) -> str | None:
     return _iso(max(known)) if known else None
 
 
-def _history_status(task, run, pending: int) -> str:
+def _unsettled_paused_ids(page: list[tuple]) -> set[str]:
+    """Paused or cancelled task ids that still have in-flight eval entries."""
+    candidates = [
+        str(task.id)
+        for task, run, _ in page
+        if str(task.status) == "paused" or (run is not None and run.cancelled_at)
+    ]
+    if not candidates:
+        return set()
+    from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+
+    cutoff = timezone.now() - timedelta(seconds=IN_FLIGHT_S)
+    return {
+        str(tid)
+        for tid in EvalLogger.objects.filter(
+            eval_task_id__in=candidates,
+            status=EvalEntryStatus.RUNNING,
+            deleted=False,
+            updated_at__gte=cutoff,
+        )
+        .values_list("eval_task_id", flat=True)
+        .distinct()
+    }
+
+
+def _history_status(task, run, pending: int, *, in_flight: bool = False) -> str:
     """A run's state for History; a run that ended with rows unanswered
     stopped before finishing."""
     if run is not None and run.cancelled_at:
         return "cancelled"
     status = str(task.status)
+    if status == "paused" and in_flight:
+        return PAUSING
     if run is not None and pending and status in ("completed", "failed"):
         return "stalled"
     return status
@@ -244,7 +286,9 @@ def _user_tally(task, run, config_ids: list[str], value: list) -> None:
     value[:] = [users, settled, value[2], counts, users, value[4]]
 
 
-def _history_tally(page: list[tuple]) -> dict[str, tuple]:
+def _history_tally(
+    page: list[tuple], *, unsettled: set[str] | None = None
+) -> dict[str, tuple]:
     """Per task: rows logged, rows with an answer, the last update, the
     answer counts per question, the rows its run stored, and for a user
     question the sessions behind its users (its rows are then its users).
@@ -252,13 +296,17 @@ def _history_tally(page: list[tuple]) -> dict[str, tuple]:
     and kept for a month once a run has finished."""
     from django.db import connection
 
+    unsettled_ids = _unsettled_paused_ids(page) if unsettled is None else unsettled
     out: dict[str, list] = {}
     keys: dict[str, str] = {}
     for task, run, _ in page:
+        tid = str(task.id)
+        if tid in unsettled_ids:
+            continue
         if str(task.status) in FINISHED or (run is not None and run.cancelled_at):
             stamp = task.updated_at.timestamp() if task.updated_at else 0
             version = run.answers_version if run is not None else -1
-            keys[str(task.id)] = f"ie-history:v2:{task.id}:{version}:{stamp}"
+            keys[tid] = f"ie-history:v2:{task.id}:{version}:{stamp}"
     cached = cache.get_many(list(keys.values())) if keys else {}
     for tid, key in keys.items():
         if key in cached:
@@ -313,13 +361,16 @@ class InstantEvalRunsView(InstantEvalLicenseRequired, APIView):
         # A "Keep answering" task is continuous: it never finishes and isn't
         # a run, so History leaves it out (a page polls while a run is live).
         # A change explanation's re-score is that explanation's, not History's.
-        tasks = (
-            EvalTask.objects.filter(
-                project=project, deleted=False, name__startswith=INSTANT_TASK_PREFIX
+        tasks = EvalTask.objects.filter(
+            project=project, deleted=False, name__startswith=INSTANT_TASK_PREFIX
+        ).exclude(evals__config__has_key=RESCORE_CONFIG_KEY)
+        if params.get("live"):
+            # Only the live tasks still answering, for the "Always on" cards.
+            tasks = tasks.filter(
+                run_type=RunType.CONTINUOUS, status__in=LIVE_TASK_STATUSES
             )
-            .exclude(run_type=RunType.CONTINUOUS)
-            .exclude(evals__config__has_key=RESCORE_CONFIG_KEY)
-        )
+        else:
+            tasks = tasks.exclude(run_type=RunType.CONTINUOUS)
         if params.get("task_id"):
             tasks = tasks.filter(id=params["task_id"])
         if params.get("search"):
@@ -334,12 +385,40 @@ class InstantEvalRunsView(InstantEvalLicenseRequired, APIView):
         ]
         start = params["page_number"] * params["page_size"]
         page = runs[start : start + params["page_size"]]
-        return self._gm.success_response(
-            {
-                "runs": _history_rows(page, _billed()),
-                "has_more": start + params["page_size"] < len(runs),
-            }
-        )
+        # A live task never finishes, so its tally is never kept for good:
+        # it is kept briefly instead, so the rails that read it every 30 s
+        # count each task's answers once a minute at most.
+        key = _live_key(project, page) if params.get("live") else None
+        kept = _cache_read(key) if key else None
+        if kept is not None:
+            return self._gm.success_response(kept)
+        body = {
+            "runs": _history_rows(page, _billed()),
+            "has_more": start + params["page_size"] < len(runs),
+        }
+        if key:
+            _cache_write(key, body, LIVE_TALLY_TTL)
+        return self._gm.success_response(body)
+
+
+def _live_key(project, page: list[tuple]) -> str:
+    """The cache key of a page of live tasks: the project and its tasks."""
+    tasks = ",".join(str(task.id) for task, _, _ in page)
+    return f"ie-live:v1:{project.id}:{hashlib.sha1(tasks.encode()).hexdigest()}"
+
+
+def _cache_read(key: str):
+    try:
+        return cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a count
+        return None
+
+
+def _cache_write(key: str, value, ttl: int) -> None:
+    try:
+        cache.set(key, value, ttl)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a count
+        return
 
 
 def _billed() -> bool:
@@ -392,9 +471,11 @@ def _history_rows(
     instant_runs = {str(r.eval_task_id): r for r in found.select_related("created_by")}
     counted = {str(t.id): [cid for cid, _ in m] for t, _, m in page}
     counted.update(tallied or {})
-    tally = _history_tally(
-        [(t, instant_runs.get(str(t.id)), counted[str(t.id)]) for t, _, _ in page]
-    )
+    tally_page = [
+        (t, instant_runs.get(str(t.id)), counted[str(t.id)]) for t, _, _ in page
+    ]
+    unsettled = _unsettled_paused_ids(tally_page)
+    tally = _history_tally(tally_page, unsettled=unsettled)
     out = []
     for task, unit, metas in page:
         tid = str(task.id)
@@ -415,7 +496,9 @@ def _history_rows(
                 "task_id": tid,
                 "name": task.name or "",
                 "created_at": _iso(task.created_at),
-                "status": _history_status(task, run, pending),
+                "status": _history_status(
+                    task, run, pending, in_flight=tid in unsettled
+                ),
                 "run_type": str(task.run_type),
                 "unit": unit,
                 "reads": metas[0][1].get("reads"),
