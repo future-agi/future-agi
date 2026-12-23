@@ -254,9 +254,13 @@ def test_the_lens_steps_call_refit_and_emerging(
             calls.append(("emerging", lens, model_allowed)) or ["a", "b"]
         )
     )
-    monkeypatch.setattr(
-        night, "_ee", lambda module: fake_refit if module == "refit" else fake_emerging
+    fake_grow = types.SimpleNamespace(
+        grow=lambda project_id, lens, *, model_allowed=True: (
+            calls.append(("grow", lens, model_allowed)) or 4
+        )
     )
+    modules = {"refit": fake_refit, "grow": fake_grow, "emerging": fake_emerging}
+    monkeypatch.setattr(night, "_ee", modules.__getitem__)
     monkeypatch.setattr(night, "_model_allowed", lambda organization_id: False)
 
     pid = str(observe_project.id)
@@ -264,9 +268,15 @@ def test_the_lens_steps_call_refit_and_emerging(
         "version": 2,
         "drifted": False,
         "topics": 3,
+        "grown": 4,
     }
     assert night.run_emerging_lens(pid, "want") == {"items": 2}
-    assert calls == [("refit", "want"), ("emerging", "want", False)]
+    # The topics a lens lacks come before the suggestions on what is left.
+    assert calls == [
+        ("refit", "want"),
+        ("grow", "want", False),
+        ("emerging", "want", False),
+    ]
 
 
 @pytest.mark.django_db

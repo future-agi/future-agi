@@ -64,6 +64,7 @@ _EE_MODULES = frozenset(
         "ee.agenthub",
         "ee.agenthub.topics",
         "ee.agenthub.topics.refit",
+        "ee.agenthub.topics.grow",
         "ee.agenthub.topics.emerging",
     }
 )
@@ -169,12 +170,15 @@ def plan(project_id, organization_id) -> dict:
 
 
 def _ee(module: str):
-    """``ee.agenthub.topics.<module>``. A missing optional package on an
-    OSS build is a refusal; any other import failure is a fault."""
+    """``ee.agenthub.topics.<module>`` (refit, grow or emerging). A missing
+    optional package on an OSS build is a refusal; any other import failure is
+    a fault."""
     loaded: ModuleType
     try:
         if module == "refit":
             from ee.agenthub.topics import refit as loaded
+        elif module == "grow":
+            from ee.agenthub.topics import grow as loaded
         else:
             from ee.agenthub.topics import emerging as loaded
     except ModuleNotFoundError as exc:
@@ -223,11 +227,15 @@ def recheck(project_id) -> tuple[str | None, str | None]:
 
 
 def run_refit_lens(project_id, lens: str) -> dict:
-    _, skip = recheck(project_id)
+    """The refit, then the topics the lens lacks (``grow``), so what is left
+    unsorted is all the suggestions that follow look at."""
+    organization_id, skip = recheck(project_id)
     if skip:
         return {"skipped": skip}
     refitted: dict = _ee("refit").refit(project_id, lens)
-    return refitted
+    allowed = _model_allowed(organization_id)
+    grown = _ee("grow").grow(project_id, lens, model_allowed=allowed)
+    return {**refitted, "grown": grown}
 
 
 def run_emerging_lens(project_id, lens: str) -> dict:

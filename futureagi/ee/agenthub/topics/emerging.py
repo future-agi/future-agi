@@ -31,7 +31,7 @@ import numpy as np
 import structlog
 from django.utils import timezone
 
-from ee.agenthub.topics import embed
+from ee.agenthub.topics import assign, embed
 from ee.agenthub.topics.naming import is_leftover
 from tracer.services.topics import store
 
@@ -111,16 +111,23 @@ def _pool(project, lens: str, window, model: str) -> tuple[list, float]:
             "order_hash", "unit_id"
         )[:MAX_POOL]
     kept = []
+    seen = 0
     for row in rows.iterator(chunk_size=500):
         fact = row.fact
         if fact is None:
+            continue
+        seen += 1
+        # "No shortfall" is an answer thousands give, and no group of theirs.
+        reading = (fact.lens_readings or {}).get(lens) or {}
+        answer = str(reading.get("answer") or "")
+        if not assign.takes_part(lens, answer, bool(fact.failure_present)):
             continue
         vector = _unit((fact.embeddings or {}).get(lens))
         if vector is not None:
             kept.append((fact, vector))
     if not kept:
         return [], 1.0
-    return kept, max(1.0, total / len(kept))
+    return kept, max(1.0, total / seen)
 
 
 def binomial_p(k1: int, k0: int) -> float:
