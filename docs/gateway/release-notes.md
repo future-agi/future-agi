@@ -376,10 +376,11 @@ a start or at a new budget period.
   OpenRouter, Perplexity or xAI. A stated cost is counted when the call ends;
   with none, the call adds $0 and is marked `unpriced`. Before, it was charged
   up to the whole limit. A price of 0 is a price.
-- Before a fallback is sent, the hold is raised to what the fallback can
-  cost. With no room for it the fallback is skipped, with the reason
-  `skipped_budget` in the request log, and the caller gets the error of the
-  provider before it.
+- Before a fallback or failover target is called, the hold is raised to what
+  that call can cost. With no room for it the target is skipped, with the
+  reason `skipped_budget` in the request log, and the caller gets the error of
+  the provider before it. When no provider was called, the caller gets 429
+  `budget_throttled`.
 - Levels with only per-model limits are enforced for parallel calls.
 - `budgets.admission_estimate` (strict mode, off by default) can now be saved.
   It checks Messages, Responses, Gemini and text completions like chat, counts

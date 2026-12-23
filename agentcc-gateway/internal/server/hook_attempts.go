@@ -237,13 +237,17 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 
 // holdAttemptBudget holds the attempt's cost against the org's budgets in place
 // of the one before it. With no room the attempt is recorded as skipped, and
-// the refusal is kept for a request that sends no other (attemptLimitError).
+// the refusal is kept for a request that sends no other (attemptLimitError). A
+// 429 stays: with room for that attempt a retry is served, whatever refused
+// the next one.
 func (h *Handlers) holdAttemptBudget(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, providerID, model string) error {
 	refusal := h.engine.HoldAttempt(ctx, rc, kind, providerID, model)
 	if refusal == nil {
 		return nil
 	}
-	rc.BudgetHopRefusal = refusal
+	if kept := rc.BudgetHopRefusal; kept == nil || kept.Status != http.StatusTooManyRequests {
+		rc.BudgetHopRefusal = refusal
+	}
 	h.recordSkippedHop(rc, kind, models.ReasonSkippedBudget, providerID, model)
 	return routing.SkipHop(nil, models.ReasonSkippedBudget)
 }

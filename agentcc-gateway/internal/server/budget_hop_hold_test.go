@@ -243,12 +243,14 @@ func TestTargetRefusedByTheOrgRulesHoldsNoBudget(t *testing.T) {
 func TestNoBudgetRoomForAnyTargetIsTheAnswer(t *testing.T) {
 	const ok = http.StatusOK
 	rule := orgPolicyFailoverRules[0] // the provider lock
+	routes := append(slices.Clone(failoverRoutes), struct{ name, path, body string }{
+		"messages", "/v1/messages", `{"model":%q,"stream":%t,"max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`})
 	for name, targets := range map[string][]orgPolicyTarget{
 		"no_room_for_either":   {{"allowed-a", ok}, {"allowed-b", ok}},
 		"no_room_then_refused": {{"allowed-a", ok}, {"refused-b", ok}},
 		"refused_then_no_room": {{"refused-b", ok}, {"allowed-a", ok}},
 	} {
-		for _, route := range failoverRoutes {
+		for _, route := range routes {
 			for _, stream := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/stream=%t", name, route.name, stream), func(t *testing.T) {
 					srv, hosts, _ := newOrgPolicyFailoverGateway(t, &rule.routing, targets, "")
@@ -267,8 +269,13 @@ func TestNoBudgetRoomForAnyTargetIsTheAnswer(t *testing.T) {
 					}
 
 					end := holdBeside(t, budget, orgPolicyOrg)
-					if got := failoverAnswer(post()); !strings.HasPrefix(got, "429 budget_throttled ") {
-						t.Errorf("answer %s, want the budget's 429", got)
+					// The Messages API's errors have no code.
+					w := post()
+					if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" || !strings.Contains(w.Body.String(), "the requests in flight hold what is left") {
+						t.Errorf("answer %d %s, want the budget's 429", w.Code, w.Body)
+					}
+					if route.name != "messages" && !strings.HasPrefix(failoverAnswer(w), "429 budget_throttled ") {
+						t.Errorf("answer %s, want code budget_throttled", failoverAnswer(w))
 					}
 					for id, host := range hosts {
 						if n := len(host.calls()); n != 0 {
@@ -278,6 +285,72 @@ func TestNoBudgetRoomForAnyTargetIsTheAnswer(t *testing.T) {
 					end()
 					if w := post(); w.Code != ok || w.Header().Get("x-agentcc-provider") != "allowed-a" {
 						t.Errorf("answer %s by %q, want 200 by allowed-a once there is room", failoverAnswer(w), w.Header().Get("x-agentcc-provider"))
+					}
+				})
+			}
+		}
+	}
+}
+
+// An async job that no target has room for fails with the budget's refusal.
+func TestAsyncJobWithNoBudgetRoomFailsWithTheBudgetsRefusal(t *testing.T) {
+	srv, hosts, _ := newOrgPolicyFailoverGateway(t, nil, []orgPolicyTarget{{"allowed-a", http.StatusOK}, {"allowed-b", http.StatusOK}}, "")
+	budget := hopBudget(orgPolicyOrg, func(a budgetplugin.Attempt) float64 {
+		switch {
+		case a.Model == "beside":
+			return 0.5
+		case a.Provider == "allowed-a", a.Provider == "allowed-b":
+			return 0.6
+		}
+		return 0.01
+	})
+	srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), budget)
+	defer holdBeside(t, budget, orgPolicyOrg)()
+
+	w := objCall(t, srv, http.MethodPost, "/v1/chat/completions", orgPolicyKey, fmt.Sprintf(failoverRoutes[0].body, orgPolicyModel, false), map[string]string{"x-agentcc-async": "true"})
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("answer %d %s, want 202", w.Code, w.Body)
+	}
+	job := waitAsyncJob(t, srv, orgPolicyKey, mediaDecode(t, w)["job_id"].(string))
+	if apiErr, _ := job["error"].(map[string]any); job["status"] != "failed" || apiErr["Code"] != "budget_throttled" {
+		t.Errorf("job %v, want failed with budget_throttled", job)
+	}
+	for id, host := range hosts {
+		if n := len(host.calls()); n != 0 {
+			t.Errorf("%s got %d calls, want none", id, n)
+		}
+	}
+}
+
+// refuseHolds refuses each attempt with its provider's answer.
+type refuseHolds struct {
+	attemptsCapture
+	by map[string]*models.APIError
+}
+
+func (r *refuseHolds) HoldAttempt(_ context.Context, _ *models.RequestContext, _ models.AttemptKind, provider, _ string) *models.APIError {
+	return r.by[provider]
+}
+
+// Strict mode refuses a target with no estimate with a 400. Beside one that
+// only waits for room, a retry can be served: the answer is the 429.
+func TestNoBudgetRoomIsTheAnswerBesideATargetWithNoEstimate(t *testing.T) {
+	const ok = http.StatusOK
+	for name, targets := range map[string][]orgPolicyTarget{
+		"no_room_then_no_estimate": {{"allowed-a", ok}, {"allowed-b", ok}},
+		"no_estimate_then_no_room": {{"allowed-b", ok}, {"allowed-a", ok}},
+	} {
+		for _, route := range failoverRoutes {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%t", name, route.name, stream), func(t *testing.T) {
+					srv, _, _ := newOrgPolicyFailoverGateway(t, nil, targets, "")
+					srv.handlers.engine = pipeline.NewEngine(authplugin.New(srv.keyStore, true), &refuseHolds{by: map[string]*models.APIError{
+						"allowed-a": {Status: http.StatusTooManyRequests, Code: "budget_throttled", RetryAfterSec: 1},
+						"allowed-b": {Status: http.StatusBadRequest, Code: "budget_unenforceable"},
+					}})
+					w := orgPolicyPost(srv, orgPolicyKey, route.path, fmt.Sprintf(route.body, orgPolicyModel, stream))
+					if got := failoverAnswer(w); !strings.HasPrefix(got, "429 budget_throttled ") {
+						t.Errorf("answer %s, want the budget's 429", got)
 					}
 				})
 			}
@@ -377,6 +450,22 @@ func TestAttemptLimitErrorOfABudgetSkip(t *testing.T) {
 	down := errors.New("down")
 	if err := h.attemptLimitError(httptest.NewRecorder(), rc, routing.SkipHop(down, models.ReasonSkippedBudget)); err != down {
 		t.Errorf("after a provider's error: %v, want that error", err)
+	}
+	if err := h.attemptLimitError(httptest.NewRecorder(), rc, down); err != down {
+		t.Errorf("a provider's error after the skip: %v, want that error", err)
+	}
+	status := func(rc *models.RequestContext, reason string) int {
+		var apiErr *models.APIError
+		if !errors.As(h.attemptLimitError(httptest.NewRecorder(), rc, routing.SkipHop(nil, reason)), &apiErr) {
+			return 0
+		}
+		return apiErr.Status
+	}
+	if got := status(rc, models.ReasonDeadline); got != http.StatusGatewayTimeout {
+		t.Errorf("a skip at the deadline: %d, want 504", got)
+	}
+	if got := status(models.AcquireRequestContext(), models.ReasonPolicy); got != http.StatusServiceUnavailable {
+		t.Errorf("a policy skip and no budget refusal: %d, want 503", got)
 	}
 }
 
