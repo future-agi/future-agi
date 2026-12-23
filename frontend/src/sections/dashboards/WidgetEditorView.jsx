@@ -4892,7 +4892,10 @@ function WidgetEditorBody() {
               formatter: (val, { seriesIndex, dataPointIndex, w } = {}) =>
                 isAbsentChartPoint(w, seriesIndex, dataPointIndex)
                   ? "-"
-                  : formatVal(val),
+                  : escapeHtml(String(formatVal(val) ?? "")),
+              title: {
+                formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
+              },
             },
           }
         : {
@@ -7137,7 +7140,11 @@ function WidgetEditorBody() {
           >
             {/* Tabs */}
             <Box sx={{ px: 2 }}>
-              <Tabs value={rightTab} onChange={(_, v) => setRightTab(v)}>
+              <Tabs
+                value={rightTab}
+                onChange={(_, v) => setRightTab(v)}
+                sx={{ boxShadow: "none" }}
+              >
                 <Tab label="Query" />
                 <Tab label="Chart" />
               </Tabs>
